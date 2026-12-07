@@ -1,6 +1,6 @@
 ---
 procedure: small-window-overlays
-feature: The minimap and the work-review card in small candidate windows
+feature: The minimap across display sizes and the work-review card in small windows
 platforms: [linux]
 cost: none
 destructive: no
@@ -12,9 +12,10 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure makes sure that the minimap leaves a narrow board so it does not
-cover a panel. It also makes sure that **Review work before continuing (1)**
-keeps one compact row for each panel at `800 x 600`.
+Check that the minimap hides on narrow boards, keeps workspaces in proportion
+across display sizes and shows readable names on wide boards. Check that
+**Review work before continuing (1)** keeps one compact row for each panel at
+`800 x 600`.
 
 ## 2. Applicability
 
@@ -116,12 +117,68 @@ keeps one compact row for each panel at `800 x 600`.
    Result: A tooltip shows the full sentence `Automatic continuation is not
    verified for this session.`.
 
+### 5.4 WIDE — Read and select a workspace on a 5K screen
+
+1. Start the fixture on a `5120 x 1440` desktop. Use 100 percent display scale.
+   Set the window width to `5120` pixels.
+
+   Result: The board fills the width of the desktop.
+
+2. Put 18 workspaces in one row. Give each workspace a short name and a
+   panel of `1200 x 620` points. Put the workspaces about `1600` points apart.
+   Add a second panel below the first in one workspace.
+
+   Result: Both ends of the row show in the minimap. The map takes about a
+   third of the board width. Each panel is at least 32 pixels high.
+
+3. Read the name at the far end of the minimap. Click the panel below that name.
+
+   Result: The name is legible. The board shows the selected panel.
+
+4. Drag across the minimap to the other end of the row.
+
+   Result: The board view follows the pointer. The panels keep their
+   proportions in the minimap.
+
+5. Reduce the window to `1024 x 640`, then restore the 5K width.
+
+   Result: The minimap hides in the small window. The names and panels return
+   to their previous size and color before the pointer enters the map.
+
+### 5.5 SIZES — Compare the minimap across window sizes and display scales
+
+1. Show the sidebar. Put six workspaces in two rows of three. Give each
+   workspace a short name and one panel. Set the window to each size below.
+
+   | Window in pixels | Display scale | Expected result |
+   |------------------|---------------|-----------------|
+   | `800 x 600`, `1024 x 640`, `1080 x 1920` | 100 percent | The minimap hides. |
+   | `1280 x 720`, `1366 x 768`, `1920 x 1080` | 100 percent | Both rows show in the lower right corner. |
+   | `1440 x 2560`, `3440 x 1440`, `5120 x 1440` | 100 percent | The grid keeps its shape in portrait and wide windows. |
+   | `2560 x 1440` | 100 percent | Each workspace has a clear name and a separate panel. |
+   | `3840 x 2160` | 150 percent | The minimap has the same proportions as in the previous row. |
+   | `5120 x 2880` | 200 percent | The minimap has the same proportions as at 100 and 150 percent. |
+
+2. Move all six workspaces into one column. Set the portrait window to
+   `1440 x 2560` pixels at 100 percent scale.
+
+   Result: The minimap is taller than it is wide. Both ends of the column
+   show. The map takes at most a third of the board width and half its height.
+
+3. Move the pointer over a workspace with a shortened name.
+
+   Result: The tooltip shows the name. The map stays in the lower right corner.
+
 ## 6. Pass criteria
 
 - In task 5.1, the minimap hides at `800 x 600` and `1024 x 640`, and it shows
   again at `1280 x 800` without covering the panel.
 - In task 5.3, the panel name, the reason text and **Resume work** stay on one
   row at `800 x 600`, and the tooltip shows the full reason text.
+- In task 5.4, both ends of the row show. The names can be read and the panels
+  can be selected on the 5K screen.
+- In task 5.5, each window gives the expected result in the table. The row
+  and column layouts keep their proportions at each display scale.
 
 ## 7. Cleanup
 

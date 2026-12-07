@@ -31,8 +31,12 @@ pub(super) fn render_scoped_minimap(
         return;
     }
 
+    let origin = canvas_rect.max - Vec2::splat(MINIMAP_MARGIN) - model.outer_size;
     let response = egui::Area::new(overlay_id)
-        .anchor(egui::Align2::RIGHT_BOTTOM, Vec2::new(-MINIMAP_MARGIN, -MINIMAP_MARGIN))
+        .fixed_pos(origin)
+        .constrain(false)
+        // The static meshes keep their vertex colors until the board changes.
+        .fade_in(false)
         .order(Order::Foreground)
         .show(ctx, |ui| {
             let (response, painter) = ui.allocate_painter(model.outer_size, Sense::click_and_drag());
@@ -43,7 +47,9 @@ pub(super) fn render_scoped_minimap(
                     minimap_hit_target(app, response.rect.min, &model, workspace_bounds, scope, pointer)
                 })
             };
-            paint_minimap_contents(app, &painter, response.rect, &model, workspace_bounds, scope, hovered);
+            if ui.is_visible() {
+                paint_minimap_contents(app, &painter, response.rect, &model, workspace_bounds, scope, hovered);
+            }
             let hovered_label = hovered.and_then(|target| minimap_target_label(app, target));
             response.widget_info(|| minimap_widget_info(hovered_label.as_deref()));
             if hovered.is_some() {

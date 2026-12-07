@@ -4,7 +4,7 @@ use std::sync::Arc;
 use egui::epaint::{ClippedPrimitive, ClippedShape, Primitive, Shape, TessellationOptions, Tessellator};
 use egui::layers::ShapeIdx;
 use egui::{Context, CornerRadius, Id, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
-use horizon_core::{PanelId, WorkspaceId};
+use horizon_core::{PanelId, WindowConfig, WorkspaceId};
 
 use crate::theme;
 
@@ -51,6 +51,13 @@ struct MinimapModel {
     view_max: Pos2,
 }
 
+pub(in crate::app) fn minimap_area_id(workspace_local_id: Option<&str>) -> Id {
+    match workspace_local_id {
+        Some(id) => Id::unique(("detached_workspace_minimap", id)),
+        None => Id::unique("minimap_overlay"),
+    }
+}
+
 impl HorizonApp {
     pub(super) fn render_minimap(
         &mut self,
@@ -63,7 +70,7 @@ impl HorizonApp {
             workspace_bounds,
             self.canvas_rect(ctx),
             MinimapScope::Attached,
-            Id::unique("minimap_overlay"),
+            minimap_area_id(None),
         );
     }
 
@@ -113,7 +120,7 @@ pub(in crate::app) fn minimap_fit_size(configured: Vec2) -> Vec2 {
 
 /// The shortest side of the map, so a long row of workspaces stays visible.
 const MINIMAP_MIN_SIDE: f32 = 48.0;
-/// The share of the canvas that the room of the map may take on a large screen.
+/// The map's share of each canvas dimension up to the default window size.
 const MINIMAP_ROOM_CANVAS_SHARE: Vec2 = Vec2::new(0.2, 0.18);
 
 /// The room for the map content: the configured size, grown with the canvas
@@ -122,7 +129,11 @@ const MINIMAP_ROOM_CANVAS_SHARE: Vec2 = Vec2::new(0.2, 0.18);
 /// The room stays inside the [`minimap_fits`] limits with its frame.
 pub(in crate::app) fn minimap_room(canvas: Rect, configured: Vec2) -> Vec2 {
     let configured = minimap_configured_size(configured);
-    let grown = canvas.size() * MINIMAP_ROOM_CANVAS_SHARE;
+    let window = WindowConfig::default();
+    // Give the map twice its usual share of space beyond the default window.
+    // This enlarges the workspaces themselves even when they form a long row.
+    let extra = (canvas.size() - Vec2::new(window.width, window.height)).max(Vec2::ZERO);
+    let grown = (canvas.size() + extra) * MINIMAP_ROOM_CANVAS_SHARE;
     let limit = Vec2::new(canvas.width() / 3.0, canvas.height() / 2.0) - Vec2::splat(MINIMAP_PAD * 2.0);
     configured.max(grown).min(limit.max(configured))
 }
@@ -806,6 +817,53 @@ mod tests {
     }
 
     #[test]
+    fn a_long_row_on_a_5k_screen_has_readable_panel_geometry_and_workspace_names() {
+        use crate::app::test_support::{TestWindow, editor_workspace_state};
+
+        let mut ends = [
+            editor_workspace_state("Alder", [0.0, 0.0]),
+            editor_workspace_state("Rowan", [27_200.0, 0.0]),
+        ];
+        for end in &mut ends {
+            end.panels[0].size = Some([1200.0, 620.0]);
+        }
+        let mut window = TestWindow::new([1280.0, 800.0], ends.into());
+        window.size = [1024.0, 640.0];
+        let _ = window.frame(Vec::new());
+        window.size = [5120.0, 1440.0];
+        let _ = window.frame(Vec::new());
+
+        let canvas = window.app.canvas_rect(&window.ctx);
+        let bounds = window.app.board.workspace_bounds_map();
+        let scope = super::MinimapScope::Attached;
+        let model = super::minimap_model(&window.app, canvas, &bounds, scope).expect("visible minimap");
+        let panel = panel_minimap_screen_rect(Pos2::ZERO, &model, [20.0, 60.0], [1200.0, 620.0]);
+        assert!(panel.height() >= 32.0, "the panel was only {panel:?}");
+        assert!(minimap_fits(canvas, model.outer_size));
+        let map = window.app.minimap_overlay_rect(&window.ctx).expect("map hit area");
+        assert!((map.size() - model.outer_size).length() < 1.0, "hit area {map:?}");
+
+        let scene = super::minimap_cached_scene(&window.ctx, scope).expect("painted minimap");
+        assert!(
+            scene
+                .meshes
+                .iter()
+                .any(|(_, shape)| matches!(shape, egui::Shape::Mesh(mesh)
+                if mesh.vertices.iter().any(|vertex| vertex.color.a() >= 220))),
+            "the restored map must keep its full contrast"
+        );
+        for name in ["Alder", "Rowan"] {
+            let label = scene
+                .labels
+                .iter()
+                .find(|label| label.job.text == name)
+                .expect("workspace name");
+            let size = label.job.sections[0].format.font_id.size;
+            assert!(size >= 11.0, "{name} was painted at {size} points");
+        }
+    }
+
+    #[test]
     fn minimap_point_keeps_one_scale_and_centers_a_narrow_board() {
         let model = MinimapModel {
             content_min: [0.0, 0.0],
@@ -892,6 +950,9 @@ mod tests {
             ([800.0, 600.0], false),
             ([1024.0, 640.0], false),
             ([1206.0, 640.0], true),
+            ([1080.0, 1920.0], false),
+            ([1440.0, 2560.0], true),
+            ([3840.0, 2160.0], true),
         ] {
             window.size = size;
             let _ = window.frame(Vec::new());
