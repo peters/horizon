@@ -1,4 +1,5 @@
 mod actions;
+mod agent_updates;
 mod answer_retries;
 mod attention;
 pub(crate) mod bootstrap;
@@ -382,6 +383,8 @@ pub struct HorizonApp {
     restart_seed_wake: Option<restart_wake::SeedWake>,
     /// Delayed trailing Enter writes for local prompt approvals and replies.
     pending_prompt_submits: Vec<(PanelId, Instant, Vec<u8>)>,
+    /// The restarts of idle agent panels whose agent program was updated.
+    agent_updates: agent_updates::AgentUpdateRestarts,
 }
 
 fn resolve_shortcuts(config: &Config) -> AppShortcuts {
@@ -465,6 +468,7 @@ impl HorizonApp {
         let sync_activity = self.poll_sync(ctx, had_panel_output);
         let inputs_done = Instant::now();
         self.apply_panel_transitions(ctx);
+        self.poll_agent_updates(ctx, agent_updates::UpdateHost::Window);
         self.queue_panel_starts();
         self.normalize_workspace_state(ctx);
         self.apply_pending_workspace_changes();

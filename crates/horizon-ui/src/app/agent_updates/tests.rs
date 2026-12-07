@@ -1,0 +1,177 @@
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use horizon_core::agent_update::{AgentUpdateProbe, OutdatedProgram};
+use horizon_core::{PanelId, PanelKind, PanelOptions, current_unix_millis};
+
+use super::UpdateHost;
+use crate::app::HorizonApp;
+use crate::app::test_support::{end_board_programs, test_app};
+
+/// A Claude panel whose program is a stand-in that waits for input.
+fn standin_claude(app: &mut HorizonApp, temp: &Path) -> PanelId {
+    use std::os::unix::fs::PermissionsExt;
+    let standin = temp.join("claude");
+    std::fs::write(
+        &standin,
+        "#!/bin/sh\nprintf 'AGENT_READY\\n'\ncat >/dev/null 2>&1 || true\n",
+    )
+    .expect("write");
+    std::fs::set_permissions(&standin, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let workspace = app.board.ensure_workspace();
+    let panel_id = app
+        .create_panel_with_options(
+            PanelOptions {
+                kind: PanelKind::Claude,
+                command: Some(standin.display().to_string()),
+                cwd: Some(temp.to_path_buf()),
+                ..PanelOptions::default()
+            },
+            workspace,
+        )
+        .expect("claude panel");
+    app.settle_panel_starts();
+    app.board.focused = None;
+    app.template_config.features.restart_updated_agents = true;
+    app.agent_updates.focus_waits = true;
+    panel_id
+}
+
+/// Records that the agent of `panel_id` worked and ended its turn `ago`.
+fn ended_turn(app: &mut HorizonApp, panel_id: PanelId, ago: Duration) {
+    let local_id = app.board.panel(panel_id).expect("panel").local_id.clone();
+    let ended = current_unix_millis() - i64::try_from(ago.as_millis()).expect("millis");
+    let board = app.attention.board_mut_for_test();
+    board.observe_working(&local_id, true, false, ended - 1_000);
+    board.observe_working(&local_id, false, false, ended);
+}
+
+fn working(app: &mut HorizonApp, panel_id: PanelId) {
+    let local_id = app.board.panel(panel_id).expect("panel").local_id.clone();
+    app.attention
+        .board_mut_for_test()
+        .observe_working(&local_id, true, false, current_unix_millis());
+}
+
+fn outdated(app: &HorizonApp, panel_id: PanelId, executable: &str) -> (AgentUpdateProbe, OutdatedProgram) {
+    let probe = AgentUpdateProbe::of(app.board.panel(panel_id).expect("panel")).expect("probe");
+    let program = OutdatedProgram {
+        pid: probe.root_pid(),
+        executable: PathBuf::from(executable),
+    };
+    (probe, program)
+}
+
+#[test]
+fn an_idle_panel_on_an_older_program_restarts_once_for_each_program() {
+    let (temp, mut app) = test_app();
+    let panel_id = standin_claude(&mut app, temp.path());
+    ended_turn(&mut app, panel_id, Duration::from_mins(3));
+
+    let found = outdated(&app, panel_id, "/old/claude-1");
+    app.restart_outdated_agents(vec![found.clone()]);
+    assert_eq!(app.panels_to_restart, vec![panel_id]);
+
+    app.panels_to_restart.clear();
+    app.restart_outdated_agents(vec![found]);
+    assert!(
+        app.panels_to_restart.is_empty(),
+        "the same old program does not restart the panel again"
+    );
+
+    app.restart_outdated_agents(vec![outdated(&app, panel_id, "/old/claude-2")]);
+    assert_eq!(app.panels_to_restart, vec![panel_id]);
+    app.panels_to_restart.clear();
+    end_board_programs(&mut app);
+}
+
+#[test]
+fn a_panel_that_a_person_can_use_now_waits() {
+    let (temp, mut app) = test_app();
+    let panel_id = standin_claude(&mut app, temp.path());
+
+    ended_turn(&mut app, panel_id, Duration::from_secs(30));
+    app.restart_outdated_agents(vec![outdated(&app, panel_id, "/old/claude")]);
+    assert!(app.panels_to_restart.is_empty(), "idle for too short a time");
+
+    ended_turn(&mut app, panel_id, Duration::from_mins(3));
+    app.board.focused = Some(panel_id);
+    app.restart_outdated_agents(vec![outdated(&app, panel_id, "/old/claude")]);
+    assert!(app.panels_to_restart.is_empty(), "the focused panel of a window");
+    app.agent_updates.focus_waits = false;
+    app.restart_outdated_agents(vec![outdated(&app, panel_id, "/old/claude-windowless")]);
+    assert_eq!(
+        app.panels_to_restart,
+        vec![panel_id],
+        "a windowless home has no local person at its focused panel"
+    );
+    app.panels_to_restart.clear();
+    app.agent_updates.focus_waits = true;
+
+    app.board.focused = None;
+    working(&mut app, panel_id);
+    app.restart_outdated_agents(vec![outdated(&app, panel_id, "/old/claude")]);
+    assert!(app.panels_to_restart.is_empty(), "a working agent");
+
+    ended_turn(&mut app, panel_id, Duration::from_mins(3));
+    app.template_config.features.restart_updated_agents = false;
+    let ctx = egui::Context::default();
+    app.poll_agent_updates(&ctx, UpdateHost::Window);
+    assert!(!app.agent_updates.checking, "no check with the feature off");
+    end_board_programs(&mut app);
+}
+
+#[test]
+fn a_check_reads_the_programs_off_the_ui_thread_and_finds_a_current_one() {
+    let (temp, mut app) = test_app();
+    let panel_id = standin_claude(&mut app, temp.path());
+    ended_turn(&mut app, panel_id, Duration::from_mins(3));
+    let ctx = egui::Context::default();
+
+    app.poll_agent_updates(&ctx, UpdateHost::Window);
+    assert!(app.agent_updates.checking, "an idle agent panel starts a check");
+    app.poll_agent_updates(&ctx, UpdateHost::Window);
+    app.settle_browser_host_io();
+    assert!(!app.agent_updates.checking);
+    assert!(
+        app.panels_to_restart.is_empty(),
+        "the stand-in runs the current program"
+    );
+    end_board_programs(&mut app);
+}
+
+#[test]
+fn an_agent_that_has_not_worked_since_the_start_restarts_after_two_idle_checks_apart() {
+    let (temp, mut app) = test_app();
+    let panel_id = standin_claude(&mut app, temp.path());
+    let ctx = egui::Context::default();
+
+    app.poll_agent_updates(&ctx, UpdateHost::Windowless);
+    app.settle_browser_host_io();
+    let first = *app
+        .agent_updates
+        .idle_since
+        .get(&panel_id)
+        .expect("the first check notes the idle panel");
+    app.restart_outdated_agents(vec![outdated(&app, panel_id, "/old/claude")]);
+    assert!(
+        app.panels_to_restart.is_empty(),
+        "an agent with no time of its own waits for the checks"
+    );
+
+    let earlier = first.checked_sub(Duration::from_mins(3)).expect("earlier instant");
+    app.agent_updates.idle_since.insert(panel_id, earlier);
+    app.restart_outdated_agents(vec![outdated(&app, panel_id, "/old/claude")]);
+    assert_eq!(app.panels_to_restart, vec![panel_id]);
+
+    app.panels_to_restart.clear();
+    working(&mut app, panel_id);
+    app.agent_updates.next_check = None;
+    app.poll_agent_updates(&ctx, UpdateHost::Windowless);
+    app.settle_browser_host_io();
+    assert!(
+        !app.agent_updates.idle_since.contains_key(&panel_id),
+        "a working agent starts its idle time again"
+    );
+    end_board_programs(&mut app);
+}
