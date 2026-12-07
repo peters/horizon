@@ -12,7 +12,7 @@ owner: peters
 
 ## 1. Purpose
 
-Check that a desktop capture identifies slow startup steps, input, menus and panel creation. Check that a second process cannot mix its timings into the first capture.
+Check that a desktop capture identifies slow startup steps, input, menus and panel creation. Check that a second process cannot mix its timings into the first capture. Check that a headless home capture identifies a slow pass, its slow part and the load of the host.
 
 ## 2. Applicability
 
@@ -118,9 +118,41 @@ Use the Rust build tools, Python 3, the [isolated desktop fixture](../../../scri
 
    Result: The wake command returns. `$lab/state/launcher.log` contains one process header. The blank window writes its own `run-*.log`. The child uses its own capture even though its terminal inherited the launcher's variables.
 
+### UI-06 — Headless home
+
+1. Make a private home with the marker, and start a headless home in the second terminal. No window opens.
+
+   ```sh
+   home="$lab/home"
+   (umask 077 && mkdir -p "$home/.horizon/diagnostics/ui" "$home/services")
+   touch "$home/.horizon/diagnostics/ui/enabled"
+   env -u DISPLAY -u WAYLAND_DISPLAY HOME="$home" HORIZON_HOME="$home/.horizon" \
+     HORIZON_HOME_SERVICE_DIR="$home/services" HORIZON_AGENT_INTEGRATIONS=off \
+     "$lab/candidate" home run --port 0 --tailnet-ip 127.0.0.1 &
+   ```
+
+   Result: A new `run-*.log` in `$home/.horizon/diagnostics/ui` has one `process_epoch_ms` header, startup steps and one `first_home_tick` line. The line shows the time of the pass and of its six parts: `prepare`, `output`, `host`, `sync`, `panels` and `persist`.
+
+2. Wait for 20 seconds. Read the capture.
+
+   ```sh
+   HORIZON_HOME="$home/.horizon" python3 scripts/ui-stalls.py --min-ms 0
+   ```
+
+   Result: A quiet home adds no line for each window. A pass of 16.7 ms or more adds a `slow_home_tick` line, and its window adds one `home_ticks` summary. On Linux, a window with a slow pass, or with a pressure share of 10 or more, adds one `host` line with `load1` and the `some avg10` share of each pressure file that the host has.
+
+3. Stop the headless home.
+
+   ```sh
+   HOME="$home" HORIZON_HOME="$home/.horizon" HORIZON_HOME_SERVICE_DIR="$home/services" "$lab/candidate" home stop
+   wait
+   ```
+
+   Result: The process exits. The capture has mode 0600 and contains no keys, terminal output or panel titles.
+
 ## 7. Pass criteria
 
-All five tasks produce their stated results. An explicit path belongs to one launch. Each automatic capture belongs to one process. No capture contains keys, terminal output or panel titles.
+All six tasks produce their stated results. An explicit path belongs to one launch. Each automatic capture belongs to one process. No capture contains keys, terminal output or panel titles.
 
 ## 8. Cleanup
 
@@ -130,4 +162,4 @@ All five tasks produce their stated results. An explicit path belongs to one lau
 
 ## 9. Record of results
 
-Report the task IDs, build revision and pass or fail in the pull request. Keep workstation captures local. For a developer's already profiled window, run `python3 scripts/ui-stalls.py --follow` from the source checkout.
+Report the task IDs, build revision and pass or fail in the pull request. Keep workstation captures local. For a developer's already profiled window, run `python3 scripts/ui-stalls.py --follow` from the source checkout. For a headless home that has the `enabled` marker, run the same command on the computer of the home.

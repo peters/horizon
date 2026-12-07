@@ -11,7 +11,7 @@ from pathlib import Path
 
 def event(line, threshold):
     fields = dict(word.split("=", 1) for word in line.split() if "=" in word)
-    if "dropped_samples" in fields:
+    if "dropped_samples" in fields or "host" in line.split():
         return line
     if "frames" in line.split():
         return None
@@ -66,7 +66,7 @@ def capture_files(directory, selected):
 
 def has_ui(path):
     with path.open("rb") as file:
-        return any(b"first_ui " in line for line in file)
+        return any(b"first_ui " in line or b"first_home_tick " in line for line in file)
 
 
 def main():
