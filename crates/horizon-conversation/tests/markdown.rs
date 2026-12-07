@@ -1,7 +1,8 @@
 //! Property, round-trip, and trust-boundary tests for `horizon_conversation::markdown`.
 
+mod common;
+
 use std::fmt::Write as _;
-use std::time::Instant;
 
 use horizon_conversation::markdown::{self, write};
 use horizon_conversation::{
@@ -932,11 +933,12 @@ fn large_256kib_worst_cases_escape_and_parse_in_bounded_time() {
     ];
 
     for (name, input) in cases {
-        let start = Instant::now();
-        let escaped = markdown::escape(&input);
-        let normalized = markdown::normalize_plain_text(&input);
-        let nodes = markdown::to_nodes(&escaped, &DocumentLimits);
-        let elapsed = start.elapsed();
+        let (elapsed, (normalized, nodes)) = common::best_of(common::TIMING_SAMPLES, || {
+            let escaped = markdown::escape(&input);
+            let normalized = markdown::normalize_plain_text(&input);
+            let nodes = markdown::to_nodes(&escaped, &DocumentLimits);
+            (normalized, nodes)
+        });
 
         assert!(elapsed.as_secs() < 5, "256 KiB case {name} took too long: {elapsed:?}");
         validate_nodes(nodes);

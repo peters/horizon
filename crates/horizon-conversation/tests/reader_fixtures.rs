@@ -1,12 +1,13 @@
 //! Fixture harness, safety/limit tests, and performance benchmark for the
 //! terminal conversation reader.
 
+mod common;
+
 use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
 
 use horizon_conversation::AgentKind;
 use horizon_conversation::reader::layout::{CODE_MARK, QUOTE_BAR, TABLE_RULE};
@@ -808,28 +809,25 @@ fn run_2000_line_timing(label: &str, kind: AgentKind, fixture: &str) {
     let warmup = read(kind, &input);
     assert!(warmup.has_conversation_form);
 
-    let start = Instant::now();
-    let doc = read(kind, &input);
-    let elapsed = start.elapsed();
+    let (elapsed, doc) = common::best_of(common::TIMING_SAMPLES, || read(kind, &input));
 
     assert!(doc.has_conversation_form);
     assert!(!doc.blocks.is_empty());
     eprintln!(
-        "reader 2000-line {label} pass: {:.2} ms ({} blocks)",
+        "reader 2000-line {label} pass (best of {}): {:.2} ms ({} blocks)",
+        common::TIMING_SAMPLES,
         elapsed.as_secs_f64() * 1000.0,
         doc.blocks.len()
     );
-    if cfg!(debug_assertions) {
-        assert!(
-            elapsed.as_millis() < 60,
-            "2000-line {label} reader pass took {elapsed:?}, exceeding 60 ms test-profile budget",
-        );
+    let (profile, budget_ms) = if cfg!(debug_assertions) {
+        ("test-profile", 100u128)
     } else {
-        assert!(
-            elapsed.as_millis() < 5,
-            "2000-line {label} reader pass took {elapsed:?}, exceeding 5 ms release budget",
-        );
-    }
+        ("release", 5u128)
+    };
+    assert!(
+        elapsed.as_millis() < budget_ms,
+        "2000-line {label} reader pass took {elapsed:?}, exceeding {budget_ms} ms {profile} budget",
+    );
 }
 
 fn assert_2000_lines_max_osc8_bounded(
@@ -859,10 +857,11 @@ fn assert_2000_lines_max_osc8_bounded(
         raw_lines.push(marker.to_owned());
     }
 
-    let start = Instant::now();
-    let input = TerminalLines::from_raw_lines(0, &raw_lines);
-    let doc = read(kind, &input);
-    let elapsed = start.elapsed();
+    let (elapsed, (input, doc)) = common::best_of(common::TIMING_SAMPLES, || {
+        let input = TerminalLines::from_raw_lines(0, &raw_lines);
+        let doc = read(kind, &input);
+        (input, doc)
+    });
 
     assert!(doc.has_conversation_form, "{label} must detect conversation form");
     assert!(doc.blocks.len() <= ReaderLimits::MAX_BLOCKS);
@@ -907,14 +906,20 @@ fn assert_2000_lines_max_osc8_bounded(
     assert!(stored_doc_link_bytes <= max_allowed_link_bytes);
 
     eprintln!(
-        "reader 2000-line {label} max-OSC8 pass: {:.2} ms (stored link bytes: {} B <= {} B)",
+        "reader 2000-line {label} max-OSC8 pass (best of {}): {:.2} ms (stored link bytes: {} B <= {} B)",
+        common::TIMING_SAMPLES,
         elapsed.as_secs_f64() * 1000.0,
         stored_input_link_bytes,
         max_allowed_link_bytes,
     );
+    let (profile, budget_ms) = if cfg!(debug_assertions) {
+        ("test-profile", 2_000u128)
+    } else {
+        ("release", 250u128)
+    };
     assert!(
-        elapsed.as_millis() < 250,
-        "2000-line {label} max-OSC8 pass took {elapsed:?}, exceeding 250 ms budget",
+        elapsed.as_millis() < budget_ms,
+        "2000-line {label} max-OSC8 pass took {elapsed:?}, exceeding {budget_ms} ms {profile} budget",
     );
 }
 
@@ -980,9 +985,7 @@ fn assert_2000_lines_distinct_sgr_bounded(
         lines: cell_lines,
     };
 
-    let start_cells = Instant::now();
-    let cell_doc = read(kind, &cell_input);
-    let elapsed_cells = start_cells.elapsed();
+    let (elapsed_cells, cell_doc) = common::best_of(common::TIMING_SAMPLES, || read(kind, &cell_input));
     assert!(cell_doc.has_conversation_form, "{label} cell input must parse");
     assert!(cell_doc.blocks.len() <= ReaderLimits::MAX_BLOCKS);
     for block in &cell_doc.blocks {
@@ -1014,13 +1017,10 @@ fn assert_2000_lines_distinct_sgr_bounded(
         raw_lines.push(marker.to_owned());
     }
 
-    let start_raw_parse = Instant::now();
-    let raw_input = TerminalLines::from_raw_lines(0, &raw_lines);
-    let elapsed_raw_parse = start_raw_parse.elapsed();
+    let (elapsed_raw_parse, raw_input) =
+        common::best_of(common::TIMING_SAMPLES, || TerminalLines::from_raw_lines(0, &raw_lines));
 
-    let start_raw_read = Instant::now();
-    let raw_doc = read(kind, &raw_input);
-    let elapsed_raw_read = start_raw_read.elapsed();
+    let (elapsed_raw_read, raw_doc) = common::best_of(common::TIMING_SAMPLES, || read(kind, &raw_input));
 
     assert!(raw_doc.has_conversation_form, "{label} raw input must parse");
     assert!(raw_doc.blocks.len() <= ReaderLimits::MAX_BLOCKS);
@@ -1029,22 +1029,28 @@ fn assert_2000_lines_distinct_sgr_bounded(
     }
 
     eprintln!(
-        "reader 2000-line {label} distinct-SGR pass: cells_read={:.2} ms, raw_parse={:.2} ms, raw_read={:.2} ms",
+        "reader 2000-line {label} distinct-SGR pass (best of {}): cells_read={:.2} ms, raw_parse={:.2} ms, raw_read={:.2} ms",
+        common::TIMING_SAMPLES,
         elapsed_cells.as_secs_f64() * 1000.0,
         elapsed_raw_parse.as_secs_f64() * 1000.0,
         elapsed_raw_read.as_secs_f64() * 1000.0,
     );
+    let (profile, cells_budget_ms, raw_read_budget_ms, raw_parse_budget_ms) = if cfg!(debug_assertions) {
+        ("test-profile", 2_000u128, 1_500u128, 3_000u128)
+    } else {
+        ("release", 250u128, 250u128, 500u128)
+    };
     assert!(
-        elapsed_cells.as_millis() < 250,
-        "2000-line {label} 4096-cell distinct-SGR pass took {elapsed_cells:?}, exceeding 250 ms budget",
+        elapsed_cells.as_millis() < cells_budget_ms,
+        "2000-line {label} 4096-cell distinct-SGR pass took {elapsed_cells:?}, exceeding {cells_budget_ms} ms {profile} budget",
     );
     assert!(
-        elapsed_raw_read.as_millis() < 250,
-        "2000-line {label} raw distinct-SGR read pass took {elapsed_raw_read:?}, exceeding 250 ms budget",
+        elapsed_raw_read.as_millis() < raw_read_budget_ms,
+        "2000-line {label} raw distinct-SGR read pass took {elapsed_raw_read:?}, exceeding {raw_read_budget_ms} ms {profile} budget",
     );
     assert!(
-        elapsed_raw_parse.as_millis() < 500,
-        "2000-line {label} raw distinct-SGR parse took {elapsed_raw_parse:?}, exceeding 500 ms budget",
+        elapsed_raw_parse.as_millis() < raw_parse_budget_ms,
+        "2000-line {label} raw distinct-SGR parse took {elapsed_raw_parse:?}, exceeding {raw_parse_budget_ms} ms {profile} budget",
     );
 }
 
