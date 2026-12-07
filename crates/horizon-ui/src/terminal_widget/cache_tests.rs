@@ -4,7 +4,9 @@ use alacritty_terminal::term::TermMode;
 use egui::{Context, Event, Pos2, RawInput, Rect, Vec2};
 use horizon_core::{Panel, PanelId, PanelKind, PanelOptions, WorkspaceId};
 
-use super::{TerminalGridCache, TerminalKeyboardContext, TerminalSelectionDragState, TerminalView};
+use super::{
+    PredictiveEchoFrame, TerminalGridCache, TerminalKeyboardContext, TerminalSelectionDragState, TerminalView,
+};
 use crate::primary_selection::PrimarySelection;
 use crate::test_egui::DiscardTextures;
 
@@ -192,6 +194,7 @@ impl TerminalHarness {
                             reconnect_requested: &mut false,
                             input_blocked: false,
                             input_blocked_triggered: &mut false,
+                            predictive_echo_now: None,
                         },
                     );
                 });
@@ -226,6 +229,7 @@ impl TerminalHarness {
                             reconnect_requested: &mut false,
                             input_blocked: false,
                             input_blocked_triggered: &mut false,
+                            predictive_echo_now: None,
                         },
                     );
                 });
@@ -327,6 +331,7 @@ fn tab_does_not_steal_focus_from_another_text_field() {
                         reconnect_requested: &mut false,
                         input_blocked: false,
                         input_blocked_triggered: &mut false,
+                        predictive_echo_now: None,
                     },
                 );
                 egui::Window::new("Synthetic pairing")
@@ -400,6 +405,7 @@ fn shift_tab_and_escape_stay_locked_to_active_mirror_terminal_and_forward_all_ke
                         reconnect_requested: &mut false,
                         input_blocked: false,
                         input_blocked_triggered: &mut false,
+                        predictive_echo_now: None,
                     },
                 );
             })
@@ -610,4 +616,115 @@ fn command_lines() -> Vec<String> {
             .collect(),
         Err(_) => Vec::new(),
     }
+}
+
+#[test]
+fn predictive_echo_paints_underlined_after_confirm_and_clears_on_echo() {
+    use crate::clipboard_image::ClipboardImages;
+    use crate::theme;
+    use egui::Shape;
+    use horizon_core::sync::{SyncPanelMirrorState, SyncScreenSnapshot};
+    use horizon_core::{PanelContent, PanelId, PanelKind, Terminal, WorkspaceId};
+
+    let (term, handle) = Terminal::spawn_synced_mirror(8, 40, 100);
+    let mut mirror_state = SyncPanelMirrorState::new("home", "shell-1");
+    let mut snap = SyncScreenSnapshot::default();
+    (snap.node_id, snap.panel_id, snap.epoch, snap.screen_rev) = ("home".into(), "shell-1".into(), 1, 1);
+    (snap.rows, snap.cols, snap.lines) = (8, 40, vec!["$ ".into()]);
+    (snap.cursor_row, snap.cursor_col, snap.cursor_visible) = (0, 2, true);
+    let _ = mirror_state.apply_screen_snapshot(&snap);
+    assert!(handle.apply_mirror_state(&mirror_state));
+
+    let mut panel = Panel::from_content(
+        PanelId(77),
+        WorkspaceId(1),
+        PanelKind::Shell,
+        PanelContent::Terminal(term),
+    );
+    let ctx = egui::Context::default();
+    let primary_selection = PrimarySelection::default();
+    let clipboard_images = ClipboardImages::new();
+    let mut selection_drag = TerminalSelectionDragState::default();
+    let mut cache = TerminalGridCache::default();
+    let t0 = Instant::now();
+
+    let mut run_frame = |events: Vec<Event>, now: Instant| -> Vec<Shape> {
+        let keyboard_events = crate::input::terminal_input_events(&events, Vec::new());
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 300.0))),
+            events,
+            ..RawInput::default()
+        };
+        let mut out = ctx
+            .run_ui(input, |ui| {
+                TerminalView::new(&mut panel, Some(&mut cache), 0.0)
+                    .with_predictive_echo(Some(PredictiveEchoFrame {
+                        now,
+                        max_age: Duration::from_secs(1),
+                    }))
+                    .show(
+                        ui,
+                        true,
+                        true,
+                        &mut selection_drag,
+                        TerminalKeyboardContext {
+                            keyboard_events: &keyboard_events,
+                            primary_selection: &primary_selection,
+                            clipboard_images: &clipboard_images,
+                            local_ssh_reconnect_enabled: false,
+                            reconnect_requested: &mut false,
+                            input_blocked: false,
+                            input_blocked_triggered: &mut false,
+                            predictive_echo_now: None,
+                        },
+                    );
+            })
+            .discard_textures();
+        out.shapes.drain(..).map(|clipped| clipped.shape).collect()
+    };
+
+    let accent = theme::ACCENT();
+    let count_accent_underlines = |shapes: &[Shape]| {
+        shapes
+            .iter()
+            .filter(|shape| matches!(shape, Shape::LineSegment { stroke, .. } if stroke.color == accent))
+            .count()
+    };
+
+    // Claim focus and observe initial mirror grid.
+    let _ = run_frame(Vec::new(), t0);
+    let _ = run_frame(Vec::new(), t0 + Duration::from_millis(10));
+
+    // First key 'a' starts hidden: no accent underline drawn yet.
+    let shapes_first = run_frame(vec![Event::Text("a".into())], t0 + Duration::from_millis(20));
+    assert_eq!(count_accent_underlines(&shapes_first), 0);
+
+    // Home confirms 'a'.
+    snap.screen_rev = 2;
+    snap.lines = vec!["$ a".into()];
+    snap.cursor_col = 3;
+    let _ = mirror_state.apply_screen_snapshot(&snap);
+    assert!(handle.apply_mirror_state(&mirror_state));
+
+    // Second key 'b' followed by Space and 'c' are predicted and drawn with accent underlines!
+    let shapes_second = run_frame(
+        vec![
+            Event::Text("b".into()),
+            chord(egui::Key::Space, egui::Modifiers::NONE),
+            Event::Text(" ".into()),
+            Event::Text("c".into()),
+        ],
+        t0 + Duration::from_millis(160),
+    );
+    assert_eq!(count_accent_underlines(&shapes_second), 3);
+
+    // Home confirms "b c": underline overlay disappears.
+    snap.screen_rev = 3;
+    snap.lines = vec!["$ ab c".into()];
+    snap.cursor_col = 6;
+    let _ = mirror_state.apply_screen_snapshot(&snap);
+    assert!(handle.apply_mirror_state(&mirror_state));
+
+    let shapes_confirmed = run_frame(Vec::new(), t0 + Duration::from_millis(300));
+    assert_eq!(count_accent_underlines(&shapes_confirmed), 0);
 }

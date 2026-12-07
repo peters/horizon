@@ -47,6 +47,12 @@ pub(crate) fn handle_terminal_keyboard_input(
     }
 
     let emission = dispatch.forwarder.finish();
+    if !emission.bytes.is_empty()
+        && !dispatch.keyboard.input_blocked
+        && let Some(now) = dispatch.keyboard.predictive_echo_now
+    {
+        record_predicted_bytes(dispatch.terminal, &emission.bytes, now);
+    }
     write_or_block(
         dispatch.terminal,
         &emission.bytes,
@@ -85,6 +91,7 @@ impl KeyboardDispatch<'_, '_> {
                 if emission.clears_selection && !self.keyboard.input_blocked {
                     self.terminal.clear_selection();
                 }
+                self.record_predicted_text(text, &emission.bytes);
                 self.write_or_block(&emission.bytes);
             }
             egui::Event::Paste(text) => {
@@ -94,6 +101,7 @@ impl KeyboardDispatch<'_, '_> {
                     }
                 } else {
                     self.terminal.clear_selection();
+                    self.terminal.reset_mirror_predictor();
                     let bytes = input::paste_bytes(text, self.mode, true);
                     self.terminal.write_input(&bytes);
                 }
@@ -104,6 +112,7 @@ impl KeyboardDispatch<'_, '_> {
                 if self.keyboard.input_blocked {
                     *self.keyboard.input_blocked_triggered = true;
                 } else {
+                    self.terminal.reset_mirror_predictor();
                     self.keyboard
                         .clipboard_images
                         .persist(self.ui.ctx(), self.panel_id, image.clone());
@@ -111,6 +120,7 @@ impl KeyboardDispatch<'_, '_> {
             }
             egui::Event::Copy => {
                 if event.is_plain_ctrl_c_copy_command() {
+                    self.terminal.reset_mirror_predictor();
                     self.write_or_block(&[3]);
                 } else if let Some(text) = take_selection_for_copy(self.terminal) {
                     self.keyboard.primary_selection.copy(&text);
@@ -122,6 +132,7 @@ impl KeyboardDispatch<'_, '_> {
                     self.keyboard.primary_selection.copy(&text);
                     self.ui.ctx().copy_text(text);
                 }
+                self.terminal.reset_mirror_predictor();
                 self.write_or_block(&[24]);
             }
             // A clipboard or scrollback chord belongs to the terminal window,
@@ -149,6 +160,7 @@ impl KeyboardDispatch<'_, '_> {
                     }
                 } else {
                     let emission = self.forwarder.on_key(event, self.mode);
+                    self.record_predicted_key(*key, *pressed, *modifiers, &emission.bytes);
                     self.write_or_block(&emission.bytes);
                 }
             }
@@ -164,9 +176,42 @@ impl KeyboardDispatch<'_, '_> {
                         extra_modifiers,
                         self.mode,
                     );
+                    if !emission.bytes.is_empty() && pressed && self.keyboard.predictive_echo_now.is_some() {
+                        self.terminal.reset_mirror_predictor();
+                    }
                     self.write_or_block(&emission.bytes);
                 }
             }
+        }
+    }
+
+    fn record_predicted_text(&mut self, text: &str, bytes: &[u8]) {
+        if !bytes.is_empty()
+            && !self.keyboard.input_blocked
+            && let Some(now) = self.keyboard.predictive_echo_now
+        {
+            if bytes == text.as_bytes() {
+                self.terminal.record_mirror_predicted_text(text, now);
+            } else {
+                self.terminal.reset_mirror_predictor();
+            }
+        }
+    }
+
+    fn record_predicted_key(&mut self, key: Key, pressed: bool, modifiers: egui::Modifiers, bytes: &[u8]) {
+        if bytes.is_empty() || !pressed || self.keyboard.input_blocked {
+            return;
+        }
+        let Some(now) = self.keyboard.predictive_echo_now else {
+            return;
+        };
+        let no_mods = !modifiers.ctrl && !modifiers.alt && !modifiers.command;
+        if key == Key::Backspace && no_mods && !modifiers.shift {
+            self.terminal.record_mirror_predicted_backspace();
+        } else if no_mods {
+            record_predicted_bytes(self.terminal, bytes, now);
+        } else {
+            self.terminal.reset_mirror_predictor();
         }
     }
 
@@ -177,6 +222,17 @@ impl KeyboardDispatch<'_, '_> {
             self.keyboard.input_blocked,
             self.keyboard.input_blocked_triggered,
         );
+    }
+}
+
+fn record_predicted_bytes(terminal: &horizon_core::Terminal, bytes: &[u8], now: std::time::Instant) {
+    if let Ok(text) = std::str::from_utf8(bytes)
+        && !text.is_empty()
+        && text.chars().all(|ch| !ch.is_control())
+    {
+        terminal.record_mirror_predicted_text(text, now);
+    } else {
+        terminal.reset_mirror_predictor();
     }
 }
 
@@ -1055,6 +1111,7 @@ mod tests {
                     reconnect_requested: &mut reconnect_requested,
                     input_blocked: true,
                     input_blocked_triggered: &mut blocked_triggered,
+                    predictive_echo_now: None,
                 };
                 handle_terminal_keyboard_input(ui, egui::Id::unique("blocked-mirror"), &mut panel, &mut keyboard);
             })

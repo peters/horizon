@@ -332,9 +332,12 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   bracketed paste and the Kitty keyboard flags on each apply, then
   `input_mode_vt_bytes` builds fixed sequences for those bits only
   (`CSI ? 1 h`, `ESC =`, `CSI ? 2004 h`, `CSI = flags ; 1 u` with flags at most
-  31). The field cannot carry other escape sequences, mouse modes or text. The
-  modes change only how the away device encodes its own key presses and pastes
-  for the home terminal (`SYNC-73`).
+  31). Bit 8 (`INPUT_MODE_ALT_SCREEN`) records only a local boolean on the
+  mirror so predictive local echo stays off in full-screen programs. The field
+  cannot carry other escape sequences, mouse modes or text. The modes change
+  only how the away device encodes its own key presses and pastes for the home
+  terminal (`SYNC-73`) and whether local echo prediction is suppressed
+  (`SYNC-110`).
   The mirror stores a link on its cells. A click opens the URI with the same
   platform handler that a local terminal uses. The handler decides which
   schemes it supports. The label can differ from the target.
@@ -342,6 +345,18 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   panels keep the source terminal's exact `(rows, cols)` grid and scale only the
   rendered cell/font metrics inside the panel viewport without sending automatic
   resizes back to the source terminal.
+- **Predictive local echo uses only local key events and the local mirror, sends nothing new, and keeps no-echo input hidden.**
+  `EchoPredictor` (`crates/horizon-core/src/sync/predict.rs`) runs purely in
+  memory on the away device, bounded to `MAX_PREDICTIONS_PER_PANEL` (`64`)
+  entries per mirrored terminal panel, and defaults to off
+  (`sync.predictive_echo = false`). It sends no protocol frames and writes no
+  cache data. It reads only local key events and the sanitized local mirror
+  grid, starts in `PredictMode::Hidden` after any non-printable key, control or
+  modifier chord, paste, cursor move, resize, mismatch, expiry, or focus change,
+  and draws characters only after the home echoes the first character on the
+  line, so password prompts and other no-echo input never appear on screen.
+  Any untrusted mirror snapshot that disagrees with a prediction or changes the
+  cursor row drops all predictions and returns to `PredictMode::Hidden`.
 - **Sync UI keeps idle sessions zero-overhead, keeps token files private, keeps I/O off the UI thread, and isolates transient mirrors.**
   `SyncConfig` defaults to `enabled: true` (`HORIZON_SYNC_V2` and
   `HORIZON_SYNC_ENABLED` override in isolated or disabled runs),

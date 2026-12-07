@@ -469,6 +469,7 @@ impl HorizonApp {
                     |ui| {
                         let mut reconnect_requested = false;
                         let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
+                        let predictive_echo = self.mirror_predictive_echo_frame(panel_id, input_blocked);
                         let mut input_blocked_triggered = false;
                         let board = &mut self.board;
                         let terminal_grid_cache = &mut self.panel_render_caches.terminal_grid_cache;
@@ -513,6 +514,7 @@ impl HorizonApp {
                                     terminal_resize_locked,
                                     input_blocked,
                                     input_blocked_triggered: &mut input_blocked_triggered,
+                                    predictive_echo,
                                 },
                             ) {
                                 outcome.request_focus();

@@ -46,6 +46,25 @@ most one `horizon::sync::latency` info log line each 30 seconds while samples
 arrive. The Sync popover shows **Typing echo** and **Browser response** rows
 next to the hub round-trip reading and hides each row while it has no samples.
 
+An away device also supports opt-in predictive local echo for mirrored terminal
+panels (`sync.predictive_echo`, default `false`, `SYNC-110`). The **Predict typing**
+toggle sits next to the latency rows in the Sync popover and persists through
+`settings.sqlite` without restarting the subscriber connection. Predictions
+appear only when the setting is on, the panel accepts input (not blocked and not
+view-only), and the typing echo p50 (or hub round-trip time before samples
+exist) is at least 40 ms. The pure model in `crates/horizon-core/src/sync/predict.rs`
+keeps at most 64 pending predictions per panel and starts in a hidden state
+after Enter, Tab, Escape, any control or modifier key, paste, cursor move,
+resize, mismatch, expiry, or focus change: the first character is tracked but
+not drawn until the real mirror echo confirms both the cell character and cursor
+advance, which keeps password prompts and other no-echo input invisible.
+Confirmed predictions are removed; any mismatch, cursor row change, or age past
+`max(2 x typing echo p95, 1 s)` drops all predictions and returns to the hidden
+state. Predictions are suppressed in the alternate screen (`INPUT_MODE_ALT_SCREEN`),
+when the cursor is hidden, or when scrolled back. Visible predictions paint in
+the normal foreground with a theme accent underline and move the drawn cursor
+after the last prediction.
+
 ### 2. In-process hub on loopback and tailnet addresses only
 
 On a home, `SyncHomeService` (`crates/horizon-core/src/sync/home.rs`) runs
