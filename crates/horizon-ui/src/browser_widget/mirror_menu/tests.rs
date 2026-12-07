@@ -249,6 +249,30 @@ fn a_confirmed_switch_waits_for_the_published_engine_and_then_ends() {
 }
 
 #[test]
+fn an_engine_that_the_home_takes_back_leaves_the_menu_on_the_published_engine() {
+    // The home starts the new engine, cannot keep it, and goes back to the
+    // engine that the panel had.
+    let start = Instant::now();
+    let mut view = MirrorViewState::default();
+    view.engine_request_sent(BackendKind::FirefoxBidi, 11, start);
+    view.settle_engine_switch(SyncInputOutcome::Delivered, "", start);
+
+    assert_eq!(view.expire_engine_switch(Some(BackendKind::FirefoxBidi), start), None);
+    let back = start + Duration::from_secs(2);
+    assert_eq!(view.expire_engine_switch(Some(BackendKind::ChromiumCdp), back), None);
+    assert_eq!(view.switching_to(), None, "the menu waits for no engine");
+    assert_eq!(view.engine_error(), None);
+    assert!(!view.has_engine_work());
+
+    view.request_engine(BackendKind::FirefoxBidi);
+    assert_eq!(
+        view.take_engine_request(),
+        Some(BackendKind::FirefoxBidi),
+        "the user can choose the engine again"
+    );
+}
+
+#[test]
 fn a_confirmed_switch_that_the_home_never_publishes_ends_after_the_grace_time() {
     let start = Instant::now();
     let mut view = MirrorViewState::default();
