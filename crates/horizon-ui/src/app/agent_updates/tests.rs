@@ -53,13 +53,18 @@ fn working(app: &mut HorizonApp, panel_id: PanelId) {
         .observe_working(&local_id, true, false, current_unix_millis());
 }
 
-fn outdated(app: &HorizonApp, panel_id: PanelId, executable: &str) -> (AgentUpdateProbe, OutdatedProgram) {
-    let probe = AgentUpdateProbe::of(app.board.panel(panel_id).expect("panel")).expect("probe");
+fn outdated(app: &HorizonApp, panel_id: PanelId, executable: &str) -> (AgentUpdateProbe, Option<OutdatedProgram>) {
+    let (probe, _) = current(app, panel_id);
     let program = OutdatedProgram {
         pid: probe.root_pid(),
         executable: PathBuf::from(executable),
     };
-    (probe, program)
+    (probe, Some(program))
+}
+
+fn current(app: &HorizonApp, panel_id: PanelId) -> (AgentUpdateProbe, Option<OutdatedProgram>) {
+    let probe = AgentUpdateProbe::of(app.board.panel(panel_id).expect("panel")).expect("probe");
+    (probe, None)
 }
 
 #[test]
@@ -81,6 +86,33 @@ fn an_idle_panel_on_an_older_program_restarts_once_for_each_program() {
 
     app.restart_outdated_agents(vec![outdated(&app, panel_id, "/old/claude-2")]);
     assert_eq!(app.panels_to_restart, vec![panel_id]);
+    app.panels_to_restart.clear();
+    end_board_programs(&mut app);
+}
+
+#[test]
+fn a_second_update_in_place_restarts_the_panel_again() {
+    let (temp, mut app) = test_app();
+    let panel_id = standin_claude(&mut app, temp.path());
+    ended_turn(&mut app, panel_id, Duration::from_mins(3));
+    let replaced = "/opt/agent/claude (deleted)";
+
+    app.restart_outdated_agents(vec![outdated(&app, panel_id, replaced)]);
+    assert_eq!(app.panels_to_restart, vec![panel_id]);
+    app.panels_to_restart.clear();
+
+    app.restart_outdated_agents(vec![current(&app, panel_id)]);
+    assert!(
+        app.agent_updates.restarted_from.is_empty(),
+        "a current program ends the guard"
+    );
+
+    app.restart_outdated_agents(vec![outdated(&app, panel_id, replaced)]);
+    assert_eq!(
+        app.panels_to_restart,
+        vec![panel_id],
+        "the next update in place shows the same path and restarts the panel again"
+    );
     app.panels_to_restart.clear();
     end_board_programs(&mut app);
 }

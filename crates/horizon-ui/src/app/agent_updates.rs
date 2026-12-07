@@ -32,8 +32,9 @@ pub(crate) struct AgentUpdateRestarts {
     next_check: Option<Instant>,
     checking: bool,
     /// The program that each panel ran when the home restarted it for an
-    /// update. A panel restarts again only for another program, so an update
-    /// that does not take cannot restart it in a loop.
+    /// update, until a check finds the panel on the current program. While it
+    /// is kept, the panel restarts again only for another program, so an
+    /// update that does not take cannot restart it in a loop.
     restarted_from: HashMap<PanelId, PathBuf>,
     /// Whether the focused panel waits: true in a window that draws.
     focus_waits: bool,
@@ -88,25 +89,36 @@ impl HorizonApp {
             move || {
                 probes
                     .into_iter()
-                    .filter_map(|probe| probe.outdated_program().map(|outdated| (probe, outdated)))
+                    .map(|probe| {
+                        let outdated = probe.outdated_program();
+                        (probe, outdated)
+                    })
                     .collect::<Vec<_>>()
             },
-            |found| !found.is_empty(),
-            |app, found| app.restart_outdated_agents(found.unwrap_or_default()),
+            |checked| checked.iter().any(|(_, outdated)| outdated.is_some()),
+            |app, checked| app.restart_outdated_agents(checked.unwrap_or_default()),
         );
     }
 
-    fn restart_outdated_agents(&mut self, found: Vec<(AgentUpdateProbe, OutdatedProgram)>) {
+    /// Applies a check: `checked` holds each probe with the older program
+    /// that its panel runs, or `None` when the panel runs the current one.
+    fn restart_outdated_agents(&mut self, checked: Vec<(AgentUpdateProbe, Option<OutdatedProgram>)>) {
         self.agent_updates.checking = false;
+        let (found, current): (Vec<_>, Vec<_>) = checked.into_iter().partition(|(_, outdated)| outdated.is_some());
         tracing::debug!(outdated = found.len(), "the agent program check ended");
         if self.browser_create_host.io.applying_stale() {
             return;
         }
         let board = &self.board;
-        self.agent_updates
-            .restarted_from
-            .retain(|panel_id, _| board.panel(*panel_id).is_some());
-        for (probe, outdated) in found {
+        let restarted_from = &mut self.agent_updates.restarted_from;
+        restarted_from.retain(|panel_id, _| board.panel(*panel_id).is_some());
+        for (probe, _) in current {
+            restarted_from.remove(&probe.panel_id);
+        }
+        for (probe, outdated) in found
+            .into_iter()
+            .filter_map(|(probe, outdated)| Some((probe, outdated?)))
+        {
             let still_the_same = self.board.panel(probe.panel_id).is_some_and(|panel| {
                 self.may_restart_for_update(panel) && AgentUpdateProbe::of(panel) == Some(probe.clone())
             });
