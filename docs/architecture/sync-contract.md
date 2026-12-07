@@ -76,6 +76,7 @@ The automated checks for `SYNC-85` use the candidate based on `790611d785`.
 | `BRIEF-nn` | A task of [the agent brief procedure](../testing/procedures/sync-agent-brief.md). |
 | `PROMPT-nn` | A task of [the prompt detail procedure](../testing/procedures/sync-prompt-detail.md). |
 | `DEVVID-nn` | A task of [the device video relay procedure](../testing/procedures/sync-device-video-relay.md). |
+| `LAT-nn` | A task of [the sync input latency metrics procedure](../testing/procedures/sync-latency-metrics.md). |
 | Real | A comparison of a real home board with the catalog that the hub serves. |
 | Setup | Seen one time while the test setup was made. No repeatable check exists. |
 | None | No check exists. The change that builds the function adds one. |
@@ -155,6 +156,8 @@ The initial size check for SYNC-25 uses this change on `e35ab3b72`.
 | SYNC-39 | The toolbar control shows when sync is configured but the hub refuses the connection. | [`SYNC-UI-09`](../testing/procedures/sync-ui-v2.md) | Pass |
 | SYNC-40 | With an empty hub URL, Horizon starts no sync thread and writes no sync file. | [`SYNC-UI-01`](../testing/procedures/sync-ui-v2.md) | Pass |
 | SYNC-71 | An away device shows the round-trip time to its hub and up to 15 minutes of answered pings, missed pings and interruptions. Reconnecting to the same hub keeps this history. | [`AWAY-LATENCY`](../testing/procedures/sync-away-screens.md), `sync_hub_latency_observes_real_pongs_and_retains_the_outage_after_retry` | Pass |
+| SYNC-101 | An away device measures typing echo (from queued terminal input to the first mirror change), hub delivery time from `InputStatus`, browser response (from click, key, text insert or wheel to the next browser frame), and watched browser frame rate on its local monotonic clock. It keeps a 60-second and 200-sample rolling window with p50, p95, max and count, ignores expired or rejected inputs, caps pending inputs at 32 per panel, resets pending state on disconnect and reconnect, and writes at most one `horizon::sync::latency` info log line each 30 seconds while samples arrive. | [`LAT-01`..`LAT-05`](../testing/procedures/sync-latency-metrics.md), `typing_echo_matches_oldest_unmatched_per_panel_and_records_delivery`, `expired_and_rejected_inputs_are_ignored`, `per_panel_pending_list_is_capped_and_drops_oldest`, `reconnect_and_disconnect_reset_pending_inputs`, `rolling_window_bounds_age_and_sample_count_and_computes_percentiles`, `browser_response_and_watched_fps_track_actions_and_prune_unwatched`, `log_summary_is_rate_limited_to_at_most_once_per_30_seconds`, `sync_typing_echo_and_delivery_reflect_injected_round_trip_delay` | Pass |
+| SYNC-102 | The Sync popover on an away device shows **Typing echo** and **Browser response** rows with p50, p95 and watched browser frame rate next to the hub round-trip reading. Each row stays hidden while it has no samples, and the UI reads a precomputed snapshot with no per-frame sample sort or allocation. | [`LAT-02`, `LAT-03`, `LAT-06`](../testing/procedures/sync-latency-metrics.md), `input_latency_rows_hide_when_empty_and_show_when_sampled` | Pass |
 
 The check for SYNC-71 uses the candidate based on `01faf0543`.
 

@@ -150,7 +150,7 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
             if let Some(act) = &active_snap {
                 if let Some(sub) = &app.sync.pub_sub.1 {
                     paint_thin_divider(ui);
-                    latency::show_compact(ui, &sub.hub_latency(), &act.home.name);
+                    latency::show_compact(ui, &sub.hub_latency(), &sub.input_latency(), &act.home.name);
                 }
                 dismissed::render_dismissed_mirrors_row(ui, &dismissed_rows, &mut action);
                 paint_thin_divider(ui);
