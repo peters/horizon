@@ -120,6 +120,7 @@ pub(super) struct SyncController {
     away_fitted_panels: HashMap<PanelId, actions::AwayFitLease>,
     remote_panel_sizes: HashMap<PanelId, [f32; 2]>,
     geometry_holds: geometry_hold::GeometryHolds,
+    remote_tidy: Option<actions::RemoteTidy>,
 }
 
 impl SyncController {
@@ -359,6 +360,7 @@ impl SyncController {
     }
 
     pub(super) fn clear_mirrors(&mut self, board: &mut Board) {
+        self.remote_tidy = None;
         actions::release_away_fit_leases_with_sub(self.pub_sub.1.as_ref(), &mut self.away_fitted_panels);
         for ((nid, pid), &(panel_id, _, _)) in &self.panels {
             if let Some(sub) = &self.pub_sub.1

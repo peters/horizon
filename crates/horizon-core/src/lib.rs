@@ -58,7 +58,8 @@ pub use alacritty_terminal::selection::SelectionType;
 pub use attention::{Attention, AttentionBoard, AttentionTarget, Waiting, current_unix_millis, next_attention_target};
 pub use board::{
     Board, BoardProcessOutput, ForcedBrowserShutdownStatus, OrphanedRemoteHold, ShutdownProgress, WorkspaceAlignment,
-    WorkspaceDockSide, WorkspaceLayout, WorkspaceTidy,
+    WorkspaceDockSide, WorkspaceLayout, WorkspaceTidy, WorkspaceTidyGeometry, WorkspaceTidyPlacement,
+    plan_workspace_tidy_row,
 };
 pub use config::{
     AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, FeaturesConfig, MAX_SAVED_HOMES, OverlaysConfig,

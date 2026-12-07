@@ -7,6 +7,8 @@ pub(in crate::app::sync) mod fit_lease;
 mod machines;
 mod mirror_engine;
 mod model_switch;
+mod workspace_tidy;
+pub(in crate::app::sync) use workspace_tidy::RemoteTidy;
 #[cfg(test)]
 mod tests;
 

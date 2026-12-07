@@ -95,13 +95,29 @@ in sidebar order.
 
 ### 6.5 TIDY-05 — Mirror workspace (Device Sync)
 
-Do this task only on a **Full access** away device with a paired home.
+Use a paired **Full access** device for the first two steps and a **View & approve** device for the last step.
 
-1. On the away device, push **Ctrl+Shift+A**.
+1. On the home, give the first workspace two panels, move its second panel
+   below the first and move two other workspaces far apart with different top
+   edges. Select the home board on the away device and push **Ctrl+Shift+A**.
 
-   Result: The home arranges each mirror workspace with its layout, and the
-   away device shows the same layout after the next board update. A session
-   load on the away device does not change the layout on the home.
+   Result: The home arranges the panels, then puts the three workspace frames
+   in board order with a common top edge and 80 canvas points between frames.
+   The next board update shows the same row on the away device. Its active
+   workspace stays in view. Shrink the away window until the workspace frame
+   is taller than the canvas and press the shortcut again. The workspace
+   title stays visible at the same zoom, and the row keeps its spacing.
+
+2. Select the local board and tidy it. Return to the home board, then restart
+   the away device and open the home board again.
+
+   Result: The home still publishes the same row. A local tidy and a session
+   load arrange only local workspaces.
+
+3. Try the remote shortcut with a **View & approve** role.
+
+   Result: Horizon explains that the board requires **Full access**. The home
+   keeps its positions.
 
 ## 7. Pass criteria
 
