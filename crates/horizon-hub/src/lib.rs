@@ -15,6 +15,7 @@ mod auth;
 mod browser;
 mod device;
 mod folder_list;
+mod frame_relay;
 mod network_share;
 mod panel_file;
 mod probe;
