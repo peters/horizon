@@ -32,7 +32,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   Git dependency. `logical_line.rs` assembles the text under a grid point from
   soft-wrapped rows and from URL rows a program hard-wrapped; its row-shape
   heuristics are tested under `logical_line/tests/`. `links.rs` finds the OSC 8
-  hyperlink, URL or path at a column, and `search.rs` matches a literal or regex
+  hyperlink, URL or path at a column, `wrapped_path.rs` holds the rule for a
+  path that a program wrapped across rows (the visible-path check of
+  horizon-core uses the same rule), and `search.rs` matches a literal or regex
   query in lines of text for `search_board` of horizon-core.
 
 ### `horizon-sync-protocol`

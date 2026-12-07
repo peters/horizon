@@ -253,6 +253,24 @@ Linux machine with Xvfb. Use synthetic files only.
     Result: The window opens with the name `diagram.png` and the buttons
     **Save to Downloads** and **Open in the image viewer**. Push Esc.
 
+15. Run this command in the home panel. The shell must be `bash` or `zsh`.
+    The command prints the path as a program that wraps its own text prints
+    it: the first row stops 2 columns before the right edge, and the second
+    row starts after 2 blank columns.
+
+    ```sh
+    clear; p=$(ls -d ~/pictures/a-long*/diagram.png); c=$(($(tput cols) - 2)); printf '%s\n  %s\n' "${p:0:c}" "${p:c} is the picture"
+    ```
+
+    Result: The panel shows the path on two rows. The second row starts
+    with 2 blank columns and ends with ` is the picture`.
+
+16. Hold Ctrl and click the part of the path on the second row. Then push
+    Esc, hold Ctrl and click the part of the path on the first row.
+
+    Result: Each click opens the window with the name `diagram.png` and the
+    buttons **Save to Downloads** and **Open in the image viewer**. Push Esc.
+
 ### 6.2 FOPEN-02 — Files that the home does not send
 
 1. Hold Ctrl and click the path of `notes.txt`.
@@ -335,7 +353,7 @@ Linux machine with Xvfb. Use synthetic files only.
 ## 7. Pass criteria
 
 - FOPEN-01 to FOPEN-04 give the results above.
-- `cargo nextest run -p horizon-terminal -p horizon-core -p horizon-ui -- sync_fetch_handle sync_file_open sync_file_preview picture_preview sync_mirror_click full_rows_join`
+- `cargo nextest run -p horizon-terminal -p horizon-core -p horizon-ui -- sync_fetch_handle sync_file_open sync_file_preview picture_preview sync_mirror_click full_rows_join wrapped_path`
   passes.
 
 ## 8. Cleanup

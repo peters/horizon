@@ -12,6 +12,8 @@ use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::term::Term;
 use alacritty_terminal::term::cell::{Cell, Flags};
 
+use crate::wrapped_path::path_continues_on_next_row;
+
 /// Hard line breaks followed from the clicked row in each direction.
 const MAX_HARD_WRAPPED_ROWS: usize = 64;
 /// Blank columns a wrapping program may leave after a URL segment that fills
@@ -43,7 +45,9 @@ pub(crate) enum RowJoin {
     UrlHardWraps,
     /// Also join each row that has text in its last column with the row
     /// below it. A grid that is a copy of a different terminal does not
-    /// record where that terminal soft-wrapped a line.
+    /// record where that terminal soft-wrapped a line. A row that ends
+    /// inside a path that a program wrapped also joins the row below it,
+    /// see [`path_continues_on_next_row`].
     FullRows,
 }
 
@@ -155,6 +159,10 @@ fn joint_after(grid: &Grid<Cell>, cols: usize, line: Line, join: RowJoin) -> Opt
         return Some(Joint::Soft);
     }
     if join == RowJoin::FullRows {
+        // A program that wraps its own text indents the next row. That indentation is not path text.
+        if path_continues_on_next_row(grid, cols, line) {
+            return Some(Joint::Hard);
+        }
         return (!is_blank(&grid[line][Column(cols - 1)])).then_some(Joint::Full);
     }
     (join == RowJoin::UrlHardWraps && url_continues_on_next_row(grid, cols, line)).then_some(Joint::Hard)
@@ -479,19 +487,19 @@ fn contains_scheme_separator(chars: impl Iterator<Item = char>) -> bool {
     false
 }
 
-fn row_chars(row: &Row<Cell>, columns: Range<usize>) -> impl Iterator<Item = char> + Clone + '_ {
+pub(crate) fn row_chars(row: &Row<Cell>, columns: Range<usize>) -> impl Iterator<Item = char> + Clone + '_ {
     columns.map(move |column| row[Column(column)].c)
 }
 
-fn first_content_column(row: &Row<Cell>, cols: usize) -> Option<usize> {
+pub(crate) fn first_content_column(row: &Row<Cell>, cols: usize) -> Option<usize> {
     (0..cols).find(|&column| !is_blank(&row[Column(column)]))
 }
 
-fn last_content_column(row: &Row<Cell>, cols: usize) -> Option<usize> {
+pub(crate) fn last_content_column(row: &Row<Cell>, cols: usize) -> Option<usize> {
     (0..cols).rev().find(|&column| !is_blank(&row[Column(column)]))
 }
 
-fn is_blank(cell: &Cell) -> bool {
+pub(crate) fn is_blank(cell: &Cell) -> bool {
     matches!(cell.c, ' ' | '\t')
 }
 
