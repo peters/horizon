@@ -129,8 +129,10 @@ library is absent or a watcher does not support H.264.
 4. Show continuous motion on the device panel for 30 seconds and count the H.264
    frames that the away device receives.
 
-   Result: With the default settings and a watcher that asks for 30 fps, the away
-   device receives 27 or more frames each second on average.
+   Result: The away device receives 90 percent or more of the frames that the device
+   panel gets from its VNC server. The rate of the device panel is its own `fps`
+   control (default `20`, maximum `30`), so with the default settings and a watcher
+   that asks for 30 fps the away device receives 18 or more frames each second.
 
 5. Connect a watcher that does not advertise `device-video-v1` or asks for JPEG.
 

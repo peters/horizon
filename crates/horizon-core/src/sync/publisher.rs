@@ -22,12 +22,12 @@ use super::agent_models::AgentModelCache;
 use super::browser::BrowserFrameExporter;
 use super::device::{DeviceFrameExporter, device_video_advert_is_stale, dispatch_device_action};
 use super::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, FolderListNodeService};
-use super::frame_pacing::{publisher_read_poll, read_wait};
+use super::frame_pacing::{earliest_wait, publisher_read_poll, read_wait};
 use super::panel_file::PanelFileNodeService;
 use super::{
-    MAX_INBOUND_BOARD_ACTIONS, PROMPT_SUBMIT_ENTER_DELAY, PublisherSlot, SyncActivePrompt,
-    SyncInboundBoardAction, SyncNodeCatalog, SyncPanelRegistration, SyncPublisherConfig, connect_node_ws,
-    next_backoff_delay, send_payload, split_prompt_submit_bytes,
+    MAX_INBOUND_BOARD_ACTIONS, PROMPT_SUBMIT_ENTER_DELAY, PublisherSlot, SyncActivePrompt, SyncInboundBoardAction,
+    SyncNodeCatalog, SyncPanelRegistration, SyncPublisherConfig, connect_node_ws, next_backoff_delay, send_payload,
+    split_prompt_submit_bytes,
 };
 use crate::current_unix_millis;
 use crate::terminal::GridScrollTracker;
@@ -473,12 +473,10 @@ impl SessionCtx<'_> {
     /// The time until the publisher must look at a browser page or an H.264 device panel
     /// again, so that a stream keeps its frame rate. `None` gives the usual poll time.
     fn next_frame_wait(&self, now: Instant) -> Option<Duration> {
-        let browser = self.rt.browser_exporter.next_frame_wait(now);
-        let device = self.rt.device_exporter.next_h264_frame_due_in(now);
-        match (browser, device) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (wait, None) | (None, wait) => wait,
-        }
+        earliest_wait(
+            self.rt.browser_exporter.next_frame_wait(now),
+            self.rt.device_exporter.next_h264_frame_due_in(now),
+        )
     }
 
     fn read_inbound_step(&mut self, last_rx: &mut Instant) -> bool {
