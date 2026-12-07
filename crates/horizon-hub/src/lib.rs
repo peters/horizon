@@ -15,6 +15,7 @@ mod auth;
 mod browser;
 mod device;
 mod folder_list;
+mod network_share;
 mod panel_file;
 mod probe;
 mod queue;
@@ -38,6 +39,7 @@ use tungstenite::http::{HeaderValue, Request};
 use tungstenite::protocol::WebSocketConfig;
 use zeroize::Zeroizing;
 
+pub use self::network_share::{NetworkShareStatus, NetworkStream, NetworkStreamOpenError};
 pub use self::self_revoke::{HOME_LOCAL_DEVICE_ID, is_internal_home_publisher};
 pub use self::server::{HubHandle, start_hub};
 pub use self::store::HubStore;

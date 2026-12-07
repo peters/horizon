@@ -10,11 +10,11 @@ use std::time::{Duration, Instant};
 use horizon_sync_protocol::{
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
     CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_SELF_REVOKE_V1,
-    CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
-    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, EnvelopePayload, Hello, InputAck,
-    MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest,
-    Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame,
-    encode_envelope,
+    CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_NETWORK_SHARE_V1,
+    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole,
+    EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk,
+    PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome,
+    decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
@@ -32,6 +32,11 @@ use crate::folder_list::{
     handle_folder_list_reply, handle_folder_list_request, on_client_disconnect as on_folder_list_client_disconnect,
     on_node_disconnect as on_folder_list_node_disconnect,
 };
+use crate::network_share::{
+    collect_network_share_outbound, handle_network_share_offer, handle_network_stream_close,
+    handle_network_stream_data, handle_network_stream_result, handle_network_stream_window,
+    on_client_disconnect as on_network_share_client_disconnect,
+};
 use crate::panel_file::{
     FileOperation, handle_panel_file_chunk, handle_panel_file_chunk_ack, handle_panel_file_request, handle_upload,
     handle_upload_reply, on_client_disconnect as on_panel_file_client_disconnect,
@@ -45,6 +50,7 @@ use crate::server::{
 use crate::{DeviceInfo, Result, unix_now_ms, ws_transport_config};
 
 const MAX_CONTROL_QUEUE: usize = 512;
+pub(crate) const MAX_NETWORK_CONTROL_QUEUE: usize = 256;
 const POLL_READ_TIMEOUT: Duration = Duration::from_millis(15);
 
 const fn env_of(payload: EnvelopePayload) -> SyncEnvelope {
@@ -53,6 +59,7 @@ const fn env_of(payload: EnvelopePayload) -> SyncEnvelope {
 
 pub(crate) struct SessionSlot {
     pub(crate) device_id: String,
+    pub(crate) display_name: String,
     token_sha256: [u8; 32],
     pub(crate) role: DeviceRole,
     pub(crate) has_node_grant: bool,
@@ -63,6 +70,7 @@ pub(crate) struct SessionSlot {
     pub(crate) cursors: HashMap<(String, String), PanelSyncCursor>,
     pub(crate) dispatched_inputs: HashSet<(String, u64)>,
     pub(crate) control_queue: VecDeque<SyncEnvelope>,
+    pub(crate) network_control: VecDeque<EnvelopePayload>,
     input_status: input_status::InputStatusDelivery,
     pub(crate) coalesced_screens: HashMap<(String, String), ScreenSnapshot>,
     pub(crate) browser: BrowserSlotState,
@@ -73,12 +81,14 @@ pub(crate) struct SessionSlot {
 impl SessionSlot {
     fn new(
         auth: &AuthenticatedDevice,
+        display_name: String,
         node_id: Option<String>,
         capabilities: HashSet<String>,
         disconnect: Arc<AtomicBool>,
     ) -> Self {
         Self {
             device_id: auth.info.device_id.clone(),
+            display_name,
             token_sha256: auth.token_sha256,
             role: auth.info.role,
             has_node_grant: !auth.info.node_id.is_empty(),
@@ -89,6 +99,7 @@ impl SessionSlot {
             cursors: HashMap::new(),
             dispatched_inputs: HashSet::new(),
             control_queue: VecDeque::new(),
+            network_control: VecDeque::new(),
             input_status: input_status::InputStatusDelivery::default(),
             coalesced_screens: HashMap::new(),
             browser: BrowserSlotState::default(),
@@ -100,6 +111,16 @@ impl SessionSlot {
     pub(crate) fn push_control(&mut self, payload: EnvelopePayload) {
         if self.control_queue.len() < MAX_CONTROL_QUEUE {
             self.control_queue.push_back(env_of(payload));
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn push_network_control(&mut self, payload: EnvelopePayload) -> bool {
+        if self.network_control.len() < MAX_NETWORK_CONTROL_QUEUE {
+            self.network_control.push_back(payload);
+            true
+        } else {
+            false
         }
     }
 
@@ -256,6 +277,7 @@ fn register_session(
         CAPABILITY_DEVICE_FRAMES_V1.into(),
         CAPABILITY_DEVICE_SELF_REVOKE_V1.into(),
         CAPABILITY_FOLDER_LIST_V1.into(),
+        CAPABILITY_NETWORK_SHARE_V1.into(),
         CAPABILITY_PANEL_FILE_FETCH_V1.into(),
     ];
     if dev.role == DeviceRole::Full && !dev.node_id.is_empty() {
@@ -270,7 +292,12 @@ fn register_session(
     if peer_caps.contains(CAPABILITY_PANEL_FILE_TRANSFER_V1) {
         caps.push(CAPABILITY_PANEL_FILE_TRANSFER_V1.into());
     }
-    let mut slot = SessionSlot::new(auth, node_opt.clone(), peer_caps, disconnect);
+    let display_name = if dev.display_name.is_empty() {
+        hello.display_name.clone()
+    } else {
+        dev.display_name.clone()
+    };
+    let mut slot = SessionSlot::new(auth, display_name, node_opt.clone(), peer_caps, disconnect);
     slot.push_control(EnvelopePayload::Welcome(Welcome {
         protocol_version: PROTOCOL_VERSION,
         store_id: st.store.store_id().into(),
@@ -473,6 +500,7 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Result<Vec<Sy
             out.push(env_of(EnvelopePayload::PanelFileChunk(chunk)));
         }
     }
+    collect_network_share_outbound(st, conn_id, &mut out);
     Ok(out)
 }
 
@@ -650,9 +678,23 @@ fn dispatch_payload(
         EnvelopePayload::FolderListReply(reply) if owned.is_some() => {
             return handle_folder_list_reply(st, owned, reply);
         }
-        _ => return false,
+        other => return dispatch_network_share_payload(st, cid, owned, other),
     }
     true
+}
+
+fn dispatch_network_share_payload(st: &mut HubState, cid: u64, owned: Option<&str>, payload: EnvelopePayload) -> bool {
+    if owned.is_some() {
+        return false;
+    }
+    match payload {
+        EnvelopePayload::NetworkShareOffer(offer) => handle_network_share_offer(st, cid, offer),
+        EnvelopePayload::NetworkStreamResult(res) => handle_network_stream_result(st, cid, res),
+        EnvelopePayload::NetworkStreamData(data) => handle_network_stream_data(st, cid, &data),
+        EnvelopePayload::NetworkStreamWindow(win) => handle_network_stream_window(st, cid, win),
+        EnvelopePayload::NetworkStreamClose(close) => handle_network_stream_close(st, cid, close),
+        _ => false,
+    }
 }
 
 fn touch_session_device(shared: &Arc<SharedHub>, conn_id: u64) {
@@ -673,6 +715,7 @@ fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
         let _ = st.store.touch_device_seen(&slot.device_id, now_ms);
         on_panel_file_client_disconnect(&mut st, conn_id);
         on_folder_list_client_disconnect(&mut st, conn_id);
+        on_network_share_client_disconnect(&mut st, conn_id);
         let watched = slot.browser.watched_keys();
         if !watched.is_empty() {
             recompute_browser_demands(&mut st, watched);

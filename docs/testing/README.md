@@ -44,6 +44,7 @@ documents that are not yet STE.
 | [home-agent-updates](procedures/home-agent-updates.md) | Nightly update of the agent programs on a home, and the count of agents on an older program (`AU-1` to `AU-4`) | none |
 | [home-recovery](procedures/home-recovery.md) | Recovery of a cloud home: restart, unlock partners, restore drill, takeover, update and rollback, away devices (`REC-01` to `REC-32`) | rents compute |
 | [horizon-mcp-skills](procedures/horizon-mcp-skills.md) | Horizon MCP skill coverage and installation | none |
+| [network-share](procedures/network-share.md) | Relay of TCP streams through an away device that shares its local network (`SYNC-97`, `NETSHARE-01` to `NETSHARE-04`) | none |
 | [keep-running-when-closed](procedures/keep-running-when-closed.md) | Main-window close modal, hidden keep-running mode, and second-start wake | none |
 | [machine-mcp-and-sidebar](procedures/machine-mcp-and-sidebar.md) | Public machine MCP tool and live sidebar Machines section | none |
 | [machine-tmux-sessions](procedures/machine-tmux-sessions.md) | Remote machine tmux session watcher, sidebar sub-rows, one-click attach, and unfocused notifications | none |

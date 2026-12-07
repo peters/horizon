@@ -510,6 +510,49 @@ for authorization or execution. Older peers ignore fields `32` to `34`, and an
 older peer or separate hub that enforces the previous 4-line cap truncates a
 question with more than 3 options to 4 lines (`SYNC-86`).
 
+### 17. Away-device local network share
+
+An away device with the **Full access** role can share the local private network
+that it is on with the home so agents on the home can reach TCP services on that
+network (`SYNC-97`, `SYNC-98`). The hub advertises `network-share-v1` in
+`Welcome.capabilities`, and a sharing away device advertises `network-share-v1`
+in `Hello.capabilities`.
+
+The wire contract adds six `SyncEnvelope` entries after field `71`:
+`NetworkShareOffer` (field `80`), `NetworkStreamOpen` (field `81`),
+`NetworkStreamResult` (field `82`), `NetworkStreamData` (field `83`),
+`NetworkStreamWindow` (field `84`), and `NetworkStreamClose` (field `85`).
+`NetworkStreamResult` goes from the device to the hub only;
+`NetworkStreamOpen` goes from the hub to the device only; data, window, and
+close frames go both ways. `NetworkShareOffer` goes from the device to the hub,
+with one hub-to-device case: when the hub ends the active share for a reason
+the sharing device did not cause (home stop, replacement by another device, hub
+stop, or control overflow if the session still lives), the hub sends
+`NetworkShareOffer { active: false }` with an empty label and no ranges to the
+sharing device after the `NetworkStreamClose` messages of its streams. The hub
+does not send `NetworkShareOffer { active: false }` when the device itself sent
+`active = false`, when its session closed, or when the device was revoked (its
+sessions close).
+
+Scope is checked two times. Protocol validation and the hub accept an active
+offer only when it lists 1 to 8 private CIDR ranges inside `10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, or `fc00::/7`, with a
+prefix of at least `/16` for IPv4 and `/48` for IPv6 (`100.64.0.0/10`, loopback,
+link-local IPv6, multicast, and public ranges are refused). The hub opens a
+stream to an IP literal only when the address is inside the offered ranges and
+forwards DNS names to the sharing device, which resolves names on its network
+and acts as the final authority.
+
+Only one away device shares at a time for one home. A new active offer replaces
+the earlier share and closes its streams. The hub enforces at most 16 concurrent
+streams, at most `32_768` bytes per `NetworkStreamData` frame, a `262_144`-byte
+initial credit window in each direction, and a 10-second connect timeout.
+Per-stream bounded buffers isolate slow local readers from the hub session loop
+and from other streams. The share ends and every stream closes when the device
+sends `active = false`, its session closes, the device is revoked, or the home
+stops the share. The local loopback SOCKS5 proxy, home setting, and
+`horizon home network` CLI commands (`SYNC-98`) follow in the next change.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the

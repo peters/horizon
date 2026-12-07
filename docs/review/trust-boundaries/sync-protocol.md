@@ -13,6 +13,7 @@ mirror reducers. The files live in
 `crates/horizon-sync-protocol/src/board_action.rs`,
 `crates/horizon-sync-protocol/src/browser.rs`,
 `crates/horizon-sync-protocol/src/device.rs`,
+`crates/horizon-sync-protocol/src/network_share.rs`,
 `crates/horizon-sync-protocol/src/pairing_code.rs`,
 `crates/horizon-sync-protocol/src/panel_file.rs`,
 `crates/horizon-sync-protocol/src/sanitize.rs`,
@@ -314,6 +315,18 @@ The capability `panel-file-transfer-v1` adds an upload chunk, its reply and a pa
 ## Device self-revoke
 
 `CAPABILITY_DEVICE_SELF_REVOKE_V1` (`"device-self-revoke-v1"`) declares support for `DeviceSelfRevoke` (field `70`) and `DeviceSelfRevokeResult` (field `71`). `DeviceSelfRevoke` carries no `device_id`, so a peer cannot name another device on the wire. `DeviceSelfRevokeResult` carries one `bool revoked` field. An older peer that does not know field `70` skips the unknown tag, decodes an empty `SyncEnvelope`, and refuses the frame with `WireCodecError::EmptyEnvelope`.
+
+## Network share
+
+`CAPABILITY_NETWORK_SHARE_V1` (`"network-share-v1"`) declares support for `NetworkShareOffer` (field `80`), `NetworkStreamOpen` (field `81`), `NetworkStreamResult` (field `82`), `NetworkStreamData` (field `83`), `NetworkStreamWindow` (field `84`), and `NetworkStreamClose` (field `85`). Every frame, CIDR string, host string, and payload byte is untrusted input.
+
+- Direction: `NetworkStreamResult` goes from the device to the hub only; `NetworkStreamOpen` goes from the hub to the device only; `NetworkStreamData`, `NetworkStreamWindow`, and `NetworkStreamClose` go both ways. `NetworkShareOffer` goes from the device to the hub, except that the hub sends `NetworkShareOffer { active: false }` with an empty label and no ranges to the sharing device (after `NetworkStreamClose` for its streams) when the hub ends the share for a reason the device did not cause (home stop, replacement by another device, hub stop, or control overflow if the session still lives). This is the only hub-to-device `NetworkShareOffer`; the hub does not send it when the device itself sent `active = false`, when its session closed, or when the device was revoked.
+- `sanitize_network_share_offer` cleans `label` with `sanitize_label` (`MAX_LABEL_CHARS`), caps `cidrs` at `MAX_NETWORK_SHARE_CIDRS` (`8`), and when `active` is `true` requires 1 to 8 private ranges parsed by `parse_private_cidr` (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16` with prefix `/16`..=`/32`, or `fc00::/7` with prefix `/48`..=`/128`; `100.64.0.0/10`, loopback, link-local IPv6, multicast, and public ranges are refused). When `active` is `false`, `cidrs` is cleared.
+- `sanitize_network_stream_open` requires `stream_id > 0`, `port` in `1..=65535`, and a valid IP literal or ASCII DNS hostname of `1..=253` bytes (`validate_network_stream_host`).
+- `sanitize_network_stream_result` requires `stream_id > 0` and maps unknown `NetworkStreamOutcome` numbers to `Unspecified`.
+- `sanitize_network_stream_data` requires `stream_id > 0` and `1..=32_768` bytes (`MAX_NETWORK_STREAM_DATA_BYTES`).
+- `sanitize_network_stream_window` requires `stream_id > 0` and `credit_bytes` in `1..=262_144` (`NETWORK_STREAM_INITIAL_WINDOW_BYTES`).
+- `sanitize_network_stream_close` requires `stream_id > 0`.
 
 ## What the guarantees do not cover
 
