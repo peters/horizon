@@ -106,6 +106,7 @@ fn start_and_drive_home_daemon(
     let mut home_cfg = SyncHomeConfig::new(horizon_home.root().to_path_buf(), node_id, display_name)
         .with_port(options.port)
         .with_allow_panel_file_fetch(allow_files)
+        .with_network_proxy_port(config.sync.network_proxy_port)
         .with_agent_models(true);
     if let Some(ips) = options.tailnet_ips {
         home_cfg = home_cfg.with_tailnet_ips(ips);

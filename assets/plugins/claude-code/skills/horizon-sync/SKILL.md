@@ -195,6 +195,8 @@ Run these commands on the home machine (or over SSH to a headless home):
 | Create a new **Full access** pairing code (with link and terminal QR blocks) | `horizon home code` |
 | Create a **View & approve** pairing code (with link and terminal QR blocks) | `horizon home code --view-and-approve` |
 | List paired devices, roles, and online state | `horizon home devices` |
+| Show active away-device network share and SOCKS5 proxy status | `horizon home network` |
+| Stop the active away-device network share from the home | `horizon home network stop` |
 | Disconnect and remove one paired device at once | `horizon home revoke <device>` (confirm first) |
 | Stop the home, end the agent programs it kept through restarts, and remove its installed user service | `horizon home stop` (confirm first) |
 | Restart the home when its agent panels finish their current step, at the latest after the drain time | `horizon home restart --drain <duration> [--reason <text>]` (confirm first; for example `--drain 3m`) |
@@ -298,6 +300,37 @@ Notes:
 - The command works only for a home that `horizon home run` hosts (the user
   service or `--no-service`). A desktop window that is a home has no control
   socket and does not restart.
+
+### Share a local network from an away device
+
+An away device with **Full access** can share the local private network that it
+is on with the home. The home listens on a loopback-only SOCKS5 proxy at
+`127.0.0.1:8789` by default (`sync.network_proxy_port`; set to `0` to disable
+the proxy). Horizon does not set `ALL_PROXY` or similar environment variables
+automatically for panels; select the proxy for each command.
+
+- Check the share state, ranges, traffic counters, and proxy address:
+  `horizon home network`
+- Stop the active share from the home:
+  `horizon home network stop`
+- Proxy usage examples (use `--socks5-hostname` or `nc -X 5` so DNS names
+  resolve on the away device's local network):
+
+  ```bash
+  curl --socks5-hostname 127.0.0.1:8789 http://192.168.10.20/
+  ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:8789 %h %p' user@192.168.10.20
+  ```
+
+- Limits: TCP only (no UDP or `BIND`), private ranges only (no public ranges,
+  loopback, or `100.64.0.0/10`), one sharing device at a time (a new offer
+  replaces the earlier share), at most 16 concurrent streams, and the share
+  ends when the away device leaves that network or its app is closed. Each
+  local OS user and each local process of the home computer can use the proxy
+  while a share is active (without authentication, within the ranges that the
+  away device offered); on a computer with more than one user, set
+  `sync.network_proxy_port` to `0` or stop the share (`horizon home network stop`)
+  if that is not acceptable; a restriction to the home user is a follow-up
+  candidate.
 - A Pi panel gets the notice through the Horizon Pi extension, which Horizon
   loads with `pi -e` only when the panel uses its own `pi` command. The
   extension also reports when Pi works, so the drain waits for it. A Pi panel

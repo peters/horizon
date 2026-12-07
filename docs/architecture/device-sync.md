@@ -588,8 +588,56 @@ initial credit window in each direction, and a 10-second connect timeout.
 Per-stream bounded buffers isolate slow local readers from the hub session loop
 and from other streams. The share ends and every stream closes when the device
 sends `active = false`, its session closes, the device is revoked, or the home
-stops the share. The local loopback SOCKS5 proxy, home setting, and
-`horizon home network` CLI commands (`SYNC-98`) follow in the next change.
+stops the share.
+
+When `sync.network_proxy_port` is non-zero (default `8789`; `0` disables the
+proxy), `SyncHomeService` starts a loopback-only (`127.0.0.1`) SOCKS5 proxy
+together with the home hub and stops it when the home stops (`SYNC-98`). If the
+port is busy, the home logs a warning and starts without the proxy. The proxy
+accepts SOCKS5 with no authentication (`0x00`) and `CONNECT` (`0x01`) for IPv4,
+IPv6, and domain names. Domain names go to the sharing away device unchanged so
+that device resolves them on its local network. The proxy refuses `BIND` and
+`UDP ASSOCIATE` with reply `0x07`, enforces a 10-second handshake timeout, and
+caps concurrent connections at 16 (refusing more connections at once). Horizon
+does not set `ALL_PROXY` or similar environment variables automatically for
+panels; each agent selects the proxy for each command.
+
+When a local client closes its write side (local EOF), the proxy calls
+`NetworkStream::shutdown_write` and shuts down only the read half of the local
+TCP socket. Buffered outbound bytes still drain to the sharing away device, and
+further writes fail with `BrokenPipe`. Because the wire protocol has no
+half-close message (`NetworkStreamClose` closes both directions), the hub does
+not send `NetworkStreamClose` after the drain finishes while a live handle
+still reads; the stream stays open for device-to-home data until the device
+closes it, the local side closes fully or drops its last handle, or the share
+ends. To prevent a half-closed stream whose remote peer never answers from
+holding a slot indefinitely, the proxy closes a locally half-closed stream
+after `120 s` without device data (`HALF_CLOSE_IDLE_TIMEOUT`). When the
+device-to-home direction ends first, the proxy closes both sides immediately.
+
+Because the loopback listener has no authentication, each local OS user and
+each local process of the home computer can use the proxy while a share is
+active; on a computer with more than one user, set `sync.network_proxy_port` to
+`0` or stop the share (`horizon home network stop`) if that is not acceptable;
+a restriction to the home user is a follow-up candidate.
+
+SOCKS5 reply code mapping:
+
+| Condition (`NetworkStreamOpenError` / `NetworkStreamOutcome` / protocol) | SOCKS5 reply |
+|---|---|
+| `NetworkStreamOutcome::Opened` | `0x00` (Succeeded) |
+| `NoActiveShare`, `RefusedScope`, `Outcome(RefusedScope)` | `0x02` (Connection not allowed by ruleset) |
+| `Outcome(Unreachable)` | `0x04` (Host unreachable) |
+| `Outcome(Timeout)` | `0x06` (TTL expired) |
+| `StreamLimit`, `ShareClosed`, `InvalidTarget`, `Outcome(Limit)`, `Outcome(Failed)`, `Outcome(Unspecified)` | `0x01` (General SOCKS server failure) |
+| Unsupported command (`BIND`, `UDP ASSOCIATE`, other) | `0x07` (Command not supported) |
+| Unsupported address type | `0x08` (Address type not supported) |
+
+`horizon home network` queries the home over the private control socket and
+reports whether a share is active, the device label, the network label, the
+offered ranges, open streams, bytes in each direction, and the proxy address or
+why the proxy is off. `horizon home network stop` stops the active share from
+the home or reports that no share is active.
 
 ## Consequences
 

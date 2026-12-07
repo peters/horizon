@@ -13,6 +13,16 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::error::{Error, Result};
+use crate::sync::DEFAULT_NETWORK_PROXY_PORT;
+
+const fn default_network_proxy_port() -> u16 {
+    DEFAULT_NETWORK_PROXY_PORT
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_default_network_proxy_port(port: &u16) -> bool {
+    *port == DEFAULT_NETWORK_PROXY_PORT
+}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -57,6 +67,11 @@ pub struct SyncConfig {
     pub active_home_id: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_panel_file_fetch: bool,
+    #[serde(
+        default = "default_network_proxy_port",
+        skip_serializing_if = "is_default_network_proxy_port"
+    )]
+    pub network_proxy_port: u16,
 }
 
 impl Default for SyncConfig {
@@ -77,6 +92,7 @@ impl Default for SyncConfig {
             homes: Vec::new(),
             active_home_id: None,
             allow_panel_file_fetch: false,
+            network_proxy_port: DEFAULT_NETWORK_PROXY_PORT,
         }
     }
 }
