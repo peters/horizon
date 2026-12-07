@@ -15,3 +15,9 @@ frame. Check dropped sample counts before attributing a missing event.
 
 Use the repository's desktop profiling procedure for a repeatable isolated
 test. Keep real workstation captures local.
+
+If workspace rows appear to flash, record two seconds of the isolated sidebar
+while two terminals write output. Under `By last activity`, rows that show
+`<1m` keep board order. Compare their positions frame by frame. Use
+[the sidebar procedure](../../../docs/testing/procedures/sidebar-workspace-rows.md#69-stable-rows-during-terminal-output)
+to check the transition when one terminal stops.

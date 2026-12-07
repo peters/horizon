@@ -721,12 +721,17 @@ mod tests {
         assert_eq!(app.sidebar_chrome.order.groups().len(), 1);
         assert_eq!(app.sidebar_chrome.order.groups()[0].workspaces, vec![ws_a, ws_b]);
 
-        // A newer panel time is used at once, also when the row cache still holds the old time.
+        // Beta gets a fresh label even with a stale row cache. Both fresh rows keep board order.
         let panel_b = app.board.workspace(ws_b).expect("ws_b").panels[0];
-        app.board.panel_mut(panel_b).expect("pb").launched_at_millis = base_now + MINUTE;
+        app.board.panel_mut(panel_b).expect("pb").launched_at_millis = base_now + MINUTE + 500;
         app.refresh_workspace_order_at(&ctx, base_now + MINUTE + 600);
         assert_eq!(app.sidebar_chrome.order.rebuild_count(), 4);
-        assert_eq!(app.sidebar_chrome.order.groups()[0].workspaces, vec![ws_b, ws_a]);
+        assert_eq!(app.sidebar_chrome.order.groups()[0].workspaces, vec![ws_a, ws_b]);
         assert_eq!(app.sidebar_chrome.order.age_label(ws_b), "<1m");
+
+        app.refresh_workspace_order_at(&ctx, base_now + 2 * MINUTE);
+        assert_eq!(app.sidebar_chrome.order.age_label(ws_a), "1m");
+        assert_eq!(app.sidebar_chrome.order.age_label(ws_b), "<1m");
+        assert_eq!(app.sidebar_chrome.order.groups()[0].workspaces, vec![ws_b, ws_a]);
     }
 }

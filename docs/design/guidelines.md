@@ -835,7 +835,9 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   wait first), `ACTIVE NOW` (under 1 hour), `EARLIER TODAY` (1 to 24 hours),
   `THIS WEEK` (1 to under 8 days), and `OLDER` (8 days or more inactive, folded
   by default behind a clickable disclosure chevron). Within each time group,
-  newest activity appears first. `Manual` mode hides the group headers and
+  newest activity appears first. Rows that show `<1m` keep their manual board
+  order as the terminals write output. In `NEEDS YOU`, the wait time still
+  takes priority. `Manual` mode hides the group headers and
   preserves drag-and-drop board order.
 - In the `Threads` view, agent panels and resumable local sessions appear in
   non-empty groups in fixed order: `PINNED` (filled `FG_SOFT` dot), `NEEDS YOU`
