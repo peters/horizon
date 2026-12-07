@@ -4,7 +4,6 @@ use super::widgets;
 use crate::theme;
 
 const DEVICES_MAX_WIDTH: f32 = 760.0;
-const DEVICES_INTRO_NOTE: &str = "Your Apple TVs are remembered here, ready for the next cast.";
 const DEVICES_FOOTER_NOTE: &str = "One session per Apple TV. Each TV can be managed independently.";
 const DEVICES_EMPTY_NOTE: &str =
     "Use the cast icon on a panel or workspace to pair an Apple TV. It will appear here automatically.";
@@ -46,8 +45,6 @@ impl RemoteDevicesPanel {
             };
 
             widgets::card(ui, "PAIRED DEVICES", Some(&mut header_action), |ui, scope| {
-                scope.note_row(ui, DEVICES_INTRO_NOTE);
-
                 if let Some(error) = self.error.as_ref().or(self.store_error.as_ref()) {
                     scope.body_row(ui, |ui| {
                         ui.add(egui::Label::new(RichText::new(error).color(theme::PALETTE_RED()).size(12.0)).wrap());

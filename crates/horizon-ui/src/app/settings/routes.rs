@@ -76,7 +76,7 @@ fn render_route_row(
         let proxy_id = ui.scope_id().with(("browser-route-proxy", index));
 
         if inner_width >= 420.0 {
-            let name_width = if inner_width >= 480.0 { 160.0 } else { 120.0 };
+            let name_width = (inner_width * 0.38).clamp(120.0, 260.0);
             let proxy_width = (inner_width - name_width - 88.0 - 16.0).max(120.0);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;

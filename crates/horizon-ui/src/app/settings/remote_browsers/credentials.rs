@@ -284,19 +284,27 @@ pub(super) fn render_reference_row(
         let show_delete = state == CredentialState::Present;
         let buttons_allowance = if show_delete { 248.0 } else { 172.0 };
 
+        let row = ReferenceRow {
+            provider,
+            profile,
+            reference,
+            store,
+            state,
+            key: &key,
+        };
         if inner_width >= buttons_allowance + MIN_PASSWORD_WIDTH + 16.0 {
             let field_width = (inner_width - buttons_allowance - 8.0).max(MIN_PASSWORD_WIDTH);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 password_field(ui, inputs.buffer(&key), provider, reference, field_width);
-                render_store_buttons(ui, provider, profile, reference, store, state, &key, workbench, inputs);
+                render_store_buttons(ui, &row, workbench, inputs);
             });
         } else {
             password_field(ui, inputs.buffer(&key), provider, reference, inner_width);
             ui.add_space(8.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-                render_store_buttons(ui, provider, profile, reference, store, state, &key, workbench, inputs);
+                render_store_buttons(ui, &row, workbench, inputs);
             });
         }
 
@@ -312,21 +320,30 @@ pub(super) fn render_reference_row(
     chosen
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "renders the store and delete buttons for one credential reference without duplicating inline/stacked branches"
-)]
-fn render_store_buttons(
-    ui: &mut Ui,
-    provider: &str,
-    profile: &RemoteProviderProfile,
-    reference: &CredentialReference,
+/// One credential reference of a provider, as its row draws it.
+struct ReferenceRow<'a> {
+    provider: &'a str,
+    profile: &'a RemoteProviderProfile,
+    reference: &'a CredentialReference,
     store: CredentialStoreKind,
     state: CredentialState,
-    key: &InputKey,
+    key: &'a InputKey,
+}
+
+fn render_store_buttons(
+    ui: &mut Ui,
+    row: &ReferenceRow<'_>,
     workbench: &mut CredentialWorkbench,
     inputs: &mut CredentialInputs,
 ) {
+    let ReferenceRow {
+        provider,
+        profile,
+        reference,
+        store,
+        state,
+        key,
+    } = *row;
     let has_text = !inputs.buffer(key).is_empty();
     match store {
         CredentialStoreKind::Session => {
