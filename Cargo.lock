@@ -2189,6 +2189,7 @@ dependencies = [
  "image",
  "keyring-core",
  "libc",
+ "mio",
  "openh264",
  "profiling",
  "qrcodegen",

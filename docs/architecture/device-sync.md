@@ -112,6 +112,15 @@ The home exports text, SGR attributes and OSC 8 hyperlinks from the parsed
 sends screen snapshots (`ScreenSnapshot`) and scrollback batches (`LineLogBatch`).
 The away device renders them in a PTY-less terminal in `crates/horizon-core/src/terminal/mirror.rs`.
 
+To keep keystroke echo responsive without polling (`SYNC-109`), both `horizon-sync-sub` and
+`horizon-sync-pub` use `mio::Poll` with a per-session `mio::Waker` (`crates/horizon-core/src/sync/ws_poll.rs`).
+Queued inputs, catalog updates, PTY output, and pending scrollback after a partial export wake the session immediately, while idle sessions
+sleep up to 1 second between periodic checks. On the home, `OutputWakeState` signals the publisher
+once per dirty transition per panel, and `OutputCoalescer` (`crates/horizon-core/src/sync/output_coalesce.rs`)
+exports the first change after a quiet period of at least `poll_interval` immediately (`FIRST_OUTPUT_COALESCE`)
+while batching further output within `poll_interval` under the existing upper rate bound. On the away device,
+`update_panel` applies each received terminal delta to attached mirror handles before it writes the SQLite cache.
+
 This choice avoids raw PTY desynchronization after reconnects and blocks unsafe
 escape passthrough (such as clipboard writes or terminal queries), while
 preserving SGR attributes (bold, dim, italic, underline, inverse, strikeout),

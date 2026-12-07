@@ -16,7 +16,7 @@ This procedure checks that an away device measures typing echo, hub delivery tim
 
 ## 2. Applicability
 
-- Candidate: builds that change `crates/horizon-core/src/sync/latency.rs`, `crates/horizon-core/src/sync/latency/input.rs`, `crates/horizon-core/src/sync/subscriber.rs`, `crates/horizon-core/src/sync/subscriber/connection.rs`, or `crates/horizon-ui/src/app/sync/ui/latency.rs`.
+- Candidate: builds that change `crates/horizon-core/src/sync/latency.rs`, `crates/horizon-core/src/sync/latency/input.rs`, `crates/horizon-core/src/sync/output_coalesce.rs`, `crates/horizon-core/src/sync/publisher.rs`, `crates/horizon-core/src/sync/publisher/session.rs`, `crates/horizon-core/src/sync/subscriber.rs`, `crates/horizon-core/src/sync/subscriber/connection.rs`, `crates/horizon-core/src/sync/ws_poll.rs`, `crates/horizon-core/src/terminal/wake.rs`, or `crates/horizon-ui/src/app/sync/ui/latency.rs`.
 - Platforms: Linux and macOS.
 - This procedure does not test: network impairment qualification across packet loss or blackouts (`docs/testing/procedures/sync-v2-qualification.md`).
 
@@ -113,10 +113,20 @@ This procedure checks that an away device measures typing echo, hub delivery tim
 
    Result: Both **Typing echo** and **Browser response** rows align cleanly with the existing theme colors and font sizes without clipping or overlap.
 
+### 6.7 LAT-07: Stage latency and idle wakeup measurement
+
+1. Run the ignored stage-latency and `long-haul` measurement tests.
+
+   ```bash
+   cargo test -p horizon-core --test sync_echo_latency_profile -- --ignored --nocapture --test-threads=1
+   ```
+
+   Result: Both tests pass. On the fixed 75 ms one-way link (150 ms round trip), `horizon_overhead_above_150ms_rtt` `p50_ms` is below `20.0`, and `IDLE_WAKEUPS` for `horizon-sync-sub` and `horizon-sync-pub` are at or below `2.0` per second. On the `long-haul` profile (150 ms +- 20 ms each way, 0.5% loss), `LONG_HAUL typing_echo_p50_ms` and `typing_echo_p95_ms` print with `count=20`.
+
 ## 7. Pass criteria
 
-- Tasks `LAT-01` through `LAT-06` pass with zero errors and zero visual regressions.
-- Requirements `SYNC-107` and `SYNC-108` pass.
+- Tasks `LAT-01` through `LAT-07` pass with zero errors and zero visual regressions.
+- Requirements `SYNC-107`, `SYNC-108`, and `SYNC-109` pass.
 - Blocking and strict Clippy tiers and `./scripts/check-maintainability.sh` pass.
 
 ## 8. Cleanup

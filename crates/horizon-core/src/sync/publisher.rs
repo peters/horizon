@@ -1,9 +1,11 @@
+mod session;
 mod workspace_folder;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::net::TcpStream;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
@@ -11,7 +13,7 @@ use horizon_sync_protocol::{
     InputStatus, MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
     MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary,
     NodePublish, PanelFileChunk, PanelFileChunkAck, PanelFileDiscard, PanelFileRequest, PanelKind, PanelSummary,
-    PanelSyncCursor, PendingRestart, Ping, Pong, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms,
+    PanelSyncCursor, PendingRestart, Pong, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms,
     decode_and_sanitize_envelope, effective_client_input_ttl_ms, evaluate_node_input, sanitize_brief_field,
     sanitize_label, sanitize_path_display, sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name,
     validate_machine_session, validate_sync_id,
@@ -20,17 +22,19 @@ use tungstenite::{Error as WsErr, Message, WebSocket};
 
 use super::agent_models::AgentModelCache;
 use super::browser::BrowserFrameExporter;
-use super::device::{DeviceFrameExporter, device_video_advert_is_stale, dispatch_device_action};
+use super::device::{DeviceFrameExporter, dispatch_device_action};
 use super::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, FolderListNodeService};
-use super::frame_pacing::{earliest_wait, publisher_read_poll, read_wait};
+use super::frame_pacing::earliest_wait;
+use super::output_coalesce::OutputCoalescer;
 use super::panel_file::PanelFileNodeService;
+use super::ws_poll::WsPoll;
 use super::{
     MAX_INBOUND_BOARD_ACTIONS, PROMPT_SUBMIT_ENTER_DELAY, PublisherSlot, SyncActivePrompt, SyncInboundBoardAction,
     SyncNodeCatalog, SyncPanelRegistration, SyncPublisherConfig, connect_node_ws, next_backoff_delay, send_payload,
     split_prompt_submit_bytes,
 };
 use crate::current_unix_millis;
-use crate::terminal::GridScrollTracker;
+use crate::terminal::{GridScrollTracker, SyncWakeFn};
 
 type Ws = WebSocket<TcpStream>;
 
@@ -51,6 +55,21 @@ struct PanelTrack {
     last_gen: Option<u64>,
     hub_acked: PanelSyncCursor,
     sent: (u64, u64, u64),
+    coalescer: OutputCoalescer,
+}
+
+impl PanelTrack {
+    fn has_pending_history(&self) -> bool {
+        !self.grid.alt_screen && self.sent.1 < self.grid.tail_line_no
+    }
+
+    fn needs_initial_or_epoch(&self) -> bool {
+        !self.has_published || self.grid.epoch == 0 || self.sent.0 != self.grid.epoch
+    }
+
+    fn has_pending_export(&self) -> bool {
+        self.has_pending_history() || self.sent.2 < self.grid.screen_rev || self.needs_initial_or_epoch()
+    }
 }
 
 /// What the last summary publish held: workspaces, panels, machines and the agent model catalog generation.
@@ -109,6 +128,7 @@ impl PublisherRuntime {
             let ok = t.has_published && a.epoch == t.grid.epoch;
             let resume = (a.epoch, a.acked_line_no, a.known_screen_rev);
             t.sent = if ok { resume } else { (0, 0, 0) };
+            t.coalescer.reset();
         }
     }
 
@@ -240,7 +260,7 @@ impl PublisherRuntime {
     }
 }
 
-pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &PublisherSlot) {
+pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<PublisherSlot>) {
     let fold = cfg.node_id.bytes().fold(0u64, |a, b| a.rotate_left(5) ^ u64::from(b));
     let (mut delay, mut rng) = (cfg.reconnect_min, (now_ms() ^ fold) | 1);
     let mut rt = PublisherRuntime {
@@ -253,6 +273,10 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &PublisherSl
     if let Some(home_dir) = &cfg.folder_list_home_dir {
         rt.folder_lists = FolderListNodeService::new(Some(home_dir.clone()), DEFAULT_FOLDER_LIST_NODE_TIMEOUT);
     }
+    let sync_wake: SyncWakeFn = {
+        let s = Arc::clone(slot);
+        Arc::new(move || s.wake())
+    };
 
     while !slot.is_stopped() {
         let known = rt.store_id.clone().unwrap_or_default();
@@ -263,7 +287,8 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &PublisherSl
                 let connected_at = Instant::now();
                 slot.set_status(true, None);
                 rt.on_welcome(&welcome);
-                let reconnect_now = run_session(&mut ws, cfg, slot, &mut rt, advertise_device_video);
+                let reconnect_now =
+                    session::run_session(&mut ws, cfg, slot, &mut rt, &sync_wake, advertise_device_video);
                 rt.device_exporter.reset();
                 slot.set_online(false);
                 let _ = ws.close(None);
@@ -312,90 +337,22 @@ struct SessionCtx<'a> {
     cfg: &'a SyncPublisherConfig,
     slot: &'a PublisherSlot,
     rt: &'a mut PublisherRuntime,
-}
-
-fn run_session(
-    ws: &mut Ws,
-    cfg: &SyncPublisherConfig,
-    slot: &PublisherSlot,
-    rt: &mut PublisherRuntime,
-    advertised_device_video: bool,
-) -> bool {
-    let mut ctx = SessionCtx { ws, cfg, slot, rt };
-    let poll = publisher_read_poll(cfg.poll_interval);
-    let mut read_timeout = poll;
-    let (mut last_rx, mut last_ping, mut seq) = (Instant::now(), Instant::now(), 0u64);
-    let grace = Instant::now() + cfg.hello_timeout.min(Duration::from_millis(250));
-    while !slot.is_stopped() && last_rx.elapsed() < cfg.silence_timeout {
-        if last_ping.elapsed() >= cfg.ping_interval {
-            (seq, last_ping) = (seq.saturating_add(1), Instant::now());
-            let mut ping = Ping::default();
-            (ping.seq, ping.sent_at_ms) = (seq, now_ms());
-            if send_payload(ctx.ws, EnvelopePayload::Ping(ping)).is_err() {
-                return false;
-            }
-        }
-        let wait = read_wait(poll, ctx.next_frame_wait(Instant::now()));
-        if wait != read_timeout && ctx.ws.get_ref().set_read_timeout(Some(wait)).is_ok() {
-            read_timeout = wait;
-        }
-        if !ctx.read_inbound_step(&mut last_rx) {
-            return false;
-        }
-        let now = Instant::now();
-        if !ctx.rt.pending_prompt_submits.is_empty() {
-            let cat = ctx.slot.catalog_lock().clone();
-            ctx.rt.flush_pending_prompt_submits(now, cat.as_ref());
-        }
-        ctx.rt.panel_files.sweep_expired(now);
-        if !ctx.flush_folder_list_replies() {
-            return false;
-        }
-        if !ctx.flush_board_action_results() {
-            return false;
-        }
-        if (ctx.rt.initial_synced || Instant::now() >= grace) && !ctx.publish_step() {
-            return false;
-        }
-        let can_encode_video = cfg.device_mirror.video_codec.allows_h264() && slot.device_video_library.is_ready();
-        if device_video_advert_is_stale(advertised_device_video, can_encode_video) {
-            tracing::info!(
-                can_encode_video,
-                "H.264 encoder state changed; reconnecting publisher once to advertise the current capabilities"
-            );
-            return true;
-        }
-    }
-    false
+    sync_wake: &'a SyncWakeFn,
 }
 
 impl SessionCtx<'_> {
-    fn publish_step(&mut self) -> bool {
+    fn publish_step(&mut self) -> (bool, Option<Instant>) {
         let Some(cat) = self.slot.catalog_lock().clone() else {
-            return true;
+            return (true, None);
         };
         let workspaces = build_workspace_summaries(&self.cfg.node_id, &cat.workspaces);
         let panels = clamp_panels(&cat);
         let live: HashSet<&str> = panels.iter().map(|p| p.summary.panel_id.as_str()).collect();
         self.rt.prune_missing_panels(&live);
         let all_panels = cat.panels.iter().map(|p| p.summary.panel_id.as_str());
-        self.rt
-            .panel_files
-            .keep_uploads(&self.cfg.node_id, all_panels, Instant::now());
-
-        let mut exports = Vec::new();
-        for p in &panels {
-            let Some(term) = &p.terminal else { continue };
-            let (pid, cur_gen) = (&p.summary.panel_id, term.output_wake.generation());
-            let t = self.rt.ensure_track(pid, term.output_wake.instance_id());
-            let pend_hist = !t.grid.alt_screen && t.sent.1 < t.grid.tail_line_no;
-            let unsent = t.grid.epoch == 0 || t.sent.0 != t.grid.epoch || pend_hist || t.sent.2 < t.grid.screen_rev;
-            if t.last_gen != Some(cur_gen) || unsent {
-                let step = term.export_step(&self.cfg.node_id, pid, &mut t.grid, t.sent);
-                exports.push((pid.clone(), step));
-                t.last_gen = Some(cur_gen);
-            }
-        }
+        let now = Instant::now();
+        self.rt.panel_files.keep_uploads(&self.cfg.node_id, all_panels, now);
+        let (exports, mut next_wake) = session::collect_terminal_exports(self, &panels, now);
 
         let (panel_summaries, sig_panels) = build_panel_summaries(&self.cfg.node_id, &panels, &self.rt.panels);
         let machines = build_machine_summaries(&self.cfg.node_id, &cat.machines);
@@ -422,7 +379,7 @@ impl SessionCtx<'_> {
                 catalog.node_id.clone_from(&self.cfg.node_id);
             }
             if send_payload(self.ws, EnvelopePayload::NodePublish(msg)).is_err() {
-                return false;
+                return (false, None);
             }
             if let Some(rev) = &mut self.rt.catalog_rev {
                 *rev = rev.saturating_add(1);
@@ -433,19 +390,22 @@ impl SessionCtx<'_> {
         for (panel_id, (batches, next_line, snap)) in exports {
             for batch in batches {
                 if send_payload(self.ws, EnvelopePayload::LineLogBatch(batch)).is_err() {
-                    return false;
+                    return (false, None);
                 }
             }
             let sent_scr = snap.as_ref().map(|s| s.screen_rev);
             if let Some(scr) = snap
                 && send_payload(self.ws, EnvelopePayload::ScreenSnapshot(scr)).is_err()
             {
-                return false;
+                return (false, None);
             }
             let mut pub_ep = 0;
             if let Some(t) = self.rt.panels.get_mut(&panel_id) {
                 (t.has_published, pub_ep) = (true, t.grid.epoch);
                 t.sent = (pub_ep, next_line, sent_scr.unwrap_or(t.sent.2));
+                if t.has_pending_export() {
+                    next_wake = Some(next_wake.map_or(now, |prev| prev.min(now)));
+                }
             }
             self.rt.record_epoch(&panel_id, pub_ep);
         }
@@ -456,7 +416,7 @@ impl SessionCtx<'_> {
             .export_due_frames(&self.cfg.node_id, &panels, now);
         for frame in browser_frames {
             if send_payload(self.ws, EnvelopePayload::BrowserFrame(frame)).is_err() {
-                return false;
+                return (false, None);
             }
         }
         let device_frames = self
@@ -465,10 +425,10 @@ impl SessionCtx<'_> {
             .export_due_frames(&self.cfg.node_id, &panels, now);
         for frame in device_frames {
             if send_payload(self.ws, EnvelopePayload::DeviceFrame(frame)).is_err() {
-                return false;
+                return (false, None);
             }
         }
-        true
+        (true, next_wake)
     }
 
     /// The time until the publisher must look at a browser page or an H.264 device panel
@@ -480,13 +440,14 @@ impl SessionCtx<'_> {
         )
     }
 
-    fn read_inbound_step(&mut self, last_rx: &mut Instant) -> bool {
+    fn read_inbound_step(&mut self, last_rx: &mut Instant) -> (bool, bool) {
+        WsPoll::prepare_read(self.ws);
         for _ in 0..16 {
             match self.ws.read() {
                 Ok(Message::Binary(bytes)) => {
                     *last_rx = Instant::now();
                     let Ok(env) = decode_and_sanitize_envelope(&bytes) else {
-                        return false;
+                        return (false, false);
                     };
                     let ok = match env.payload {
                         Some(EnvelopePayload::Ping(p)) => {
@@ -538,19 +499,25 @@ impl SessionCtx<'_> {
                         _ => true,
                     };
                     if !ok {
-                        return false;
+                        return (false, false);
                     }
+                    WsPoll::prepare_read(self.ws);
                 }
-                Ok(Message::Ping(_)) => (*last_rx, _) = (Instant::now(), self.ws.flush()),
+                Ok(Message::Ping(_)) => {
+                    *last_rx = Instant::now();
+                    WsPoll::restore_blocking(self.ws);
+                    let _ = self.ws.flush();
+                    WsPoll::prepare_read(self.ws);
+                }
                 Ok(Message::Pong(_)) => *last_rx = Instant::now(),
                 Ok(Message::Frame(_)) => {}
                 Err(WsErr::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-                    return true;
+                    return (true, true);
                 }
-                Ok(Message::Close(_) | Message::Text(_)) | Err(_) => return false,
+                Ok(Message::Close(_) | Message::Text(_)) | Err(_) => return (false, false),
             }
         }
-        true
+        (true, false)
     }
 
     fn flush_board_action_results(&mut self) -> bool {
@@ -1242,5 +1209,38 @@ mod tests {
         });
         rt.flush_pending_prompt_submits(now + Duration::from_millis(250), Some(&cat));
         assert!(rt.pending_prompt_submits.is_empty());
+    }
+
+    #[test]
+    fn panel_track_pending_export_covers_scrollback_screen_and_epoch() {
+        let mut t = PanelTrack {
+            has_published: true,
+            sent: (2, 100, 5),
+            ..PanelTrack::default()
+        };
+        t.grid.epoch = 2;
+        t.grid.tail_line_no = 100;
+        t.grid.screen_rev = 5;
+        assert!(!t.has_pending_export());
+
+        // Pending scrollback after a partial export wakes on the primary screen, not alt screen.
+        t.grid.tail_line_no = 2_500;
+        assert!(t.has_pending_export());
+        t.grid.alt_screen = true;
+        assert!(!t.has_pending_export());
+        t.grid.alt_screen = false;
+        t.grid.tail_line_no = 100;
+
+        // Pending screen snapshot wakes.
+        t.grid.screen_rev = 6;
+        assert!(t.has_pending_export());
+        t.grid.screen_rev = 5;
+
+        // Epoch change or unpublished state wakes.
+        t.grid.epoch = 3;
+        assert!(t.has_pending_export());
+        t.grid.epoch = 2;
+        t.has_published = false;
+        assert!(t.has_pending_export());
     }
 }

@@ -274,6 +274,12 @@ impl BrowserFrameExporter {
             .min()
     }
 
+    pub(crate) fn has_active_watchers(&self) -> bool {
+        self.panels
+            .values()
+            .any(|state| state.demand.as_ref().is_some_and(|d| d.active_watchers > 0))
+    }
+
     pub(crate) fn export_due_frames(
         &mut self,
         node_id: &str,

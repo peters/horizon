@@ -44,6 +44,7 @@ use self::support::default_terminal_rgb;
 pub use self::support::open_url;
 use self::support::{ColorLookup, current_cwd_for_pid, replay_live_bytes, replay_terminal_bytes};
 use self::wake::OutputWakeState;
+pub(crate) use self::wake::SyncWakeFn;
 pub use self::wake::{OutputWake, Wake};
 
 #[allow(unused_imports)] // Used by panel_holder in follow-up PR.
