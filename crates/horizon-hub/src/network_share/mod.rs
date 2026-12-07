@@ -109,6 +109,9 @@ impl ActiveShare {
 /// RAM-only hub state for the single active away-device network share and its relayed TCP streams.
 pub(crate) struct NetworkShareState {
     next_generation: u64,
+    /// Never reset: a frame for a stream of an earlier share on the same session must not match
+    /// a stream of a later share.
+    next_stream_id: u64,
     active: Option<ActiveShare>,
 }
 
@@ -116,6 +119,7 @@ impl Default for NetworkShareState {
     fn default() -> Self {
         Self {
             next_generation: 1,
+            next_stream_id: 1,
             active: None,
         }
     }
@@ -197,7 +201,7 @@ pub(crate) fn handle_network_share_offer(st: &mut HubState, cid: u64, offer: Net
         network_label: offer.label,
         cidrs: parsed_cidrs,
         cidr_strings,
-        next_stream_id: 1,
+        next_stream_id: st.network_share.next_stream_id.max(1),
         streams: HashMap::new(),
         round_robin_cursor: 0,
         total_bytes_to_device: 0,
@@ -578,6 +582,7 @@ fn end_active_share(st: &mut HubState, reason: &'static str, signal: EndShareSig
     let Some(share) = st.network_share.active.take() else {
         return;
     };
+    st.network_share.next_stream_id = share.next_stream_id;
     tracing::info!(
         device_id = %share.device_id,
         label = %share.network_label,

@@ -100,7 +100,7 @@ tests use temporary stores and the loopback address only.
 1. Run the lifecycle tests:
 
    ```bash
-   cargo nextest run -p horizon-hub -- sync_network_share_replacement sync_network_share_control_queue sync_network_share_end_active_share
+   cargo nextest run -p horizon-hub -- sync_network_share_replacement sync_network_share_control_queue sync_network_share_end_active_share sync_network_share_stream_ids
    ```
 
    Result: All tests pass. The tests show that:
@@ -112,6 +112,8 @@ tests use temporary stores and the loopback address only.
    - An inactive offer from the device, the close of its session and a
      revoke each end the share and close the local streams. The device gets
      no `NetworkShareOffer` in these three cases.
+   - A stream ID is not used again after a new offer on the same session.
+     A late message for an earlier stream does not close a new stream.
    - A device that does not read fills the queue of 256 control messages.
      The hub then ends the share and disconnects only that session.
 

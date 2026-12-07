@@ -781,3 +781,59 @@ fn sync_network_share_replacement_inactive_session_close_home_stop_and_revoke() 
     assert!(hub.network_share_status().is_none());
     assert_eq!(revoked_stream.read(&mut eof).expect("eof"), 0);
 }
+
+#[test]
+fn sync_network_share_stream_ids_are_not_reused_after_a_new_offer_on_the_same_session() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_test_hub(&tmp);
+    let (mut ws, _) = pair_and_connect(
+        &hub,
+        DeviceRole::Full,
+        "dev-a",
+        "Device A",
+        vec![CAPABILITY_NETWORK_SHARE_V1.into()],
+    );
+    send_offer(&mut ws, true, "LAN A", &["192.168.10.0/24"]);
+    assert!(wait_until(Duration::from_secs(5), || {
+        hub.network_share_status().is_some()
+    }));
+    let old_stream = open_scripted_stream(&mut ws, &hub, "192.168.10.10", 80);
+    let old_id = old_stream.stream_id();
+
+    // The same session replaces its share. The hub closes the old stream.
+    send_offer(&mut ws, true, "LAN A", &["192.168.10.0/24", "10.0.0.0/24"]);
+    assert!(wait_until(Duration::from_secs(5), || {
+        hub.network_share_status().is_some_and(|s| s.cidrs.len() == 2)
+    }));
+
+    let mut new_stream = open_scripted_stream(&mut ws, &hub, "10.0.0.5", 80);
+    let new_id = new_stream.stream_id();
+    assert!(
+        new_id > old_id,
+        "stream id {new_id} must be above the earlier id {old_id}"
+    );
+
+    // Frames that the device sent for the old stream before it read the close.
+    assert!(send_payload(
+        &mut ws,
+        EnvelopePayload::NetworkStreamData(NetworkStreamData {
+            stream_id: old_id,
+            data: b"stale".to_vec(),
+        }),
+    ));
+    assert!(send_payload(
+        &mut ws,
+        EnvelopePayload::NetworkStreamClose(NetworkStreamClose { stream_id: old_id }),
+    ));
+    assert!(send_payload(
+        &mut ws,
+        EnvelopePayload::NetworkStreamData(NetworkStreamData {
+            stream_id: new_id,
+            data: b"fresh".to_vec(),
+        }),
+    ));
+    let mut buf = [0u8; 5];
+    new_stream.read_exact(&mut buf).expect("the new stream stays open");
+    assert_eq!(&buf, b"fresh");
+    assert_eq!(hub.network_share_status().expect("status").open_streams, 1);
+}
