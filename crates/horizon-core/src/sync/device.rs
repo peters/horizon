@@ -188,7 +188,7 @@ impl DeviceFrameExporter {
         if frame_data.seq != 0 && st.last_frame_seq == frame_data.seq && st.last_dims == (fb_w, fb_h) {
             return None;
         }
-        let hash = fnv1a_rgba_hash(fb_w, fb_h, rgba);
+        let hash = rgba_content_hash(fb_w, fb_h, rgba);
         (st.last_frame_seq, st.last_dims) = (frame_data.seq, (fb_w, fb_h));
         if st.last_content_hash == hash && hash != 0 {
             return None;
@@ -370,15 +370,34 @@ fn dims_within_protocol_cap(width: u32, height: u32) -> bool {
             .is_some_and(|pixels| pixels <= MAX_DEVICE_PIXELS)
 }
 
-fn fnv1a_rgba_hash(width: u32, height: u32, rgba: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in width.to_le_bytes().into_iter().chain(height.to_le_bytes()) {
-        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+fn rgba_content_hash(width: u32, height: u32, rgba: &[u8]) -> u64 {
+    const SEED: u64 = 0xcbf2_9ce4_8422_2325;
+    const MULTIPLIER: u64 = 0x517c_c1b7_2722_0a95;
+
+    let mut hash = SEED;
+    let dims = (u64::from(width) << 32) | u64::from(height);
+    hash = (hash.rotate_left(5) ^ dims).wrapping_mul(MULTIPLIER);
+
+    let mut chunks = rgba.chunks_exact(8);
+    for chunk in &mut chunks {
+        let Ok(bytes) = <[u8; 8]>::try_from(chunk) else {
+            continue;
+        };
+        let word = u64::from_le_bytes(bytes);
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(MULTIPLIER);
     }
-    for &b in rgba {
-        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+
+    let remainder = chunks.remainder();
+    if !remainder.is_empty() {
+        let mut tail = [0u8; 8];
+        tail[..remainder.len()].copy_from_slice(remainder);
+        let word = u64::from_le_bytes(tail);
+        hash = (hash.rotate_left(5) ^ word).wrapping_mul(MULTIPLIER);
+        let rem_len = u64::try_from(remainder.len()).unwrap_or(0);
+        hash = (hash.rotate_left(5) ^ rem_len).wrapping_mul(MULTIPLIER);
     }
-    h
+
+    hash ^ (hash >> 32)
 }
 
 fn scale_rgba_to_rgb_bounds(src_w: u32, src_h: u32, rgba: &[u8], max_w: u32, max_h: u32) -> (u32, u32, Vec<u8>) {
@@ -505,4 +524,69 @@ pub(crate) fn collect_device_meta_updates(
     }
     mirrors.retain(|_, hs| !hs.is_empty());
     updates
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rgba_content_hash;
+
+    #[test]
+    fn rgba_content_hash_matches_for_equal_buffers() {
+        let aligned: Vec<u8> = (0u8..32).collect();
+        let aligned_copy = aligned.clone();
+        assert_eq!(
+            rgba_content_hash(4, 2, &aligned),
+            rgba_content_hash(4, 2, &aligned_copy)
+        );
+
+        let with_remainder: Vec<u8> = (0u8..12).collect();
+        let remainder_copy = with_remainder.clone();
+        assert_eq!(
+            rgba_content_hash(3, 1, &with_remainder),
+            rgba_content_hash(3, 1, &remainder_copy)
+        );
+    }
+
+    #[test]
+    fn rgba_content_hash_changes_on_single_byte_edits_including_remainder() {
+        let aligned: Vec<u8> = (0u8..32).collect();
+        let base_aligned = rgba_content_hash(4, 2, &aligned);
+        for index in [0usize, 15, 31] {
+            let mut mutated = aligned.clone();
+            mutated[index] ^= 0x01;
+            assert_ne!(
+                rgba_content_hash(4, 2, &mutated),
+                base_aligned,
+                "expected aligned hash change at byte {index}"
+            );
+        }
+
+        let with_remainder: Vec<u8> = (0u8..19).collect();
+        let base_rem = rgba_content_hash(3, 1, &with_remainder);
+        for index in [0usize, 9, 16, 17, 18] {
+            let mut mutated = with_remainder.clone();
+            mutated[index] ^= 0x01;
+            assert_ne!(
+                rgba_content_hash(3, 1, &mutated),
+                base_rem,
+                "expected remainder hash change at byte {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn rgba_content_hash_changes_when_dimensions_differ() {
+        let pixels: Vec<u8> = (0u8..24).collect();
+        let h_6x1 = rgba_content_hash(6, 1, &pixels);
+        let h_3x2 = rgba_content_hash(3, 2, &pixels);
+        let h_2x3 = rgba_content_hash(2, 3, &pixels);
+        let h_1x6 = rgba_content_hash(1, 6, &pixels);
+
+        assert_ne!(h_6x1, h_3x2);
+        assert_ne!(h_6x1, h_2x3);
+        assert_ne!(h_6x1, h_1x6);
+        assert_ne!(h_3x2, h_2x3);
+        assert_ne!(h_3x2, h_1x6);
+        assert_ne!(h_2x3, h_1x6);
+    }
 }

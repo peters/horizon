@@ -244,7 +244,7 @@ fn device_frames_stream_on_demand_deduplicate_and_stay_ram_only() {
     assert_eq!((first.width, first.height), (320, 180));
     let first_seq = first.seq;
 
-    // Identical pixels with bumped seq are skipped via FNV-1a content hash.
+    // Identical pixels with bumped seq are skipped via content hash.
     *fx.live_frame.lock().expect("frame") =
         DeviceFrame::new(640, 360, solid_rgba(640, 360, [210, 50, 40, 255]), 2).expect("same");
     std::thread::sleep(Duration::from_millis(180));
