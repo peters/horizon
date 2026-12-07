@@ -60,7 +60,10 @@ hub refuse all disallowed requests.
    under the home folder or the user temporary folder succeed when their exact
    path occurs as a whole path token in panel output. A path that occurs only
    as the end part of a longer path or as the start of a longer file name is
-   refused. When the home setting is off, the node returns
+   refused. A path that a program wrapped on 2 to 8 rows succeeds in the
+   measured shapes of two coding agents; a folder at the end of a row with a
+   file name on the next row, a continuation without indentation or with
+   more than 16 columns of it, and a path on 9 rows are refused. When the home setting is off, the node returns
    `PanelFileOutcome::Disabled` with an empty detail string and inspects no
    file. A file in a dot folder that the refuse list does not name succeeds.
    Disallowed paths, the folders of the refuse list, escaping symbolic links, FIFOs and other
