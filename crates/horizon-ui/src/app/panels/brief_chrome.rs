@@ -4,13 +4,14 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use egui::{
     Align, Color32, CornerRadius, FontId, Id, Key, Layout, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextEdit,
     Ui, UiBuilder, Vec2,
 };
 use horizon_core::agent_work::BlockedCause;
-use horizon_core::sync::{SyncActivePrompt, SyncPromptAction};
+use horizon_core::sync::{PROMPT_SUBMIT_ENTER_DELAY, SyncActivePrompt, SyncPromptAction, split_prompt_submit_bytes};
 use horizon_core::{Attention, Config, PanelId, SYNC_PROMPT_LABEL_INPUT};
 
 use crate::app::HorizonApp;
@@ -478,14 +479,14 @@ impl HorizonApp {
             .fill(theme::PANEL_BG_ALT())
             .stroke(Stroke::new(1.0, theme::BORDER_STRONG()))
             .corner_radius(CornerRadius::same(8));
-        if ui
+        let deny_resp = ui
             .scope_builder(UiBuilder::new().max_rect(deny_rect), |ui| {
                 ui.add_enabled_ui(interactive, |ui| ui.add_sized(deny_rect.size(), deny_btn))
                     .inner
             })
-            .inner
-            .clicked()
-        {
+            .inner;
+        if deny_resp.clicked() {
+            deny_resp.surrender_focus();
             pending_action = Some(SyncPromptAction::reject(&state.prompt_id));
             outcome.interacted = true;
             outcome.consumed_keyboard = true;
@@ -494,14 +495,14 @@ impl HorizonApp {
         let allow_btn = egui::Button::new(RichText::new("Allow").size(12.5).strong().color(theme::BG()))
             .fill(theme::PALETTE_YELLOW())
             .corner_radius(CornerRadius::same(8));
-        if ui
+        let allow_resp = ui
             .scope_builder(UiBuilder::new().max_rect(allow_rect), |ui| {
                 ui.add_enabled_ui(interactive, |ui| ui.add_sized(allow_rect.size(), allow_btn))
                     .inner
             })
-            .inner
-            .clicked()
-        {
+            .inner;
+        if allow_resp.clicked() {
+            allow_resp.surrender_focus();
             pending_action = Some(SyncPromptAction::approve(&state.prompt_id));
             outcome.interacted = true;
             outcome.consumed_keyboard = true;
@@ -633,10 +634,40 @@ impl HorizonApp {
                 if let Some(bytes) = active_prompt.resolve_action_bytes(&action)
                     && let Some(panel) = self.board.panel_mut(panel_id)
                 {
-                    panel.write_input(&bytes);
+                    let (head, tail) = split_prompt_submit_bytes(&bytes);
+                    panel.write_input(head);
+                    if let Some(tail) = tail {
+                        self.pending_prompt_submits.push((
+                            panel_id,
+                            Instant::now() + PROMPT_SUBMIT_ENTER_DELAY,
+                            tail.to_vec(),
+                        ));
+                        ctx.request_repaint_after(PROMPT_SUBMIT_ENTER_DELAY);
+                    }
                     ctx.request_repaint();
                 }
             }
+        }
+    }
+
+    pub(in crate::app) fn poll_pending_prompt_submits(&mut self, ctx: &egui::Context) {
+        if self.pending_prompt_submits.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        let mut next_due: Option<Instant> = None;
+        let pending = std::mem::take(&mut self.pending_prompt_submits);
+        for (panel_id, due_at, bytes) in pending {
+            if now < due_at {
+                next_due = Some(next_due.map_or(due_at, |prev| prev.min(due_at)));
+                self.pending_prompt_submits.push((panel_id, due_at, bytes));
+            } else if let Some(panel) = self.board.panel_mut(panel_id) {
+                panel.write_input(&bytes);
+                ctx.request_repaint();
+            }
+        }
+        if let Some(due_at) = next_due {
+            ctx.request_repaint_after(due_at.saturating_duration_since(now));
         }
     }
 }

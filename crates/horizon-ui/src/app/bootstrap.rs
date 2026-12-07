@@ -244,7 +244,7 @@ impl HorizonApp {
             config_last_mtime,
             config_last_check: None,
             shutdown_progress: None,
-            pending_session_switch: None, exit_cleanup_complete: false,
+            pending_session_switch: None, exit_cleanup_complete: false, pending_prompt_submits: Vec::new(),
             exit_save_deadline: None,
             transcript_deletes: super::transcript_deletes::PendingTranscriptDeletes::default(),
             keep_running: super::keep_running::KeepRunning::default(),

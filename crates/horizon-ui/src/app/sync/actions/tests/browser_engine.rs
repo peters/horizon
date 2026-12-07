@@ -353,6 +353,11 @@ fn home_catalog_publishes_the_page_size_and_republishes_when_it_changes() {
     let catalog = app.next_sync_catalog().expect("initial catalog");
     assert_eq!(published(&catalog), (64, 48, resizable));
     assert!(app.next_sync_catalog().is_none(), "the same size is the same catalog");
+    store_frame(&app, 64, 48);
+    assert!(
+        app.next_sync_catalog().is_none(),
+        "a new frame of the same size is the same catalog"
+    );
 
     // An away device resized the page: the next frame has the new size.
     store_frame(&app, 40, 80);

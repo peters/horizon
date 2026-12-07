@@ -680,11 +680,16 @@ fn the_open_of_a_claude_row_starts_the_program_with_exactly_its_session() {
     assert_eq!(args.len(), 2, "{args:?}");
     assert_eq!(args[0], "-ic", "the shell runs one command string");
     let id = uuid(1);
-    let resume = format!("--resume {id}");
-    let fresh = format!("--session-id {id}");
+    let resume = format!(" --resume {id} ");
+    let fresh = format!(" --session-id {id} ");
     assert!(
-        args[1].starts_with("claude ") && (args[1].ends_with(&resume) || args[1].ends_with(&fresh)),
+        args[1].starts_with("claude ") && (args[1].contains(&resume) || args[1].contains(&fresh)),
         "the command string names the program and the one session: {:?}",
+        args[1]
+    );
+    assert!(
+        args[1].ends_with(" --permission-mode auto"),
+        "a preset without arguments still starts the program in its automatic mode: {:?}",
         args[1]
     );
     assert_eq!(
@@ -710,6 +715,11 @@ fn a_codex_row_resumes_with_the_subcommand_of_its_program() {
     assert!(
         args[1].starts_with("codex ") && args[1].ends_with(&format!("resume {}", uuid(2))),
         "the command string resumes the one session: {:?}",
+        args[1]
+    );
+    assert!(
+        !args[1].contains("--approve-for-me") && !args[1].contains("$("),
+        "Codex restores the settings of the saved session, and the mode could make it exit: {:?}",
         args[1]
     );
 }

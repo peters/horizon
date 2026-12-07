@@ -380,6 +380,8 @@ pub struct HorizonApp {
     /// The panels of the wake list whose relaunched Claude program may carry
     /// the wake prompt as its seed. Each start takes its panel out.
     restart_seed_wake: Option<restart_wake::SeedWake>,
+    /// Delayed trailing Enter writes for local prompt approvals and replies.
+    pending_prompt_submits: Vec<(PanelId, Instant, Vec<u8>)>,
 }
 
 fn resolve_shortcuts(config: &Config) -> AppShortcuts {

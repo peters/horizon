@@ -54,6 +54,7 @@ before away-device UI controls use them.
    cargo test -p horizon-sync-protocol --test board_actions_v2 sync_browser_engine_board_actions_roundtrip_and_validate
    cargo test -p horizon-ui --lib app::sync::actions::tests::browser_engine
    cargo test -p horizon-core --lib browser::sync_mirror::tests::a_replacement_session_starts_with_the_viewport_that_an_away_device_set
+   cargo test -p horizon-core --lib browser::backend_switch::tests
    ```
 
    Result: All tests pass. The protocol validates `BrowserEngine` values on
@@ -67,6 +68,9 @@ before away-device UI controls use them.
    The home keeps the viewport of the last browser `Resize` action of an away
    device, also when no session accepts the action at that time, and the next
    session of the panel starts with that viewport.
+   Before the first frame of that session, the home publishes that viewport
+   as the page size. When the new engine cannot start, the panel goes back to
+   the engine that it had and stays open.
 
 5. Do this step on a home with Chromium and Firefox and a **Full access** away
    device that sets the viewport of the page, for example to 440 by 754. Open a
@@ -76,6 +80,15 @@ before away-device UI controls use them.
    Result: The page opens again in the other engine and shows the same
    viewport size as before the change. It does not show the default size of
    1280 by 800.
+
+6. Do this step on a home where one engine is in the list of available engines
+   but cannot start, for example because its configured browser command is not
+   a browser. Open a page in a panel on the engine that operates. Change the
+   browser engine of the panel to the other engine from the away device.
+
+   Result: The panel stays open. After a short time the panel reports the
+   first engine again and shows the same page. The log of the home has a
+   warning that tells which engine did not start and the cause.
 
 ## Pass Criteria
 

@@ -66,9 +66,11 @@ input.
   is one size for each panel. It is not written to disk. The node publishes
   `BrowserPanelMeta.viewport_control` from its own state (`FIXED` for a session
   without a viewport of its own or a size that `browser_resize` holds, and
-  `RESIZABLE` for the others) and puts the size of the newest frame into the
+  `RESIZABLE` for the others) and puts the published page size into the
   catalog fingerprint in `crates/horizon-ui/src/app/sync/catalog.rs`, so a new
-  page size is one new catalog. The field is a hint for the reader and does not
+  page size is one new catalog. The published page size is the size of the
+  newest frame; a session that has no frame yet publishes the kept `Resize`
+  viewport, because it starts with that size. The field is a hint for the reader and does not
   change how the node handles a `BrowserViewportResize`.
 - **Device frame export and input dispatch run off the UI thread and on demand.**
   `DeviceFrameExporter` reads `DeviceSessionBridge::latest_frame` only on
@@ -89,6 +91,15 @@ input.
   missing or exited terminals return `InputOutcome::TargetMissing`, and
   `PromptAction` inputs whose `prompt_id` does not match the panel's current
   `active_prompt` return `InputOutcome::PromptStale` without writing to the PTY.
+  When a validated `PromptAction` resolves to non-empty bytes with a trailing
+  `\r` (such as `y\r`, `n\r`, or a reply), the publisher writes the prefix to
+  the PTY at once and queues the trailing `\r` in a bounded
+  `MAX_PENDING_PROMPT_SUBMITS` (`64`) list with a `PROMPT_SUBMIT_ENTER_DELAY`
+  (`250` ms) delay. The list drains during active sessions and offline backoff
+  and clears on a `Welcome.store_id` change; when an entry becomes due, the
+  publisher checks again that the panel is still in the live catalog with the
+  same active `prompt_id` and a live terminal before it writes `\r`, so a
+  resolved or replaced prompt never receives a late Enter.
   Validated `ClientInputPayload::BoardAction` frames queue into a bounded
   `MAX_INBOUND_BOARD_ACTIONS` (`64`) buffer with their computed
   `created_at_ms + effective_client_input_ttl_ms` deadline. Both
