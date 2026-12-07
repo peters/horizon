@@ -8,7 +8,7 @@ use crate::error::{Error, Result};
 use crate::panel::{PanelKind, PanelResume};
 use crate::shortcuts::ShortcutBinding;
 
-pub const CURRENT_CONFIG_VERSION: u32 = 15;
+pub const CURRENT_CONFIG_VERSION: u32 = 16;
 
 /// Run any pending migrations on `config` and write back to disk.
 ///
@@ -48,6 +48,7 @@ pub fn migrate_in_memory(config: &mut Config) -> Result<bool> {
             12 => migrate_v12_to_v13(config),
             13 => migrate_v13_to_v14(config),
             14 => migrate_v14_to_v15(config),
+            15 => migrate_v15_to_v16(config),
             _ => {
                 return Err(Error::Config(format!(
                     "unknown config version {version}, expected 1..={CURRENT_CONFIG_VERSION}"
@@ -206,6 +207,30 @@ fn matches_default_v14_agy(preset: &PresetConfig) -> bool {
         && preset.ssh_connection.is_none()
 }
 
+/// v15 -> v16: an untouched `Codex` preset names the automatic mode of its
+/// program, as the `Claude Code` and `Agy` presets do. A preset with other
+/// arguments, or with another command, name, alias, resume mode or SSH
+/// connection, stays unchanged. The `Grok` preset keeps its empty arguments,
+/// which its work continuation needs; the launch adds the mode.
+fn migrate_v15_to_v16(config: &mut Config) {
+    let default = default_codex_preset();
+    for preset in &mut config.presets {
+        if matches_default_v15_codex(preset, &default) {
+            preset.args.clone_from(&default.args);
+        }
+    }
+}
+
+fn matches_default_v15_codex(preset: &PresetConfig, default: &PresetConfig) -> bool {
+    preset.name == default.name
+        && preset.alias == default.alias
+        && preset.kind == default.kind
+        && preset.command.is_none()
+        && preset.args == ["--no-alt-screen"]
+        && preset.resume == PanelResume::Fresh
+        && preset.ssh_connection.is_none()
+}
+
 /// Remove every preset matching `should_remove`, then insert `replacement()`
 /// at the slot of the first removed preset (unless a preset named
 /// `replacement_name` already exists).
@@ -337,6 +362,7 @@ fn bindings_match(a: &str, b: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    mod agent_auto_mode;
     mod remote_development;
 
     use super::*;
@@ -611,7 +637,7 @@ presets:
         assert_eq!(codex_presets.len(), 1, "should collapse to a single codex preset");
         assert_eq!(codex_presets[0].name, "Codex");
         assert_eq!(codex_presets[0].alias.as_deref(), Some("cx"));
-        assert_eq!(codex_presets[0].args, vec!["--no-alt-screen".to_string()]);
+        assert_eq!(codex_presets[0].args, ["--approve-for-me", "--no-alt-screen"]);
         assert_eq!(codex_presets[0].resume, PanelResume::Fresh);
 
         let claude_presets: Vec<_> = config
@@ -771,7 +797,7 @@ presets:
             .iter()
             .find(|preset| preset.name == "Codex")
             .expect("codex preset");
-        assert_eq!(codex.args, vec!["--no-alt-screen".to_string()]);
+        assert_eq!(codex.args, ["--approve-for-me", "--no-alt-screen"]);
     }
 
     #[test]
@@ -1070,7 +1096,7 @@ presets:
             .iter()
             .find(|preset| preset.name == "Codex")
             .expect("codex preset");
-        assert_eq!(codex.args, vec!["--no-alt-screen".to_string()]);
+        assert_eq!(codex.args, ["--approve-for-me", "--no-alt-screen"]);
         assert_eq!(codex.alias.as_deref(), Some("cx"));
     }
 

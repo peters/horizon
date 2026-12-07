@@ -390,6 +390,7 @@ presets:
     alias: cx
     kind: codex
     args:
+      - --approve-for-me
       - --no-alt-screen
   - name: OpenCode
     alias: oc
@@ -397,6 +398,9 @@ presets:
   - name: Agy
     alias: ag
     kind: agy
+    args:
+      - --mode
+      - auto
   - name: KiloCode
     alias: kc
     kind: kilo_code
@@ -421,6 +425,8 @@ features:
 Use key names like `Plus`, `Minus`, `Comma`, `Escape`, and `F11` in YAML instead of punctuation-only shortcut components such as `Ctrl++`.
 
 Fresh configs already ship the shell, agent, and browser presets above. Existing configs gain missing defaults through migration (Grok, Pi, Browser, and the others) without overwriting presets you renamed.
+
+Agents start in their automatic mode when they have one: Codex with `--approve-for-me`, Claude Code and Grok with `--permission-mode auto`, and Agy with `--mode auto`. In that mode the agent reviews its own approval requests and keeps its sandbox, so it doesn't stop to ask for every step. Horizon never picks a mode that turns the checks off, which is why OpenCode, KiloCode and Pi start as they always did. This holds for every way a panel starts: the menu, MCP, an away device, a machine, a restored session and a restart. The Grok preset lists no arguments; Horizon adds the mode when the panel starts. An older Codex or Grok that doesn't know the flag still starts, without it. Codex also starts without it when your Codex config already sets `approvals_reviewer`, and when the panel resumes a saved conversation (Codex then restores that conversation's own settings). To start an agent in another mode, put that mode in the preset's `args`, for example `--permission-mode manual` for Claude Code or `--ask-for-approval on-request` (or a `--profile`) for Codex; Horizon then leaves the arguments alone. Details are in [Automatic mode of agent panels](docs/architecture/agent-auto-mode.md).
 
 ### Remote provider profiles
 

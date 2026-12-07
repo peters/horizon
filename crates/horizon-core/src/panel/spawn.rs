@@ -19,6 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use uuid::Uuid;
 
+use crate::agent_auto_mode::{AutoModeStart, CheckedModeArgs};
 use crate::agents::AgentStatus;
 use crate::error::Result;
 use crate::horizon_home::HorizonHome;
@@ -502,13 +503,13 @@ pub(super) fn resolve_launch_command(
         | PanelKind::Agy
         | PanelKind::KiloCode
         | PanelKind::Pi
-        | PanelKind::Grok => resolve_agent_launch_command(command, args, kind, launch),
+        | PanelKind::Grok => resolve_agent_launch_command(command, &args, kind, launch),
     }
 }
 
 fn resolve_agent_launch_command(
     command: Option<String>,
-    args: Vec<String>,
+    args: &[String],
     kind: PanelKind,
     launch: AgentLaunchContext<'_>,
 ) -> (String, Vec<String>) {
@@ -516,6 +517,10 @@ fn resolve_agent_launch_command(
         unreachable!("agent launch requested for non-agent panel: {kind:?}");
     };
     let uses_default_command = command.is_none();
+    let AutoModeStart {
+        args,
+        checked: checked_mode,
+    } = AutoModeStart::of(kind, command.as_deref(), args);
     let program = command.unwrap_or_else(|| definition.default_command.to_string());
     let mut launch_args = match definition.integration {
         AgentIntegrationKind::CodexMcp if uses_default_command => horizon_codex_mcp_args(crate::browser_host()),
@@ -572,7 +577,8 @@ fn resolve_agent_launch_command(
         AgentResumeMode::None => launch_args.extend(args),
     }
 
-    wrap_in_login_shell(program, launch_args)
+    let checked_mode = checked_mode.and_then(|mode| mode.for_launch(&launch_args));
+    wrap_in_login_shell(&program, checked_mode, &launch_args)
 }
 
 pub fn current_unix_millis() -> i64 {
@@ -638,16 +644,20 @@ fn resolve_session_binding(
     (session_binding, should_resume_binding)
 }
 
-fn wrap_in_login_shell(program: String, args: Vec<String>) -> (String, Vec<String>) {
+fn wrap_in_login_shell(program: &str, checked_mode: Option<CheckedModeArgs>, args: &[String]) -> (String, Vec<String>) {
     let shell = default_shell();
-    let mut command = vec![program];
-    command.extend(args);
-    let joined = command
-        .iter()
-        .map(|argument| shell_escape(argument))
-        .collect::<Vec<_>>()
-        .join(" ");
+    let joined = launch_line(&shell, program, checked_mode, args);
     (shell, vec!["-ic".to_string(), joined])
+}
+
+/// The command line of an agent launch: the program word, the checked words
+/// of its automatic mode when `shell` can read them, and the arguments.
+fn launch_line(shell: &str, program: &str, checked_mode: Option<CheckedModeArgs>, args: &[String]) -> String {
+    std::iter::once(shell_escape(program))
+        .chain(checked_mode.and_then(|mode| mode.shell_words(shell)))
+        .chain(args.iter().map(|argument| shell_escape(argument)))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn shell_escape(argument: &str) -> String {
@@ -1068,7 +1078,10 @@ mod tests {
             PanelKind::Grok,
             fresh_launch_context(&PanelResume::Fresh),
         );
-        assert!(args.join(" ").contains("grok --no-leader"));
+        assert!(args.join(" ").contains(&format!(
+            "{} --no-leader",
+            crate::agent_auto_mode::program_words_for_test(PanelKind::Grok)
+        )));
         let (_, already_set) = resolve_launch_command(
             None,
             vec!["--no-leader".to_string()],

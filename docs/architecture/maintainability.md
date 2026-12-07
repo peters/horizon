@@ -124,6 +124,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 - `config.rs` owns configuration loading, validation and aggregate settings.
   Preset models, panel-option conversion and existing default/migration helpers
   live in `config/presets.rs`, with stable public re-exports from the parent.
+- `agent_auto_mode.rs` owns the automatic approval mode of each agent kind:
+  the arguments, the arguments that select a different mode, and the check of
+  an earlier program. `panel/spawn.rs` and `place.rs` get the arguments of each
+  agent launch from it, and `config/presets.rs` gets the default arguments.
 - `board.rs` should stay orchestration-focused, with board-local submodules for
   agent working-status detection, workspace and panel
   membership changes, arrangement/collision logic, geometry queries, and

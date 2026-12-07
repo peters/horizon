@@ -484,7 +484,15 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `CreatePanel` matches a home preset only by exact `(name, kind)`, clears
   preset `args` when a different custom `command` is supplied, and returns
   `TargetMissing` for unmatched `Ssh` presets without borrowing another
-  preset's `args` or `ssh_connection`; on a
+  preset's `args` or `ssh_connection`; an agent panel that `CreatePanel` or
+  `OpenMachinePanel` starts with the default program of its kind starts in the
+  automatic approval mode of that program (`agent_auto_mode`:
+  `codex --approve-for-me`, `claude --permission-mode auto`, `agy --mode auto`,
+  `grok --permission-mode auto`), in which the reviewer and the sandbox of the
+  program stay on; the away device cannot select the mode or its arguments,
+  Horizon never adds a bypass, `yolo`, skip-permissions or always-approve
+  option, and a preset of the home whose arguments select a mode or that has a
+  custom command starts unchanged; on a
   `DeviceRole::Full` device every user close of a mirror panel, the `×`
   included, goes through `close_mirror_panel_on_home_instead` and sends
   `ClosePanel` to the home without a local dismiss (`SYNC-78`) when the

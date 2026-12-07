@@ -991,6 +991,7 @@ mod tests {
         DEFAULT_PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId, PanelKind, PanelLayout, PanelResume, WorkspaceId,
         kitty_keyboard_for_kind, platform_default_shell, resolve_launch_command, scrollback_limit_for_kind,
     };
+    use crate::agent_auto_mode::program_words_for_test;
     use crate::ssh::SshConnection;
 
     fn test_panel(title: &str, terminal_title: &str, has_custom_name: bool) -> Panel {
@@ -1331,6 +1332,83 @@ mod tests {
     }
 
     #[test]
+    fn a_restart_of_an_agent_panel_starts_it_in_its_automatic_mode() {
+        // `Panel::restart` resolves its launch with these inputs: the saved
+        // arguments of the panel, its binding and `is_restore`.
+        let binding = AgentSessionBinding::new(PanelKind::Codex, "thread-7".to_string(), None, None, None);
+        let (_program, args) = resolve_launch_command(
+            None,
+            vec!["--no-alt-screen".to_string()],
+            None,
+            PanelKind::Codex,
+            AgentLaunchContext {
+                resume: &PanelResume::Last,
+                session_binding: Some(&binding),
+                should_resume_binding: true,
+                is_restore: true,
+            },
+        );
+        // Codex restores the settings of a saved conversation itself. The
+        // mode could make it exit, so a launch that resumes does not get it.
+        let codex = &args[1];
+        assert!(codex.starts_with("codex "), "{codex}");
+        assert!(codex.ends_with(" --no-alt-screen resume thread-7"), "{codex}");
+        assert!(!codex.contains("--approve-for-me"), "{codex}");
+
+        let (_program, args) = resolve_launch_command(
+            None,
+            vec!["--no-alt-screen".to_string()],
+            None,
+            PanelKind::Codex,
+            AgentLaunchContext {
+                resume: &PanelResume::Fresh,
+                session_binding: None,
+                should_resume_binding: false,
+                is_restore: true,
+            },
+        );
+        let codex = &args[1];
+        assert!(
+            codex.starts_with(&format!("{} ", program_words_for_test(PanelKind::Codex))),
+            "{codex}"
+        );
+        assert!(codex.ends_with(" --no-alt-screen"), "{codex}");
+
+        let binding = AgentSessionBinding::new(PanelKind::Claude, "session-42".to_string(), None, None, None);
+        let (_program, args) = resolve_launch_command(
+            None,
+            Vec::new(),
+            None,
+            PanelKind::Claude,
+            AgentLaunchContext {
+                resume: &PanelResume::Last,
+                session_binding: Some(&binding),
+                should_resume_binding: true,
+                is_restore: true,
+            },
+        );
+        assert!(
+            args[1].ends_with(" --resume session-42 --permission-mode auto"),
+            "{}",
+            args[1]
+        );
+
+        let (_program, args) = resolve_launch_command(
+            None,
+            vec!["--continue".to_string()],
+            None,
+            PanelKind::Agy,
+            AgentLaunchContext {
+                resume: &PanelResume::Fresh,
+                session_binding: None,
+                should_resume_binding: false,
+                is_restore: true,
+            },
+        );
+        assert_eq!(args[1], "agy --mode auto --continue");
+    }
+
+    #[test]
     fn opencode_session_resume_uses_session_flag() {
         let binding = AgentSessionBinding::new(PanelKind::OpenCode, "session-42".to_string(), None, None, None);
         let (_program, args) = resolve_launch_command(
@@ -1435,7 +1513,13 @@ mod tests {
             },
         );
 
-        assert_eq!(args, vec!["-ic".to_string(), "grok --no-leader".to_string()]);
+        assert_eq!(
+            args,
+            vec![
+                "-ic".to_string(),
+                format!("{} --no-leader", program_words_for_test(PanelKind::Grok))
+            ]
+        );
     }
 
     #[test]
@@ -1458,7 +1542,13 @@ mod tests {
 
         assert_eq!(args.len(), 2);
         assert_eq!(args[0], "-ic");
-        assert_eq!(args[1], "grok --no-leader --resume session-42 -m grok-build");
+        assert_eq!(
+            args[1],
+            format!(
+                "{} --no-leader --resume session-42 -m grok-build",
+                program_words_for_test(PanelKind::Grok)
+            )
+        );
     }
 
     #[test]
@@ -1476,7 +1566,10 @@ mod tests {
             },
         );
 
-        assert_eq!(args, vec!["-ic".to_string(), "agy --model gemini-2.5-pro".to_string()]);
+        assert_eq!(
+            args,
+            vec!["-ic".to_string(), "agy --mode auto --model gemini-2.5-pro".to_string()]
+        );
     }
 
     #[test]

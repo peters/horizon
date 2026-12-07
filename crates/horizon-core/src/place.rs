@@ -12,6 +12,7 @@
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::agent_auto_mode::AutoModeStart;
 use crate::agents::agent_definition;
 use crate::machines_file::{
     posix_quote, validate_local_ssh_path, validate_remote_folder, validate_session_name, validate_ssh_host,
@@ -194,7 +195,8 @@ fn remote_program_command(
     explicit_command: Option<&str>,
     args: &[String],
 ) -> Result<Option<String>, String> {
-    let program = match explicit_command.map(str::trim).filter(|cmd| !cmd.is_empty()) {
+    let explicit_command = explicit_command.map(str::trim).filter(|cmd| !cmd.is_empty());
+    let program = match explicit_command {
         Some(cmd) => Some(cmd),
         None if kind.is_agent() => agent_definition(kind).map(|def| def.default_command),
         None => None,
@@ -205,19 +207,21 @@ fn remote_program_command(
     if program.chars().any(char::is_control) {
         return Err("remote command program must not contain control characters".to_owned());
     }
-    let mut words = Vec::with_capacity(3 + args.len());
-    words.push(posix_quote(program));
-    for arg in args {
-        if arg.chars().any(|ch| ch == '\0') {
-            return Err("remote command arguments must not contain NUL bytes".to_owned());
-        }
-        words.push(posix_quote(arg));
+    if args.iter().any(|arg| arg.contains('\0')) {
+        return Err("remote command arguments must not contain NUL bytes".to_owned());
     }
+    let start = AutoModeStart::of(kind, explicit_command, args);
+    let mut words: Vec<String> = start.args.iter().map(|arg| posix_quote(arg)).collect();
     if kind == PanelKind::Claude && !crate::machine_watch::args_pass_claude_settings(args) {
         words.push(posix_quote("--settings"));
         words.push(posix_quote(crate::machine_watch::REMOTE_CLAUDE_SETTINGS_JSON));
     }
-    Ok(Some(words.join(" ")))
+    Ok(Some(if let Some(checked_mode) = start.checked {
+        checked_mode.remote_command(&words)
+    } else {
+        words.insert(0, posix_quote(program));
+        words.join(" ")
+    }))
 }
 
 fn is_allowed_ssh_option(opt: &str) -> bool {
@@ -697,6 +701,106 @@ mod tests {
             .and_then(|c| c.remote_command.as_deref())
             .expect("codex remote command");
         assert!(!codex_cmd.contains("--settings"));
+    }
+
+    #[test]
+    fn an_agent_on_a_machine_starts_in_its_automatic_mode() {
+        let catalog = sample_catalog();
+        let place = WorkspacePlace::Machine("gpu-box".to_owned());
+        let workspace = PlaceWorkspace {
+            local_id: "c8dfe3af-1234-5678-9abc-def012345678",
+            sessions: &[],
+        };
+        // The command that `tmux` gets, without the quotes for the login shell.
+        let tmux_command = |mut opts: PanelOptions| {
+            place_command(&mut opts, &place, &catalog, &workspace).expect("placed agent");
+            let remote = opts
+                .ssh_connection
+                .and_then(|connection| connection.remote_command)
+                .expect("remote command");
+            assert_eq!(
+                crate::machine_watch::extract_attached_tmux_session(Some(&remote)),
+                Some("hz-c8dfe3af-1".to_owned()),
+                "{remote}"
+            );
+            assert_eq!(
+                super::extract_managed_tmux_session(Some(&remote)),
+                Some("hz-c8dfe3af-1".to_owned()),
+                "{remote}"
+            );
+            remote.replace(r"'\''", "'")
+        };
+        let checked = |program: &str, mode: &str| {
+            format!("then exec {program} {mode} \"$@\"; else exec {program} \"$@\"; fi' sh")
+        };
+
+        // The default preset, and a panel whose arguments an earlier version saved.
+        for args in [
+            vec!["--approve-for-me".to_owned(), "--no-alt-screen".to_owned()],
+            vec!["--no-alt-screen".to_owned()],
+        ] {
+            let codex = tmux_command(PanelOptions {
+                kind: PanelKind::Codex,
+                args,
+                ..PanelOptions::default()
+            });
+            assert!(codex.contains("'sh -c 'if codex --help "), "{codex}");
+            assert!(
+                codex.contains(&format!(
+                    "{} '--no-alt-screen'' \\;",
+                    checked("codex", "--approve-for-me")
+                )),
+                "{codex}"
+            );
+        }
+
+        // The Remote Hosts launch without a configured preset names the default program.
+        let grok = tmux_command(PanelOptions {
+            kind: PanelKind::Grok,
+            command: Some("grok".to_owned()),
+            ..PanelOptions::default()
+        });
+        assert!(
+            grok.contains(&format!("{}' \\;", checked("grok", "--permission-mode auto"))),
+            "{grok}"
+        );
+
+        let claude = tmux_command(PanelOptions {
+            kind: PanelKind::Claude,
+            ..PanelOptions::default()
+        });
+        assert!(
+            claude.contains("''claude' '--permission-mode' 'auto' '--settings' "),
+            "{claude}"
+        );
+        let agy = tmux_command(PanelOptions {
+            kind: PanelKind::Agy,
+            ..PanelOptions::default()
+        });
+        assert!(agy.contains("''agy' '--mode' 'auto'' \\;"), "{agy}");
+
+        // A mode that the arguments select, a custom program and a program
+        // without a mode stay as they are.
+        let read_only = tmux_command(PanelOptions {
+            kind: PanelKind::Codex,
+            args: vec!["--sandbox".to_owned(), "read-only".to_owned()],
+            ..PanelOptions::default()
+        });
+        assert!(
+            read_only.contains("''codex' '--sandbox' 'read-only'' \\;"),
+            "{read_only}"
+        );
+        let custom = tmux_command(PanelOptions {
+            kind: PanelKind::Codex,
+            command: Some("/opt/custom-codex".to_owned()),
+            ..PanelOptions::default()
+        });
+        assert!(custom.contains("''/opt/custom-codex'' \\;"), "{custom}");
+        let pi = tmux_command(PanelOptions {
+            kind: PanelKind::Pi,
+            ..PanelOptions::default()
+        });
+        assert!(pi.contains("''pi'' \\;"), "{pi}");
     }
 
     #[test]
