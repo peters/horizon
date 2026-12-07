@@ -238,6 +238,7 @@ impl HorizonApp {
         } else {
             self.render_file_drop_highlight(ctx);
         }
+        self.render_mirror_upload_cards(ctx);
         self.render_workspace_minimap(
             ctx,
             &workspace_bounds,

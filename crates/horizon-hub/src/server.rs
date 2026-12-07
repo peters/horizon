@@ -19,6 +19,11 @@ use crate::folder_list::{
     FolderListRelayState, on_device_revoked as on_folder_list_device_revoked,
     on_node_disconnect as on_folder_list_node_disconnect, sweep_expired_folder_lists,
 };
+use crate::network_share::{
+    NetworkShareState, NetworkShareStatus, NetworkStream, NetworkStreamOpenError,
+    on_device_revoked as on_network_share_device_revoked, open_network_stream as open_network_stream_impl,
+    stop_network_share_locked, sweep_expired_network_streams,
+};
 use crate::panel_file::{
     PanelFileRelayState, on_device_revoked, on_node_disconnect as on_panel_file_node_disconnect,
     sweep_expired_panel_files,
@@ -49,6 +54,7 @@ pub(crate) struct HubState {
     pub(crate) device_demands: HashMap<(String, String), DeviceWatchDemand>,
     pub(crate) panel_files: PanelFileRelayState,
     pub(crate) folder_lists: FolderListRelayState,
+    pub(crate) network_share: NetworkShareState,
 }
 
 pub(crate) struct SharedHub {
@@ -153,6 +159,11 @@ impl HubHandle {
         f(&mut self.shared.lock().store)
     }
 
+    #[cfg(test)]
+    pub(crate) fn shared(&self) -> &Arc<SharedHub> {
+        &self.shared
+    }
+
     #[must_use]
     pub fn tracked_cursor_count(&self) -> usize {
         self.shared.lock().sessions.values().map(|s| s.cursors.len()).sum()
@@ -242,6 +253,31 @@ impl HubHandle {
         revoke_device_locked(&mut st, &self.shared, device_id, unix_now_ms())
     }
 
+    /// Return the currently active away-device network share, if any.
+    #[must_use]
+    pub fn network_share_status(&self) -> Option<NetworkShareStatus> {
+        self.shared.lock().network_share.status()
+    }
+
+    /// End the currently active away-device network share from the home and close all its streams.
+    pub fn stop_network_share(&self) -> bool {
+        let mut st = self.shared.lock();
+        stop_network_share_locked(&mut st, "home_stopped")
+    }
+
+    /// Open a TCP stream to `(host, port)` through the currently active sharing away device.
+    ///
+    /// # Errors
+    /// Returns [`NetworkStreamOpenError`] when no share is active, the target is invalid or out of scope,
+    /// the stream limit is reached, the share ends, or the device refuses or times out the connection.
+    pub fn open_network_stream(
+        &self,
+        host: &str,
+        port: u16,
+    ) -> std::result::Result<NetworkStream, NetworkStreamOpenError> {
+        open_network_stream_impl(&self.shared, host, port)
+    }
+
     pub fn stop_with_timeout(&self, timeout: Duration) -> bool {
         let started = Instant::now();
         self.signal_and_join_listeners();
@@ -258,6 +294,7 @@ impl HubHandle {
             for slot in st.sessions.values() {
                 slot.disconnect.store(true, Ordering::Release);
             }
+            stop_network_share_locked(&mut st, "hub_stopped");
             self.shared.refresh_online_devices(&st);
             let _ = flush_and_distribute(&mut st, unix_now_ms());
             drop(st);
@@ -321,6 +358,7 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
         device_demands: HashMap::new(),
         panel_files: PanelFileRelayState::default(),
         folder_lists: FolderListRelayState::default(),
+        network_share: NetworkShareState::default(),
     }));
     let mut worker_joins = Vec::with_capacity(2);
     let (tick_hub, tick_stop, tick_cv, interval) = (
@@ -568,6 +606,7 @@ fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) ->
     for dev_id in device_ids {
         on_device_revoked(st, &dev_id);
         on_folder_list_device_revoked(st, &dev_id);
+        on_network_share_device_revoked(st, &dev_id);
     }
     // The session cleanup later skips these nodes, because they are no longer active.
     for nid in node_ids {
@@ -617,8 +656,10 @@ pub(crate) fn flush_and_distribute(st: &mut HubState, now_ms: u64) -> Result {
     for expired in st.store.sweep_expired_inputs(now_ms)? {
         offer_status_to_device(st, &expired);
     }
-    sweep_expired_panel_files(st, Instant::now());
-    sweep_expired_folder_lists(st, Instant::now());
+    let now = Instant::now();
+    sweep_expired_panel_files(st, now);
+    sweep_expired_folder_lists(st, now);
+    sweep_expired_network_streams(st, now);
     Ok(())
 }
 

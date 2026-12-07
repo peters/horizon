@@ -180,7 +180,7 @@ An away device and a home can declare `panel-file-transfer-v1` in protocol versi
 
 The home reads `sync.allow_panel_file_fetch` at startup. It checks the setting and the local panel for every upload chunk and preview request. The publisher accepts at most 16 unfinished uploads and 64 MiB of declared upload data. A panel folder holds up to 32 files. The home generates the file names. A preview uses the panel's working folder or its own private upload folder. See [the transfer checks](../testing/procedures/sync-panel-file-fetch.md).
 
-An away desktop uses the upload when the person drops a file on a mirrored terminal panel, or pastes an image into it (`SYNC-93`). A path of the away desktop names nothing on the home, so the away desktop never types one into a mirrored panel. A worker thread checks each file of the drop (a regular file, 20 MiB or less, an allowed type) before the first send. The subscriber thread then sends the files in order, one chunk for each reply, and the sync notice shows the progress. When the home saved all files, the away desktop types their paths on the home into the panel, with the quotes and the last space of a local drop. If a file fails, the away desktop types nothing and the notice gives the cause: the file, the access role, a home with panel files off, a home or hub without the capability, or a full home. One drop holds at most 8 files. A file that the home saved before a later file failed stays in the panel folder. A mirrored browser panel accepts no file drop, because its page runs on the home.
+An away desktop uses the upload when the person drops a file on a mirrored terminal panel, or pastes an image into it (`SYNC-93`). A path of the away desktop names nothing on the home, so the away desktop never types one into a mirrored panel. A worker thread checks each file of the drop (a regular file, 20 MiB or less, an allowed type) before the first send. The subscriber thread then sends the files in order, one chunk for each reply. A card in the lower right corner of the panel shows each file with its state, and a chip and a line in the title bar of the panel show the progress of the drop. The card and the chip are paint only: they repaint at a frame rate only while a drop is in progress, and only in the window that shows the panel. When the home saved all files, the away desktop types their paths on the home into the panel, with the quotes and the last space of a local drop. When all files are on the home, the card says so and closes after a short time. If a file fails, the away desktop types nothing and the card gives the cause (the sync notice gives it when no window shows the card, because the panel is not on the screen or is too narrow for it): the file, the access role, a home with panel files off, a home or hub without the capability, or a full home. One drop holds at most 8 files. A file that the home saved before a later file failed stays in the panel folder. A mirrored browser panel accepts no file drop, because its page runs on the home.
 
 An away desktop uses the fetch when the person opens a file path in a mirrored terminal panel with Ctrl+click or Cmd+click (`SYNC-94`). The path names a file on the home, so the away desktop does not give it to a program of its own. It sends the path that the panel shows to the home. The home applies its rules for a fetch: the setting, the **Full access** role, the full path in the output of that panel, an allowed type, 20 MiB or less, and a place in the home folder of the user or in the temporary folder that is not a hidden folder and not the upload folder. The click opens a preview window above the board, and the board under it gets no input. The subscriber thread receives the file and the window shows the progress. A worker thread then keeps the file in a private folder of the away desktop and decodes a picture for the window. The local name has only letters, digits, `-` and `_` from the name on the home, and the suffix of the type that the subscriber checked against the first bytes. The folder holds the 16 newest files and goes away when Horizon exits. The decode (`horizon_core::picture`) accepts a picture of at most 16384 pixels on a side, has a memory limit, and makes the result at most 4096 pixels on a side for the texture; an animated picture shows its first frame. The person can zoom and pan the picture. A PDF, and a picture that does not decode, show as a card without a picture: Horizon has no PDF renderer. The window has three actions, and each runs on a worker thread. **Save to Downloads** writes the file to the Downloads folder of the person (the folder that `user-dirs.dirs` records on Linux, or `Downloads` in the home folder) under the safe name and the checked suffix, with a number in brackets when a file has that name. **Open in the image viewer** or **Open in the PDF viewer** gives the private copy to the program that the desktop uses for its type. **Copy the home path** puts the path on the clipboard. Horizon starts no program for a home file until the person clicks a button of the window. If the fetch fails, the window gives the cause. The home gives one answer for each refusal of a path, so the window lists the rules of the home and cannot name the one that failed. A `file://` link opens nothing, because the home sends only a path that the panel shows as text. The mirror terminal does not record where the terminal of the home soft-wrapped a line. To read a path that the home wrapped, the away desktop continues a path after each row that has text in its last column, for at most 64 rows in each direction. If a program fills a row and starts different text on the next row, the path is too long and the home refuses it.
 
@@ -509,6 +509,49 @@ is a home-side display classification only and is never trusted from the wire
 for authorization or execution. Older peers ignore fields `32` to `34`, and an
 older peer or separate hub that enforces the previous 4-line cap truncates a
 question with more than 3 options to 4 lines (`SYNC-86`).
+
+### 17. Away-device local network share
+
+An away device with the **Full access** role can share the local private network
+that it is on with the home so agents on the home can reach TCP services on that
+network (`SYNC-97`, `SYNC-98`). The hub advertises `network-share-v1` in
+`Welcome.capabilities`, and a sharing away device advertises `network-share-v1`
+in `Hello.capabilities`.
+
+The wire contract adds six `SyncEnvelope` entries after field `71`:
+`NetworkShareOffer` (field `80`), `NetworkStreamOpen` (field `81`),
+`NetworkStreamResult` (field `82`), `NetworkStreamData` (field `83`),
+`NetworkStreamWindow` (field `84`), and `NetworkStreamClose` (field `85`).
+`NetworkStreamResult` goes from the device to the hub only;
+`NetworkStreamOpen` goes from the hub to the device only; data, window, and
+close frames go both ways. `NetworkShareOffer` goes from the device to the hub,
+with one hub-to-device case: when the hub ends the active share for a reason
+the sharing device did not cause (home stop, replacement by another device, hub
+stop, or control overflow if the session still lives), the hub sends
+`NetworkShareOffer { active: false }` with an empty label and no ranges to the
+sharing device after the `NetworkStreamClose` messages of its streams. The hub
+does not send `NetworkShareOffer { active: false }` when the device itself sent
+`active = false`, when its session closed, or when the device was revoked (its
+sessions close).
+
+Scope is checked two times. Protocol validation and the hub accept an active
+offer only when it lists 1 to 8 private CIDR ranges inside `10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, or `fc00::/7`, with a
+prefix of at least `/16` for IPv4 and `/48` for IPv6 (`100.64.0.0/10`, loopback,
+link-local IPv6, multicast, and public ranges are refused). The hub opens a
+stream to an IP literal only when the address is inside the offered ranges and
+forwards DNS names to the sharing device, which resolves names on its network
+and acts as the final authority.
+
+Only one away device shares at a time for one home. A new active offer replaces
+the earlier share and closes its streams. The hub enforces at most 16 concurrent
+streams, at most `32_768` bytes per `NetworkStreamData` frame, a `262_144`-byte
+initial credit window in each direction, and a 10-second connect timeout.
+Per-stream bounded buffers isolate slow local readers from the hub session loop
+and from other streams. The share ends and every stream closes when the device
+sends `active = false`, its session closes, the device is revoked, or the home
+stops the share. The local loopback SOCKS5 proxy, home setting, and
+`horizon home network` CLI commands (`SYNC-98`) follow in the next change.
 
 ## Consequences
 

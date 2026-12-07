@@ -4,6 +4,7 @@ use crate::theme;
 
 use super::HorizonApp;
 use super::file_drop::FileDropHighlight;
+use super::sync::paint_drop_hint;
 
 impl HorizonApp {
     pub(super) fn render_file_drop_highlight(&mut self, ctx: &Context) {
@@ -31,12 +32,26 @@ impl HorizonApp {
             return;
         };
 
+        // A mirrored panel sends the files to its home: the hint says so, in the body of the panel.
+        let home_hint = match highlight {
+            FileDropHighlight::Panel(panel_id) if self.panel_takes_files_for_the_home(panel_id) => Some(
+                self.terminal_body_screen_rects
+                    .get(&panel_id)
+                    .map_or(rect, |body| body.intersect(rect)),
+            ),
+            _ => None,
+        };
+
         egui::Area::new(egui::Id::unique("file_drop_highlight"))
             .order(Order::Foreground)
             .fixed_pos(rect.min)
             .show(ctx, |ui| {
                 let (_, painter) = ui.allocate_painter(rect.size(), egui::Sense::hover());
                 let local_rect = painter.clip_rect();
+                if let Some(body) = home_hint {
+                    paint_drop_hint(&painter, body);
+                    return;
+                }
                 let fill = theme::alpha(theme::blend(theme::PANEL_BG(), accent, 0.22), 48);
                 let stroke = Stroke::new(2.5_f32, theme::alpha(accent, 180));
                 painter.rect_filled(local_rect, corner_radius, fill);

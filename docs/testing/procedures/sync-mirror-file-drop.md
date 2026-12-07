@@ -15,8 +15,9 @@ owner: peters
 This procedure proves that an away desktop sends a dropped or pasted file to
 the home of a mirrored terminal panel and types the path of the saved file on
 the home (`SYNC-93`). It also proves that the away desktop types no path of
-its own disk into a mirrored panel, and that it shows the cause when a file
-cannot go to the home.
+its own disk into a mirrored panel, that a card in the panel shows the
+progress and the result of the drop, and that the card shows the cause when a
+file cannot go to the home.
 
 ## 2. Applicability
 
@@ -133,7 +134,9 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
 1. Drag `shot.png` from the file manager and hold it above the mirrored
    panel.
 
-   Result: The panel shows the drop highlight.
+   Result: The body of the panel shows a dashed frame with the text
+   `Drop to send to the home` and
+   `Images and PDF, up to 8 files, 20 MB each`.
 
 2. Release the file.
 
@@ -152,50 +155,61 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
 
 4. Drop `photo.png`.
 
-   Result: A notice shows `Sending photo.png to the home:` with a percentage
-   that increases. Then the notice goes away and the panel shows a second
-   path on the home.
+   Result: A card in the lower right corner of the panel shows
+   `Sending to the home` and a row for `photo.png` with a percentage that
+   increases and a bar. The title bar of the panel shows a chip with
+   `Sending 1 of 1` and a percentage, and a line below the title bar grows.
+   Then the card shows `1 file is on the home` and the size, the panel shows
+   a second path on the home, and the card closes in approximately 4
+   seconds.
 
 ### 6.2 FDROP-02 — Drop some files
 
 1. Select `shot.png`, `second shot.png` and `report.pdf`, and drop them on
    the mirrored panel together.
 
-   Result: The notice counts the files, for example
-   `Sending file 2 of 3 to the home`. Then the panel shows three paths on the
+   Result: The card shows one row for each file: `Waiting`, then a
+   percentage, then the size and a green mark. The card counts the files that
+   are on the home, for example `1 of 3`, and the chip in the title bar
+   shows, for example, `Sending 2 of 3`. Then the card shows
+   `3 files are on the home` and the panel shows three paths on the
    home with one space between them and one space at the end. One path ends
    with `.pdf`.
 
 2. Select nine files and drop them on the mirrored panel together. You can
    use copies of `shot.png`.
 
-   Result: The notice shows `Drop at most 8 files on a home panel at one
-   time.` The panel shows no new text.
+   Result: The card shows `Nothing was sent` and `Drop at most 8 files on a
+   home panel at one time.` The panel shows no new text. Click the card.
+
+   Result: The card closes.
 
 ### 6.3 FDROP-03 — Files that cannot go to the home
 
 1. Drop `notes.txt` and `shot.png` together.
 
-   Result: The notice says that `notes.txt` is not an image or a PDF. The
-   panel shows no new text, and the panel folder on the home holds no new
-   file.
+   Result: The card moves from side to side one time. It shows
+   `Nothing was sent` and says that one file cannot be sent. The row of
+   `notes.txt` is red and shows `Only images and PDF`. The row of `shot.png`
+   shows `Not sent`. The panel shows no new text, and the panel folder on the
+   home holds no new file.
 
 2. Drop `large.png`.
 
-   Result: The notice says that `large.png` is larger than 20 MiB. The panel
-   shows no new text.
+   Result: The card says that `large.png` is larger than 20 MiB, and its row
+   shows `Larger than 20 MB`. The panel shows no new text.
 
 3. Stop the home, set `allow_panel_file_fetch` to `false` with the command
    of Section 5 and `json('false')`, and start the home again. When the away
    window shows the home panel again, drop `shot.png`.
 
-   Result: The notice says that panel files are off on the home and gives
+   Result: The card says that panel files are off on the home and gives
    the name `sync.allow_panel_file_fetch`. The panel shows no new text.
 
 4. Stop the home and drop `shot.png` while the away window shows the
    offline home.
 
-   Result: The notice says that the home is offline. The panel shows no new
+   Result: The card says that the home is offline. The panel shows no new
    text. Start the home again with panel files on for the next tasks.
 
 ### 6.4 FDROP-04 — Image paste and View & approve
@@ -214,8 +228,9 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
    pair the away folder again with `away home join` and `--replace`, start
    the away window and drop `shot.png` on the mirrored panel.
 
-   Result: The notice says that this device has View & approve access. The
-   panel shows no new text, and the home saves no file.
+   Result: The panel shows the usual drop highlight, not the dashed frame.
+   The card says that this device has View & approve access. The panel shows
+   no new text, and the home saves no file.
 
 ### 6.5 FDROP-05 — Mirrored browser panel
 
@@ -235,6 +250,12 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
 - FDROP-01 to FDROP-05 give the results above.
 - `cargo nextest run -p horizon-core -p horizon-ui -- sync_upload_client sync_subscriber_uploads sync_file_drop`
   passes.
+  `sync_file_drop_on_a_mirror_never_types_the_local_path` also proves that
+  the notice at the top of the window gives the cause when no window shows
+  the panel of the drop, and
+  `sync_file_drop_card_names_the_real_cause_and_leaves_a_narrow_panel_to_the_notice`
+  proves it for
+  a panel that is too narrow for the card.
 
 ## 8. Cleanup
 

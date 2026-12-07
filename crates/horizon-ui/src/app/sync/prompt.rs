@@ -413,6 +413,7 @@ impl HorizonApp {
                 right_edge = pill_rect.min.x - ATTENTION_PILL_GAP;
             }
         }
+        let right_edge = self.paint_mirror_upload_chip(ui, id, bar, right_edge);
         self.paint_sync_linked_pill(ui, id, bar, right_edge);
     }
 
