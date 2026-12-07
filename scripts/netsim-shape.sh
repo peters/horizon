@@ -218,6 +218,16 @@ do_apply() {
         printf '[dry-run] arm auto-clear timer: %ss -> %q clear --dev %q\n' \
             "$AUTO_CLEAR_SECS" "$SELF_PATH" "$DEV"
     else
+        # Arm the automatic clear before the first change to the host, and clear at once
+        # if a later step fails or the run is interrupted, so a partial apply cannot
+        # leave the interface shaped without a timer.
+        # shellcheck disable=SC2016
+        nohup bash -c 'sleep "$1"; "$2" clear --dev "$3" >/dev/null 2>&1' \
+            _ "$AUTO_CLEAR_SECS" "$SELF_PATH" "$DEV" </dev/null >/dev/null 2>&1 &
+        local timer_pid="$!"
+        (umask 077; printf '%s %s\n' "$timer_pid" "$(process_start_time "$timer_pid")" > "$TIMER_PID_FILE")
+        trap 'echo "netsim-shape.sh: apply did not complete; clearing $DEV" >&2; "$SELF_PATH" clear --dev "$DEV" >/dev/null 2>&1 || true; exit 1' ERR INT TERM
+
         modprobe ifb >/dev/null 2>&1 || true
         if ! ip link show dev "$IFB_DEV" >/dev/null 2>&1; then
             ip link add "$IFB_DEV" type ifb
@@ -228,13 +238,7 @@ do_apply() {
         tc qdisc add dev "$DEV" handle ffff: ingress
         tc filter add dev "$DEV" parent ffff: protocol all u32 match u32 0 0 action mirred egress redirect dev "$IFB_DEV"
         tc qdisc replace dev "$IFB_DEV" root netem "${NETEM_DOWN_ARGS[@]}"
-
-        # shellcheck disable=SC2016
-        nohup bash -c 'sleep "$1"; "$2" clear --dev "$3" >/dev/null 2>&1' \
-            _ "$AUTO_CLEAR_SECS" "$SELF_PATH" "$DEV" </dev/null >/dev/null 2>&1 &
-        local timer_pid="$!"
-        umask 077
-        printf '%s %s\n' "$timer_pid" "$(process_start_time "$timer_pid")" > "$TIMER_PID_FILE"
+        trap - ERR INT TERM
     fi
 
     printf 'netsim-shape: applied profile=%s on dev=%s (ingress via %s)\n' "$PROFILE" "$DEV" "$IFB_DEV"
