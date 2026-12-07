@@ -141,6 +141,11 @@ impl SyncBrowserMirrorHandle {
         self.0.meta.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// Read the latest meta in place, without a copy of its strings.
+    pub fn with_meta<R>(&self, read: impl FnOnce(Option<&BrowserPanelMeta>) -> R) -> R {
+        read(self.0.meta.lock().unwrap_or_else(PoisonError::into_inner).as_ref())
+    }
+
     #[must_use]
     pub fn take_dirty(&self) -> bool {
         self.0.dirty.swap(false, Ordering::AcqRel)
