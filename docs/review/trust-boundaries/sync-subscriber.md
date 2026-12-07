@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/terminal_widget/open_target.rs"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-core/src/picture.rs"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
@@ -207,7 +207,7 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   variant, replies with `PanelFileChunkAck` for 1-in-flight pacing, drops
   buffers when the handle drops or the socket disconnects, and writes zero file
   bytes to `SyncSubscriberCache`.
-- **A click on a file path in a mirrored panel opens only a checked image or PDF from the home, under a local name that the home does not select.**
+- **A click on a file path in a mirrored panel shows only a checked image or PDF from the home, under a local name that the home does not select.**
   The terminal widget (`crates/horizon-ui/src/terminal_widget/open_target.rs`)
   gives a Ctrl+click or Cmd+click on a path or a `file://` link in a mirror
   terminal to the UI job (`crates/horizon-ui/src/app/sync/file_open.rs`) and
@@ -216,16 +216,28 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   the panel shows; one fetch runs at a time. The file is untrusted. The
   subscriber accepts only an allowed type whose signature agrees with the
   first bytes, and at most `MAX_PANEL_FILE_BYTES` (`20 MiB`). The worker
-  thread `sync-file-open` writes the bytes to a new file in a private
+  thread `sync-file-preview` writes the bytes to a new file in a private
   temporary folder (folder mode `0700`, file mode `0600`). The file name
   has only ASCII letters, digits, `-` and `_` from the name on the home (at
   most 40 characters), a random part, and the suffix from
   `FetchedPanelFile::suffix`, which comes from the checked type and not from
-  the name on the home. The job then starts the opener of the desktop
-  (`xdg-open` or `open`) with that absolute local path as one argument. The
-  folder holds the 16 newest files and Horizon removes it at exit. The frame
-  loop only polls the fetch handle and a channel. The name in a notice has no
-  control characters and at most 48 characters. In a mirror terminal,
+  the name on the home. The folder holds the 16 newest files and Horizon
+  removes it at exit. The same worker thread decodes a PNG, JPEG, GIF or WebP
+  file for the preview window with `horizon_core::picture::decode_preview`:
+  the decoders are safe Rust code, the picture is at most 16384 pixels on a
+  side, the decoder allocates at most 768 MiB, and the result is at most 4096
+  pixels on a side. A file that does not decode shows as a card; Horizon
+  parses no PDF. The preview window (`file_open/window.rs`) is a modal dialog
+  and starts nothing by itself. Three buttons act, each on a worker thread.
+  The save (`file_open/save.rs`) writes the bytes to the Downloads folder of
+  the person with `create_new`, so it replaces no file and follows no
+  existing link at that name; the name is the same safe stem, a number in
+  brackets where necessary, and the checked suffix. The open starts the
+  opener of the desktop (`xdg-open` or `open`) with the absolute path of the
+  private copy as one argument, and **Show in folder** starts it with the
+  Downloads folder. The copy puts the path text of the panel on the
+  clipboard. The frame loop only polls the fetch handle and channels. The
+  name in the window has no control characters and at most 48 characters. In a mirror terminal,
   `Terminal::clickable_at_point` continues a path after each row that has
   text in its last column, for at most 64 rows in each direction, because the
   mirror grid does not record the soft wraps of the home terminal. The text
@@ -637,12 +649,15 @@ redraws once a second only while a value is present.
   input that it cannot type into its own panel. The home rules for an upload
   (the setting, the panel folder, the limits) are in
   `docs/review/trust-boundaries/sync-publisher.md`.
-- **The program that opens a home file reads content that the home selects.**
+- **The picture decoder and the program that opens a home file read content that the home selects.**
   The away device checks the type and the size of a fetched file, not its
-  content. A home or hub that sends a harmful image or PDF gives it to the
-  viewer of the away desktop after the person clicks a path in that home's
-  panel. The opener of the desktop selects the viewer. Each open needs one
-  click of the person, and the away device opens no file without it.
+  content. A home or hub that sends a harmful image gives it to the picture
+  decoder of Horizon after the person clicks a path in that home's panel. The
+  limits bound the memory and the time of the decode, not the correctness of
+  the decoder crates. A harmful image or PDF reaches the viewer of the away
+  desktop only after the person also clicks the open button of the preview
+  window, and a saved copy is a file from the home in the Downloads folder.
+  The opener of the desktop selects the viewer.
 - **An authenticated hub controls remote board and terminal content.**
   Within wire and SGR sanitization bounds, the subscriber renders the catalog,
   ownership link hints, and terminal lines published through the configured

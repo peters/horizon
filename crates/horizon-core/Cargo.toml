@@ -18,7 +18,7 @@ workspace = true
 [dependencies]
 tempfile.workspace = true
 base64.workspace = true
-image = { version = "0.25.10", default-features = false, features = ["jpeg"] }
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 browserctl-core = { workspace = true, features = ["video-capture"] }
 browserctl-control.workspace = true
 browserctl-protocol.workspace = true

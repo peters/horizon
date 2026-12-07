@@ -1,65 +1,151 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use egui::Context;
+use egui::{Context, Pos2, RawInput, Rect, Shape, Vec2, ViewportId};
 use horizon_core::PanelId;
 use horizon_core::sync::{
     FetchedPanelFile, PanelFileFetchError, SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncSubscriber,
     SyncSubscriberAuth, SyncSubscriberConfig,
 };
 
-use super::{BUSY, FILE_LINK, FULL_ACCESS_ONLY, HOME_OFFLINE, failure_message, file_prefix, save_and_open};
+use super::{
+    FILE_LINK, FULL_ACCESS_ONLY, Failure, FileKind, HOME_OFFLINE, Preview, PreviewState, ReadyFile, failure, prepare,
+};
 use crate::app::HorizonApp;
 use crate::app::sync::file_upload::tests::{mirror_agent_panel, notice, stub_subscriber};
 use crate::app::test_support::test_app;
 use crate::screenshot::PrivatePngStore;
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\nsynthetic image";
 const HOME_IMAGE: &str = "/home/user/project/chart.png";
 
-fn fetched(path: &str, media_type: &str) -> FetchedPanelFile {
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut bytes, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().expect("header");
+        let pixels = vec![120; (width * height * 4) as usize];
+        writer.write_image_data(&pixels).expect("pixels");
+    }
+    bytes
+}
+
+fn fetched(path: &str, media_type: &str, bytes: Vec<u8>) -> FetchedPanelFile {
     FetchedPanelFile {
         node_id: "home-dev".into(),
         panel_id: "p-agent".into(),
         path: path.into(),
         media_type: media_type.into(),
-        bytes: PNG.to_vec(),
+        bytes,
     }
 }
 
-/// Advance the open job until it ends.
-fn run_open(app: &mut HorizonApp, ctx: &Context) {
+/// Draw the preview window and return the text that it shows.
+fn draw(app: &mut HorizonApp, ctx: &Context) -> Vec<String> {
+    let raw = || RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1_280.0, 820.0))),
+        ..Default::default()
+    };
+    // The first frame of a new window only measures it.
+    let mut sizing = ctx.run_ui(raw(), |ui| app.render_home_file_preview(ui.ctx()));
+    sizing.textures_delta.clear();
+    let mut out = ctx.run_ui(raw(), |ui| app.render_home_file_preview(ui.ctx()));
+    let texts = out
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            Shape::Text(text) => Some(text.galley.text().to_string()),
+            _ => None,
+        })
+        .collect();
+    out.textures_delta.clear();
+    texts
+}
+
+fn shows(texts: &[String], part: &str) -> bool {
+    texts.iter().any(|text| text.contains(part))
+}
+
+fn state(app: &HorizonApp) -> Option<&PreviewState> {
+    app.sync.file_opens.preview.as_ref().map(|preview| &preview.state)
+}
+
+/// Advance the preview until the fetch and the worker threads end.
+fn settle(app: &mut HorizonApp, ctx: &Context) {
     let deadline = Instant::now() + Duration::from_secs(10);
-    while app.sync.file_opens.job.is_some() {
-        assert!(Instant::now() < deadline, "the open job did not end");
+    loop {
         app.advance_mirror_file_opens(ctx);
+        let waits = match state(app) {
+            Some(PreviewState::Getting(_) | PreviewState::Preparing(_)) => true,
+            Some(PreviewState::Ready(ready)) => ready.pending.is_some(),
+            Some(PreviewState::Failed(_)) | None => false,
+        };
+        if !waits {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the preview did not settle");
         std::thread::sleep(Duration::from_millis(10));
     }
 }
 
-#[test]
-fn sync_file_open_on_an_offline_home_or_a_file_link_says_why_and_starts_nothing() {
-    let (tmp, mut app) = test_app();
+fn open_ready_preview(app: &mut HorizonApp, panel_id: PanelId, file: FetchedPanelFile) {
+    let prepared = prepare(&app.sync.file_opens.files, file, "chart.png", 512).expect("prepared");
+    let now = Instant::now();
+    app.sync.file_opens.preview = Some(Preview {
+        panel_id,
+        name: "chart.png".into(),
+        home_path: HOME_IMAGE.into(),
+        state: PreviewState::Ready(Box::new(ReadyFile::new(prepared))),
+        copied: false,
+        viewport: ViewportId::ROOT,
+        opened: now,
+        drawn: now,
+    });
+}
 
-    // A panel that is not a mirror has no home: the click is not for this module.
-    assert_eq!(app.start_mirror_file_open(PanelId(7), HOME_IMAGE), Ok(()));
-    assert!(app.sync.file_opens.job.is_none());
-
-    app.sync.pub_sub.1 = Some(stub_subscriber(&tmp, SyncDeviceRole::Full));
-    let mirror = mirror_agent_panel(&mut app, "studio");
-    assert_eq!(
-        app.start_mirror_file_open(mirror, HOME_IMAGE),
-        Err(HOME_OFFLINE.to_owned())
-    );
-    assert_eq!(
-        app.start_mirror_file_open(mirror, "file:///home/user/project/chart.png"),
-        Err(FILE_LINK.to_owned())
-    );
-    assert!(app.sync.file_opens.job.is_none());
+fn test_downloads() -> Option<PathBuf> {
+    let folder = std::env::temp_dir();
+    folder
+        .is_absolute()
+        .then(|| folder.join(format!("horizon-preview-test-{}", std::process::id())))
 }
 
 #[test]
-fn sync_file_open_reports_the_refusal_of_a_live_home() {
+fn sync_file_open_on_an_offline_home_or_a_file_link_says_why_and_gets_nothing() {
+    let (tmp, mut app) = test_app();
+    let ctx = Context::default();
+
+    // A panel that is not a mirror has no home: the click is not for this module.
+    app.start_mirror_file_open(PanelId(7), HOME_IMAGE, ViewportId::ROOT);
+    assert!(state(&app).is_none());
+    assert_eq!(draw(&mut app, &ctx), Vec::<String>::new());
+
+    app.sync.pub_sub.1 = Some(stub_subscriber(&tmp, SyncDeviceRole::Full));
+    let mirror = mirror_agent_panel(&mut app, "studio");
+    app.start_mirror_file_open(mirror, "file:///home/user/project/chart.png", ViewportId::ROOT);
+    assert_eq!(notice(&app), Some(FILE_LINK));
+    assert!(state(&app).is_none());
+
+    app.start_mirror_file_open(mirror, HOME_IMAGE, ViewportId::ROOT);
+    assert!(matches!(state(&app), Some(PreviewState::Failed(Failure::Other(text))) if text == HOME_OFFLINE));
+    assert!(app.host_dialog_open(), "the window blocks the board under it");
+    let texts = draw(&mut app, &ctx);
+    for part in [
+        "chart.png",
+        "On the home · /home/user/project/chart.png",
+        "The home did not send this file",
+        HOME_OFFLINE,
+        "Copy the home path",
+        "Nothing was saved on this computer.",
+    ] {
+        assert!(shows(&texts, part), "{part}: {texts:?}");
+    }
+    assert!(!shows(&texts, "Save to Downloads"));
+}
+
+#[test]
+fn sync_file_open_shows_the_refusal_of_a_live_home_in_the_window() {
     let (tmp, mut app) = test_app();
     let ctx = Context::default();
     let mut home_cfg = SyncHomeConfig::new(tmp.path().join("home"), "home-dev", "Home").with_port(0);
@@ -87,42 +173,66 @@ fn sync_file_open_reports_the_refusal_of_a_live_home() {
     app.sync.pub_sub.1 = Some(sub);
     let mirror = mirror_agent_panel(&mut app, "home-dev");
 
-    // Panel files are off on a new home: the home refuses, and the notice names the setting.
-    assert_eq!(app.start_mirror_file_open(mirror, HOME_IMAGE), Ok(()));
-    assert_eq!(app.start_mirror_file_open(mirror, HOME_IMAGE), Err(BUSY.to_owned()));
-    run_open(&mut app, &ctx);
-    assert_eq!(
-        notice(&app),
-        Some(failure_message("chart.png", &PanelFileFetchError::Disabled).as_str())
-    );
-    assert!(notice(&app).is_some_and(|text| text.contains("sync.allow_panel_file_fetch")));
-
-    // The click of the terminal widget starts the same request.
-    app.sync.notice = None;
+    // The click of the terminal widget opens the window in its loading state.
     crate::terminal_widget::put_home_file_click_for_test(&ctx, mirror, HOME_IMAGE);
     app.advance_mirror_file_opens(&ctx);
-    run_open(&mut app, &ctx);
-    assert!(notice(&app).is_some_and(|text| text.contains("sync.allow_panel_file_fetch")));
+    assert!(matches!(state(&app), Some(PreviewState::Getting(_))));
+    let texts = draw(&mut app, &ctx);
+    assert!(shows(&texts, "Getting the file from the home"), "{texts:?}");
+    assert!(shows(&texts, "% of the file"), "{texts:?}");
+
+    // Panel files are off on a new home: the home says so, and the window names the setting.
+    settle(&mut app, &ctx);
+    let texts = draw(&mut app, &ctx);
+    assert!(shows(&texts, "sync.allow_panel_file_fetch"), "{texts:?}");
+    assert!(shows(&texts, "Nothing was saved on this computer."));
+
+    // A panel that closes while the file comes closes the window with it.
+    app.start_mirror_file_open(mirror, HOME_IMAGE, ViewportId::ROOT);
+    assert!(matches!(state(&app), Some(PreviewState::Getting(_))));
+    app.board.close_panel(mirror);
+    app.advance_mirror_file_opens(&ctx);
+    assert!(state(&app).is_none());
     home.stop(Duration::from_secs(2));
 }
 
 #[test]
-fn sync_file_open_on_a_view_and_approve_device_names_the_access() {
+fn sync_file_open_names_the_rules_of_the_home_or_the_access_of_the_device() {
     let name = "chart.png";
-    assert_eq!(
-        failure_message(name, &PanelFileFetchError::RoleDenied),
-        FULL_ACCESS_ONLY
-    );
-    let refused = failure_message(name, &PanelFileFetchError::Refused);
-    for part in [name, "PDF", "20 MiB", "temporary folder", "hidden folder"] {
-        assert!(refused.contains(part), "{part}");
+    assert!(matches!(
+        failure(name, &PanelFileFetchError::RoleDenied),
+        Failure::Other(text) if text == FULL_ACCESS_ONLY
+    ));
+    assert!(matches!(failure(name, &PanelFileFetchError::Refused), Failure::Refused));
+
+    let (_tmp, mut app) = test_app();
+    let ctx = Context::default();
+    let now = Instant::now();
+    app.sync.file_opens.preview = Some(Preview {
+        panel_id: PanelId(1),
+        name: name.into(),
+        home_path: HOME_IMAGE.into(),
+        state: PreviewState::Failed(Failure::Refused),
+        copied: false,
+        viewport: ViewportId::ROOT,
+        opened: now,
+        drawn: now,
+    });
+    let texts = draw(&mut app, &ctx);
+    for part in [
+        "The home sends a file only when all of these are true:",
+        "this panel showed the full path",
+        "the file is a picture or a PDF, 20 MB or smaller",
+        "the file is in a folder that the home may send from",
+    ] {
+        assert!(shows(&texts, part), "{part}: {texts:?}");
     }
 }
 
 #[test]
-fn sync_file_open_keeps_the_file_private_under_a_safe_name_and_opens_it() {
-    static OPENED: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
-    /// As the opener of the desktop, fail when the file is not there.
+fn sync_file_preview_shows_a_picture_and_saves_opens_and_copies_it() {
+    static OPENED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+    /// As the opener of the desktop, fail when the target is not there.
     fn record(path: &Path) -> std::io::Result<()> {
         std::fs::metadata(path)?;
         OPENED
@@ -134,41 +244,171 @@ fn sync_file_open_keeps_the_file_private_under_a_safe_name_and_opens_it() {
     fn no_program(_: &Path) -> std::io::Result<()> {
         Err(std::io::ErrorKind::NotFound.into())
     }
+    let opened = || {
+        OPENED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .last()
+            .cloned()
+    };
 
+    let (tmp, mut app) = test_app();
+    let ctx = Context::default();
+    app.sync.pub_sub.1 = Some(stub_subscriber(&tmp, SyncDeviceRole::Full));
+    let downloads = test_downloads().expect("folder");
+    let _ = std::fs::remove_dir_all(&downloads);
+    (app.sync.file_opens.opener, app.sync.file_opens.downloads) = (record, test_downloads);
+    let mirror = mirror_agent_panel(&mut app, "studio");
+    let picture = png(64, 32);
+    open_ready_preview(&mut app, mirror, fetched(HOME_IMAGE, "image/png", picture.clone()));
+
+    let texts = draw(&mut app, &ctx);
+    for part in [
+        "PNG",
+        "PNG picture · 64 × 32 · 1 kB · /home/user/project/chart.png",
+        "Fit · 100 %",
+        "Save to Downloads",
+        "Open in the image viewer",
+        "Copy the home path",
+        "This copy is temporary. Horizon removes it when it closes.",
+    ] {
+        assert!(shows(&texts, part), "{part}: {texts:?}");
+    }
+    assert!(!shows(&texts, "Show in folder"));
+    let Some(PreviewState::Ready(ready)) = state(&app) else {
+        panic!("the preview is not ready");
+    };
+    assert!(ready.texture.is_some() && ready.picture.is_none());
+
+    // Save: two saves of the same file give two files.
+    for name in ["chart.png", "chart (1).png"] {
+        let Some(Preview {
+            state: PreviewState::Ready(ready),
+            ..
+        }) = &mut app.sync.file_opens.preview
+        else {
+            panic!("the preview is not ready");
+        };
+        ready.saved = None;
+        ready.save_on_worker(&ctx, test_downloads, "chart.png");
+        settle(&mut app, &ctx);
+        assert_eq!(std::fs::read(downloads.join(name)).expect("saved file"), picture);
+    }
+    let texts = draw(&mut app, &ctx);
+    for part in ["Saved", "Show in folder", "Saved as ", "chart (1).png"] {
+        assert!(shows(&texts, part), "{part}: {texts:?}");
+    }
+    assert!(!shows(&texts, "Save to Downloads"));
+
+    // Open gives the private copy to the desktop, and Show in folder gives the Downloads folder.
+    let Some(Preview {
+        state: PreviewState::Ready(ready),
+        ..
+    }) = &mut app.sync.file_opens.preview
+    else {
+        panic!("the preview is not ready");
+    };
+    let local = ready.local.clone();
+    ready.open_on_worker(&ctx, record, local.clone(), "chart.png");
+    settle(&mut app, &ctx);
+    assert_eq!(opened(), Some(local.clone()));
+    assert_eq!(std::fs::read(&local).expect("private copy"), picture);
+
+    // A program that does not start gives its cause in the window and keeps the buttons.
+    let Some(Preview {
+        state: PreviewState::Ready(ready),
+        ..
+    }) = &mut app.sync.file_opens.preview
+    else {
+        panic!("the preview is not ready");
+    };
+    ready.open_on_worker(&ctx, no_program, local, "chart.png");
+    settle(&mut app, &ctx);
+    let texts = draw(&mut app, &ctx);
+    assert!(shows(&texts, "This computer started no program to open chart.png."));
+    assert!(shows(&texts, "Open in the image viewer"));
+    let _ = std::fs::remove_dir_all(&downloads);
+}
+
+#[test]
+fn sync_file_preview_keeps_the_file_private_and_shows_a_card_for_a_file_without_a_picture() {
     let files = PrivatePngStore::new("horizon-home-files-test-", 2);
-    let hostile = fetched("/home/user/../.hidden name;rm -rf.desktop", "image/png");
-    assert_eq!(save_and_open(&files, &hostile, "x", record), Ok(()));
-    let path = OPENED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .pop()
-        .expect("opened");
-    let name = path.file_name().expect("name").to_string_lossy().into_owned();
+    let hostile = fetched("/home/user/../.hidden name;rm -rf.desktop", "image/png", png(8, 8));
+    let prepared = prepare(&files, hostile, "x", 512).expect("prepared");
+    let name = prepared.local.file_name().expect("name").to_string_lossy().into_owned();
     assert!(name.starts_with("_hidden_name_rm_-rf-"), "{name}");
-    assert_eq!(path.extension().and_then(|suffix| suffix.to_str()), Some("png"));
-    assert_eq!(std::fs::read(&path).expect("content"), PNG);
+    assert_eq!(
+        prepared.local.extension().and_then(|suffix| suffix.to_str()),
+        Some("png")
+    );
+    assert!(
+        prepared
+            .picture
+            .as_ref()
+            .is_some_and(|picture| picture.file_size == [8, 8])
+    );
     {
         use std::os::unix::fs::PermissionsExt as _;
         let mode = |path: &Path| std::fs::metadata(path).expect("metadata").permissions().mode() & 0o777;
-        assert_eq!(mode(&path), 0o600);
-        assert_eq!(mode(path.parent().expect("folder")), 0o700);
+        assert_eq!(mode(&prepared.local), 0o600);
+        assert_eq!(mode(prepared.local.parent().expect("folder")), 0o700);
     }
 
     // The store keeps the newest files only.
     for _ in 0..2 {
-        assert_eq!(
-            save_and_open(&files, &fetched(HOME_IMAGE, "image/png"), "x", record),
-            Ok(())
-        );
+        prepare(&files, fetched(HOME_IMAGE, "image/png", png(8, 8)), "x", 512).expect("prepared");
     }
-    assert!(!path.exists());
+    assert!(!prepared.local.exists());
 
-    let failed = save_and_open(&files, &fetched(HOME_IMAGE, "image/png"), "chart.png", no_program);
-    assert!(failed.is_err_and(|text| text.contains("chart.png") && text.contains("no program")));
-    let unknown = save_and_open(&files, &fetched(HOME_IMAGE, "text/html"), "chart.png", record);
+    // A picture larger than the limit of the texture shows smaller; the file keeps its size.
+    let large = prepare(&files, fetched(HOME_IMAGE, "image/png", png(64, 16)), "x", 32).expect("prepared");
+    assert!(
+        large
+            .picture
+            .is_some_and(|picture| (picture.file_size, picture.image.size) == ([64, 16], [32, 8]))
+    );
+
+    let unknown = prepare(
+        &files,
+        fetched(HOME_IMAGE, "text/html", b"<html>".to_vec()),
+        "chart.png",
+        512,
+    );
     assert!(unknown.is_err_and(|text| text.contains("could not keep")));
 
-    assert_eq!(file_prefix("/home/user/"), "user-");
-    assert_eq!(file_prefix("/"), "file-");
-    assert_eq!(file_prefix(&format!("/tmp/{}.png", "n".repeat(80))).len(), 41);
+    // A PDF and a picture that does not decode have no texture: the window shows a card and all buttons.
+    let (_tmp, mut app) = test_app();
+    let ctx = Context::default();
+    for (media_type, bytes, kind, texts_wanted) in [
+        (
+            "application/pdf",
+            b"%PDF-1.7\nsynthetic report".to_vec(),
+            FileKind::Pdf,
+            [
+                "PDF document",
+                "Horizon shows no preview of a PDF.",
+                "Open in the PDF viewer",
+            ],
+        ),
+        (
+            "image/png",
+            b"\x89PNG\r\n\x1a\nnot a picture".to_vec(),
+            FileKind::Png,
+            [
+                "Picture without a preview",
+                "Horizon cannot show this picture here.",
+                "Open in the image viewer",
+            ],
+        ),
+    ] {
+        open_ready_preview(&mut app, PanelId(1), fetched(HOME_IMAGE, media_type, bytes));
+        let Some(PreviewState::Ready(ready)) = state(&app) else {
+            panic!("the preview is not ready");
+        };
+        assert!(ready.kind == kind && ready.picture.is_none());
+        let texts = draw(&mut app, &ctx);
+        for part in texts_wanted.into_iter().chain(["Save to Downloads"]) {
+            assert!(shows(&texts, part), "{part}: {texts:?}");
+        }
+    }
 }

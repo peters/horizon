@@ -523,6 +523,7 @@ impl eframe::App for HorizonApp {
         self.update_ui(ui);
         self.render_saved_session_deletion_notice(ui.ctx());
         self.render_sync_notice(ui.ctx());
+        self.render_home_file_preview(ui.ctx());
         #[cfg(target_os = "linux")]
         self.cast_frame(ui.ctx());
         self.record_root_device_presentation(ui.ctx());

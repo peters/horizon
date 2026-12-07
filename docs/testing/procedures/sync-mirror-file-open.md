@@ -12,11 +12,13 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure proves that an away desktop opens a file of the home when the
+This procedure proves that an away desktop shows a file of the home when the
 person clicks its path in a mirrored terminal panel (`SYNC-94`). The away
-desktop gets the file with the panel file fetch, keeps it in a private folder
-and starts the program of the desktop for its type. The procedure also proves
-that the away desktop shows the cause when the home sends no file.
+desktop opens a preview window, gets the file with the panel file fetch and
+keeps it in a private folder. From the window the person saves a copy to the
+Downloads folder, opens the file with the program of the desktop for its type
+or copies the home path. The procedure also proves that the window shows the
+cause when the home sends no file.
 
 ## 2. Applicability
 
@@ -45,7 +47,7 @@ Linux machine with Xvfb. Use synthetic files only.
 
 - A candidate `horizon` binary at `$CANDIDATE`.
 - An X11 display for the away window, a window manager and `xdotool`.
-- `sqlite3` and `sha256sum`.
+- `sqlite3`, `sha256sum` and `python3`.
 - No other process on port `18799`.
 - A stand-in for the desktop opener, so that the test starts no viewer. Step 1
   of the setup makes it.
@@ -60,21 +62,35 @@ Linux machine with Xvfb. Use synthetic files only.
    export T="$HOME/horizon-file-open-test"
    mkdir -p -m 700 "$T" "$T/home" "$T/home-user/pictures" "$T/home-user/.cache-test" \
      "$T/away" "$T/away-user" "$T/bin"
-   printf '\211PNG\r\n\032\nsynthetic chart' > "$T/home-user/pictures/chart.png"
+   picture() { python3 - "$@" <<'PY'
+   import os, struct, sys, zlib
+   path, width, height, noise = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4] == "noise"
+   row = lambda y: os.urandom(3 * width) if noise else bytes((40, 60 + y % 160, 200)) * width
+   rows = b"".join(b"\0" + row(y) for y in range(height))
+   chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+   head = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+   data = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b"")
+   open(path, "wb").write(data)
+   PY
+   }
+   picture "$T/home-user/pictures/chart.png" 320 200 plain
+   picture "$T/home-user/pictures/photo.png" 3000 2000 noise
+   printf '\211PNG\r\n\032\nnot a picture' > "$T/home-user/pictures/broken.png"
    mkdir "$T/home-user/pictures/a-long-folder-name-for-a-path-that-does-not-fit-on-one-row-of-the-panel"
    printf '\211PNG\r\n\032\nsynthetic diagram' > "$T/home-user/pictures/a-long-folder-name-for-a-path-that-does-not-fit-on-one-row-of-the-panel/diagram.png"
    printf '%%PDF-1.7\nsynthetic report' > "$T/home-user/pictures/report.pdf"
    printf 'plain text' > "$T/home-user/pictures/notes.txt"
    printf '\211PNG\r\n\032\nhidden image' > "$T/home-user/.cache-test/hidden.png"
-   { printf '\211PNG\r\n\032\n'; head -c 18000000 /dev/urandom; } > "$T/home-user/pictures/photo.png"
    printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> "%s/opened.log"\n' "$T" > "$T/bin/xdg-open"
    cp "$T/bin/xdg-open" "$T/bin/open"
    chmod +x "$T/bin/xdg-open" "$T/bin/open"
    ```
 
-   Result: The folder `$T/home-user/pictures` holds four files and one
-   folder with a long name. The stand-in
-   opener writes each path that it gets to `$T/opened.log`.
+   Result: The folder `$T/home-user/pictures` holds five files and one
+   folder with a long name. `chart.png` is a picture of 320 × 200 pixels,
+   `photo.png` is a picture of 3000 × 2000 pixels and approximately 18 MB,
+   and `broken.png` has the first bytes of a PNG file but no picture. The
+   stand-in opener writes each path that it gets to `$T/opened.log`.
 
 2. Start a headless home one time, so that it makes its settings store.
    Stop it and turn on panel files in the store:
@@ -118,30 +134,32 @@ Linux machine with Xvfb. Use synthetic files only.
    machine, so give the away window its own node name.
 
    ```sh
-   away() { HOME="$T/away-user" HORIZON_HOME="$T/away" HORIZON_SYNC_NODE_ID=away-desk PATH="$T/bin:$PATH" "$CANDIDATE" "$@"; }
+   away() { HOME="$T/away-user" XDG_CONFIG_HOME="$T/away-user/.config" HORIZON_HOME="$T/away" HORIZON_SYNC_NODE_ID=away-desk PATH="$T/bin:$PATH" "$CANDIDATE" "$@"; }
    home home code
    away home join --home 127.0.0.1:18799 --code <code> --name away-test
    away > "$T/away.log" 2>&1 &
    ```
 
    Result: The join command prints `Paired away-test with <home> (Full access).`
-   The away window shows the home board with the shell panel.
+   The away window shows the home board with the shell panel. The private
+   `HOME` and `XDG_CONFIG_HOME` make `$T/away-user/Downloads` the Downloads
+   folder of this test.
 
 5. Click in the home panel in the away window and type this command, then
    push Enter:
 
    ```sh
-   clear; printf '~/pictures/%s\n' chart.png photo.png report.pdf notes.txt; echo '~/.cache-test/hidden.png' /tmp/absent.png file:///tmp/chart.png
+   clear; printf '~/pictures/%s\n' chart.png photo.png report.pdf broken.png notes.txt; echo '~/.cache-test/hidden.png' /tmp/absent.png file:///tmp/chart.png
    ```
 
-   Result: The panel shows four paths that start with `~/pictures/`, one
+   Result: The panel shows five paths that start with `~/pictures/`, one
    path on each line. The last line shows the path of `hidden.png`, the path
    `/tmp/absent.png`, which names no file, and one `file://` link. No path
    continues on a second line.
 
 ## 6. Tasks
 
-### 6.1 FOPEN-01 — Open an image and a PDF
+### 6.1 FOPEN-01 — Preview, save and open a picture and a PDF
 
 1. Hold Ctrl and move the pointer above the path of `chart.png`.
 
@@ -149,9 +167,23 @@ Linux machine with Xvfb. Use synthetic files only.
 
 2. Hold Ctrl and click the path of `chart.png`.
 
-   Result: A notice shows `Opened chart.png from the home.`
+   Result: A window opens above the board. Its header shows the tag `PNG`,
+   the name `chart.png` and a line that starts with
+   `PNG picture · 320 × 200 ·` and ends with `~/pictures/chart.png`. The
+   body shows the picture and the text `Fit · 100 %`. The buttons are
+   **Save to Downloads**, **Open in the image viewer** and
+   **Copy the home path**. The last line says that the copy is temporary.
+   `$T/opened.log` does not exist: Horizon started no program.
 
-3. Compare the opened file with the file on the home:
+3. Turn the mouse wheel up above the picture. Drag the picture. Then
+   double-click the picture.
+
+   Result: The picture becomes larger and the text shows a percentage
+   without `Fit`. The drag moves the picture in the body. The double click
+   shows `Fit · 100 %` again. The board under the window does not move.
+
+4. Click **Open in the image viewer**. Then compare the file that the
+   opener got with the file on the home:
 
    ```sh
    opened="$(tail -n 1 "$T/opened.log")"; echo "$opened"; ls -ld "$opened" "$(dirname "$opened")"
@@ -163,48 +195,87 @@ Linux machine with Xvfb. Use synthetic files only.
    `chart-` and ends with `.png`. The file has the mode `-rw-------` and the
    folder has the mode `drwx------`. The two digests are the same.
 
-4. Hold Ctrl and click the path of `photo.png`.
+5. Click **Save to Downloads**.
 
-   Result: The notice shows `Getting photo.png from the home:` with a
-   percentage that increases. Then it shows `Opened photo.png from the home.`
+   Result: The button shows `Saved`. The button **Show in folder** shows.
+   The last line shows `Saved as ~/Downloads/chart.png`. The command
+   `sha256sum "$T/away-user/Downloads/chart.png" "$T/home-user/pictures/chart.png"`
+   prints two digests that are the same.
 
-5. Hold Ctrl and click the path of `report.pdf`.
+6. Click **Show in folder**.
 
-   Result: The notice shows `Opened report.pdf from the home.` The last line
-   of `$T/opened.log` ends with `.pdf`.
+   Result: The last line of `$T/opened.log` is `$T/away-user/Downloads`.
 
-6. Run `ls -d ~/pictures/a-long*/diagram.png` in the home panel.
+7. Click **Copy the home path**. Push Esc. Click in the home panel and push
+   Ctrl+Shift+V.
 
-   Result: The panel shows one absolute path that continues on a second row.
+   Result: The button shows `Copied`. Esc closes the window. The panel
+   shows `~/pictures/chart.png` after the prompt. Push Ctrl+C to remove the
+   text.
 
-7. Hold Ctrl and click the part of the path on the second row.
+8. Hold Ctrl and click the path of `chart.png` again. Click
+   **Save to Downloads**. Then click the close button of the window.
 
-   Result: The notice shows `Opened diagram.png from the home.` The last
-   line of `$T/opened.log` ends with `.png` and its file name starts with
-   `diagram-`.
+   Result: The last line shows `Saved as ~/Downloads/chart (1).png`: the
+   save replaces no file. The close button closes the window.
+
+9. Hold Ctrl and click the path of `photo.png`.
+
+   Result: The window opens with the line `Getting the file from the home…`.
+   The body can show a progress bar and a percentage of the file. Then the
+   header line shows `PNG picture · 3000 × 2000 ·` and the body shows the
+   picture with a percentage below 100. Push Esc.
+
+10. Hold Ctrl and click the path of `report.pdf`.
+
+    Result: The header shows the tag `PDF`. The body shows `PDF document`
+    and says that Horizon shows no preview of a PDF. The buttons are
+    **Save to Downloads**, **Open in the PDF viewer** and
+    **Copy the home path**.
+
+11. Click **Open in the PDF viewer**. Then click the board outside the
+    window.
+
+    Result: The last line of `$T/opened.log` ends with `.pdf`. The click
+    outside the window closes it.
+
+12. Hold Ctrl and click the path of `broken.png`.
+
+    Result: The body shows `Picture without a preview`. The buttons
+    **Save to Downloads** and **Open in the image viewer** show. Push Esc.
+
+13. Run `ls -d ~/pictures/a-long*/diagram.png` in the home panel.
+
+    Result: The panel shows one absolute path that continues on a second row.
+
+14. Hold Ctrl and click the part of the path on the second row.
+
+    Result: The window opens with the name `diagram.png` and the buttons
+    **Save to Downloads** and **Open in the image viewer**. Push Esc.
 
 ### 6.2 FOPEN-02 — Files that the home does not send
 
 1. Hold Ctrl and click the path of `notes.txt`.
 
-   Result: The notice says that the home refused `notes.txt` and gives the
-   rules of the home: the file types, 20 MiB and the folders.
-   `$T/opened.log` has no new line.
+   Result: The window shows `The home did not send this file` and three
+   rules of the home: the full path in the panel, a picture or a PDF of
+   20 MB or smaller, and a folder that the home can send from. The only
+   button is **Copy the home path**. The last line says that nothing was
+   saved on this computer. `$T/opened.log` has no new line. Push Esc.
 
 2. Hold Ctrl and click the path of `hidden.png`.
 
-   Result: The notice says that the home refused `hidden.png`.
-   `$T/opened.log` has no new line.
+   Result: The window shows the same text for `hidden.png`. Push Esc.
 
 3. Hold Ctrl and click the path `/tmp/absent.png`.
 
-   Result: The notice says that the home refused `absent.png`.
+   Result: The window shows the same text for `absent.png`. Push Esc.
 
 4. Hold Ctrl and click the `file://` link.
 
-   Result: The notice says that the link names a file on the home and that
-   Horizon opens a home file only from a path that the panel shows as text.
-   `$T/opened.log` has no new line.
+   Result: No window opens. A notice says that the link names a file on the
+   home and that Horizon opens a home file only from a path that the panel
+   shows as text. `$T/opened.log` has no new line.
 
 ### 6.3 FOPEN-03 — Home with panel files off, and offline home
 
@@ -213,35 +284,38 @@ Linux machine with Xvfb. Use synthetic files only.
    window shows the home panel again, hold Ctrl and click the path of
    `chart.png`.
 
-   Result: The notice says that panel files are off on the home and gives
-   the name `sync.allow_panel_file_fetch`. `$T/opened.log` has no new line.
+   Result: The window says that panel files are off on the home and gives
+   the name `sync.allow_panel_file_fetch`. It has no button to save or open.
+   Push Esc.
 
 2. Stop the home. Hold Ctrl and click the path of `chart.png` while the away
    window shows the offline home.
 
-   Result: The notice says that the home is offline. Start the home again
-   with panel files on for the next task.
+   Result: The window says that the home is offline. Push Esc. Start the
+   home again with panel files on for the next task.
 
 ### 6.4 FOPEN-04 — Exit, View & approve, and a local panel
 
 1. Close the away window with the close button of the window manager and
-   select **End them and quit**. Then look at the folder of the opened
-   files:
+   select **End them and quit**. Then look at the folder of the temporary
+   copies and at the saved files:
 
    ```sh
    ls -d "$(dirname "$(head -n 1 "$T/opened.log")")"
+   ls "$T/away-user/Downloads"
    ```
 
-   Result: The command prints an error: Horizon removed the folder when it
-   exited.
+   Result: The first command prints an error: Horizon removed the folder
+   when it exited. The second command prints `chart.png` and
+   `chart (1).png`: the saved files stay.
 
 2. Get a code with `home home code --view-and-approve`, pair the away folder
    again with `away home join` and `--replace`, and start the away window.
    Hold Ctrl and click the path of `chart.png`.
 
-   Result: The notice says that this device has View & approve access and
-   that only a device with Full access can open a file of the home.
-   `$T/opened.log` has no new line.
+   Result: The window says that this device has View & approve access and
+   that only a device with Full access can open a file of the home. It has
+   no button to save or open. Push Esc.
 
 3. Close the away window as in step 1 and stop the home with
    `home home stop`. Start the test home as a window with the stand-in
@@ -254,14 +328,14 @@ Linux machine with Xvfb. Use synthetic files only.
    Click in the shell panel of the window, run `echo /etc/hostname`, then
    hold Ctrl and click the path that the command printed.
 
-   Result: No notice about the home shows. The last line of `$T/opened.log`
-   is `/etc/hostname`: a local panel gives the path itself to the opener of
+   Result: No preview window opens. The last line of `$T/opened.log` is
+   `/etc/hostname`: a local panel gives the path itself to the opener of
    the desktop, as before. Close the window and select **End them and quit**.
 
 ## 7. Pass criteria
 
 - FOPEN-01 to FOPEN-04 give the results above.
-- `cargo nextest run -p horizon-terminal -p horizon-core -p horizon-ui -- sync_fetch_handle sync_file_open sync_mirror_click full_rows_join`
+- `cargo nextest run -p horizon-terminal -p horizon-core -p horizon-ui -- sync_fetch_handle sync_file_open sync_file_preview picture_preview sync_mirror_click full_rows_join`
   passes.
 
 ## 8. Cleanup
