@@ -18,6 +18,8 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/discover/probe.rs`,
 `crates/horizon-core/src/sync/home.rs`,
 `crates/horizon-core/src/sync/home/tailnet.rs`,
+`crates/horizon-core/src/sync/latency.rs`,
+`crates/horizon-core/src/sync/latency/input.rs`,
 `crates/horizon-core/src/sync/pairing_link.rs`,
 `crates/horizon-core/src/sync/pairing_qr.rs`,
 `crates/horizon-core/src/sync/panel_file.rs`,
@@ -72,6 +74,13 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   and the echoed timestamp. It measures elapsed time on the local monotonic clock.
   The subscriber keeps at most 256 observations in memory. The graph has no control
   over connection timeouts, retry policy or device permissions.
+- Input latency tracking (`crates/horizon-core/src/sync/latency/input.rs`) reads only
+  local monotonic `Instant` timestamps on the away device and never trusts peer
+  clocks. It keeps at most one pending echo or browser probe in flight per panel,
+  caps pending delivery entries at 64, caps rolling samples at 200 per metric
+  over 60 seconds, drops expired or rejected probes, and clears pending entries
+  on disconnect and reconnect. It performs no disk I/O and has no control over
+  protocol timeouts, retry policy, or device permissions.
 - **Configuration, credential handling, and transport bounds run before traffic.**
   `SyncSubscriberConfig::validate` checks the `ws://` hub URL, refuses
   `DeviceRole::Unspecified`, empty `cache_path`, invalid `device_id`

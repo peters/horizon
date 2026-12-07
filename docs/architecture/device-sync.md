@@ -27,6 +27,25 @@ does not move a home to another computer. An away device keeps a list of paired
 homes (`sync.homes`) and switches between them or toggles its **Local** board
 without deleting local workspaces (`SYNC-01`–`SYNC-09`, `SYNC-49`).
 
+On an away device, the subscriber also measures local input latency on its own
+monotonic clock (`SYNC-102`, `SYNC-103`). Typing echo measures the time from a
+keystroke to the first screen change of that panel. A keystroke starts a sample
+only when no sample is pending for that panel and the panel had no keystroke for
+at least the current median echo time, so fast typing gives samples only from
+the first keystroke after a pause. Unrelated output that changes the screen
+first can shorten a sample. A probe that sees no screen change or frame within
+3 seconds ends without a sample, so a key that changes nothing on screen cannot
+make a long sample. Browser
+response uses the same one-probe-in-flight rule per browser panel (from click,
+key, text insert or wheel to the next browser frame), alongside watched browser
+frame rate and per-input hub delivery time from `InputStatus`. The subscriber
+keeps a rolling window of 60 seconds and 200 samples with p50, p95, max and
+count, keeps at most one pending echo or browser probe per panel and a bounded
+delivery queue, resets pending probes on disconnect and reconnect, and writes at
+most one `horizon::sync::latency` info log line each 30 seconds while samples
+arrive. The Sync popover shows **Typing echo** and **Browser response** rows
+next to the hub round-trip reading and hides each row while it has no samples.
+
 ### 2. In-process hub on loopback and tailnet addresses only
 
 On a home, `SyncHomeService` (`crates/horizon-core/src/sync/home.rs`) runs

@@ -1,12 +1,15 @@
 //! Hub heartbeat history on the away device.
 
+use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 use egui::{
     Align, Align2, Color32, CornerRadius, CursorIcon, FontId, Label, Layout, Painter, Pos2, Rect, RichText, Sense,
     Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2,
 };
-use horizon_core::sync::{HUB_LATENCY_WINDOW, HubLatencyEvent, HubLatencyHistory};
+use horizon_core::sync::{
+    HUB_LATENCY_WINDOW, HubLatencyEvent, HubLatencyHistory, InputLatencySnapshot, LatencyPercentiles,
+};
 
 use crate::theme;
 
@@ -385,7 +388,12 @@ fn paint_compact_reading(p: &Painter, left: Pos2, label: &str, color: Color32) -
     }
 }
 
-pub(in crate::app::sync) fn show_compact(ui: &mut Ui, history: &HubLatencyHistory, home_name: &str) {
+pub(in crate::app::sync) fn show_compact(
+    ui: &mut Ui,
+    history: &HubLatencyHistory,
+    input: &InputLatencySnapshot,
+    home_name: &str,
+) {
     let now = Instant::now();
     let (header_rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
     let span = history_window_compact(ui, pos2(header_rect.right() - 64.0, header_rect.top()));
@@ -456,6 +464,7 @@ pub(in crate::app::sync) fn show_compact(ui: &mut Ui, history: &HubLatencyHistor
         )
     });
     attach_hover_tooltip(response, chart, now, &plot, history);
+    show_input_latency_rows(ui, input);
 }
 
 fn probe_legend(p: &Painter, left: Pos2, replies: u32, missed: u32, outages: u32) -> String {
@@ -502,7 +511,7 @@ fn probe_legend(p: &Painter, left: Pos2, replies: u32, missed: u32, outages: u32
     format!("{label}, {outage}")
 }
 
-pub(in crate::app::sync) fn show(ui: &mut Ui, history: &HubLatencyHistory) {
+pub(in crate::app::sync) fn show(ui: &mut Ui, history: &HubLatencyHistory, input: &InputLatencySnapshot) {
     let now = Instant::now();
     let (card, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 142.0), Sense::hover());
     let p = ui.painter_at(card);
@@ -534,4 +543,164 @@ pub(in crate::app::sync) fn show(ui: &mut Ui, history: &HubLatencyHistory) {
     response
         .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Hub latency {value}. {summary}.")));
     attach_hover_tooltip(response, chart, now, &plot, history);
+    show_input_latency_rows(ui, input);
+}
+
+fn format_ms_compact(d: Duration) -> String {
+    if d.as_millis() == 0 {
+        "<1".into()
+    } else {
+        format!("{:.0}", d.as_secs_f32() * 1_000.0)
+    }
+}
+
+fn format_percentile_pair(stats: LatencyPercentiles) -> String {
+    format!(
+        "p50 {} · p95 {} ms",
+        format_ms_compact(stats.p50),
+        format_ms_compact(stats.p95)
+    )
+}
+
+fn paint_metric_row(ui: &mut Ui, label: &str, reading: &str, tooltip: &str) {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 20.0), Sense::hover());
+    let p = ui.painter_at(rect);
+    p.text(
+        pos2(rect.left(), rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(11.5),
+        theme::FG_SOFT(),
+    );
+    p.text(
+        pos2(rect.right(), rect.center().y),
+        Align2::RIGHT_CENTER,
+        reading,
+        FontId::monospace(11.0),
+        theme::FG(),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{label} {reading}")));
+    response.on_hover_text(tooltip);
+}
+
+fn show_input_latency_rows(ui: &mut Ui, input: &InputLatencySnapshot) {
+    if !input.has_any() {
+        return;
+    }
+    ui.add_space(4.0);
+    if let Some(echo) = input.typing_echo {
+        let reading = format_percentile_pair(echo);
+        let mut tip = format!(
+            "Typing echo (last 60 s): p50 {}, p95 {}, max {} ({} samples).",
+            format_rtt(echo.p50),
+            format_rtt(echo.p95),
+            format_rtt(echo.max),
+            echo.count,
+        );
+        if let Some(delivery) = input.typing_delivery {
+            let _ = write!(
+                tip,
+                "\nHub delivery: p50 {}, p95 {}, max {} ({} samples).",
+                format_rtt(delivery.p50),
+                format_rtt(delivery.p95),
+                format_rtt(delivery.max),
+                delivery.count,
+            );
+        }
+        paint_metric_row(ui, "Typing echo", &reading, &tip);
+    }
+    let browser_fps = input.browser_fps_max();
+    if input.browser_response.is_some() || browser_fps.is_some() {
+        let reading = match (input.browser_response, browser_fps) {
+            (Some(resp), Some(fps)) => format!("{} · {fps:.1} fps", format_percentile_pair(resp)),
+            (Some(resp), None) => format_percentile_pair(resp),
+            (None, Some(fps)) => format!("{fps:.1} fps"),
+            (None, None) => return,
+        };
+        let mut tip = String::new();
+        if let Some(resp) = input.browser_response {
+            let _ = write!(
+                tip,
+                "Browser response (last 60 s): p50 {}, p95 {}, max {} ({} samples).",
+                format_rtt(resp.p50),
+                format_rtt(resp.p95),
+                format_rtt(resp.max),
+                resp.count,
+            );
+        }
+        if !input.browser_fps.is_empty() {
+            if !tip.is_empty() {
+                tip.push('\n');
+            }
+            tip.push_str("Watched browser frame rate:");
+            for entry in &input.browser_fps {
+                let _ = write!(tip, "\n  {}: {:.1} fps", entry.panel_id, entry.fps);
+            }
+        }
+        paint_metric_row(ui, "Browser response", &reading, &tip);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use horizon_core::sync::BrowserPanelFps;
+
+    use super::*;
+    use crate::app::test_support::raw_input;
+
+    fn rendered_texts(draw: impl FnMut(&mut Ui)) -> Vec<String> {
+        let ctx = egui::Context::default();
+        let mut draw = draw;
+        let mut out = ctx.run_ui(raw_input([420.0, 320.0], None), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| draw(ui));
+        });
+        out.textures_delta.clear();
+        let mut texts = Vec::new();
+        for clipped in &out.shapes {
+            if let Shape::Text(text) = &clipped.shape {
+                texts.push(text.galley.text().to_owned());
+            }
+        }
+        texts
+    }
+
+    #[test]
+    fn input_latency_rows_hide_when_empty_and_show_when_sampled() {
+        let history = HubLatencyHistory::default();
+        let empty = InputLatencySnapshot::default();
+        let texts = rendered_texts(|ui| show_compact(ui, &history, &empty, "studio"));
+        assert!(!texts.iter().any(|t| t == "Typing echo"));
+        assert!(!texts.iter().any(|t| t == "Browser response"));
+
+        let sampled = InputLatencySnapshot {
+            typing_echo: Some(LatencyPercentiles {
+                p50: Duration::from_millis(120),
+                p95: Duration::from_millis(185),
+                max: Duration::from_millis(240),
+                count: 12,
+            }),
+            typing_delivery: None,
+            browser_response: Some(LatencyPercentiles {
+                p50: Duration::from_millis(150),
+                p95: Duration::from_millis(230),
+                max: Duration::from_millis(290),
+                count: 5,
+            }),
+            browser_fps: vec![BrowserPanelFps {
+                node_id: "home".into(),
+                panel_id: "b-1".into(),
+                fps: 8.5,
+            }],
+        };
+
+        let compact_texts = rendered_texts(|ui| show_compact(ui, &history, &sampled, "studio"));
+        assert!(compact_texts.iter().any(|t| t == "Typing echo"));
+        assert!(compact_texts.iter().any(|t| t == "p50 120 · p95 185 ms"));
+        assert!(compact_texts.iter().any(|t| t == "Browser response"));
+        assert!(compact_texts.iter().any(|t| t == "p50 150 · p95 230 ms · 8.5 fps"));
+
+        let adv_texts = rendered_texts(|ui| show(ui, &history, &sampled));
+        assert!(adv_texts.iter().any(|t| t == "Typing echo"));
+        assert!(adv_texts.iter().any(|t| t == "Browser response"));
+    }
 }
