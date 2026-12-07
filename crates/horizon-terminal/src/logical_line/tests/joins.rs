@@ -282,3 +282,33 @@ fn path_rows_reach_a_query_five_rows_down() {
     assert_eq!(url_at(&term, COLS, 0, 3).as_deref(), Some(url.as_str()));
     assert_eq!(url_at(&term, COLS, 3, 3).as_deref(), Some(url.as_str()));
 }
+
+#[test]
+fn full_rows_join_continues_a_path_after_a_row_with_text_in_its_last_column() {
+    let cols = 20;
+    let path = "/home/user/pictures/synthetic-chart.png";
+    let mut rows = hard_wrap(&format!("{path} done"), "", "", cols, cols);
+    rows.push("~/next.png".into());
+    let term = term_with_rows(cols, 6, &rows);
+    let path_at = |row, col| {
+        let line = logical_line_at_viewport_point(&term, cols, row, col, RowJoin::FullRows)?;
+        crate::links::find_file_path_at_column(&line.chars, line.column)
+    };
+
+    // The grid has no soft wrap, so the usual join stops at the row end.
+    let soft = logical_line_at_viewport_point(&term, cols, 0, 3, RowJoin::SoftWraps).expect("row is on screen");
+    assert_eq!(soft.chars.len(), cols);
+    assert_eq!(path_at(0, 3).as_deref(), Some(path));
+    assert_eq!(path_at(1, 3).as_deref(), Some(path));
+    // The last row of the text is not full, so the row below it is a new line.
+    assert_eq!(path_at(3, 3).as_deref(), Some("~/next.png"));
+}
+
+#[test]
+fn full_rows_join_stops_after_the_row_limit() {
+    let cols = 10;
+    let rows: Vec<String> = (0..200).map(|_| "a".repeat(cols)).collect();
+    let term = term_with_rows(cols, 200, &rows);
+    let line = logical_line_at_viewport_point(&term, cols, 100, 0, RowJoin::FullRows).expect("row is on screen");
+    assert_eq!(line.chars.len(), cols * (2 * super::super::MAX_HARD_WRAPPED_ROWS + 1));
+}

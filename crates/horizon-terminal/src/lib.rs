@@ -65,3 +65,17 @@ pub fn target_at<T>(term: &Term<T>, point: Point) -> Option<Target> {
     };
     links::find_file_path_at_column(&line.chars, line.column).map(Target::Path)
 }
+
+/// The file path under the cell at `point` in a grid that does not record soft wraps, such as the
+/// copy of a terminal on a different computer. A row with text in its last column continues on the
+/// row below it, for at most 64 rows in each direction. A program that fills a row to its last
+/// column and starts new text on the next row gives a path that is too long. Text that the join
+/// makes part of a URL is not a path.
+#[must_use]
+pub fn path_at_joining_full_rows<T>(term: &Term<T>, point: Point) -> Option<String> {
+    let line = logical_line_at(term, point, RowJoin::FullRows)?;
+    if links::find_url_at_column(&line.chars, line.column).is_some() {
+        return None;
+    }
+    links::find_file_path_at_column(&line.chars, line.column)
+}

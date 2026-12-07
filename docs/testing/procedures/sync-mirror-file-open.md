@@ -25,11 +25,9 @@ that the away desktop shows the cause when the home sends no file.
   has the hub in the same process.
 - Platforms: Linux and macOS. On macOS, use Cmd where a step says Ctrl.
 - This procedure does not test: the rules of the home for a fetch
-  ([the panel file procedure](sync-panel-file-fetch.md) tests them), the file
-  drop on a mirrored panel ([the file drop procedure](sync-mirror-file-drop.md)
-  tests it), and a path that continues on a second row of the panel. The
-  mirror does not record where the terminal of the home wrapped a line, so
-  the away desktop reads a path from one row.
+  ([the panel file procedure](sync-panel-file-fetch.md) tests them) and the
+  file drop on a mirrored panel
+  ([the file drop procedure](sync-mirror-file-drop.md) tests it).
 
 ## 3. Safety
 
@@ -63,6 +61,8 @@ Linux machine with Xvfb. Use synthetic files only.
    mkdir -p -m 700 "$T" "$T/home" "$T/home-user/pictures" "$T/home-user/.cache-test" \
      "$T/away" "$T/away-user" "$T/bin"
    printf '\211PNG\r\n\032\nsynthetic chart' > "$T/home-user/pictures/chart.png"
+   mkdir "$T/home-user/pictures/a-long-folder-name-for-a-path-that-does-not-fit-on-one-row-of-the-panel"
+   printf '\211PNG\r\n\032\nsynthetic diagram' > "$T/home-user/pictures/a-long-folder-name-for-a-path-that-does-not-fit-on-one-row-of-the-panel/diagram.png"
    printf '%%PDF-1.7\nsynthetic report' > "$T/home-user/pictures/report.pdf"
    printf 'plain text' > "$T/home-user/pictures/notes.txt"
    printf '\211PNG\r\n\032\nhidden image' > "$T/home-user/.cache-test/hidden.png"
@@ -72,7 +72,8 @@ Linux machine with Xvfb. Use synthetic files only.
    chmod +x "$T/bin/xdg-open" "$T/bin/open"
    ```
 
-   Result: The folder `$T/home-user/pictures` holds four files. The stand-in
+   Result: The folder `$T/home-user/pictures` holds four files and one
+   folder with a long name. The stand-in
    opener writes each path that it gets to `$T/opened.log`.
 
 2. Start a headless home one time, so that it makes its settings store.
@@ -172,6 +173,16 @@ Linux machine with Xvfb. Use synthetic files only.
    Result: The notice shows `Opened report.pdf from the home.` The last line
    of `$T/opened.log` ends with `.pdf`.
 
+6. Run `ls -d ~/pictures/a-long*/diagram.png` in the home panel.
+
+   Result: The panel shows one absolute path that continues on a second row.
+
+7. Hold Ctrl and click the part of the path on the second row.
+
+   Result: The notice shows `Opened diagram.png from the home.` The last
+   line of `$T/opened.log` ends with `.png` and its file name starts with
+   `diagram-`.
+
 ### 6.2 FOPEN-02 — Files that the home does not send
 
 1. Hold Ctrl and click the path of `notes.txt`.
@@ -250,7 +261,7 @@ Linux machine with Xvfb. Use synthetic files only.
 ## 7. Pass criteria
 
 - FOPEN-01 to FOPEN-04 give the results above.
-- `cargo nextest run -p horizon-core -p horizon-ui -- sync_fetch_handle sync_file_open`
+- `cargo nextest run -p horizon-terminal -p horizon-core -p horizon-ui -- sync_fetch_handle sync_file_open sync_mirror_click full_rows_join`
   passes.
 
 ## 8. Cleanup

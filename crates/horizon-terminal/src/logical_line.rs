@@ -41,12 +41,18 @@ pub(crate) enum RowJoin {
     SoftWraps,
     /// Also join rows a program hard-wrapped through the middle of a URL.
     UrlHardWraps,
+    /// Also join each row that has text in its last column with the row
+    /// below it. A grid that is a copy of a different terminal does not
+    /// record where that terminal soft-wrapped a line.
+    FullRows,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Joint {
     Soft,
     Hard,
+    /// A row with text in its last column, taken as a soft wrap.
+    Full,
 }
 
 pub(crate) struct LogicalLine {
@@ -109,13 +115,14 @@ pub(crate) fn logical_line_at<T>(term: &Term<T>, point: Point, join: RowJoin) ->
 fn logical_line_rows(grid: &Grid<Cell>, cols: usize, clicked: Line, join: RowJoin) -> (Line, Vec<Joint>) {
     let mut joints_above = Vec::new();
     let mut first = clicked;
-    let mut hard_joints = 0;
+    // A joint that the grid does not record is a guess, so a limit applies.
+    let mut guessed_joints = 0;
     while first > grid.topmost_line() {
         match joint_after(grid, cols, first - 1, join) {
             Some(Joint::Soft) => joints_above.push(Joint::Soft),
-            Some(Joint::Hard) if hard_joints < MAX_HARD_WRAPPED_ROWS => {
-                hard_joints += 1;
-                joints_above.push(Joint::Hard);
+            Some(joint) if guessed_joints < MAX_HARD_WRAPPED_ROWS => {
+                guessed_joints += 1;
+                joints_above.push(joint);
             }
             _ => break,
         }
@@ -125,13 +132,13 @@ fn logical_line_rows(grid: &Grid<Cell>, cols: usize, clicked: Line, join: RowJoi
     let mut joints = joints_above;
     joints.reverse();
     let mut last = clicked;
-    hard_joints = 0;
+    guessed_joints = 0;
     while last < grid.bottommost_line() {
         match joint_after(grid, cols, last, join) {
             Some(Joint::Soft) => joints.push(Joint::Soft),
-            Some(Joint::Hard) if hard_joints < MAX_HARD_WRAPPED_ROWS => {
-                hard_joints += 1;
-                joints.push(Joint::Hard);
+            Some(joint) if guessed_joints < MAX_HARD_WRAPPED_ROWS => {
+                guessed_joints += 1;
+                joints.push(joint);
             }
             _ => break,
         }
@@ -146,6 +153,9 @@ fn logical_line_rows(grid: &Grid<Cell>, cols: usize, clicked: Line, join: RowJoi
 fn joint_after(grid: &Grid<Cell>, cols: usize, line: Line, join: RowJoin) -> Option<Joint> {
     if grid[line][Column(cols - 1)].flags.contains(Flags::WRAPLINE) {
         return Some(Joint::Soft);
+    }
+    if join == RowJoin::FullRows {
+        return (!is_blank(&grid[line][Column(cols - 1)])).then_some(Joint::Full);
     }
     (join == RowJoin::UrlHardWraps && url_continues_on_next_row(grid, cols, line)).then_some(Joint::Hard)
 }
