@@ -48,7 +48,7 @@ pub use self::away_pair::{
 };
 pub use self::browser::{
     SyncBrowserActionSink, SyncBrowserHandle, SyncBrowserLiveFn, SyncBrowserMirrorHandle, browser_action_to_commands,
-    browser_command_to_action, decode_browser_frame_rgb, match_local_browser_host_ref,
+    browser_command_to_action, browser_video_codec_allows_h264, decode_browser_frame_rgb, match_local_browser_host_ref,
 };
 pub use self::cache::{SyncInputRecord, SyncSubscriberCache};
 pub use self::device::{DeviceFrameDecodeError, SyncDeviceHandle, decode_device_frame_rgb, dispatch_device_action};
@@ -374,6 +374,10 @@ pub struct SyncSubscriberConfig {
     pub poll_interval: Duration,
     pub reconnect_min: Duration,
     pub reconnect_max: Duration,
+    /// Optional Horizon home root where verified runtime codec libraries are stored.
+    pub horizon_root: Option<PathBuf>,
+    /// Run-time codec gate for away-side browser H.264 decoding (`browser_video_codec_allows_h264`).
+    pub allow_browser_video_h264: bool,
 }
 
 impl fmt::Debug for SyncSubscriberConfig {
@@ -403,6 +407,8 @@ impl SyncSubscriberConfig {
             poll_interval: Duration::from_millis(40),
             reconnect_min: Duration::from_millis(500),
             reconnect_max: Duration::from_secs(30),
+            horizon_root: None,
+            allow_browser_video_h264: browser::browser_video_codec_allows_h264(DeviceMirrorConfig::default()),
         }
     }
 
@@ -581,6 +587,8 @@ pub(crate) struct PublisherSlot {
     pub(crate) allow_panel_file_fetch: AtomicBool,
     pub(crate) agent_models: Option<agent_models::AgentModelCache>,
     pub(crate) device_video_library: Arc<device_video::DeviceVideoLibraryManager>,
+    #[cfg(test)]
+    pub(crate) browser_video_test_override: Option<Arc<dyn device_video::DeviceH264EncoderFactory>>,
     pub(crate) stop: AtomicBool,
     pub(crate) condvar: Condvar,
     pub(crate) io_wake: ws_poll::WsWakeSlot,
@@ -853,7 +861,7 @@ pub(crate) fn connect_node_ws(
 
 type SubWsRes = PubResult<(WebSocket<TcpStream>, Welcome)>;
 type OutTok = Option<Zeroizing<String>>;
-pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, out: &mut OutTok) -> SubWsRes {
+pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, bv: bool, out: &mut OutTok) -> SubWsRes {
     let parsed = Url::parse(&cfg.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
     let init = Err(std::io::Error::new(ErrorKind::AddrNotAvailable, "no hub address"));
     let stream = parsed.socket_addrs(|| Some(80))?.iter().fold(init, |acc, a| {
@@ -901,18 +909,7 @@ pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, out: &
     let mut h = Hello::default();
     (h.protocol_version, h.role) = (PROTOCOL_VERSION, cfg.role as i32);
     (h.device_id, h.display_name, h.known_store_id) = (cfg.device_id.clone(), eff_name, known.into());
-    h.capabilities = vec![
-        horizon_sync_protocol::CAPABILITY_INPUT_STATUS_RECONCILE_V1.into(),
-        "line_log_v2".into(),
-        "paged_scrollback_v2".into(),
-        CAPABILITY_BOARD_ACTIONS_V1.into(),
-        CAPABILITY_BROWSER_ENGINE_V1.into(),
-        CAPABILITY_BROWSER_FRAMES_V1.into(),
-        CAPABILITY_BROWSER_HOST_REF_V1.into(),
-        CAPABILITY_DEVICE_FRAMES_V1.into(),
-        CAPABILITY_PANEL_FILE_FETCH_V1.into(),
-        CAPABILITY_PANEL_FILE_TRANSFER_V1.into(),
-    ];
+    h.capabilities = subscriber::subscriber_hello_capabilities(bv);
     send_payload(&mut ws, EnvelopePayload::Hello(h))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, cfg.role)?;
     let (ms, sock) = (Duration::from_millis, ws.get_ref());
@@ -999,6 +996,28 @@ fn expired_board_action_status(device_id: String, input_seq: u64) -> InputStatus
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl SyncPublisher {
+        pub(crate) fn start_with_browser_video_for_test(
+            config: SyncPublisherConfig,
+            library: Arc<device_video::DeviceVideoLibraryManager>,
+            factory: Arc<dyn device_video::DeviceH264EncoderFactory>,
+        ) -> PubResult<Self> {
+            config.validate()?;
+            let slot = Arc::new(PublisherSlot {
+                agent_models: config.read_agent_models.then(agent_models::AgentModelCache::start),
+                device_video_library: library,
+                browser_video_test_override: Some(factory),
+                ..PublisherSlot::default()
+            });
+            slot.allow_panel_file_fetch
+                .store(config.allow_panel_file_fetch, Ordering::Release);
+            let bg = Arc::clone(&slot);
+            let b = std::thread::Builder::new().name("horizon-sync-pub".into());
+            let worker = b.spawn(move || publisher::run_publisher_worker(&config, &bg))?;
+            Ok(Self(slot, Some(worker)))
+        }
+    }
 
     #[test]
     fn parse_device_role_header_accepts_known_roles_and_ignores_unknown_values() {

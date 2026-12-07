@@ -458,11 +458,12 @@ pub(super) fn start_away_configured_pair(root: &Path, cfg: &Config) -> StartPair
         (did.as_str(), active.id.as_str(), name.as_str()),
         active.role.to_device_role(),
     );
+    let gates = (role, sc.device_mirror);
     match SyncSubscriber::start(away_subscriber_config(
         (root, &url),
         auth,
         id,
-        role,
+        gates,
         AWAY_SUBSCRIBER_TIMING,
     )) {
         Ok(sub) => {

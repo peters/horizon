@@ -458,7 +458,23 @@ change of the series; when enabled, `browser_video_codec_allows_h264` checks
 `sync.device_mirror.video_codec` and the publisher reconnects once when the
 shared library state changes. Three consecutive encode failures on one panel
 mark the shared library manager failed and fall back to JPEG until the home
-starts again.
+starts again. On an away desktop, `SyncSubscriber` owns one
+`DeviceVideoLibraryManager` and decodes inbound H.264 browser frames on
+`horizon-sync-sub` through `OpenH264DeviceDecoder` and `H264PanelDecodeStream`
+(`crates/horizon-core/src/sync/device_video/decoder.rs`) and
+`SessionBrowserVideo` (`crates/horizon-core/src/sync/subscriber/browser_video.rs`)
+(`SYNC-117`, `SYNC-118`). It requests the runtime library off the UI thread only when
+`BROWSER_VIDEO_ADVERTISED` is on, `browser_video_codec_allows_h264` permits
+H.264, and a browser panel is watched, advertises `browser-video-v1` in `Hello`
+and asks for `BrowserFrameFormat::H264` only when the library is ready,
+reconnects once without backoff when that capability changes, bounds decoded
+dimensions to browser viewport limits before allocating one RGB8 buffer,
+requests a key frame through a non-decreasing `key_frame_epoch` at most once per
+second per panel on stream gaps or errors while acknowledging every frame, drops
+decoder state when a panel stops being watched or the connection ends, and marks
+the library failed and reconnects to JPEG after `3` consecutive decode failures
+on one panel. With `BROWSER_VIDEO_ADVERTISED = false`, nothing changes for a
+user.
 
 The **Page size** section sets the size of the page on the home (`SYNC-96`).
 The page has one size for all devices, because the home has one browser

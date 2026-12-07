@@ -713,6 +713,8 @@ fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> Sta
         if let Some(auth) = c_auth.or_else(|| sub_tok.as_ref().map(|t| SyncSubscriberAuth::bearer(t))) {
             let db = root.join(format!("sync-cache-{did}.sqlite"));
             let mut s_cfg = SyncSubscriberConfig::new(&url, auth, db, &did, &name, eff_sc.device_role());
+            s_cfg.horizon_root = Some(root.to_path_buf());
+            s_cfg.allow_browser_video_h264 = horizon_core::sync::browser_video_codec_allows_h264(eff_sc.device_mirror);
             if allow_publish {
                 s_cfg.node_id.clone_from(&nid);
             }

@@ -15,6 +15,7 @@ use super::{
     MAX_LABEL_CHARS, SavedHome, SyncDeviceRole, SyncRole, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
     normalize_home_ws_url, probe_home_endpoint, sanitize_label,
 };
+use crate::config::DeviceMirrorConfig;
 use crate::{Config, SyncConfig};
 
 const FAST_PAIR_PROBE_TIMEOUT: Duration = Duration::from_millis(300);
@@ -136,7 +137,8 @@ pub fn start_away_pair(
     let (_, did, _) = cfg.sync.effective_identity();
     let auth = SyncSubscriberAuth::pairing_code(req.code.trim_ascii());
     let id = (did.as_str(), home_id.as_str(), req.device_name.as_str());
-    let sub_cfg = away_subscriber_config((root, &ws_url), auth, id, SyncDeviceRole::Full, timing);
+    let gates = (SyncDeviceRole::Full, cfg.sync.device_mirror);
+    let sub_cfg = away_subscriber_config((root, &ws_url), auth, id, gates, timing);
     let started = SyncSubscriber::start(sub_cfg);
     let endpoint = AwayPairEndpoint {
         home_id,
@@ -155,12 +157,14 @@ pub fn away_subscriber_config(
     (root, ws_url): (&Path, &str),
     auth: SyncSubscriberAuth,
     (did, home_id, dev_name): (&str, &str, &str),
-    role: SyncDeviceRole,
+    (role, device_mirror): (SyncDeviceRole, DeviceMirrorConfig),
     timing: AwaySubscriberTiming,
 ) -> SyncSubscriberConfig {
     let db = root.join(format!("sync-cache-{did}-{home_id}.sqlite"));
     let mut s_cfg = SyncSubscriberConfig::new(ws_url, auth, db, did, dev_name, role);
     s_cfg.adopt_granted_role = true;
+    s_cfg.horizon_root = Some(root.to_path_buf());
+    s_cfg.allow_browser_video_h264 = super::browser_video_codec_allows_h264(device_mirror);
     (s_cfg.poll_interval, s_cfg.reconnect_min, s_cfg.reconnect_max) =
         (timing.poll_interval, timing.reconnect_min, timing.reconnect_max);
     s_cfg
@@ -295,6 +299,31 @@ pub fn host_display_label(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::DeviceMirrorVideoCodec;
+
+    #[test]
+    fn away_subscriber_config_takes_the_browser_video_gate_from_the_codec_setting() {
+        let timing = AwaySubscriberTiming {
+            poll_interval: Duration::from_millis(40),
+            reconnect_min: Duration::from_millis(500),
+            reconnect_max: Duration::from_secs(30),
+        };
+        let config_for = |video_codec| {
+            let device_mirror = DeviceMirrorConfig {
+                video_codec,
+                ..DeviceMirrorConfig::default()
+            };
+            away_subscriber_config(
+                (Path::new("/nonexistent/horizon-root"), "ws://127.0.0.1:1/sync"),
+                SyncSubscriberAuth::bearer("token"),
+                ("device", "home", "name"),
+                (SyncDeviceRole::Full, device_mirror),
+                timing,
+            )
+        };
+        assert!(config_for(DeviceMirrorVideoCodec::Auto).allow_browser_video_h264);
+        assert!(!config_for(DeviceMirrorVideoCodec::Jpeg).allow_browser_video_h264);
+    }
 
     fn request(address: &str, device_name: &str) -> Result<AwayPairRequest, AwayPairError> {
         let target = AwayPairTarget {
