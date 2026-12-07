@@ -57,6 +57,32 @@ Each pass of `HorizonApp::step_headless_tick` runs these functions:
 - **Persistence and leases.** It refreshes the active session lease every `2 s`
   and queues `RuntimeState` saves after the `500 ms` debounce.
 
+## Latency capture
+
+A headless home writes the same opt-in capture as a window
+(`diagnostics/ui/run-*.log` in the Horizon home). The file
+`diagnostics/ui/enabled` starts a capture each time `horizon home run` starts.
+The capture stays small on a quiet home:
+
+- The first pass writes one `first_home_tick` line.
+- A pass of 16.7 ms or more writes a `slow_home_tick` line. The line gives the
+  time of the pass and of its parts in the order of the pass: `prepare`,
+  `output`, `host`, `sync`, `panels` and `persist`. A window of five seconds
+  writes its first five slow passes and each new maximum.
+- A window with a slow pass writes one `home_ticks` summary.
+- On Linux, a window with a slow sample writes one `host` line with the
+  one-minute load and the `some avg10` share from `/proc/pressure`. A share of
+  10 or more writes the line without a slow sample.
+- Each new panel writes one `panel=` line with its placement and creation time.
+
+Use the capture to find the cause of a slow home. A slow part shows the code
+that held the loop. A `host` line with no slow pass shows a loaded computer.
+A capture with neither shows that the delay was not in the home: examine the
+network path and the away device. Read the capture with
+`python3 scripts/ui-stalls.py`. The procedure is
+[desktop-latency-profile](../testing/procedures/desktop-latency-profile.md),
+task `UI-06`.
+
 ## What the loop omits
 
 The loop omits all display and GPU operations:
