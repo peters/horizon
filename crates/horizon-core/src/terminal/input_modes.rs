@@ -4,8 +4,8 @@ use std::fmt::Write as _;
 
 use alacritty_terminal::term::TermMode;
 use horizon_sync_protocol::{
-    INPUT_MODE_APP_CURSOR, INPUT_MODE_APP_KEYPAD, INPUT_MODE_BRACKETED_PASTE, kitty_keyboard_flags,
-    with_kitty_keyboard_flags,
+    INPUT_MODE_ALT_SCREEN, INPUT_MODE_APP_CURSOR, INPUT_MODE_APP_KEYPAD, INPUT_MODE_BRACKETED_PASTE,
+    kitty_keyboard_flags, with_kitty_keyboard_flags,
 };
 
 /// Kitty flag values in protocol order: 1, 2, 4, 8, 16.
@@ -26,6 +26,7 @@ pub(super) fn input_modes_from_term_mode(mode: TermMode) -> u32 {
         (TermMode::APP_CURSOR, INPUT_MODE_APP_CURSOR),
         (TermMode::APP_KEYPAD, INPUT_MODE_APP_KEYPAD),
         (TermMode::BRACKETED_PASTE, INPUT_MODE_BRACKETED_PASTE),
+        (TermMode::ALT_SCREEN, INPUT_MODE_ALT_SCREEN),
     ] {
         if mode.contains(flag) {
             modes |= bit;

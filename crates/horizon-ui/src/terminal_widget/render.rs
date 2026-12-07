@@ -3,6 +3,7 @@ use alacritty_terminal::term::{RenderableContent, RenderableCursor, point_to_vie
 use alacritty_terminal::vte::ansi::CursorShape;
 use alacritty_terminal::vte::ansi::{Color as TerminalColor, NamedColor};
 use egui::{Color32, CornerRadius, Pos2, Rect, Shape, StrokeKind, Vec2};
+use horizon_core::sync::PredictedChar;
 
 use crate::theme;
 
@@ -207,6 +208,56 @@ fn build_grid_shapes(ui: &egui::Ui, rect: Rect, content: RenderableContent<'_>, 
     });
 
     merge_shape_layers(background_shapes, foreground_shapes)
+}
+
+#[profiling::function]
+pub(super) fn render_predictions(
+    ui: &egui::Ui,
+    rect: Rect,
+    predictions: &[PredictedChar],
+    display_offset: usize,
+    visible_rows: usize,
+    visible_cols: usize,
+    metrics: &GridMetrics,
+) -> Option<(usize, usize)> {
+    if predictions.is_empty() || display_offset > 0 || visible_rows == 0 || visible_cols == 0 {
+        return None;
+    }
+    let painter = ui.painter_at(rect);
+    let fg = theme::FG();
+    let bg = theme::PANEL_BG();
+    let underline_stroke = egui::Stroke::new(1.5, theme::ACCENT());
+    let mut last_drawn: Option<(usize, usize)> = None;
+    let mut utf8 = [0u8; 4];
+
+    for pred in predictions {
+        if pred.row >= visible_rows || pred.col >= visible_cols {
+            continue;
+        }
+        let x = rect.min.x + usize_to_f32(pred.col) * metrics.char_width;
+        let y = rect.min.y + usize_to_f32(pred.row) * metrics.line_height;
+        let cell_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(metrics.char_width, metrics.line_height));
+        painter.rect_filled(cell_rect, CornerRadius::ZERO, bg);
+        let text = pred.ch.encode_utf8(&mut utf8);
+        painter.text(
+            Pos2::new(x, y),
+            egui::Align2::LEFT_TOP,
+            text,
+            metrics.font_id.clone(),
+            fg,
+        );
+        let underline_y = cell_rect.max.y - 1.5;
+        painter.line_segment(
+            [
+                Pos2::new(cell_rect.min.x, underline_y),
+                Pos2::new(cell_rect.max.x, underline_y),
+            ],
+            underline_stroke,
+        );
+        last_drawn = Some((pred.row, pred.col));
+    }
+
+    last_drawn.map(|(row, col)| (row, (col + 1).min(visible_cols.saturating_sub(1))))
 }
 
 #[profiling::function]

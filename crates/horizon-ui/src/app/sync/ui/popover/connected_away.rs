@@ -15,10 +15,30 @@ use super::{
     format_relative_last_used, friendly_away_error, paint_status_dot_pill, show_guided_popover_frame,
 };
 use crate::app::HorizonApp;
+use crate::app::sync::SyncController;
 use crate::app::sync::away_ctrl::now_unix_ms;
 use crate::app::sync::board_mode::BoardViewMode;
 use crate::app::sync::ui::{SyncVisualState, latency, scroll_popover_body};
+use crate::terminal_widget::PredictiveEchoFrame;
 use crate::theme;
+
+impl SyncController {
+    pub(in crate::app) fn away_predictive_echo_frame(&self, now: std::time::Instant) -> Option<PredictiveEchoFrame> {
+        let sub = self.pub_sub.1.as_ref()?;
+        let input = sub.input_latency();
+        let hub_rtt = match sub.hub_latency().current(now) {
+            Some(HubLatencyEvent::Reply(rtt)) => Some(rtt),
+            _ => None,
+        };
+        if !horizon_core::sync::should_show_predictions(&input, hub_rtt) {
+            return None;
+        }
+        Some(PredictiveEchoFrame {
+            now,
+            max_age: horizon_core::sync::prediction_expiry(&input),
+        })
+    }
+}
 
 struct ActiveHomeSnapshot<'a> {
     home: &'a SavedHome,
@@ -73,6 +93,7 @@ enum AwayAction {
     CancelLocalHome,
     ConfirmLocalHome,
     Board(BoardChoice),
+    TogglePredictiveEcho,
     ReopenAll,
     ReopenOne(String, String),
     Unpair(String),
@@ -152,6 +173,9 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
                     paint_thin_divider(ui);
                     latency::show_compact(ui, &sub.hub_latency(), &sub.input_latency(), &act.home.name);
                 }
+                if render_predict_typing_toggle(ui, app.template_config.sync.predictive_echo) {
+                    action = Some(AwayAction::TogglePredictiveEcho);
+                }
                 dismissed::render_dismissed_mirrors_row(ui, &dismissed_rows, &mut action);
                 paint_thin_divider(ui);
                 if render_this_device_row(ui, &device_label, act, now_ms) {
@@ -210,6 +234,13 @@ fn apply_away_action(app: &mut HorizonApp, ctx: &Context, local_nid: &str, confi
             if let Some((remote_id, _, _)) = app.sync.remote_board_targets(local_nid).into_iter().next() {
                 app.switch_board_view_mode(ctx, BoardViewMode::RemoteNode(remote_id));
             }
+        }
+        AwayAction::TogglePredictiveEcho => {
+            let mut next = app.template_config.clone();
+            next.sync.predictive_echo = !next.sync.predictive_echo;
+            app.sync.cfg_gen.1 = Some(next.sync.fingerprint());
+            app.template_config = next.clone();
+            app.settings_io.save_config(app.config_path.clone(), next);
         }
         AwayAction::ReopenAll => app.reopen_all_dismissed_mirrors(ctx),
         AwayAction::ReopenOne(nid, pid) => app.reopen_dismissed_mirror(&nid, &pid, ctx),
@@ -566,6 +597,56 @@ fn render_this_device_row(ui: &mut Ui, device_name: &str, act: &ActiveHomeSnapsh
         theme::FG_DIM(),
     );
     unpair.clicked()
+}
+
+fn render_predict_typing_toggle(ui: &mut Ui, enabled: bool) -> bool {
+    let tooltip = "Show typed characters at once in mirrored terminals when latency is 40 ms or higher. Predictions are underlined until the home confirms them. Password prompts stay hidden.";
+    ui.add_space(4.0);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(GUIDED_CONTENT_WIDTH, 24.0), Sense::click());
+    let painter = ui.painter_at(rect);
+    painter.text(
+        Pos2::new(rect.left(), rect.center().y),
+        Align2::LEFT_CENTER,
+        "Predict typing",
+        FontId::proportional(12.0),
+        theme::FG(),
+    );
+    let switch_size = Vec2::new(32.0, 18.0);
+    let switch_rect = Rect::from_min_size(
+        Pos2::new(rect.right() - switch_size.x, rect.center().y - switch_size.y * 0.5),
+        switch_size,
+    );
+    let (track_fill, track_stroke, knob_fill) = if enabled {
+        (theme::ACCENT(), theme::ACCENT(), theme::BG())
+    } else {
+        (theme::PANEL_BG_ALT(), theme::BORDER_STRONG(), theme::FG_SOFT())
+    };
+    painter.rect(
+        switch_rect,
+        CornerRadius::same(9),
+        track_fill,
+        Stroke::new(1.0, track_stroke),
+        StrokeKind::Inside,
+    );
+    let knob_x = if enabled {
+        switch_rect.max.x - 9.0
+    } else {
+        switch_rect.min.x + 9.0
+    };
+    painter.circle_filled(Pos2::new(knob_x, switch_rect.center().y), 6.0, knob_fill);
+    if response.has_focus() {
+        painter.rect_stroke(
+            switch_rect.expand(2.0),
+            CornerRadius::same(11),
+            Stroke::new(1.5, theme::ACCENT()),
+            StrokeKind::Outside,
+        );
+    }
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, enabled, "Predict typing"));
+    response
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(tooltip)
+        .clicked()
 }
 
 fn paint_thin_divider(ui: &mut Ui) {

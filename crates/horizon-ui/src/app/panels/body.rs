@@ -1,9 +1,11 @@
 use egui::{Align, Layout, UiBuilder};
-use horizon_core::{AppShortcuts, Panel, PanelKind, ShortcutBinding};
+use horizon_core::{AppShortcuts, Panel, PanelId, PanelKind, ShortcutBinding, Terminal};
 
 use crate::input::TerminalInputEvent;
 use crate::primary_selection::PrimarySelection;
-use crate::terminal_widget::{TerminalGridCache, TerminalKeyboardContext, TerminalSelectionDragState, TerminalView};
+use crate::terminal_widget::{
+    PredictiveEchoFrame, TerminalGridCache, TerminalKeyboardContext, TerminalSelectionDragState, TerminalView,
+};
 use crate::theme;
 
 use super::super::HorizonApp;
@@ -33,6 +35,7 @@ pub(super) struct PanelBodyContext<'a> {
     pub(super) terminal_resize_locked: bool,
     pub(super) input_blocked: bool,
     pub(super) input_blocked_triggered: &'a mut bool,
+    pub(super) predictive_echo: Option<PredictiveEchoFrame>,
 }
 
 fn show_sync_placeholder_body(ui: &mut egui::Ui, panel_name: &str, placeholder: &horizon_core::SyncPlaceholderState) {
@@ -99,6 +102,7 @@ pub(super) fn show_panel_body_contents(
             body_context.terminal_scrollbar_bottom_clearance,
         )
         .with_resize_locked(body_context.terminal_resize_locked)
+        .with_predictive_echo(body_context.predictive_echo)
         .show(
             ui,
             is_focused,
@@ -112,12 +116,32 @@ pub(super) fn show_panel_body_contents(
                 reconnect_requested: body_context.reconnect_requested,
                 input_blocked: body_context.input_blocked,
                 input_blocked_triggered: body_context.input_blocked_triggered,
+                predictive_echo_now: None,
             },
         ),
     }
 }
 
 impl HorizonApp {
+    pub(super) fn mirror_predictive_echo_frame(
+        &self,
+        panel_id: PanelId,
+        input_blocked: bool,
+    ) -> Option<PredictiveEchoFrame> {
+        if input_blocked || !self.template_config.sync.predictive_echo {
+            return None;
+        }
+        if !self
+            .board
+            .panel(panel_id)
+            .and_then(Panel::terminal)
+            .is_some_and(Terminal::is_synced_mirror)
+        {
+            return None;
+        }
+        self.sync.away_predictive_echo_frame(std::time::Instant::now())
+    }
+
     pub(super) fn local_ssh_reconnect_shortcut_enabled(&self) -> bool {
         !ssh_reconnect_shortcut_conflicts(&self.shortcuts)
     }
@@ -191,6 +215,7 @@ impl HorizonApp {
                         let mut reconnect_requested = false;
                         let terminal_resize_locked = self.sync.has_active_home_fit_lease(panel_id);
                         let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
+                        let predictive_echo = self.mirror_predictive_echo_frame(panel_id, input_blocked);
                         let mut input_blocked_triggered = false;
                         if let Some(panel) = self.board.panel_mut(panel_id) {
                             let browser_state = if panel.kind == PanelKind::Browser {
@@ -225,6 +250,7 @@ impl HorizonApp {
                                     terminal_resize_locked,
                                     input_blocked,
                                     input_blocked_triggered: &mut input_blocked_triggered,
+                                    predictive_echo,
                                 },
                             );
                         }

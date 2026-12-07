@@ -7,6 +7,9 @@ mod render;
 mod resize_budget;
 mod scrollbar;
 
+use std::time::{Duration, Instant};
+
+use alacritty_terminal::index::{Column, Line, Point};
 use egui::{Context, FontId, Vec2};
 use horizon_core::{Panel, Terminal};
 
@@ -23,7 +26,7 @@ use self::layout::{
 pub(crate) use self::open_target::put_home_file_click_for_test;
 pub(crate) use self::open_target::{is_file_url, take_home_file_click};
 pub(crate) use self::render::TerminalGridCache;
-use self::render::{render_cursor, render_grid};
+use self::render::{render_cursor, render_grid, render_predictions};
 use self::resize_budget::resize_within_frame_budget;
 use self::scrollbar::render_scrollbar;
 use super::primary_selection::PrimarySelection;
@@ -33,6 +36,13 @@ const LINE_HEIGHT_FACTOR: f32 = 1.3;
 // JetBrains Mono uses a 600-unit advance on a 1000-unit em.
 const TERMINAL_CELL_WIDTH: f32 = 600.0 * (FONT_SIZE / 1000.0);
 
+/// Per-frame parameters for local echo prediction on a mirrored terminal panel.
+#[derive(Clone, Copy, Debug)]
+pub struct PredictiveEchoFrame {
+    pub now: Instant,
+    pub max_age: Duration,
+}
+
 pub struct TerminalView<'a> {
     panel: &'a mut Panel,
     grid_cache: Option<&'a mut TerminalGridCache>,
@@ -41,6 +51,8 @@ pub struct TerminalView<'a> {
     scrollbar_bottom_clearance: f32,
     /// When `true`, an active remote Fit-to-This-Device lease owns the PTY grid size.
     resize_locked: bool,
+    /// Active predictive echo parameters for a mirrored terminal panel.
+    predictive_echo: Option<PredictiveEchoFrame>,
 }
 
 pub struct TerminalKeyboardContext<'a> {
@@ -54,6 +66,8 @@ pub struct TerminalKeyboardContext<'a> {
     pub input_blocked: bool,
     /// Set to `true` when blocked keyboard or paste input was attempted this frame.
     pub input_blocked_triggered: &'a mut bool,
+    /// Active predictive echo clock when this panel is an eligible mirrored terminal.
+    pub predictive_echo_now: Option<Instant>,
 }
 
 impl<'a> TerminalView<'a> {
@@ -67,11 +81,17 @@ impl<'a> TerminalView<'a> {
             grid_cache,
             scrollbar_bottom_clearance,
             resize_locked: false,
+            predictive_echo: None,
         }
     }
 
     pub const fn with_resize_locked(mut self, locked: bool) -> Self {
         self.resize_locked = locked;
+        self
+    }
+
+    pub const fn with_predictive_echo(mut self, predictive_echo: Option<PredictiveEchoFrame>) -> Self {
+        self.predictive_echo = predictive_echo;
         self
     }
 
@@ -153,6 +173,26 @@ impl<'a> TerminalView<'a> {
 
         let had_recent_output = self.panel.had_recent_output();
         let drag_active = interaction.body.dragged() || interaction.scrollbar.dragged();
+        let predictive_echo = self
+            .predictive_echo
+            .filter(|_| interactive && has_terminal_focus && !keyboard.input_blocked);
+        if let Some(terminal) = self.panel.terminal() {
+            if let Some(frame) = predictive_echo {
+                if interaction.body.clicked_by(egui::PointerButton::Primary) {
+                    terminal.reset_mirror_predictor();
+                }
+                terminal.reconcile_mirror_predictions(frame.now, frame.max_age);
+            } else {
+                terminal.reset_mirror_predictor();
+            }
+        }
+        keyboard.predictive_echo_now = predictive_echo.map(|frame| frame.now);
+
+        if interactive && has_terminal_focus {
+            let reconnect_requested =
+                handle_terminal_keyboard_input(ui, interaction.body.id, self.panel, &mut keyboard);
+            *keyboard.reconnect_requested |= reconnect_requested;
+        }
 
         if ui.is_rect_visible(interaction.layout.outer)
             && let Some(terminal) = self.panel.terminal_mut()
@@ -162,7 +202,7 @@ impl<'a> TerminalView<'a> {
             let mut grid_cache = self.grid_cache.take();
             terminal.with_renderable_content(|content| {
                 let mirror_revision = terminal.mirror_revision();
-                let cursor = content.cursor;
+                let mut cursor = content.cursor;
                 let display_offset = content.display_offset;
                 // Pointer reporting does not change grid pixels. Output and selection
                 // refresh the grid; cursor and scrollbar feedback are painted separately.
@@ -176,6 +216,22 @@ impl<'a> TerminalView<'a> {
                     grid_cache.as_deref_mut(),
                     allow_grid_cache,
                 );
+                if predictive_echo.is_some() {
+                    terminal.with_mirror_visible_predictions(|predictions| {
+                        if let Some((pred_row, pred_col)) = render_predictions(
+                            ui,
+                            interaction.layout.body,
+                            predictions,
+                            display_offset,
+                            usize::from(visible_rows),
+                            usize::from(visible_cols),
+                            &metrics,
+                        ) && let Ok(line) = i32::try_from(pred_row)
+                        {
+                            cursor.point = Point::new(Line(line), Column(pred_col));
+                        }
+                    });
+                }
                 render_cursor(
                     ui,
                     interaction.layout.body,
@@ -194,12 +250,11 @@ impl<'a> TerminalView<'a> {
                 );
             });
             self.grid_cache = grid_cache;
-        }
-
-        if interactive && has_terminal_focus {
-            let reconnect_requested =
-                handle_terminal_keyboard_input(ui, interaction.body.id, self.panel, &mut keyboard);
-            *keyboard.reconnect_requested |= reconnect_requested;
+            if let Some(frame) = predictive_echo
+                && let Some(delay) = terminal.mirror_prediction_repaint_after(frame.now, frame.max_age)
+            {
+                ui.ctx().request_repaint_after(delay);
+            }
         }
 
         interaction.body.clicked()
