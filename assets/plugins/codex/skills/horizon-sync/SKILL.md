@@ -371,10 +371,12 @@ The update script does these steps:
 - It counts the agent processes that still run an older program and writes
   the result to `~/.local/state/horizon-agent-updates/last`. A process is on
   an older program when its executable shows as `(deleted)`, or, for a native
-  agent, when its executable is not the current file of the agent command.
-  When the agent command is a script, for example an npm install that runs
-  `node`, only `(deleted)` counts, so the script can count too few processes
-  but not too many.
+  agent, when its executable is not the file that its launch name resolves
+  to now. A bare launch name such as `codex` resolves like the agent command;
+  a launch name with a path, such as that of the Codex app-server daemon,
+  resolves to that path. When the launch file is a script, for example an
+  npm install that runs `node`, only `(deleted)` counts, so the script can
+  count too few processes but not too many.
 - It does not restart the home or an agent. A running agent keeps its old
   program until its panel restarts.
 
@@ -449,26 +451,40 @@ if [ "$mode" = update ]; then
   done
 fi
 
+# The file that the launch name of a process resolves to now: a path in the
+# launch name resolves by itself (a helper such as the Codex app-server
+# daemon starts from its own folder), a bare name resolves like the agent
+# command ($2).
+launch_file() {  # $1 = pid, $2 = the current file of the agent command
+  local argv0 file=""
+  if [ -r "/proc/$1/cmdline" ]; then argv0=$(tr '\0' '\n' <"/proc/$1/cmdline" | head -n1)
+  else argv0=$(ps -o comm= -p "$1" 2>/dev/null); fi
+  case "$argv0" in
+    /*) file=$(readlink -f "$argv0" 2>/dev/null) ;;
+    */*) [ -d "/proc/$1/cwd" ] && file=$(cd "/proc/$1/cwd" 2>/dev/null && readlink -f "$argv0" 2>/dev/null) ;;
+  esac
+  printf '%s\n' "${file:-$2}"
+}
+
 # An agent process is stale when the kernel shows its executable as
 # "(deleted)" (the file was replaced in place), or, for a native agent, when
-# its executable is not the file that the agent's command resolves to now (a
-# new version directory). An agent command that is a script (an npm install
-# runs node or a vendored binary) is judged only by "(deleted)".
+# its executable is not the file that its launch name resolves to now (a new
+# version directory). A launch file that is a script (an npm install runs
+# node or a vendored binary) is judged only by "(deleted)".
 summary=""
 for agent in $AGENTS; do
   path=$(command -v "$agent") || continue
   current=$(readlink -f "$path")
-  native=yes
-  [ "$(head -c 2 "$current" 2>/dev/null)" = '#!' ] && native=no
   total=0 stale=0
   for pid in $(pgrep -u "$(id -u)" -x "$agent"); do
     exe=$(executable_of "$pid") || continue
     [ -n "$exe" ] || continue
     total=$((total + 1))
+    launch=$(launch_file "$pid" "$current")
     case "$exe" in
       *" (deleted)") stale=$((stale + 1)) ;;
-      "$current") ;;
-      *) [ "$native" = yes ] && stale=$((stale + 1)) ;;
+      "$launch") ;;
+      *) [ "$(head -c 2 "$launch" 2>/dev/null)" = '#!' ] || stale=$((stale + 1)) ;;
     esac
   done
   line="$agent $(version "$agent"): $total running, $stale on an older program"
