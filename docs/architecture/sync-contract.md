@@ -69,6 +69,7 @@ The automated checks for `SYNC-85` use the candidate based on `790611d785`.
 | `AWAY-*` | A task of [the Device Sync away screens procedure](../testing/procedures/sync-away-screens.md). |
 | `SETUP-nn` | A task of [the Device Sync guided setup procedure](../testing/procedures/device-sync-setup.md). |
 | `PFILE-nn` | A task of [the panel file fetch procedure](../testing/procedures/sync-panel-file-fetch.md). |
+| `FDROP-nn` | A task of [the mirrored panel file drop procedure](../testing/procedures/sync-mirror-file-drop.md). |
 | `FLIST-nn` | A task of [the folder listing procedure](../testing/procedures/sync-folder-list.md). |
 | `SYNC-UI-nn` | A task of [the Sync v2 UI procedure](../testing/procedures/sync-ui-v2.md). |
 | `QUAL-nn` | A task of [the Sync v2 qualification procedure](../testing/procedures/sync-v2-qualification.md). |
@@ -200,6 +201,7 @@ The new rows use the candidate based on `6c5f140fe`. The test procedure uses a h
 |---|---|---|---|
 | SYNC-59 | An away device with Full access uploads one image or PDF of up to 20 MiB to a local panel. The home acknowledges each chunk through the hub. The home returns a generated path only after it saves the complete file in the private panel folder. | [PFILE-06](../testing/procedures/sync-panel-file-fetch.md) | Pass |
 | SYNC-60 | A negotiated preview reads a supported file named in the panel output under its working folder or private upload folder. The home refuses other folders and another panel's uploads. The file setting applies to both operations. | [PFILE-06](../testing/procedures/sync-panel-file-fetch.md) | Pass |
+| SYNC-93 | An away desktop sends each file that the person drops or pastes on a mirrored terminal panel to the home with the panel upload, and types the paths that the home saved, quoted as for a local drop. It never types a path of the away desktop into a mirrored panel. It declares `panel-file-transfer-v1`, sends one chunk for each reply, checks the size and the type of all files of a drop before the first send, accepts at most 8 files in one drop, shows the progress, and types nothing and shows the cause when a file fails. A device with **View & approve** sends nothing. A drop on a mirrored browser panel sends nothing and says that the browser runs on the home. | [`FDROP-01` to `FDROP-05`](../testing/procedures/sync-mirror-file-drop.md), `sync_upload_client_*`, `sync_subscriber_uploads_a_multichunk_file_and_reports_each_refusal`, `sync_file_drop_*` | Pass |
 
 ### Device panels
 

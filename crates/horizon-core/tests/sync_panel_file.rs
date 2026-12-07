@@ -512,3 +512,76 @@ fn sync_transfer_uploads_in_order_and_previews_only_panel_files() {
     assert_eq!(denied.outcome, PanelFileOutcome::Refused as i32);
     assert_eq!(denied.data.as_slice(), b"");
 }
+
+#[test]
+fn sync_subscriber_uploads_a_multichunk_file_and_reports_each_refusal() {
+    use horizon_core::sync::{PanelFileUploadError, PanelUploadFile};
+
+    let tmp = TempDir::new().expect("fixture");
+    let home = tmp.path().canonicalize().expect("home");
+    fs::create_dir(home.join("project")).expect("project");
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.resize(2 * MAX_PANEL_FILE_CHUNK_BYTES + 4_096, 0xCD);
+    let local = home.join("away-screenshot.png");
+    fs::write(&local, &png).expect("local file");
+    let term = terminal_with_lines(vec!["ready".into()]);
+    let address = std::net::SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0));
+    let hub = start_hub(&HubConfig::new(address, home.join("hub.sqlite"))).expect("hub");
+    let url = format!("ws://{}/sync", hub.local_addr());
+    let node_key = issue_tok(&hub, "dev-home", "Home", DeviceRole::Full, "node-home");
+    let full_key = issue_tok(&hub, "dev-away", "Away", DeviceRole::Full, "");
+    let view_key = issue_tok(&hub, "dev-view", "Viewer", DeviceRole::ViewAndApprove, "");
+    let mut publisher = start_home_pub(&url, &node_key, home.clone(), home.clone(), &term);
+    let mut full = start_sub(
+        &url,
+        &full_key,
+        home.join("sub-full.sqlite"),
+        "dev-away",
+        SyncDeviceRole::Full,
+    );
+    let mut view = start_sub(
+        &url,
+        &view_key,
+        home.join("sub-view.sqlite"),
+        "dev-view",
+        SyncDeviceRole::ViewAndApprove,
+    );
+    assert!(wait_until(Duration::from_secs(3), || {
+        full.supports_panel_file_upload() && view.supports_panel_file_upload()
+    }));
+    let file = || PanelUploadFile::read(&local).expect("checked file");
+    let wait = Duration::from_secs(5);
+
+    assert_eq!(
+        view.upload_panel_file("node-home", "panel-1", file()).err(),
+        Some(PanelFileUploadError::RoleDenied)
+    );
+    let disabled = full.upload_panel_file("node-home", "panel-1", file()).expect("start");
+    assert_eq!(disabled.recv_timeout(wait), Err(PanelFileUploadError::Disabled));
+
+    publisher.set_allow_panel_file_fetch(true);
+    let unknown_panel = full.upload_panel_file("node-home", "panel-9", file()).expect("start");
+    assert_eq!(unknown_panel.recv_timeout(wait), Err(PanelFileUploadError::Refused));
+    let unknown_home = full.upload_panel_file("node-else", "panel-1", file()).expect("start");
+    assert_eq!(unknown_home.recv_timeout(wait), Err(PanelFileUploadError::Unavailable));
+
+    let upload = full.upload_panel_file("node-home", "panel-1", file()).expect("start");
+    assert_eq!(
+        full.upload_panel_file("node-home", "panel-1", file()).err(),
+        Some(PanelFileUploadError::Busy)
+    );
+    let saved = upload.recv_timeout(wait).expect("saved path");
+    assert_eq!(upload.progress(), (png.len() as u64, png.len() as u64));
+    let saved = std::path::Path::new(&saved);
+    assert!(saved.starts_with(home.join(".horizon-panel-files")));
+    assert_eq!(saved.extension().and_then(|e| e.to_str()), Some("png"));
+    assert_eq!(fs::read(saved).expect("saved file"), png);
+
+    let second = full.upload_panel_file("node-home", "panel-1", file()).expect("start");
+    let second = second.recv_timeout(wait).expect("second path");
+    assert_ne!(std::path::Path::new(&second), saved);
+
+    assert!(full.shutdown(Duration::from_secs(2)));
+    assert!(view.shutdown(Duration::from_secs(2)));
+    assert!(publisher.shutdown(Duration::from_secs(2)));
+}

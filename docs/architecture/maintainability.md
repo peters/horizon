@@ -260,6 +260,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   callers, visibility-scoped subscriptions, on-demand scrollback paging, and
   weak-referenced `SyncMirrorHandle` updates. `sync/subscriber/connection.rs` runs the
   connected worker and checks the replies to same-store input status queries.
+  `sync/subscriber/panel_files.rs` owns the file transfers of the subscriber: the fetch of
+  a file from a home panel and the upload of a local file to one.
+  `sync/panel_upload_client.rs` checks a local file and sends it in chunks, one chunk for
+  each reply of the home.
 - Shared domain helpers belong here when both core and UI need them.
 - If a UI feature needs to reconstruct runtime state, sync template-backed
   workspace metadata, or format panel/workspace domain labels, prefer adding a
@@ -421,7 +425,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     (including read-only `SyncPlaceholder` panels) in `sync/reconcile.rs`,
     mirrored agent attention state, sidebar Threads entries, titlebar/border
     attention overlays, and the View & approve prompt bar and input-block
-    notice in `sync/prompt.rs` (tested in `sync/prompt_tests.rs`), home-side
+    notice in `sync/prompt.rs` (tested in `sync/prompt_tests.rs`),
+    the away-side send of dropped or pasted files to a mirrored home panel in
+    `sync/file_upload.rs`, home-side
     inbound board action execution and away-side dispatch in `sync/actions/`
     (`mod.rs`, `board.rs` for remote workspace and panel create/rename/move/close
     actions, `machines.rs` for non-secret home machine publishing and remote

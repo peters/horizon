@@ -189,10 +189,24 @@ impl HorizonApp {
         }
 
         if let Some(target) = self.terminal_drop_target(fullscreen_panel, screen_pos, scope, true) {
-            let panel_id = target.panel_id();
-            if !self.maybe_start_ssh_file_drop(panel_id, dropped, ctx.viewport_id()) {
-                self.paste_dropped_paths_into_terminal(panel_id, dropped, true);
-            }
+            self.deliver_files_to_terminal(target.panel_id(), dropped, ctx.viewport_id(), true);
+        }
+    }
+
+    /// Give files to the program in a terminal panel. A local panel gets the local paths. A panel on another host
+    /// gets the files first, because a local path names nothing there: a mirrored home panel through Device Sync,
+    /// an SSH panel through its upload flow.
+    pub(super) fn deliver_files_to_terminal(
+        &mut self,
+        panel_id: PanelId,
+        files: &[egui::DroppedFileHandle],
+        viewport_id: egui::ViewportId,
+        focus: bool,
+    ) {
+        if !self.maybe_start_mirror_file_upload(panel_id, files, focus)
+            && !self.maybe_start_ssh_file_drop(panel_id, files, viewport_id)
+        {
+            self.paste_dropped_paths_into_terminal(panel_id, files, focus);
         }
     }
 
@@ -340,9 +354,7 @@ impl HorizonApp {
         for paste in self.clipboard_images.take_finished() {
             let Some(path) = paste.path else { continue };
             let files = [std::sync::Arc::new(ClipboardFile(path)) as egui::DroppedFileHandle];
-            if !self.maybe_start_ssh_file_drop(paste.panel, &files, paste.viewport) {
-                self.paste_dropped_paths_into_terminal(paste.panel, &files, false);
-            }
+            self.deliver_files_to_terminal(paste.panel, &files, paste.viewport, false);
         }
     }
 
@@ -358,9 +370,7 @@ impl HorizonApp {
                 .into_iter()
                 .map(|path| std::sync::Arc::new(ClipboardFile(path)) as egui::DroppedFileHandle)
                 .collect();
-            if !self.maybe_start_ssh_file_drop(paste.panel, &files, paste.viewport) {
-                self.paste_dropped_paths_into_terminal(paste.panel, &files, false);
-            }
+            self.deliver_files_to_terminal(paste.panel, &files, paste.viewport, false);
         }
     }
 }

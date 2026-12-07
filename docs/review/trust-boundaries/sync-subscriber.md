@@ -22,13 +22,16 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/pairing_qr.rs`,
 `crates/horizon-core/src/sync/panel_file.rs`,
 `crates/horizon-core/src/sync/panel_file_client.rs`,
-`crates/horizon-core/src/sync/subscriber.rs`, and
-`crates/horizon-core/src/sync/subscriber/connection.rs`),
+`crates/horizon-core/src/sync/panel_upload_client.rs`,
+`crates/horizon-core/src/sync/subscriber.rs`,
+`crates/horizon-core/src/sync/subscriber/connection.rs`, and
+`crates/horizon-core/src/sync/subscriber/panel_files.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
 controller (`crates/horizon-ui/src/app/sync.rs`,
 `crates/horizon-ui/src/app/sync/away_ctrl.rs`,
 `crates/horizon-ui/src/app/sync/board_mode.rs`,
 `crates/horizon-ui/src/app/sync/catalog.rs`,
+`crates/horizon-ui/src/app/sync/file_upload.rs`,
 `crates/horizon-ui/src/app/sync/home_ctrl.rs`,
 `crates/horizon-ui/src/app/sync/home_ctrl/state.rs`,
 `crates/horizon-ui/src/app/sync/prompt.rs`,
@@ -203,6 +206,32 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   variant, replies with `PanelFileChunkAck` for 1-in-flight pacing, drops
   buffers when the handle drops or the socket disconnects, and writes zero file
   bytes to `SyncSubscriberCache`.
+- **A file drop on a mirrored panel sends the file, never a local path, and types only a checked path from the home.**
+  `SyncSubscriber` declares `CAPABILITY_PANEL_FILE_TRANSFER_V1` in `Hello`
+  and records it from `Welcome.capabilities`
+  (`supports_panel_file_upload`). `upload_panel_file`
+  (`crates/horizon-core/src/sync/subscriber/panel_files.rs`) returns
+  `PanelFileUploadError::Unsupported` and sends no frame when the hub did not
+  confirm the capability, returns `RoleDenied` for a role that is not `Full`,
+  and permits one transfer at a time, a fetch or an upload. The local file is
+  the person's own choice (a drop or a paste), not peer input:
+  `PanelUploadFile` (`crates/horizon-core/src/sync/panel_upload_client.rs`)
+  reads only a regular file of at most `MAX_PANEL_FILE_BYTES` (`20 MiB`) with
+  an allowed signature, on the worker thread `sync-file-upload-read`.
+  `SubscriberFileUploadState` sends one chunk of at most `256 KiB` for each
+  `PanelFileUploadReply`, and ends the upload on a reply with a wrong
+  sequence, on a path before the last chunk, on a last reply without a path,
+  on a refusal, on 45 seconds without a reply, on a disconnect and when the
+  handle drops. The reply is untrusted. Protocol validation makes
+  `saved_path` an absolute path of bounded length without control characters.
+  The UI job (`crates/horizon-ui/src/app/sync/file_upload.rs`) types that
+  path into the same home panel only after all files of the drop are saved,
+  quoted for a POSIX shell by `format_posix_path` and through the paste
+  encoder of the mirror terminal. It never types a path of this device into a
+  mirrored panel, and it types nothing when a file fails. The frame loop only
+  polls a channel and the upload handle. File bytes are held in memory, one
+  file in flight and one read ahead, and are never written to
+  `SyncSubscriberCache`.
 - **Mirrored device frames decode off the UI thread with zero disk persistence and a read-only default.**
   `SyncSubscriber` sends `DeviceWatch` only when `Welcome.capabilities`
   includes `CAPABILITY_DEVICE_FRAMES_V1`, clamping and capping targets to
@@ -571,6 +600,13 @@ redraws once a second only while a value is present.
 - **Same-UID local processes can access process memory or `0600` files.**
   `0600` cache permissions protect against other OS users on the host, not
   another local process running under the same OS user.
+- **The home and the hub select the path that a file drop types.** The away
+  device cannot verify that `saved_path` names the file that it sent. A home
+  or hub that sends a different absolute path makes the away device type
+  that quoted path into the panel of that same home. This gives the home no
+  input that it cannot type into its own panel. The home rules for an upload
+  (the setting, the panel folder, the limits) are in
+  `docs/review/trust-boundaries/sync-publisher.md`.
 - **An authenticated hub controls remote board and terminal content.**
   Within wire and SGR sanitization bounds, the subscriber renders the catalog,
   ownership link hints, and terminal lines published through the configured

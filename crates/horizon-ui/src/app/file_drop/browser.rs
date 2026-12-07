@@ -4,6 +4,8 @@ use horizon_core::browser::{BackendKind, BrowserCommand};
 
 use super::{FileDropScope, HorizonApp};
 
+const MIRRORED_BROWSER_DROP: &str = "This browser runs on the home, so Horizon cannot give it files from this device. Use a browser panel on this device.";
+
 impl HorizonApp {
     pub(super) fn browser_drop_allowed(&self, panel: PanelId, position: Pos2) -> bool {
         self.board
@@ -11,6 +13,7 @@ impl HorizonApp {
             .and_then(horizon_core::Panel::browser)
             .is_some_and(|browser| {
                 !browser.is_remote()
+                    && !browser.is_sync_mirror()
                     && matches!(browser.backend(), BackendKind::ChromiumCdp | BackendKind::FirefoxBidi)
                     && self
                         .panel_render_caches
@@ -59,6 +62,11 @@ impl HorizonApp {
         let Some(browser) = self.board.panel_mut(panel).and_then(horizon_core::Panel::browser_mut) else {
             return false;
         };
+        if browser.is_sync_mirror() {
+            // The page runs on the home, and a local path names nothing there.
+            browser.navigation_error = Some(MIRRORED_BROWSER_DROP.into());
+            return true;
+        }
         if browser.is_remote() || !matches!(browser.backend(), BackendKind::ChromiumCdp | BackendKind::FirefoxBidi) {
             browser.navigation_error =
                 Some("File drops require local Chromium or Firefox. Use the page's upload button.".into());
@@ -132,5 +140,36 @@ mod tests {
                 .unwrap()
                 .contains("try again")
         );
+    }
+
+    #[test]
+    fn sync_file_drop_on_a_mirrored_browser_says_that_the_browser_runs_on_the_home() {
+        let (_temp, mut app) = test_support::test_app();
+        let workspace = app.board.create_workspace("mirror fixture");
+        let panel = PanelId(91);
+        let (state, _handle) =
+            BrowserPanelState::synced_mirror("p-browser", None, horizon_core::sync::SyncDeviceRole::Full);
+        app.board.panels.push(Panel::from_content(
+            panel,
+            workspace,
+            PanelKind::Browser,
+            PanelContent::Browser(Box::new(state)),
+        ));
+        let image = egui::Rect::from_min_max(Pos2::new(10.0, 100.0), Pos2::new(500.0, 400.0));
+        app.panel_render_caches
+            .browser_ui_state
+            .entry(panel)
+            .or_default()
+            .drop_geometry = Some((image, [490.0, 300.0]));
+        assert!(!app.browser_drop_allowed(panel, image.center()), "no drop highlight");
+        assert!(app.handle_browser_file_drop(
+            &Context::default(),
+            Some(panel),
+            Some(image.center()),
+            FileDropScope::Root,
+            &[test_support::dropped_file("/fixture/Overview.pdf")],
+        ));
+        let browser = app.board.panel(panel).unwrap().browser().unwrap();
+        assert_eq!(browser.navigation_error.as_deref(), Some(MIRRORED_BROWSER_DROP));
     }
 }
