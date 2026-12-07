@@ -295,9 +295,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `SyncSubscriberAuth`, `SyncNodeCatalog`, the non-blocking `SyncPublisher`
   handle, `socket2` keepalive WebSocket handshakes, and jittered exponential
   backoff. `sync/browser.rs` owns `SyncBrowserHandle`, `SyncBrowserMirrorHandle`,
-  the off-UI-thread `BrowserFrameExporter`, bounded JPEG decoding into
-  `FrameSlot`, `BrowserAction`/`BrowserCommand` conversion, and strict
-  `match_local_browser_host_ref` matching, while `browser/sync_mirror.rs`
+  bounded JPEG decoding into `FrameSlot`, `BrowserAction`/`BrowserCommand` conversion, and strict
+  `match_local_browser_host_ref` matching, while `sync/browser/exporter.rs` owns the off-UI-thread
+  `BrowserFrameExporter` and its frame hash, scale and JPEG helpers, and
+  `browser/sync_mirror.rs`
   bridges `BrowserPanelState` to Sync v2 mirrors and publisher action channels
   and owns `MirrorEngineOffer`, the engine choice that a home published for a
   mirrored panel. `sync/mirror_quality.rs` owns `MirrorPictureQuality`, the

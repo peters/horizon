@@ -18,7 +18,7 @@ use thiserror::Error;
 
 use super::SyncPanelRegistration;
 use super::device_video::budget::EncodeBudgetController;
-use super::device_video::encoder::{H264FrameRequest, H264PanelStream, OpenH264EncoderFactory};
+use super::device_video::encoder::{H264FrameRequest, H264PanelStream, H264PixelLayout, OpenH264EncoderFactory};
 use super::device_video::{DeviceH264EncoderFactory, DeviceVideoLibraryManager, quality_to_bitrate_bps};
 use crate::config::DeviceMirrorConfig;
 use crate::device::{SyncDeviceMirrorHandle, WeakDeviceMirrorHandle};
@@ -130,7 +130,6 @@ pub(crate) struct DeviceFrameExporter {
     config: DeviceMirrorConfig,
     library: Arc<DeviceVideoLibraryManager>,
     factory_override: Option<Arc<dyn DeviceH264EncoderFactory>>,
-    budget: EncodeBudgetController,
     next_stream_id: u64,
     panels: HashMap<String, DeviceExportState>,
 }
@@ -164,7 +163,6 @@ impl DeviceFrameExporter {
             config,
             library,
             factory_override: None,
-            budget: EncodeBudgetController::new(config.encode_budget_percent),
             next_stream_id: 0,
             panels: HashMap::new(),
         }
@@ -179,15 +177,14 @@ impl DeviceFrameExporter {
             config,
             library: Arc::new(DeviceVideoLibraryManager::default()),
             factory_override: factory,
-            budget: EncodeBudgetController::new(config.encode_budget_percent),
             next_stream_id: 0,
             panels: HashMap::new(),
         }
     }
 
-    pub(crate) fn reset(&mut self) {
-        self.budget.reset();
-        for st in self.panels.values_mut() {
+    pub(crate) fn reset(&mut self, budget: &mut EncodeBudgetController) {
+        for (id, st) in &mut self.panels {
+            budget.remove_panel(id);
             clear_bridge_demand(&mut st.bridge);
             (
                 st.demand,
@@ -203,15 +200,15 @@ impl DeviceFrameExporter {
         }
     }
 
-    pub(crate) fn apply_demand(&mut self, demand: DeviceWatchDemand) {
+    pub(crate) fn apply_demand(&mut self, demand: DeviceWatchDemand, budget: &mut EncodeBudgetController) {
         let asked_fps = self.asked_fps_for_demand(&demand);
         let panel_id = demand.panel_id.clone();
         let entry = self.panels.entry(panel_id.clone()).or_default();
         if demand.active_watchers == 0 {
             (entry.demand, entry.last_sent_at, entry.h264, entry.force_key_frame) = (None, None, None, false);
             clear_bridge_demand(&mut entry.bridge);
-            self.budget.remove_panel(&panel_id);
-            self.publish_demanded_fps();
+            budget.remove_panel(&panel_id);
+            self.publish_demanded_fps(budget);
             return;
         }
         if self.config.video_codec.allows_h264() {
@@ -239,19 +236,19 @@ impl DeviceFrameExporter {
             ) = (0, (0, 0), 0, None);
         }
         entry.demand = Some(demand);
-        self.budget.set_panel_asked_fps(&panel_id, asked_fps);
-        self.publish_demanded_fps();
+        budget.set_panel_asked_fps(&panel_id, asked_fps);
+        self.publish_demanded_fps(budget);
     }
 
-    pub(crate) fn prune_missing(&mut self, live: &HashSet<&str>) {
+    pub(crate) fn prune_missing(&mut self, live: &HashSet<&str>, budget: &mut EncodeBudgetController) {
         for (id, st) in &mut self.panels {
             if !live.contains(id.as_str()) {
                 clear_bridge_demand(&mut st.bridge);
+                budget.remove_panel(id);
             }
         }
         self.panels.retain(|id, _| live.contains(id.as_str()));
-        self.budget.prune_missing(live);
-        self.publish_demanded_fps();
+        self.publish_demanded_fps(budget);
     }
 
     pub(crate) fn has_active_watchers(&self) -> bool {
@@ -263,10 +260,13 @@ impl DeviceFrameExporter {
         node_id: &str,
         panels: &[&SyncPanelRegistration],
         now: Instant,
+        budget: &mut EncodeBudgetController,
     ) -> Vec<WireDeviceFrame> {
         panels
             .iter()
-            .filter_map(|reg| self.export_panel_frame(node_id, &reg.summary.panel_id, reg.device.as_ref()?, now))
+            .filter_map(|reg| {
+                self.export_panel_frame(node_id, &reg.summary.panel_id, reg.device.as_ref()?, now, budget)
+            })
             .collect()
     }
 
@@ -311,7 +311,7 @@ impl DeviceFrameExporter {
         demand.max_fps.clamp(MIN_DEVICE_FPS, cap)
     }
 
-    fn publish_demanded_fps(&self) {
+    fn publish_demanded_fps(&self, budget: &EncodeBudgetController) {
         let has_h264 = self.can_encode_h264();
         for st in self.panels.values() {
             let Some(bridge) = st.bridge.as_ref().and_then(Weak::upgrade) else {
@@ -323,7 +323,7 @@ impl DeviceFrameExporter {
                 .filter(|d| d.active_watchers > 0)
                 .map_or(0, |demand| {
                     let asked = self.asked_fps_for_demand_with_h264(demand, has_h264);
-                    self.budget.effective_fps(asked)
+                    budget.effective_fps(asked)
                 });
             bridge.set_sync_demanded_fps(fps);
         }
@@ -335,6 +335,7 @@ impl DeviceFrameExporter {
         panel_id: &str,
         device: &SyncDeviceHandle,
         now: Instant,
+        budget: &mut EncodeBudgetController,
     ) -> Option<WireDeviceFrame> {
         let h264_factory = self.active_h264_factory();
         let (demand, force_key_frame) = {
@@ -345,8 +346,8 @@ impl DeviceFrameExporter {
         };
         let use_h264 = demand.format == DeviceFrameFormat::H264 as i32 && h264_factory.is_some();
         let asked_fps = self.asked_fps_for_demand_with_h264(&demand, h264_factory.is_some());
-        self.budget.set_panel_asked_fps(panel_id, asked_fps);
-        let effective_fps = self.budget.effective_fps(asked_fps);
+        budget.set_panel_asked_fps(panel_id, asked_fps);
+        let effective_fps = budget.effective_fps(asked_fps);
         device.bridge().set_sync_demanded_fps(effective_fps);
         let min_interval = Duration::from_millis(1_000 / u64::from(effective_fps.max(1)));
         let st = self.panels.get_mut(panel_id)?;
@@ -397,8 +398,8 @@ impl DeviceFrameExporter {
             force_key_frame,
         };
         let encoded = self.encode_panel_payload(panel_id, &job, use_h264.then_some(h264_factory).flatten().as_deref());
-        self.budget.record_encode_cost(panel_id, encode_started.elapsed());
-        self.publish_demanded_fps();
+        budget.record_encode_cost(panel_id, encode_started.elapsed());
+        self.publish_demanded_fps(budget);
 
         let (enc_w, enc_h, format, data, key_frame, stream_id) = encoded?;
         let st = self.panels.get_mut(panel_id)?;
@@ -432,11 +433,13 @@ impl DeviceFrameExporter {
         if let Some(factory) = h264_factory {
             let request = H264FrameRequest {
                 fb_dims,
-                rgba,
+                pixels: rgba,
+                layout: H264PixelLayout::Rgba,
                 bounds: (demand.max_width, max_h),
                 target_bitrate_bps: quality_to_bitrate_bps(demand.quality),
                 max_fps: job.asked_fps,
                 force_key_frame: job.force_key_frame,
+                max_frame_bytes: MAX_DEVICE_FRAME_BYTES,
             };
             return match H264PanelStream::encode_bounded(&mut st.h264, factory, &mut self.next_stream_id, &request) {
                 Ok(Some(out)) => {
@@ -994,9 +997,10 @@ mod tests {
             SyncDeviceHandle::new(Arc::clone(&bridge), false),
         );
         let mut exporter = DeviceFrameExporter::with_test_factory(DeviceMirrorConfig::default(), None);
-        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0));
+        let mut budget = EncodeBudgetController::default();
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0), &mut budget);
 
-        let frames = exporter.export_due_frames("node-a", &[&reg], Instant::now());
+        let frames = exporter.export_due_frames("node-a", &[&reg], Instant::now(), &mut budget);
         assert_eq!(frames.len(), 1);
         assert_eq!(frames[0].format, DeviceFrameFormat::Jpeg as i32);
         assert!(!frames[0].key_frame);
@@ -1017,12 +1021,13 @@ mod tests {
             oversized_until_width: 0,
         });
         let mut exporter = DeviceFrameExporter::with_test_factory(DeviceMirrorConfig::default(), Some(factory));
-        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0));
+        let mut budget = EncodeBudgetController::default();
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0), &mut budget);
 
         let t0 = Instant::now();
         // Frame 1: key frame first.
         push_synthetic_frame(&bridge, 320, 180, 1);
-        let f1 = exporter.export_due_frames("node-a", &[&reg], t0);
+        let f1 = exporter.export_due_frames("node-a", &[&reg], t0, &mut budget);
         assert_eq!(f1.len(), 1);
         assert_eq!(f1[0].format, DeviceFrameFormat::H264 as i32);
         assert!(f1[0].key_frame);
@@ -1032,15 +1037,15 @@ mod tests {
 
         // Frame 2: delta on same stream.
         push_synthetic_frame(&bridge, 320, 180, 2);
-        let f2 = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(50));
+        let f2 = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(50), &mut budget);
         assert_eq!(f2.len(), 1);
         assert!(!f2[0].key_frame);
         assert_eq!(f2[0].stream_id, stream_1);
         assert_eq!(f2[0].frame_rev, 2);
 
         // Rising key_frame_epoch forces a key frame even when pixels are unchanged.
-        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 1));
-        let f3 = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(55));
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 1), &mut budget);
+        let f3 = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(55), &mut budget);
         assert_eq!(f3.len(), 1);
         assert!(f3[0].key_frame);
         assert_eq!(f3[0].stream_id, stream_1);
@@ -1051,20 +1056,20 @@ mod tests {
         for step in 1..device_video::H264_KEY_FRAME_INTERVAL {
             push_synthetic_frame(&bridge, 320, 180, u8::try_from((step + 3) % 250).unwrap_or(1));
             t += Duration::from_millis(40);
-            let out = exporter.export_due_frames("node-a", &[&reg], t);
+            let out = exporter.export_due_frames("node-a", &[&reg], t, &mut budget);
             assert_eq!(out.len(), 1);
             assert!(!out[0].key_frame, "unexpected early key frame at step {step}");
         }
         push_synthetic_frame(&bridge, 320, 180, 200);
         t += Duration::from_millis(40);
-        let periodic = exporter.export_due_frames("node-a", &[&reg], t);
+        let periodic = exporter.export_due_frames("node-a", &[&reg], t, &mut budget);
         assert_eq!(periodic.len(), 1);
         assert!(periodic[0].key_frame, "expected periodic key frame at interval 90");
 
         // Framebuffer size change bumps stream_id and emits a key frame.
         push_synthetic_frame(&bridge, 400, 224, 201);
         t += Duration::from_millis(40);
-        let resized = exporter.export_due_frames("node-a", &[&reg], t);
+        let resized = exporter.export_due_frames("node-a", &[&reg], t, &mut budget);
         assert_eq!(resized.len(), 1);
         assert!(resized[0].key_frame);
         assert_ne!(resized[0].stream_id, stream_1);
@@ -1087,9 +1092,10 @@ mod tests {
             oversized_until_width: 320,
         });
         let mut exporter = DeviceFrameExporter::with_test_factory(DeviceMirrorConfig::default(), Some(factory));
-        exporter.apply_demand(h264_demand("dev-1", 640, 360, 30, 0));
+        let mut budget = EncodeBudgetController::default();
+        exporter.apply_demand(h264_demand("dev-1", 640, 360, 30, 0), &mut budget);
 
-        let frames = exporter.export_due_frames("node-a", &[&reg], Instant::now());
+        let frames = exporter.export_due_frames("node-a", &[&reg], Instant::now(), &mut budget);
         assert_eq!(frames.len(), 1);
         assert!(frames[0].data.len() <= MAX_DEVICE_FRAME_BYTES);
         assert_eq!(frames[0].encoded_width, 320);
@@ -1099,7 +1105,7 @@ mod tests {
         let shrunk_stream = frames[0].stream_id;
         push_synthetic_frame(&bridge, 640, 360, 8);
         let later = Instant::now() + Duration::from_secs(1);
-        let next = exporter.export_due_frames("node-a", &[&reg], later);
+        let next = exporter.export_due_frames("node-a", &[&reg], later, &mut budget);
         assert_eq!(next.len(), 1);
         assert_eq!(next[0].stream_id, shrunk_stream);
         assert_eq!(next[0].encoded_width, 320);
@@ -1110,8 +1116,12 @@ mod tests {
             oversized_until_width: 1,
         });
         let mut strict = DeviceFrameExporter::with_test_factory(DeviceMirrorConfig::default(), Some(always_oversized));
-        strict.apply_demand(h264_demand("dev-1", 640, 360, 30, 0));
-        assert!(strict.export_due_frames("node-a", &[&reg], Instant::now()).is_empty());
+        strict.apply_demand(h264_demand("dev-1", 640, 360, 30, 0), &mut budget);
+        assert!(
+            strict
+                .export_due_frames("node-a", &[&reg], Instant::now(), &mut budget)
+                .is_empty()
+        );
     }
 
     struct FailingFirstFactory {
@@ -1150,12 +1160,17 @@ mod tests {
             failures_left: std::sync::atomic::AtomicUsize::new(1),
         });
         let mut exporter = DeviceFrameExporter::with_test_factory(DeviceMirrorConfig::default(), Some(factory));
-        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0));
+        let mut budget = EncodeBudgetController::default();
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0), &mut budget);
 
         let start = Instant::now();
-        assert!(exporter.export_due_frames("node-a", &[&reg], start).is_empty());
+        assert!(
+            exporter
+                .export_due_frames("node-a", &[&reg], start, &mut budget)
+                .is_empty()
+        );
         // The screen did not change, and the frame still goes out on the next tick.
-        let frames = exporter.export_due_frames("node-a", &[&reg], start + Duration::from_secs(1));
+        let frames = exporter.export_due_frames("node-a", &[&reg], start + Duration::from_secs(1), &mut budget);
         assert_eq!(frames.len(), 1);
         assert!(frames[0].key_frame);
     }
@@ -1174,14 +1189,15 @@ mod tests {
             oversized_until_width: 0,
         });
         let mut exporter = DeviceFrameExporter::with_test_factory(DeviceMirrorConfig::default(), Some(factory));
-        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0));
+        let mut budget = EncodeBudgetController::default();
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0), &mut budget);
 
         let start = Instant::now();
         let mut sent = 0usize;
         for tick in 0..40u32 {
             push_synthetic_frame(&bridge, 320, 180, u8::try_from(tick).unwrap_or(0));
             let now = start + Duration::from_millis(u64::from(tick) * 25);
-            sent += exporter.export_due_frames("node-a", &[&reg], now).len();
+            sent += exporter.export_due_frames("node-a", &[&reg], now, &mut budget).len();
             let due = exporter.next_h264_frame_due_in(now).expect("an active stream");
             assert!(due <= Duration::from_millis(34));
         }
@@ -1212,14 +1228,22 @@ mod tests {
             oversized_until_width: 0,
         });
         let mut exporter = DeviceFrameExporter::with_test_factory(DeviceMirrorConfig::default(), Some(factory));
-        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0));
+        let mut budget = EncodeBudgetController::default();
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0), &mut budget);
 
         let start = Instant::now();
-        assert_eq!(exporter.export_due_frames("node-a", &[&reg], start).len(), 1);
+        assert_eq!(
+            exporter.export_due_frames("node-a", &[&reg], start, &mut budget).len(),
+            1
+        );
         // The screen does not change. Each look moves the next look one frame interval on.
         for tick in 1..=20u64 {
             let now = start + Duration::from_millis(tick * 40);
-            assert!(exporter.export_due_frames("node-a", &[&reg], now).is_empty());
+            assert!(
+                exporter
+                    .export_due_frames("node-a", &[&reg], now, &mut budget)
+                    .is_empty()
+            );
             let due = exporter.next_h264_frame_due_in(now).expect("an active stream");
             assert!(due >= Duration::from_millis(30), "tick {tick}: wait is {due:?}");
         }
@@ -1243,62 +1267,69 @@ mod tests {
             ..DeviceMirrorConfig::default()
         };
         let mut exporter = DeviceFrameExporter::with_test_factory(cfg, Some(factory));
+        let mut budget = EncodeBudgetController::new(cfg.encode_budget_percent);
         assert_eq!(bridge.sync_demanded_fps(), 0);
 
         // H.264 demand publishes the demanded rate even before a frame is present.
-        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0));
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0), &mut budget);
         let t0 = Instant::now();
-        let _ = exporter.export_due_frames("node-a", &[&reg], t0);
+        let _ = exporter.export_due_frames("node-a", &[&reg], t0, &mut budget);
         assert_eq!(bridge.sync_demanded_fps(), 30);
 
         // Demand changes (including JPEG) update the published rate immediately.
-        exporter.apply_demand(h264_demand("dev-1", 320, 180, 24, 0));
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 24, 0), &mut budget);
         assert_eq!(bridge.sync_demanded_fps(), 24);
-        exporter.apply_demand(DeviceWatchDemand {
-            node_id: "node-a".into(),
-            panel_id: "dev-1".into(),
-            active_watchers: 1,
-            max_width: 320,
-            max_height: 180,
-            max_fps: 10,
-            quality: 75,
-            format: DeviceFrameFormat::Jpeg as i32,
-            key_frame_epoch: 0,
-        });
+        exporter.apply_demand(
+            DeviceWatchDemand {
+                node_id: "node-a".into(),
+                panel_id: "dev-1".into(),
+                active_watchers: 1,
+                max_width: 320,
+                max_height: 180,
+                max_fps: 10,
+                quality: 75,
+                format: DeviceFrameFormat::Jpeg as i32,
+                key_frame_epoch: 0,
+            },
+            &mut budget,
+        );
         assert_eq!(bridge.sync_demanded_fps(), 10);
 
         // Budget scaling lowers the published rate to the budget-scaled effective fps.
-        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0));
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0), &mut budget);
         assert_eq!(bridge.sync_demanded_fps(), 30);
         // 50 ms/frame at 30 fps = 1500 ms/s > 1000 ms/s budget -> scale 2/3 -> 20 fps.
-        exporter.budget.record_encode_cost("dev-1", Duration::from_millis(50));
-        let _ = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(40));
+        budget.record_encode_cost("dev-1", Duration::from_millis(50));
+        let _ = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(40), &mut budget);
         assert_eq!(bridge.sync_demanded_fps(), 20);
 
         // Last watcher leaving clears the bridge rate to 0.
-        exporter.apply_demand(DeviceWatchDemand {
-            active_watchers: 0,
-            ..h264_demand("dev-1", 320, 180, 30, 0)
-        });
+        exporter.apply_demand(
+            DeviceWatchDemand {
+                active_watchers: 0,
+                ..h264_demand("dev-1", 320, 180, 30, 0)
+            },
+            &mut budget,
+        );
         assert_eq!(bridge.sync_demanded_fps(), 0);
 
         // Ending the publisher session (reset) clears the bridge rate to 0.
-        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0));
-        let _ = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(80));
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0), &mut budget);
+        let _ = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(80), &mut budget);
         assert_eq!(bridge.sync_demanded_fps(), 30);
-        exporter.reset();
+        exporter.reset(&mut budget);
         assert_eq!(bridge.sync_demanded_fps(), 0);
 
         // Closing the panel (prune_missing) clears the bridge rate to 0.
-        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0));
-        let _ = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(120));
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0), &mut budget);
+        let _ = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(120), &mut budget);
         assert_eq!(bridge.sync_demanded_fps(), 30);
-        exporter.prune_missing(&HashSet::new());
+        exporter.prune_missing(&HashSet::new(), &mut budget);
         assert_eq!(bridge.sync_demanded_fps(), 0);
 
         // Dropping the exporter clears the bridge rate to 0.
-        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0));
-        let _ = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(160));
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0), &mut budget);
+        let _ = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(160), &mut budget);
         assert_eq!(bridge.sync_demanded_fps(), 30);
         drop(exporter);
         assert_eq!(bridge.sync_demanded_fps(), 0);

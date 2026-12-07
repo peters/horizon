@@ -21,8 +21,10 @@ use horizon_sync_protocol::{
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
 use super::agent_models::AgentModelCache;
-use super::browser::BrowserFrameExporter;
+use super::browser::{BROWSER_VIDEO_ADVERTISED, BrowserFrameExporter, can_advertise_browser_video};
 use super::device::{DeviceFrameExporter, dispatch_device_action};
+use super::device_video::VideoCapabilities;
+use super::device_video::budget::EncodeBudgetController;
 use super::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, FolderListNodeService};
 use super::frame_pacing::earliest_wait;
 use super::output_coalesce::OutputCoalescer;
@@ -96,6 +98,7 @@ struct PublisherRuntime {
     catalog_rev: Option<u64>,
     last_sig: Option<PublishSignature>,
     panels: HashMap<String, PanelTrack>,
+    encode_budget: EncodeBudgetController,
     browser_exporter: BrowserFrameExporter,
     device_exporter: DeviceFrameExporter,
     panel_files: PanelFileNodeService,
@@ -110,8 +113,9 @@ impl PublisherRuntime {
     fn on_welcome(&mut self, welcome: &Welcome) {
         let store_changed = self.store_id.as_deref().is_some_and(|prev| prev != welcome.store_id);
         (self.store_id, self.last_sig, self.initial_synced) = (Some(welcome.store_id.clone()), None, false);
-        self.browser_exporter.reset();
-        self.device_exporter.reset();
+        self.browser_exporter.reset(&mut self.encode_budget);
+        self.device_exporter.reset(&mut self.encode_budget);
+        self.encode_budget.reset();
         self.panel_files.clear();
         self.folder_lists.clear();
         if store_changed {
@@ -235,8 +239,8 @@ impl PublisherRuntime {
     fn prune_missing_panels(&mut self, live: &HashSet<&str>) {
         let all: Vec<_> = self.panels.iter().map(|(k, t)| (k.clone(), t.grid.epoch)).collect();
         self.panels.retain(|id, _| live.contains(id.as_str()));
-        self.browser_exporter.prune_missing(live);
-        self.device_exporter.prune_missing(live);
+        self.browser_exporter.prune_missing(live, &mut self.encode_budget);
+        self.device_exporter.prune_missing(live, &mut self.encode_budget);
         for (id, ep) in all {
             if !live.contains(id.as_str()) {
                 self.record_epoch(&id, ep);
@@ -260,11 +264,21 @@ impl PublisherRuntime {
     }
 }
 
+pub(super) fn current_video_capabilities(cfg: &SyncPublisherConfig, slot: &PublisherSlot) -> VideoCapabilities {
+    let library_ready = slot.device_video_library.is_ready();
+    VideoCapabilities {
+        device_video: cfg.device_mirror.video_codec.allows_h264() && library_ready,
+        browser_video: can_advertise_browser_video(cfg.device_mirror, library_ready, BROWSER_VIDEO_ADVERTISED),
+    }
+}
+
 pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<PublisherSlot>) {
     let fold = cfg.node_id.bytes().fold(0u64, |a, b| a.rotate_left(5) ^ u64::from(b));
     let (mut delay, mut rng) = (cfg.reconnect_min, (now_ms() ^ fold) | 1);
     let mut rt = PublisherRuntime {
-        device_exporter: DeviceFrameExporter::new(cfg.device_mirror, std::sync::Arc::clone(&slot.device_video_library)),
+        encode_budget: EncodeBudgetController::new(cfg.device_mirror.encode_budget_percent),
+        browser_exporter: BrowserFrameExporter::new(cfg.device_mirror, Arc::clone(&slot.device_video_library)),
+        device_exporter: DeviceFrameExporter::new(cfg.device_mirror, Arc::clone(&slot.device_video_library)),
         ..PublisherRuntime::default()
     };
     if let Some(policy) = &cfg.panel_file_policy {
@@ -280,16 +294,16 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
 
     while !slot.is_stopped() {
         let known = rt.store_id.clone().unwrap_or_default();
-        let advertise_device_video =
-            cfg.device_mirror.video_codec.allows_h264() && slot.device_video_library.is_ready();
-        match connect_node_ws(cfg, &known, advertise_device_video) {
+        let video_caps = current_video_capabilities(cfg, slot);
+        match connect_node_ws(cfg, &known, video_caps) {
             Ok((mut ws, welcome)) => {
                 let connected_at = Instant::now();
                 slot.set_status(true, None);
                 rt.on_welcome(&welcome);
-                let reconnect_now =
-                    session::run_session(&mut ws, cfg, slot, &mut rt, &sync_wake, advertise_device_video);
-                rt.device_exporter.reset();
+                let reconnect_now = session::run_session(&mut ws, cfg, slot, &mut rt, &sync_wake, video_caps);
+                rt.browser_exporter.reset(&mut rt.encode_budget);
+                rt.device_exporter.reset(&mut rt.encode_budget);
+                rt.encode_budget.reset();
                 slot.set_online(false);
                 let _ = ws.close(None);
                 if slot.is_stopped() {
@@ -410,19 +424,19 @@ impl SessionCtx<'_> {
             self.rt.record_epoch(&panel_id, pub_ep);
         }
         let now = Instant::now();
-        let browser_frames = self
-            .rt
-            .browser_exporter
-            .export_due_frames(&self.cfg.node_id, &panels, now);
+        let browser_frames =
+            self.rt
+                .browser_exporter
+                .export_due_frames(&self.cfg.node_id, &panels, now, &mut self.rt.encode_budget);
         for frame in browser_frames {
             if send_payload(self.ws, EnvelopePayload::BrowserFrame(frame)).is_err() {
                 return (false, None);
             }
         }
-        let device_frames = self
-            .rt
-            .device_exporter
-            .export_due_frames(&self.cfg.node_id, &panels, now);
+        let device_frames =
+            self.rt
+                .device_exporter
+                .export_due_frames(&self.cfg.node_id, &panels, now, &mut self.rt.encode_budget);
         for frame in device_frames {
             if send_payload(self.ws, EnvelopePayload::DeviceFrame(frame)).is_err() {
                 return (false, None);
@@ -435,7 +449,7 @@ impl SessionCtx<'_> {
     /// again, so that a stream keeps its frame rate. `None` gives the usual poll time.
     fn next_frame_wait(&self, now: Instant) -> Option<Duration> {
         earliest_wait(
-            self.rt.browser_exporter.next_frame_wait(now),
+            self.rt.browser_exporter.next_frame_wait(now, &self.rt.encode_budget),
             self.rt.device_exporter.next_h264_frame_due_in(now),
         )
     }
@@ -471,13 +485,15 @@ impl SessionCtx<'_> {
                         }
                         Some(EnvelopePayload::BrowserWatchDemand(demand)) => {
                             if demand.node_id == self.cfg.node_id {
-                                self.rt.browser_exporter.apply_demand(demand);
+                                self.rt
+                                    .browser_exporter
+                                    .apply_demand(demand, &mut self.rt.encode_budget);
                             }
                             true
                         }
                         Some(EnvelopePayload::DeviceWatchDemand(demand)) => {
                             if demand.node_id == self.cfg.node_id {
-                                self.rt.device_exporter.apply_demand(demand);
+                                self.rt.device_exporter.apply_demand(demand, &mut self.rt.encode_budget);
                             }
                             true
                         }

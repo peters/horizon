@@ -1,5 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
+
+use crate::config::DeviceMirrorConfig;
 
 /// Floor below which the shared encode budget never reduces a watched panel's frame rate
 /// (unless the watcher itself asked for fewer than 5 fps).
@@ -21,7 +23,8 @@ struct PanelBudgetState {
     ema_cost_us: Option<f64>,
 }
 
-/// Deterministic CPU budget controller shared across all watched device panels on a home.
+/// Deterministic CPU budget controller shared across all watched device and browser H.264 panels
+/// on a home.
 ///
 /// Tracks a moving average of encode time per panel. When the sum of `asked_fps * ema_cost`
 /// across all watched panels exceeds `budget_percent` of one core, scales down every panel's
@@ -32,6 +35,12 @@ pub(crate) struct EncodeBudgetController {
     budget_us_per_sec: f64,
     scale_factor: f64,
     panels: HashMap<String, PanelBudgetState>,
+}
+
+impl Default for EncodeBudgetController {
+    fn default() -> Self {
+        Self::new(DeviceMirrorConfig::default().encode_budget_percent)
+    }
 }
 
 impl EncodeBudgetController {
@@ -69,14 +78,6 @@ impl EncodeBudgetController {
 
     pub(crate) fn remove_panel(&mut self, panel_id: &str) {
         if self.panels.remove(panel_id).is_some() {
-            self.recompute_scale();
-        }
-    }
-
-    pub(crate) fn prune_missing(&mut self, live: &HashSet<&str>) {
-        let before = self.panels.len();
-        self.panels.retain(|id, _| live.contains(id.as_str()));
-        if self.panels.len() != before {
             self.recompute_scale();
         }
     }

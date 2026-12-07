@@ -443,8 +443,22 @@ relay: one bounded RAM-only group per panel (120 frames, 8 MiB inside the
 32 MiB `MAX_BROWSER_HUB_FRAME_BYTES` cap), an 8-frame per-subscriber in-flight
 window with a 3-second ACK timeout reset, rate-limited 1-second key frame
 requests with deferred flushing, cursor rewind when a group is cached, and full
-cleanup on disconnect, takeover, and panel prune. No home encoder or away
-decoder advertises `browser-video-v1` yet; those follow in later changes.
+cleanup on disconnect, takeover, and panel prune. On the home,
+`BrowserFrameExporter` (`crates/horizon-core/src/sync/browser/exporter.rs`)
+reuses the same `H264PanelStream` (with direct RGB8 input via `read_rgb8` and
+no full-frame RGBA copy), the same `EncodeBudgetController` (owned by
+`PublisherRuntime` and shared across device and H.264 browser panels under
+`sync.device_mirror.encode_budget_percent`), and the same
+`DeviceVideoLibraryManager` (`SYNC-116`). Browser quality (`30` to `85`) maps
+to target bitrate through `browser_quality_to_bitrate_bps`, and frame pacing
+uses the existing `frame_pacing` module with `MAX_BROWSER_FPS = 20`. A
+compile-time switch (`BROWSER_VIDEO_ADVERTISED = false`) keeps `browser-video-v1`
+off in `Hello` for every user until the away-device decoder lands in the final
+change of the series; when enabled, `browser_video_codec_allows_h264` checks
+`sync.device_mirror.video_codec` and the publisher reconnects once when the
+shared library state changes. Three consecutive encode failures on one panel
+mark the shared library manager failed and fall back to JPEG until the home
+starts again.
 
 The **Page size** section sets the size of the page on the home (`SYNC-96`).
 The page has one size for all devices, because the home has one browser

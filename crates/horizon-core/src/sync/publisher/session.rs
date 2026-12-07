@@ -2,11 +2,11 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{EnvelopePayload, LineLogBatch, Ping, ScreenSnapshot};
 
-use super::super::device::device_video_advert_is_stale;
+use super::super::device_video::{VideoCapabilities, video_capabilities_are_stale};
 use super::super::frame_pacing::{publisher_read_poll, read_wait};
 use super::super::output_coalesce::CoalesceDecision;
 use super::super::ws_poll::WsPoll;
-use super::{PublisherRuntime, SessionCtx, Ws, now_ms, send_payload};
+use super::{PublisherRuntime, SessionCtx, Ws, current_video_capabilities, now_ms, send_payload};
 use crate::sync::{PublisherSlot, SyncPanelRegistration, SyncPublisherConfig};
 use crate::terminal::SyncWakeFn;
 
@@ -20,7 +20,7 @@ pub(super) fn run_session(
     slot: &PublisherSlot,
     rt: &mut PublisherRuntime,
     sync_wake: &SyncWakeFn,
-    advertised_device_video: bool,
+    advertised_video: VideoCapabilities,
 ) -> bool {
     let Ok(mut ws_poll) = WsPoll::new(ws) else { return false };
     let _wake_guard = slot.io_wake.attach(ws_poll.waker());
@@ -65,10 +65,11 @@ pub(super) fn run_session(
         } else {
             Some(grace)
         };
-        let can_encode_video = cfg.device_mirror.video_codec.allows_h264() && slot.device_video_library.is_ready();
-        if device_video_advert_is_stale(advertised_device_video, can_encode_video) {
+        let current_video = current_video_capabilities(cfg, slot);
+        if video_capabilities_are_stale(advertised_video, current_video) {
             tracing::info!(
-                can_encode_video,
+                device_video = current_video.device_video,
+                browser_video = current_video.browser_video,
                 "H.264 encoder state changed; reconnecting publisher once to advertise the current capabilities"
             );
             reconnect_now = true;
