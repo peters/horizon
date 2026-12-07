@@ -122,7 +122,6 @@ pub(in crate::app) struct PanelBodyInsets {
 }
 
 impl PanelBodyInsets {
-    #[cfg(test)]
     pub(in crate::app) const ZERO: Self = Self {
         goal_height: 0.0,
         prompt_bar_height: 0.0,

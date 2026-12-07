@@ -5,7 +5,7 @@
 //! grid unless this tick fits it.
 
 use crate::app::HorizonApp;
-use crate::app::panels::panel_body_size_for_panel_size;
+use crate::app::panels::{PanelBodyInsets, panel_body_size_for_panel_size};
 use crate::terminal_widget::initial_viewport_for_available_space;
 
 impl HorizonApp {
@@ -17,8 +17,9 @@ impl HorizonApp {
             if self.sync.has_active_home_fit_lease(panel.id) {
                 continue;
             }
-            let insets = self.panel_body_insets(panel);
-            let body_size = panel_body_size_for_panel_size(panel.layout.size.into(), insets);
+            // A headless home draws no goal line and no prompt bar, so the grid keeps the full
+            // panel body. Insets here would resize the agent's PTY each time a prompt starts.
+            let body_size = panel_body_size_for_panel_size(panel.layout.size.into(), PanelBodyInsets::ZERO);
             let viewport = initial_viewport_for_available_space(body_size);
             let Some(terminal) = self.board.panels[index]
                 .terminal_mut()
