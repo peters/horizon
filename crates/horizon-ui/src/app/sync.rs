@@ -4,6 +4,7 @@ pub(super) mod actions;
 pub(super) mod away_ctrl;
 mod board_mode;
 mod catalog;
+mod file_upload;
 pub(super) mod geometry_hold;
 pub(super) mod home_ctrl;
 pub(super) mod pending_restart;
@@ -111,6 +112,7 @@ pub(super) struct SyncController {
     away: AwayUiController,
     home_fit_leases: HashMap<PanelId, actions::HomeFitLease>,
     model_switches: Vec<actions::ModelSwitchJob>,
+    file_uploads: file_upload::MirrorFileUploads,
     #[cfg(test)]
     test_agent_catalogs: Vec<horizon_core::sync::SyncAgentModelCatalog>,
     away_fitted_panels: HashMap<PanelId, actions::AwayFitLease>,
@@ -779,6 +781,7 @@ impl HorizonApp {
             }
         }
         changed |= self.poll_sync_sub(&cfg, ctx);
+        self.advance_mirror_file_uploads(ctx);
         if self.sync.notice.as_ref().is_some_and(|(_, u)| Instant::now() >= *u) {
             self.sync.notice = None;
         }
