@@ -2,13 +2,13 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 
 use horizon_sync_protocol::{
-    MAX_DEVICE_FRAME_BYTES, MAX_DEVICE_FRAMEBUFFER_HEIGHT, MAX_DEVICE_FRAMEBUFFER_WIDTH, MAX_DEVICE_QUALITY,
-    MIN_DEVICE_FRAMEBUFFER_HEIGHT, MIN_DEVICE_FRAMEBUFFER_WIDTH, MIN_DEVICE_QUALITY,
+    MAX_BROWSER_QUALITY, MAX_DEVICE_FRAMEBUFFER_HEIGHT, MAX_DEVICE_FRAMEBUFFER_WIDTH, MAX_DEVICE_QUALITY,
+    MIN_BROWSER_QUALITY, MIN_DEVICE_FRAMEBUFFER_HEIGHT, MIN_DEVICE_FRAMEBUFFER_WIDTH, MIN_DEVICE_QUALITY,
 };
 use openh264::encoder::{
     BitRate, Encoder, EncoderConfig, FrameRate, FrameType, IntraFramePeriod, Profile, SpsPpsStrategy, UsageType,
 };
-use openh264::formats::{RgbaSliceU8, YUVBuffer};
+use openh264::formats::{RgbSliceU8, RgbaSliceU8, YUVBuffer};
 
 use super::DeviceVideoError;
 use super::library::{current_target_library, load_verified_api};
@@ -48,6 +48,34 @@ pub trait DeviceH264Encoder: Send {
         height: u32,
         force_key_frame: bool,
     ) -> Result<EncodedH264Frame, DeviceVideoError>;
+
+    /// Encode one RGB frame of `width` x `height` (even dimensions) into one Annex B access unit.
+    ///
+    /// The default implementation expands RGB to RGBA and delegates to [`Self::encode_rgba`];
+    /// real encoders override this to feed RGB8 directly into YUV conversion without an extra copy.
+    ///
+    /// # Errors
+    /// Returns [`DeviceVideoError`] on invalid input geometry or encoder failure.
+    fn encode_rgb(
+        &mut self,
+        rgb: &[u8],
+        width: u32,
+        height: u32,
+        force_key_frame: bool,
+    ) -> Result<EncodedH264Frame, DeviceVideoError> {
+        let expected = (width as usize).saturating_mul(height as usize).saturating_mul(3);
+        if rgb.len() != expected {
+            return Err(DeviceVideoError::InvalidRgbLength {
+                expected,
+                actual: rgb.len(),
+            });
+        }
+        let mut rgba = Vec::with_capacity((width as usize).saturating_mul(height as usize).saturating_mul(4));
+        for &[r, g, b] in rgb.as_chunks::<3>().0 {
+            rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+        self.encode_rgba(&rgba, width, height, force_key_frame)
+    }
 }
 
 /// Factory creating fresh per-panel [`DeviceH264Encoder`] instances.
@@ -80,6 +108,15 @@ pub fn quality_to_bitrate_bps(quality: u32) -> u32 {
     }
 }
 
+/// Map browser watcher `quality` (30..=85) to target H.264 bitrate in bits per second.
+///
+/// Separate from [`quality_to_bitrate_bps`] so browser panels can adopt their own bitrate curve
+/// later; currently returns the same values for `30..=85`.
+#[must_use]
+pub fn browser_quality_to_bitrate_bps(quality: u32) -> u32 {
+    quality_to_bitrate_bps(quality.clamp(MIN_BROWSER_QUALITY, MAX_BROWSER_QUALITY))
+}
+
 /// Compute proportionally downscaled even dimensions `(width, height)` without upscaling.
 #[must_use]
 pub fn even_bounded_dimensions(src_w: u32, src_h: u32, max_w: u32, max_h: u32) -> Option<(u32, u32)> {
@@ -103,11 +140,12 @@ pub fn even_bounded_dimensions(src_w: u32, src_h: u32, max_w: u32, max_h: u32) -
     Some((even_w, even_h))
 }
 
-/// Downscale RGBA pixels to `(dst_w, dst_h)` using nearest-neighbor sampling when dimensions differ.
+/// Downscale packed pixel buffers (`BPP` bytes per pixel) to `(dst_w, dst_h)` using
+/// nearest-neighbor sampling when dimensions differ, or borrow without copying when unchanged.
 #[must_use]
-pub fn scale_rgba_for_h264(src_dims: (u32, u32), rgba: &[u8], dst_dims: (u32, u32)) -> Cow<'_, [u8]> {
+fn scale_pixels_for_h264<const BPP: usize>(src_dims: (u32, u32), pixels: &[u8], dst_dims: (u32, u32)) -> Cow<'_, [u8]> {
     if src_dims == dst_dims {
-        return Cow::Borrowed(rgba);
+        return Cow::Borrowed(pixels);
     }
     let (sw, sh, dw, dh) = (
         src_dims.0 as usize,
@@ -115,19 +153,31 @@ pub fn scale_rgba_for_h264(src_dims: (u32, u32), rgba: &[u8], dst_dims: (u32, u3
         dst_dims.0 as usize,
         dst_dims.1 as usize,
     );
-    let mut out = vec![0u8; dw.saturating_mul(dh).saturating_mul(4)];
+    let mut out = vec![0u8; dw.saturating_mul(dh).saturating_mul(BPP)];
     for y in 0..dh {
         let sy = (y * sh / dh).min(sh.saturating_sub(1));
         for x in 0..dw {
             let sx = (x * sw / dw).min(sw.saturating_sub(1));
-            let s_idx = (sy * sw + sx) * 4;
-            let d_idx = (y * dw + x) * 4;
-            if let (Some(src_px), Some(dst_px)) = (rgba.get(s_idx..s_idx + 4), out.get_mut(d_idx..d_idx + 4)) {
+            let s_idx = (sy * sw + sx) * BPP;
+            let d_idx = (y * dw + x) * BPP;
+            if let (Some(src_px), Some(dst_px)) = (pixels.get(s_idx..s_idx + BPP), out.get_mut(d_idx..d_idx + BPP)) {
                 dst_px.copy_from_slice(src_px);
             }
         }
     }
     Cow::Owned(out)
+}
+
+/// Downscale RGBA pixels to `(dst_w, dst_h)` using nearest-neighbor sampling when dimensions differ.
+#[must_use]
+pub fn scale_rgba_for_h264(src_dims: (u32, u32), rgba: &[u8], dst_dims: (u32, u32)) -> Cow<'_, [u8]> {
+    scale_pixels_for_h264::<4>(src_dims, rgba, dst_dims)
+}
+
+/// Downscale RGB pixels to `(dst_w, dst_h)` using nearest-neighbor sampling when dimensions differ.
+#[must_use]
+pub fn scale_rgb_for_h264(src_dims: (u32, u32), rgb: &[u8], dst_dims: (u32, u32)) -> Cow<'_, [u8]> {
+    scale_pixels_for_h264::<3>(src_dims, rgb, dst_dims)
 }
 
 /// Real `OpenH264` encoder factory that re-verifies the pinned SHA-256 on every load.
@@ -203,6 +253,24 @@ impl OpenH264DeviceEncoder {
     }
 }
 
+impl OpenH264DeviceEncoder {
+    fn finish_encode(&mut self, force_key_frame: bool) -> Result<EncodedH264Frame, DeviceVideoError> {
+        if force_key_frame {
+            self.encoder.force_intra_frame();
+        }
+        let bitstream = self
+            .encoder
+            .encode(&self.yuv)
+            .map_err(|err| DeviceVideoError::EncodeFailed(err.to_string()))?;
+        let key_frame = matches!(bitstream.frame_type(), FrameType::IDR | FrameType::I);
+        let data = bitstream.to_vec();
+        if !has_annex_b_start_code(&data) {
+            return Err(DeviceVideoError::InvalidBitstream);
+        }
+        Ok(EncodedH264Frame { data, key_frame })
+    }
+}
+
 impl DeviceH264Encoder for OpenH264DeviceEncoder {
     fn encode_rgba(
         &mut self,
@@ -223,19 +291,29 @@ impl DeviceH264Encoder for OpenH264DeviceEncoder {
         }
         self.yuv
             .read_rgba8(RgbaSliceU8::new(rgba, (width as usize, height as usize)));
-        if force_key_frame {
-            self.encoder.force_intra_frame();
+        self.finish_encode(force_key_frame)
+    }
+
+    fn encode_rgb(
+        &mut self,
+        rgb: &[u8],
+        width: u32,
+        height: u32,
+        force_key_frame: bool,
+    ) -> Result<EncodedH264Frame, DeviceVideoError> {
+        if width != self.width || height != self.height {
+            return Err(DeviceVideoError::InvalidGeometry { width, height });
         }
-        let bitstream = self
-            .encoder
-            .encode(&self.yuv)
-            .map_err(|err| DeviceVideoError::EncodeFailed(err.to_string()))?;
-        let key_frame = matches!(bitstream.frame_type(), FrameType::IDR | FrameType::I);
-        let data = bitstream.to_vec();
-        if !has_annex_b_start_code(&data) {
-            return Err(DeviceVideoError::InvalidBitstream);
+        let expected = (width as usize).saturating_mul(height as usize).saturating_mul(3);
+        if rgb.len() != expected {
+            return Err(DeviceVideoError::InvalidRgbLength {
+                expected,
+                actual: rgb.len(),
+            });
         }
-        Ok(EncodedH264Frame { data, key_frame })
+        self.yuv
+            .read_rgb8(RgbSliceU8::new(rgb, (width as usize, height as usize)));
+        self.finish_encode(force_key_frame)
     }
 }
 
@@ -254,21 +332,30 @@ pub(crate) struct H264StreamOutput {
     pub(crate) stream_id: u64,
 }
 
+/// Packed pixel layout of an input buffer passed to [`H264PanelStream::encode_bounded`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum H264PixelLayout {
+    Rgba,
+    Rgb,
+}
+
 /// One frame for [`H264PanelStream::encode_bounded`].
 pub(crate) struct H264FrameRequest<'a> {
     pub(crate) fb_dims: (u32, u32),
-    pub(crate) rgba: &'a [u8],
+    pub(crate) pixels: &'a [u8],
+    pub(crate) layout: H264PixelLayout,
     pub(crate) bounds: (u32, u32),
     pub(crate) target_bitrate_bps: u32,
     /// The frame rate that the watchers asked for. It must not follow the encode budget:
     /// a change of the encoder parameters starts a new stream with a key frame.
     pub(crate) max_fps: u32,
     pub(crate) force_key_frame: bool,
+    pub(crate) max_frame_bytes: usize,
 }
 
 /// Stateful per-panel H.264 stream managing encoder lifetime, key frame cadence (at least every
 /// [`H264_KEY_FRAME_INTERVAL`] frames), `stream_id` bumps on restart or dimension changes, and
-/// bounded retries so no frame ever exceeds [`MAX_DEVICE_FRAME_BYTES`].
+/// bounded retries so no frame ever exceeds `request.max_frame_bytes`.
 pub(crate) struct H264PanelStream {
     encoder: Box<dyn DeviceH264Encoder>,
     /// The parameters that the demand asked for.
@@ -281,7 +368,7 @@ pub(crate) struct H264PanelStream {
 
 impl H264PanelStream {
     /// Encode one frame into a bounded Annex B H.264 access unit, creating or restarting the
-    /// encoder as needed. Never returns a frame above `MAX_DEVICE_FRAME_BYTES`.
+    /// encoder as needed. Never returns a frame above `request.max_frame_bytes`.
     ///
     /// A stream that had to shrink after an oversized frame stays small until its next periodic
     /// key frame, then tries the requested parameters again.
@@ -291,7 +378,7 @@ impl H264PanelStream {
         next_stream_id: &mut u64,
         request: &H264FrameRequest<'_>,
     ) -> Result<Option<H264StreamOutput>, DeviceVideoError> {
-        let (fb_dims, rgba) = (request.fb_dims, request.rgba);
+        let fb_dims = request.fb_dims;
         let Some((enc_w, enc_h)) = even_bounded_dimensions(fb_dims.0, fb_dims.1, request.bounds.0, request.bounds.1)
         else {
             return Ok(None);
@@ -316,9 +403,8 @@ impl H264PanelStream {
             || active.frames_since_key_frame == 0
             || active.frames_since_key_frame >= H264_KEY_FRAME_INTERVAL;
         let (cur_w, cur_h) = (active.params.width, active.params.height);
-        let scaled = scale_rgba_for_h264(fb_dims, rgba, (cur_w, cur_h));
-        let frame = active.encoder.encode_rgba(&scaled, cur_w, cur_h, must_key)?;
-        if has_annex_b_start_code(&frame.data) && frame.data.len() <= MAX_DEVICE_FRAME_BYTES {
+        let frame = active.encode_scaled(request, (cur_w, cur_h), must_key)?;
+        if has_annex_b_start_code(&frame.data) && frame.data.len() <= request.max_frame_bytes {
             active.record_emitted(frame.key_frame);
             return Ok(Some(H264StreamOutput {
                 encoded_width: cur_w,
@@ -350,11 +436,8 @@ impl H264PanelStream {
         ];
         for plan in retry_plans {
             let mut candidate = Self::start_new(factory, next_stream_id, desired, plan)?;
-            let retry_rgba = scale_rgba_for_h264(fb_dims, rgba, (plan.width, plan.height));
-            let retry_frame = candidate
-                .encoder
-                .encode_rgba(&retry_rgba, plan.width, plan.height, true)?;
-            if has_annex_b_start_code(&retry_frame.data) && retry_frame.data.len() <= MAX_DEVICE_FRAME_BYTES {
+            let retry_frame = candidate.encode_scaled(request, (plan.width, plan.height), true)?;
+            if has_annex_b_start_code(&retry_frame.data) && retry_frame.data.len() <= request.max_frame_bytes {
                 candidate.record_emitted(retry_frame.key_frame);
                 let stream_id = candidate.stream_id;
                 *slot = Some(candidate);
@@ -370,6 +453,24 @@ impl H264PanelStream {
         // Drop the broken stream so the next tick starts cleanly; never emit an oversized frame.
         *slot = None;
         Ok(None)
+    }
+
+    fn encode_scaled(
+        &mut self,
+        request: &H264FrameRequest<'_>,
+        dst_dims: (u32, u32),
+        must_key: bool,
+    ) -> Result<EncodedH264Frame, DeviceVideoError> {
+        match request.layout {
+            H264PixelLayout::Rgba => {
+                let scaled = scale_rgba_for_h264(request.fb_dims, request.pixels, dst_dims);
+                self.encoder.encode_rgba(&scaled, dst_dims.0, dst_dims.1, must_key)
+            }
+            H264PixelLayout::Rgb => {
+                let scaled = scale_rgb_for_h264(request.fb_dims, request.pixels, dst_dims);
+                self.encoder.encode_rgb(&scaled, dst_dims.0, dst_dims.1, must_key)
+            }
+        }
     }
 
     fn start_new(
@@ -501,6 +602,115 @@ mod tests {
         let bitrate_kbps = f64::from(total_bits) / (duration_secs * 1_000.0);
         eprintln!(
             "openh264 1280x720 x{frame_count}: avg={avg_ms:.2} ms/frame, total={total_bytes} bytes, bitrate={bitrate_kbps:.1} kbit/s"
+        );
+    }
+
+    #[test]
+    fn browser_quality_to_bitrate_matches_device_curve_across_browser_range() {
+        assert_eq!(browser_quality_to_bitrate_bps(10), quality_to_bitrate_bps(30));
+        assert_eq!(browser_quality_to_bitrate_bps(95), quality_to_bitrate_bps(85));
+        for q in MIN_BROWSER_QUALITY..=MAX_BROWSER_QUALITY {
+            assert_eq!(
+                browser_quality_to_bitrate_bps(q),
+                quality_to_bitrate_bps(q),
+                "browser bitrate diverged from device curve at q={q}"
+            );
+        }
+    }
+
+    #[test]
+    fn scale_rgb_for_h264_borrows_unchanged_and_scales_when_needed() {
+        let rgb = vec![10u8, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120];
+        let borrowed = scale_rgb_for_h264((2, 2), &rgb, (2, 2));
+        assert!(matches!(borrowed, Cow::Borrowed(_)));
+        assert_eq!(borrowed.as_ref(), rgb.as_slice());
+
+        let large = vec![42u8; 4 * 2 * 3];
+        let scaled = scale_rgb_for_h264((4, 2), &large, (2, 2));
+        assert!(matches!(scaled, Cow::Owned(_)));
+        assert_eq!(scaled.len(), 2 * 2 * 3);
+        assert!(scaled.iter().all(|&b| b == 42));
+    }
+
+    #[test]
+    #[ignore = "downloads the vendor library"]
+    fn real_openh264_library_downloads_and_encodes_60_rgb_browser_frames_at_720p() {
+        use std::time::Instant;
+
+        use horizon_sync_protocol::MAX_BROWSER_FRAME_BYTES;
+
+        use super::super::library::ensure_current_target_library;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let lib_path = ensure_current_target_library(dir.path()).expect("download and verify library");
+        assert!(lib_path.exists());
+
+        let (width, height) = (1_280u32, 720u32);
+        let target_fps = 20u32;
+        let mut encoder = OpenH264DeviceEncoder::new(
+            &lib_path,
+            H264EncodeParams {
+                width,
+                height,
+                target_bitrate_bps: browser_quality_to_bitrate_bps(70),
+                max_fps: target_fps,
+            },
+        )
+        .expect("init real OpenH264 encoder");
+
+        let frame_count = 60u32;
+        let mut rgb = vec![0u8; (width as usize) * (height as usize) * 3];
+        let mut total_bytes = 0usize;
+        let mut key_bytes = 0usize;
+        let mut delta_bytes = 0usize;
+        let mut total_encode = std::time::Duration::ZERO;
+
+        for idx in 0..frame_count {
+            // Paint a synthetic scrolling web page: light background, fixed header, and scrolling text-like bands.
+            let scroll = (idx * 16) as usize;
+            for y in 0..(height as usize) {
+                let row = y * (width as usize) * 3;
+                let (r, g, b) = if y < 48 {
+                    (32u8, 40u8, 56u8)
+                } else if (y + scroll) % 44 < 12 {
+                    (28u8, 32u8, 40u8)
+                } else {
+                    (244u8, 246u8, 250u8)
+                };
+                for px in rgb[row..row + (width as usize) * 3].as_chunks_mut::<3>().0 {
+                    px[0] = r;
+                    px[1] = g;
+                    px[2] = b;
+                }
+            }
+            let started = Instant::now();
+            let access_unit = encoder
+                .encode_rgb(&rgb, width, height, idx == 0)
+                .expect("encode RGB browser frame");
+            total_encode += started.elapsed();
+            assert!(has_annex_b_start_code(&access_unit.data), "frame {idx} missing Annex B");
+            assert!(
+                access_unit.data.len() <= MAX_BROWSER_FRAME_BYTES,
+                "frame {idx} exceeded 512 KiB: {} bytes",
+                access_unit.data.len()
+            );
+            if idx == 0 {
+                assert!(access_unit.key_frame, "first frame must be a key frame");
+                key_bytes = access_unit.data.len();
+            } else {
+                delta_bytes += access_unit.data.len();
+            }
+            total_bytes += access_unit.data.len();
+        }
+
+        let avg_ms = total_encode.as_secs_f64() * 1_000.0 / f64::from(frame_count);
+        let avg_bytes = total_bytes / (frame_count as usize);
+        let avg_delta_bytes = delta_bytes / ((frame_count - 1) as usize);
+        let duration_secs = f64::from(frame_count) / f64::from(target_fps);
+        let total_bits = u32::try_from(total_bytes * 8).expect("small total");
+        let bitrate_kbps = f64::from(total_bits) / (duration_secs * 1_000.0);
+        eprintln!(
+            "openh264 rgb browser 1280x720 x{frame_count}@{target_fps}fps: avg={avg_ms:.2} ms/frame, avg_bytes={avg_bytes} B/frame (key={key_bytes} B, avg_delta={avg_delta_bytes} B), total={total_bytes} bytes, bitrate={bitrate_kbps:.1} kbit/s"
         );
     }
 }

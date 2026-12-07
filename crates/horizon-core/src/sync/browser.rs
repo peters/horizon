@@ -18,7 +18,7 @@ use image::{ImageFormat, ImageReader};
 use crate::browser::RemoteHostBackend;
 use crate::config::BrowserHostConfig;
 
-pub(crate) use self::exporter::BrowserFrameExporter;
+pub(crate) use self::exporter::{BROWSER_VIDEO_ADVERTISED, BrowserFrameExporter, can_advertise_browser_video};
 
 pub type SyncBrowserActionSink = Arc<dyn Fn(BrowserAction) -> bool + Send + Sync>;
 pub type SyncBrowserLiveFn = Arc<dyn Fn() -> bool + Send + Sync>;

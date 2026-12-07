@@ -111,21 +111,21 @@ pub use horizon_sync_protocol::{
     BrowserHostRef as SyncBrowserHostRef, BrowserPanelMeta as SyncBrowserPanelMeta,
     BrowserViewportControl as SyncBrowserViewportControl, BrowserWatchTarget as SyncBrowserWatchTarget,
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
-    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1,
-    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
-    CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
-    ClosePanelAction as SyncClosePanelAction, CloseWorkspaceAction as SyncCloseWorkspaceAction,
-    CreatePanelAction as SyncCreatePanelAction, CreateWorkspaceAction as SyncCreateWorkspaceAction,
-    DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction as SyncDeviceAction, DeviceActionKind as SyncDeviceActionKind,
-    DeviceFrame as SyncDeviceFrame, DeviceFrameAck as SyncDeviceFrameAck, DeviceFrameFormat as SyncDeviceFrameFormat,
-    DeviceKeyAction as SyncDeviceKeyAction, DevicePanelMeta as SyncDevicePanelMeta,
-    DevicePointerAction as SyncDevicePointerAction, DeviceRole as SyncDeviceRole,
-    DeviceScrollAction as SyncDeviceScrollAction, DeviceTextAction as SyncDeviceTextAction,
-    DeviceWatchDemand as SyncDeviceWatchDemand, DeviceWatchTarget as SyncDeviceWatchTarget,
-    FitPanelAction as SyncFitPanelAction, FolderEntry as SyncFolderEntry, FolderListOutcome as SyncFolderListOutcome,
-    FolderListReply as SyncFolderListReply, FolderListRequest as SyncFolderListRequest,
-    InputOutcome as SyncInputOutcome, LineLogBatch as SyncLineLogBatch, MAX_DEVICE_ACTION_TTL_MS,
-    MAX_FOLDER_LIST_ENTRIES, MAX_FOLDER_LIST_RECENT, MAX_FOLDER_NAME_BYTES, MAX_LABEL_CHARS,
+    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_DEVICE_FRAMES_V1,
+    CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
+    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
+    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, ClosePanelAction as SyncClosePanelAction,
+    CloseWorkspaceAction as SyncCloseWorkspaceAction, CreatePanelAction as SyncCreatePanelAction,
+    CreateWorkspaceAction as SyncCreateWorkspaceAction, DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction as SyncDeviceAction,
+    DeviceActionKind as SyncDeviceActionKind, DeviceFrame as SyncDeviceFrame, DeviceFrameAck as SyncDeviceFrameAck,
+    DeviceFrameFormat as SyncDeviceFrameFormat, DeviceKeyAction as SyncDeviceKeyAction,
+    DevicePanelMeta as SyncDevicePanelMeta, DevicePointerAction as SyncDevicePointerAction,
+    DeviceRole as SyncDeviceRole, DeviceScrollAction as SyncDeviceScrollAction,
+    DeviceTextAction as SyncDeviceTextAction, DeviceWatchDemand as SyncDeviceWatchDemand,
+    DeviceWatchTarget as SyncDeviceWatchTarget, FitPanelAction as SyncFitPanelAction, FolderEntry as SyncFolderEntry,
+    FolderListOutcome as SyncFolderListOutcome, FolderListReply as SyncFolderListReply,
+    FolderListRequest as SyncFolderListRequest, InputOutcome as SyncInputOutcome, LineLogBatch as SyncLineLogBatch,
+    MAX_DEVICE_ACTION_TTL_MS, MAX_FOLDER_LIST_ENTRIES, MAX_FOLDER_LIST_RECENT, MAX_FOLDER_NAME_BYTES, MAX_LABEL_CHARS,
     MAX_PAIRING_CODE_FAILED_ATTEMPTS, MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES,
     MachineSessionSummary as SyncMachineSessionSummary, MachineSummary as SyncMachineSummary,
     MovePanelAction as SyncMovePanelAction, MoveWorkspaceAction as SyncMoveWorkspaceAction,
@@ -782,10 +782,34 @@ pub(crate) fn send_payload(ws: &mut WebSocket<TcpStream>, payload: EnvelopePaylo
         .map_err(|e| SyncPublisherError::WebSocket(Box::new(e)))
 }
 
+pub(crate) fn node_hello_capabilities(video: device_video::VideoCapabilities) -> Vec<String> {
+    let mut caps = vec![
+        "line_log_v2".into(),
+        "paged_scrollback_v2".into(),
+        CAPABILITY_BOARD_ACTIONS_V1.into(),
+        CAPABILITY_BROWSER_ENGINE_V1.into(),
+        CAPABILITY_BROWSER_FRAMES_V1.into(),
+        CAPABILITY_BROWSER_HOST_REF_V1.into(),
+        CAPABILITY_DEVICE_FRAMES_V1.into(),
+        CAPABILITY_FOLDER_LIST_V1.into(),
+        CAPABILITY_PANEL_FILE_DISCARD_V1.into(),
+        CAPABILITY_PANEL_FILE_FETCH_V1.into(),
+        CAPABILITY_PANEL_FILE_TRANSFER_V1.into(),
+        CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1.into(),
+    ];
+    if video.device_video {
+        caps.push(CAPABILITY_DEVICE_VIDEO_V1.into());
+    }
+    if video.browser_video {
+        caps.push(CAPABILITY_BROWSER_VIDEO_V1.into());
+    }
+    caps
+}
+
 pub(crate) fn connect_node_ws(
     cfg: &SyncPublisherConfig,
     known: &str,
-    advertise_device_video: bool,
+    video_caps: device_video::VideoCapabilities,
 ) -> PubResult<(WebSocket<TcpStream>, Welcome)> {
     let parsed = Url::parse(&cfg.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
     let addrs = parsed.socket_addrs(|| Some(80))?;
@@ -816,23 +840,7 @@ pub(crate) fn connect_node_ws(
     (hello.protocol_version, hello.role, hello.color_idx) = (PROTOCOL_VERSION, DeviceRole::Full as i32, cfg.color_idx);
     (hello.device_id, hello.node_id, hello.known_store_id) = (cfg.device_id.clone(), cfg.node_id.clone(), known.into());
     hello.display_name = if clean.is_empty() { cfg.node_id.clone() } else { clean };
-    hello.capabilities = vec![
-        "line_log_v2".into(),
-        "paged_scrollback_v2".into(),
-        CAPABILITY_BOARD_ACTIONS_V1.into(),
-        CAPABILITY_BROWSER_ENGINE_V1.into(),
-        CAPABILITY_BROWSER_FRAMES_V1.into(),
-        CAPABILITY_BROWSER_HOST_REF_V1.into(),
-        CAPABILITY_DEVICE_FRAMES_V1.into(),
-        CAPABILITY_FOLDER_LIST_V1.into(),
-        CAPABILITY_PANEL_FILE_DISCARD_V1.into(),
-        CAPABILITY_PANEL_FILE_FETCH_V1.into(),
-        CAPABILITY_PANEL_FILE_TRANSFER_V1.into(),
-        CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1.into(),
-    ];
-    if advertise_device_video {
-        hello.capabilities.push(CAPABILITY_DEVICE_VIDEO_V1.into());
-    }
+    hello.capabilities = node_hello_capabilities(video_caps);
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;
 
@@ -1015,5 +1023,42 @@ mod tests {
             DeviceRole::Full,
         );
         assert!(!cfg.adopt_granted_role);
+    }
+
+    #[test]
+    fn node_hello_omits_browser_video_with_shipped_constant_and_includes_when_enabled() {
+        let cfg = DeviceMirrorConfig::default();
+        assert!(
+            !browser::can_advertise_browser_video(cfg, true, browser::BROWSER_VIDEO_ADVERTISED),
+            "shipped constant must keep browser-video-v1 off"
+        );
+        let shipped_caps = node_hello_capabilities(device_video::VideoCapabilities {
+            device_video: true,
+            browser_video: browser::can_advertise_browser_video(cfg, true, browser::BROWSER_VIDEO_ADVERTISED),
+        });
+        assert!(shipped_caps.iter().any(|c| c == CAPABILITY_DEVICE_VIDEO_V1));
+        assert!(!shipped_caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1));
+
+        assert!(browser::can_advertise_browser_video(cfg, true, true));
+        assert!(!browser::can_advertise_browser_video(cfg, false, true));
+        let jpeg_cfg = DeviceMirrorConfig {
+            video_codec: DeviceMirrorVideoCodec::Jpeg,
+            ..cfg
+        };
+        assert!(!browser::can_advertise_browser_video(jpeg_cfg, true, true));
+
+        let enabled_caps = node_hello_capabilities(device_video::VideoCapabilities {
+            device_video: true,
+            browser_video: true,
+        });
+        assert!(enabled_caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1));
+
+        let off = device_video::VideoCapabilities::default();
+        let both = device_video::VideoCapabilities {
+            device_video: true,
+            browser_video: true,
+        };
+        assert!(device_video::video_capabilities_are_stale(off, both));
+        assert!(!device_video::video_capabilities_are_stale(both, both));
     }
 }
