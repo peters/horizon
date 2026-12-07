@@ -61,6 +61,28 @@ impl HubLatencyHistory {
         }
         Some(last.event)
     }
+
+    /// 95th-percentile round-trip time across recorded `Reply` samples, or `None` when empty.
+    #[must_use]
+    pub fn rtt_p95(&self) -> Option<Duration> {
+        let mut replies: Vec<Duration> = self
+            .samples
+            .iter()
+            .filter_map(|s| match s.event {
+                HubLatencyEvent::Reply(rtt) => Some(rtt),
+                _ => None,
+            })
+            .collect();
+        if replies.is_empty() {
+            return None;
+        }
+        replies.sort_unstable();
+        let idx = (replies.len() * 95)
+            .div_ceil(100)
+            .saturating_sub(1)
+            .min(replies.len() - 1);
+        Some(replies[idx])
+    }
 }
 
 struct PendingPing {
@@ -78,6 +100,14 @@ pub(super) struct HubPings {
 impl HubPings {
     pub(super) fn history(&self) -> Arc<HubLatencyHistory> {
         Arc::clone(&self.history)
+    }
+
+    pub(super) fn rtt_p95(&self) -> Option<Duration> {
+        self.history.rtt_p95()
+    }
+
+    pub(super) fn in_flight_sent_at(&self) -> Option<Instant> {
+        self.pending.as_ref().map(|p| p.sent)
     }
 
     pub(super) fn connected(&mut self, now: Instant, interval: Duration, new_store: bool) {
@@ -210,5 +240,24 @@ mod tests {
         pings.connected(start + HUB_LATENCY_WINDOW + INTERVAL, INTERVAL, false);
         let events: Vec<_> = pings.history.samples.iter().map(|s| s.event).collect();
         assert_eq!(events, [HubLatencyEvent::Disconnected, HubLatencyEvent::Connected]);
+    }
+
+    #[test]
+    fn sync_latency_rtt_p95_uses_reply_samples_only() {
+        let start = Instant::now();
+        let mut pings = HubPings::default();
+        pings.connected(start, INTERVAL, false);
+        assert_eq!(pings.rtt_p95(), None);
+        assert_eq!(pings.in_flight_sent_at(), None);
+
+        for i in 1..=20u64 {
+            let sent = start + Duration::from_secs(i);
+            pings.sent(i, i, sent);
+            assert_eq!(pings.in_flight_sent_at(), Some(sent));
+            pings.received(&pong(i, i), sent + Duration::from_millis(i * 10));
+            assert_eq!(pings.in_flight_sent_at(), None);
+        }
+        // 20 samples: 10ms..=200ms; 95th percentile index is ceil(20 * 95 / 100) - 1 = 18 -> 190ms.
+        assert_eq!(pings.rtt_p95(), Some(Duration::from_millis(190)));
     }
 }
