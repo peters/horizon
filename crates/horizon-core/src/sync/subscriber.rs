@@ -2,7 +2,6 @@ mod connection;
 mod panel_files;
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::io::ErrorKind;
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -16,11 +15,11 @@ use horizon_sync_protocol::{
     DeviceWatchTarget, EnvelopePayload, InputOutcome, MAX_BROWSER_FPS, MAX_BROWSER_QUALITY,
     MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MAX_PENDING_INPUTS_PER_DEVICE,
     MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY,
-    MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState, PanelRef, PanelSyncRequest, Pong,
-    ProtocolValidationError, RetentionPolicy, ScrollbackPageRequest, SetSubscription, decode_and_sanitize_envelope,
-    is_input_expired, validate_sync_id,
+    MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState, PanelRef, PanelSyncRequest,
+    ProtocolValidationError, RetentionPolicy, ScrollbackPageRequest, SetSubscription, is_input_expired,
+    validate_sync_id,
 };
-use tungstenite::{Error as WsErr, Message, WebSocket};
+use tungstenite::WebSocket;
 use zeroize::Zeroizing;
 
 use super::browser::{SyncBrowserMirrorHandle, WeakBrowserMirrorHandle, decode_browser_frame_rgb};
@@ -28,6 +27,7 @@ use super::cache::{DismissedOp, MAX_DISMISSED_PANELS, prepare_input};
 use super::device::{
     clamp_device_watch_targets, collect_device_meta_updates, deliver_decoded_device_frame, live_device_handles,
 };
+use super::ws_poll::WsWakeSlot;
 use super::{
     PubResult, SyncConnectionFailure, SyncError, SyncInputRecord, SyncMirrorHandle, SyncPromptAction,
     SyncSubscriberAuth, SyncSubscriberCache, SyncSubscriberConfig, classify_protocol_error,
@@ -79,7 +79,7 @@ struct SubscriberMem {
     dismissed_ops: VecDeque<DismissedOp>,
 }
 
-struct SharedSub(SubPolicy, Mutex<SubscriberMem>, AtomicBool, Condvar);
+struct SharedSub(SubPolicy, Mutex<SubscriberMem>, AtomicBool, Condvar, WsWakeSlot);
 
 impl SharedSub {
     fn lock(&self) -> MutexGuard<'_, SubscriberMem> {
@@ -88,10 +88,12 @@ impl SharedSub {
     fn wake(&self, guard: MutexGuard<'_, SubscriberMem>) {
         drop(guard);
         self.3.notify_all();
+        self.4.wake();
     }
     fn signal_stop(&self) {
         self.2.store(true, Ordering::Release);
         self.3.notify_all();
+        self.4.wake();
     }
 }
 
@@ -109,7 +111,13 @@ impl SyncSubscriber {
         (m.dirty.1, (m.core.1, m.core.3, m.mirrors, (m.outbox.0, m.outbox.2))) = (true, cache.load_snapshot()?);
         m.dismissed = cache.load_dismissed_panels()?;
         let pol = (config.device_id.clone(), config.role, config.retention);
-        let shared = Arc::new(SharedSub(pol, Mutex::new(m), AtomicBool::new(false), Condvar::new()));
+        let shared = Arc::new(SharedSub(
+            pol,
+            Mutex::new(m),
+            AtomicBool::new(false),
+            Condvar::new(),
+            WsWakeSlot::default(),
+        ));
         let bg = Arc::clone(&shared);
         let b = std::thread::Builder::new().name("horizon-sync-sub".into());
         let spawn = move || run_subscriber_worker(config, cache, &bg);
@@ -689,7 +697,7 @@ fn wait_reconnect(
     }
 }
 
-fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> bool {
+fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> (bool, bool) {
     let (sub_opt, br_watch_opt, dev_watch_opt, due, pages, file_out) = {
         let mut m = ctx.2.lock();
         let sub = std::mem::take(&mut m.dirty.0).then(|| build_subscription(&m, ctx.3.catchup_lines));
@@ -699,7 +707,8 @@ fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> bool {
         let dev_watch = (m.hub_device_frames && std::mem::take(&mut m.device_watches_dirty)).then(|| DeviceWatch {
             targets: m.device_watches.clone(),
         });
-        let due = std::mem::take(&mut m.dirty.1) || sw.elapsed() >= Duration::from_millis(80);
+        let has_unacked = m.outbox.2.iter().any(|r| r.outcome.is_none() && !r.acked);
+        let due = std::mem::take(&mut m.dirty.1) || (has_unacked && sw.elapsed() >= Duration::from_millis(80));
         let file_out = m.panel_files.take_outbound(Instant::now());
         (
             sub,
@@ -710,82 +719,56 @@ fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> bool {
             file_out,
         )
     };
-    let r_st = flush_staged(ctx.1, ctx.2, false);
-    let Ok(persisted) = r_st else { return false };
-    if sub_opt.is_some_and(|s| send_payload(ctx.0, EnvelopePayload::SetSubscription(s)).is_err()) {
-        return false;
+    let Ok(persisted) = flush_staged(ctx.1, ctx.2, false) else {
+        return (false, false);
+    };
+    let mut sent = false;
+    if let Some(s) = sub_opt {
+        if send_payload(ctx.0, EnvelopePayload::SetSubscription(s)).is_err() {
+            return (false, false);
+        }
+        sent = true;
     }
-    if br_watch_opt.is_some_and(|w| send_payload(ctx.0, EnvelopePayload::BrowserWatch(w)).is_err()) {
-        return false;
+    if let Some(w) = br_watch_opt {
+        if send_payload(ctx.0, EnvelopePayload::BrowserWatch(w)).is_err() {
+            return (false, false);
+        }
+        sent = true;
     }
-    if dev_watch_opt.is_some_and(|w| send_payload(ctx.0, EnvelopePayload::DeviceWatch(w)).is_err()) {
-        return false;
+    if let Some(w) = dev_watch_opt {
+        if send_payload(ctx.0, EnvelopePayload::DeviceWatch(w)).is_err() {
+            return (false, false);
+        }
+        sent = true;
     }
-    if !file_out.into_iter().all(|p| send_payload(ctx.0, p).is_ok()) {
-        return false;
+    for p in file_out {
+        if send_payload(ctx.0, p).is_err() {
+            return (false, false);
+        }
+        sent = true;
     }
     if due || persisted {
         *sw = Instant::now();
-        let r_rep = ctx.1.collect_unacked_replay(now_ms());
-        let Ok(replay) = r_rep else { return false };
+        let Ok(replay) = ctx.1.collect_unacked_replay(now_ms()) else {
+            return (false, false);
+        };
         let _ = sync_view(ctx.1, ctx.2);
         for inp in replay {
-            if ctx.3.sent_inputs.insert(inp.input_seq)
-                && send_payload(ctx.0, EnvelopePayload::ClientInput(inp)).is_err()
-            {
-                return false;
-            }
-        }
-    }
-    let send_pg = |req| send_payload(ctx.0, EnvelopePayload::ScrollbackPageRequest(req)).is_ok();
-    pages.into_iter().all(send_pg)
-}
-
-fn read_inbound(ctx: &mut SubRun<'_>, rx: &mut Instant) -> bool {
-    for _ in 0..16 {
-        match ctx.0.read() {
-            Ok(Message::Binary(bytes)) => {
-                *rx = Instant::now();
-                let res = decode_and_sanitize_envelope(&bytes);
-                let Ok(env) = res else { return false };
-                let ok = match env.payload {
-                    Some(EnvelopePayload::Ping(p)) => {
-                        let mut pong = Pong::default();
-                        (pong.seq, pong.sent_at_ms) = (p.seq, p.sent_at_ms);
-                        send_payload(ctx.0, EnvelopePayload::Pong(pong)).is_ok()
-                    }
-                    Some(EnvelopePayload::Pong(p)) => {
-                        ctx.2.lock().hub_pings.received(&p, *rx);
-                        true
-                    }
-                    Some(EnvelopePayload::BoardSummary(b)) => apply_board_summary(ctx.1, ctx.2, &b),
-                    Some(EnvelopePayload::InputAck(a)) => ctx.1.apply_input_ack(&a).is_ok() && sync_view(ctx.1, ctx.2),
-                    Some(EnvelopePayload::InputStatus(s)) => connection::apply_status(ctx, &s),
-                    Some(EnvelopePayload::BrowserFrame(frame)) => apply_browser_frame(ctx, &frame),
-                    Some(EnvelopePayload::DeviceFrame(frame)) => apply_device_frame(ctx, &frame),
-                    Some(EnvelopePayload::PanelFileChunk(chunk)) => panel_files::apply_chunk(ctx, &chunk),
-                    Some(EnvelopePayload::PanelFileUploadReply(r)) => panel_files::apply_upload_reply(ctx, &r),
-                    Some(EnvelopePayload::Error(err)) => {
-                        let mut m = ctx.2.lock();
-                        m.last_failure = Some(classify_protocol_error(&err.code, &err.message));
-                        m.last_error = Some(format!("{}: {}", err.code, err.message));
-                        !err.fatal
-                    }
-                    Some(ref p) => update_panel(ctx, p),
-                    None => true,
-                };
-                if !ok {
-                    return false;
+            if ctx.3.sent_inputs.insert(inp.input_seq) {
+                if send_payload(ctx.0, EnvelopePayload::ClientInput(inp)).is_err() {
+                    return (false, false);
                 }
+                sent = true;
             }
-            Ok(Message::Ping(_)) => (*rx, _) = (Instant::now(), ctx.0.flush()),
-            Ok(Message::Pong(_)) => *rx = Instant::now(),
-            Ok(Message::Frame(_)) => {}
-            Err(WsErr::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => return true,
-            Ok(Message::Close(_) | Message::Text(_)) | Err(_) => return false,
         }
     }
-    true
+    for req in pages {
+        if send_payload(ctx.0, EnvelopePayload::ScrollbackPageRequest(req)).is_err() {
+            return (false, false);
+        }
+        sent = true;
+    }
+    (true, sent)
 }
 
 fn update_panel(ctx: &mut SubRun<'_>, p: &EnvelopePayload) -> bool {
@@ -811,13 +794,13 @@ fn update_panel(ctx: &mut SubRun<'_>, p: &EnvelopePayload) -> bool {
     if let Some(snap) = log_snap {
         super::latency::log_latency_snapshot(&snap);
     }
+    for h in handles {
+        let _ = h.apply_mirror_state(&next_state);
+    }
     let _ = ctx
         .1
         .persist_panel_delta((&key.0, &key.1), &next_state)
         .inspect_err(|e| tracing::warn!("{e}"));
-    for h in handles {
-        let _ = h.apply_mirror_state(&next_state);
-    }
     let Some(mut cur) = heal_cur else {
         ctx.3.catchup_requests.remove(&key);
         return true;
@@ -1076,6 +1059,7 @@ mod tests {
             Mutex::new(SubscriberMem::default()),
             AtomicBool::new(false),
             Condvar::new(),
+            WsWakeSlot::default(),
         );
         {
             let mut st = sh.lock();
@@ -1144,6 +1128,7 @@ mod tests {
             Mutex::new(SubscriberMem::default()),
             AtomicBool::new(false),
             Condvar::new(),
+            WsWakeSlot::default(),
         );
         let raw_ok = enqueue_mem(
             &sh,
@@ -1198,6 +1183,7 @@ mod tests {
             Mutex::new(SubscriberMem::default()),
             AtomicBool::new(false),
             Condvar::new(),
+            WsWakeSlot::default(),
         );
         // 3 chunks (40 KiB) fit in an empty outbox and enqueue in order.
         let ok_paste = vec![b'a'; horizon_sync_protocol::MAX_RAW_INPUT_BYTES * 2 + 128];

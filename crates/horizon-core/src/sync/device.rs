@@ -146,6 +146,10 @@ impl DeviceFrameExporter {
         self.panels.retain(|id, _| live.contains(id.as_str()));
     }
 
+    pub(crate) fn has_active_watchers(&self) -> bool {
+        self.panels.values().any(|state| state.demand.is_some())
+    }
+
     pub(crate) fn export_due_frames(
         &mut self,
         node_id: &str,

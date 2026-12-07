@@ -12,6 +12,7 @@ mod home;
 mod latency;
 mod mirror_page_size;
 mod mirror_quality;
+mod output_coalesce;
 pub(crate) mod pairing_link;
 mod pairing_qr;
 mod panel_file;
@@ -22,6 +23,7 @@ mod panel_upload_client;
 mod predict;
 mod publisher;
 mod subscriber;
+mod ws_poll;
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -568,6 +570,7 @@ pub(crate) struct PublisherSlot {
     pub(crate) agent_models: Option<agent_models::AgentModelCache>,
     pub(crate) stop: AtomicBool,
     pub(crate) condvar: Condvar,
+    pub(crate) io_wake: ws_poll::WsWakeSlot,
 }
 
 impl PublisherSlot {
@@ -608,7 +611,12 @@ impl PublisherSlot {
             results.push_back(status);
         }
         drop(results);
+        self.wake();
+    }
+
+    pub(crate) fn wake(&self) {
         self.condvar.notify_all();
+        self.io_wake.wake();
     }
 
     pub(crate) fn sweep_expired_board_actions(&self, now_ms: u64) -> Vec<InputStatus> {
@@ -687,11 +695,11 @@ impl SyncPublisher {
 
     pub fn set_catalog(&self, catalog: SyncNodeCatalog) {
         *self.0.catalog_lock() = Some(catalog);
-        self.0.condvar.notify_all();
+        self.0.wake();
     }
 
     pub fn notify_output(&self) {
-        self.0.condvar.notify_all();
+        self.0.wake();
     }
 
     /// Drain validated, non-expired inbound [`SyncBoardAction`] commands queued by the publisher worker.
@@ -729,7 +737,7 @@ impl SyncPublisher {
     #[must_use]
     pub fn shutdown(&mut self, timeout: Duration) -> bool {
         self.0.stop.store(true, Ordering::Release);
-        self.0.condvar.notify_all();
+        self.0.wake();
         let Some(handle) = self.1.take() else { return true };
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         std::thread::spawn(move || _ = (handle.join(), tx.send(())));
@@ -740,11 +748,12 @@ impl SyncPublisher {
 impl Drop for SyncPublisher {
     fn drop(&mut self) {
         self.0.stop.store(true, Ordering::Release);
-        self.0.condvar.notify_all();
+        self.0.wake();
     }
 }
 
 pub(crate) fn send_payload(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) -> PubResult<()> {
+    let _ = ws.get_ref().set_nonblocking(false);
     let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) })?;
     ws.send(Message::Binary(bytes.into()))
         .map_err(|e| SyncPublisherError::WebSocket(Box::new(e)))

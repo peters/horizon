@@ -38,6 +38,7 @@ horizon-pty-tap.workspace = true
 horizon-sync-protocol.workspace = true
 horizon-terminal.workspace = true
 rusqlite.workspace = true
+mio.workspace = true
 socket2.workspace = true
 tungstenite.workspace = true
 libc.workspace = true

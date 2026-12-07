@@ -1,7 +1,7 @@
 //! Terminal wake state for drawn keystroke echoes and undrawn window passes.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 static NEXT_TERMINAL_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -20,6 +20,9 @@ pub enum Wake {
 /// for the pass that reads an event.
 pub type OutputWake = Arc<dyn Fn(Wake) + Send + Sync>;
 
+/// Lightweight callback that wakes the sync publisher when terminal output arrives.
+pub(crate) type SyncWakeFn = Arc<dyn Fn() + Send + Sync>;
+
 /// One terminal's share of that callback, whether an echo still waits, and
 /// whether an event waits that the window did not read.
 #[derive(Default)]
@@ -31,6 +34,9 @@ pub(crate) struct OutputWakeState {
     generation: AtomicU64,
     exports: AtomicU64,
     callback: OnceLock<OutputWake>,
+    has_sync_wake: AtomicBool,
+    sync_dirty: AtomicBool,
+    sync_wake: Mutex<Option<Weak<dyn Fn() + Send + Sync>>>,
 }
 
 impl OutputWakeState {
@@ -51,6 +57,28 @@ impl OutputWakeState {
 
     pub(crate) fn bump_generation(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
+        if self.has_sync_wake.load(Ordering::Acquire) && !self.sync_dirty.swap(true, Ordering::AcqRel) {
+            let wake = self
+                .sync_wake
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .and_then(Weak::upgrade);
+            if let Some(cb) = wake {
+                cb();
+            } else {
+                self.has_sync_wake.store(false, Ordering::Release);
+            }
+        }
+    }
+
+    pub(crate) fn attach_sync_wake(&self, wake: &SyncWakeFn) {
+        *self.sync_wake.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::downgrade(wake));
+        self.has_sync_wake.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn clear_sync_dirty(&self) {
+        self.sync_dirty.store(false, Ordering::Release);
     }
 
     pub(crate) fn record_export(&self) {
@@ -168,5 +196,30 @@ mod tests {
         state.wake_on_output();
         assert_eq!(echo_seen.load(Ordering::Relaxed), 1);
         assert_eq!(count.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn sync_wake_coalesces_until_cleared_and_stops_when_dropped() {
+        let state = OutputWakeState::default();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&wakes);
+        let sync_wake: super::SyncWakeFn = Arc::new(move || {
+            counter.fetch_add(1, Ordering::Relaxed);
+        });
+
+        state.attach_sync_wake(&sync_wake);
+        state.bump_generation();
+        state.bump_generation();
+        state.bump_generation();
+        assert_eq!(wakes.load(Ordering::Relaxed), 1, "coalesced while dirty");
+
+        state.clear_sync_dirty();
+        state.bump_generation();
+        assert_eq!(wakes.load(Ordering::Relaxed), 2, "fires again after clear");
+
+        drop(sync_wake);
+        state.clear_sync_dirty();
+        state.bump_generation();
+        assert_eq!(wakes.load(Ordering::Relaxed), 2, "no wake after owner drops");
     }
 }
