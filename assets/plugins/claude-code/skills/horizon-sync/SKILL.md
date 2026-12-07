@@ -375,8 +375,9 @@ The update script does these steps:
   to now. A bare launch name such as `codex` resolves like the agent command;
   a launch name with a path, such as that of the Codex app-server daemon,
   resolves to that path. When the launch file is a script, for example an
-  npm install that runs `node`, only `(deleted)` counts, so the script can
-  count too few processes but not too many.
+  npm install that runs `node`, or when a launch path no longer names a
+  file, only `(deleted)` counts, so the script can count too few processes
+  but not too many.
 - It does not restart the home or an agent. A running agent keeps its old
   program until its panel restarts.
 
@@ -454,7 +455,7 @@ fi
 # The file that the launch name of a process resolves to now: a path in the
 # launch name resolves by itself (a helper such as the Codex app-server
 # daemon starts from its own folder), a bare name resolves like the agent
-# command ($2).
+# command ($2). Empty when a launch path no longer names a file.
 launch_file() {  # $1 = pid, $2 = the current file of the agent command
   local argv0 file=""
   if [ -r "/proc/$1/cmdline" ]; then argv0=$(tr '\0' '\n' <"/proc/$1/cmdline" | head -n1)
@@ -462,15 +463,18 @@ launch_file() {  # $1 = pid, $2 = the current file of the agent command
   case "$argv0" in
     /*) file=$(readlink -f "$argv0" 2>/dev/null) ;;
     */*) [ -d "/proc/$1/cwd" ] && file=$(cd "/proc/$1/cwd" 2>/dev/null && readlink -f "$argv0" 2>/dev/null) ;;
+    *) printf '%s\n' "$2"; return ;;
   esac
-  printf '%s\n' "${file:-$2}"
+  [ -n "$file" ] && [ -e "$file" ] && printf '%s\n' "$file"
+  return 0
 }
 
 # An agent process is stale when the kernel shows its executable as
 # "(deleted)" (the file was replaced in place), or, for a native agent, when
 # its executable is not the file that its launch name resolves to now (a new
 # version directory). A launch file that is a script (an npm install runs
-# node or a vendored binary) is judged only by "(deleted)".
+# node or a vendored binary), or a launch path that no longer names a file,
+# is judged only by "(deleted)".
 summary=""
 for agent in $AGENTS; do
   path=$(command -v "$agent") || continue
@@ -484,7 +488,9 @@ for agent in $AGENTS; do
     case "$exe" in
       *" (deleted)") stale=$((stale + 1)) ;;
       "$launch") ;;
-      *) [ "$(head -c 2 "$launch" 2>/dev/null)" = '#!' ] || stale=$((stale + 1)) ;;
+      *) if [ -n "$launch" ] && [ "$(head -c 2 "$launch" 2>/dev/null)" != '#!' ]; then
+           stale=$((stale + 1))
+         fi ;;
     esac
   done
   line="$agent $(version "$agent"): $total running, $stale on an older program"
