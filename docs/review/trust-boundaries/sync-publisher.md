@@ -146,8 +146,9 @@ input.
      - The first part starts at a boundary as above and ends at the end of
        the text of its row. The last part ends at a boundary as above. A part
        between them is the full text of its row.
-     - Each part after the first starts after at most 16 blank columns.
-       There is no other text between two parts.
+     - Each part after the first starts after 1 to 16 blank columns. There
+       is no other text between two parts. A row that starts at the first
+       column is not a continuation: the output of a command starts there.
      - At each row end the program had to wrap: the start of the next part,
        up to its first `/` or `-` or to its end, is longer than the blank
        columns at the end of the row minus a margin of 2 columns. So a

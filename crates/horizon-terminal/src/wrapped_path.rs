@@ -16,7 +16,8 @@ use crate::logical_line::{first_content_column, is_blank, last_content_column, r
 
 /// The largest number of rows that one wrapped path can cover.
 pub const MAX_WRAPPED_PATH_ROWS: usize = 8;
-/// The largest number of blank columns before the path text on a continuation row.
+/// The largest number of blank columns before the path text on a continuation row. The smallest
+/// number is 1: the output of a command starts at the first column, and it is not a continuation.
 pub const MAX_WRAP_INDENT: usize = 16;
 /// Blank columns that a program can keep free at the right edge of its text.
 const WRAP_MARGIN: usize = 2;

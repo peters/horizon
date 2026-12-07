@@ -26,7 +26,8 @@ struct PlainRow {
 /// rows in sequence.
 ///
 /// The first part starts at a path boundary and ends at the end of the text of its row. Each
-/// subsequent part starts after at most [`MAX_WRAP_INDENT`] blank columns. A part between the
+/// subsequent part starts after 1 to [`MAX_WRAP_INDENT`] blank columns: a program indents the rows
+/// that it continues, and the output of a command starts at the first column. A part between the
 /// first and the last is the full text of its row. The last part ends at a path boundary. At each
 /// row end the program had to wrap, see [`wrap_was_forced`]: a folder at the end of one row and a
 /// file name at the start of the next row are not one path. A part before the last does not end
@@ -65,7 +66,8 @@ fn rest_follows(rows: &[PlainRow], mut rest: &str) -> bool {
         let (upper, lower) = (&pair[0], &pair[1]);
         let text = lower.text.trim_start_matches(' ');
         let indent = lower.text.len() - text.len();
-        if upper.soft_wrapped || indent > MAX_WRAP_INDENT || !wrap_was_forced(upper.free_columns, text.chars()) {
+        let indented = (1..=MAX_WRAP_INDENT).contains(&indent);
+        if upper.soft_wrapped || !indented || !wrap_was_forced(upper.free_columns, text.chars()) {
             return false;
         }
         if let Some(after) = text.strip_prefix(rest) {
@@ -199,6 +201,9 @@ mod tests {
             // A folder at the end of a row and a file name below it: the name fits after the folder.
             "$ ls /home/u/Pictures/",
             "id-card.png  notes.txt",
+            // The same with a row that is almost full: the output of a command has no indentation.
+            "$ ls /home/user/projects/example-project/target/screens/long-folder/Pictures/",
+            "screenshot.png  notes.txt",
             // A complete path at the right edge, then a new sentence.
             "The first screen is the file /home/user/projects/example/screens/first-shot.png",
             "  and the next one is not there.",
@@ -222,6 +227,7 @@ mod tests {
 
         for path in [
             "/home/u/Pictures/id-card.png",
+            "/home/user/projects/example-project/target/screens/long-folder/Pictures/screenshot.png",
             "/home/user/projects/example/screens/first-shot.pngand",
             "/home/user/projects/example-project/target/screens/very-long-folder/second-shot.png",
             "/home/user/projects/example-project/target/screens/long-folder/third-shot.png",
@@ -233,7 +239,7 @@ mod tests {
         // A path that ends its row stays a path of its own for the away device.
         let first = "/home/user/projects/example/screens/first-shot.png";
         assert!(handle.contains_output_text(first));
-        assert_eq!(term.clickable_at_point(2, 40).as_deref(), Some(first));
+        assert_eq!(term.clickable_at_point(4, 40).as_deref(), Some(first));
     }
 
     #[test]
