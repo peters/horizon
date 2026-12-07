@@ -1,5 +1,6 @@
 //! Workspace-scoped private coordination for the public casting tool.
 use std::{
+    borrow::Cow,
     io,
     path::{Path, PathBuf},
     time::Duration,
@@ -7,8 +8,10 @@ use std::{
 
 use browserctl_control::manifest::{AgentIdentity, now_millis, valid_host_instance};
 use browserctl_control::paths::{BrowserRuntimePaths, safe_local_id};
-use schemars::JsonSchema;
+use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
+
+use super::mcp_input::{deserialize_object_or_json_string, flat_tagged_enum_schema};
 
 use super::queue::{
     MAX_PENDING_REQUESTS, ManifestLock, prune_at, queue_lock_path, read_json, request_count, validate_actor,
@@ -29,6 +32,7 @@ pub enum CastOperation {
     },
     Start {
         receiver_id: String,
+        #[serde(deserialize_with = "deserialize_object_or_json_string")]
         source: CastSource,
         #[serde(default)]
         orientation: CastOrientation,
@@ -70,8 +74,35 @@ impl Drop for CastOperation {
     }
 }
 
+/// Public casting input with a flat root object schema for MCP clients.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct CastInput(CastOperation);
+
+impl CastInput {
+    #[must_use]
+    pub fn into_operation(self) -> CastOperation {
+        self.0
+    }
+}
+
+impl JsonSchema for CastInput {
+    fn schema_name() -> Cow<'static, str> {
+        Cow::Borrowed("CastInput")
+    }
+
+    fn schema_id() -> Cow<'static, str> {
+        Cow::Borrowed(concat!(module_path!(), "::CastInput"))
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        flat_tagged_enum_schema::<CastOperation>(generator, "operation")
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[schemars(extend("type" = "object"))]
 pub enum CastSource {
     Panel {
         id: String,
@@ -558,5 +589,49 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    #[test]
+    fn cast_input_schema_is_flat_and_source_accepts_json_string() {
+        let schema = serde_json::to_value(schemars::schema_for!(CastInput)).expect("schema");
+        assert_eq!(schema["type"], "object");
+        assert!(schema.get("$ref").is_none());
+        assert_eq!(schema["required"], serde_json::json!(["operation"]));
+        let props = schema["properties"].as_object().expect("root properties");
+        assert_eq!(props["operation"]["type"], "string");
+        assert_eq!(props["source"]["$ref"], "#/$defs/CastSource");
+        assert_eq!(schema["$defs"]["CastSource"]["type"], "object");
+
+        let from_obj: CastInput = serde_json::from_value(serde_json::json!({
+            "operation": "start",
+            "receiver_id": "synthetic",
+            "source": { "kind": "panel", "id": "p-1" }
+        }))
+        .expect("object source");
+        let from_str: CastInput = serde_json::from_value(serde_json::json!({
+            "operation": "start",
+            "receiver_id": "synthetic",
+            "source": r#"{"kind":"panel","id":"p-1"}"#
+        }))
+        .expect("string source");
+        assert!(matches!(
+            (&from_obj.into_operation(), &from_str.into_operation()),
+            (
+                CastOperation::Start { source: a, .. },
+                CastOperation::Start { source: b, .. }
+            ) if a == b && *a == CastSource::Panel { id: "p-1".into() }
+        ));
+
+        for bad in ["not-json", "123", "[]", r#"{"kind":"panel","id":"p-1","extra":1}"#] {
+            assert!(
+                serde_json::from_value::<CastInput>(serde_json::json!({
+                    "operation": "start",
+                    "receiver_id": "synthetic",
+                    "source": bad
+                }))
+                .is_err(),
+                "source should reject {bad}"
+            );
+        }
     }
 }

@@ -10,7 +10,7 @@ mod route_dispatch;
 use horizon_core::browser::manifest::route::{RouteOperation, RouteOutcome};
 use horizon_core::browser::manifest::{
     self, AgentIdentity, HOST_INSTANCE_ENV,
-    cast::{self, CastOperation, CastOutcome},
+    cast::{self, CastInput, CastOperation, CastOutcome},
     device::{self, DevicePanelInput, Operation, Outcome},
     live_host::{self, LiveHostResolution, PANEL_ACTOR_ENV},
     machine::{self, MachineOperation, MachineOutcome},
@@ -155,8 +155,8 @@ impl HorizonMcpServer {
         name = "cast",
         description = "Cast a Horizon panel or workspace from the calling agent's workspace, or the main Horizon window, to a discovered modern Apple TV. Linux only. Discover is asynchronous: poll status for results. One session per TV; separate TVs may cast concurrently. Sources lists typed sources and requires_user_approval. The application source shares the main window and its own dialogs, excluding the desktop and detached windows. A workspace agent can start it only after the person grants that workspace access in the Cast picker; agents cannot grant themselves access. The grant is volatile and revocable. Revoke stops agent-controlled application casts. Paired lists remembered TVs, including offline devices, without keys. Forget deletes one receiver's saved pairing and is refused while that TV has an active session. Start reuses saved pairing; poll status and immediately notify the user when state is pin_required, then submit their onscreen code with pair. If saved pairing is rejected, explicitly forget it before starting a fresh pairing. Landscape and portrait are selected at start. Set resolution to 720p, 1080p (default), or 4k; status reports the selected resolution. Higher resolution cannot restore detail absent from the visible source. Stop is receiver-specific and idempotent. Socket transmission does not prove TV display. No desktop or arbitrary application capture."
     )]
-    async fn cast(&self, Parameters(input): Parameters<CastOperation>) -> Result<Json<CastOutcome>, String> {
-        let outcome = dispatch_cast_for(&self.caller, input).await?;
+    async fn cast(&self, Parameters(input): Parameters<CastInput>) -> Result<Json<CastOutcome>, String> {
+        let outcome = dispatch_cast_for(&self.caller, input.into_operation()).await?;
         if let Some(error) = &outcome.error {
             return Err(error.clone());
         }
@@ -758,6 +758,20 @@ mod tests {
         assert!(!schemas.contains("browser_ws"));
         assert!(!schemas.contains("manifest_path"));
         assert!(!schemas.contains("cdp_endpoint"));
+
+        for (tool_name, nested_props) in [("device_panel", &["ssh", "identity"][..]), ("cast", &["source"][..])] {
+            let tool = server.get_tool(tool_name).expect("registered tool");
+            let schema = serde_json::Value::Object((*tool.input_schema).clone());
+            assert_eq!(schema["type"], "object", "{tool_name} root type");
+            assert!(schema.get("$ref").is_none(), "{tool_name} must not have root $ref");
+            let props = schema["properties"].as_object().expect("tool properties");
+            assert_eq!(props["operation"]["type"], "string", "{tool_name} operation type");
+            for prop in nested_props {
+                let reference = props[*prop]["$ref"].as_str().expect("nested object reference");
+                let name = reference.strip_prefix("#/$defs/").expect("local definition");
+                assert_eq!(schema["$defs"][name]["type"], "object", "{tool_name} {prop} definition");
+            }
+        }
     }
 
     #[cfg(unix)]
