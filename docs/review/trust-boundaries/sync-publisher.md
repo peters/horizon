@@ -153,8 +153,6 @@ input.
        `Library/Keychains`);
      - cloud accounts (`.aws`, `.azure`, `.kube`, `.docker`, `.config/gcloud`,
        `.config/gh`, `.config/hcloud`, `.runpod`);
-     - the sign-in folders of coding agents (`.claude`, `.claude.json`,
-       `.codex`, `.gemini`, `.grok`, `.pi`, `.config/claude*`);
      - browser and mail profiles, also those of snap and Flatpak packages and
        of macOS (`.mozilla`, `.librewolf`, `.thunderbird`,
        `.config/google-chrome*`, `.config/chromium*`, `.config/BraveSoftware`,
@@ -166,6 +164,15 @@ input.
        `.config/horizon*`, `.cache/horizon`, `Library/Caches/horizon`,
        `Library/Application Support/horizon*`);
      - the trash (`.Trash`, `.local/share/Trash`).
+     The folders of coding agents (`.claude`, `.claude.json`, `.codex`,
+     `.gemini`, `.grok`, `.pi`, `.config/claude*`) are not in the list, and
+     the home serves from them. An agent keeps and prints pictures there, and
+     that is the main use of the fetch. These folders also hold the sign-in
+     files of the agent. Four checks guard those files: the first bytes must
+     be those of a PNG, JPEG, GIF, WebP or PDF file (a JSON or text file of
+     credentials is refused by its type), the panel must show the full path,
+     the file must be a regular file of the home user, and it must be
+     `20 MiB` or smaller.
      The check uses the real path after `canonicalize`, so a link cannot give
      a refused folder a different name. It ignores ASCII case, and it refuses
      the entry and all that is below it. A path with a part that is not a

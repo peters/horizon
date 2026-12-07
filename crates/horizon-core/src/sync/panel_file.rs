@@ -657,6 +657,8 @@ mod tests {
         let own = put(node.join(folder("panel-1")).join(&name));
         let served = [
             put(home.join(".config/app/shot.png")),
+            // An agent keeps the pictures that it prints in its own folder.
+            put(home.join(".claude/image-cache/shot.png")),
             put(home.join("work/.hidden.png")),
             put(home.join("project/.github/logo.png")),
             own.clone(),
@@ -684,8 +686,11 @@ mod tests {
             // The other cache files of Horizon.
             put(uploads.with_file_name("shot.png")),
         ];
+        // A sign-in file of an agent is not a picture or a PDF file, so the type check refuses it.
+        let credentials = home.join(".claude/.credentials.json");
+        fs::write(&credentials, br#"{"token":"synthetic"}"#).expect("json");
         let expected = uniform_refusal("home-1", "panel-1", 1);
-        for path in &refused {
+        for path in refused.iter().chain([&credentials]) {
             let chunk = svc.handle_request(&mk_req(1, path.to_string_lossy()), true, true);
             assert_eq!(chunk, expected, "{}", path.display());
         }

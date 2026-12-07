@@ -108,7 +108,7 @@ hub refuse all disallowed requests.
 
 1. Run `cargo nextest run -p horizon-core -- sync_upload sync_file_refuse_list serves_dot_folders`.
 
-   Result: All tests pass. The upload folder is private and in the cache folder of the user. An upload older than 7 days leaves the folder when the next upload arrives, and a newer file stays. A file that does not fit in the size limit or the entry limit is refused. The folder of a panel that left the home goes away after the grace time, and a folder with a foreign file stays. The folder of earlier versions empties itself by age. Each group of the refuse list refuses its paths, and a different dot folder is served. A request gets a complete upload of its own panel only.
+   Result: All tests pass. The upload folder is private and in the cache folder of the user. An upload older than 7 days leaves the folder when the next upload arrives, and a newer file stays. A file that does not fit in the size limit or the entry limit is refused. The folder of a panel that left the home goes away after the grace time, and a folder with a foreign file stays. The folder of earlier versions empties itself by age. Each group of the refuse list refuses its paths, and a different dot folder is served. A picture in the folder of a coding agent is served, and a JSON file there is refused by its type. A request gets a complete upload of its own panel only.
 
 For a cross-machine run, use the candidate home and an away device that declares the transfer capability. Use a test panel and a sample image or PDF.
 

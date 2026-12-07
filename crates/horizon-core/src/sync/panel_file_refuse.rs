@@ -4,6 +4,10 @@
 //! the home user, also from a folder with a name that starts with a dot. The list names the places where a
 //! program keeps a secret or the private data of the person, so that a path in panel output cannot get a file
 //! out of them.
+//!
+//! The folders of coding agents (`.claude`, `.codex` and the like) are not in the list. An agent keeps and prints
+//! pictures there, and that is the main use of the fetch. The sign-in files in those folders are not pictures or
+//! PDF files, so the type check refuses them.
 
 use std::path::{Component, Path};
 
@@ -37,18 +41,6 @@ const REFUSED_BELOW_HOME: &[(&str, &[&[&str]])] = &[
             &[".config", "gh"],
             &[".config", "hcloud"],
             &[".runpod"],
-        ],
-    ),
-    (
-        "agent_accounts",
-        &[
-            &[".claude"],
-            &[".claude.json"],
-            &[".codex"],
-            &[".gemini"],
-            &[".grok"],
-            &[".pi"],
-            &[".config", "claude*"],
         ],
     ),
     (
@@ -165,18 +157,7 @@ mod tests {
     }
 
     #[test]
-    fn sync_file_refuse_list_keeps_agent_and_horizon_folders_closed() {
-        for path in [
-            ".claude/image-cache/a.png",
-            ".claude.json",
-            ".codex/a.png",
-            ".gemini/antigravity-cli/a.png",
-            ".grok/a.png",
-            ".pi/agent/a.png",
-            ".config/claude-code/a.png",
-        ] {
-            assert_eq!(group(path), Some("agent_accounts"), "{path}");
-        }
+    fn sync_file_refuse_list_keeps_horizon_folders_and_the_trash_closed() {
         for path in [
             ".horizon/a.png",
             ".horizon-panel-files/panel-1/a.png",
@@ -228,6 +209,14 @@ mod tests {
     fn sync_file_refuse_list_lets_other_dot_folders_through() {
         for path in [
             "shot.png",
+            // The folders of coding agents hold the pictures that an agent prints.
+            ".claude/image-cache/a.png",
+            ".claude.json",
+            ".codex/a.png",
+            ".gemini/antigravity-cli/a.png",
+            ".grok/a.png",
+            ".pi/agent/a.png",
+            ".config/claude-code/a.png",
             "project/.github/logo.png",
             ".config/app/shot.png",
             ".cache/thumbnails/large/a.png",
