@@ -57,6 +57,20 @@ struct PanelTrack {
     coalescer: OutputCoalescer,
 }
 
+impl PanelTrack {
+    fn has_pending_history(&self) -> bool {
+        !self.grid.alt_screen && self.sent.1 < self.grid.tail_line_no
+    }
+
+    fn needs_initial_or_epoch(&self) -> bool {
+        !self.has_published || self.grid.epoch == 0 || self.sent.0 != self.grid.epoch
+    }
+
+    fn has_pending_export(&self) -> bool {
+        self.has_pending_history() || self.sent.2 < self.grid.screen_rev || self.needs_initial_or_epoch()
+    }
+}
+
 /// What the last summary publish held: workspaces, panels, machines and the agent model catalog generation.
 type PublishSignature = (
     Vec<WorkspaceSummary>,
@@ -326,7 +340,7 @@ impl SessionCtx<'_> {
         let all_panels = cat.panels.iter().map(|p| p.summary.panel_id.as_str());
         let now = Instant::now();
         self.rt.panel_files.keep_uploads(&self.cfg.node_id, all_panels, now);
-        let (exports, next_wake) = session::collect_terminal_exports(self, &panels, now);
+        let (exports, mut next_wake) = session::collect_terminal_exports(self, &panels, now);
 
         let (panel_summaries, sig_panels) = build_panel_summaries(&self.cfg.node_id, &panels, &self.rt.panels);
         let machines = build_machine_summaries(&self.cfg.node_id, &cat.machines);
@@ -377,6 +391,9 @@ impl SessionCtx<'_> {
             if let Some(t) = self.rt.panels.get_mut(&panel_id) {
                 (t.has_published, pub_ep) = (true, t.grid.epoch);
                 t.sent = (pub_ep, next_line, sent_scr.unwrap_or(t.sent.2));
+                if t.has_pending_export() {
+                    next_wake = Some(next_wake.map_or(now, |prev| prev.min(now)));
+                }
             }
             self.rt.record_epoch(&panel_id, pub_ep);
         }
@@ -1171,5 +1188,38 @@ mod tests {
         });
         rt.flush_pending_prompt_submits(now + Duration::from_millis(250), Some(&cat));
         assert!(rt.pending_prompt_submits.is_empty());
+    }
+
+    #[test]
+    fn panel_track_pending_export_covers_scrollback_screen_and_epoch() {
+        let mut t = PanelTrack {
+            has_published: true,
+            sent: (2, 100, 5),
+            ..PanelTrack::default()
+        };
+        t.grid.epoch = 2;
+        t.grid.tail_line_no = 100;
+        t.grid.screen_rev = 5;
+        assert!(!t.has_pending_export());
+
+        // Pending scrollback after a partial export wakes on the primary screen, not alt screen.
+        t.grid.tail_line_no = 2_500;
+        assert!(t.has_pending_export());
+        t.grid.alt_screen = true;
+        assert!(!t.has_pending_export());
+        t.grid.alt_screen = false;
+        t.grid.tail_line_no = 100;
+
+        // Pending screen snapshot wakes.
+        t.grid.screen_rev = 6;
+        assert!(t.has_pending_export());
+        t.grid.screen_rev = 5;
+
+        // Epoch change or unpublished state wakes.
+        t.grid.epoch = 3;
+        assert!(t.has_pending_export());
+        t.grid.epoch = 2;
+        t.has_published = false;
+        assert!(t.has_pending_export());
     }
 }

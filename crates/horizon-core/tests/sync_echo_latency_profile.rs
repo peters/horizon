@@ -666,3 +666,111 @@ fn sync_echo_long_haul_profile() {
     assert!(publisher.shutdown(Duration::from_secs(2)));
     drop(hub);
 }
+
+#[test]
+fn sync_scrollback_catchup_wakes_after_partial_export_without_idle_delay() {
+    const SCROLLBACK_TARGET: usize = 24_000;
+    const BURST_LINES: usize = 24_020;
+
+    let dir = tempdir().expect("tempdir");
+    let hub_db = dir.path().join("hub.sqlite");
+    let mut hub_cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), hub_db);
+    // Use a flush interval longer than the publisher's 1 s idle cap so hub
+    // PanelSyncRequest replies cannot mask a missing publisher wake.
+    hub_cfg.flush_interval = ms(1_200);
+    let hub = start_hub(&hub_cfg).expect("start hub");
+
+    let shell_cmd = format!("seq -f 'HIST:%05g' 1 {BURST_LINES}; printf 'DONE_BURST\\n'; exec sleep 60");
+    let pty = Terminal::spawn(TerminalSpawnOptions {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), shell_cmd],
+        cwd: None,
+        rows: 10,
+        cols: 60,
+        cell_width: 8,
+        cell_height: 16,
+        scrollback_limit: SCROLLBACK_TARGET,
+        window_id: 1,
+        replay_bytes: Vec::new(),
+        env: HashMap::new(),
+        kitty_keyboard: false,
+    })
+    .expect("spawn pty");
+    let pty_handle = pty.sync_handle();
+    assert!(
+        wait_until(Duration::from_secs(10), || pty_handle
+            .contains_output_text("DONE_BURST")),
+        "PTY did not finish producing initial scrollback burst"
+    );
+    // Let any final PTY bytes settle so the publisher sees pure silence after the first export.
+    sleep(ms(100));
+
+    let pub_tok = hub
+        .with_store(|st| st.issue_device("dev-home", "home-a", DeviceRole::Full, "home-a", unix_now_ms()))
+        .expect("issue pub")
+        .bearer_token;
+    let mut pub_cfg = SyncPublisherConfig::new(
+        &format!("ws://{}/sync", hub.local_addr()),
+        &pub_tok,
+        "dev-home",
+        "home-a",
+        "home-a",
+    );
+    pub_cfg.poll_interval = PRODUCTION_POLL_INTERVAL;
+    let mut publisher = SyncPublisher::start(pub_cfg).expect("start publisher");
+    let mut ws = SyncWorkspaceSummary::default();
+    (ws.workspace_id, ws.name, ws.cwd) = ("ws-1".into(), "work".into(), "/tmp".into());
+    let panel_reg = SyncPanelRegistration::new("p-1", "ws-1", "shell", SyncPanelKind::Shell, Some(pty_handle));
+    let mut cat = SyncNodeCatalog::default();
+    (cat.workspaces, cat.panels) = (vec![ws], vec![panel_reg]);
+    publisher.set_catalog(cat);
+
+    let sub_tok = hub
+        .with_store(|st| st.issue_device("dev-away", "Away", DeviceRole::Full, "", unix_now_ms()))
+        .expect("issue sub")
+        .bearer_token;
+    let mut sub_cfg = SyncSubscriberConfig::new(
+        &format!("ws://{}/sync", hub.local_addr()),
+        SyncSubscriberAuth::bearer(&sub_tok),
+        dir.path().join("sub.sqlite"),
+        "dev-away",
+        "Away",
+        DeviceRole::Full,
+    );
+    sub_cfg.poll_interval = PRODUCTION_POLL_INTERVAL;
+    let mut sub = SyncSubscriber::start(sub_cfg).expect("start subscriber");
+
+    let (_mirror_term, mirror_handle) = Terminal::spawn_synced_mirror(10, 60, SCROLLBACK_TARGET);
+    sub.attach_mirror("home-a", "p-1", &mirror_handle);
+    sub.set_visible_panels(vec![PanelRef {
+        node_id: "home-a".into(),
+        panel_id: "p-1".into(),
+    }]);
+
+    let started = Instant::now();
+    let target_u64 = u64::try_from(SCROLLBACK_TARGET).expect("u64");
+    let caught_up = wait_until(Duration::from_secs(3), || {
+        sub.panel_mirror("home-a", "p-1").is_some_and(|m| {
+            m.tail_line_no() >= target_u64
+                && m.scrollback().back().is_some_and(|l| l.contains("HIST:240"))
+                && m.screen()
+                    .is_some_and(|s| s.lines.iter().any(|l| l.contains("DONE_BURST")))
+        })
+    });
+    let elapsed = started.elapsed();
+    let observed = sub
+        .panel_mirror("home-a", "p-1")
+        .map(|m| (m.tail_line_no(), m.scrollback().len(), m.scrollback().back().cloned()));
+    println!(
+        "SCROLLBACK_CATCHUP elapsed_ms={:.1} caught_up={caught_up} observed={observed:?}",
+        dur_ms(elapsed)
+    );
+    assert!(
+        caught_up,
+        "scrollback mirror did not reach {SCROLLBACK_TARGET} lines within 3 s (elapsed={elapsed:?}, observed={observed:?})"
+    );
+
+    assert!(sub.shutdown(Duration::from_secs(2)));
+    assert!(publisher.shutdown(Duration::from_secs(2)));
+    drop(hub);
+}

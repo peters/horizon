@@ -122,9 +122,8 @@ pub(super) fn collect_terminal_exports(
         if is_new {
             term.output_wake.attach_sync_wake(ctx.sync_wake);
         }
-        let pend_hist = !t.grid.alt_screen && t.sent.1 < t.grid.tail_line_no;
-        let initial_or_epoch = !t.has_published || t.grid.epoch == 0 || t.sent.0 != t.grid.epoch;
-        let has_change = t.last_gen != Some(cur_gen) || pend_hist || t.sent.2 < t.grid.screen_rev;
+        let initial_or_epoch = t.needs_initial_or_epoch();
+        let has_change = t.last_gen != Some(cur_gen) || t.has_pending_history() || t.sent.2 < t.grid.screen_rev;
         let should_export = if initial_or_epoch {
             t.coalescer.mark_exported(now);
             true

@@ -114,7 +114,7 @@ The away device renders them in a PTY-less terminal in `crates/horizon-core/src/
 
 To keep keystroke echo responsive without polling (`SYNC-109`), both `horizon-sync-sub` and
 `horizon-sync-pub` use `mio::Poll` with a per-session `mio::Waker` (`crates/horizon-core/src/sync/ws_poll.rs`).
-Queued inputs, catalog updates, and PTY output wake the session immediately, while idle sessions
+Queued inputs, catalog updates, PTY output, and pending scrollback after a partial export wake the session immediately, while idle sessions
 sleep up to 1 second between periodic checks. On the home, `OutputWakeState` signals the publisher
 once per dirty transition per panel, and `OutputCoalescer` (`crates/horizon-core/src/sync/output_coalesce.rs`)
 exports the first change after a quiet period of at least `poll_interval` immediately (`FIRST_OUTPUT_COALESCE`)
