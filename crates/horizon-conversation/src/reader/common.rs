@@ -37,6 +37,85 @@ pub(crate) fn strip_left(s: &str, max_count: usize) -> &str {
     &s[count..]
 }
 
+/// Specification of a leading border, rail, band, or marker prefix to remove
+/// at a single visible cut position shared by plain and raw line forms.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum PrefixKind<'a> {
+    /// Fixed number of leading padding spaces (such as a full-row band or
+    /// result continuation indent).
+    Padding { max_spaces: usize },
+    /// Leading indent + border, rail, or hook glyph + fixed padding spaces.
+    Marker {
+        max_indent: usize,
+        glyphs: &'a [char],
+        require_space_after_glyph: bool,
+        max_padding: usize,
+    },
+}
+
+/// Single cut position returned by [`cut_line_prefix`].
+///
+/// Both the plain text (`body == &plain[cut..]`) and the raw ANSI line
+/// (`strip_raw_prefix_matching(raw, &plain[..cut])`) are sliced at `cut`,
+/// keeping relative indentation beyond the fixed prefix intact and identical
+/// across both forms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PrefixCut<'a> {
+    /// Byte offset in `plain` where the remaining body begins.
+    pub cut: usize,
+    /// Remaining slice `&plain[cut..]`.
+    pub body: &'a str,
+}
+
+impl<'a> PrefixCut<'a> {
+    /// Slice the plain and raw forms of a line at the exact same visible prefix.
+    #[must_use]
+    pub fn split_plain_and_raw(&self, plain: &str, terminal_line: &TerminalLine, skip_raw: bool) -> (&'a str, String) {
+        let raw = if skip_raw {
+            String::new()
+        } else {
+            strip_raw_prefix_matching(terminal_line.raw(), &plain[..self.cut])
+        };
+        (self.body, raw)
+    }
+}
+
+/// Remove a rail, band, border, or marker prefix from `plain` and return the
+/// single cut position to use for both the plain and raw forms of the line.
+#[must_use]
+pub(crate) fn cut_line_prefix<'a>(plain: &'a str, kind: PrefixKind<'_>) -> Option<PrefixCut<'a>> {
+    match kind {
+        PrefixKind::Padding { max_spaces } => {
+            let body = strip_left(plain, max_spaces);
+            let cut = plain.len() - body.len();
+            Some(PrefixCut { cut, body })
+        }
+        PrefixKind::Marker {
+            max_indent,
+            glyphs,
+            require_space_after_glyph,
+            max_padding,
+        } => {
+            let indent = plain.bytes().take_while(|&b| b == b' ').count();
+            if indent > max_indent {
+                return None;
+            }
+            let after_indent = &plain[indent..];
+            let first = after_indent.chars().next()?;
+            if !glyphs.contains(&first) {
+                return None;
+            }
+            let after_glyph = &after_indent[first.len_utf8()..];
+            if require_space_after_glyph && !after_glyph.is_empty() && !after_glyph.starts_with(' ') {
+                return None;
+            }
+            let body = strip_left(after_glyph, max_padding);
+            let cut = plain.len() - body.len();
+            Some(PrefixCut { cut, body })
+        }
+    }
+}
+
 /// Trim and truncate a tool argument to [`MAX_TOOL_ARGUMENT_CHARS`] characters plus `…`.
 #[must_use]
 pub(crate) fn truncate_argument(arg: &str) -> String {
@@ -609,17 +688,12 @@ impl ActiveBlock {
                 plain: p_lines,
                 raw: r_lines,
             } => {
-                if p_lines.len() < ReaderLimits::MAX_RESULT_LINES {
-                    let plain_part = strip_left(plain, 5);
-                    let prefix_len = plain.len() - plain_part.len();
+                if p_lines.len() < ReaderLimits::MAX_RESULT_LINES
+                    && let Some(cut) = cut_line_prefix(plain, PrefixKind::Padding { max_spaces: 5 })
+                {
+                    let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, on_answer.is_some());
                     p_lines.push(clamp_utf8(plain_part, ReaderLimits::MAX_TEXT_BYTES).to_owned());
-                    let raw_line = if on_answer.is_none() {
-                        let stripped = strip_raw_prefix_matching(terminal_line.raw(), &plain[..prefix_len]);
-                        clamp_utf8(&stripped, ReaderLimits::MAX_TEXT_BYTES).to_owned()
-                    } else {
-                        String::new()
-                    };
-                    r_lines.push(raw_line);
+                    r_lines.push(clamp_utf8(&raw_line, ReaderLimits::MAX_TEXT_BYTES).to_owned());
                 }
             }
         }

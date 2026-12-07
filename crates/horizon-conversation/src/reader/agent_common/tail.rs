@@ -87,7 +87,7 @@ pub(crate) fn drop_agent_tail(terminal_slice: &[TerminalLine], plain_slice: &[St
         if trimmed_cut > 0 && is_heavy_rail(&plain_slice[trimmed_cut - 1]) {
             let top = walk_up_heavy(trimmed_cut);
             let inner: Vec<&str> = (top..trimmed_cut)
-                .map(|i| strip_heavy_border(&plain_slice[i]).0)
+                .map(|i| trim_spaces(strip_heavy_border(&plain_slice[i]).body))
                 .filter(|s| !s.is_empty())
                 .collect();
             if inner.is_empty() || inner.last().is_some_and(|s| s.contains(" · ")) {

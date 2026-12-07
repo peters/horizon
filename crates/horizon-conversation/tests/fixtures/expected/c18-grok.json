@@ -96,7 +96,7 @@
       "id": 11,
       "kind": "result",
       "plainLines": [
-        "Handle with care."
+        " Handle with care."
       ],
       "rawLines": [
         " \u001b[32mHandle with care.\u001b[0m"

@@ -6,7 +6,8 @@ pub(crate) mod tail;
 use std::collections::BTreeMap;
 
 use crate::reader::common::{
-    ActiveBlock, has_ellipsis_word, parse_status, strip_left, trim_spaces, truncate_argument, update_fence,
+    ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, has_ellipsis_word, parse_status, trim_spaces,
+    truncate_argument, update_fence,
 };
 use crate::reader::input::{
     CellAttributes, ReaderLimits, TerminalColor, TerminalLine, clamp_utf8, display_width, is_zero_width,
@@ -316,9 +317,10 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
             }
             return;
         }
-        self.start_prose(true, &first.1, &terminal_slice[first.0], false, first_id);
+        self.start_prose(true, trim_spaces(&first.1), &terminal_slice[first.0], false, first_id);
         for row in &rows[1..] {
-            if row.1.is_empty() {
+            let trimmed = trim_spaces(&row.1);
+            if trimmed.is_empty() {
                 if let Some(active) = self.active.as_mut() {
                     active.append_blank();
                 }
@@ -329,7 +331,7 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
                     None
                 };
                 if let Some(active) = self.active.as_mut() {
-                    active.append_prose(&row.1, line_for_para, false, None, None);
+                    active.append_prose(trimmed, line_for_para, false, None, None);
                 }
             }
         }
@@ -475,46 +477,40 @@ fn thin_bar_is_styled(line: &TerminalLine) -> bool {
     true
 }
 
+const HEAVY_RAIL_PREFIX: PrefixKind<'static> = PrefixKind::Marker {
+    max_indent: MAX_RAIL_INDENT,
+    glyphs: &['┃'],
+    require_space_after_glyph: false,
+    max_padding: 2,
+};
+
+const AGENT_RESULT_HOOK_PREFIX: PrefixKind<'static> = PrefixKind::Marker {
+    max_indent: MAX_RESULT_HOOK_INDENT,
+    glyphs: &['└', '⎿'],
+    require_space_after_glyph: true,
+    max_padding: 2,
+};
+
 /// Return `true` when `plain` starts with a `┃` rail within [`MAX_RAIL_INDENT`] leading spaces.
 #[must_use]
 pub(crate) fn is_heavy_rail(plain: &str) -> bool {
-    let indent = plain.bytes().take_while(|&b| b == b' ').count();
-    indent <= MAX_RAIL_INDENT && plain[indent..].starts_with('┃')
+    cut_line_prefix(plain, HEAVY_RAIL_PREFIX).is_some()
 }
 
-/// Strip a leading `┃` rail and up to two spaces, returning `(trimmed_body, raw_prefix_len)`.
+/// Cut a leading `┃` rail (within [`MAX_RAIL_INDENT`] spaces) and up to two
+/// fixed padding spaces, returning the single [`PrefixCut`] used for both plain
+/// and raw forms while preserving any extra indentation beyond the padding.
 #[must_use]
-pub(crate) fn strip_heavy_border(plain: &str) -> (&str, usize) {
-    let indent = plain.bytes().take_while(|&b| b == b' ').count();
-    if let Some(rest) = plain[indent..].strip_prefix('┃') {
-        let after_two = strip_left(rest, 2);
-        let raw_prefix_len = plain.len() - after_two.len();
-        (trim_spaces(after_two), raw_prefix_len)
-    } else {
-        (trim_spaces(plain), 0)
-    }
+pub(crate) fn strip_heavy_border(plain: &str) -> PrefixCut<'_> {
+    cut_line_prefix(plain, HEAVY_RAIL_PREFIX).unwrap_or(PrefixCut { cut: 0, body: plain })
 }
 
-/// Parse a leading `└` or `⎿` result hook line within [`MAX_RESULT_HOOK_INDENT`] spaces,
-/// returning `(body, prefix_byte_len)` where `plain[prefix_byte_len..] == body`.
+/// Cut a leading `└` or `⎿` result hook line within [`MAX_RESULT_HOOK_INDENT`]
+/// spaces and up to two fixed padding spaces, returning the single [`PrefixCut`]
+/// used for both plain and raw forms.
 #[must_use]
-pub(crate) fn parse_result_hook(plain: &str) -> Option<(&str, usize)> {
-    let indent = plain.bytes().take_while(|&b| b == b' ').count();
-    if indent > MAX_RESULT_HOOK_INDENT {
-        return None;
-    }
-    let after_indent = &plain[indent..];
-    let first = after_indent.chars().next()?;
-    if first != '└' && first != '⎿' {
-        return None;
-    }
-    let after = &after_indent[first.len_utf8()..];
-    if !after.is_empty() && !after.starts_with(' ') {
-        return None;
-    }
-    let stripped = strip_left(after, 2);
-    let prefix_len = plain.len() - stripped.len();
-    Some((stripped, prefix_len))
+pub(crate) fn parse_result_hook(plain: &str) -> Option<PrefixCut<'_>> {
+    cut_line_prefix(plain, AGENT_RESULT_HOOK_PREFIX)
 }
 
 /// Return the uniform non-default background color when a pre-parsed line is a
@@ -646,10 +642,10 @@ pub(crate) fn split_verb_arg(text: &str, verbs: &[&str], require_arg: bool) -> O
 /// Trim leading and trailing empty rows from a collected box span.
 #[must_use]
 pub(crate) fn trim_empty_rows(rows: &[(usize, String, String)]) -> &[(usize, String, String)] {
-    let Some(lo) = rows.iter().position(|r| !r.1.is_empty()) else {
+    let Some(lo) = rows.iter().position(|r| !trim_spaces(&r.1).is_empty()) else {
         return &[];
     };
-    let Some(hi) = rows.iter().rposition(|r| !r.1.is_empty()) else {
+    let Some(hi) = rows.iter().rposition(|r| !trim_spaces(&r.1).is_empty()) else {
         return &[];
     };
     &rows[lo..=hi]

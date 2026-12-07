@@ -9,12 +9,14 @@ use crate::reader::agent_common::{
 };
 use crate::reader::claude::is_known_tool_name;
 use crate::reader::common::{
-    ActiveBlock, hide_model_command_echoes, is_border, parse_tool_call, skip_leading_banner, strip_left,
-    strip_raw_prefix_matching, trim_right, trim_spaces,
+    ActiveBlock, PrefixKind, cut_line_prefix, hide_model_command_echoes, is_border, parse_tool_call,
+    skip_leading_banner, strip_left, trim_right, trim_spaces,
 };
 use crate::reader::input::{ReaderLimits, TerminalColor, TerminalLine, TerminalLines};
 use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layout};
 use crate::reader::raw::RawDocument;
+
+const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
 
 struct LineBullet {
     tool_name: Option<String>,
@@ -192,35 +194,22 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             }
             return true;
         }
-        if let Some((text, prefix_len)) = parse_result_hook(plain) {
-            let raw_line = if self.builder.is_dry_run() {
-                String::new()
-            } else {
-                strip_raw_prefix_matching(terminal_line.raw(), &plain[..prefix_len])
-            };
-            self.builder.append_result(text, &raw_line, line_no);
+        if let Some(cut) = parse_result_hook(plain) {
+            let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
+            self.builder.append_result(plain_part, &raw_line, line_no);
             return true;
         }
         if self.kind == AgentKind::Grok && self.tool_has_rail && is_heavy_rail(plain) {
-            let (body, raw_prefix_len) = strip_heavy_border(plain);
-            let raw_line = if self.builder.is_dry_run() {
-                String::new()
-            } else {
-                strip_raw_prefix_matching(terminal_line.raw(), &plain[..raw_prefix_len])
-            };
-            self.builder.append_result(body, &raw_line, line_no);
+            let cut = strip_heavy_border(plain);
+            let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
+            self.builder.append_result(plain_part, &raw_line, line_no);
             return true;
         }
         if self.builder.active.as_ref().is_some_and(ActiveBlock::is_result)
             && (self.kind == AgentKind::Codex || (self.kind == AgentKind::Grok && plain.starts_with("  ")))
+            && let Some(cut) = cut_line_prefix(plain, LINE_RESULT_CONTINUATION_PREFIX)
         {
-            let plain_part = strip_left(plain, 4);
-            let prefix_len = plain.len() - plain_part.len();
-            let raw_line = if self.builder.is_dry_run() {
-                String::new()
-            } else {
-                strip_raw_prefix_matching(terminal_line.raw(), &plain[..prefix_len])
-            };
+            let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
             self.builder.append_result(plain_part, &raw_line, line_no);
             return true;
         }

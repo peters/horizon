@@ -4,8 +4,9 @@ mod blank_marker;
 mod question;
 
 use crate::reader::common::{
-    ActiveBlock, STATUS_GLYPHS, hide_model_command_echoes, is_border, is_empty_prompt_line, is_hint_line, parse_status,
-    parse_tool_call, skip_leading_banner, strip_left, strip_raw_prefix_matching, trim_right, trim_spaces, update_fence,
+    ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, hide_model_command_echoes, is_border,
+    is_empty_prompt_line, is_hint_line, parse_status, parse_tool_call, skip_leading_banner, trim_right, trim_spaces,
+    update_fence,
 };
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::layout::tables::clamp_pipe_table_columns;
@@ -27,22 +28,19 @@ pub(crate) enum ClaudeMarker {
     Status { symbol: String, text: String },
 }
 
+const CLAUDE_RESULT_HOOK_PREFIX: PrefixKind<'static> = PrefixKind::Marker {
+    max_indent: MAX_RESULT_HOOK_INDENT,
+    glyphs: &['⎿'],
+    require_space_after_glyph: true,
+    max_padding: 2,
+};
+
 /// Match a Claude Code `⎿` result hook at the start of `plain` (at most
 /// [`MAX_RESULT_HOOK_INDENT`] leading ASCII spaces, followed by a space or EOL),
-/// returning `(body, prefix_byte_len)` where `plain[prefix_byte_len..] == body`.
+/// returning the single [`PrefixCut`] used for both plain and raw forms.
 #[must_use]
-pub(crate) fn parse_result_hook(plain: &str) -> Option<(&str, usize)> {
-    let indent = plain.bytes().take_while(|&b| b == b' ').count();
-    if indent > MAX_RESULT_HOOK_INDENT {
-        return None;
-    }
-    let after = plain[indent..].strip_prefix('⎿')?;
-    if !after.is_empty() && !after.starts_with(' ') {
-        return None;
-    }
-    let stripped = strip_left(after, 2);
-    let prefix_len = plain.len() - stripped.len();
-    Some((stripped, prefix_len))
+pub(crate) fn parse_result_hook(plain: &str) -> Option<PrefixCut<'_>> {
+    cut_line_prefix(plain, CLAUDE_RESULT_HOOK_PREFIX)
 }
 
 #[must_use]
@@ -176,13 +174,13 @@ impl ClaudeParserState {
             && self.active.as_ref().is_some_and(ActiveBlock::is_result)
         {
             if let Some(block) = self.active.as_mut() {
-                let raw_line = if on_answer.is_none() {
-                    let prefix = &ctx.plain_slice[idx][..*prefix_len];
-                    strip_raw_prefix_matching(terminal_line.raw(), prefix)
-                } else {
-                    String::new()
+                let cut = PrefixCut {
+                    cut: *prefix_len,
+                    body: first_plain,
                 };
-                block.append_result(first_plain, &raw_line);
+                let (plain_part, raw_line) =
+                    cut.split_plain_and_raw(&ctx.plain_slice[idx], terminal_line, on_answer.is_some());
+                block.append_result(plain_part, &raw_line);
             }
             return;
         }
@@ -235,12 +233,11 @@ impl ClaudeParserState {
                 plain: first_plain,
                 prefix_len,
             } => {
-                let raw_line = if on_answer.is_none() {
-                    let prefix = &ctx.plain_slice[idx][..prefix_len];
-                    strip_raw_prefix_matching(terminal_line.raw(), prefix)
-                } else {
-                    String::new()
+                let cut = PrefixCut {
+                    cut: prefix_len,
+                    body: &first_plain,
                 };
+                let (_, raw_line) = cut.split_plain_and_raw(&ctx.plain_slice[idx], terminal_line, on_answer.is_some());
                 self.active = Some(ActiveBlock::Result {
                     plain: vec![first_plain],
                     raw: vec![raw_line],
@@ -465,10 +462,10 @@ pub(crate) fn detect_marker(plain: &str, allow_result: bool) -> Option<ClaudeMar
             Some(ClaudeMarker::Agent(trimmed.to_owned()))
         };
     }
-    if allow_result && let Some((stripped, prefix_len)) = parse_result_hook(plain) {
+    if allow_result && let Some(cut) = parse_result_hook(plain) {
         return Some(ClaudeMarker::Result {
-            plain: stripped.to_owned(),
-            prefix_len,
+            plain: cut.body.to_owned(),
+            prefix_len: cut.cut,
         });
     }
     parse_status(plain).map(|(symbol, text)| ClaudeMarker::Status { symbol, text })

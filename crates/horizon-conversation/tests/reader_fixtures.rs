@@ -238,6 +238,53 @@ fn all_fixtures_match_expected_json() {
 }
 
 #[test]
+fn all_fixture_result_blocks_keep_plain_and_raw_in_sync() {
+    let manifest_path = fixtures_root().join("expected").join("manifest.json");
+    let manifest_text = fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|err| panic!("failed to read {}: {err}", manifest_path.display()));
+    let entries: Vec<ManifestEntry> = serde_json::from_str(&manifest_text).expect("manifest.json must be valid JSON");
+
+    let mut checked_blocks = 0usize;
+    let mut checked_lines = 0usize;
+    for entry in &entries {
+        let Some(kind) = parse_agent_kind(&entry.agent_kind) else {
+            continue;
+        };
+        let input = load_terminal_lines(&entry.file, entry.options.base_line_no, entry.options.view_state_cols);
+        let doc = read(kind, &input);
+        for (block_idx, block) in doc.blocks.iter().enumerate() {
+            if let RawBlockContent::Result { plain_lines, raw_lines } = &block.content {
+                checked_blocks += 1;
+                assert_eq!(
+                    plain_lines.len(),
+                    raw_lines.len(),
+                    "fixture {} (kind={}) block {block_idx} plain/raw length mismatch",
+                    entry.file,
+                    entry.agent_kind,
+                );
+                for (line_idx, (plain, raw)) in plain_lines.iter().zip(raw_lines.iter()).enumerate() {
+                    checked_lines += 1;
+                    // `mark_code` in the shared layout pass inserts the zero-width `CODE_MARK`
+                    // sentinel on syntax-highlighted lines; strip it before comparing visible text.
+                    let plain_visible = plain.strip_prefix(CODE_MARK).unwrap_or(plain);
+                    let stripped_raw = TerminalLine::from_raw(raw)
+                        .text
+                        .trim_end_matches([' ', '\t', '\r', '\u{00A0}'])
+                        .to_owned();
+                    assert_eq!(
+                        stripped_raw, plain_visible,
+                        "fixture {} (kind={}) block {block_idx} line {line_idx}: plain ({plain:?}) != stripped raw ({stripped_raw:?}; raw={raw:?})",
+                        entry.file, entry.agent_kind,
+                    );
+                }
+            }
+        }
+    }
+    assert!(checked_blocks > 0, "expected at least one Result block across fixtures");
+    assert!(checked_lines > 0, "expected at least one Result line across fixtures");
+}
+
+#[test]
 fn reader_never_panics_on_fixture_prefixes_or_random_bytes() {
     let prefix_cases: &[(AgentKind, &str)] = &[
         (AgentKind::Claude, "c1-conversation.txt"),

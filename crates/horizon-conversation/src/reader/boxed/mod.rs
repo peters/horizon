@@ -9,7 +9,7 @@ use crate::reader::agent_common::{
     is_heavy_rail, open_code_composer_bottom_edge, parse_agent_status, split_verb_arg, strip_heavy_border,
 };
 use crate::reader::common::{
-    ActiveBlock, hide_model_command_echoes, is_border, strip_left, strip_raw_prefix_matching, trim_right, trim_spaces,
+    ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, hide_model_command_echoes, is_border, trim_right, trim_spaces,
     update_fence,
 };
 use crate::reader::input::{
@@ -20,6 +20,9 @@ use crate::reader::raw::RawDocument;
 
 /// Maximum leading spaces before an `OpenCode`/Kilo Code inline tool or footer marker.
 const MAX_OPEN_CODE_MARGIN: usize = 5;
+
+/// Fixed 1-column left padding inside a Pi full-row background band.
+const PI_BAND_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 1 };
 
 const PI_TOOL_VERBS: &[&str] = &["bash", "edit", "find", "grep", "ls", "read", "write"];
 
@@ -225,14 +228,10 @@ fn collect_boxes(
             {
                 let rows = (lo..=hi)
                     .map(|i| {
-                        let raw = if skip_raw {
-                            String::new()
-                        } else {
-                            let after_one = strip_left(&plain_slice[i], 1);
-                            let prefix_len = plain_slice[i].len() - after_one.len();
-                            strip_raw_prefix_matching(terminal_slice[i].raw(), &plain_slice[i][..prefix_len])
-                        };
-                        (i, trim_spaces(&plain_slice[i]).to_owned(), raw)
+                        let plain = &plain_slice[i];
+                        let cut = cut_line_prefix(plain, PI_BAND_PREFIX).unwrap_or(PrefixCut { cut: 0, body: plain });
+                        let (body, raw) = cut.split_plain_and_raw(plain, &terminal_slice[i], skip_raw);
+                        (i, body.to_owned(), raw)
                     })
                     .collect();
                 boxes.insert(
@@ -250,20 +249,16 @@ fn collect_boxes(
             while end + 1 < body_end && is_heavy_rail(&plain_slice[end + 1]) {
                 end += 1;
             }
-            let stripped: Vec<(&str, usize)> = (scan..=end).map(|i| strip_heavy_border(&plain_slice[i])).collect();
+            let stripped: Vec<PrefixCut<'_>> = (scan..=end).map(|i| strip_heavy_border(&plain_slice[i])).collect();
             let rows = if let (Some(lo), Some(hi)) = (
-                stripped.iter().position(|(body, _)| !body.is_empty()),
-                stripped.iter().rposition(|(body, _)| !body.is_empty()),
+                stripped.iter().position(|cut| !trim_spaces(cut.body).is_empty()),
+                stripped.iter().rposition(|cut| !trim_spaces(cut.body).is_empty()),
             ) {
                 (lo..=hi)
                     .map(|offset| {
                         let i = scan + offset;
-                        let (body, raw_prefix_len) = stripped[offset];
-                        let raw = if skip_raw {
-                            String::new()
-                        } else {
-                            strip_raw_prefix_matching(terminal_slice[i].raw(), &plain_slice[i][..raw_prefix_len])
-                        };
+                        let cut = stripped[offset];
+                        let (body, raw) = cut.split_plain_and_raw(&plain_slice[i], &terminal_slice[i], skip_raw);
                         (i, body.to_owned(), raw)
                     })
                     .collect()
@@ -309,12 +304,13 @@ fn parse_boxed_format(
     while idx < body_end {
         if let Some(span) = boxes.get(&idx) {
             if let Some(first) = span.rows.first() {
+                let header = trim_spaces(&first.1);
                 let tool = if is_pi {
                     let is_different_bg = user_band_bg.is_some() && span.bg != user_band_bg;
-                    let has_expanded_body = span.rows[1..].iter().any(|r| !r.1.is_empty());
-                    parse_pi_tool_header(&first.1, &terminal_slice[first.0], is_different_bg, has_expanded_body)
+                    let has_expanded_body = span.rows[1..].iter().any(|r| !trim_spaces(&r.1).is_empty());
+                    parse_pi_tool_header(header, &terminal_slice[first.0], is_different_bg, has_expanded_body)
                 } else {
-                    parse_open_code_box_tool(&first.1)
+                    parse_open_code_box_tool(header)
                 };
                 if tool.is_some() {
                     builder.emit_box(&span.rows, terminal_slice, tool);
@@ -325,7 +321,7 @@ fn parse_boxed_format(
                     builder.emit_box(&span.rows, terminal_slice, None);
                 } else if builder.saw_marker {
                     for row in &span.rows {
-                        if row.1.is_empty() {
+                        if trim_spaces(&row.1).is_empty() {
                             if let Some(active) = builder.active.as_mut() {
                                 active.append_blank();
                             }

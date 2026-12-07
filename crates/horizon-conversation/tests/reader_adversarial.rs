@@ -470,6 +470,7 @@ fn boxed_result_with_midline_rail_and_osc8_keeps_plain_and_raw_in_sync() {
         "  ┃  $ git diff",
         "  ┃  diff --git a/f b/f",
         "  ┃  \x1b[32m+  ┃  nested rail\x1b[0m",
+        "  ┃      \x1b[36mprintln!(\"indented\");\x1b[0m",
         "  ┃  \x1b]8;;https://example.com/rail/\u{2503}\x1b\\linked rail\x1b]8;;\x1b\\",
     ];
     let doc = read(AgentKind::OpenCode, &TerminalLines::from_raw_lines(1, lines));
@@ -479,9 +480,17 @@ fn boxed_result_with_midline_rail_and_osc8_keeps_plain_and_raw_in_sync() {
     let RawBlockContent::Result { plain_lines, raw_lines } = &doc.blocks[2].content else {
         panic!("expected Result block, got {:?}", doc.blocks[2].content);
     };
-    assert_eq!(plain_lines, &["diff --git a/f b/f", "+  ┃  nested rail", "linked rail"]);
+    assert_eq!(
+        plain_lines,
+        &[
+            "diff --git a/f b/f",
+            "+  ┃  nested rail",
+            "    println!(\"indented\");",
+            "linked rail",
+        ]
+    );
     assert_result_plain_and_raw_agree(plain_lines, raw_lines);
-    assert!(raw_lines[2].contains("https://example.com/rail/\u{2503}"));
+    assert!(raw_lines[3].contains("https://example.com/rail/\u{2503}"));
 }
 
 #[test]
@@ -569,4 +578,114 @@ fn boxed_code_printing_glyphs_table_cells_and_drawn_box_stay_in_agent_block() {
     assert!(joined.contains("| ▣ | footer |"));
     assert!(joined.contains("┃  indented box inside agent output"));
     assert!(joined.contains("$ indented_code_line"));
+}
+
+#[test]
+fn claude_indented_result_rows_keep_indentation_and_sync_plain_with_raw() {
+    let lines = [
+        "● Bash(cat main.rs)",
+        "  \x1b[2m⎿\x1b[0m  fn main() {",
+        "         \x1b[36mprintln!(\"hi\");\x1b[0m",
+        "  \x1b[2m⎿\x1b[0m      \x1b[32mreturn 0;\x1b[0m",
+        "     }",
+    ];
+    let doc = read(AgentKind::Claude, &TerminalLines::from_raw_lines(1, lines));
+    assert!(doc.has_conversation_form);
+    assert_eq!(doc.blocks.len(), 2);
+
+    let RawBlockContent::Result { plain_lines, raw_lines } = &doc.blocks[1].content else {
+        panic!("expected Result block, got {:?}", doc.blocks[1].content);
+    };
+    assert_eq!(
+        plain_lines,
+        &["fn main() {", "    println!(\"hi\");", "    return 0;", "}"]
+    );
+    assert_result_plain_and_raw_agree(plain_lines, raw_lines);
+}
+
+#[test]
+fn line_format_indented_result_rows_keep_indentation_and_sync_plain_with_raw() {
+    // Codex hook (`└`) + 4-space continuation.
+    let codex_lines = [
+        "› show file",
+        "• Ran cat main.rs",
+        "  \x1b[2m└\x1b[0m  fn main() {",
+        "        \x1b[36mprintln!(\"hi\");\x1b[0m",
+        "    }",
+    ];
+    let codex_doc = read(AgentKind::Codex, &TerminalLines::from_raw_lines(1, codex_lines));
+    let RawBlockContent::Result { plain_lines, raw_lines } = &codex_doc.blocks[2].content else {
+        panic!("expected Codex Result block, got {:?}", codex_doc.blocks);
+    };
+    assert_eq!(plain_lines, &["fn main() {", "    println!(\"hi\");", "}"]);
+    assert_result_plain_and_raw_agree(plain_lines, raw_lines);
+
+    // Grok heavy tool rail (`┃`) + `└` hook.
+    let grok_lines = [
+        "❯ show file",
+        "  ┃ ◆ Read main.rs",
+        "  ┃  fn main() {",
+        "  ┃      \x1b[36mprintln!(\"hi\");\x1b[0m",
+        "  ┃  }",
+        "  \x1b[2m└\x1b[0m      \x1b[32m// trailing indented hook\x1b[0m",
+    ];
+    let grok_doc = read(AgentKind::Grok, &TerminalLines::from_raw_lines(1, grok_lines));
+    let RawBlockContent::Result { plain_lines, raw_lines } = &grok_doc.blocks[2].content else {
+        panic!("expected Grok Result block, got {:?}", grok_doc.blocks);
+    };
+    assert_eq!(
+        plain_lines,
+        &[
+            "fn main() {",
+            "    println!(\"hi\");",
+            "}",
+            "    // trailing indented hook",
+        ]
+    );
+    assert_result_plain_and_raw_agree(plain_lines, raw_lines);
+}
+
+#[test]
+fn boxed_indented_result_rows_keep_indentation_and_sync_plain_with_raw() {
+    // OpenCode / Kilo Code heavy rail (`┃`) tool box.
+    for kind in [AgentKind::OpenCode, AgentKind::KiloCode] {
+        let lines = [
+            "  ┃  show file",
+            "",
+            "  ┃  $ cat main.rs",
+            "  ┃  fn main() {",
+            "  ┃      \x1b[36mprintln!(\"hi\");\x1b[0m",
+            "  ┃  }",
+        ];
+        let doc = read(kind, &TerminalLines::from_raw_lines(1, lines));
+        assert!(doc.has_conversation_form);
+        let RawBlockContent::Result { plain_lines, raw_lines } = &doc.blocks[2].content else {
+            panic!("expected {kind:?} Result block, got {:?}", doc.blocks);
+        };
+        assert_eq!(plain_lines, &["fn main() {", "    println!(\"hi\");", "}"]);
+        assert_result_plain_and_raw_agree(plain_lines, raw_lines);
+    }
+
+    // Pi full-row background band tool box.
+    let user_bg = "\x1b[48;5;236m";
+    let tool_bg = "\x1b[48;5;238m";
+    let pad = " ".repeat(30);
+    let pi_lines = [
+        format!("{user_bg}{pad}\x1b[0m"),
+        format!("{user_bg} show app.py{pad}\x1b[0m"),
+        format!("{user_bg}{pad}\x1b[0m"),
+        String::new(),
+        format!("{tool_bg}{pad}\x1b[0m"),
+        format!("{tool_bg} \x1b[1mread\x1b[22m app.py{pad}\x1b[0m"),
+        format!("{tool_bg} def f():{pad}\x1b[0m"),
+        format!("{tool_bg}     \x1b[32mreturn 1\x1b[39m{pad}\x1b[0m"),
+        format!("{tool_bg}{pad}\x1b[0m"),
+    ];
+    let pi_doc = read(AgentKind::Pi, &TerminalLines::from_raw_lines(1, &pi_lines));
+    assert!(pi_doc.has_conversation_form);
+    let RawBlockContent::Result { plain_lines, raw_lines } = &pi_doc.blocks[2].content else {
+        panic!("expected Pi Result block, got {:?}", pi_doc.blocks);
+    };
+    assert_eq!(plain_lines, &["def f():", "    return 1"]);
+    assert_result_plain_and_raw_agree(plain_lines, raw_lines);
 }
