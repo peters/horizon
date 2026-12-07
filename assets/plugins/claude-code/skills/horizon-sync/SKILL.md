@@ -216,9 +216,10 @@ Notes:
   row of a saved home or the **Local** row to change the board, reopen closed
   mirrors under **Dismissed mirrors**, or click **Unpair `<home>`**. The
   popover also includes **Use this computer as a home**. Before Horizon
-  switches to a local home, it identifies the local board and asks for
-  approval. The local home shares only the local board and keeps saved homes
-  available after **Stop being home**.
+  switches to a local home, it identifies the local board. Below the board
+  description, choose **Cancel** to stay connected or **Start local home**
+  to share only the local board. Saved homes stay available after **Stop
+  being home**.
 - The home sets the initial terminal size from its panel layout. Use **Fit to
   this device** to change the source terminal size for a mirror panel.
 - On a **Full access** device, any close of a mirror panel (title bar `×`,
