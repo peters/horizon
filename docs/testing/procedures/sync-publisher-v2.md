@@ -45,7 +45,7 @@ cargo clippy --locked -p horizon-core --all-targets -- -W clippy::pedantic
    PTY and report `InputOutcome::Delivered`.
 5. **On-demand VNC device frame export and input dispatch (`sync_device`):**
    Verifies zero live frame reads and zero hub cache bytes while
-   `active_watchers == 0`, proportional JPEG downscale and 64-bit FNV-1a
+   `active_watchers == 0`, proportional JPEG downscale and 64-bit word-hash
    unchanged-frame deduplication under `512 KiB`, quality step-down on high-entropy
    frames, and `DeviceAction` coordinate mapping and `RoleDenied` enforcement
    for `view_only` device panels.
