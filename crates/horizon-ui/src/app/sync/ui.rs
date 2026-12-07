@@ -489,6 +489,7 @@ impl HorizonApp {
                             max_fps: if focused { 10 } else { 4 },
                             quality: if focused { 75 } else { 55 },
                             preferred_format: horizon_core::sync::SyncDeviceFrameFormat::Jpeg as i32,
+                            key_frame_epoch: 0,
                         });
                     }
                 }

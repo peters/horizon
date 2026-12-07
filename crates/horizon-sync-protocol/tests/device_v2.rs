@@ -1,15 +1,15 @@
 use prost::Message;
 
 use horizon_sync_protocol::{
-    CAPABILITY_DEVICE_FRAMES_V1, ClientInput, ClientInputPayload, DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction,
-    DeviceActionKind, DeviceFrame, DeviceFrameAck, DeviceFrameFormat, DeviceKeyAction, DevicePanelMeta,
-    DevicePointerAction, DeviceRole, DeviceScrollAction, DeviceTextAction, DeviceWatch, DeviceWatchTarget,
-    EnvelopePayload, InputOutbox, InputOutcome, MAX_DEVICE_ACTION_TTL_MS, MAX_DEVICE_FPS, MAX_DEVICE_FRAME_BYTES,
-    MAX_DEVICE_FRAMEBUFFER_HEIGHT, MAX_DEVICE_FRAMEBUFFER_WIDTH, MAX_DEVICE_PIXELS, MAX_DEVICE_QUALITY,
-    MAX_DEVICE_SCROLL_DELTA, MAX_DEVICE_TEXT_BYTES, MAX_DEVICE_WATCH_TARGETS, MAX_LABEL_CHARS, MIN_DEVICE_FPS,
-    MIN_DEVICE_FRAMEBUFFER_HEIGHT, MIN_DEVICE_FRAMEBUFFER_WIDTH, MIN_DEVICE_QUALITY, NodePublish, PanelKind,
-    PanelSummary, ProtocolValidationError, SyncEnvelope, WireCodecError, aggregate_device_watch_demand,
-    decode_and_sanitize_envelope, decode_envelope, encode_envelope, evaluate_node_input,
+    CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_VIDEO_V1, ClientInput, ClientInputPayload,
+    DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction, DeviceActionKind, DeviceFrame, DeviceFrameAck, DeviceFrameFormat,
+    DeviceKeyAction, DevicePanelMeta, DevicePointerAction, DeviceRole, DeviceScrollAction, DeviceTextAction,
+    DeviceWatch, DeviceWatchTarget, EnvelopePayload, InputOutbox, InputOutcome, MAX_DEVICE_ACTION_TTL_MS,
+    MAX_DEVICE_FPS, MAX_DEVICE_FRAME_BYTES, MAX_DEVICE_FRAMEBUFFER_HEIGHT, MAX_DEVICE_FRAMEBUFFER_WIDTH,
+    MAX_DEVICE_PIXELS, MAX_DEVICE_QUALITY, MAX_DEVICE_SCROLL_DELTA, MAX_DEVICE_TEXT_BYTES, MAX_DEVICE_WATCH_TARGETS,
+    MAX_LABEL_CHARS, MIN_DEVICE_FPS, MIN_DEVICE_FRAMEBUFFER_HEIGHT, MIN_DEVICE_FRAMEBUFFER_WIDTH, MIN_DEVICE_QUALITY,
+    NodePublish, PanelKind, PanelSummary, ProtocolValidationError, SyncEnvelope, WireCodecError,
+    aggregate_device_watch_demand, decode_and_sanitize_envelope, decode_envelope, encode_envelope, evaluate_node_input,
 };
 
 fn roundtrip(payload: EnvelopePayload) -> Result<EnvelopePayload, WireCodecError> {
@@ -51,6 +51,7 @@ fn device_watch_clamping_and_target_limits() {
             max_fps: 60,
             quality: 5,
             preferred_format: 999,
+            key_frame_epoch: 0,
         }],
     };
     let EnvelopePayload::DeviceWatch(clean) = roundtrip(EnvelopePayload::DeviceWatch(watch)).expect("watch") else {
@@ -83,6 +84,7 @@ fn device_watch_clamping_and_target_limits() {
                 max_fps: 5,
                 quality: 70,
                 preferred_format: DeviceFrameFormat::Jpeg as i32,
+                key_frame_epoch: 0,
             })
             .collect(),
     };
@@ -122,6 +124,7 @@ fn device_watch_demand_aggregation_roundtrip() {
                 max_fps: 4,
                 quality: 50,
                 preferred_format: DeviceFrameFormat::Jpeg as i32,
+                key_frame_epoch: 0,
             },
             DeviceWatchTarget {
                 node_id: "node-a".into(),
@@ -131,6 +134,7 @@ fn device_watch_demand_aggregation_roundtrip() {
                 max_fps: 99,
                 quality: 99,
                 preferred_format: DeviceFrameFormat::Unspecified as i32,
+                key_frame_epoch: 0,
             },
         ],
     );
@@ -175,6 +179,8 @@ fn device_frame_and_ack_roundtrip_and_bounds() {
         format: DeviceFrameFormat::Jpeg as i32,
         data: sample_jpeg(4_096),
         captured_at_ms: 12_345,
+        key_frame: false,
+        stream_id: 0,
     };
     assert!(roundtrip(EnvelopePayload::DeviceFrame(valid.clone())).is_ok());
 
@@ -476,4 +482,151 @@ fn device_panel_meta_and_backward_compat_with_older_peers() {
         decode_envelope(&unknown_envelope_tag),
         Err(WireCodecError::EmptyEnvelope)
     ));
+}
+
+#[test]
+fn device_h264_frame_validation_and_watch_roundtrip() {
+    assert_eq!(CAPABILITY_DEVICE_VIDEO_V1, "device-video-v1");
+
+    let valid_4byte = DeviceFrame {
+        node_id: "node-a".into(),
+        panel_id: "dev-1".into(),
+        frame_rev: 1,
+        framebuffer_width: 1_920,
+        framebuffer_height: 1_080,
+        encoded_width: 1_280,
+        encoded_height: 720,
+        format: DeviceFrameFormat::H264 as i32,
+        data: vec![0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1E],
+        captured_at_ms: 12_345,
+        key_frame: true,
+        stream_id: 7,
+    };
+    let EnvelopePayload::DeviceFrame(clean_kf) =
+        roundtrip(EnvelopePayload::DeviceFrame(valid_4byte.clone())).expect("4-byte start code")
+    else {
+        panic!("expected DeviceFrame");
+    };
+    assert!(clean_kf.key_frame);
+    assert_eq!(clean_kf.stream_id, 7);
+
+    // 3-byte Annex B start code delta passes.
+    let valid_3byte = DeviceFrame {
+        frame_rev: 2,
+        data: vec![0x00, 0x00, 0x01, 0x41, 0x9A],
+        key_frame: false,
+        ..valid_4byte.clone()
+    };
+    assert!(roundtrip(EnvelopePayload::DeviceFrame(valid_3byte)).is_ok());
+
+    // Missing Annex B start code rejected.
+    let bad_start = DeviceFrame {
+        data: vec![0x00, 0x00, 0x02, 0x65],
+        ..valid_4byte.clone()
+    };
+    assert!(matches!(
+        roundtrip(EnvelopePayload::DeviceFrame(bad_start)),
+        Err(WireCodecError::Validation(ProtocolValidationError::InvalidPayload(
+            "device_frame.format"
+        )))
+    ));
+
+    // Zero stream_id rejected for H.264.
+    let zero_stream = DeviceFrame {
+        stream_id: 0,
+        ..valid_4byte.clone()
+    };
+    assert!(matches!(
+        roundtrip(EnvelopePayload::DeviceFrame(zero_stream)),
+        Err(WireCodecError::Validation(ProtocolValidationError::InvalidPayload(
+            "device_frame.stream_id"
+        )))
+    ));
+
+    // Zero frame_rev and oversized payload rejected for H.264.
+    assert!(
+        roundtrip(EnvelopePayload::DeviceFrame(DeviceFrame {
+            frame_rev: 0,
+            ..valid_4byte.clone()
+        }))
+        .is_err()
+    );
+    let mut big_h264 = valid_4byte;
+    big_h264.data.resize(MAX_DEVICE_FRAME_BYTES + 1, 0x11);
+    assert!(matches!(
+        roundtrip(EnvelopePayload::DeviceFrame(big_h264)),
+        Err(WireCodecError::Validation(ProtocolValidationError::FieldTooLong(_, _)))
+    ));
+
+    // JPEG rejects non-default key_frame or stream_id.
+    let jpeg_with_kf = DeviceFrame {
+        node_id: "node-a".into(),
+        panel_id: "dev-1".into(),
+        frame_rev: 1,
+        framebuffer_width: 1_920,
+        framebuffer_height: 1_080,
+        encoded_width: 1_280,
+        encoded_height: 720,
+        format: DeviceFrameFormat::Jpeg as i32,
+        data: sample_jpeg(64),
+        captured_at_ms: 1,
+        key_frame: true,
+        stream_id: 0,
+    };
+    assert!(roundtrip(EnvelopePayload::DeviceFrame(jpeg_with_kf.clone())).is_err());
+    assert!(
+        roundtrip(EnvelopePayload::DeviceFrame(DeviceFrame {
+            key_frame: false,
+            stream_id: 1,
+            ..jpeg_with_kf
+        }))
+        .is_err()
+    );
+}
+
+#[test]
+fn device_h264_watch_demand_and_key_frame_epoch() {
+    // DeviceWatchTarget and DeviceWatchDemand roundtrip key_frame_epoch and H.264 aggregation.
+    let t1 = DeviceWatchTarget {
+        node_id: "node-a".into(),
+        panel_id: "dev-1".into(),
+        max_width: 1_280,
+        max_height: 720,
+        max_fps: 15,
+        quality: 75,
+        preferred_format: DeviceFrameFormat::H264 as i32,
+        key_frame_epoch: 3,
+    };
+    let t2 = DeviceWatchTarget {
+        key_frame_epoch: 0,
+        ..t1.clone()
+    };
+    let EnvelopePayload::DeviceWatch(w) = roundtrip(EnvelopePayload::DeviceWatch(DeviceWatch {
+        targets: vec![t1.clone()],
+    }))
+    .expect("watch") else {
+        panic!("expected DeviceWatch");
+    };
+    assert_eq!(w.targets[0].preferred_format, DeviceFrameFormat::H264 as i32);
+    assert_eq!(w.targets[0].key_frame_epoch, 3);
+
+    let all_h264 = aggregate_device_watch_demand("node-a", "dev-1", [&t1, &t2]);
+    assert_eq!(all_h264.format, DeviceFrameFormat::H264 as i32);
+    let mut demand_with_epoch = all_h264;
+    demand_with_epoch.key_frame_epoch = 4;
+    let EnvelopePayload::DeviceWatchDemand(d_clean) =
+        roundtrip(EnvelopePayload::DeviceWatchDemand(demand_with_epoch)).expect("demand")
+    else {
+        panic!("expected DeviceWatchDemand");
+    };
+    assert_eq!(d_clean.format, DeviceFrameFormat::H264 as i32);
+    assert_eq!(d_clean.key_frame_epoch, 4);
+
+    // Mixed H.264 + JPEG watchers aggregate to JPEG.
+    let t_jpeg = DeviceWatchTarget {
+        preferred_format: DeviceFrameFormat::Jpeg as i32,
+        ..t2
+    };
+    let mixed = aggregate_device_watch_demand("node-a", "dev-1", [&t1, &t_jpeg]);
+    assert_eq!(mixed.format, DeviceFrameFormat::Jpeg as i32);
 }

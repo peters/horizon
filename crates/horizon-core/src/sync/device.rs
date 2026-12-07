@@ -208,6 +208,8 @@ impl DeviceFrameExporter {
             format: DeviceFrameFormat::Jpeg as i32,
             data: jpeg,
             captured_at_ms: u64::try_from(current_unix_millis()).unwrap_or(0),
+            key_frame: false,
+            stream_id: 0,
         })
     }
 }
@@ -292,7 +294,10 @@ pub(crate) fn clamp_device_watch_targets(targets: Vec<DeviceWatchTarget>) -> Vec
                 .clamp(MIN_DEVICE_FRAMEBUFFER_HEIGHT, MAX_DEVICE_FRAMEBUFFER_HEIGHT);
             t.max_fps = t.max_fps.clamp(MIN_DEVICE_FPS, MAX_DEVICE_FPS);
             t.quality = t.quality.clamp(MIN_DEVICE_QUALITY, MAX_DEVICE_QUALITY);
-            t.preferred_format = DeviceFrameFormat::Jpeg as i32;
+            t.preferred_format = match DeviceFrameFormat::try_from(t.preferred_format) {
+                Ok(DeviceFrameFormat::H264) => DeviceFrameFormat::H264 as i32,
+                _ => DeviceFrameFormat::Jpeg as i32,
+            };
             clean.push(t);
         }
     }
@@ -524,7 +529,7 @@ pub(crate) fn collect_device_meta_updates(
 
 #[cfg(test)]
 mod tests {
-    use super::rgba_content_hash;
+    use super::*;
 
     #[test]
     fn rgba_content_hash_matches_for_equal_buffers() {
@@ -584,5 +589,35 @@ mod tests {
         assert_ne!(h_3x2, h_2x3);
         assert_ne!(h_3x2, h_1x6);
         assert_ne!(h_2x3, h_1x6);
+    }
+
+    #[test]
+    fn clamp_device_watch_targets_preserves_h264_and_defaults_other_formats_to_jpeg() {
+        let clamped = clamp_device_watch_targets(vec![
+            DeviceWatchTarget {
+                node_id: "node-a".into(),
+                panel_id: "dev-h264".into(),
+                max_width: 1_280,
+                max_height: 720,
+                max_fps: 15,
+                quality: 75,
+                preferred_format: DeviceFrameFormat::H264 as i32,
+                key_frame_epoch: 2,
+            },
+            DeviceWatchTarget {
+                node_id: "node-a".into(),
+                panel_id: "dev-unspec".into(),
+                max_width: 1_280,
+                max_height: 720,
+                max_fps: 10,
+                quality: 70,
+                preferred_format: DeviceFrameFormat::Unspecified as i32,
+                key_frame_epoch: 0,
+            },
+        ]);
+        assert_eq!(clamped.len(), 2);
+        assert_eq!(clamped[0].preferred_format, DeviceFrameFormat::H264 as i32);
+        assert_eq!(clamped[0].key_frame_epoch, 2);
+        assert_eq!(clamped[1].preferred_format, DeviceFrameFormat::Jpeg as i32);
     }
 }
