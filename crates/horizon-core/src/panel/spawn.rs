@@ -577,6 +577,7 @@ fn resolve_agent_launch_command(
         AgentResumeMode::None => launch_args.extend(args),
     }
 
+    let checked_mode = checked_mode.and_then(|mode| mode.for_launch(&launch_args));
     wrap_in_login_shell(&program, checked_mode, &launch_args)
 }
 

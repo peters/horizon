@@ -1348,12 +1348,31 @@ mod tests {
                 is_restore: true,
             },
         );
+        // Codex restores the settings of a saved conversation itself. The
+        // mode could make it exit, so a launch that resumes does not get it.
+        let codex = &args[1];
+        assert!(codex.starts_with("codex "), "{codex}");
+        assert!(codex.ends_with(" --no-alt-screen resume thread-7"), "{codex}");
+        assert!(!codex.contains("--approve-for-me"), "{codex}");
+
+        let (_program, args) = resolve_launch_command(
+            None,
+            vec!["--no-alt-screen".to_string()],
+            None,
+            PanelKind::Codex,
+            AgentLaunchContext {
+                resume: &PanelResume::Fresh,
+                session_binding: None,
+                should_resume_binding: false,
+                is_restore: true,
+            },
+        );
         let codex = &args[1];
         assert!(
             codex.starts_with(&format!("{} ", program_words_for_test(PanelKind::Codex))),
             "{codex}"
         );
-        assert!(codex.ends_with(" --no-alt-screen resume thread-7"), "{codex}");
+        assert!(codex.ends_with(" --no-alt-screen"), "{codex}");
 
         let binding = AgentSessionBinding::new(PanelKind::Claude, "session-42".to_string(), None, None, None);
         let (_program, args) = resolve_launch_command(

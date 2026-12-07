@@ -76,6 +76,8 @@ that Horizon changes only the presets that are equal to an earlier default.
    - OpenCode, KiloCode and Pi get no arguments.
    - No default argument holds `danger`, `yolo`, `bypass`, `skip` or `always`.
    - Arguments that select a mode, and a custom command, stay unchanged.
+     `--profile` and a `-c` override of a mode setting select a mode.
+   - A Codex launch with `resume` or `fork` gets no mode.
 
 ### 6.2 AAM-2: Each start path uses the rule
 
@@ -107,7 +109,9 @@ that Horizon changes only the presets that are equal to an earlier default.
 
    Result: Each test passes for each shell that the computer has. A stand-in
    that knows the mode gets the arguments of the mode. A stand-in that refuses
-   the mode, and a stand-in whose `--help` fails, start without them.
+   the mode, and a stand-in whose `--help` fails, start without them. A
+   stand-in Codex whose configuration names a reviewer starts without them. An
+   owned launch with a continuation brief keeps the check and the brief.
 
 2. Run the test with a real terminal.
 

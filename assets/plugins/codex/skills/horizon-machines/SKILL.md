@@ -55,7 +55,8 @@ tool (`--browser-mcp`).
   program when it has one (`codex --approve-for-me`, `claude --permission-mode
   auto`, `agy --mode auto`, `grok --permission-mode auto`) and the preset
   arguments select no other mode; for Codex and Grok the machine checks
-  `--help` first, so an earlier program starts without the mode. `open_code`,
+  `--help` first, so an earlier program starts without the mode. Codex also
+  starts without it when its `config.toml` sets `approvals_reviewer`. `open_code`,
   `kilo_code`, and `pi` have no such mode and start unchanged. Horizon never
   adds a mode that removes the sandbox or approves everything.
 

@@ -718,11 +718,8 @@ fn a_codex_row_resumes_with_the_subcommand_of_its_program() {
         args[1]
     );
     assert!(
-        args[1].starts_with(&format!(
-            "{} ",
-            crate::agent_auto_mode::program_words_for_test(PanelKind::Codex)
-        )),
-        "the resumed session starts in the automatic mode of its program: {:?}",
+        !args[1].contains("--approve-for-me") && !args[1].contains("$("),
+        "Codex restores the settings of the saved session, and the mode could make it exit: {:?}",
         args[1]
     );
 }

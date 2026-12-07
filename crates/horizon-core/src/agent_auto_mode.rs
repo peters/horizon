@@ -25,12 +25,26 @@ struct AutoMode {
     mode_options: &'static [&'static str],
     /// The settings with which a `-c` override selects such a mode.
     mode_settings: &'static [&'static str],
+    /// The subcommands with which the program can refuse the mode and exit.
+    /// A launch with one of them does not get the mode.
+    refusing_subcommands: &'static [&'static str],
+    /// A shell command that succeeds when the configuration of the program
+    /// already names its reviewer. The launch then does not add the mode. The
+    /// shell of the launch runs it: Horizon does not read that configuration.
+    own_choice: Option<&'static str>,
 }
 
 /// `codex --approve-for-me` (Codex 0.147.0 and later) sends approval requests
 /// to the automatic reviewer and keeps the `workspace-write` sandbox. Codex
 /// refuses the option together with `--sandbox`, `--ask-for-approval` or the
 /// bypass option, and an earlier Codex does not start with it.
+///
+/// Codex makes the option three overrides of its configuration, so it wins
+/// over `config.toml`. When the requirements of an organization forbid the
+/// automatic reviewer, Codex starts with the required reviewer and a warning.
+/// With `resume` or `fork` Codex can exit when it cannot apply the option to
+/// the saved conversation; without the option it restores the settings that
+/// the conversation had.
 const CODEX: AutoMode = AutoMode {
     args: &["--approve-for-me"],
     help_marker: Some("--approve-for-me"),
@@ -43,8 +57,20 @@ const CODEX: AutoMode = AutoMode {
         "--dangerously-bypass-approvals-and-sandbox",
         "--yolo",
         "--full-auto",
+        "--profile",
+        "-p",
     ],
-    mode_settings: &["approval_policy", "approvals_reviewer", "sandbox_mode"],
+    mode_settings: &[
+        "approval_policy",
+        "approvals_reviewer",
+        "sandbox_mode",
+        "default_permissions",
+    ],
+    refusing_subcommands: &["resume", "fork"],
+    own_choice: Some(
+        "grep -q -s -E -e \"^[[:space:]]*approvals_reviewer[[:space:]]*=\" \
+         \"${CODEX_HOME:-$HOME/.codex}/config.toml\" .codex/config.toml",
+    ),
 };
 
 /// `claude --permission-mode auto` (Claude Code 2.1.83 and later) lets a
@@ -54,6 +80,8 @@ const CLAUDE: AutoMode = AutoMode {
     help_marker: None,
     mode_options: &["--permission-mode", "--dangerously-skip-permissions"],
     mode_settings: &[],
+    refusing_subcommands: &[],
+    own_choice: None,
 };
 
 /// `agy --mode auto` approves edits in the workspace and sandboxed commands,
@@ -63,6 +91,8 @@ const AGY: AutoMode = AutoMode {
     help_marker: None,
     mode_options: &["--mode", "--dangerously-skip-permissions"],
     mode_settings: &[],
+    refusing_subcommands: &[],
+    own_choice: None,
 };
 
 /// `grok --permission-mode auto` lets a classifier review each tool call. The
@@ -73,6 +103,8 @@ const GROK: AutoMode = AutoMode {
     help_marker: Some("acceptEdits, auto,"),
     mode_options: &["--permission-mode", "--always-approve", "--yolo"],
     mode_settings: &[],
+    refusing_subcommands: &[],
+    own_choice: None,
 };
 
 /// `OpenCode` and `KiloCode` have only `--auto`, which approves each action
@@ -146,12 +178,15 @@ pub(crate) struct AutoModeStart {
 ///
 /// The program, the marker and the arguments are constants of this module
 /// that hold no quote, no `$`, no backslash and no `!`, so they go between
-/// double quotes in a shell script.
+/// double quotes in a shell script. `own_choice` is a constant shell command
+/// that holds no single quote, no backslash and no `!`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CheckedModeArgs {
     program: &'static str,
     help_marker: &'static str,
     args: &'static [&'static str],
+    refusing_subcommands: &'static [&'static str],
+    own_choice: Option<&'static str>,
 }
 
 impl AutoModeStart {
@@ -177,14 +212,23 @@ impl AutoModeStart {
             return unchanged();
         }
         match mode.help_marker {
-            Some(help_marker) => Self {
-                args: rest.to_vec(),
-                checked: Some(CheckedModeArgs {
+            Some(help_marker) => {
+                let checked = CheckedModeArgs {
                     program: definition.default_command,
                     help_marker,
                     args: mode.args,
-                }),
-            },
+                    refusing_subcommands: mode.refusing_subcommands,
+                    own_choice: mode.own_choice,
+                }
+                .for_launch(rest);
+                if checked.is_none() {
+                    return unchanged();
+                }
+                Self {
+                    args: rest.to_vec(),
+                    checked,
+                }
+            }
             None if named.is_some() => unchanged(),
             None => Self {
                 args: mode
@@ -200,6 +244,17 @@ impl AutoModeStart {
 }
 
 impl CheckedModeArgs {
+    /// These words for a launch with `launch_args`, or `None` when the
+    /// arguments hold a subcommand with which the program can refuse the mode.
+    /// A caller that adds arguments after [`AutoModeStart::of`] asks again
+    /// with all of them.
+    pub(crate) fn for_launch(self, launch_args: &[String]) -> Option<Self> {
+        let refuses = launch_args
+            .iter()
+            .any(|arg| self.refusing_subcommands.contains(&arg.as_str()));
+        (!refuses).then_some(self)
+    }
+
     /// The words of the mode for a command line that `shell` reads, or `None`
     /// when `shell` is not known to read this form.
     ///
@@ -209,8 +264,13 @@ impl CheckedModeArgs {
     /// output into the arguments of the mode.
     pub(crate) fn shell_words(&self, shell: &str) -> Option<String> {
         let name = Path::new(shell).file_name()?.to_str()?;
+        let print = format!("printf %s \"{}\"", self.args.join(" "));
+        let print = match self.own_choice {
+            Some(own_choice) => format!("{{ {own_choice} || {print}; }}"),
+            None => print,
+        };
         matches!(name, "bash" | "zsh" | "sh" | "dash" | "ksh")
-            .then(|| format!("$({} && printf %s \"{}\")", self.help_names_mode(), self.args.join(" ")))
+            .then(|| format!("$({} && {print})", self.help_names_mode()))
     }
 
     /// The command that starts the program with `quoted_args` in a `tmux`
@@ -221,8 +281,12 @@ impl CheckedModeArgs {
     /// `!`: each of these shells gives the same bytes to `sh`.
     pub(crate) fn remote_command(&self, quoted_args: &[String]) -> String {
         let program = self.program;
+        let no_own_choice = self
+            .own_choice
+            .map(|own_choice| format!(" && {{ {own_choice}; test $? -ne 0; }}"))
+            .unwrap_or_default();
         let mut command = format!(
-            "sh -c 'if {}; then exec {program} {} \"$@\"; else exec {program} \"$@\"; fi' sh",
+            "sh -c 'if {}{no_own_choice}; then exec {program} {} \"$@\"; else exec {program} \"$@\"; fi' sh",
             self.help_names_mode(),
             self.args.join(" ")
         );

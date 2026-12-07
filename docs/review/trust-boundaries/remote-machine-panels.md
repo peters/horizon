@@ -89,6 +89,13 @@ checks, reconnect timers, sidebar actions, and `tmux` session cleanup.
      no backslash and no `!`. The arguments of the launch follow it as words
      that `posix_quote` wrapped, and they reach the program through `exec` and
      `"$@"`. The script runs only `<program> --help`, `grep` and the program.
+     For Codex, `grep` also reads `config.toml` in `CODEX_HOME` (or `~/.codex`)
+     and `.codex/config.toml` of the remote folder, only to find a line that
+     sets `approvals_reviewer`; the script prints nothing from these files.
+     An agent panel on a machine thus starts in the automatic approval mode
+     of its program, with the reviewer and the sandbox of the program on.
+     Horizon never adds a bypass, `yolo`, skip-permissions or always-approve
+     option, and a Codex launch that resumes a conversation gets no mode.
    - `validate_fact` limits `provider`, `size`, `place`, `price_per_hour`, and
      `task` to `1..=MAX_FACT_CHARS` (`64`) printable characters with no control
      characters. Port `0` is refused. `validate_started_at_millis` refuses

@@ -111,6 +111,12 @@ fn a_launch_that_selects_a_mode_itself_stays_unchanged() {
         (PanelKind::Codex, &["--config", "sandbox_mode=\"read-only\""]),
         (PanelKind::Codex, &["--config=approvals_reviewer=\"user\""]),
         (PanelKind::Codex, &["--approve-for-me", "--sandbox", "read-only"]),
+        (PanelKind::Codex, &["-c", "default_permissions=\"work\""]),
+        (PanelKind::Codex, &["--profile", "work"]),
+        (PanelKind::Codex, &["--profile=work"]),
+        (PanelKind::Codex, &["-p", "work"]),
+        (PanelKind::Codex, &["-pwork"]),
+        (PanelKind::Codex, &["--no-alt-screen", "--profile", "work"]),
         (PanelKind::Claude, &["--permission-mode", "plan"]),
         (PanelKind::Claude, &["--permission-mode=manual"]),
         (PanelKind::Claude, &["--dangerously-skip-permissions"]),
@@ -126,6 +132,35 @@ fn a_launch_that_selects_a_mode_itself_stays_unchanged() {
         assert_eq!(launch.args, args(words), "{kind:?} {words:?}");
         assert!(launch.checked.is_none(), "{kind:?} {words:?}");
     }
+}
+
+#[test]
+fn a_codex_launch_that_resumes_or_forks_a_conversation_gets_no_mode() {
+    // Codex can exit when it cannot apply the mode to a saved conversation.
+    // Without the mode it restores the settings that the conversation had.
+    for words in [
+        &["--no-alt-screen", "resume", "thread-7"][..],
+        &["resume", "--last"][..],
+        &["fork", "thread-7"][..],
+        &["--approve-for-me", "resume", "thread-7"][..],
+    ] {
+        let launch = start(PanelKind::Codex, None, words);
+        assert_eq!(launch.args, args(words), "{words:?}");
+        assert!(launch.checked.is_none(), "{words:?}");
+    }
+    let fresh = start(PanelKind::Codex, None, &["--no-alt-screen"])
+        .checked
+        .expect("a new conversation gets the mode");
+    assert!(fresh.for_launch(&args(&["--no-alt-screen"])).is_some());
+    assert!(
+        fresh
+            .for_launch(&args(&["--no-alt-screen", "resume", "thread-7"]))
+            .is_none(),
+        "the caller adds the subcommand after the rule"
+    );
+    // The resume option of Grok is not a subcommand that refuses the mode.
+    let grok = start(PanelKind::Grok, None, &["--resume", "session-42"]);
+    assert!(grok.checked.is_some());
 }
 
 #[test]
@@ -152,7 +187,17 @@ fn a_custom_program_and_a_program_without_a_mode_stay_unchanged() {
 fn the_checked_words_are_for_the_shells_that_read_them() {
     let codex = start(PanelKind::Codex, None, &[]).checked.expect("checked Codex mode");
     let words = "$(codex --help 2>/dev/null </dev/null | grep -F -e \"--approve-for-me\" >/dev/null \
-                 && printf %s \"--approve-for-me\")";
+                 && { grep -q -s -E -e \"^[[:space:]]*approvals_reviewer[[:space:]]*=\" \
+                 \"${CODEX_HOME:-$HOME/.codex}/config.toml\" .codex/config.toml \
+                 || printf %s \"--approve-for-me\"; })";
+    let grok = start(PanelKind::Grok, None, &[]).checked.expect("checked Grok mode");
+    assert_eq!(
+        grok.shell_words("/bin/bash").as_deref(),
+        Some(
+            "$(grok --help 2>/dev/null </dev/null | grep -F -e \"acceptEdits, auto,\" >/dev/null \
+             && printf %s \"--permission-mode auto\")"
+        )
+    );
     for shell in ["/bin/bash", "/bin/zsh", "/bin/sh", "/usr/bin/dash", "ksh"] {
         assert_eq!(codex.shell_words(shell).as_deref(), Some(words), "{shell}");
     }
@@ -265,19 +310,13 @@ fn a_panel_without_a_preset_starts_in_the_mode() {
 
 #[test]
 fn a_restored_panel_with_arguments_from_an_earlier_version_starts_in_the_mode() {
+    // A restored Codex panel without a saved conversation starts a new one.
     let saved = PanelState {
         local_id: "codex-panel".to_string(),
         name: "Codex".to_string(),
         kind: PanelKind::Codex,
         args: args(&["--no-alt-screen"]),
         resume: PanelResume::Last,
-        session_binding: Some(AgentSessionBinding::new(
-            PanelKind::Codex,
-            "thread-7".to_string(),
-            None,
-            None,
-            None,
-        )),
         ..PanelState::default()
     };
     let options = saved.to_panel_options(&browser_config());
@@ -289,7 +328,24 @@ fn a_restored_panel_with_arguments_from_an_earlier_version_starts_in_the_mode() 
         line.starts_with(&format!("{} ", program_words_for_test(PanelKind::Codex))),
         "{line}"
     );
+    assert!(line.ends_with(" --no-alt-screen"), "{line}");
+
+    // With a saved conversation Codex restores the settings of that
+    // conversation: the mode could make Codex exit.
+    let resumed = PanelState {
+        session_binding: Some(AgentSessionBinding::new(
+            PanelKind::Codex,
+            "thread-7".to_string(),
+            None,
+            None,
+            None,
+        )),
+        ..saved
+    };
+    let line = launch_line(&resumed.to_panel_options(&browser_config()));
+    assert!(line.starts_with("codex "), "{line}");
     assert!(line.ends_with(" --no-alt-screen resume thread-7"), "{line}");
+    assert!(!line.contains("--approve-for-me"), "{line}");
 
     let claude = PanelState {
         local_id: "claude-panel".to_string(),
