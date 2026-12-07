@@ -297,18 +297,18 @@ apply instead of opening the panel direct.
 
 ### 6.10 R10 — Edit the routes in the Settings window
 
-1. Open the Settings window, tab `General`, and scroll to
+1. Open the Settings window, select `Browsers`, and scroll to
    `Browser network routes`.
 
    Result: The section shows the rows `fixture` and `tls-only` with their
    proxies.
 
-2. Push `+ Add route`. Change the new proxy to
-   `socks5://user:secret@127.0.0.1:1080`.
+2. Click `Add route` in the `Browser network routes` card heading. Change the
+   new proxy to `socks5://user:secret@127.0.0.1:1080`.
 
    Result: A red message says that an egress proxy holds no credential.
 
-3. Push the `X` of the new row.
+3. Click `Delete` on the new row.
 
    Result: The red message goes away. The settings keep `fixture` and
    `tls-only` only.

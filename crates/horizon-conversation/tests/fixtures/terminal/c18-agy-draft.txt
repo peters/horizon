@@ -1,0 +1,13 @@
+\x1b[1m> /plan Text only, no planning or tools. Please answer in Markdown using a quote for\x1b[0m     \x20
+\x1b[1m  exactly Handle with care. followed by the normal paragraph Sample inspection complete.\x1b[0m \x20
+
+
+  │ Handle with care.\x20
+
+  Sample inspection complete.               \x20
+
+──────────────────────────────────────────────────────────────────────────────────────────
+> Unsent sample draft
+  that continues on a second line.
+──────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                            plan\x1b[2m · Gemini 4 Neon · high · AI Credits: 100

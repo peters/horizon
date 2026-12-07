@@ -1,12 +1,18 @@
+mod network_proxy;
 mod tailnet;
 
 use std::fmt;
 use std::io::ErrorKind;
 use std::net::{IpAddr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+pub use self::network_proxy::{
+    DEFAULT_NETWORK_PROXY_PORT, HALF_CLOSE_IDLE_TIMEOUT, NetworkProxy, NetworkProxyStatus, Socks5HandshakeError,
+    Socks5Reply, Socks5Target, encode_reply, map_open_error, map_stream_outcome, parse_connect_request, parse_greeting,
+};
 pub use self::tailnet::{
     HomeTailnetDiscovery, HomeTailnetState, HomeTailscaleStatus, MAX_TAILSCALE_STATUS_BYTES, TAILSCALE_STATUS_TIMEOUT,
     TailscaleRecoveryAction, TailscaleRecoveryOutcome, discover_home_tailnet, extract_tailscale_auth_url,
@@ -16,7 +22,7 @@ use self::tailnet::{non_empty_trimmed, trim_dns_name};
 use horizon_hub::{
     DEFAULT_FLUSH_INTERVAL_MS, HubConfig, HubError, HubHandle, is_internal_home_publisher, start_hub, unix_now_ms,
 };
-pub use horizon_hub::{DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HOME_LOCAL_DEVICE_ID};
+pub use horizon_hub::{DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HOME_LOCAL_DEVICE_ID, NetworkShareStatus};
 use horizon_sync_protocol::{
     DeviceRole, HELLO_TIMEOUT_MS, MAX_LABEL_CHARS, PING_INTERVAL_MS, SILENCE_TIMEOUT_MS, sanitize_label,
     validate_sync_id,
@@ -24,8 +30,8 @@ use horizon_sync_protocol::{
 use zeroize::Zeroizing;
 
 use super::{
-    SyncAgentModelCatalog, SyncError, SyncInboundBoardAction, SyncInputOutcome, SyncNodeCatalog, SyncPanelKind,
-    SyncPublisher, SyncPublisherConfig, SyncRetentionPolicy,
+    DeviceMirrorConfig, DeviceVideoLibraryState, SyncAgentModelCatalog, SyncError, SyncInboundBoardAction,
+    SyncInputOutcome, SyncNodeCatalog, SyncPanelKind, SyncPublisher, SyncPublisherConfig, SyncRetentionPolicy,
 };
 use crate::{Config, Error as CoreError};
 
@@ -89,6 +95,9 @@ pub struct SyncHomeConfig {
     pub reconnect_max: Duration,
     pub allow_panel_file_fetch: bool,
     pub read_agent_models: bool,
+    pub network_proxy_port: Option<u16>,
+    pub network_proxy_half_close_idle_timeout: Duration,
+    pub device_mirror: DeviceMirrorConfig,
 }
 
 impl SyncHomeConfig {
@@ -114,7 +123,30 @@ impl SyncHomeConfig {
             reconnect_max: Duration::from_secs(5),
             allow_panel_file_fetch: false,
             read_agent_models: false,
+            network_proxy_port: None,
+            network_proxy_half_close_idle_timeout: HALF_CLOSE_IDLE_TIMEOUT,
+            device_mirror: DeviceMirrorConfig::default(),
         }
+    }
+
+    /// Configure the loopback SOCKS5 proxy port (`0` disables the proxy).
+    #[must_use]
+    pub const fn with_network_proxy_port(mut self, port: u16) -> Self {
+        self.network_proxy_port = if port == 0 { None } else { Some(port) };
+        self
+    }
+
+    /// Bind the loopback SOCKS5 proxy on an OS-assigned ephemeral port (for tests).
+    #[must_use]
+    pub const fn with_ephemeral_network_proxy(mut self) -> Self {
+        self.network_proxy_port = Some(0);
+        self
+    }
+
+    #[must_use]
+    pub const fn with_device_mirror(mut self, device_mirror: DeviceMirrorConfig) -> Self {
+        self.device_mirror = device_mirror;
+        self
     }
 
     #[must_use]
@@ -179,14 +211,18 @@ impl SyncHomeConfig {
         if let Some(ips) = &self.tailnet_ips {
             let _ = resolve_home_listen_addrs(self.port, ips)?;
         }
+        self.device_mirror
+            .validate()
+            .map_err(|e| SyncError::HomeConfig(e.to_string()))?;
         Ok(())
     }
 }
 
 /// In-process Horizon Sync v2 Home service combining `horizon-hub` and a local `SyncPublisher`.
 pub struct SyncHomeService {
-    hub: HubHandle,
+    hub: Arc<HubHandle>,
     publisher: SyncPublisher,
+    network_proxy: NetworkProxy,
     tailnet: HomeTailnetState,
     db_path: PathBuf,
     node_id: String,
@@ -209,6 +245,7 @@ impl SyncHomeService {
         };
         let db_path = cfg.horizon_root.join(HOME_DB_FILENAME);
         let (hub, tailnet) = start_home_hub(&cfg, &db_path, &display_name)?;
+        let hub = Arc::new(hub);
         let token = provision_local_publisher_token(&hub, &cfg.horizon_root, &cfg.node_id, &display_name)?;
         let loopback_url = format!("ws://{}/sync", hub.local_addr());
         let mut pub_cfg =
@@ -223,10 +260,18 @@ impl SyncHomeService {
         pub_cfg.stop_on_identity_mismatch = true;
         pub_cfg.allow_panel_file_fetch = cfg.allow_panel_file_fetch;
         pub_cfg.read_agent_models = cfg.read_agent_models;
+        pub_cfg.device_mirror = cfg.device_mirror;
+        pub_cfg.horizon_root = Some(cfg.horizon_root.clone());
         let publisher = SyncPublisher::start(pub_cfg)?;
+        let network_proxy = NetworkProxy::start_with_half_close_idle_timeout(
+            cfg.network_proxy_port,
+            Arc::clone(&hub),
+            cfg.network_proxy_half_close_idle_timeout,
+        );
         Ok(Self {
             hub,
             publisher,
+            network_proxy,
             tailnet,
             db_path,
             node_id: cfg.node_id,
@@ -254,6 +299,11 @@ impl SyncHomeService {
         } else {
             self.publisher.agent_model_catalog(kind)
         }
+    }
+
+    #[must_use]
+    pub fn device_video_library_state(&self) -> DeviceVideoLibraryState {
+        self.publisher.device_video_library_state()
     }
 
     #[must_use]
@@ -400,10 +450,40 @@ impl SyncHomeService {
         Ok(self.hub.revoke_device(trimmed)?)
     }
 
+    /// Status of the home loopback SOCKS5 network-share proxy.
+    #[must_use]
+    pub fn network_proxy_status(&self) -> NetworkProxyStatus {
+        if self.stopped {
+            NetworkProxyStatus::Disabled
+        } else {
+            self.network_proxy.status()
+        }
+    }
+
+    /// Snapshot of the currently active away-device network share, if any.
+    #[must_use]
+    pub fn network_share_status(&self) -> Option<NetworkShareStatus> {
+        if self.stopped {
+            None
+        } else {
+            self.hub.network_share_status()
+        }
+    }
+
+    /// End the currently active away-device network share from the home.
+    pub fn stop_network_share(&self) -> bool {
+        if self.stopped {
+            false
+        } else {
+            self.hub.stop_network_share()
+        }
+    }
+
     pub fn stop(&mut self, timeout: Duration) {
         if !self.stopped {
             self.stopped = true;
             let started = Instant::now();
+            self.network_proxy.stop();
             let _ = self.publisher.shutdown(timeout);
             let rem = timeout.saturating_sub(started.elapsed()).max(Duration::from_millis(50));
             let _ = self.hub.stop_with_timeout(rem);

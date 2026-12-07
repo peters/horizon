@@ -195,6 +195,8 @@ Run these commands on the home machine (or over SSH to a headless home):
 | Create a new **Full access** pairing code (with link and terminal QR blocks) | `horizon home code` |
 | Create a **View & approve** pairing code (with link and terminal QR blocks) | `horizon home code --view-and-approve` |
 | List paired devices, roles, and online state | `horizon home devices` |
+| Show active away-device network share and SOCKS5 proxy status | `horizon home network` |
+| Stop the active away-device network share from the home | `horizon home network stop` |
 | Disconnect and remove one paired device at once | `horizon home revoke <device>` (confirm first) |
 | Stop the home, end the agent programs it kept through restarts, and remove its installed user service | `horizon home stop` (confirm first) |
 | Restart the home when its agent panels finish their current step, at the latest after the drain time | `horizon home restart --drain <duration> [--reason <text>]` (confirm first; for example `--drain 3m`) |
@@ -298,6 +300,37 @@ Notes:
 - The command works only for a home that `horizon home run` hosts (the user
   service or `--no-service`). A desktop window that is a home has no control
   socket and does not restart.
+
+### Share a local network from an away device
+
+An away device with **Full access** can share the local private network that it
+is on with the home. The home listens on a loopback-only SOCKS5 proxy at
+`127.0.0.1:8789` by default (`sync.network_proxy_port`; set to `0` to disable
+the proxy). Horizon does not set `ALL_PROXY` or similar environment variables
+automatically for panels; select the proxy for each command.
+
+- Check the share state, ranges, traffic counters, and proxy address:
+  `horizon home network`
+- Stop the active share from the home:
+  `horizon home network stop`
+- Proxy usage examples (use `--socks5-hostname` or `nc -X 5` so DNS names
+  resolve on the away device's local network):
+
+  ```bash
+  curl --socks5-hostname 127.0.0.1:8789 http://192.168.10.20/
+  ssh -o ProxyCommand='nc -X 5 -x 127.0.0.1:8789 %h %p' user@192.168.10.20
+  ```
+
+- Limits: TCP only (no UDP or `BIND`), private ranges only (no public ranges,
+  loopback, or `100.64.0.0/10`), one sharing device at a time (a new offer
+  replaces the earlier share), at most 16 concurrent streams, and the share
+  ends when the away device leaves that network or its app is closed. Each
+  local OS user and each local process of the home computer can use the proxy
+  while a share is active (without authentication, within the ranges that the
+  away device offered); on a computer with more than one user, set
+  `sync.network_proxy_port` to `0` or stop the share (`horizon home network stop`)
+  if that is not acceptable; a restriction to the home user is a follow-up
+  candidate.
 - A Pi panel gets the notice through the Horizon Pi extension, which Horizon
   loads with `pi -e` only when the panel uses its own `pi` command. The
   extension also reports when Pi works, so the drain waits for it. A Pi panel
@@ -371,9 +404,12 @@ The update script does these steps:
 - It counts the agent processes that still run an older program and writes
   the result to `~/.local/state/horizon-agent-updates/last`. A process is on
   an older program when its executable shows as `(deleted)`, or, for a native
-  agent, when its executable is not the current file of the agent command.
-  When the agent command is a script, for example an npm install that runs
-  `node`, only `(deleted)` counts, so the script can count too few processes
+  agent, when its executable is not the file that its launch name resolves
+  to now. A bare launch name such as `codex` resolves like the agent command;
+  a launch name with a path, such as that of the Codex app-server daemon,
+  resolves to that path. When the launch file is a script, for example an
+  npm install that runs `node`, or when a launch path no longer names a
+  file, only `(deleted)` counts, so the script can count too few processes
   but not too many.
 - It does not restart the home or an agent. A running agent keeps its old
   program until its panel restarts.
@@ -449,26 +485,45 @@ if [ "$mode" = update ]; then
   done
 fi
 
+# The file that the launch name of a process resolves to now: a path in the
+# launch name resolves by itself (a helper such as the Codex app-server
+# daemon starts from its own folder), a bare name resolves like the agent
+# command ($2). Empty when a launch path no longer names a file.
+launch_file() {  # $1 = pid, $2 = the current file of the agent command
+  local argv0 file=""
+  if [ -r "/proc/$1/cmdline" ]; then argv0=$(tr '\0' '\n' <"/proc/$1/cmdline" | head -n1)
+  else argv0=$(ps -o comm= -p "$1" 2>/dev/null); fi
+  case "$argv0" in
+    /*) file=$(readlink -f "$argv0" 2>/dev/null) ;;
+    */*) [ -d "/proc/$1/cwd" ] && file=$(cd "/proc/$1/cwd" 2>/dev/null && readlink -f "$argv0" 2>/dev/null) ;;
+    *) printf '%s\n' "$2"; return ;;
+  esac
+  [ -n "$file" ] && [ -e "$file" ] && printf '%s\n' "$file"
+  return 0
+}
+
 # An agent process is stale when the kernel shows its executable as
 # "(deleted)" (the file was replaced in place), or, for a native agent, when
-# its executable is not the file that the agent's command resolves to now (a
-# new version directory). An agent command that is a script (an npm install
-# runs node or a vendored binary) is judged only by "(deleted)".
+# its executable is not the file that its launch name resolves to now (a new
+# version directory). A launch file that is a script (an npm install runs
+# node or a vendored binary), or a launch path that no longer names a file,
+# is judged only by "(deleted)".
 summary=""
 for agent in $AGENTS; do
   path=$(command -v "$agent") || continue
   current=$(readlink -f "$path")
-  native=yes
-  [ "$(head -c 2 "$current" 2>/dev/null)" = '#!' ] && native=no
   total=0 stale=0
   for pid in $(pgrep -u "$(id -u)" -x "$agent"); do
     exe=$(executable_of "$pid") || continue
     [ -n "$exe" ] || continue
     total=$((total + 1))
+    launch=$(launch_file "$pid" "$current")
     case "$exe" in
       *" (deleted)") stale=$((stale + 1)) ;;
-      "$current") ;;
-      *) [ "$native" = yes ] && stale=$((stale + 1)) ;;
+      "$launch") ;;
+      *) if [ -n "$launch" ] && [ "$(head -c 2 "$launch" 2>/dev/null)" != '#!' ]; then
+           stale=$((stale + 1))
+         fi ;;
     esac
   done
   line="$agent $(version "$agent"): $total running, $stale on an older program"
@@ -558,10 +613,20 @@ when no terminal is attached. The script stops each version command after
 
 ### Move the agent panels to the new programs
 
-When `--status` shows agents on an older program, tell the person. With
-their approval, restart the home when its agents are idle:
-`horizon home restart --drain 3m --reason "agent update"` (see
-[Restart a home](#restart-a-home)). Do not restart the home from the timer.
+A home on Linux can move each agent panel alone: in Settings > Agents,
+set "Restart agent panels after an agent update"
+(`features.restart_updated_agents`, off by default). Then each minute Horizon
+looks for agent panels that run an older program. It restarts such a panel
+after the panel was idle for two minutes, and the panel continues the same
+conversation. It does not restart a panel whose agent works or asks a
+question, or, in a window, the focused panel. Ask the person before you set
+it.
+
+When the setting is off, or on macOS, and `--status` shows agents on an older
+program, tell the person. With their approval, restart the home when its
+agents are idle: `horizon home restart --drain 3m --reason "agent update"`
+(see [Restart a home](#restart-a-home)). Do not restart the home from the
+timer.
 
 To remove the update: on Linux, run
 `systemctl --user disable --now horizon-update-agents.timer` and remove the two
@@ -709,11 +774,11 @@ Switching homes or restarting Horizon starts a new history.
 
 ## Panel files
 
-An away device with Full access and the `panel-file-transfer-v1` capability can upload an image or PDF of up to 20 MiB to a local panel. Enable `sync.allow_panel_file_fetch` in the home settings and restart the test home. A preview can read a file named in the panel output under its working folder or its private upload folder. A successful upload returns the saved path.
+An away device with Full access and the `panel-file-transfer-v1` capability can upload an image or PDF of up to 20 MiB to a local panel. Enable `sync.allow_panel_file_fetch` in the home settings and restart the test home. A preview can read a file named in the panel output under its working folder or its private upload folder. A successful upload returns the saved path. An upload is a temporary file: the home keeps it in a private folder of the panel below `horizon/panel-files` in the cache folder of the home user (`~/.cache`, or `~/Library/Caches` on macOS), removes it after 7 days when a new upload arrives, and removes the folder 10 minutes after the panel closes. A panel folder holds at most 2 GiB; the home refuses a file that does not fit. Copy an upload to a different folder if it must stay.
 
 On an away desktop, drop an image or a PDF on a mirrored terminal or agent panel, or paste an image into it. Horizon sends the file to the home and types the saved path on the home into the panel. It never types the path of the away desktop. One drop holds at most 8 files. If a file is not an image or a PDF, is larger than 20 MiB, or the home has panel files off, Horizon types nothing and shows the cause on a card in the panel. While the files go to the home, the card shows each file and the title bar of the panel shows the progress. A mirrored browser panel accepts no file drop.
 
-On an away desktop, hold Ctrl (Cmd on macOS) and click a file path in a mirrored terminal or agent panel to open a preview of the file. Horizon gets the file from the home and shows a picture in a window; for a PDF the window shows a card without a preview. The buttons of the window save a copy to the Downloads folder, open the file with the program of the away desktop for that type, and copy the home path. The home sends a file only when panel files are on, the device has Full access, the panel shows the full path (absolute or with `~/`), the file is a PNG, JPEG, GIF, WebP or PDF of up to 20 MiB, and the file is in the home folder of the user or in the temporary folder. The home refuses a file in a hidden folder, for example `~/.config`, and a file in the upload folder `~/.horizon-panel-files`. The window shows the progress, or the cause when the home sends no file.
+On an away desktop, hold Ctrl (Cmd on macOS) and click a file path in a mirrored terminal or agent panel to open a preview of the file. Horizon gets the file from the home and shows a picture in a window; for a PDF the window shows a card without a preview. The buttons of the window save a copy to the Downloads folder, open the file with the program of the away desktop for that type, and copy the home path. The home sends a file only when panel files are on, the device has Full access, the panel shows the full path (absolute or with `~/`; a long path that an agent wrapped on 2 to 8 rows of its text also counts), the file is a PNG, JPEG, GIF, WebP or PDF of up to 20 MiB, and the file is in the home folder of the user or in the temporary folder. The home sends a file in a hidden folder, for example `~/.config/app` or the folder of a coding agent such as `~/.claude`, and an upload of the same panel. It refuses the folders of keys and passwords (for example `~/.ssh`), cloud accounts (for example `~/.aws`), browser and mail profiles, the state of Horizon and the trash, and the uploads of a different panel. The window shows the progress, or the cause when the home sends no file.
 
 ## Agent models
 
@@ -734,3 +799,7 @@ A home publishes `MachineSummary.started_at_ms` (from `machines.json` `started_a
 ## Prompt details
 
 When a local agent panel waits in `NeedsYou` with an active prompt, the home publishes `prompt_detail` (at most 12 lines, 512 characters, and 512 bytes), `prompt_tool` (at most 40 characters), and a home-side `prompt_harmless` flag (`PanelSummary` fields 32 to 34) from its in-memory transcript scan. For a Claude Code `AskUserQuestion` call with one single-select question and 2 to 9 options with non-empty labels that fit in 512 UTF-8 bytes, `prompt_detail` has the flattened question on line 1 followed by `1. label` through `N. label` in input order (each label flattened to one line and capped at 60 characters with `…`). For multi-question, multi-select, invalid option counts, empty labels, byte-cap overflow, or Codex `request_user_input`, `prompt_detail` holds only the flattened question text with no option lines, so numbered menu lines come only from the options array and the home never sends a partial menu. The home assumes that Claude Code lists options in input order before its free-text items, so an away device can send digit `N`. The home tracks pending tool calls by ID across parallel calls, removes each call only on its own result, and clears all pending calls at turn end. When more than one call is pending, `prompt_harmless` is `false` and the home publishes the first non-harmless pending call (or the first pending call when all are harmless). Only read-only tools and single allow-listed read, test, or build shell commands without chaining, pipes, subshells, control characters, non-space whitespace, redirection, environment-variable prefixes, quoting, backslash escapes, expansion, comments, or globs (`'`, `"`, `\`, `$`, `*`, `?`, `[`, `{`, `~`, `#`, `!`, `(`, `)`) are marked harmless. After the command name (and subcommand, where present), a flag is accepted only when it is in the fixed list of its command; each other flag, unknown attached value, cluster with a disallowed letter, flag before a `git` subcommand, or bare `--` makes the command not harmless. No command accepts a token that starts with `@`, and `npm`, `pnpm`, `yarn`, and `make` accept no extra arguments. For `cargo`, `go`, `dotnet`, and `pytest`, each positional and flag value uses `[A-Za-z0-9._/-]` with no leading `/` or `..` segment (`,` only in `--features`). A build or test tool still reads its own configuration files and code from the repository, such as `.rsp`, `conftest.py`, `pytest.ini`, or `Cargo.toml`. The `prompt_harmless` flag does not cover repository contents. Questions and all other actions are `false`. An unknown flag only costs the quick button: the person answers on the answer page. The home clears all three fields when the prompt ends and does not redact secrets in command or question text; prompt details go only to paired devices.
+
+## Predictive typing
+
+On an away desktop over slow links (typing echo p50 or hub round-trip time of 40 ms or higher), the person can turn on **Predict typing** in the Device Sync popover (`sync.predictive_echo`, default `false`, saved in `settings.sqlite`). Mirrored terminal panels then draw printable typed characters at once with a theme accent underline and remove each underline when the home echoes that character. After Enter, Tab, Escape, any control or modifier key, a paste, a cursor move, or a focus change, the first character stays hidden until the home echoes it, so password prompts and other no-echo input never appear. Predictions are off in full-screen programs (alternate screen), when the cursor is hidden, or on view-only devices.

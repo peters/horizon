@@ -19,10 +19,13 @@ pub struct FeaturesConfig {
     pub sidebar_view: SidebarView,
     pub sidebar_workspace_order: crate::SidebarWorkspaceOrder,
     pub keep_agents_through_restart: bool,
+    /// Restart an idle agent panel whose agent program was updated on disk.
+    pub restart_updated_agents: bool,
     pub when_window_closes: crate::WindowCloseSetting,
     pub notifications: crate::notify::NotificationSetting,
     #[serde(default = "default_true")]
     pub watch_machine_sessions: bool,
+    pub conversation_view: bool,
 }
 
 impl Default for FeaturesConfig {
@@ -33,9 +36,11 @@ impl Default for FeaturesConfig {
             sidebar_view: SidebarView::default(),
             sidebar_workspace_order: crate::SidebarWorkspaceOrder::default(),
             keep_agents_through_restart: false,
+            restart_updated_agents: false,
             when_window_closes: crate::WindowCloseSetting::default(),
             notifications: crate::notify::NotificationSetting::default(),
             watch_machine_sessions: true,
+            conversation_view: false,
         }
     }
 }

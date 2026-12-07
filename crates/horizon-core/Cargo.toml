@@ -23,6 +23,7 @@ browserctl-core = { workspace = true, features = ["video-capture"] }
 browserctl-control.workspace = true
 browserctl-protocol.workspace = true
 horizon-browser-routines.workspace = true
+horizon-conversation.workspace = true
 schemars.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
@@ -47,6 +48,9 @@ sha2.workspace = true
 keyring-core.workspace = true
 qrcodegen.workspace = true
 zeroize.workspace = true
+openh264.workspace = true
+bzip2.workspace = true
+ureq.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
@@ -62,4 +66,5 @@ secret-service.workspace = true
 
 [dev-dependencies]
 browserctl-core = { workspace = true, features = ["test-support"] }
+horizon-netsim.workspace = true
 rqrr.workspace = true

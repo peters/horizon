@@ -1,0 +1,14 @@
+←  ☒ Shore  ☒ Colors  ✔ Submit  →
+
+Which colors?
+
+❯ 1. [✔] Blue
+         Blue tones.
+  2. [✔] Green
+         Green tones.
+  3. [ ] Type something
+     Submit
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

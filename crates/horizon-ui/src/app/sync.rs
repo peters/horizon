@@ -563,13 +563,14 @@ fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender
                 let mut err = Config::write_sync_token(&root, false, &token)
                     .err()
                     .map(|e| e.to_string());
-                let started_pub = maybe_pub_cfg.and_then(|cfg| match start_publisher_for_config(&cfg, &token, true) {
-                    Ok(p) => Some(p),
-                    Err(e) => {
-                        err.get_or_insert(e);
-                        None
-                    }
-                });
+                let started_pub =
+                    maybe_pub_cfg.and_then(|cfg| match start_publisher_for_config(&root, &cfg, &token, true) {
+                        Ok(p) => Some(p),
+                        Err(e) => {
+                            err.get_or_insert(e);
+                            None
+                        }
+                    });
                 let _ = evt_tx.send(CtrlEvent::TokenSaved(g, started_pub, err));
             }
             CtrlOp::SaveHomeToken(g, root, home_id, token) => {
@@ -580,7 +581,7 @@ fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender
             }
             CtrlOp::StartFallbackPublisher(g, root, cfg) => {
                 let (started_pub, err) = match Config::read_sync_token(&root, false) {
-                    Ok(Some(tok)) => match start_publisher_for_config(&cfg, &tok, true) {
+                    Ok(Some(tok)) => match start_publisher_for_config(&root, &cfg, &tok, true) {
                         Ok(p) => (Some(p), None),
                         Err(e) => (None, Some(e)),
                     },
@@ -621,6 +622,7 @@ fn run_ctrl_worker(cmd_rx: &Receiver<(Option<Context>, CtrlOp)>, evt_tx: &Sender
 }
 
 fn start_publisher_for_config(
+    root: &Path,
     cfg: &Config,
     tok: &str,
     stop_on_identity_mismatch: bool,
@@ -633,6 +635,8 @@ fn start_publisher_for_config(
     let mut p_cfg = SyncPublisherConfig::new(&url, tok, &p_dev, &nid, &name);
     (p_cfg.poll_interval, p_cfg.reconnect_min, p_cfg.reconnect_max) = (POLL_STEP, RECONN_MIN, RECONN_MAX);
     p_cfg.stop_on_identity_mismatch = stop_on_identity_mismatch;
+    p_cfg.device_mirror = sc.device_mirror;
+    p_cfg.horizon_root = Some(root.to_path_buf());
     SyncPublisher::start(p_cfg).map_err(|e| e.to_string())
 }
 
@@ -700,7 +704,7 @@ fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> Sta
         .then_some(sub_tok.as_ref())
         .flatten();
     if let Some(tok) = pub_tok.as_ref().or(fb_pub).filter(|_| allow_publish) {
-        p_out = start_publisher_for_config(&eff_cfg, tok, false)
+        p_out = start_publisher_for_config(root, &eff_cfg, tok, false)
             .inspect_err(|e| err = Some(e.clone()))
             .ok();
     }

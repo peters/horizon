@@ -9,6 +9,8 @@ mod browser_widget;
 mod clipboard_image;
 mod command_palette;
 mod command_registry;
+#[allow(dead_code)]
+mod conversation_composer;
 mod desktop_profile;
 mod device_widget;
 mod dir_picker;
@@ -81,8 +83,11 @@ fn main() -> eframe::Result {
             plugin_install::exit_after_releasing_plugins(2);
         }
     };
-    if cli_args.command.is_none() {
-        horizon_core::SyncConfig::warm_machine_id_cache_async();
+    let runs_home = matches!(&cli_args.command, Some(Command::Home(home)) if home.needs_agent_plugins());
+    if cli_args.command.is_none() || runs_home {
+        if !runs_home {
+            horizon_core::SyncConfig::warm_machine_id_cache_async();
+        }
         desktop_profile::start(
             checkpoint,
             horizon_home.root(),
@@ -555,7 +560,7 @@ fn run_remote_profile_command(config_path: &std::path::Path, command: &RemotePro
         {
             Ok(summary) => {
                 println!(
-                    "imported {} into {}: {}; enter this computer's credentials in Settings > Remote browsers",
+                    "imported {} into {}: {}; enter this computer's credentials in Settings > Browsers",
                     path.display(),
                     config_path.display(),
                     remote_profile::summary_line(&summary)

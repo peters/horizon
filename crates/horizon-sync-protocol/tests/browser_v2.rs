@@ -54,6 +54,7 @@ fn browser_watch_demand_and_frame_roundtrip_and_clamping() {
     assert_eq!(t.max_width, MAX_BROWSER_VIEWPORT_WIDTH);
     assert_eq!(t.max_height, MIN_BROWSER_VIEWPORT_HEIGHT);
     assert_eq!(t.max_fps, MAX_BROWSER_FPS);
+    assert_eq!(MAX_BROWSER_FPS, 20, "the documented frame rate bound");
     assert_eq!(t.quality, MIN_BROWSER_QUALITY);
     assert_eq!(t.preferred_format, BrowserFrameFormat::Unspecified as i32);
 

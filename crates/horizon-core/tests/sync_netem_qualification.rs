@@ -1,12 +1,10 @@
 #![cfg(unix)]
 
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::channel;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -19,6 +17,7 @@ use horizon_core::sync::{
 };
 use horizon_core::{DeviceFrameSlot, DevicePanelState, DeviceSessionBridge, Terminal, TerminalSpawnOptions};
 use horizon_hub::{HubConfig, HubHandle, start_hub, unix_now_ms};
+use horizon_netsim::{GapSchedule, LinkProxy, ProfileName, ProxyConfig};
 use horizon_sync_protocol::{
     ClientInputPayload, DeviceRole, InputOutcome, PanelMirrorState, PanelRef, RetentionPolicy,
 };
@@ -27,130 +26,13 @@ const fn ms(val: u64) -> Duration {
     Duration::from_millis(val)
 }
 
-#[derive(Default)]
-struct PipeCtrl {
-    blackout: AtomicBool,
-    stop: AtomicBool,
-    base_delay_ms: AtomicU64,
-    jitter_ms: AtomicU64,
-    stall_mod: AtomicU64,
-    stall_ms: AtomicU64,
-    seq: AtomicU64,
-    sockets: Mutex<Vec<TcpStream>>,
-}
-
-struct ImpairedLinkProxy {
-    addr: SocketAddr,
-    ctrl: Arc<PipeCtrl>,
-}
-
-impl ImpairedLinkProxy {
-    fn start(target: SocketAddr, base_delay_ms: u64, jitter_ms: u64, stall_mod: u64, stall_ms: u64) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind impaired proxy");
-        let addr = listener.local_addr().expect("proxy addr");
-        let ctrl = Arc::new(PipeCtrl::default());
-        ctrl.base_delay_ms.store(base_delay_ms, Ordering::Relaxed);
-        ctrl.jitter_ms.store(jitter_ms, Ordering::Relaxed);
-        ctrl.stall_mod.store(stall_mod, Ordering::Relaxed);
-        ctrl.stall_ms.store(stall_ms, Ordering::Relaxed);
-        let bg = Arc::clone(&ctrl);
-        std::thread::spawn(move || {
-            for inc in listener.incoming().flatten() {
-                if bg.stop.load(Ordering::Acquire) {
-                    break;
-                }
-                if bg.blackout.load(Ordering::Acquire) {
-                    let _ = inc.shutdown(Shutdown::Both);
-                    continue;
-                }
-                let Ok(up) = TcpStream::connect(target) else { continue };
-                let _ = (inc.set_nodelay(true), up.set_nodelay(true));
-                let [cr, cw, ur, uw] =
-                    [inc.try_clone(), inc.try_clone(), up.try_clone(), up.try_clone()].map(|r| r.expect("clone"));
-                bg.sockets.lock().expect("sockets").extend([inc, up]);
-                spawn_delayed_pipe(cr, uw, Arc::clone(&bg));
-                spawn_delayed_pipe(ur, cw, Arc::clone(&bg));
-            }
-        });
-        Self { addr, ctrl }
-    }
-
-    fn set_blackout(&self, down: bool) {
-        self.ctrl.blackout.store(down, Ordering::Release);
-        if down {
-            for sock in self.ctrl.sockets.lock().expect("sockets").drain(..) {
-                let _ = sock.shutdown(Shutdown::Both);
-            }
-        }
-    }
-
-    fn sever_once(&self) {
-        for sock in self.ctrl.sockets.lock().expect("sockets").drain(..) {
-            let _ = sock.shutdown(Shutdown::Both);
-        }
-    }
-}
-
-impl Drop for ImpairedLinkProxy {
-    fn drop(&mut self) {
-        self.ctrl.stop.store(true, Ordering::Release);
-        self.set_blackout(true);
-        let _ = TcpStream::connect_timeout(&self.addr, ms(20));
-    }
-}
-
-fn spawn_delayed_pipe(mut rx: TcpStream, mut tx: TcpStream, ctrl: Arc<PipeCtrl>) {
-    let _ = rx.set_read_timeout(Some(ms(20)));
-    let (q_tx, q_rx) = channel::<(Instant, Vec<u8>)>();
-    let w_ctrl = Arc::clone(&ctrl);
-    std::thread::spawn(move || {
-        let mut prev_due = Instant::now();
-        while let Ok((due, bytes)) = q_rx.recv() {
-            if w_ctrl.stop.load(Ordering::Acquire) || w_ctrl.blackout.load(Ordering::Acquire) {
-                let _ = tx.shutdown(Shutdown::Both);
-                break;
-            }
-            let target_at = due.max(prev_due);
-            prev_due = target_at;
-            let now = Instant::now();
-            if target_at > now {
-                sleep(target_at - now);
-            }
-            if w_ctrl.blackout.load(Ordering::Acquire) || tx.write_all(&bytes).is_err() || tx.flush().is_err() {
-                let _ = tx.shutdown(Shutdown::Both);
-                break;
-            }
-        }
-        let _ = tx.shutdown(Shutdown::Both);
-    });
-    std::thread::spawn(move || {
-        let mut buf = [0u8; 16_384];
-        while !ctrl.stop.load(Ordering::Acquire) && !ctrl.blackout.load(Ordering::Acquire) {
-            match rx.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => {
-                    let idx = ctrl.seq.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-                    let base = ctrl.base_delay_ms.load(Ordering::Relaxed);
-                    let jit = ctrl.jitter_ms.load(Ordering::Relaxed);
-                    let s_mod = ctrl.stall_mod.load(Ordering::Relaxed);
-                    let spread = if jit == 0 {
-                        0
-                    } else {
-                        idx.wrapping_mul(17) % (jit * 2 + 1)
-                    };
-                    let mut one_way = base.saturating_add(spread).saturating_sub(jit);
-                    if s_mod > 0 && idx % s_mod == 19 {
-                        one_way = one_way.saturating_add(ctrl.stall_ms.load(Ordering::Relaxed));
-                    }
-                    if q_tx.send((Instant::now() + ms(one_way), buf[..n].to_vec())).is_err() {
-                        break;
-                    }
-                }
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-                Err(_) => break,
-            }
-        }
-    });
+fn start_blackout_proxy(target: SocketAddr, seed: u64) -> LinkProxy {
+    // Periodic automatic gaps are disabled here because the qualification tests
+    // drive explicit 5 s blackouts and mid-flight socket severs deterministically.
+    let cfg = ProxyConfig::for_target(target, ProfileName::Blackout.profile())
+        .with_seed(seed)
+        .with_gap(None);
+    LinkProxy::start(cfg).expect("start blackout link proxy")
 }
 
 fn spawn_pty_node(addr: SocketAddr, tok: &str, nid: &str, pid: &str) -> (SyncPublisher, Terminal) {
@@ -283,14 +165,14 @@ fn two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     hub_cfg.retention = RetentionPolicy::new(500, 131_072);
     let hub: HubHandle = start_hub(&hub_cfg).expect("start hub");
 
-    // 150ms +- 20ms one-way delay in each direction = 300ms RTT, plus 2% (1/50) TCP retransmit stall.
-    let pub_proxy = ImpairedLinkProxy::start(hub.local_addr(), 150, 20, 50, 180);
-    let sub_proxy = ImpairedLinkProxy::start(hub.local_addr(), 150, 20, 50, 180);
+    // Blackout profile: 150ms +- 20ms one-way delay in each direction = 300ms RTT, plus 2% RTO stall.
+    let pub_proxy = start_blackout_proxy(hub.local_addr(), 11);
+    let sub_proxy = start_blackout_proxy(hub.local_addr(), 22);
     let (tok_a, tok_b, code) = issue_qualification_creds(&hub);
 
-    let (mut pub_a, mut pty_a) = spawn_pty_node(pub_proxy.addr, &tok_a, "node-a", "pa-1");
-    let (mut pub_b, mut pty_b) = spawn_pty_node(pub_proxy.addr, &tok_b, "node-b", "pb-1");
-    let mut sub = start_subscriber(sub_proxy.addr, &code, &tmp.path().join("sub-cache.sqlite"));
+    let (mut pub_a, mut pty_a) = spawn_pty_node(pub_proxy.local_addr(), &tok_a, "node-a", "pa-1");
+    let (mut pub_b, mut pty_b) = spawn_pty_node(pub_proxy.local_addr(), &tok_b, "node-b", "pb-1");
+    let mut sub = start_subscriber(sub_proxy.local_addr(), &code, &tmp.path().join("sub-cache.sqlite"));
     let (mut mir_a, mut mir_b) = (
         attach_mirror(&sub, "node-a", "pa-1"),
         attach_mirror(&sub, "node-b", "pb-1"),
@@ -347,8 +229,8 @@ fn two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     assert!(blackout_t0.elapsed() >= ms(5_000) && !sub.is_online());
     assert_eq!(outcome_of(&sub.input_records(), exp_seq), Some(InputOutcome::Expired));
 
-    // Lift subscriber blackout with 300ms RTT still active (stall_mod disabled on the catch-up turn for determinism).
-    sub_proxy.ctrl.stall_mod.store(0, Ordering::Relaxed);
+    // Lift subscriber blackout with 300ms RTT still active (stalls disabled on the catch-up turn for determinism).
+    sub_proxy.set_stalls_enabled(false);
     sub_proxy.set_blackout(false);
     wait_until(ms(4_000), "subscriber reconnect over 300ms RTT", || sub.is_online());
     let online_at = Instant::now();
@@ -365,7 +247,7 @@ fn two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     );
 
     // Re-enable 2% stall and sever once during keystroke status flight to verify deduplication.
-    sub_proxy.ctrl.stall_mod.store(50, Ordering::Relaxed);
+    sub_proxy.set_stalls_enabled(true);
     wait_until(ms(8_000), "all queued offline keystrokes delivered", || {
         mirror_ready(&sub, "node-a", "pa-1", &["a-gap-20", "KEY-GAP-A-00", "KEY-GAP-A-07"])
             && mirror_ready(&sub, "node-b", "pb-1", &["b-gap-10", "KEY-GAP-B-00", "KEY-GAP-B-03"])
@@ -575,12 +457,12 @@ fn browser_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     hub_cfg.retention = RetentionPolicy::new(500, 131_072);
     let hub = start_hub(&hub_cfg).expect("start hub");
 
-    let pub_proxy = ImpairedLinkProxy::start(hub.local_addr(), 150, 20, 50, 180);
-    let sub_proxy = ImpairedLinkProxy::start(hub.local_addr(), 150, 20, 50, 180);
+    let pub_proxy = start_blackout_proxy(hub.local_addr(), 33);
+    let sub_proxy = start_blackout_proxy(hub.local_addr(), 44);
     let (tok_a, _, code) = issue_qualification_creds(&hub);
 
-    let (mut pub_a, mut pty_a, src_slot) = spawn_pty_and_browser_node(pub_proxy.addr, &tok_a, "node-a");
-    let mut sub = start_subscriber(sub_proxy.addr, &code, &sub_db);
+    let (mut pub_a, mut pty_a, src_slot) = spawn_pty_and_browser_node(pub_proxy.local_addr(), &tok_a, "node-a");
+    let mut sub = start_subscriber(sub_proxy.local_addr(), &code, &sub_db);
     let mut mir_a = attach_mirror(&sub, "node-a", "pa-1");
     let (browser_mirror, browser_handle) = BrowserPanelState::synced_mirror("m-br-1", None, DeviceRole::Full);
     let mirror_slot = Arc::clone(&browser_mirror.frame_slot);
@@ -636,7 +518,7 @@ fn browser_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     }
 
     let v_pre_reconnect = slot_seq(&mirror_slot);
-    sub_proxy.ctrl.stall_mod.store(0, Ordering::Relaxed);
+    sub_proxy.set_stalls_enabled(false);
     sub_proxy.set_blackout(false);
     wait_until(ms(4_000), "subscriber reconnect over 300ms RTT", || sub.is_online());
     let online_at = Instant::now();
@@ -763,12 +645,12 @@ fn device_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     hub_cfg.retention = RetentionPolicy::new(500, 131_072);
     let hub = start_hub(&hub_cfg).expect("start hub");
 
-    let pub_proxy = ImpairedLinkProxy::start(hub.local_addr(), 150, 20, 50, 180);
-    let sub_proxy = ImpairedLinkProxy::start(hub.local_addr(), 150, 20, 50, 180);
+    let pub_proxy = start_blackout_proxy(hub.local_addr(), 55);
+    let sub_proxy = start_blackout_proxy(hub.local_addr(), 66);
     let (tok_a, _, code) = issue_qualification_creds(&hub);
 
-    let (mut pub_a, mut pty_a, src_bridge) = spawn_pty_and_device_node(pub_proxy.addr, &tok_a, "node-a");
-    let mut sub = start_subscriber(sub_proxy.addr, &code, &sub_db);
+    let (mut pub_a, mut pty_a, src_bridge) = spawn_pty_and_device_node(pub_proxy.local_addr(), &tok_a, "node-a");
+    let mut sub = start_subscriber(sub_proxy.local_addr(), &code, &sub_db);
     let mut mir_a = attach_mirror(&sub, "node-a", "pa-1");
     let (dev_mirror, dev_handle) = DevicePanelState::synced_mirror(None, DeviceRole::Full);
     let mirror_slot = Arc::clone(dev_mirror.bridge().frame_slot());
@@ -823,7 +705,7 @@ fn device_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     }
 
     let v_pre_reconnect = device_slot_seq(&mirror_slot);
-    sub_proxy.ctrl.stall_mod.store(0, Ordering::Relaxed);
+    sub_proxy.set_stalls_enabled(false);
     sub_proxy.set_blackout(false);
     wait_until(ms(4_000), "subscriber reconnect over 300ms RTT", || sub.is_online());
     let online_at = Instant::now();
@@ -844,4 +726,69 @@ fn device_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     pty_a.write_input(b"exit\n");
     assert!(sub.shutdown(ms(2_000)) && pub_a.shutdown(ms(2_000)));
     assert!(pty_a.shutdown_with_timeout(ms(2_000)));
+}
+
+fn run_pty_typing_over_profile(name: ProfileName, gap: Option<GapSchedule>, seed: u64) {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let mut hub_cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), tmp.path().join("hub.sqlite"));
+    (hub_cfg.ping_interval, hub_cfg.silence_timeout, hub_cfg.flush_interval) = (ms(400), ms(8_000), ms(15));
+    hub_cfg.retention = RetentionPolicy::new(500, 131_072);
+    let hub = start_hub(&hub_cfg).expect("start hub");
+
+    let proxy_cfg = ProxyConfig::for_target(hub.local_addr(), name.profile())
+        .with_seed(seed)
+        .with_gap(gap);
+    let sub_proxy = LinkProxy::start(proxy_cfg).expect("start profile link proxy");
+    let (tok_a, _, code) = issue_qualification_creds(&hub);
+
+    let (mut pub_a, mut pty_a) = spawn_pty_node(hub.local_addr(), &tok_a, "node-a", "pa-1");
+    let mut sub = start_subscriber(sub_proxy.local_addr(), &code, &tmp.path().join("sub-cache.sqlite"));
+    let mut mir_a = attach_mirror(&sub, "node-a", "pa-1");
+    sub.set_visible_panels(vec![pref("node-a", "pa-1")]);
+
+    let tag = name.as_str();
+    wait_until(ms(6_000), &format!("{tag} initial pairing and online board"), || {
+        sub.redeemed_bearer_token().is_some()
+            && sub
+                .board_summary()
+                .is_some_and(|b| b.nodes.len() == 1 && b.nodes[0].online)
+    });
+
+    // Type 10 distinct commands spaced across any shortened periodic gap so bytes
+    // traverse both healthy windows and gap windows without losing or duplicating keys.
+    for k in 0..10 {
+        mir_a.write_input(format!("printf 'PROF-{tag}-{k:02}\\n'\n").as_bytes());
+        sleep(ms(160));
+    }
+
+    let first = format!("PROF-{tag}-00");
+    let last = format!("PROF-{tag}-09");
+    wait_until(ms(10_000), &format!("{tag} full typing convergence"), || {
+        mirror_ready(&sub, "node-a", "pa-1", &[&first, &last]) && term_count(&mut mir_a, &last) == 1
+    });
+
+    let ma = sub.panel_mirror("node-a", "pa-1").expect("mirror a");
+    for k in 0..10 {
+        let needle = format!("PROF-{tag}-{k:02}");
+        assert_eq!(mirror_count(&ma, &needle), 1, "{tag}: mirror count for {needle}");
+        assert_eq!(term_count(&mut pty_a, &needle), 1, "{tag}: pty count for {needle}");
+    }
+    assert!(ma.needs_catch_up().is_none(), "{tag}: mirror still needs catch-up");
+
+    let stats = sub_proxy.stats();
+    assert!(stats.bytes_up > 0 && stats.bytes_down > 0, "{tag}: expected traffic");
+    if gap.is_some() {
+        assert!(stats.gaps >= 1, "{tag}: expected at least one periodic gap event");
+    }
+
+    pty_a.write_input(b"exit\n");
+    assert!(sub.shutdown(ms(2_000)) && pub_a.shutdown(ms(2_000)));
+    assert!(pty_a.shutdown_with_timeout(ms(2_000)));
+}
+
+#[test]
+fn pty_typing_converges_over_long_haul_satellite_and_lossy_mobile_profiles() {
+    run_pty_typing_over_profile(ProfileName::LongHaul, None, 101);
+    run_pty_typing_over_profile(ProfileName::Satellite, Some(GapSchedule::new(900, 350)), 202);
+    run_pty_typing_over_profile(ProfileName::LossyMobile, Some(GapSchedule::new(1_100, 400)), 303);
 }

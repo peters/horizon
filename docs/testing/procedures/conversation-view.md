@@ -1,0 +1,213 @@
+---
+procedure: conversation-view
+feature: conversation view of an agent panel
+platforms: [linux, macos]
+cost: rents compute
+destructive: no
+secrets: agent sign-in of the test account (reference only)
+owner: peters
+---
+
+# Conversation view test procedure
+
+## 1. Purpose
+
+This procedure proves the requirements of
+[the conversation contract](../../architecture/conversation-contract.md) that
+need a real window, a real agent or two machines.
+
+## 2. Applicability
+
+- Candidate: a build with `features.conversation_view` on.
+- Platforms: Linux for each task. macOS for the tasks `CV-60` to `CV-63` and
+  for one run of `CV-10` and `CV-20`.
+- This procedure does not test: the reader against the recorded files, the
+  property tests and the limit tests. `cargo nextest run -p horizon-conversation`
+  runs them.
+
+## 3. Safety
+
+> **CAUTION:** DO NOT RUN THIS PROCEDURE ON A DESKTOP IN USE. Use the isolated
+> desktop fixture with private application state, so the test cannot touch
+> other Horizon sessions.
+
+> **CAUTION:** A REAL AGENT TURN USES THE PLAN OF THE TEST ACCOUNT. Keep each
+> turn short. Use the prompts in this procedure.
+
+> **CAUTION:** A RENTED MACHINE COSTS MONEY UNTIL YOU DELETE IT. Delete it in
+> the cleanup.
+
+## 4. Equipment and preconditions
+
+- The isolated desktop fixture (`python3 scripts/device-smoke/serve.py --native-view`).
+- The candidate binary, with its SHA-256 recorded in the report.
+- The seven agent programs, signed in for the test account: Claude Code,
+  Codex, OpenCode, Agy, Kilo Code, Pi and Grok. If an agent program is not
+  available, record its tasks as Not tested.
+- A demo project with synthetic content (`tide-pool`) in the fixture home.
+- For `CV-60` to `CV-63`: a second machine with the same candidate, and a
+  Tailscale network between the two machines.
+
+## 5. Setup
+
+1. Start the fixture and the candidate with private state.
+
+   Result: one Horizon window is in view on the isolated desktop.
+
+2. Set **Settings > Conversation view for agent panels** to on.
+
+   Result: the setting stays on after a restart of the candidate.
+
+3. Make one workspace in the demo project.
+
+   Result: the workspace is in the sidebar.
+
+## 6. Tasks
+
+A report gives a result for each task ID. Record a screenshot for each task
+that names the design.
+
+### 6.1 Views
+
+- **CV-01** Open one panel of each agent kind and one shell panel. Result:
+  each agent panel shows the Conversation view. The shell panel has no view
+  control.
+- **CV-02** In an agent panel, click **Terminal**, then **Conversation**, then
+  press `Ctrl+Shift+T` two times. Record the terminal size (`stty size` in a
+  shell panel is not enough; read the size from the panel debug overlay)
+  before and after. Result: the view changes each time. The size is the same.
+  The agent got no input.
+- **CV-03** Set a Claude Code panel to Terminal. Restart the candidate. Open a
+  new Claude Code panel. Result: it opens in Terminal. A Codex panel opens in
+  Conversation.
+- **CV-04** Set the flag to off and restart. Result: no panel has a view
+  control. Each panel shows the terminal.
+- **CV-05** In an agent panel, start a full-screen program from the agent
+  (for example its file viewer) that the reader does not know. Result: the
+  panel shows the terminal and one line with the reason.
+
+### 6.2 Reader with real agents
+
+- **CV-10** In each agent panel, send: `List the three files in src and say in
+  one sentence what each does.` Result: the conversation shows your message,
+  a run of tool calls and the answer. The status line shows the work of the
+  agent while it runs. Compare with the Terminal view: no sentence is missing
+  and no sentence is twice.
+- **CV-11** Send a second message while you look at the first answer. Result:
+  the blocks of the first answer do not move and do not flash.
+- **CV-12** Send: `Answer with a heading, a list of three items, a task list
+  of two items, a quote, a table of three rows and a Rust code block of five
+  lines.` Result: each of the six parts shows as its own block type.
+
+### 6.3 Drawing
+
+- **CV-20** Put the window beside the design page, in the dark theme and in
+  the light theme. Result: the person bubble, prose, headings, lists, quotes,
+  code colors, tables and links agree with the design. List each difference in
+  the report.
+- **CV-21** Make the panel 2,000 points wide. Result: the text column is 720
+  points wide and in the center.
+- **CV-22** Set the canvas zoom to 50 %, 100 %, 150 % and 200 %. Result: text
+  is sharp at each zoom.
+- **CV-23** Click a row `N tool calls`. Result: the list opens. A second click
+  closes it. With **Show tool calls** on, each call is a row.
+- **CV-24** Watch the status line during a long turn. Result: the line stays
+  in one place and the conversation does not move when its text changes.
+- **CV-25** Scroll up during a turn. Result: the view stays. **Jump to live**
+  is in view and returns to the end.
+- **CV-26** Select text from one block into the next and copy it. Click
+  **Copy** on a code block. Result: the clipboard has the selected text, then
+  the code only.
+- **CV-27** Click an `https` link. Result: it opens. Make the agent print a
+  `file:` link and a `javascript:` link. Result: they are plain text.
+
+- **CV-29** In the checkout, run
+  `cargo nextest run -p horizon-conversation --test markdown --test highlight`.
+  Result: the run passes. It includes the check that terminal text written as
+  plain text cannot become a heading, a list, a table, a link or an image.
+
+### 6.4 Composer
+
+- **CV-30** Type nine lines with `Shift+Enter`. Result: the field grows to 8
+  lines and then scrolls. `Enter` sends.
+- **CV-31** Send one line, then three lines. Result: in the Terminal view, the
+  agent got the one line, and then the three lines as one paste.
+- **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an
+  image from the clipboard. Try an 11th file and a file above 20 MB. Result:
+  three tiles show progress and then are ready. The two other files are
+  refused with a message.
+- **CV-33** Send `What is in these files?` with the three files. Result: the
+  agent reads each file.
+- **CV-34** Type `/`. Result: the command list of the agent opens. Choose one
+  command. Result: the agent gets it.
+- **CV-35** Open the model control and choose a different model. Result: the
+  agent reports the new model.
+- **CV-36** During a long turn, click the stop button. Result: the agent
+  stops the turn.
+- **CV-37** With an empty field, press `Shift+Tab`. Result: the agent changes
+  its mode. Type a word and press `Esc`. Result: the agent gets no key. Press
+  `Ctrl+Escape`. Result: the composer gives keyboard focus back to the panel.
+- **CV-38** Ask the agent to run `ls` in a mode that asks for permission.
+  Result: a card shows the full command. Press `1`. Result: the command runs.
+  Do the task again with **Deny**.
+- **CV-39** In Claude Code, ask for a question with choices. Result: the
+  question card shows the choices. Your answer arrives at the agent.
+
+### 6.5 Images and embeds
+
+- **CV-40** Ask the agent to make a PNG in the project and to name its path.
+  Result: the image shows in the conversation at the correct aspect ratio, and
+  the text below it did not jump when the image arrived.
+- **CV-41** Scroll a conversation with 30 images. Result: no frame above the
+  frame budget in the trace, and the texture memory stays below the budget.
+- **CV-42** Ask the agent to name a file of a kind without a drawer. Result: a
+  chip shows the file name and **Open**.
+- **CV-43** Make the agent print a Markdown image with an `https` address.
+  Record the network of the candidate (`ss -tnp` before and after, or the
+  fixture network namespace with no route). Result: no request to that
+  address.
+
+### 6.6 Performance
+
+Use `cargo build --profile profiling --features trace-profiling` and the same
+board for the run before and the run after.
+
+- **CV-50** 12 conversation panels in view, no input, 30 seconds. Result: the
+  conversation spans add less than 0.5 ms for each frame in total, and the
+  window does not repaint when nothing changes.
+- **CV-51** One panel streams a long answer. Result: less than 1 ms for each
+  frame.
+- **CV-52** Load the fixture conversation of 10,000 blocks and scroll through
+  it with a script. Result: no frame above the frame budget.
+- **CV-53** Move the pointer over the empty canvas with a script for 20
+  seconds. Result: no conversation span in the trace.
+
+### 6.7 Away devices
+
+- **CV-60** Pair the second machine as an away device. Open a mirrored agent
+  panel. Result: it shows the same blocks in the same order as the home
+  workstation.
+- **CV-61** Send a message at the home workstation. Result: the away device
+  shows the new blocks. The trace of the away device shows only changed
+  blocks.
+- **CV-62** Connect an away device of the last release. Result: it shows the
+  terminal mirror as before.
+- **CV-63** Send three lines from the composer of the away device. Result: the
+  agent gets the same paste as in `CV-31`.
+
+## 7. Pass criteria
+
+- Each task has the result that it names, for each agent kind that is
+  available.
+- The report lists no open difference from the design.
+- No private name, address or credential is in a screenshot or a log.
+
+## 8. Cleanup
+
+1. Close the test window and stop the fixture.
+
+   Result: no process of the fixture runs.
+
+2. Delete each rented machine and make sure that the provider lists none.
+
+   Result: the cost stops.

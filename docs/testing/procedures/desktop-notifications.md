@@ -61,7 +61,7 @@ safety, and the three values of `features.notifications` in Settings.
 
 1. Click `Menu`, then click `Settings`.
 
-   Result: Under `General > Features`, `Desktop notifications` shows three
+   Result: Under `General > Notifications`, `Desktop notifications` shows three
    options (`When an agent needs me or is done`, `When an agent needs me`, and
    `Off`), with `When an agent needs me or is done` selected by default.
 

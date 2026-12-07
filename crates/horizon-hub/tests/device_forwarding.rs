@@ -629,22 +629,48 @@ fn terminal_traffic_has_priority_over_device_frame_bursts() {
     );
 
     // Terminal snapshot and line batch arrive while dev-1 is flooded and waiting on ACK.
-    assert!(
-        recv_until(&mut ws_v, Duration::from_secs(2), |p| {
-            matches!(p, EnvelopePayload::ScreenSnapshot(s) if s.panel_id == "term-1" && s.screen_rev == 1)
-        })
-        .is_some()
-    );
-    assert!(
-        recv_until(&mut ws_v, Duration::from_secs(2), |p| {
-            matches!(p, EnvelopePayload::LineLogBatch(b) if b.panel_id == "term-1" && b.lines == ["priority-line"])
-        })
-        .is_some()
-    );
+    recv_terminal_priority_pair(&mut ws_v, "term-1", 1, "priority-line", Duration::from_secs(2));
 
     // Releasing ACK delivers the single coalesced latest device frame (rev 20).
     send_ack(&mut ws_v, "node-a", "dev-1", 1);
     assert_eq!(recv_frame(&mut ws_v).frame_rev, 20);
+}
+
+fn recv_terminal_priority_pair(ws: &mut ClientWs, panel_id: &str, screen_rev: u64, line: &str, timeout: Duration) {
+    // Either order is valid because ScreenSnapshot uses coalesced_screens while LineLogBatch
+    // waits for the store flush, so collect both without letting a second DeviceFrame sneak in.
+    let (mut saw_screen, mut saw_log) = (false, false);
+    let deadline = Instant::now() + timeout;
+    while !(saw_screen && saw_log) {
+        let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        let Some(payload) = recv_until(ws, rem, |p| {
+            matches!(
+                p,
+                EnvelopePayload::ScreenSnapshot(_) | EnvelopePayload::LineLogBatch(_) | EnvelopePayload::DeviceFrame(_)
+            )
+        }) else {
+            break;
+        };
+        match payload {
+            EnvelopePayload::ScreenSnapshot(s) if s.panel_id == panel_id && s.screen_rev == screen_rev => {
+                saw_screen = true;
+            }
+            EnvelopePayload::LineLogBatch(b) if b.panel_id == panel_id && b.lines == [line] => {
+                saw_log = true;
+            }
+            EnvelopePayload::DeviceFrame(f) => {
+                panic!(
+                    "unexpected device frame rev {} while waiting for terminal priority traffic",
+                    f.frame_rev
+                );
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_screen, "expected ScreenSnapshot while dev-1 is flooded");
+    assert!(saw_log, "expected LineLogBatch while dev-1 is flooded");
 }
 
 fn mk_video_hello(device_id: &str, node_id: &str, role: DeviceRole) -> Hello {

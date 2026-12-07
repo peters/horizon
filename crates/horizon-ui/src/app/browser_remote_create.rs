@@ -66,7 +66,7 @@ impl CreateRefusal {
             Self {
                 code: "credentials_not_ready",
                 message: format!(
-                    "{error}; check the selected credential source in Settings > Remote browsers; environment bindings require the named launch variable"
+                    "{error}; check the selected credential source in Settings > Browsers; environment bindings require the named launch variable"
                 ),
             }
         } else {

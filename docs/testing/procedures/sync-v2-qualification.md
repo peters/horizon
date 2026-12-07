@@ -20,7 +20,7 @@ This procedure qualifies Horizon Sync v2 end to end for default-enabled rollout:
 
 ## 2. Applicability
 
-- Candidate: builds touching `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config/sync/**`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/sync*`, `crates/horizon-hub/**`, `crates/horizon-ui/src/app/sync*`, `deploy/horizon-hub/**`, or `scripts/qualify-sync-netem.sh`.
+- Candidate: builds touching `crates/horizon-core/src/config/sync.rs`, `crates/horizon-core/src/config/sync/**`, `crates/horizon-core/src/config_migration.rs`, `crates/horizon-core/src/sync*`, `crates/horizon-hub/**`, `crates/horizon-netsim/**`, `crates/horizon-ui/src/app/sync*`, `deploy/horizon-hub/**`, `scripts/netsim-profiles.sh`, `scripts/netsim-shape.sh`, or `scripts/qualify-sync-netem.sh`.
 - Platforms:
   - Deterministic CI impairment suite + UI smoke: Linux and macOS.
   - Kernel `ip netns` + `tc netem` harness: Linux hosts with `root` / `CAP_NET_ADMIN` and `sch_netem`.
@@ -43,11 +43,12 @@ This procedure qualifies Horizon Sync v2 end to end for default-enabled rollout:
 1. Validate shell syntax, `shellcheck`, and `--dry-run` modes:
 
    ```bash
-   bash -n deploy/horizon-hub/install-hub.sh deploy/horizon-hub/provision-hetzner.sh scripts/qualify-sync-netem.sh
-   shellcheck deploy/horizon-hub/install-hub.sh deploy/horizon-hub/provision-hetzner.sh scripts/qualify-sync-netem.sh
+   bash -n deploy/horizon-hub/install-hub.sh deploy/horizon-hub/provision-hetzner.sh scripts/qualify-sync-netem.sh scripts/netsim-shape.sh scripts/netsim-profiles.sh
+   shellcheck deploy/horizon-hub/install-hub.sh deploy/horizon-hub/provision-hetzner.sh scripts/qualify-sync-netem.sh scripts/netsim-shape.sh scripts/netsim-profiles.sh
    ./deploy/horizon-hub/install-hub.sh --dry-run --domain sync.example.com
    ./deploy/horizon-hub/provision-hetzner.sh --dry-run --ssh-cidr 203.0.113.10/32
    ./scripts/qualify-sync-netem.sh --dry-run
+   ./scripts/qualify-sync-netem.sh --profile long-haul --dry-run
    ```
 
    Result: Every command exits `0` with zero warnings, mutates no system files, and creates no cloud resources.
@@ -60,7 +61,7 @@ This procedure qualifies Horizon Sync v2 end to end for default-enabled rollout:
    cargo test -p horizon-core --test sync_netem_qualification
    ```
 
-   Result: `two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout`, `browser_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout`, and `device_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout` each complete in `< 20 s` and verify:
+   Result: `two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout`, `browser_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout`, `device_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout` (all using `horizon-netsim`'s `blackout` profile), and `pty_typing_converges_over_long_haul_satellite_and_lossy_mobile_profiles` each complete in `< 20 s` and verify:
    - Live pairing, 2-node catalog publication, live keystroke echo, and concurrent on-demand browser and VNC device frame streaming over `150 ms ± 20 ms` one-way latency (`300 ms` RTT) and `2%` retransmit stalls.
    - Real `>= 5 s` subscriber blackout plus mid-stream publisher disconnect while both `/bin/sh` PTYs emit ANSI SGR lines, 12 valid offline keystrokes + 1 short-TTL input queue locally, and browser and device frames keep updating.
    - Post-reconnect scrollback and screen catch-up in `< 1 s` (unaffected by concurrent browser or VNC device frame streaming), zero SQLite growth on hub or subscriber from browser or device frames, and fresh single-frame recovery after reconnect.
@@ -71,10 +72,10 @@ This procedure qualifies Horizon Sync v2 end to end for default-enabled rollout:
 1. On a Linux VM or bare-metal host with `CAP_NET_ADMIN`, run:
 
    ```bash
-   sudo ./scripts/qualify-sync-netem.sh --cycles 2 --interval-secs 30 --blackout-secs 5
+   sudo ./scripts/qualify-sync-netem.sh --profile blackout --cycles 2 --interval-secs 30 --blackout-secs 5
    ```
 
-   Result: Creates isolated `hz-sync-hub-*` and `hz-sync-edge-*` network namespaces bridged by a `veth` pair with `tc qdisc ... netem delay 150ms 20ms loss 2%` in each direction (`300 ms` RTT), injects two `5 s` `100%`-loss blackouts spaced `30 s` apart, verifies 100% PTY/mirror convergence and `0` lost or duplicated keystrokes in `external_hub_netem_qualification_harness`, and tears down all namespaces and temp files on exit.
+   Result: Creates isolated `hz-sync-hub-*` and `hz-sync-edge-*` network namespaces bridged by a `veth` pair with `tc qdisc ... netem` arguments from the selected profile (`delay 150ms 20ms loss 2%` for the default `blackout` profile), injects two `5 s` `100%`-loss blackouts spaced `30 s` apart, verifies 100% PTY/mirror convergence and `0` lost or duplicated keystrokes in `external_hub_netem_qualification_harness`, and tears down all namespaces and temp files on exit. Pass `--profile long-haul`, `--profile satellite`, `--profile lossy-mobile`, or `--profile clean` to qualify other canonical profiles.
 
 ### 5.4 `QUAL-04` — Zero-idle-overhead default rollout and live desktop pairing smoke
 

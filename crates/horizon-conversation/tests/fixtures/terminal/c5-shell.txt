@@ -1,0 +1,17 @@
+user@workstation:~/sample$ git status
+On branch feat/sample
+Changes not staged for commit:
+  modified:   src/main.rs
+  modified:   src/engine.rs
+
+user@workstation:~/sample$ cargo check
+    Checking sample v0.1.0 (/work/sample)
+    Finished dev [unoptimized + debuginfo] target(s) in 0.84s
+
+user@workstation:~/sample$ ls -la
+total 24
+drwxr-xr-x 4 user user 4096 Dec  4 09:00 .
+drwxr-xr-x 3 user user 4096 Dec  4 08:50 ..
+-rw-r--r-- 1 user user  512 Dec  4 09:00 Cargo.toml
+drwxr-xr-x 2 user user 4096 Dec  4 09:00 src
+user@workstation:~/sample$ 

@@ -60,9 +60,13 @@ hub refuse all disallowed requests.
    under the home folder or the user temporary folder succeed when their exact
    path occurs as a whole path token in panel output. A path that occurs only
    as the end part of a longer path or as the start of a longer file name is
-   refused. When the home setting is off, the node returns
+   refused. A path that a program wrapped on 2 to 8 rows succeeds in the
+   measured shapes of two coding agents; a folder at the end of a row with a
+   file name on the next row, a continuation without indentation or with
+   more than 16 columns of it, and a path on 9 rows are refused. When the home setting is off, the node returns
    `PanelFileOutcome::Disabled` with an empty detail string and inspects no
-   file. Disallowed paths, dot folders, escaping symbolic links, FIFOs and other
+   file. A file in a dot folder that the refuse list does not name succeeds.
+   Disallowed paths, the folders of the refuse list, escaping symbolic links, FIFOs and other
    special files (refused before open), files not owned by the Horizon user in
    either root, wrong content bytes, files over 20 MiB, and absent paths return
    the same `PanelFileOutcome::Refused` outcome with an empty detail string. A
@@ -101,6 +105,13 @@ hub refuse all disallowed requests.
 2. Run `cargo test -p horizon-core sync_scope_rejects_a_sibling_upload_and_relative_parent`.
 3. Check that the home returns an empty path before the last chunk and the correct file after it. Check the file and folder permissions. A device with View & approve gets a refusal. A disabled home returns Disabled.
 4. Check that the working-folder file and the uploaded file open. A file outside the working folder and the private upload of another panel must give a refusal.
+5. Check that the saved path is below `horizon/panel-files` in the cache folder of the test home user, and that the test home folder has no `.horizon-panel-files` folder.
+
+### 5.7 PFILE-07 Upload folder and refuse list
+
+1. Run `cargo nextest run -p horizon-core -- sync_upload sync_file_refuse_list serves_dot_folders`.
+
+   Result: All tests pass. The upload folder is private and in the cache folder of the user. An upload older than 7 days leaves the folder when the next upload arrives, and a newer file stays. A file that does not fit in the size limit or the entry limit is refused. The folder of a panel that left the home goes away after the grace time, and a folder with a foreign file stays. The folder of earlier versions empties itself by age. Each group of the refuse list refuses its paths, and a different dot folder is served. A picture in the folder of a coding agent is served, and a JSON file there is refused by its type. A request gets a complete upload of its own panel only.
 
 For a cross-machine run, use the candidate home and an away device that declares the transfer capability. Use a test panel and a sample image or PDF.
 
@@ -108,10 +119,34 @@ CAUTION: Enabling panel files gives an away device with Full access permission t
 
 Enable `sync.allow_panel_file_fetch` in the home settings and restart the test home. Repeat the upload and preview with a file larger than 256 KiB. Record the outcome and the byte count. Keep paths and file contents private.
 
+### 5.8 `PFILE-08`: Pipelined upload window, hub wake, and loopback latency
+
+1. Run the upload window, session wake, and latency tests:
+
+   ```bash
+   cargo nextest run -p horizon-core --lib sync_upload_client_pipelines_up_to_window_and_refills_in_order
+   cargo nextest run -p horizon-core --test sync_panel_file_window
+   cargo test -p horizon-core --test sync_panel_file_window sync_upload_latency_measurement -- --nocapture
+   ```
+
+   Result: All tests pass. A device with `panel-file-upload-window-v1` pipelines up to 8 chunks in order, a 9th unacknowledged chunk or out-of-order chunk is refused, a legacy device without the capability is limited to 1 chunk in flight, and a legacy home node without the capability receives chunks paced 1-in-flight. The hub session loop drains frames already buffered in `tungstenite` without waiting for a new readiness event, handles a waker and a readable socket in the same turn, and notices peer close promptly. The measurement prints loopback timing for 4 MiB and 16 MiB uploads.
+
+### 5.9 `PFILE-09`: Upload discard and in-progress cancellation
+
+1. Run the discard unit and end-to-end tests:
+
+   ```bash
+   cargo nextest run -p horizon-sync-protocol -- sync_discard
+   cargo nextest run -p horizon-core --lib sync_discard
+   cargo nextest run -p horizon-core --test sync_panel_file_discard
+   ```
+
+   Result: All tests pass. A **Full access** device deletes a saved upload in that panel's private upload folder below `horizon/panel-files/node-<digest>/` in the user cache folder (or the legacy `~/.horizon-panel-files/panel-<digest>/` folder of the same panel) and receives `Deleted`; a second discard returns `NotFound`. Symlinks, `..`, other panels' folders, directories, outside paths, `.part` files, and non-upload filenames return `Refused`. A **View & approve** device receives `Refused`. A home with `sync.allow_panel_file_fetch` off returns `Disabled`. Discarding an in-progress upload cancels it and frees the transfer slot (including with several chunks in flight in the upload window or buffered for an older home). If a cancel or device disconnect races the final chunk after it is forwarded, the hub keeps the relay cancel-pending, swallows upload replies, deletes the saved file on the home when the final reply returns `saved_path`, and replies `Deleted` (or the mapped non-OK outcome / `TimedOut` / `Unavailable`). Disconnecting mid-upload causes the hub to notify a capable home node to drop the partial upload. A home without `panel-file-discard-v1` receives no `PanelFileDiscard` frame and the hub returns `Unavailable`.
+
 ## 6. Pass criteria
 
 - Every command in Section 5 exits with status `0`.
-- Requirements `SYNC-54`, `SYNC-56`, `SYNC-57`, `SYNC-59` and `SYNC-60` pass.
+- Requirements `SYNC-54`, `SYNC-56`, `SYNC-57`, `SYNC-59`, `SYNC-60`, `SYNC-99`, `SYNC-102` and `SYNC-105` pass.
 
 ## 7. Cleanup
 

@@ -55,6 +55,7 @@ fn now_ms() -> u64 {
 #[derive(Default)]
 struct SubscriberMem {
     hub_pings: super::latency::HubPings,
+    input_latency: super::latency::InputLatencyTracker,
     core: (bool, Option<String>, Option<Zeroizing<String>>, Option<BoardSummary>),
     granted_role: Option<DeviceRole>,
     last_error: Option<String>,
@@ -211,6 +212,7 @@ impl SyncSubscriber {
         }
         let mut st = self.0.lock();
         if st.browser_watches != clean {
+            st.input_latency.set_browser_watches(&clean, Instant::now());
             (st.browser_watches, st.dirty.2) = (clean, true);
             self.0.wake(st);
         }
@@ -461,6 +463,7 @@ fn enqueue_mem(sh: &SharedSub, dst: (&str, &str), payload: ClientInputPayload, t
     let res = prepare_input((&sh.0.0, eff_role, seq, ttl_ms, now), dst, payload);
     let clean = res.inspect_err(|e| m.outbox.3 = Some(e.to_string()))?;
     (m.outbox.0, m.outbox.3, m.dirty.1) = (seq + 1, None, true);
+    connection::record_queued_input(&mut m.input_latency, &clean, seq);
     m.outbox.2.push(record_from_input(&clean));
     m.outbox.1.push_back(clean);
     sh.wake(m);
@@ -492,6 +495,9 @@ fn enqueue_mem_raw_chunks(sh: &SharedSub, dst: (&str, &str), bytes: &[u8], ttl_m
     }
     let next_seq = base_seq.saturating_add(prepared.len() as u64);
     (m.outbox.0, m.outbox.3, m.dirty.1) = (next_seq, None, true);
+    let queued_ttl = prepared[0].ttl_ms;
+    m.input_latency
+        .record_typing_queued((dst.0.into(), dst.1.into()), base_seq, queued_ttl, Instant::now());
     for clean in prepared {
         m.outbox.2.push(record_from_input(&clean));
         m.outbox.1.push_back(clean);
@@ -574,6 +580,7 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                         let hs = {
                             let mut m = shared.lock();
                             m.hub_pings.connected(connected_at, cfg.ping_interval, changed);
+                            m.input_latency.connected(connected_at, changed);
                             (m.granted_role, m.hub_device_frames, m.retry_requested) = (granted_role, has_dev, false);
                             m.panel_files.connected(caps);
                             m.device_watches_dirty = has_dev && !m.device_watches.is_empty();
@@ -617,6 +624,7 @@ fn run_subscriber_worker(mut cfg: SyncSubscriberConfig, mut cache: SyncSubscribe
                     if m.core.0 {
                         m.hub_pings.disconnected(Instant::now());
                     }
+                    m.input_latency.disconnected(Instant::now());
                     (m.core.0, m.hub_device_frames) = (false, false);
                     m.panel_files.disconnected();
                 }
@@ -713,7 +721,7 @@ fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> bool {
     if dev_watch_opt.is_some_and(|w| send_payload(ctx.0, EnvelopePayload::DeviceWatch(w)).is_err()) {
         return false;
     }
-    if !file_out.into_iter().flatten().all(|p| send_payload(ctx.0, p).is_ok()) {
+    if !file_out.into_iter().all(|p| send_payload(ctx.0, p).is_ok()) {
         return false;
     }
     if due || persisted {
@@ -788,20 +796,21 @@ fn update_panel(ctx: &mut SubRun<'_>, p: &EnvelopePayload) -> bool {
         _ => return true,
     };
     let ret = ctx.2.0.2;
-    let (next_state, handles, heal_cur) = {
+    let (next_state, handles, heal_cur, log_snap) = {
         let mut m_lock = ctx.2.lock();
         let mk = || PanelMirrorState::with_retention(&key.0, &key.1, ret);
         let m = m_lock.mirrors.entry(key.clone()).or_insert_with(mk);
-        match p {
-            EnvelopePayload::LineLogBatch(b) => _ = m.apply_line_log_batch(b),
-            EnvelopePayload::ScreenSnapshot(sc) => _ = m.apply_screen_snapshot(sc),
-            EnvelopePayload::ScrollbackPageResponse(pg) => _ = m.prepend_scrollback_page(pg),
-            _ => {}
-        }
+        let changed = connection::apply_panel_payload(m, p);
         let (next, cur) = (m.clone(), m.needs_catch_up());
+        let log_snap = changed
+            .then(|| m_lock.input_latency.record_terminal_mirror_change(&key, Instant::now()))
+            .flatten();
         let hs = m_lock.attached.get_mut(&key).map_or_else(Vec::new, live_handles);
-        (next, hs, cur)
+        (next, hs, cur, log_snap)
     };
+    if let Some(snap) = log_snap {
+        super::latency::log_latency_snapshot(&snap);
+    }
     let _ = ctx
         .1
         .persist_panel_delta((&key.0, &key.1), &next_state)
@@ -859,12 +868,18 @@ fn panel_history_meta(b: &BoardSummary, nid: &str, pid: &str) -> Option<(u64, u6
 
 fn apply_browser_frame(ctx: &mut SubRun<'_>, frame: &BrowserFrame) -> bool {
     let key = (frame.node_id.clone(), frame.panel_id.clone());
-    let handles = {
+    let (handles, log_snap) = {
         let mut m = ctx.2.lock();
-        m.browser_mirrors
+        let log_snap = m.input_latency.record_browser_frame(&key, Instant::now());
+        let hs = m
+            .browser_mirrors
             .get_mut(&key)
-            .map_or_else(Vec::new, live_browser_handles)
+            .map_or_else(Vec::new, live_browser_handles);
+        (hs, log_snap)
     };
+    if let Some(snap) = log_snap {
+        super::latency::log_latency_snapshot(&snap);
+    }
     if !handles.is_empty() {
         let existing_arc = handles[0].frame_slot().latest();
         let existing = existing_arc.as_deref().map(|f| (f.width, f.height, f.rgb.as_slice()));

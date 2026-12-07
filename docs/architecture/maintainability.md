@@ -24,6 +24,29 @@ are retained only as inert compatibility data with command-replay guards until
 versioned migration; no remote-development controller consumes them. Config v11
 omits obsolete top-level provider profiles while preserving `browser.remote`.
 
+### `horizon-conversation`
+
+- The `horizon-conversation` crate owns the typed conversation block model
+  (`ConversationDocument`, `Block`, `BlockId`, `BlockBody`, `Node`, `Inline`,
+  `InlineStyle`, `CodeToken`, `Embed`, `AssetRef`, `StatusLine`, and
+  `AgentKind`), its finite structural bounds (`DocumentLimits`,
+  `DocumentError`, `ConversationDocumentBuilder`), and the block delta helper
+  (`changed_blocks`, `BlockDelta`). It has no UI, PTY, or I/O dependencies and
+  does not depend on `horizon-core` or `horizon-ui`, so desktop rendering and
+  sync layers can share the same data model.
+- `markdown/` owns plain-text escaping (`markdown/mod.rs`), structured Markdown
+  writers (`markdown/write.rs`), and the bounded `pulldown-cmark` parser
+  (`markdown/parse.rs`) that enforces `DocumentLimits` and trust-boundary rules
+  for HTML, `https` links, and `asset:` embeds.
+- `highlight/` owns the single-pass syntax and diff tokenizers
+  (`highlight/mod.rs` for dispatch and `diff`, `highlight/clike.rs` for Rust,
+  TypeScript/JavaScript, Python, Go, shell, C/C++, and C#, and
+  `highlight/structured.rs` for JSON, TOML, YAML, and Markdown).
+- `composer/` owns the pure composer rules (`ComposerDraft`, `ComposerAction`,
+  `resolve_key_action`, `PromptHistory`, `plan_submit_bytes`, and
+  `PROMPT_SUBMIT_ENTER_DELAY`, which `horizon-core::sync` re-exports), so each
+  surface uses the same submission rules.
+
 ### `horizon-terminal`
 
 - The `horizon-terminal` crate owns the click targets and the search of a
@@ -32,7 +55,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   Git dependency. `logical_line.rs` assembles the text under a grid point from
   soft-wrapped rows and from URL rows a program hard-wrapped; its row-shape
   heuristics are tested under `logical_line/tests/`. `links.rs` finds the OSC 8
-  hyperlink, URL or path at a column, and `search.rs` matches a literal or regex
+  hyperlink, URL or path at a column, `wrapped_path.rs` holds the rule for a
+  path that a program wrapped across rows (the visible-path check of
+  horizon-core uses the same rule), and `search.rs` matches a literal or regex
   query in lines of text for `search_board` of horizon-core.
 
 ### `horizon-sync-protocol`
@@ -63,7 +88,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `src/probe.rs` owns the bounded unauthenticated `GET /sync/probe` HTTP
   responder. `src/browser.rs` and `src/device.rs` own the RAM-only latest-slot
   `BrowserFrameCache` and `DeviceFrameCache`, watch demand aggregation, and
-  per-subscriber 1-in-flight ACK pacing. `src/panel_file.rs` connects a file transfer to its
+  per-subscriber 1-in-flight ACK pacing. `src/panel_file/` (`mod.rs`, `discard.rs`) connects a file transfer to its
   authorized device, panel and node and releases its route on timeout or disconnect.
   `src/store.rs` owns `0600` SQLite initialization and per-node catalog
   storage, and `src/queue.rs` owns one-row-per-line `scrollback_lines`,
@@ -80,6 +105,23 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `provision-hetzner.sh` helper, while `scripts/qualify-sync-netem.sh` and
   `crates/horizon-core/tests/sync_netem_qualification.rs` cover `300 ms` RTT,
   `2%` loss, and `5 s` blackout qualification.
+
+### `horizon-netsim`
+
+- The `horizon-netsim` crate owns the canonical network impairment profile table
+  (`clean`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`) and the
+  userspace TCP link simulator (`LinkProxy` library and `horizon-netsim` CLI),
+  with `#![forbid(unsafe_code)]` and no UI, PTY, or protocol dependencies.
+  `src/profile.rs` holds the single source of truth for profile parameters,
+  `tc netem` arguments, and shell assignments (tested against the fallback table
+  in `scripts/netsim-profiles.sh`). `src/model.rs` holds the deterministic
+  SplitMix64 PRNG, `Clock` trait, exact nanosecond-credit `TokenBucket`,
+  periodic gap schedule, and FIFO-ordered RTO loss-to-stall `DirectionShaper`.
+  `src/proxy.rs` runs the loopback-by-default TCP proxy with `Condvar`-paced
+  writer threads and zero busy loops. `src/main.rs` exposes `horizon-netsim`
+  proxy mode and `horizon-netsim profiles [--netem <name>]`. `scripts/netsim-shape.sh`
+  and `scripts/qualify-sync-netem.sh` apply the same profiles through Linux
+  `tc netem` and `ifb`.
 
 ### `horizon-wayland`
 
@@ -248,8 +290,11 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `sync/away_pair.rs` owns the away pairing steps (request checks, code
   redemption, progress and the settings change) that the Device Sync window and
   `horizon home join` share.
-  `sync/panel_file.rs` reads allowed files for previews. `sync/panel_upload.rs` owns
-  incomplete uploads, private storage for each panel and the working folder checks for previews.
+  `sync/panel_file.rs` reads allowed files for previews, and `sync/panel_file_refuse.rs` holds the
+  one table of folders below the home folder that the home never serves. `sync/panel_upload.rs` owns
+  incomplete uploads, the save of a complete upload and the working folder checks for previews.
+  `sync/panel_upload/store.rs` owns the upload folders in the cache folder of the user and the rules
+  that empty them (age, size, a closed panel, the folder of earlier versions).
   `sync/publisher.rs` owns hub-watermark scrollback export, `store_id`
   rollover resets, and deduplicated `ClientInput` / `PromptAction` routing on the
   `horizon-sync-pub` thread. `sync/discover.rs` and `sync/discover/probe.rs` own
@@ -397,11 +442,20 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     and away pairing from a shell (`home_cli/join.rs`).
   - `notify`: desktop-focus observation and grouped desktop notice scheduling
     for `Attention` transitions from `app/attention.rs`
-  - `panel_chrome`: panel titlebar chrome, badges, and rename UI
-  - `panels`: panel-area orchestration and body rendering, with gesture and
-    context-menu handling and outcome application in `panels/interaction.rs`
-    and the screen-sized resize grip (six corner dots on a 32-point hit target), its input sublayer and focused tests in
-    `panels/resize.rs` and `panels/resize/tests.rs`
+  - `panel_chrome`: `panel_chrome.rs` paints the panel frame, border, focus
+    glow, and titlebar background. `panel_chrome/titlebar.rs` paints the title,
+    working indicator, close control, and inline rename editor.
+    `panel_chrome/badges.rs` paints the session badge, SSH status badge, and
+    history meter.
+  - `panels`: `panels.rs` orchestrates panel areas and snapshots.
+    `panels/body.rs` selects and draws the panel body and fullscreen view.
+    `panels/layout.rs` computes panel frames, body insets, screen geometry, and
+    canvas clips. `panels/interaction.rs` collects widget interactions, applies
+    panel outcomes, and commits terminal resizes. `panels/interaction/drag.rs`
+    owns drag state for freeform and arranged panels.
+    `panels/interaction/context_menu.rs` owns the panel context menu.
+    `panels/resize.rs` and `panels/resize/tests.rs` own the screen-sized resize
+    grip (six corner dots on a 32-point hit target) and its input sublayer.
   - `remote_hosts_overlay`: overlay state/input shell with query/filter,
     layout, row/header paint helpers and the SSH/VNC mode plus destination
     workspace controls split into `remote_hosts_overlay/`, plus the per-host
@@ -422,7 +476,11 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     toolbar in `sidebar/toolbar.rs` (its Menu in
     `sidebar/toolbar/buttons.rs`), and the described Menu rows in
     `sidebar/rich_menu.rs`
-  - `settings`: settings editor state and save/apply flows
+  - `settings`: settings editor state and save/apply flows (`settings/shell.rs`
+    owns the wide/narrow shell and section dispatch, `settings/menu.rs` owns
+    section metadata, search filtering, side menu, and narrow chip bar, and
+    `settings/widgets.rs` owns shared cards, rows, switches, and segmented
+    choices)
   - `session`: startup bootstrap and session catalog/rebind flows, with startup
     result types in `session/types.rs` and loading/recovery rendering in
     `session/loading.rs`
@@ -478,6 +536,15 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   - `view`: canvas pan/zoom state, coordinate transforms, and focus-to-bounds helpers
   - `workspace`: workspace frame orchestration and rename/drag UI, with
     paint/render/toolbar helpers split into `workspace/`
+- `conversation_composer/` (`mod.rs`, `input.rs`, `paint.rs`, and `tests/`)
+  owns the egui composer widget of the conversation view: the growing
+  multi-line field, attachment tiles, Send and Stop controls, question answer
+  card, and focus release (`Ctrl+Escape`). It emits `ComposerAction` values
+  only and does no file I/O and no PTY writes. It does not read dropped files
+  or drop positions from egui input; the host file-drop router
+  (`app/file_drop.rs` in the panel integration task) hit-tests
+  `ComposerWidgetState::last_drop_rect`, sets `ComposerProps::file_drop_hovered`,
+  and delivers drops through `ComposerWidgetState::offer_dropped_files`.
 - `input/` and `terminal_widget/` follow the same rule: split event
   translation, layout, rendering, and behavior helpers into dedicated modules
   instead of extending a single file. Browser-widget input keeps frame-level
@@ -485,8 +552,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   pointer-capture state machines in `browser_widget/input/keyboard.rs` and
   `browser_widget/input/pointer.rs`.
 
-- `app::settings::remote_browsers` renders provider readiness and credential
-  entry for remote browser targets. It reads the editing config and the
+- `app::settings::remote_browsers` (`remote_browsers/mod.rs`, `providers.rs`,
+  `credentials.rs`, and `profile.rs`) renders remote browser allocations,
+  provider readiness, credential entry, portable profiles, and browser network
+  routes inside the settings card grid. It reads the editing config and the
   app-held `CredentialWorkbench`; typed values go to the workbench only, never
   to the YAML buffer, and its input buffers are scrubbed when the settings
   editor closes.
@@ -494,15 +563,18 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 ## File Size Policy
 
 The automated line-limit and `too_many_lines` suppression checks cover
-`horizon-browser-routines`, `horizon-core`, `horizon-hub`,
-`horizon-sync-protocol`, `horizon-terminal`, and `horizon-ui`; extracting a new
-crate is not an escape hatch for oversized modules.
+`horizon-browser-routines`, `horizon-conversation`, `horizon-core`,
+`horizon-hub`, `horizon-netsim`, `horizon-sync-protocol`, `horizon-terminal`,
+and `horizon-ui`; extracting a new crate is not an escape hatch for oversized
+modules.
 
 - Start splitting a Rust source file before it reaches roughly 600 lines.
 - CI fails non-test Rust source files above 1000 lines in:
   - `crates/horizon-browser-routines/src`
+  - `crates/horizon-conversation/src`
   - `crates/horizon-core/src`
   - `crates/horizon-hub/src`
+  - `crates/horizon-netsim/src`
   - `crates/horizon-sync-protocol/src`
   - `crates/horizon-terminal/src`
   - `crates/horizon-ui/src`
@@ -619,7 +691,7 @@ and credential logic must not be copied into either transport or UI rendering.
 Long-term identities live in private per-device files managed by
 `castctl_airplay::PairingStore` (pinned from `peters/castctl`), separate from
 YAML and temporary PINs. Its file lease spans authentication, streaming and
-teardown; forgetting uses the same lease. Settings Remote Devices and MCP
+teardown; forgetting uses the same lease. Settings Devices and MCP
 `paired`/`forget` share the host casting state, including busy checks and
 metadata refresh. The settings leaf module only renders metadata and collects
 actions.

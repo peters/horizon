@@ -1,0 +1,144 @@
+//! Core conversation document, block, and agent-kind types.
+
+pub mod limits;
+pub mod node;
+
+use serde::{Deserialize, Serialize};
+
+pub use limits::{ConversationDocumentBuilder, DocumentError, DocumentLimits};
+pub use node::{AssetRef, CodeToken, Embed, EmbedKind, Inline, InlineStyle, ListItem, Node, TokenClass};
+
+/// A parsed conversation view of an agent terminal session.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConversationDocument {
+    /// Whether the terminal content had recognizable conversation structure.
+    pub has_conversation_form: bool,
+    /// Ordered conversation blocks with stable line-based identities.
+    pub blocks: Vec<Block>,
+    /// Optional trailing status line shown outside the message blocks.
+    pub status: Option<StatusLine>,
+    /// Monotonic document revision incremented when the content changes.
+    pub revision: u64,
+}
+
+impl ConversationDocument {
+    /// Validate that the document obeys every bound in [`DocumentLimits`].
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DocumentError`] describing the first limit or invariant
+    /// violation found.
+    pub fn validate(&self) -> Result<(), DocumentError> {
+        limits::validate_document(self)
+    }
+}
+
+/// Stable identifier of a block: the absolute line number in the terminal log
+/// where the block starts.
+///
+/// The identifier remains stable as long as lines above the block do not
+/// change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct BlockId(pub u64);
+
+impl BlockId {
+    /// Construct a block identifier from an absolute terminal log line number.
+    #[must_use]
+    pub const fn new(line: u64) -> Self {
+        Self(line)
+    }
+
+    /// Return the absolute terminal log line number where this block starts.
+    #[must_use]
+    pub const fn line(self) -> u64 {
+        self.0
+    }
+}
+
+impl From<u64> for BlockId {
+    fn from(line: u64) -> Self {
+        Self(line)
+    }
+}
+
+/// One top-level item in a [`ConversationDocument`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Block {
+    /// Stable line-based identifier of the block.
+    pub id: BlockId,
+    /// Structured content of the block.
+    pub body: BlockBody,
+}
+
+/// Structured content of a [`Block`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BlockBody {
+    /// A message written by the person.
+    Person(Vec<Node>),
+    /// A message written by the agent.
+    Agent(Vec<Node>),
+    /// One or more tool invocations grouped into a single run.
+    ToolRun(Vec<ToolCall>),
+    /// An interactive question presented by the agent.
+    Question(Question),
+}
+
+/// One tool invocation inside a [`BlockBody::ToolRun`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolCall {
+    /// Tool name, for example `Read` or `Bash`.
+    pub name: String,
+    /// Primary argument or target summary for the call.
+    pub argument: String,
+    /// Short preview lines from the tool output.
+    pub preview: Vec<String>,
+}
+
+/// Minimal interactive question payload presented by an agent.
+///
+/// A later task expands interactive response metadata; this struct holds the
+/// core prompt fields needed by the shared block model.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    /// Short heading or title of the question.
+    pub title: String,
+    /// Optional explanatory prompt text shown below the title.
+    pub prompt: Option<String>,
+    /// Selectable answer choices offered to the person.
+    pub options: Vec<QuestionOption>,
+    /// Whether the person can select more than one option.
+    pub multi_select: bool,
+}
+
+/// One selectable choice inside a [`Question`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionOption {
+    /// Primary label of the choice.
+    pub label: String,
+    /// Optional detail text explaining the choice.
+    pub description: Option<String>,
+    /// Whether this choice is currently highlighted or selected.
+    pub selected: bool,
+}
+
+/// Single-line transient status indicator shown for an active session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusLine {
+    /// Plain status text.
+    pub text: String,
+}
+
+/// Supported agent session formats recognized by conversation readers.
+///
+/// Kept local to `horizon-conversation` so this crate does not depend on
+/// `horizon-core`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum AgentKind {
+    Claude,
+    Codex,
+    OpenCode,
+    Agy,
+    KiloCode,
+    Pi,
+    Grok,
+}

@@ -101,6 +101,14 @@ an older program.
 
    Result: the count is `0` for that agent.
 
+3. If a helper process of an agent starts from its own folder (for example
+   the Codex app-server daemon, which has the full path of its file as its
+   launch name), make sure that it is not counted when no update came. Use
+   `tr '\0' '\n' </proc/<pid>/cmdline | head -n1` to read the launch name on
+   Linux, or `ps -o comm= -p <pid>` on macOS.
+
+   Result: the count is `0` for that agent.
+
 ## 7. Pass criteria
 
 - AU-1, AU-2 and AU-3 pass on the applicable platform.

@@ -10,17 +10,19 @@ use horizon_sync_protocol::{
     Attention, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, FolderListRequest, InputOutcome,
     InputStatus, MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
     MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary,
-    NodePublish, PanelFileChunk, PanelFileChunkAck, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor,
-    PendingRestart, Ping, Pong, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms, decode_and_sanitize_envelope,
-    effective_client_input_ttl_ms, evaluate_node_input, sanitize_brief_field, sanitize_label, sanitize_path_display,
-    sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name, validate_machine_session, validate_sync_id,
+    NodePublish, PanelFileChunk, PanelFileChunkAck, PanelFileDiscard, PanelFileRequest, PanelKind, PanelSummary,
+    PanelSyncCursor, PendingRestart, Ping, Pong, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms,
+    decode_and_sanitize_envelope, effective_client_input_ttl_ms, evaluate_node_input, sanitize_brief_field,
+    sanitize_label, sanitize_path_display, sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name,
+    validate_machine_session, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
 use super::agent_models::AgentModelCache;
 use super::browser::BrowserFrameExporter;
-use super::device::{DeviceFrameExporter, dispatch_device_action};
+use super::device::{DeviceFrameExporter, device_video_advert_is_stale, dispatch_device_action};
 use super::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, FolderListNodeService};
+use super::frame_pacing::{earliest_wait, publisher_read_poll, read_wait};
 use super::panel_file::PanelFileNodeService;
 use super::{
     MAX_INBOUND_BOARD_ACTIONS, PROMPT_SUBMIT_ENTER_DELAY, PublisherSlot, SyncActivePrompt, SyncInboundBoardAction,
@@ -241,7 +243,10 @@ impl PublisherRuntime {
 pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &PublisherSlot) {
     let fold = cfg.node_id.bytes().fold(0u64, |a, b| a.rotate_left(5) ^ u64::from(b));
     let (mut delay, mut rng) = (cfg.reconnect_min, (now_ms() ^ fold) | 1);
-    let mut rt = PublisherRuntime::default();
+    let mut rt = PublisherRuntime {
+        device_exporter: DeviceFrameExporter::new(cfg.device_mirror, std::sync::Arc::clone(&slot.device_video_library)),
+        ..PublisherRuntime::default()
+    };
     if let Some(policy) = &cfg.panel_file_policy {
         rt.panel_files = PanelFileNodeService::new(policy.clone());
     }
@@ -251,16 +256,22 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &PublisherSl
 
     while !slot.is_stopped() {
         let known = rt.store_id.clone().unwrap_or_default();
-        match connect_node_ws(cfg, &known) {
+        let advertise_device_video =
+            cfg.device_mirror.video_codec.allows_h264() && slot.device_video_library.is_ready();
+        match connect_node_ws(cfg, &known, advertise_device_video) {
             Ok((mut ws, welcome)) => {
                 let connected_at = Instant::now();
                 slot.set_status(true, None);
                 rt.on_welcome(&welcome);
-                run_session(&mut ws, cfg, slot, &mut rt);
+                let reconnect_now = run_session(&mut ws, cfg, slot, &mut rt, advertise_device_video);
                 slot.set_online(false);
                 let _ = ws.close(None);
                 if slot.is_stopped() {
                     return;
+                }
+                if reconnect_now {
+                    delay = cfg.reconnect_min;
+                    continue;
                 }
                 if connected_at.elapsed() >= cfg.reconnect_min {
                     delay = cfg.reconnect_min;
@@ -302,8 +313,16 @@ struct SessionCtx<'a> {
     rt: &'a mut PublisherRuntime,
 }
 
-fn run_session(ws: &mut Ws, cfg: &SyncPublisherConfig, slot: &PublisherSlot, rt: &mut PublisherRuntime) {
+fn run_session(
+    ws: &mut Ws,
+    cfg: &SyncPublisherConfig,
+    slot: &PublisherSlot,
+    rt: &mut PublisherRuntime,
+    advertised_device_video: bool,
+) -> bool {
     let mut ctx = SessionCtx { ws, cfg, slot, rt };
+    let poll = publisher_read_poll(cfg.poll_interval);
+    let mut read_timeout = poll;
     let (mut last_rx, mut last_ping, mut seq) = (Instant::now(), Instant::now(), 0u64);
     let grace = Instant::now() + cfg.hello_timeout.min(Duration::from_millis(250));
     while !slot.is_stopped() && last_rx.elapsed() < cfg.silence_timeout {
@@ -312,11 +331,15 @@ fn run_session(ws: &mut Ws, cfg: &SyncPublisherConfig, slot: &PublisherSlot, rt:
             let mut ping = Ping::default();
             (ping.seq, ping.sent_at_ms) = (seq, now_ms());
             if send_payload(ctx.ws, EnvelopePayload::Ping(ping)).is_err() {
-                return;
+                return false;
             }
         }
+        let wait = read_wait(poll, ctx.next_frame_wait(Instant::now()));
+        if wait != read_timeout && ctx.ws.get_ref().set_read_timeout(Some(wait)).is_ok() {
+            read_timeout = wait;
+        }
         if !ctx.read_inbound_step(&mut last_rx) {
-            return;
+            return false;
         }
         let now = Instant::now();
         if !ctx.rt.pending_prompt_submits.is_empty() {
@@ -325,15 +348,24 @@ fn run_session(ws: &mut Ws, cfg: &SyncPublisherConfig, slot: &PublisherSlot, rt:
         }
         ctx.rt.panel_files.sweep_expired(now);
         if !ctx.flush_folder_list_replies() {
-            return;
+            return false;
         }
         if !ctx.flush_board_action_results() {
-            return;
+            return false;
         }
         if (ctx.rt.initial_synced || Instant::now() >= grace) && !ctx.publish_step() {
-            return;
+            return false;
+        }
+        let can_encode_video = cfg.device_mirror.video_codec.allows_h264() && slot.device_video_library.is_ready();
+        if device_video_advert_is_stale(advertised_device_video, can_encode_video) {
+            tracing::info!(
+                can_encode_video,
+                "H.264 encoder state changed; reconnecting publisher once to advertise the current capabilities"
+            );
+            return true;
         }
     }
+    false
 }
 
 impl SessionCtx<'_> {
@@ -345,6 +377,10 @@ impl SessionCtx<'_> {
         let panels = clamp_panels(&cat);
         let live: HashSet<&str> = panels.iter().map(|p| p.summary.panel_id.as_str()).collect();
         self.rt.prune_missing_panels(&live);
+        let all_panels = cat.panels.iter().map(|p| p.summary.panel_id.as_str());
+        self.rt
+            .panel_files
+            .keep_uploads(&self.cfg.node_id, all_panels, Instant::now());
 
         let mut exports = Vec::new();
         for p in &panels {
@@ -434,6 +470,15 @@ impl SessionCtx<'_> {
         true
     }
 
+    /// The time until the publisher must look at a browser page or an H.264 device panel
+    /// again, so that a stream keeps its frame rate. `None` gives the usual poll time.
+    fn next_frame_wait(&self, now: Instant) -> Option<Duration> {
+        earliest_wait(
+            self.rt.browser_exporter.next_frame_wait(now),
+            self.rt.device_exporter.next_h264_frame_due_in(now),
+        )
+    }
+
     fn read_inbound_step(&mut self, last_rx: &mut Instant) -> bool {
         for _ in 0..16 {
             match self.ws.read() {
@@ -478,6 +523,7 @@ impl SessionCtx<'_> {
                         Some(EnvelopePayload::PanelFileRequest(req)) => self.handle_panel_file_request(&req, false),
                         Some(EnvelopePayload::PanelFilePreview(req)) => self.handle_panel_file_request(&req, true),
                         Some(EnvelopePayload::PanelFileUpload(chunk)) => self.handle_panel_upload(&chunk),
+                        Some(EnvelopePayload::PanelFileDiscard(req)) => self.handle_panel_discard(&req),
                         Some(EnvelopePayload::PanelFileChunkAck(ack)) => self.handle_panel_file_chunk_ack(&ack),
                         Some(EnvelopePayload::FolderListRequest(req)) => self.handle_folder_list_request(req),
                         Some(EnvelopePayload::Error(err)) => {
@@ -647,6 +693,19 @@ impl SessionCtx<'_> {
                 .is_some_and(|p| p.terminal.is_some() && p.file_working_dir.is_some());
         let reply = self.rt.panel_files.upload(chunk, allowed, local);
         send_payload(self.ws, EnvelopePayload::PanelFileUploadReply(reply)).is_ok()
+    }
+
+    fn handle_panel_discard(&mut self, req: &PanelFileDiscard) -> bool {
+        if req.node_id != self.cfg.node_id {
+            return true;
+        }
+        let allowed = self.slot.allow_panel_file_fetch();
+        let local = allowed
+            && self
+                .file_panel(&req.panel_id)
+                .is_some_and(|p| p.terminal.is_some() && p.file_working_dir.is_some());
+        let reply = self.rt.panel_files.discard(req, allowed, local);
+        send_payload(self.ws, EnvelopePayload::PanelFileDiscardReply(reply)).is_ok()
     }
 
     fn handle_panel_file_chunk_ack(&mut self, ack: &PanelFileChunkAck) -> bool {

@@ -61,16 +61,17 @@ exported YAML, or saved session files.
 
    Result: The **Settings** panel opens on the right side of the board.
 
-2. Click **Secrets** in the tab row.
+2. Click **Secrets** in the Settings menu.
 
-   Result: The **Named secrets** card opens and shows `0 of 64 names`.
+   Result: The **Named secrets** card shows `0 of 64 names` and the **Add a
+   secret** card shows the name and value fields.
 
 3. Type `EXAMPLE_AGENT_TOKEN` in the name field and `DEMO_TOKEN_EXAMPLE_1` in
    the secret value field.
 
-   Result: The value field masks each character as bullets and enables **Add**.
+   Result: The value field masks each character as bullets and enables **Store**.
 
-4. Click **Add**, and then click **Save**.
+4. Click **Store**, and then click **Save**.
 
    Result: The row `EXAMPLE_AGENT_TOKEN` shows `•••••••• · Stored on this
    computer`, and the status bar shows `Saved`. `DEMO_TOKEN_EXAMPLE_1` does not
@@ -96,7 +97,7 @@ exported YAML, or saved session files.
 ### 6.3 NS-3 — Check reserved-name refusal, replacement, and restore
 
 1. In **Settings** > **Secrets**, type `LD_PRELOAD` in the name field, type
-   `DEMO_TOKEN_EXAMPLE_2` in the value field, and click **Add**.
+   `DEMO_TOKEN_EXAMPLE_2` in the value field, and click **Store**.
 
    Result: A red message refuses `LD_PRELOAD` as a reserved name, and the count
    stays `1 of 64 names`.

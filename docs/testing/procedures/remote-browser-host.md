@@ -62,7 +62,7 @@ local connect client.
 
    Result: the export holds a `browser_host` section. Add `ssh_target` and the
    optional `profile` of that host to that section, then set it with the
-   Settings window YAML tab, or start Horizon one time with the entry.
+   Settings window Advanced section, or start Horizon one time with the entry.
 
    ```yaml
    browser_host:

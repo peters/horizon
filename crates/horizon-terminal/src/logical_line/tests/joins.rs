@@ -312,3 +312,32 @@ fn full_rows_join_stops_after_the_row_limit() {
     let line = logical_line_at_viewport_point(&term, cols, 100, 0, RowJoin::FullRows).expect("row is on screen");
     assert_eq!(line.chars.len(), cols * (2 * super::super::MAX_HARD_WRAPPED_ROWS + 1));
 }
+
+#[test]
+fn full_rows_join_continues_a_path_that_a_program_wrapped() {
+    let cols = 40;
+    let path = "/home/user/projects/example/target/screens/very-long-folder/shot.png";
+    let rows = texts(&[
+        // A break after a separator, with blank columns at the end of the row.
+        "- The picture: /home/user/projects/",
+        "  example/target/screens/very-long-",
+        "  folder/shot.png and no more.",
+        // A complete path at the end of a row.
+        "The second picture is in /tmp/second.png",
+        "  and the list ends there. Then and/or",
+        "  /tmp/third.png is the last one.",
+    ]);
+    let term = term_with_rows(cols, 8, &rows);
+    let path_at = |row, col| {
+        let line = logical_line_at_viewport_point(&term, cols, row, col, RowJoin::FullRows)?;
+        crate::links::find_file_path_at_column(&line.chars, line.column)
+    };
+
+    for (row, col) in [(0, 20), (1, 10), (2, 5)] {
+        assert_eq!(path_at(row, col).as_deref(), Some(path), "row {row}");
+    }
+    // The indentation of a continuation row is not part of the line.
+    assert!(logical_line_at_viewport_point(&term, cols, 1, 0, RowJoin::FullRows).is_none());
+    assert_eq!(path_at(3, 30).as_deref(), Some("/tmp/second.png"));
+    assert_eq!(path_at(5, 5).as_deref(), Some("/tmp/third.png"));
+}

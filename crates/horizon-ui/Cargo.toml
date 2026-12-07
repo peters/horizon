@@ -29,6 +29,7 @@ browserctl-mcp.workspace = true
 rmcp.workspace = true
 schemars.workspace = true
 horizon-core.workspace = true
+horizon-conversation.workspace = true
 zeroize.workspace = true
 eframe.workspace = true
 # `bytemuck` lets VNC pixels become a texture image without a copy.

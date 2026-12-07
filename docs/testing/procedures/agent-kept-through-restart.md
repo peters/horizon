@@ -91,7 +91,7 @@ Prove these results:
    Result: The fixture starts its own desktop, and Horizon opens with the
    `Kept Agent` panel.
 
-3. Open **Settings > General > Features**, turn on **Keep agent programs
+3. Open **Settings > Agents > Local agents**, turn on **Keep agent programs
    running when Horizon restarts**, click **Save**, and close Settings.
 
 4. Open the menu of the `Kept Agent` panel and click **Restart** so the panel
@@ -372,8 +372,8 @@ port that no other home uses. The commands use the account `agent`, the folder
 
 ## 8. Cleanup
 
-1. Close every agent panel of the fixture, or open **Settings > General >
-   Features**, turn off **Keep agent programs running when Horizon restarts**,
+1. Close every agent panel of the fixture, or open **Settings > Agents >
+   Local agents**, turn off **Keep agent programs running when Horizon restarts**,
    click **Save**, quit Horizon, and start the fixture once more in the same
    state path so startup closes any unshown holders.
 

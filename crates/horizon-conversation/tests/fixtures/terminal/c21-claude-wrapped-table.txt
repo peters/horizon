@@ -1,0 +1,60 @@
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Opus 5.5 with medium effort · Claude Ultra
+ ▝▝   ▝▝   /home/demo/claude
+
+
+❯ Reply with only a markdown table with columns Worktree and Why,
+  three rows, each Why cell about 15 words, about made-up folders.
+  Then run the shell command: sleep 6; echo done
+
+● ┌─────────────────────┬──────────────────────────────────────────┐
+  │      Worktree       │                   Why                    │
+  ├─────────────────────┼──────────────────────────────────────────┤
+  │                     │ Isolates the login flow rewrite so main  │
+  │ wt-auth-refactor    │ stays stable while sessions get          │
+  │                     │ reworked.                                │
+  ├─────────────────────┼──────────────────────────────────────────┤
+  │                     │ Lets an urgent invoice rounding fix ship │
+  │ wt-hotfix-billing   │  without pulling in unfinished feature   │
+  │                     │ work.                                    │
+  ├─────────────────────┼──────────────────────────────────────────┤
+  │ wt-experiment-cache │ A safe place to try a new caching layer  │
+  │                     │ and drop it if benchmarks disappoint.    │
+  └─────────────────────┴──────────────────────────────────────────┘
+
+  Bash(sleep 6; echo done)
+  ⎿  Running…
+
+✽ Unraveling… (7s · ↓ 275 tokens)
+
+──────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← 1 age…
+  tmux focus-events off · add 'set -g focus-events on' to ~/.tmux.c…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

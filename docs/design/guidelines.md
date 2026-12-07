@@ -773,7 +773,7 @@ button on every browser panel, because the bundled fonts have no reload glyph.
 
 ### Segmented control / tabs
 
-The settings tab bar and the sidebar view switch (`Workspaces` | `Threads`) use
+The sidebar view switch (`Workspaces` | `Threads`) uses
 the segmented pattern: a row with 4 px gaps of buttons at radius 8, 12 text
 (28 high at the top of the sidebar). Selected: fill
 `blend(PANEL_BG_ALT, ACCENT, 0.20)`, 1 px outline
@@ -800,14 +800,47 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
 - **Checkbox** (dialogs): 16 px box, radius 4. Unchecked: 1.5 px `FG_DIM` edge
   (`FG_SOFT` on hover). Checked: solid `ACCENT` with a 2 px `BG` check mark.
   Disabled uses `FG_DIM` in place of `ACCENT`.
-- **Section card** (settings): `PANEL_BG`, 1 px `BORDER_SUBTLE`, radius 10,
-  margin 16, followed by 12 of space; heading above it 13 strong `FG_SOFT`.
-- **Settings panel**: 30 percent of the window, between 444 and 900 points. It
-  keeps one width across every tab, and the canvas ends at its left edge.
-  Escape closes the panel and discards unsaved edits unless a popup or overlay
-  above it takes Escape first. Footer buttons (`Save`, `Reset Defaults`,
-  `Close`) stay in fixed positions when `Revert` appears, and status text
-  truncates into the remaining left width.
+- **Section card** (settings): `PANEL_BG`, 1 px `BORDER_SUBTLE`, radius 12,
+  11 pt strong uppercase heading in `FG_SOFT` (because `FG_DIM` on `PANEL_BG`
+  is below 4.5:1 in both themes) with an optional right-aligned action or tag
+  slot. Setting rows use 14 x 18 padding (12 x 14 in narrow mode) with 1 px
+  `BORDER_SUBTLE` dividers between rows, 13 pt strong `FG` label and 12 pt
+  wrapped `FG_SOFT` description on the left, and the control right-aligned or
+  stacked underneath when narrow. Compact rows (used in `Shortcuts`) use 9 pt
+  vertical padding. Note rows render wrapped 12 pt `FG_SOFT` text. Cards lay
+  out in a responsive grid of columns at least 460 pt wide with 16 pt gaps up
+  to 1680 pt max width (or a single full-width card up to 1100 pt for
+  `Presets` and 760 pt for `Devices`).
+- **Key-binding chip** (settings): 28 pt high monospace 12 pt single-line input
+  in a `BG` well with radius 7 and 1 px `BORDER_SUBTLE` stroke. Hover and focus
+  use `ACCENT` stroke; invalid bindings use `PALETTE_RED` stroke and text with
+  the error message below the row.
+- **Settings action buttons and input well**: Settings buttons are 32 pt high
+  with radius 8 (`PANEL_BG_ALT` fill and 1 px `BORDER_SUBTLE` stroke for
+  secondary with `FG` text and danger with `PALETTE_RED` text; solid `ACCENT`
+  fill with strong `BG` text for primary). Settings input wells are 32 pt high
+  with `BG` fill, radius 8, 10 pt horizontal inset, and 1 px stroke
+  (`BORDER_SUBTLE` at rest, `BORDER_STRONG` on hover, `alpha(ACCENT, 200)` on
+  focus, `PALETTE_RED` when invalid).
+- **Toggle switch** (settings): 40 x 24 track, radius 12, 18 pt knob. Off uses
+  `PANEL_BG_ALT` fill, 1 px `BORDER_STRONG` stroke, and `FG_SOFT` knob. On uses
+  solid `ACCENT` fill and `BG` knob. Keyboard focusable (Space/Enter toggles)
+  and exposed as a checkbox.
+- **Segmented choice** (settings): `BG` track with 1 px `BORDER_SUBTLE` stroke,
+  radius 9, 2 pt padding. Options are 28 pt high with radius 7. Selected option
+  uses `PANEL_BG_ALT` fill, 1 px `BORDER_STRONG` stroke, and strong `FG` text.
+  Unselected options use transparent fill and `FG_SOFT` text. Disabled options
+  keep a hover reason and options are exposed as radio buttons.
+- **Settings panel**: 60 percent of the viewport width, between 444 and 1680
+  points. It keeps one width across every section, and the canvas ends at its
+  left edge. At 760 points and wider it shows a 248 point `BG_ELEVATED` side
+  menu with search and four groups (`APP`, `PANELS`, `REMOTE`, `MORE`). Below
+  760 points it switches to a top header with a horizontal scrolling chip row.
+  The content header shows a 22 pt title, a `FG_SOFT` lead line, and a 32 x 32
+  close button (`X`). Escape and `X` close the panel and discard unsaved edits
+  unless a popup or overlay above it takes Escape first. The footer bar shows a
+  status dot plus label on the left and `Revert` (only when dirty, without
+  shifting `Save`) plus primary `Save` on the right.
 
 ### Panels and workspaces
 

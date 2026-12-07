@@ -1,0 +1,327 @@
+//! Input, byte-limit buffer, and cursor helpers for the conversation composer.
+
+use std::any::TypeId;
+use std::ops::Range;
+
+use egui::{
+    Color32, ColorImage, Event, EventFilter, Id, Key, Modifiers, TextBuffer, TextEdit,
+    text::{CCursor, CCursorRange, CharIndex},
+};
+use horizon_conversation::{
+    ComposerError, ComposerKey, ComposerLimits, ImageAttachmentData, truncate_str_to_byte_limit,
+};
+
+use super::ComposerWidgetState;
+
+/// Focus-lock filter used by both the composer wrapper and the inner `TextEdit`
+/// so `Tab`/`Shift+Tab`, `Escape`, and arrow keys never trigger egui focus
+/// traversal or focus surrender while the composer is active.
+pub(super) const COMPOSER_EVENT_FILTER: EventFilter = EventFilter {
+    tab: true,
+    horizontal_arrows: true,
+    vertical_arrows: true,
+    escape: true,
+};
+
+/// Platform-normalized keyboard or clipboard-copy input observed in one frame.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ComposerFrameEvent {
+    Key {
+        key: Key,
+        modifiers: Modifiers,
+    },
+    /// `Event::Copy` produced by `egui-winit` when `Ctrl+C` (Linux/Windows)
+    /// matches `is_copy_command`, carrying the modifiers active when it fired.
+    PlainCtrlCCopy {
+        modifiers: Modifiers,
+    },
+}
+
+/// [`TextBuffer`] wrapper around a [`String`] that enforces a strict UTF-8 byte
+/// limit on every insertion (typing, paste, IME commit, replace).
+pub(super) struct ByteLimitedBuffer<'a> {
+    text: &'a mut String,
+    max_bytes: usize,
+    truncated: bool,
+}
+
+impl<'a> ByteLimitedBuffer<'a> {
+    pub(super) fn new(text: &'a mut String, max_bytes: usize) -> Self {
+        Self {
+            text,
+            max_bytes,
+            truncated: false,
+        }
+    }
+
+    pub(super) const fn was_truncated(&self) -> bool {
+        self.truncated
+    }
+}
+
+impl TextBuffer for ByteLimitedBuffer<'_> {
+    fn is_mutable(&self) -> bool {
+        true
+    }
+
+    fn as_str(&self) -> &str {
+        self.text.as_str()
+    }
+
+    fn insert_text(&mut self, text: &str, char_index: CharIndex) -> usize {
+        let remaining = self.max_bytes.saturating_sub(self.text.len());
+        let allowed = truncate_str_to_byte_limit(text, remaining);
+        if allowed.len() < text.len() {
+            self.truncated = true;
+        }
+        if allowed.is_empty() {
+            return 0;
+        }
+        self.text.insert_text(allowed, char_index)
+    }
+
+    fn delete_char_range(&mut self, char_range: Range<CharIndex>) {
+        self.text.delete_char_range(char_range);
+    }
+
+    fn type_id(&self) -> TypeId {
+        TypeId::of::<ByteLimitedBuffer<'static>>()
+    }
+}
+
+pub(super) fn map_egui_key(key: Key) -> Option<ComposerKey> {
+    match key {
+        Key::Enter => Some(ComposerKey::Enter),
+        Key::Escape => Some(ComposerKey::Escape),
+        Key::Tab => Some(ComposerKey::Tab),
+        Key::ArrowUp => Some(ComposerKey::Up),
+        Key::ArrowDown => Some(ComposerKey::Down),
+        Key::C => Some(ComposerKey::Char('c')),
+        Key::Num1 => Some(ComposerKey::Char('1')),
+        Key::Num2 => Some(ComposerKey::Char('2')),
+        Key::Num3 => Some(ComposerKey::Char('3')),
+        Key::Num4 => Some(ComposerKey::Char('4')),
+        Key::Num5 => Some(ComposerKey::Char('5')),
+        Key::Num6 => Some(ComposerKey::Char('6')),
+        Key::Num7 => Some(ComposerKey::Char('7')),
+        Key::Num8 => Some(ComposerKey::Char('8')),
+        Key::Num9 => Some(ComposerKey::Char('9')),
+        _ => None,
+    }
+}
+
+pub(super) const fn is_plain_ctrl_c_modifiers(modifiers: Modifiers) -> bool {
+    modifiers.ctrl && !modifiers.mac_cmd && !modifiers.shift && !modifiers.alt
+}
+
+/// Collect pressed key events and non-macOS plain-Ctrl `Event::Copy` events
+/// in frame order.
+///
+/// Mirrors `egui-winit`'s `is_copy_command` and the terminal widget's
+/// `is_plain_ctrl_c_copy_command`: on Linux and Windows, `Ctrl+C` arrives as
+/// `Event::Copy` (followed by a released `Key::C`), whereas on macOS `Cmd+C`
+/// produces `Event::Copy` and `Ctrl+C` arrives as a normal pressed `Key::C`.
+pub(super) fn collect_composer_frame_events(ctx: &egui::Context) -> Vec<ComposerFrameEvent> {
+    let is_mac = ctx.os().is_mac();
+    ctx.input(|input| {
+        let mut out = Vec::new();
+        let mut active_modifiers: Option<Modifiers> = None;
+        for (idx, event) in input.events.iter().enumerate() {
+            match event {
+                Event::ModifiersChanged(mods) => {
+                    active_modifiers = Some(*mods);
+                }
+                Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => {
+                    out.push(ComposerFrameEvent::Key {
+                        key: *key,
+                        modifiers: *modifiers,
+                    });
+                }
+                Event::Copy if !is_mac => {
+                    let tail = &input.events[idx + 1..];
+                    if is_non_c_copy_release(tail) {
+                        continue;
+                    }
+                    let mods = active_modifiers
+                        .or_else(|| released_c_modifiers(tail))
+                        .or_else(|| input.modifiers.any().then_some(input.modifiers))
+                        .unwrap_or(Modifiers::NONE);
+                    if is_plain_ctrl_c_modifiers(mods) {
+                        out.push(ComposerFrameEvent::PlainCtrlCCopy { modifiers: mods });
+                    }
+                }
+                _ => {}
+            }
+        }
+        out
+    })
+}
+
+fn is_non_c_copy_release(tail: &[Event]) -> bool {
+    for event in tail {
+        if let Event::Key {
+            key, pressed: false, ..
+        } = event
+        {
+            return matches!(key, Key::Copy | Key::Insert);
+        }
+    }
+    false
+}
+
+fn released_c_modifiers(tail: &[Event]) -> Option<Modifiers> {
+    tail.iter().find_map(|event| match event {
+        Event::Key {
+            key: Key::C,
+            pressed: false,
+            modifiers,
+            ..
+        } => Some(*modifiers),
+        _ => None,
+    })
+}
+
+pub(super) fn consume_copy_event(ctx: &egui::Context) {
+    ctx.input_mut(|input| {
+        if let Some(pos) = input.events.iter().position(|event| matches!(event, Event::Copy)) {
+            input.events.remove(pos);
+        }
+    });
+}
+
+pub(super) fn has_text_selection(ctx: &egui::Context, id: Id) -> bool {
+    TextEdit::load_state(ctx, id)
+        .and_then(|state| state.cursor.char_range())
+        .is_some_and(|range| !range.is_empty())
+}
+
+pub(super) fn take_pasted_images(ctx: &egui::Context) -> Vec<ImageAttachmentData> {
+    let mut images = Vec::new();
+    ctx.input_mut(|input| {
+        input.events.retain(|event| {
+            if let Event::PasteImage(image) = event {
+                if let Some(rgba) = color_image_to_rgba(image) {
+                    images.push(rgba);
+                }
+                false
+            } else {
+                true
+            }
+        });
+    });
+    images
+}
+
+fn color_image_to_rgba(image: &ColorImage) -> Option<ImageAttachmentData> {
+    let width = u32::try_from(image.size[0]).ok()?;
+    let height = u32::try_from(image.size[1]).ok()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let pixels: Vec<u8> = image.pixels.iter().flat_map(Color32::to_srgba_unmultiplied).collect();
+    Some(ImageAttachmentData::Rgba { width, height, pixels })
+}
+
+pub(super) fn consume_key_event(ctx: &egui::Context, target_key: Key) {
+    ctx.input_mut(|input| {
+        input.events.retain(|event| {
+            !matches!(
+                event,
+                Event::Key {
+                    key,
+                    pressed: true,
+                    ..
+                } if *key == target_key
+            )
+        });
+    });
+}
+
+pub(super) fn consume_text_event(ctx: &egui::Context, target_char: char) {
+    let mut buf = [0u8; 4];
+    let needle = target_char.encode_utf8(&mut buf);
+    ctx.input_mut(|input| {
+        input
+            .events
+            .retain(|event| !matches!(event, Event::Text(text) if text == needle));
+    });
+}
+
+pub(super) fn cursor_line_flags(ctx: &egui::Context, id: Id, text: &str) -> (bool, bool, Option<usize>) {
+    let char_count = text.chars().count();
+    let Some(edit_state) = TextEdit::load_state(ctx, id) else {
+        return (true, true, None);
+    };
+    let Some(range) = edit_state.cursor.char_range() else {
+        return (true, true, None);
+    };
+    let idx: usize = range.primary.index.min(CharIndex(char_count)).into();
+    let byte_offset = char_to_byte_index(text, idx);
+    let before = &text[..byte_offset];
+    let after = &text[byte_offset..];
+    (!before.contains('\n'), !after.contains('\n'), Some(idx))
+}
+
+pub(super) fn insert_newline_at_cursor(
+    ctx: &egui::Context,
+    id: Id,
+    state: &mut ComposerWidgetState,
+    cursor_char_idx: Option<usize>,
+) -> Result<(), ComposerError> {
+    let char_count = state.draft.text.chars().count();
+    let (start_char, end_char) = TextEdit::load_state(ctx, id)
+        .and_then(|edit_state| edit_state.cursor.char_range())
+        .map_or_else(
+            || {
+                let idx = cursor_char_idx.unwrap_or(char_count).min(char_count);
+                (idx, idx)
+            },
+            |range| {
+                let [min_c, max_c] = range.sorted_cursors();
+                let start: usize = min_c.index.min(CharIndex(char_count)).into();
+                let end: usize = max_c.index.min(CharIndex(char_count)).into();
+                (start, end)
+            },
+        );
+    let start_byte = char_to_byte_index(&state.draft.text, start_char);
+    let end_byte = char_to_byte_index(&state.draft.text, end_char);
+    let removed_bytes = end_byte.saturating_sub(start_byte);
+    let next_len = state.draft.text.len().saturating_sub(removed_bytes).saturating_add(1);
+    if next_len > ComposerLimits::MAX_DRAFT_BYTES {
+        return Err(ComposerError::DraftTooLong {
+            len: next_len,
+            max: ComposerLimits::MAX_DRAFT_BYTES,
+        });
+    }
+    state.draft.text.replace_range(start_byte..end_byte, "\n");
+    state.history.reset_navigation();
+
+    if let Some(mut edit_state) = TextEdit::load_state(ctx, id) {
+        edit_state
+            .cursor
+            .set_char_range(Some(CCursorRange::one(CCursor::new(start_char + 1))));
+        edit_state.store(ctx, id);
+    }
+    Ok(())
+}
+
+pub(super) fn set_cursor_to_end(ctx: &egui::Context, id: Id, text: &str) {
+    if let Some(mut edit_state) = TextEdit::load_state(ctx, id) {
+        let end = text.chars().count();
+        edit_state
+            .cursor
+            .set_char_range(Some(CCursorRange::one(CCursor::new(end))));
+        edit_state.store(ctx, id);
+    }
+}
+
+fn char_to_byte_index(text: &str, char_idx: usize) -> usize {
+    text.char_indices()
+        .nth(char_idx)
+        .map_or(text.len(), |(byte_idx, _)| byte_idx)
+}

@@ -1,16 +1,19 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{ErrorKind, Read as _};
-use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::panel_upload::{PanelUploads, open_directory, preview_location};
-use horizon_sync_protocol::PanelFileUploadReply;
+use super::panel_file_refuse::refused_below_home;
+use super::panel_upload::{
+    PanelUploads, UploadKeeper, UploadLimits, UploadRoots, UploadScope, node_folder, open_directory, panel_folder,
+    preview_location, upload_root,
+};
 use horizon_sync_protocol::{
-    MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, PanelFileChunk, PanelFileChunkAck, PanelFileOutcome,
-    PanelFileRequest, detect_allowed_panel_file_media_type, panel_file_terminal_chunk, validate_panel_file_path,
+    MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, PanelFileChunk, PanelFileChunkAck, PanelFileDiscard,
+    PanelFileDiscardReply, PanelFileOutcome, PanelFileRequest, PanelFileUploadReply,
+    detect_allowed_panel_file_media_type, panel_file_terminal_chunk, validate_panel_file_path,
 };
 use rustix::fs::{Mode, OFlags, openat};
 use rustix::process::getuid;
@@ -23,6 +26,8 @@ const DEFAULT_NODE_FILE_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct PanelFilePolicy {
     pub home_dir: Option<PathBuf>,
     pub temp_dir: Option<PathBuf>,
+    /// The folder that holds the uploaded files of each panel: a folder of Horizon in the cache folder of the user.
+    pub upload_dir: Option<PathBuf>,
     pub max_bytes: u64,
     pub chunk_bytes: usize,
     pub expected_uid: u32,
@@ -37,8 +42,11 @@ impl Default for PanelFilePolicy {
 impl PanelFilePolicy {
     #[must_use]
     pub fn from_env() -> Self {
+        let home_dir = crate::user_home_dir();
+        let cache = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
         Self {
-            home_dir: crate::user_home_dir(),
+            upload_dir: home_dir.as_deref().map(|home| upload_root(home, cache)),
+            home_dir,
             temp_dir: Some(std::env::temp_dir()),
             max_bytes: MAX_PANEL_FILE_BYTES,
             chunk_bytes: MAX_PANEL_FILE_CHUNK_BYTES,
@@ -49,6 +57,7 @@ impl PanelFilePolicy {
     #[must_use]
     pub fn new(home_dir: Option<PathBuf>, temp_dir: Option<PathBuf>) -> Self {
         Self {
+            upload_dir: home_dir.as_deref().map(|home| upload_root(home, None)),
             home_dir,
             temp_dir,
             max_bytes: MAX_PANEL_FILE_BYTES,
@@ -132,6 +141,7 @@ pub(crate) struct PanelFileNodeService {
     policy: PanelFilePolicy,
     active: HashMap<u64, OpenPanelFile>,
     uploads: PanelUploads,
+    keeper: UploadKeeper,
     idle_timeout: Duration,
 }
 
@@ -147,6 +157,7 @@ impl PanelFileNodeService {
             policy,
             active: HashMap::new(),
             uploads: PanelUploads::default(),
+            keeper: UploadKeeper::default(),
             idle_timeout: DEFAULT_NODE_FILE_IDLE_TIMEOUT,
         }
     }
@@ -174,7 +185,40 @@ impl PanelFileNodeService {
 
     pub(super) fn upload(&mut self, chunk: &PanelFileChunk, allowed: bool, local_panel: bool) -> PanelFileUploadReply {
         self.uploads
-            .handle(self.policy.home_dir.as_deref(), allowed, local_panel, chunk)
+            .handle(self.policy.upload_dir.as_deref(), allowed, local_panel, chunk)
+    }
+
+    pub(super) fn discard(
+        &mut self,
+        req: &PanelFileDiscard,
+        allowed: bool,
+        local_panel: bool,
+    ) -> PanelFileDiscardReply {
+        self.uploads.discard(
+            self.policy.upload_dir.as_deref(),
+            self.policy.home_dir.as_deref(),
+            allowed,
+            local_panel,
+            req,
+        )
+    }
+
+    /// Keep the upload folders in step with the panels of the home: `live_panels` gives the ID of each panel in
+    /// the catalog of the node `node_id`. The work is small and runs on the publisher thread at most one time in
+    /// the examination interval.
+    pub(super) fn keep_uploads<'a>(&mut self, node_id: &str, live_panels: impl Iterator<Item = &'a str>, now: Instant) {
+        let limits = UploadLimits::default();
+        let (Some(root), Ok(node)) = (self.policy.upload_dir.as_deref(), node_folder(node_id)) else {
+            return;
+        };
+        if !self.keeper.is_due(now, &limits) {
+            return;
+        }
+        let live: HashSet<String> = live_panels
+            .filter_map(|panel| panel_folder(node_id, panel).ok())
+            .collect();
+        self.keeper
+            .keep(root, &node, self.policy.home_dir.as_deref(), &live, now, &limits);
     }
 
     pub(super) fn request(
@@ -232,9 +276,11 @@ fn open_validated_panel_file(
     if validate_panel_file_path(&req.path).is_err() {
         return Err("invalid_path");
     }
+    let uploads = UploadRoots::new(policy.upload_dir.as_deref(), policy.home_dir.as_deref());
     let (root_dir, rel_path) = if let Some(cwd) = cwd {
         preview_location(
             policy.home_dir.as_deref(),
+            &uploads,
             cwd,
             &req.node_id,
             &req.panel_id,
@@ -243,7 +289,11 @@ fn open_validated_panel_file(
     } else {
         let expanded = expand_request_path(&req.path, policy.home_dir.as_deref())?;
         let canon = std::fs::canonicalize(expanded).map_err(|_| "canonicalize_failed")?;
-        classify_allowed_root(&canon, policy)?
+        match uploads.scope(&canon, &req.node_id, &req.panel_id) {
+            UploadScope::Own(root, rel) => (root, rel),
+            UploadScope::Other => return Err("private_upload_folder"),
+            UploadScope::Outside => classify_allowed_root(&canon, policy)?,
+        }
     };
     let pre_meta = std::fs::symlink_metadata(root_dir.join(&rel_path)).map_err(|_| "stat_failed")?;
     if !pre_meta.file_type().is_file() {
@@ -321,14 +371,6 @@ fn expand_request_path(raw: &str, home_dir: Option<&Path>) -> Result<PathBuf, &'
 }
 
 fn classify_allowed_root(canon: &Path, policy: &PanelFilePolicy) -> Result<(PathBuf, PathBuf), &'static str> {
-    if policy
-        .home_dir
-        .as_ref()
-        .and_then(|p| p.canonicalize().ok())
-        .is_some_and(|p| canon.starts_with(p.join(super::panel_upload::UPLOADS)))
-    {
-        return Err("private_upload_folder");
-    }
     if let Some(temp_dir) = &policy.temp_dir
         && let Ok(canon_temp) = std::fs::canonicalize(temp_dir)
         && let Ok(rel) = canon.strip_prefix(&canon_temp)
@@ -341,8 +383,8 @@ fn classify_allowed_root(canon: &Path, policy: &PanelFilePolicy) -> Result<(Path
         && let Ok(rel) = canon.strip_prefix(&canon_home)
         && has_normal_components(rel)
     {
-        if has_dot_component(rel) {
-            return Err("dot_component");
+        if let Some(group) = refused_below_home(rel) {
+            return Err(group);
         }
         return Ok((canon_home, rel.to_path_buf()));
     }
@@ -358,13 +400,6 @@ fn has_normal_components(rel: &Path) -> bool {
         saw_any = true;
     }
     saw_any
-}
-
-fn has_dot_component(rel: &Path) -> bool {
-    rel.components().any(|comp| match comp {
-        Component::Normal(seg) => seg.as_bytes().starts_with(b"."),
-        _ => true,
-    })
 }
 
 fn open_regular_file_confined(root_dir: &Path, rel_path: &Path) -> Result<File, &'static str> {
@@ -564,14 +599,15 @@ mod tests {
         let ssh_png = ssh_dir.join("key.png");
         fs::write(&ssh_png, PNG_BYTES).expect("ssh_png");
 
-        let config_dir = home.join(".config/app");
+        let config_dir = home.join(".config/gcloud");
         fs::create_dir_all(&config_dir).expect("config");
         let config_png = config_dir.join("shot.png");
         fs::write(&config_png, PNG_BYTES).expect("config_png");
 
-        let nested_dot = home.join("work/.hidden.png");
         fs::create_dir_all(home.join("work")).expect("work");
-        fs::write(&nested_dot, PNG_BYTES).expect("nested_dot");
+        let horizon_png = home.join(".horizon/shot.png");
+        fs::create_dir_all(home.join(".horizon")).expect("horizon");
+        fs::write(&horizon_png, PNG_BYTES).expect("horizon_png");
 
         let escape_link = home.join("escape.png");
         symlink(&outside_png, &escape_link).expect("escape_link");
@@ -591,15 +627,15 @@ mod tests {
         let cases: Vec<(PanelFileRequest, bool, bool)> = vec![
             // Outside home and temp
             (mk_req(1, outside_png.to_string_lossy()), true, true),
-            // Dot folder (~/.ssh)
+            // Refuse list: keys (~/.ssh)
             (mk_req(1, ssh_png.to_string_lossy()), true, true),
-            // Dot folder (~/.config)
+            // Refuse list: a cloud account folder below ~/.config
             (mk_req(1, config_png.to_string_lossy()), true, true),
-            // Dot file inside home
-            (mk_req(1, nested_dot.to_string_lossy()), true, true),
+            // Refuse list: the state of Horizon
+            (mk_req(1, horizon_png.to_string_lossy()), true, true),
             // Symlink leaving home folder
             (mk_req(1, escape_link.to_string_lossy()), true, true),
-            // Symlink into dot folder
+            // Symlink into a folder of the refuse list
             (mk_req(1, dot_link.to_string_lossy()), true, true),
             // Wrong magic bytes with .png extension
             (mk_req(1, wrong_magic.to_string_lossy()), true, true),
@@ -617,6 +653,61 @@ mod tests {
             let chunk = svc.handle_request(&req, allow_enabled, in_output);
             assert_eq!(chunk, expected, "refusal must be uniform for path {}", req.path);
             assert_eq!(chunk.detail, "");
+        }
+    }
+
+    #[test]
+    fn serves_dot_folders_and_the_uploads_of_the_named_panel_only() {
+        let (_base, home, temp, _outside) = setup_roots();
+        let mut svc = PanelFileNodeService::new(PanelFilePolicy::new(Some(home.clone()), Some(temp)));
+        let put = |path: PathBuf| {
+            fs::create_dir_all(path.parent().expect("parent")).expect("folder");
+            fs::write(&path, PNG_BYTES).expect("file");
+            path
+        };
+        let uploads = upload_root(&home, None);
+        let node = uploads.join(node_folder("home-1").expect("node"));
+        let folder = |panel| panel_folder("home-1", panel).expect("folder");
+        let name = format!("{}.png", uuid::Uuid::new_v4());
+        let own = put(node.join(folder("panel-1")).join(&name));
+        let served = [
+            put(home.join(".config/app/shot.png")),
+            // An agent keeps the pictures that it prints in its own folder.
+            put(home.join(".claude/image-cache/shot.png")),
+            put(home.join("work/.hidden.png")),
+            put(home.join("project/.github/logo.png")),
+            own.clone(),
+            // A folder of earlier versions still holds files that the panel shows.
+            put(home.join(".horizon-panel-files").join(folder("panel-1")).join(&name)),
+        ];
+        for path in &served {
+            let chunk = svc.handle_request(&mk_req(1, path.to_string_lossy()), true, true);
+            assert_eq!(chunk.outcome, PanelFileOutcome::Ok as i32, "{}", path.display());
+            assert_eq!(chunk.data, PNG_BYTES);
+        }
+
+        let refused = [
+            // The upload of another panel, in the two upload folders.
+            put(node.join(folder("panel-2")).join(&name)),
+            // The upload of a panel with the same ID on a different node.
+            put(uploads
+                .join(node_folder("home-2").expect("node"))
+                .join(folder("panel-1"))
+                .join(&name)),
+            put(home.join(".horizon-panel-files").join(folder("panel-2")).join(&name)),
+            // An unfinished file and a file that the home did not name.
+            put(own.with_file_name(format!(".{}.part", uuid::Uuid::new_v4()))),
+            put(own.with_file_name("notes.png")),
+            // The other cache files of Horizon.
+            put(uploads.with_file_name("shot.png")),
+        ];
+        // A sign-in file of an agent is not a picture or a PDF file, so the type check refuses it.
+        let credentials = home.join(".claude/.credentials.json");
+        fs::write(&credentials, br#"{"token":"synthetic"}"#).expect("json");
+        let expected = uniform_refusal("home-1", "panel-1", 1);
+        for path in refused.iter().chain([&credentials]) {
+            let chunk = svc.handle_request(&mk_req(1, path.to_string_lossy()), true, true);
+            assert_eq!(chunk, expected, "{}", path.display());
         }
     }
 

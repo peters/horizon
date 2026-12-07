@@ -56,7 +56,7 @@ impl RemoteFailure {
     };
     const AUTHENTICATION_FAILED: Self = Self {
         code: "remote_authentication_failed",
-        message: "the provider rejected the configured credential for the target's provider and nothing is held; check the credential in Settings > Remote browsers",
+        message: "the provider rejected the configured credential for the target's provider and nothing is held; check the credential in Settings > Browsers",
     };
     const NOT_ENTITLED: Self = Self {
         code: "remote_not_entitled",

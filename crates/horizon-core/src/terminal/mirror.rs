@@ -1,15 +1,20 @@
 use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, mpsc};
+use std::time::{Duration, Instant};
 
 use alacritty_terminal::grid::{Dimensions as _, Scroll};
+use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::sync::FairMutex;
-use alacritty_terminal::term::{self, Term};
+use alacritty_terminal::term::{self, Term, TermMode};
 use alacritty_terminal::vte::ansi;
-use horizon_sync_protocol::{MAX_SYNC_SCROLLBACK_LINES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, PanelMirrorState};
+use horizon_sync_protocol::{
+    INPUT_MODE_ALT_SCREEN, MAX_SYNC_SCROLLBACK_LINES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, PanelMirrorState,
+};
 
 use super::input_modes::{INPUT_MODE_RESET, input_mode_vt_bytes};
 use super::{OutputWakeState, PendingClipboard, RuntimeTitle, Terminal, TerminalDimensions, TerminalEventProxy};
+use crate::sync::{EchoPredictor, PredictGridState, PredictedChar};
 
 const MODE_RESET: &[u8] =
     b"\x1b[?1l\x1b>\x1b[?6l\x1b[r\x1b(B\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?1049l\x1b[0m\x1b[?7l";
@@ -65,7 +70,9 @@ pub(crate) struct SyncMirrorShared {
     history: Mutex<MirrorHistoryMeta>,
     dims: AtomicU32,
     revision: AtomicU64,
+    alt_screen: AtomicBool,
     input_sink: SinkLock,
+    predictor: Mutex<EchoPredictor>,
 }
 
 fn pack_dims(rows: u16, cols: u16) -> u32 {
@@ -114,6 +121,9 @@ impl SyncMirrorHandle {
         let prev = *applied;
         let screen_only = prev.0[0] > 0 && (&prev.0[..4], prev.1, prev.2) == (&next.0[..4], rows, cols);
         let vt_bytes = build_mirror_vt_bytes(state, rows, cols, screen_only);
+        let alt_screen = state
+            .screen()
+            .is_some_and(|scr| (scr.input_modes & INPUT_MODE_ALT_SCREEN) != 0);
         {
             let mut term = self.0.term.lock();
             let prev_off = term.grid().display_offset();
@@ -131,6 +141,7 @@ impl SyncMirrorHandle {
                 }
             }
             self.0.dims.store(pack_dims(rows, cols), Ordering::Release);
+            self.0.alt_screen.store(alt_screen, Ordering::Release);
             self.0.revision.fetch_add(1, Ordering::AcqRel);
         }
         {
@@ -219,7 +230,9 @@ impl Terminal {
             }),
             dims: AtomicU32::new(pack_dims(rows, cols)),
             revision: AtomicU64::new(0),
+            alt_screen: AtomicBool::new(false),
             input_sink: Mutex::new(None),
+            predictor: Mutex::new(EchoPredictor::default()),
         };
         let handle = SyncMirrorHandle(Arc::new(sh));
         let terminal = Self {
@@ -274,6 +287,67 @@ impl Terminal {
             .map_or(0, |mirror| mirror.0.revision.load(Ordering::Acquire))
     }
 
+    /// Reconciles local echo predictions against the mirror's latest grid state and expiry.
+    pub fn reconcile_mirror_predictions(&self, now: Instant, max_age: Duration) {
+        let Some(mirror) = &self.sync_mirror else {
+            return;
+        };
+        let term = mirror.0.term.lock();
+        let grid = term.grid();
+        let state = predict_grid_state(mirror, &term);
+        let mut predictor = lock_unpoison(&mirror.0.predictor);
+        predictor.reconcile(state, now, max_age, |row, col| {
+            let line = Line(i32::try_from(row).ok()?);
+            (row < state.rows && col < state.cols).then(|| grid[line][Column(col)].c)
+        });
+    }
+
+    /// Records printable UTF-8 text typed into this mirrored terminal for local echo prediction.
+    pub fn record_mirror_predicted_text(&self, text: &str, now: Instant) {
+        let Some(mirror) = &self.sync_mirror else {
+            return;
+        };
+        let term = mirror.0.term.lock();
+        let state = predict_grid_state(mirror, &term);
+        drop(term);
+        lock_unpoison(&mirror.0.predictor).on_text(text, state, now);
+    }
+
+    /// Records a plain Backspace key on this mirrored terminal for local echo prediction.
+    pub fn record_mirror_predicted_backspace(&self) {
+        let Some(mirror) = &self.sync_mirror else {
+            return;
+        };
+        let term = mirror.0.term.lock();
+        let state = predict_grid_state(mirror, &term);
+        drop(term);
+        lock_unpoison(&mirror.0.predictor).on_backspace(state);
+    }
+
+    /// Drops any pending local echo predictions and returns to the hidden state.
+    pub fn reset_mirror_predictor(&self) {
+        let Some(mirror) = &self.sync_mirror else {
+            return;
+        };
+        lock_unpoison(&mirror.0.predictor).reset_hidden();
+    }
+
+    /// Visits the currently visible predicted characters with zero per-frame allocations.
+    pub fn with_mirror_visible_predictions<R>(&self, f: impl FnOnce(&[PredictedChar]) -> R) -> R {
+        let Some(mirror) = &self.sync_mirror else {
+            return f(&[]);
+        };
+        let predictor = lock_unpoison(&mirror.0.predictor);
+        f(predictor.visible_predictions())
+    }
+
+    /// Returns the delay until the oldest pending prediction expires, if any.
+    #[must_use]
+    pub fn mirror_prediction_repaint_after(&self, now: Instant, max_age: Duration) -> Option<Duration> {
+        let mirror = self.sync_mirror.as_ref()?;
+        lock_unpoison(&mirror.0.predictor).next_expiry_delay(now, max_age)
+    }
+
     /// `(history_lines, scrollback_limit)` for the panel titlebar history meter.
     ///
     /// Mirrors report the source terminal's scrollback count and limit even when
@@ -297,6 +371,21 @@ impl Terminal {
             self.scrollback_limit = limit;
         }
         dirty
+    }
+}
+
+fn predict_grid_state(mirror: &SyncMirrorHandle, term: &Term<TerminalEventProxy>) -> PredictGridState {
+    let grid = term.grid();
+    let cursor = grid.cursor.point;
+    PredictGridState {
+        revision: mirror.0.revision.load(Ordering::Acquire),
+        rows: grid.screen_lines(),
+        cols: grid.columns(),
+        cursor_row: usize::try_from(cursor.line.0).unwrap_or(0),
+        cursor_col: cursor.column.0,
+        cursor_visible: term.mode().contains(TermMode::SHOW_CURSOR),
+        alt_screen: mirror.0.alt_screen.load(Ordering::Acquire) || term.mode().contains(TermMode::ALT_SCREEN),
+        display_offset: grid.display_offset(),
     }
 }
 

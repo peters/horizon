@@ -60,7 +60,7 @@ Linux machine with Xvfb. Use synthetic files only.
 
    ```sh
    export T="$HOME/horizon-file-open-test"
-   mkdir -p -m 700 "$T" "$T/home" "$T/home-user/pictures" "$T/home-user/.cache-test" \
+   mkdir -p -m 700 "$T" "$T/home" "$T/home-user/pictures" "$T/home-user/.ssh" \
      "$T/away" "$T/away-user" "$T/bin"
    picture() { python3 - "$@" <<'PY'
    import os, struct, sys, zlib
@@ -80,7 +80,7 @@ Linux machine with Xvfb. Use synthetic files only.
    printf '\211PNG\r\n\032\nsynthetic diagram' > "$T/home-user/pictures/a-long-folder-name-for-a-path-that-does-not-fit-on-one-row-of-the-panel/diagram.png"
    printf '%%PDF-1.7\nsynthetic report' > "$T/home-user/pictures/report.pdf"
    printf 'plain text' > "$T/home-user/pictures/notes.txt"
-   printf '\211PNG\r\n\032\nhidden image' > "$T/home-user/.cache-test/hidden.png"
+   printf '\211PNG\r\n\032\nhidden image' > "$T/home-user/.ssh/hidden.png"
    printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> "%s/opened.log"\n' "$T" > "$T/bin/xdg-open"
    cp "$T/bin/xdg-open" "$T/bin/open"
    chmod +x "$T/bin/xdg-open" "$T/bin/open"
@@ -149,7 +149,7 @@ Linux machine with Xvfb. Use synthetic files only.
    push Enter:
 
    ```sh
-   clear; printf '~/pictures/%s\n' chart.png photo.png report.pdf broken.png notes.txt; echo '~/.cache-test/hidden.png' /tmp/absent.png file:///tmp/chart.png
+   clear; printf '~/pictures/%s\n' chart.png photo.png report.pdf broken.png notes.txt; echo '~/.ssh/hidden.png' /tmp/absent.png file:///tmp/chart.png
    ```
 
    Result: The panel shows five paths that start with `~/pictures/`, one
@@ -253,6 +253,24 @@ Linux machine with Xvfb. Use synthetic files only.
     Result: The window opens with the name `diagram.png` and the buttons
     **Save to Downloads** and **Open in the image viewer**. Push Esc.
 
+15. Run this command in the home panel. The shell must be `bash` or `zsh`.
+    The command prints the path as a program that wraps its own text prints
+    it: the first row stops 2 columns before the right edge, and the second
+    row starts after 2 blank columns.
+
+    ```sh
+    clear; p=$(ls -d ~/pictures/a-long*/diagram.png); c=$(($(tput cols) - 2)); printf '%s\n  %s\n' "${p:0:c}" "${p:c} is the picture"
+    ```
+
+    Result: The panel shows the path on two rows. The second row starts
+    with 2 blank columns and ends with ` is the picture`.
+
+16. Hold Ctrl and click the part of the path on the second row. Then push
+    Esc, hold Ctrl and click the part of the path on the first row.
+
+    Result: Each click opens the window with the name `diagram.png` and the
+    buttons **Save to Downloads** and **Open in the image viewer**. Push Esc.
+
 ### 6.2 FOPEN-02 — Files that the home does not send
 
 1. Hold Ctrl and click the path of `notes.txt`.
@@ -335,7 +353,7 @@ Linux machine with Xvfb. Use synthetic files only.
 ## 7. Pass criteria
 
 - FOPEN-01 to FOPEN-04 give the results above.
-- `cargo nextest run -p horizon-terminal -p horizon-core -p horizon-ui -- sync_fetch_handle sync_file_open sync_file_preview picture_preview sync_mirror_click full_rows_join`
+- `cargo nextest run -p horizon-terminal -p horizon-core -p horizon-ui -- sync_fetch_handle sync_file_open sync_file_preview picture_preview sync_mirror_click full_rows_join wrapped_path`
   passes.
 
 ## 8. Cleanup

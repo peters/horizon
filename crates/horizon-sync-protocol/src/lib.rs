@@ -80,7 +80,9 @@ pub const PRUNED_INPUT_STATUS_DETAIL: &str = "outcome unknown (hub history prune
 pub const CAPABILITY_NODE_PUBLISH_GRANT_V1: &str = "node_publish_grant_v1";
 /// An away device with Full access can share its local private network over TCP streams.
 pub const CAPABILITY_NETWORK_SHARE_V1: &str = "network-share-v1";
+pub const CAPABILITY_PANEL_FILE_DISCARD_V1: &str = "panel-file-discard-v1";
 pub const CAPABILITY_PANEL_FILE_TRANSFER_V1: &str = "panel-file-transfer-v1";
+pub const CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1: &str = "panel-file-upload-window-v1";
 pub const CAPABILITY_PANEL_FILE_FETCH_V1: &str = "panel-file-fetch-v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;
 pub const SILENCE_TIMEOUT_MS: u64 = 25_000;
@@ -134,7 +136,9 @@ pub const MAX_BROWSER_VIEWPORT_WIDTH: u32 = 1_920;
 pub const MIN_BROWSER_VIEWPORT_HEIGHT: u32 = 120;
 pub const MAX_BROWSER_VIEWPORT_HEIGHT: u32 = 1_200;
 pub const MIN_BROWSER_FPS: u32 = 1;
-pub const MAX_BROWSER_FPS: u32 = 10;
+/// The highest frame rate of a mirrored browser panel. A hub or a home from
+/// before this value clamps a request to its own lower bound.
+pub const MAX_BROWSER_FPS: u32 = 20;
 pub const MIN_BROWSER_QUALITY: u32 = 30;
 pub const MAX_BROWSER_QUALITY: u32 = 85;
 pub const DEFAULT_BROWSER_QUALITY: u32 = 65;
@@ -154,6 +158,8 @@ pub const MIN_DEVICE_FRAMEBUFFER_HEIGHT: u32 = 120;
 pub const MAX_DEVICE_FRAMEBUFFER_HEIGHT: u32 = 2_160;
 pub const MIN_DEVICE_FPS: u32 = 1;
 pub const MAX_DEVICE_FPS: u32 = 15;
+/// Maximum requested or demanded frame rate for H.264 device streams; JPEG stays capped at [`MAX_DEVICE_FPS`].
+pub const MAX_DEVICE_H264_FPS: u32 = 60;
 pub const MIN_DEVICE_QUALITY: u32 = 30;
 pub const MAX_DEVICE_QUALITY: u32 = 90;
 pub const DEFAULT_DEVICE_QUALITY: u32 = 70;

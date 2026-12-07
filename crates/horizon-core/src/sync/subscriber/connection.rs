@@ -1,22 +1,63 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    EnvelopePayload, InputStatus, MAX_PENDING_INPUTS_PER_DEVICE, PRUNED_INPUT_STATUS_DETAIL, Ping,
+    ClientInput, ClientInputPayload, EnvelopePayload, InputStatus, LogApplyOutcome, MAX_PENDING_INPUTS_PER_DEVICE,
+    PRUNED_INPUT_STATUS_DETAIL, PanelMirrorState, Ping, ScreenApplyOutcome,
 };
 
 use super::{
     PanelKey, SharedSub, SubRun, SyncSubscriber, SyncSubscriberCache, SyncSubscriberConfig, Ws, flush_outbound, now_ms,
     read_inbound, send_payload, sync_view,
 };
-use crate::sync::HubLatencyHistory;
+use crate::sync::latency::{InputLatencyTracker, is_tracked_browser_action, log_latency_snapshot};
+use crate::sync::{HubLatencyHistory, InputLatencySnapshot};
 
 impl SyncSubscriber {
     #[must_use]
     pub fn hub_latency(&self) -> Arc<HubLatencyHistory> {
         self.0.lock().hub_pings.history()
+    }
+
+    #[must_use]
+    pub fn input_latency(&self) -> Arc<InputLatencySnapshot> {
+        self.0.lock().input_latency.snapshot_arc()
+    }
+}
+
+pub(super) fn apply_panel_payload(state: &mut PanelMirrorState, payload: &EnvelopePayload) -> bool {
+    match payload {
+        EnvelopePayload::LineLogBatch(batch) => matches!(
+            state.apply_line_log_batch(batch),
+            LogApplyOutcome::Applied { epoch_reset: true, .. }
+                | LogApplyOutcome::Applied {
+                    appended_lines: 1..,
+                    ..
+                }
+        ),
+        EnvelopePayload::ScreenSnapshot(screen) => {
+            matches!(state.apply_screen_snapshot(screen), ScreenApplyOutcome::Applied { .. })
+        }
+        EnvelopePayload::ScrollbackPageResponse(page) => {
+            let _ = state.prepend_scrollback_page(page);
+            false
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn record_queued_input(tracker: &mut InputLatencyTracker, clean: &ClientInput, seq: u64) {
+    let key = (clean.target_node_id.clone(), clean.target_panel_id.clone());
+    match clean.payload.as_ref() {
+        Some(ClientInputPayload::RawBytes(_)) => {
+            tracker.record_typing_queued(key, seq, clean.ttl_ms, Instant::now());
+        }
+        Some(ClientInputPayload::BrowserAction(action)) if is_tracked_browser_action(action) => {
+            tracker.record_browser_action_queued(key, seq, clean.ttl_ms, Instant::now());
+        }
+        _ => {}
     }
 }
 
@@ -61,7 +102,7 @@ pub(super) fn run(
         }
     }
     let now = Instant::now();
-    let (mut rx, mut last_sweep, mut seq) = (now, now, 0u64);
+    let (mut rx, mut last_sweep, mut last_prune, mut seq) = (now, now, now, 0u64);
     let mut last_ping: Option<Instant> = None;
     let mut ctx = (ws, cache, shared, session);
     while !shared.2.load(Ordering::Acquire) && rx.elapsed() < cfg.silence_timeout {
@@ -74,6 +115,14 @@ pub(super) fn run(
             }
             shared.lock().hub_pings.sent(seq, sent_at_ms, sent);
             last_ping = Some(sent);
+        }
+        if last_prune.elapsed() >= Duration::from_secs(1) {
+            let now = Instant::now();
+            last_prune = now;
+            let log_snap = shared.lock().input_latency.prune(now);
+            if let Some(snap) = log_snap {
+                log_latency_snapshot(&snap);
+            }
         }
         if !flush_outbound(&mut ctx, &mut last_sweep) || !read_inbound(&mut ctx, &mut rx) {
             break;
@@ -94,5 +143,14 @@ pub(super) fn apply_status(ctx: &mut SubRun<'_>, status: &InputStatus) -> bool {
         ctx.3.status_queries.remove(&status.input_seq);
         ctx.1.apply_status(status)
     };
-    result.is_ok() && sync_view(ctx.1, ctx.2)
+    let ok = result.is_ok() && sync_view(ctx.1, ctx.2);
+    let log_snap = ctx
+        .2
+        .lock()
+        .input_latency
+        .record_input_status(status.input_seq, status.outcome, Instant::now());
+    if let Some(snap) = log_snap {
+        log_latency_snapshot(&snap);
+    }
+    ok
 }

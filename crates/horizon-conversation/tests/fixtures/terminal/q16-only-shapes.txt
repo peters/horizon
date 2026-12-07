@@ -1,0 +1,14 @@
+←  ☒ Shapes  ✔ Submit  →
+
+Which shapes?
+
+❯ 1. [✔] Circle
+         Round shapes.
+  2. [ ] Square
+         Square shapes.
+  3. [ ] Type something
+     Submit
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

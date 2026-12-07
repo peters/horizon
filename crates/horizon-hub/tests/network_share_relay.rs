@@ -837,3 +837,118 @@ fn sync_network_share_stream_ids_are_not_reused_after_a_new_offer_on_the_same_se
     assert_eq!(&buf, b"fresh");
     assert_eq!(hub.network_share_status().expect("status").open_streams, 1);
 }
+
+fn recv_stream_bytes_without_close(ws: &mut WebSocket<TcpStream>, stream_id: u64, expected_len: usize) -> Vec<u8> {
+    let mut received = Vec::with_capacity(expected_len);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while received.len() < expected_len && Instant::now() < deadline {
+        if let Some(payload) = recv_until(ws, Duration::from_secs(2), |p| {
+            matches!(p, EnvelopePayload::NetworkStreamData(d) if d.stream_id == stream_id)
+                || matches!(p, EnvelopePayload::NetworkStreamClose(c) if c.stream_id == stream_id)
+        }) {
+            match payload {
+                EnvelopePayload::NetworkStreamData(d) => received.extend_from_slice(&d.data),
+                EnvelopePayload::NetworkStreamClose(_) => {
+                    panic!("half-close must not send NetworkStreamClose for stream {stream_id}");
+                }
+                _ => {}
+            }
+        }
+    }
+    received
+}
+
+#[test]
+fn sync_network_share_half_close_drains_and_receives_reply() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_test_hub(&tmp);
+    let (mut ws, _) = pair_and_connect(
+        &hub,
+        DeviceRole::Full,
+        "dev-half-close",
+        "Half Close Device",
+        vec![CAPABILITY_NETWORK_SHARE_V1.into()],
+    );
+    send_offer(&mut ws, true, "Half Close LAN", &["192.168.10.0/24"]);
+    assert!(wait_until(Duration::from_secs(5), || {
+        hub.network_share_status().is_some()
+    }));
+
+    // Stream 1: write request, immediately half-close, receive full request at device without
+    // premature NetworkStreamClose, then receive response and EOF from device.
+    let mut stream1 = open_scripted_stream(&mut ws, &hub, "192.168.10.20", 80);
+    let sid1 = stream1.stream_id();
+    let request = b"GET / HTTP/1.0\r\n\r\n";
+    stream1.write_all(request).expect("write request");
+    stream1.shutdown_write();
+    let write_after = stream1
+        .write(b"late")
+        .expect_err("write after shutdown_write must fail");
+    assert_eq!(write_after.kind(), ErrorKind::BrokenPipe);
+
+    let received_req = recv_stream_bytes_without_close(&mut ws, sid1, request.len());
+    assert_eq!(received_req, request);
+
+    // Confirm no NetworkStreamClose arrives after the drain completes (barrier via Ping/Pong).
+    assert!(send_payload(
+        &mut ws,
+        EnvelopePayload::Ping(Ping {
+            seq: 501,
+            sent_at_ms: 501,
+        }),
+    ));
+    let mut saw_close_after_drain = false;
+    let pong = recv_until(&mut ws, Duration::from_secs(5), |p| match p {
+        EnvelopePayload::NetworkStreamClose(c) if c.stream_id == sid1 => {
+            saw_close_after_drain = true;
+            false
+        }
+        EnvelopePayload::Pong(p) if p.seq == 501 => true,
+        _ => false,
+    });
+    assert!(matches!(pong, Some(EnvelopePayload::Pong(_))));
+    assert!(
+        !saw_close_after_drain,
+        "hub must not close stream after drain while a handle is still reading"
+    );
+
+    let response = b"HTTP/1.0 200 OK\r\n\r\nhalf-close-reply";
+    assert!(send_payload(
+        &mut ws,
+        EnvelopePayload::NetworkStreamData(NetworkStreamData {
+            stream_id: sid1,
+            data: response.to_vec(),
+        }),
+    ));
+    assert!(send_payload(
+        &mut ws,
+        EnvelopePayload::NetworkStreamClose(NetworkStreamClose { stream_id: sid1 }),
+    ));
+
+    let mut got_response = Vec::new();
+    stream1.read_to_end(&mut got_response).expect("read response to EOF");
+    assert_eq!(got_response, response);
+
+    // Stream 2: full close after write shutdown still sends NetworkStreamClose.
+    let mut stream2 = open_scripted_stream(&mut ws, &hub, "192.168.10.21", 80);
+    let sid2 = stream2.stream_id();
+    stream2.write_all(b"probe").expect("write probe");
+    stream2.shutdown_write();
+    let got_probe = recv_until(
+        &mut ws,
+        Duration::from_secs(5),
+        |p| matches!(p, EnvelopePayload::NetworkStreamData(d) if d.stream_id == sid2),
+    );
+    assert!(matches!(got_probe, Some(EnvelopePayload::NetworkStreamData(d)) if d.data == b"probe"));
+
+    stream2.close();
+    let closed = recv_until(
+        &mut ws,
+        Duration::from_secs(5),
+        |p| matches!(p, EnvelopePayload::NetworkStreamClose(c) if c.stream_id == sid2),
+    );
+    assert!(
+        closed.is_some(),
+        "full close after shutdown_write must send NetworkStreamClose"
+    );
+}

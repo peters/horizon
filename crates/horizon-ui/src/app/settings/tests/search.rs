@@ -1,0 +1,84 @@
+use super::{ephemeral, find_text, window_frame};
+use crate::app::test_support::test_app_with_startup;
+
+#[test]
+fn search_filter_matches_labels_and_keywords_case_insensitively() {
+    use super::super::menu::{SECTIONS, SettingsTab, section_matches_query};
+
+    let matching = |q: &str| -> Vec<SettingsTab> {
+        SECTIONS
+            .iter()
+            .filter(|section| section_matches_query(section, q))
+            .map(|section| section.tab)
+            .collect()
+    };
+
+    assert_eq!(matching("").len(), SECTIONS.len());
+    assert_eq!(matching("   ").len(), SECTIONS.len());
+    assert_eq!(matching("TMUX"), vec![SettingsTab::Agents]);
+    assert_eq!(
+        matching("minimap"),
+        vec![SettingsTab::Workspaces, SettingsTab::Shortcuts]
+    );
+    // The names of the rows find their section.
+    assert_eq!(matching("network"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Browser network routes"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Desktop notifications"), vec![SettingsTab::General]);
+    assert_eq!(matching("When the window is closed"), vec![SettingsTab::General]);
+    assert_eq!(matching("Watch remote tmux sessions"), vec![SettingsTab::Agents]);
+    assert_eq!(matching("Keep agent programs running"), vec![SettingsTab::Agents]);
+    assert_eq!(
+        matching("Restart agent panels after an agent update"),
+        vec![SettingsTab::Agents]
+    );
+    assert_eq!(matching("Accordion sidebar"), vec![SettingsTab::Workspaces]);
+    assert_eq!(
+        matching("Organize workspaces on session load"),
+        vec![SettingsTab::Workspaces]
+    );
+    assert_eq!(matching("Reset all settings to defaults"), vec![SettingsTab::Advanced]);
+    assert_eq!(matching("Named secrets"), vec![SettingsTab::Secrets]);
+    assert_eq!(matching("Add a secret"), vec![SettingsTab::Secrets]);
+    assert_eq!(matching("No value on this computer"), vec![SettingsTab::Secrets]);
+    assert_eq!(matching("Panel presets"), vec![SettingsTab::Presets]);
+    assert_eq!(matching("New preset"), vec![SettingsTab::Presets]);
+    assert_eq!(matching("VNC address"), vec![SettingsTab::Presets]);
+    assert_eq!(matching("Built in"), vec![SettingsTab::Shortcuts]);
+    assert_eq!(matching("Not editable"), vec![SettingsTab::Shortcuts]);
+    assert_eq!(matching("Reconnect SSH"), vec![SettingsTab::Shortcuts]);
+    assert_eq!(matching("Tidy Workspaces"), vec![SettingsTab::Shortcuts]);
+    assert_eq!(
+        matching("Command Palette"),
+        vec![SettingsTab::Shortcuts, SettingsTab::Presets]
+    );
+    assert_eq!(matching("YAML"), vec![SettingsTab::Advanced]);
+    assert_eq!(matching("apple tv"), vec![SettingsTab::RemoteDevices]);
+    assert_eq!(matching("Paired devices"), vec![SettingsTab::RemoteDevices]);
+    assert_eq!(matching("Forget pairing"), vec![SettingsTab::RemoteDevices]);
+    assert_eq!(matching("remote browsers"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Credential stores"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("OS credential store"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Session-only values"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Portable profile"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Remote allocations"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Shared provider usage"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Add route"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Remote Devices"), vec![SettingsTab::RemoteDevices]);
+    assert!(matching("nonexistent-xyz").is_empty());
+
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.toggle_settings();
+    if let Some(editor) = app.settings.as_mut() {
+        editor.search_query = "nonexistent-xyz".to_string();
+    }
+    let _ = window_frame(&ctx, &mut app, [1440.0, 900.0], Vec::new());
+    let output = window_frame(&ctx, &mut app, [1440.0, 900.0], Vec::new());
+    assert!(
+        find_text(&output, "No setting matches that search.").is_some(),
+        "empty search result shows the empty-state message"
+    );
+    assert!(
+        find_text(&output, "APP").is_none(),
+        "group labels hide while a search query is active"
+    );
+}

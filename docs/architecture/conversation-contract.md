@@ -1,0 +1,105 @@
+# Conversation contract
+
+This document is the contract of the conversation view of an agent panel. Each
+requirement has an ID, a check and a status. The design is in
+[the conversation view record](conversation-view.md).
+
+A change to the conversation view must keep each requirement that has the
+status Pass. A change that makes a requirement pass must add its check and
+update its status here.
+
+## Status values
+
+| Status | Meaning |
+|---|---|
+| Pass | The check ran on the commit in the status column and agreed. |
+| Fail | The check ran and did not agree. |
+| Not built | Horizon has no function for this requirement. |
+| Not tested | The function exists, but no check ran. |
+
+## Check values
+
+| Check | Meaning |
+|---|---|
+| `CV-nn` | A task of [the conversation view procedure](../testing/procedures/conversation-view.md). |
+| A test name | An automated test of the workspace. |
+
+## Requirements
+
+### Views
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| CONV-01 | An agent panel of each of the seven agent kinds opens in the Conversation view when the flag is on. A shell, SSH or command panel has no view control. | `CV-01` | Not built |
+| CONV-02 | The segmented control in the title bar and `Ctrl+Shift+T` change the view of the focused panel in one frame. | `CV-02` | Not built |
+| CONV-03 | A change of view does not change the size of the terminal and writes nothing to the agent. | `CV-02` | Not built |
+| CONV-04 | Horizon keeps the view for each agent kind through a restart. | `CV-03` | Not built |
+| CONV-05 | With the flag off, each panel shows the terminal and no view control, as before the feature. | `CV-04` | Not built |
+| CONV-06 | If the reader finds no conversation, the panel shows the terminal and one line with the reason. | `CV-05` | Not built |
+
+### Reader
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| CONV-07 | For each recorded terminal file, the reader gives the expected blocks: kinds, order, IDs and text. | `cargo nextest run -p horizon-conversation` | Not built |
+| CONV-08 | The reader finds the messages of the person, the text of the agent, the tool calls and the status line for each of the seven agent kinds with a real agent. | `CV-10` | Not built |
+| CONV-09 | A block above the first changed line keeps its ID and its content after a new reader pass. | unit tests, `CV-11` | Not built |
+| CONV-10 | Plain text from the terminal keeps each character through the Markdown step, also `*`, `_`, `\|`, `` ` ``, `#`, `<` and `[`. | `escape_preserves_random_unicode_as_plain_paragraphs`, `escape_neutralizes_markdown_line_starts_and_punctuation` | Pass |
+| CONV-11 | A table, a code block, a list, a task list, a quote and a heading from each agent kind become the matching block. | fixture tests, `CV-12` | Not built |
+| CONV-12 | Input above a limit (lines, blocks, text length, table size, nesting depth) is cut. The reader does not stop and does not use more memory than the limit permits. | `trust_table_of_500_columns_is_bounded`, `trust_nesting_depth_200_is_flattened_without_panic`, `trust_one_mib_paragraph_is_cut_to_text_limit`, `trust_unclosed_fence_is_bounded_and_no_panic` (Markdown step) | Pass |
+| CONV-13 | One reader pass of 2,000 lines takes less than 5 ms on the CI machine. | bench test | Not built |
+
+### Drawing
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| CONV-14 | The conversation agrees with the design in the dark theme and in the light theme: the person bubble, prose, headings, lists, task lists, quotes, code with colors, tables and links. | `CV-20` | Not built |
+| CONV-15 | The text column is at most 720 points wide and in the center of the panel, also in a panel 2,000 points wide. | `CV-21` | Not built |
+| CONV-16 | Text is sharp at each canvas zoom from 50 % to 200 %. | `CV-22` | Not built |
+| CONV-17 | A run of tool calls shows as one row with the number of calls. A click opens and closes the list. The setting shows each call as a row. | `CV-23` | Not built |
+| CONV-18 | The status line stays in one fixed place above the composer and does not move the conversation. | `CV-24` | Not built |
+| CONV-19 | The view follows new output when it is at the end. After a scroll up it stays, and **Jump to live** returns to the end. | `CV-25` | Not built |
+| CONV-20 | A person can select text across blocks and copy it. **Copy** on a code block copies the code only. | `CV-26` | Not built |
+| CONV-21 | A click on an `https` link opens it. A link with another scheme does not open. | `CV-27`, unit tests | Not built |
+
+### Composer
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| CONV-22 | `Enter` sends and `Shift+Enter` adds a line. The field grows to 8 lines, then scrolls. | `CV-30`, `conversation_composer::tests::shortcuts::enter_submits_and_shift_enter_inserts_newline_through_widget`, `conversation_composer::tests::field_grows_up_to_eight_lines_then_scrolls` | Not tested |
+| CONV-23 | A message of one line arrives at the agent as that line. A message of more than one line arrives as one paste with each line. | `CV-31`, `horizon_conversation::composer::tests::sanitize_and_plan_submit_bytes_prevent_bracketed_paste_breakout` | Not tested |
+| CONV-24 | A file from the picker, a file dropped on the panel and an image from the clipboard become tiles. At most 10 files of at most 20 MB each are accepted. | `CV-32` (panel integration wires `app/file_drop.rs` to `ComposerWidgetState::offer_dropped_files`, `last_drop_rect`, and `ComposerProps::file_drop_hovered`); supporting checks: `horizon_conversation::composer::tests::size_and_count_limits_are_enforced`, `conversation_composer::tests::drops::host_drop_attaches_without_egui_pointer_and_paste_attaches_when_focused`, `conversation_composer::tests::drops::two_composers_host_offers_drop_to_one_only`, `conversation_composer::tests::drops::host_drop_refusals_over_limits_keep_draft` | Not tested |
+| CONV-25 | A send with files puts the paths before the text, and the agent reads the files. | `CV-33`, `horizon_conversation::composer::tests::plan_submit_bytes_places_attachment_paths_before_text` | Not tested |
+| CONV-26 | `/` opens the command list of the agent, and a choice writes the command into the agent. | `CV-34` | Not built |
+| CONV-27 | The model control shows the model and the effort level and changes them. | `CV-35` | Not built |
+| CONV-28 | While the agent works, the send button is a stop button that interrupts the agent. | `CV-36`, `conversation_composer::tests::stop_button_only_appears_while_working_and_emits_interrupt` | Not tested |
+| CONV-29 | With an empty field, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent. With text in the field they edit the field only. | `CV-37`, `horizon_conversation::composer::tests::empty_field_forwards_esc_shift_tab_and_ctrl_c_to_agent`, `conversation_composer::tests::shortcuts::empty_field_forwards_esc_shift_tab_and_ctrl_c_and_non_empty_does_not` | Not tested |
+| CONV-30 | A permission prompt shows as a card with the full command. The keys `1`, `2` and `3` and the buttons answer it. | `CV-38` | Not built |
+| CONV-31 | A question of Claude Code shows as a card, and the answer arrives at the agent. | `CV-39`, `conversation_composer::tests::question_card_answers_with_digit_key_when_asking` | Not tested |
+
+### Images and embeds
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| CONV-32 | An image that the agent makes or that the person attaches shows in the conversation at the correct aspect ratio. The space is reserved before the image is there. | `CV-40` | Not built |
+| CONV-33 | An image is decoded off the UI thread and only when its block is in view. The texture memory stays below the budget. | `CV-41`, unit tests | Not built |
+| CONV-34 | An embed of an unknown kind shows the file name and **Open**. | unit tests, `CV-42` | Not built |
+| CONV-35 | Horizon makes no network request because of the content of a conversation. | `CV-43` | Not built |
+
+### Performance
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| CONV-36 | 12 conversation panels in view with no change add less than 0.5 ms for each frame in total. | `CV-50` | Not built |
+| CONV-37 | One panel that streams an answer adds less than 1 ms for each frame. | `CV-51` | Not built |
+| CONV-38 | A scroll through a conversation of 10,000 blocks has no frame above the frame budget. | `CV-52` | Not built |
+| CONV-39 | A pointer move outside a conversation does no work in the conversation. An idle window does not repaint. | `CV-53` | Not built |
+
+### Away devices
+
+| ID | Requirement | Check | Status |
+|---|---|---|---|
+| CONV-40 | A home workstation with `conversation-v1` sends the blocks of a panel to an away device that asks for them. The away device shows the same blocks in the same order. | `CV-60` | Not built |
+| CONV-41 | A change at the home workstation arrives as the changed blocks only. | `CV-61`, unit tests | Not built |
+| CONV-42 | If one side does not have the capability, the away device shows the terminal mirror as before. | `CV-62` | Not built |
+| CONV-43 | A message from the composer of an away device arrives at the agent as the same bytes as from the desktop. | `CV-63`, unit tests | Not built |

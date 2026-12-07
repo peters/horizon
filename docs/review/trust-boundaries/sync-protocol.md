@@ -105,7 +105,7 @@ input.
   already configured in its own local `BrowserHostConfig`. `BrowserWatch` caps
   targets at `MAX_BROWSER_WATCH_TARGETS` (`16`), rejects duplicate
   `(node_id, panel_id)` entries, and clamps width to `[160, 1_920]`, height to
-  `[120, 1_200]`, frame rate to `[1, 10]`, and quality to `[30, 85]`.
+  `[120, 1_200]`, frame rate to `[1, 20]`, and quality to `[30, 85]`.
   `BrowserFrame` requires `frame_rev > 0`, viewport within `[1, 1_920]` by
   `[1, 1_200]`, non-empty data up to `MAX_BROWSER_FRAME_BYTES` (`524_288`),
   JPEG (`FF D8 FF`) or WebP (`RIFF....WEBP`) magic bytes matching `format`, and
@@ -123,7 +123,9 @@ input.
   port, password, or SSH target. `DeviceWatch` caps targets at
   `MAX_DEVICE_WATCH_TARGETS` (`16`), rejects duplicate `(node_id, panel_id)`
   pairs, and clamps width to `[160, 3_840]`, height to `[120, 2_160]`, frame
-  rate to `[1, 15]`, and quality to `[30, 90]`. `DeviceFrame` requires
+  rate to `[1, 15]` for JPEG and `[1, 60]` for H.264 (`MAX_DEVICE_H264_FPS`),
+  and quality to `[30, 90]`. `DeviceWatchDemand` gets the same frame rate bound
+  for its format. `DeviceFrame` requires
   `frame_rev > 0`, framebuffer and encoded dimensions within `3_840` by `2_160`
   and `MAX_DEVICE_PIXELS` (`8_294_400`) with encoded dimensions at most
   framebuffer dimensions, `DeviceFrameFormat::Jpeg`, non-empty data up to
@@ -207,10 +209,11 @@ input.
   when `(epoch, screen_rev)` advances.
 - **`ScreenSnapshot.input_modes` carries known bits only.**
   `sanitize_screen_snapshot` clears each bit outside `INPUT_MODES_KNOWN`
-  (application cursor keys, application keypad, bracketed paste and five Kitty
-  keyboard flags). An older peer ignores field `13`, and its mirror keeps the
-  default modes. An older separate `horizon-hub` decodes and encodes each
-  snapshot again, so it drops field `13` before it reaches the away devices.
+  (application cursor keys, application keypad, bracketed paste, five Kitty
+  keyboard flags, and alternate screen). An older peer ignores field `13` or
+  unknown bits, and its mirror keeps the default modes. An older separate
+  `horizon-hub` decodes and encodes each snapshot again, so it drops unknown
+  bits before they reach the away devices.
 - **Panel file messages stay bounded and check file magic bytes.**
   `CAPABILITY_PANEL_FILE_FETCH_V1` (`"panel-file-fetch-v1"`) declares support
   for `PanelFileRequest` (field `40`), `PanelFileChunk` (field `41`), and
@@ -311,6 +314,10 @@ deadline only changes the text that it shows.
 ## Panel file transfer
 
 The capability `panel-file-transfer-v1` adds an upload chunk, its reply and a panel folder preview request. Each message identifies one node, panel and request. The decoder bounds each chunk at 256 KiB. The home verifies the total length, the sequence and the media signature. A successful final upload reply carries the saved path. Error replies carry an outcome and an empty path.
+
+The capability `panel-file-upload-window-v1` defines `PANEL_FILE_UPLOAD_WINDOW` (`8`) over existing fields `43` and `44` with no new wire fields. Peers without the capability keep `1`-in-flight stop-and-wait pacing.
+
+The capability `panel-file-discard-v1` adds `PanelFileDiscard` (field `46`) and `PanelFileDiscardReply` (field `47`). `sanitize_discard` checks `node_id`, `panel_id`, non-zero `request_id`, and requires exactly one target: either a valid bounded `saved_path` (at most `MAX_PANEL_FILE_PATH_BYTES` with no control characters) with `upload_request_id == 0`, or an empty `saved_path` with a non-zero `upload_request_id`. `sanitize_discard_reply` checks `node_id`, `panel_id`, non-zero `request_id`, and a known non-`Unspecified` `PanelFileDiscardOutcome`. An older peer that does not know field `46` skips the unknown tag, decodes an empty `SyncEnvelope`, and refuses the frame with `WireCodecError::EmptyEnvelope`.
 
 ## Device self-revoke
 

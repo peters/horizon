@@ -389,7 +389,7 @@ cancelling after allocation releases the owned session.
   readable for compatibility. Allocation records still retain ownership and
   uncertain outcomes for exact-session cleanup. Allocation, idle, and lifetime
   timeouts remain enforced. Provider usage never decides local admission.
-- Settings > Remote browsers shows each supported provider's shared running /
+- Settings > Browsers shows each supported provider's shared running /
   allowed and queued sessions. `browser::remote_usage` normalizes provider APIs;
   its first adapter reads `GET /automate/plan.json` at `api.browserstack.com`
   with the configured session credentials. The displayed allowance is the
@@ -554,7 +554,7 @@ as a ready state.
 `browser_remote_allocations` lists allocations owned by the calling agent in
 its current workspace. `operation: reconcile` with a returned safe `reference`
 checks the exact retired session using its original transport and authorization.
-Settings > Remote browsers exposes the same operation for the host user.
+Settings > Browsers exposes the same operation for the host user.
 
 The engine keeps private session identity in a shared `RemoteAllocation` handle,
 including allocations rejected during startup. Driver completion makes the handle

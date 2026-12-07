@@ -1,0 +1,15 @@
+\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231mPlease reply about a fictional tide pool. Do not use tools. Write a sentence with \x1b[1mNorth cove\x1b[0m\x1b[38;5;231m\x1b[48;5;237m in \x1b[39m
+  \x1b[38;5;231mbold, \x1b[3mlow tide\x1b[0m\x1b[38;5;231m\x1b[48;5;237m in italics, and \x1b[38;5;153mreef_map\x1b[38;5;231m in inline code. Then write two bullet items and two \x1b[39m
+  \x1b[38;5;231mnumbered steps, each with a bold lead word and some prose. Do not put the answer inside a code \x1b[39m
+  \x1b[38;5;231mfence.\x1b[39m
+
+\x1b[38;5;231m\x1b[49m●\x1b[39m At \x1b[1mNorth cove\x1b[0m, the pools fill with anemones and hermit crabs at \x1b[3mlow tide\x1b[0m, and the old \x1b[38;5;153mreef_map\x1b[39m
+  marks every hiding spot.
+
+  - \x1b[1mAnemones\x1b[0m cling to the rocks in green and violet clusters and close up when a shadow passes over.
+  - \x1b[1mCrabs\x1b[0m hurry between empty shells and argue over the best ones in the shallow corners.
+
+  1. \x1b[1mArrive\x1b[0m an hour before the lowest water so you have time to find the deepest pools before the
+     tide turns.
+  2. \x1b[1mObserve\x1b[0m quietly from the rocks and leave every creature where you found it so the cove stays
+     the way it was.

@@ -27,6 +27,7 @@ use zeroize::Zeroizing;
 
 use self::codec::{decode_request, decode_response, encode_request, encode_response};
 use super::format::{HomeStatusView, resolve_revoke_target};
+use super::network::NetworkStatusView;
 use super::restart::RestartView;
 use crate::app::headless::HeadlessStopHandle;
 
@@ -49,6 +50,8 @@ pub(crate) enum ControlRequest {
     RestartDrain { drain_ms: u64, reason: Option<String> },
     RestartCancel,
     RestartStatus,
+    NetworkStatus,
+    NetworkStop,
 }
 
 #[derive(Clone)]
@@ -70,6 +73,10 @@ pub(crate) enum ControlResponse {
     Stopped,
     Restart(RestartView),
     RestartCancelled(RestartNotice),
+    NetworkStatus(NetworkStatusView),
+    NetworkStopped {
+        stopped: bool,
+    },
 }
 
 impl std::fmt::Debug for ControlResponse {
@@ -102,6 +109,11 @@ impl std::fmt::Debug for ControlResponse {
             Self::Stopped => formatter.write_str("Stopped"),
             Self::Restart(view) => formatter.debug_tuple("Restart").field(view).finish(),
             Self::RestartCancelled(notice) => formatter.debug_tuple("RestartCancelled").field(notice).finish(),
+            Self::NetworkStatus(view) => formatter.debug_tuple("NetworkStatus").field(view).finish(),
+            Self::NetworkStopped { stopped } => formatter
+                .debug_struct("NetworkStopped")
+                .field("stopped", stopped)
+                .finish(),
         }
     }
 }
@@ -427,6 +439,16 @@ fn dispatch_request(
             Ok(ControlResponse::RestartCancelled(notice))
         }
         ControlRequest::RestartStatus => Ok(ControlResponse::Restart(restart_view(&context.drain))),
+        ControlRequest::NetworkStatus => {
+            let svc = service.lock().unwrap_or_else(PoisonError::into_inner);
+            Ok(ControlResponse::NetworkStatus(NetworkStatusView::from_service(&svc)))
+        }
+        ControlRequest::NetworkStop => {
+            let svc = service.lock().unwrap_or_else(PoisonError::into_inner);
+            Ok(ControlResponse::NetworkStopped {
+                stopped: svc.stop_network_share(),
+            })
+        }
     }
 }
 

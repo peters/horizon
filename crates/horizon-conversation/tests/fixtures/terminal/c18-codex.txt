@@ -1,0 +1,25 @@
+╭──────────────────────────────────────────────────────────────╮
+│ OpenAI Codex                                                 │
+╰──────────────────────────────────────────────────────────────╯
+
+› Describe the sample parcel and check styles.
+
+• Called search.find_docs({"query":"ratatui styling","limit":3})
+  └ \x1b[32mFound styling guidance in styles.md\x1b[0m
+
+• Ran cargo test -p sample-parcel
+  └ \x1b[32m2 passed\x1b[0m, 0 failed
+
+• Ran into one minor formatting note while checking the parcel.
+
+  │ Handle with care.
+  │ Keep it dry.
+
+  > Indented quote stays in the reply.
+
+• Working (4s • esc to interrupt)
+
+────────────────────────────────────────────────────────────────
+›\x20
+────────────────────────────────────────────────────────────────
+  ? for shortcuts · 84% context left

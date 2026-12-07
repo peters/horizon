@@ -38,8 +38,8 @@ unchanged.
 The computer and receiver must be reachable on the local network. Discovery
 uses the receiver's advertised AirPlay service. First use requires the fresh PIN
 shown on the TV; subsequent starts reuse authenticated credentials stored in
-private per-device files under `<horizon-home>/cast-pairings`. Settings → Remote
-Devices lists remembered receivers, including offline devices. Forget removes
+private per-device files under `<horizon-home>/cast-pairings`. Settings → Devices
+lists remembered receivers, including offline devices. Forget removes
 the selected pairing and refuses to operate while the TV has an active or
 retiring session.
 

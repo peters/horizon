@@ -2,8 +2,10 @@
 resolver = "3"
 members = [
     "crates/horizon-browser-routines",
+    "crates/horizon-conversation",
     "crates/horizon-core",
     "crates/horizon-hub",
+    "crates/horizon-netsim",
     "crates/horizon-pty-tap",
     "crates/horizon-sync-protocol",
     "crates/horizon-terminal",
@@ -35,6 +37,7 @@ assert_is_empty = "allow"
 [workspace.dependencies]
 # The click targets and the search of a terminal grid, usable by any UI or server.
 horizon-terminal = { path = "crates/horizon-terminal", version = "0.2.7" }
+horizon-conversation = { path = "crates/horizon-conversation", version = "0.2.7" }
 horizon-browser-routines = { path = "crates/horizon-browser-routines", version = "0.2.7" }
 horizon-core = { path = "crates/horizon-core", version = "0.2.7" }
 horizon-pty-tap = { path = "crates/horizon-pty-tap", version = "0.2.7" }
@@ -43,6 +46,7 @@ polling = "3.11.0"
 signal-hook = "0.4.4"
 horizon-sync-protocol = { path = "crates/horizon-sync-protocol" }
 horizon-hub = { path = "crates/horizon-hub" }
+horizon-netsim = { path = "crates/horizon-netsim" }
 prost = "0.14.6"
 prost-build = "0.14.6"
 protox = "0.10.0"
@@ -121,6 +125,16 @@ regex = "1.13.1"
 arboard = "3.6.1"
 tokio = { version = "1.53.1", features = ["rt", "macros", "time"] }
 mio = { version = "1.2.2", features = ["net", "os-poll"] }
+# Runtime loader for vendor-published prebuilt OpenH264 shared libraries (no C++ source build).
+openh264 = { version = "0.9.10", default-features = false, features = ["libloading"] }
+# Pure-Rust bzip2 decompressor (via default libbz2-rs-sys) for vendor OpenH264 archives.
+bzip2 = "0.6.1"
+# HTTPS client (reuses the workspace rustls stack) for pinned OpenH264 library downloads.
+ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+# CommonMark and GFM pull parser (no HTML renderer or CLI binary) for conversation blocks.
+pulldown-cmark = { version = "0.13.6", default-features = false }
+# Property-based testing for plain-text Markdown escaping invariants.
+proptest = "1.12.0"
 
 [profile.release]
 # Thin LTO: fat LTO's whole-program codegen dominated release builds

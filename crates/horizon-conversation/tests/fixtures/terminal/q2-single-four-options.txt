@@ -1,0 +1,19 @@
+❯ Set up the sync retry policy for the desktop client.
+
+● Before updating the session engine, choose the retry strategy you want when the home stops answering.
+
+────────────────────────────────────────────────────────────────────────────
+╭──────────────────────────────────────────────────────────────────────────╮
+│ How should the client retry after the home drops the socket?             │
+╰──────────────────────────────────────────────────────────────────────────╯
+  1. Exponential backoff (Recommended)
+     Start at 400 ms and double up to 10 seconds with jitter.
+❯ 2. Fixed interval
+     Retry every 3 seconds until the socket opens again.
+  3. Manual retry only
+     Show the offline banner and wait for the user to tap Retry.
+  4. Fast burst then pause
+     Try three times in 2 seconds, then wait 30 seconds.
+  5. Type something.
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

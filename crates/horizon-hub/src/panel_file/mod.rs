@@ -1,14 +1,21 @@
+mod discard;
+
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use horizon_sync_protocol::{
-    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, EnvelopePayload,
-    MAX_PANEL_FILE_BYTES, PanelFileChunk, PanelFileChunkAck, PanelFileOutcome, PanelFileRequest, PanelFileUploadReply,
-    PanelUploadProgress, detect_allowed_panel_file_media_type, is_allowed_panel_file_media_type,
-    panel_file_terminal_chunk, upload_reply,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
+    DeviceRole, EnvelopePayload, MAX_PANEL_FILE_BYTES, PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk, PanelFileChunkAck,
+    PanelFileDiscardOutcome, PanelFileOutcome, PanelFileRequest, PanelFileUploadReply, PanelUploadProgress,
+    detect_allowed_panel_file_media_type, is_allowed_panel_file_media_type, panel_file_terminal_chunk, upload_reply,
 };
 
+use self::discard::{
+    abandon_relay_on_client_gone, notify_node_upload_abandoned, resolve_pending_upload_cancel,
+    send_discard_reply_to_client,
+};
+pub(crate) use self::discard::{handle_discard, handle_discard_reply};
 use crate::MAX_REGISTERED_DEVICES;
 use crate::server::HubState;
 
@@ -17,6 +24,11 @@ pub(crate) enum FileOperation {
     Fetch,
     Preview,
     Upload,
+}
+
+struct PendingUploadCancel {
+    client_discard: Option<(u64, u64)>,
+    requested_at: Instant,
 }
 
 struct ActivePanelFileRelay {
@@ -30,6 +42,12 @@ struct ActivePanelFileRelay {
     panel_id: String,
     expected_seq: u32,
     awaiting_ack: bool,
+    upload_window: usize,
+    node_upload_window: usize,
+    upload_acked_seq: u32,
+    upload_in_flight_to_node: usize,
+    upload_queued_for_node: VecDeque<PanelFileChunk>,
+    pending_cancel: Option<PendingUploadCancel>,
     bytes_relayed: u64,
     declared_total_size: Option<u64>,
     declared_media_type: Option<String>,
@@ -37,7 +55,26 @@ struct ActivePanelFileRelay {
     last_activity: Instant,
 }
 
-/// RAM-only relay state for in-flight panel file transfers.
+impl ActivePanelFileRelay {
+    fn final_chunk_forwarded(&self) -> bool {
+        self.operation == FileOperation::Upload
+            && self.upload.next_seq > 0
+            && self.upload.received == self.upload.total
+            && self.upload_queued_for_node.is_empty()
+            && self.upload_in_flight_to_node > 0
+    }
+}
+
+struct ActivePanelFileDiscard {
+    client_conn_id: Option<u64>,
+    client_device_id: String,
+    client_request_id: u64,
+    node_id: String,
+    panel_id: String,
+    started_at: Instant,
+}
+
+/// RAM-only relay state for in-flight panel file transfers and discards.
 ///
 /// The hub never writes file bytes to SQLite and never caches completed files.
 /// Each active device may hold at most one transfer with 1-in-flight chunk pacing.
@@ -46,6 +83,8 @@ pub(crate) struct PanelFileRelayState {
     by_relay_id: HashMap<u64, ActivePanelFileRelay>,
     by_device: HashMap<String, u64>,
     rate_windows: HashMap<String, VecDeque<Instant>>,
+    discards_by_relay_id: HashMap<u64, ActivePanelFileDiscard>,
+    discard_rate_windows: HashMap<String, VecDeque<Instant>>,
 }
 
 impl Default for PanelFileRelayState {
@@ -55,6 +94,8 @@ impl Default for PanelFileRelayState {
             by_relay_id: HashMap::new(),
             by_device: HashMap::new(),
             rate_windows: HashMap::new(),
+            discards_by_relay_id: HashMap::new(),
+            discard_rate_windows: HashMap::new(),
         }
     }
 }
@@ -64,11 +105,12 @@ impl PanelFileRelayState {
         match payload {
             Some(EnvelopePayload::PanelFileUpload(c)) => self.by_relay_id.get(&c.request_id).is_some_and(|r| {
                 r.operation == FileOperation::Upload
-                    && r.awaiting_ack
+                    && r.upload_in_flight_to_node > 0
                     && r.node_id == c.node_id
                     && r.panel_id == c.panel_id
             }),
             Some(EnvelopePayload::PanelFilePreview(r)) => self.by_relay_id.contains_key(&r.request_id),
+            Some(EnvelopePayload::PanelFileDiscard(d)) => self.discards_by_relay_id.contains_key(&d.request_id),
             _ => true,
         }
     }
@@ -77,20 +119,20 @@ impl PanelFileRelayState {
         loop {
             let id = self.next_relay_id.max(1);
             self.next_relay_id = id.wrapping_add(1).max(1);
-            if !self.by_relay_id.contains_key(&id) {
+            if !self.by_relay_id.contains_key(&id) && !self.discards_by_relay_id.contains_key(&id) {
                 return id;
             }
         }
     }
 
     fn check_and_record_rate(
-        &mut self,
+        windows: &mut HashMap<String, VecDeque<Instant>>,
         device_id: &str,
         now: Instant,
         window: std::time::Duration,
         max_requests: usize,
     ) -> bool {
-        self.rate_windows.retain(|_, hits| {
+        windows.retain(|_, hits| {
             while hits
                 .front()
                 .is_some_and(|&t| now.saturating_duration_since(t) >= window)
@@ -99,10 +141,10 @@ impl PanelFileRelayState {
             }
             !hits.is_empty()
         });
-        if !self.rate_windows.contains_key(device_id) && self.rate_windows.len() >= MAX_REGISTERED_DEVICES {
+        if !windows.contains_key(device_id) && windows.len() >= MAX_REGISTERED_DEVICES {
             return false;
         }
-        let hits = self.rate_windows.entry(device_id.to_string()).or_default();
+        let hits = windows.entry(device_id.to_string()).or_default();
         if hits.len() >= max_requests {
             return false;
         }
@@ -138,9 +180,12 @@ fn begin_transfer(
         }
         CAPABILITY_PANEL_FILE_TRANSFER_V1
     };
+    let client_has_window =
+        operation == FileOperation::Upload && peer.capabilities.contains(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1);
     let dev_id = peer.device_id.as_str();
     if st.panel_files.by_device.contains_key(dev_id)
-        || !st.panel_files.check_and_record_rate(
+        || !PanelFileRelayState::check_and_record_rate(
+            &mut st.panel_files.rate_windows,
             dev_id,
             now,
             st.config.panel_file_rate_window,
@@ -153,13 +198,15 @@ fn begin_transfer(
         .active_node_conn
         .get(&req.node_id)
         .ok_or(PanelFileOutcome::Unavailable)?;
-    if !st
+    let owner_session = st
         .sessions
         .get(&owner_cid)
-        .is_some_and(|s| !s.disconnect.load(Ordering::Acquire) && s.capabilities.contains(capability))
-    {
-        return Err(PanelFileOutcome::Unavailable);
-    }
+        .filter(|s| !s.disconnect.load(Ordering::Acquire) && s.capabilities.contains(capability))
+        .ok_or(PanelFileOutcome::Unavailable)?;
+    let node_has_window = operation == FileOperation::Upload
+        && owner_session
+            .capabilities
+            .contains(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1);
     let relay_id = st.panel_files.alloc_relay_id();
     let relay = ActivePanelFileRelay {
         operation,
@@ -172,6 +219,12 @@ fn begin_transfer(
         panel_id: req.panel_id.clone(),
         expected_seq: 0,
         awaiting_ack: false,
+        upload_window: if client_has_window { PANEL_FILE_UPLOAD_WINDOW } else { 1 },
+        node_upload_window: if node_has_window { PANEL_FILE_UPLOAD_WINDOW } else { 1 },
+        upload_acked_seq: 0,
+        upload_in_flight_to_node: 0,
+        upload_queued_for_node: VecDeque::new(),
+        pending_cancel: None,
         bytes_relayed: 0,
         declared_total_size: None,
         declared_media_type: None,
@@ -243,21 +296,30 @@ pub(crate) fn handle_upload(
         {
             return Err(PanelFileOutcome::Refused);
         }
-        if relay.awaiting_ack || relay.upload.accept(&chunk).is_err() {
+        let unacked =
+            usize::try_from(relay.upload.next_seq.saturating_sub(relay.upload_acked_seq)).unwrap_or(usize::MAX);
+        if unacked >= relay.upload_window || relay.upload.accept(&chunk).is_err() {
             st.panel_files.remove_relay(id);
             return Err(PanelFileOutcome::Refused);
         }
-        relay.awaiting_ack = true;
         relay.last_activity = now;
-        Ok((id, owner))
+        chunk.request_id = id;
+        let forward = if relay.upload_in_flight_to_node < relay.node_upload_window {
+            relay.upload_in_flight_to_node = relay.upload_in_flight_to_node.saturating_add(1);
+            Some(chunk.clone())
+        } else {
+            relay.upload_queued_for_node.push_back(chunk.clone());
+            None
+        };
+        Ok((owner, forward))
     });
     match result {
-        Ok((id, owner)) => {
+        Ok((owner, Some(forwarded))) => {
             if let Some(slot) = st.sessions.get_mut(&owner) {
-                chunk.request_id = id;
-                slot.push_control(EnvelopePayload::PanelFileUpload(chunk));
+                slot.push_control(EnvelopePayload::PanelFileUpload(forwarded));
             }
         }
+        Ok((_, None)) => {}
         Err(outcome) => {
             if let Some(slot) = st.sessions.get_mut(&cid) {
                 slot.push_control(EnvelopePayload::PanelFileUploadReply(upload_reply(
@@ -282,22 +344,47 @@ pub(crate) fn handle_upload_reply(st: &mut HubState, cid: u64, mut reply: PanelF
     if relay.operation != FileOperation::Upload
         || relay.node_id != reply.node_id
         || relay.panel_id != reply.panel_id
-        || !relay.awaiting_ack
-        || reply.seq.checked_add(1) != Some(relay.upload.next_seq)
+        || relay.upload_in_flight_to_node == 0
+        || reply.seq != relay.upload_acked_seq
     {
         return true;
     }
-    let complete = relay.upload.total == relay.upload.received;
+    let complete =
+        reply.seq.checked_add(1) == Some(relay.upload.next_seq) && relay.upload.total == relay.upload.received;
     if reply.outcome == PanelFileOutcome::Ok as i32 && complete == reply.saved_path.is_empty() {
         reply.outcome = PanelFileOutcome::Unavailable as i32;
         reply.saved_path.clear();
     }
     let client = relay.client_conn_id;
     reply.request_id = relay.client_request_id;
-    relay.awaiting_ack = false;
+    relay.upload_acked_seq = relay.upload_acked_seq.saturating_add(1);
+    relay.upload_in_flight_to_node = relay.upload_in_flight_to_node.saturating_sub(1);
     relay.last_activity = now;
-    if complete || reply.outcome != PanelFileOutcome::Ok as i32 {
+    let done = complete || reply.outcome != PanelFileOutcome::Ok as i32;
+    if relay.pending_cancel.is_some() {
+        if done && let Some(relay) = st.panel_files.remove_relay(id) {
+            resolve_pending_upload_cancel(st, cid, relay, &reply);
+        }
+        return true;
+    }
+    let mut next_for_node = Vec::new();
+    if done {
         st.panel_files.remove_relay(id);
+    } else {
+        while relay.upload_in_flight_to_node < relay.node_upload_window {
+            let Some(queued) = relay.upload_queued_for_node.pop_front() else {
+                break;
+            };
+            relay.upload_in_flight_to_node = relay.upload_in_flight_to_node.saturating_add(1);
+            next_for_node.push(queued);
+        }
+    }
+    if !next_for_node.is_empty()
+        && let Some(slot) = st.sessions.get_mut(&cid)
+    {
+        for queued in next_for_node {
+            slot.push_control(EnvelopePayload::PanelFileUpload(queued));
+        }
     }
     if let Some(slot) = st.sessions.get_mut(&client) {
         slot.push_control(EnvelopePayload::PanelFileUploadReply(reply));
@@ -370,6 +457,7 @@ pub(crate) fn handle_panel_file_chunk(
     if let Some(client_slot) = st.sessions.get_mut(&client_cid) {
         if is_ok {
             client_slot.pending_file_chunk = Some(chunk);
+            client_slot.wake();
         } else {
             client_slot.pending_file_chunk = None;
             client_slot.push_control(EnvelopePayload::PanelFileChunk(chunk));
@@ -431,17 +519,57 @@ pub(crate) fn sweep_expired_panel_files(st: &mut HubState, now: Instant) {
         .filter(|(_, relay)| {
             now.saturating_duration_since(relay.last_activity) >= idle_limit
                 || now.saturating_duration_since(relay.started_at) >= total_limit
+                || relay
+                    .pending_cancel
+                    .as_ref()
+                    .is_some_and(|c| now.saturating_duration_since(c.requested_at) >= idle_limit)
         })
         .map(|(&id, _)| id)
         .collect();
     for relay_id in expired {
         if let Some(relay) = st.panel_files.remove_relay(relay_id) {
-            finish_interrupted(st, relay, PanelFileOutcome::TimedOut);
+            if let Some(cancel) = relay.pending_cancel {
+                if let Some((client_cid, client_req_id)) = cancel.client_discard {
+                    send_discard_reply_to_client(
+                        st,
+                        client_cid,
+                        relay.node_id,
+                        relay.panel_id,
+                        client_req_id,
+                        PanelFileDiscardOutcome::TimedOut,
+                    );
+                }
+            } else {
+                notify_node_upload_abandoned(st, &relay, now);
+                finish_interrupted(st, relay, PanelFileOutcome::TimedOut);
+            }
+        }
+    }
+    let expired_discards: Vec<u64> = st
+        .panel_files
+        .discards_by_relay_id
+        .iter()
+        .filter(|(_, d)| now.saturating_duration_since(d.started_at) >= idle_limit)
+        .map(|(&id, _)| id)
+        .collect();
+    for relay_id in expired_discards {
+        if let Some(d) = st.panel_files.discards_by_relay_id.remove(&relay_id)
+            && let Some(client) = d.client_conn_id
+        {
+            send_discard_reply_to_client(
+                st,
+                client,
+                d.node_id,
+                d.panel_id,
+                d.client_request_id,
+                PanelFileDiscardOutcome::TimedOut,
+            );
         }
     }
 }
 
 pub(crate) fn on_client_disconnect(st: &mut HubState, conn_id: u64) {
+    let now = Instant::now();
     let owned: Vec<u64> = st
         .panel_files
         .by_relay_id
@@ -450,15 +578,36 @@ pub(crate) fn on_client_disconnect(st: &mut HubState, conn_id: u64) {
         .map(|(&id, _)| id)
         .collect();
     for relay_id in owned {
-        let _ = st.panel_files.remove_relay(relay_id);
+        abandon_relay_on_client_gone(st, relay_id, now);
+    }
+    for d in st.panel_files.discards_by_relay_id.values_mut() {
+        if d.client_conn_id == Some(conn_id) {
+            d.client_conn_id = None;
+            d.client_device_id.clear();
+        }
     }
 }
 
 pub(crate) fn on_device_revoked(st: &mut HubState, device_id: &str) {
-    if let Some(relay_id) = st.panel_files.by_device.get(device_id).copied() {
-        let _ = st.panel_files.remove_relay(relay_id);
+    let now = Instant::now();
+    let owned: Vec<u64> = st
+        .panel_files
+        .by_relay_id
+        .iter()
+        .filter(|(_, relay)| relay.client_device_id == device_id)
+        .map(|(&id, _)| id)
+        .collect();
+    for relay_id in owned {
+        abandon_relay_on_client_gone(st, relay_id, now);
     }
     st.panel_files.rate_windows.remove(device_id);
+    for d in st.panel_files.discards_by_relay_id.values_mut() {
+        if d.client_device_id == device_id {
+            d.client_conn_id = None;
+            d.client_device_id.clear();
+        }
+    }
+    st.panel_files.discard_rate_windows.remove(device_id);
 }
 
 pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
@@ -471,7 +620,41 @@ pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
         .collect();
     for relay_id in affected {
         if let Some(relay) = st.panel_files.remove_relay(relay_id) {
-            finish_interrupted(st, relay, PanelFileOutcome::Unavailable);
+            if let Some(cancel) = relay.pending_cancel {
+                if let Some((client_cid, client_req_id)) = cancel.client_discard {
+                    send_discard_reply_to_client(
+                        st,
+                        client_cid,
+                        relay.node_id,
+                        relay.panel_id,
+                        client_req_id,
+                        PanelFileDiscardOutcome::Unavailable,
+                    );
+                }
+            } else {
+                finish_interrupted(st, relay, PanelFileOutcome::Unavailable);
+            }
+        }
+    }
+    let affected_discards: Vec<u64> = st
+        .panel_files
+        .discards_by_relay_id
+        .iter()
+        .filter(|(_, d)| d.node_id == node_id)
+        .map(|(&id, _)| id)
+        .collect();
+    for relay_id in affected_discards {
+        if let Some(d) = st.panel_files.discards_by_relay_id.remove(&relay_id)
+            && let Some(client) = d.client_conn_id
+        {
+            send_discard_reply_to_client(
+                st,
+                client,
+                d.node_id,
+                d.panel_id,
+                d.client_request_id,
+                PanelFileDiscardOutcome::Unavailable,
+            );
         }
     }
 }
@@ -548,6 +731,12 @@ mod tests {
             panel_id: "panel".into(),
             expected_seq: 0,
             awaiting_ack: true,
+            upload_window: 1,
+            node_upload_window: 1,
+            upload_acked_seq: 0,
+            upload_in_flight_to_node: 1,
+            upload_queued_for_node: VecDeque::new(),
+            pending_cancel: None,
             bytes_relayed: 0,
             declared_total_size: None,
             declared_media_type: None,

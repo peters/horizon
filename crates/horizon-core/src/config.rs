@@ -29,8 +29,8 @@ pub(crate) use presets::{
 };
 pub use remote_hosts::RemoteHostsConfig;
 pub use sync::{
-    MAX_SAVED_HOMES, SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION, SavedHome,
-    SyncConfig, SyncMode, SyncRole, normalize_home_ws_url,
+    DeviceMirrorConfig, DeviceMirrorVideoCodec, MAX_SAVED_HOMES, SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION,
+    SYNC_PROMPT_LABEL_QUESTION, SavedHome, SyncConfig, SyncMode, SyncRole, normalize_home_ws_url,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -474,7 +474,7 @@ impl Config {
     /// tool that does not read the store.
     ///
     /// Horizon never reads the file that this writes. A person changes a setting
-    /// in the Settings window, or in the YAML tab of that window.
+    /// in the Settings window, or in the Advanced section of that window.
     ///
     /// The settings come from the store only, never from a YAML copy, so an
     /// export can never replace a copy before the start that imports it. An
@@ -1175,6 +1175,25 @@ workspaces:
     }
 
     #[test]
+    fn conversation_view_defaults_disabled_and_round_trips() {
+        assert!(!FeaturesConfig::default().conversation_view);
+        assert!(!Config::default().features.conversation_view);
+
+        let missing_section = Config::from_yaml("appearance:\n  theme: dark\n").expect("config should deserialize");
+        assert!(!missing_section.features.conversation_view);
+
+        let missing_field =
+            Config::from_yaml("features:\n  sidebar_accordion: true\n").expect("config should deserialize");
+        assert!(!missing_field.features.conversation_view);
+
+        let enabled = Config::from_yaml("features:\n  conversation_view: true\n").expect("config should deserialize");
+        assert!(enabled.features.conversation_view);
+        let yaml = enabled.to_yaml().expect("config should serialize");
+        let round_tripped = Config::from_yaml(&yaml).expect("serialized config should deserialize");
+        assert!(round_tripped.features.conversation_view);
+    }
+
+    #[test]
     fn default_config_includes_one_pi_preset() {
         let config = Config::default();
         let pi_presets: Vec<_> = config
@@ -1538,5 +1557,12 @@ presets:
         assert!(!Config::default().features.keep_agents_through_restart);
         let parsed = Config::from_yaml("features: {}\n").expect("empty features should parse");
         assert!(!parsed.features.keep_agents_through_restart);
+    }
+
+    #[test]
+    fn restart_updated_agents_defaults_disabled() {
+        assert!(!FeaturesConfig::default().restart_updated_agents);
+        let parsed = Config::from_yaml("features: {}\n").expect("empty features should parse");
+        assert!(!parsed.features.restart_updated_agents);
     }
 }

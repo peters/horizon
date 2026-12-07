@@ -4,8 +4,10 @@ mod away_pair;
 mod browser;
 mod cache;
 mod device;
+pub mod device_video;
 mod discover;
 mod folder_list;
+mod frame_pacing;
 mod home;
 mod latency;
 mod mirror_page_size;
@@ -14,8 +16,10 @@ pub(crate) mod pairing_link;
 mod pairing_qr;
 mod panel_file;
 mod panel_file_client;
+mod panel_file_refuse;
 mod panel_upload;
 mod panel_upload_client;
+mod predict;
 mod publisher;
 mod subscriber;
 
@@ -45,6 +49,10 @@ pub use self::browser::{
 };
 pub use self::cache::{SyncInputRecord, SyncSubscriberCache};
 pub use self::device::{DeviceFrameDecodeError, SyncDeviceHandle, decode_device_frame_rgb, dispatch_device_action};
+pub use self::device_video::{
+    DeviceVideoError, DeviceVideoLibraryState, OPENH264_LIBRARY_VERSION, OPENH264_VENDOR_HOST, OpenH264LibraryError,
+    PINNED_LIBRARIES, PinnedOpenH264Library,
+};
 pub use self::discover::{
     DEFAULT_PROBE_TIMEOUT, DEFAULT_SYNC_DISCOVERY_PORT, DEFAULT_TAILSCALE_CMD_TIMEOUT, DiscoveredHome, DiscoveryReport,
     MAX_DISCOVERY_CONCURRENCY, MAX_DISCOVERY_PEERS, MAX_PROBE_RESPONSE_BYTES, SYNC_PROBE_PATH, SYNC_PROBE_VERSION,
@@ -53,13 +61,18 @@ pub use self::discover::{
 };
 pub use self::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, list_home_folder};
 pub use self::home::{
-    DEFAULT_HUB_PORT, DEFAULT_PAIRING_TTL_MS, HOME_DB_FILENAME, HOME_LOCAL_DEVICE_ID, HOME_LOCAL_TOKEN_FILENAME,
-    HomePairedDevice, HomePairingCode, HomeTailnetDiscovery, HomeTailnetState, HomeTailscaleStatus,
-    MAX_TAILSCALE_STATUS_BYTES, SyncHomeConfig, SyncHomeService, TAILSCALE_STATUS_TIMEOUT, TailscaleRecoveryAction,
-    TailscaleRecoveryOutcome, discover_home_tailnet, extract_tailscale_auth_url, parse_home_tailnet_status,
-    resolve_home_listen_addrs, run_tailscale_recovery, sanitize_tailscale_auth_url,
+    DEFAULT_HUB_PORT, DEFAULT_NETWORK_PROXY_PORT, DEFAULT_PAIRING_TTL_MS, HALF_CLOSE_IDLE_TIMEOUT, HOME_DB_FILENAME,
+    HOME_LOCAL_DEVICE_ID, HOME_LOCAL_TOKEN_FILENAME, HomePairedDevice, HomePairingCode, HomeTailnetDiscovery,
+    HomeTailnetState, HomeTailscaleStatus, MAX_TAILSCALE_STATUS_BYTES, NetworkProxy, NetworkProxyStatus,
+    NetworkShareStatus, Socks5HandshakeError, Socks5Reply, Socks5Target, SyncHomeConfig, SyncHomeService,
+    TAILSCALE_STATUS_TIMEOUT, TailscaleRecoveryAction, TailscaleRecoveryOutcome, discover_home_tailnet, encode_reply,
+    extract_tailscale_auth_url, map_open_error, map_stream_outcome, parse_connect_request, parse_greeting,
+    parse_home_tailnet_status, resolve_home_listen_addrs, run_tailscale_recovery, sanitize_tailscale_auth_url,
 };
-pub use self::latency::{HUB_LATENCY_WINDOW, HubLatencyEvent, HubLatencyHistory, HubLatencySample};
+pub use self::latency::{
+    BROWSER_FPS_WINDOW, BrowserPanelFps, HUB_LATENCY_WINDOW, HubLatencyEvent, HubLatencyHistory, HubLatencySample,
+    INPUT_LATENCY_WINDOW, InputLatencySnapshot, LATENCY_LOG_INTERVAL, LatencyPercentiles, MAX_INPUT_LATENCY_SAMPLES,
+};
 pub use self::mirror_page_size::{
     DESKTOP_PAGE_SIZE, HomePageControl, HomePageSize, MirrorPageSize, MirrorPageSizeState, MirrorPageSizeStatus,
     PHONE_PAGE_SIZE, PageSize, PageSizeInputs, PageSizeStep, fit_page_size, page_fits_panel,
@@ -73,8 +86,14 @@ pub use self::pairing_qr::{PAIRING_QR_QUIET_ZONE_MODULES, PairingQrError, Pairin
 pub use self::panel_file::PanelFilePolicy;
 pub use self::panel_file_client::{FetchedPanelFile, PanelFileFetchError, PanelFileFetchHandle};
 pub use self::panel_upload_client::{PanelFileUploadError, PanelFileUploadHandle, PanelUploadFile};
+pub use self::predict::{
+    EchoPredictor, MAX_PREDICTIONS_PER_PANEL, PREDICT_EXPIRY_P95_MULTIPLIER, PREDICT_LATENCY_THRESHOLD,
+    PREDICT_MIN_EXPIRY, PredictGridState, PredictMode, PredictedChar, prediction_expiry, should_show_predictions,
+};
 pub use self::subscriber::SyncSubscriber;
-pub use crate::config::{MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normalize_home_ws_url};
+pub use crate::config::{
+    DeviceMirrorConfig, DeviceMirrorVideoCodec, MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normalize_home_ws_url,
+};
 pub use crate::device::{SyncDeviceActionSink, SyncDeviceMirrorHandle};
 pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
 pub use horizon_sync_protocol::{
@@ -87,7 +106,8 @@ pub use horizon_sync_protocol::{
     BrowserViewportControl as SyncBrowserViewportControl, BrowserWatchTarget as SyncBrowserWatchTarget,
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
     CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1,
-    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
+    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
+    CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
     ClosePanelAction as SyncClosePanelAction, CloseWorkspaceAction as SyncCloseWorkspaceAction,
     CreatePanelAction as SyncCreatePanelAction, CreateWorkspaceAction as SyncCreateWorkspaceAction,
     DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction as SyncDeviceAction, DeviceActionKind as SyncDeviceActionKind,
@@ -104,17 +124,19 @@ pub use horizon_sync_protocol::{
     MachineSessionSummary as SyncMachineSessionSummary, MachineSummary as SyncMachineSummary,
     MovePanelAction as SyncMovePanelAction, MoveWorkspaceAction as SyncMoveWorkspaceAction,
     NodeSummary as SyncNodeSummary, OpenMachinePanelAction as SyncOpenMachinePanelAction, PAIRING_CODE_ALPHABET,
-    PanelFileChunk as SyncPanelFileChunk, PanelFileChunkAck as SyncPanelFileChunkAck,
-    PanelFileOutcome as SyncPanelFileOutcome, PanelFileRequest as SyncPanelFileRequest, PanelKind as SyncPanelKind,
-    PanelMirrorState as SyncPanelMirrorState, PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary,
-    PendingRestart as SyncPendingRestart, PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision,
-    RenamePanelAction as SyncRenamePanelAction, RenameWorkspaceAction as SyncRenameWorkspaceAction,
-    RetentionPolicy as SyncRetentionPolicy, SHORT_PAIRING_CODE_CHARS, ScreenSnapshot as SyncScreenSnapshot,
-    ScrollbackPageResponse as SyncScrollbackPage, SetAgentModelAction as SyncSetAgentModelAction,
-    SetBrowserEngineAction as SyncSetBrowserEngineAction, WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset,
-    WorkspaceSummary as SyncWorkspaceSummary, decode_short_pairing_code, detect_allowed_panel_file_media_type,
-    encode_short_pairing_code, format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk,
-    sanitize_label, validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
+    PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk as SyncPanelFileChunk, PanelFileChunkAck as SyncPanelFileChunkAck,
+    PanelFileDiscard as SyncPanelFileDiscard, PanelFileDiscardOutcome as SyncPanelFileDiscardOutcome,
+    PanelFileDiscardReply as SyncPanelFileDiscardReply, PanelFileOutcome as SyncPanelFileOutcome,
+    PanelFileRequest as SyncPanelFileRequest, PanelKind as SyncPanelKind, PanelMirrorState as SyncPanelMirrorState,
+    PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary, PendingRestart as SyncPendingRestart,
+    PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision, RenamePanelAction as SyncRenamePanelAction,
+    RenameWorkspaceAction as SyncRenameWorkspaceAction, RetentionPolicy as SyncRetentionPolicy,
+    SHORT_PAIRING_CODE_CHARS, ScreenSnapshot as SyncScreenSnapshot, ScrollbackPageResponse as SyncScrollbackPage,
+    SetAgentModelAction as SyncSetAgentModelAction, SetBrowserEngineAction as SyncSetBrowserEngineAction,
+    WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset, WorkspaceSummary as SyncWorkspaceSummary,
+    decode_short_pairing_code, detect_allowed_panel_file_media_type, encode_short_pairing_code,
+    format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk, sanitize_label,
+    validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
 };
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, InputStatus, MAX_FRAME_BYTES, PING_INTERVAL_MS,
@@ -240,6 +262,10 @@ pub struct SyncPublisherConfig {
     pub folder_list_home_dir: Option<PathBuf>,
     /// Read the model catalogs of the local coding agents and publish them (a home sets this).
     pub read_agent_models: bool,
+    /// Home-side VNC device mirroring codec, FPS, height, and CPU budget settings.
+    pub device_mirror: DeviceMirrorConfig,
+    /// Optional Horizon home root where verified runtime codec libraries are stored.
+    pub horizon_root: Option<PathBuf>,
 }
 
 impl fmt::Debug for SyncPublisherConfig {
@@ -273,6 +299,8 @@ impl SyncPublisherConfig {
             panel_file_policy: None,
             folder_list_home_dir: None,
             read_agent_models: false,
+            device_mirror: DeviceMirrorConfig::default(),
+            horizon_root: None,
         }
     }
 
@@ -291,6 +319,9 @@ impl SyncPublisherConfig {
         validate_token_format(&self.bearer_token)?;
         validate_sync_id(&self.device_id, "device_id")?;
         validate_sync_id(&self.node_id, "node_id")?;
+        self.device_mirror
+            .validate()
+            .map_err(|e| SyncPublisherError::HomeConfig(e.to_string()))?;
         Ok(())
     }
 }
@@ -423,10 +454,7 @@ fn validate_ws_endpoint_and_timers(
     Ok(())
 }
 
-/// Delay between writing prompt text (such as `y`, `n`, or a reply) and the
-/// trailing Enter (`\r`) so TUI agents with paste-burst detection (such as
-/// Codex) treat the carriage return as a real submit instead of pasted text.
-pub const PROMPT_SUBMIT_ENTER_DELAY: Duration = Duration::from_millis(250);
+pub use horizon_conversation::composer::PROMPT_SUBMIT_ENTER_DELAY;
 
 /// Splits a trailing carriage return (`\r`) off non-empty prompt input bytes
 /// so the body can be written first and Enter can follow after
@@ -546,6 +574,7 @@ pub(crate) struct PublisherSlot {
     pub(crate) board_action_results: Mutex<VecDeque<InputStatus>>,
     pub(crate) allow_panel_file_fetch: AtomicBool,
     pub(crate) agent_models: Option<agent_models::AgentModelCache>,
+    pub(crate) device_video_library: Arc<device_video::DeviceVideoLibraryManager>,
     pub(crate) stop: AtomicBool,
     pub(crate) condvar: Condvar,
 }
@@ -624,6 +653,11 @@ impl SyncPublisher {
         config.validate()?;
         let slot = Arc::new(PublisherSlot {
             agent_models: config.read_agent_models.then(agent_models::AgentModelCache::start),
+            device_video_library: Arc::new(device_video::DeviceVideoLibraryManager::new(
+                config.horizon_root.clone(),
+                config.device_mirror.video_codec.allows_h264(),
+                None,
+            )),
             ..PublisherSlot::default()
         });
         slot.allow_panel_file_fetch
@@ -632,6 +666,11 @@ impl SyncPublisher {
         let b = std::thread::Builder::new().name("horizon-sync-pub".into());
         let worker = b.spawn(move || publisher::run_publisher_worker(&config, &bg))?;
         Ok(Self(slot, Some(worker)))
+    }
+
+    #[must_use]
+    pub fn device_video_library_state(&self) -> DeviceVideoLibraryState {
+        self.0.device_video_library.state()
     }
 
     #[must_use]
@@ -730,7 +769,11 @@ pub(crate) fn send_payload(ws: &mut WebSocket<TcpStream>, payload: EnvelopePaylo
         .map_err(|e| SyncPublisherError::WebSocket(Box::new(e)))
 }
 
-pub(crate) fn connect_node_ws(cfg: &SyncPublisherConfig, known: &str) -> PubResult<(WebSocket<TcpStream>, Welcome)> {
+pub(crate) fn connect_node_ws(
+    cfg: &SyncPublisherConfig,
+    known: &str,
+    advertise_device_video: bool,
+) -> PubResult<(WebSocket<TcpStream>, Welcome)> {
     let parsed = Url::parse(&cfg.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
     let addrs = parsed.socket_addrs(|| Some(80))?;
     let init = Err(std::io::Error::new(ErrorKind::AddrNotAvailable, "no hub address"));
@@ -769,16 +812,20 @@ pub(crate) fn connect_node_ws(cfg: &SyncPublisherConfig, known: &str) -> PubResu
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
         CAPABILITY_DEVICE_FRAMES_V1.into(),
         CAPABILITY_FOLDER_LIST_V1.into(),
+        CAPABILITY_PANEL_FILE_DISCARD_V1.into(),
         CAPABILITY_PANEL_FILE_FETCH_V1.into(),
         CAPABILITY_PANEL_FILE_TRANSFER_V1.into(),
+        CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1.into(),
     ];
+    if advertise_device_video {
+        hello.capabilities.push(CAPABILITY_DEVICE_VIDEO_V1.into());
+    }
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;
 
-    let (min_r, max_r) = (Duration::from_millis(5), Duration::from_millis(25));
     let (min_w, max_w) = (Duration::from_millis(50), Duration::from_secs(2));
     let sock = ws.get_ref();
-    let _ = sock.set_read_timeout(Some(cfg.poll_interval.clamp(min_r, max_r)));
+    let _ = sock.set_read_timeout(Some(frame_pacing::publisher_read_poll(cfg.poll_interval)));
     let _ = sock.set_write_timeout(Some(cfg.silence_timeout.clamp(min_w, max_w)));
     Ok((ws, welcome))
 }
