@@ -514,6 +514,7 @@ fn spawn_direction(
 mod tests {
     use super::*;
     use crate::profile::ProfileName;
+    use std::time::Instant;
 
     #[test]
     fn clean_proxy_forwards_echo_and_records_stats() {
@@ -535,7 +536,14 @@ mod tests {
         assert_eq!(&reply, b"horizon-netsim-ok");
 
         server.join().expect("server join");
-        let stats = proxy.stats();
+        // The forwarder counts a chunk after `write_all` returns, so the client can read the
+        // reply before the down counter moves: wait for both counters with a deadline.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut stats = proxy.stats();
+        while (stats.bytes_up < 17 || stats.bytes_down < 17) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+            stats = proxy.stats();
+        }
         assert_eq!(stats.connections, 1);
         assert_eq!(stats.bytes_up, 17);
         assert_eq!(stats.bytes_down, 17);
