@@ -72,8 +72,13 @@ input.
   `MAX_BROWSER_FPS` (`20`) frames each second for one panel, whatever rate a
   watcher requests, and one stream serves all watchers of the panel. It skips
   unchanged frames with a deterministic 64-bit word hash and downscales RGB8
-  buffers to the demanded bounds. It steps down JPEG quality to stay within
-  `MAX_BROWSER_FRAME_BYTES` (`524_288` bytes). When `BROWSER_VIDEO_ADVERTISED` is enabled, the run-time
+  buffers to the demanded bounds. It encodes baseline 4:4:4 JPEG with
+  libjpeg-turbo through `turbojpeg` in `crates/horizon-core/src/sync/frame_jpeg.rs`
+  and steps down JPEG quality to stay within `MAX_BROWSER_FRAME_BYTES`
+  (`524_288` bytes). The encoder input is the home's own frame buffer, not data
+  from a peer. `encode_rgb_jpeg` checks non-zero dimensions and exact RGB8 byte
+  length before the C library reads the buffer, and decoding of JPEG frames from a
+  home stays on the Rust decoder of `image`. When `BROWSER_VIDEO_ADVERTISED` is enabled, the run-time
   gate `browser_video_codec_allows_h264` (`sync.device_mirror.video_codec == auto`)
   permits H.264, the shared `DeviceVideoLibraryManager` is ready, and
   `BrowserWatchDemand.format` is `BrowserFrameFormat::H264`, it encodes RGB8

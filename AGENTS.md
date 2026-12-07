@@ -57,8 +57,8 @@ No Rust toolchain or system headers are needed for this path. Many functions wor
   - Debian/Ubuntu: `sudo apt install -y build-essential pkg-config libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libvulkan-dev libgl-dev cmake nasm`
   - Fedora: `sudo dnf install -y gcc pkg-config wayland-devel libxkbcommon-devel vulkan-loader-devel mesa-libGL-devel cmake nasm`
   - Arch: `sudo pacman -S --needed base-devel wayland libxkbcommon vulkan-icd-loader cmake nasm`
-- **macOS:** Xcode Command Line Tools (`xcode-select --install`). Metal ships with the OS.
-- **AV1 recording on x86_64:** NASM ≥ 2.15 must be on `PATH` for rav1e's runtime-dispatched assembly kernels. The Linux commands above include it; on Intel macOS use `brew install nasm`. ARM64 uses the platform C compiler's assembler. Builds without `video-capture` do not require NASM.
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`) and CMake (`brew install cmake`). Metal ships with the OS.
+- **Assembler on x86_64:** NASM ≥ 2.15 must be on `PATH` for every x86_64 build (it builds the SIMD kernels of libjpeg-turbo for mirrored frames and of rav1e for AV1 recording). The Linux commands above include `cmake` and `nasm`; on Intel macOS use `brew install nasm`. ARM64 uses the assembler of the C compiler.
 
 #### Build & Run
 
