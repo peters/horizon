@@ -458,9 +458,14 @@ pub(super) fn start_away_configured_pair(root: &Path, cfg: &Config) -> StartPair
         (did.as_str(), active.id.as_str(), name.as_str()),
         active.role.to_device_role(),
     );
-    let mut s_cfg = away_subscriber_config((root, &url), auth, id, role, AWAY_SUBSCRIBER_TIMING);
-    s_cfg.allow_browser_video_h264 = horizon_core::sync::browser_video_codec_allows_h264(sc.device_mirror);
-    match SyncSubscriber::start(s_cfg) {
+    let gates = (role, sc.device_mirror);
+    match SyncSubscriber::start(away_subscriber_config(
+        (root, &url),
+        auth,
+        id,
+        gates,
+        AWAY_SUBSCRIBER_TIMING,
+    )) {
         Ok(sub) => {
             super::reopen_hidden_mirrors_on_full_device(&sub, role);
             ((None, Some(sub)), true, None, None)
