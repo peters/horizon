@@ -8,6 +8,7 @@ mod discover;
 mod folder_list;
 mod home;
 mod latency;
+mod mirror_quality;
 pub(crate) mod pairing_link;
 mod pairing_qr;
 mod panel_file;
@@ -57,6 +58,7 @@ pub use self::home::{
     resolve_home_listen_addrs, run_tailscale_recovery, sanitize_tailscale_auth_url,
 };
 pub use self::latency::{HUB_LATENCY_WINDOW, HubLatencyEvent, HubLatencyHistory, HubLatencySample};
+pub use self::mirror_quality::{MirrorPictureQuality, MirrorWatchRates};
 pub use self::pairing_link::{
     MAX_PAIRING_LINK_LEN, PairingLink, PairingLinkError, ParsedPairingInput, format_pairing_link, parse_pairing_input,
     parse_pairing_link,

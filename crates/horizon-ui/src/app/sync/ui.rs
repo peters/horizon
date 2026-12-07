@@ -398,6 +398,7 @@ impl HorizonApp {
             self.sync.notice = Some((t, now + NOTICE_TTL));
         }
         let mut changed = self.reconcile_away_fit_outcomes(&recs);
+        changed |= self.drive_mirror_engine_switches(&recs, now);
         if let Some(sum) = sum_opt {
             self.sync.cursors.2 = Some(now);
             let att_before = self.sync.remote_attention_version();
@@ -460,13 +461,20 @@ impl HorizonApp {
                     } else if is_browser_mirror {
                         let focused = self.board.focused == Some(*id) || full;
                         let (w, h) = quantized_watch_size(root_rect.or(det_rect), 1_920, 1_200);
+                        let rates = self
+                            .panel_render_caches
+                            .browser_ui_state
+                            .get(id)
+                            .map(|state| state.mirror.picture_quality())
+                            .unwrap_or_default()
+                            .watch_rates(focused);
                         next_br.push(horizon_core::sync::SyncBrowserWatchTarget {
                             node_id: nid.clone(),
                             panel_id: pid.clone(),
                             max_width: w,
                             max_height: h,
-                            max_fps: if focused { 10 } else { 4 },
-                            quality: if focused { 75 } else { 55 },
+                            max_fps: rates.max_fps,
+                            quality: rates.quality,
                             preferred_format: horizon_core::sync::SyncBrowserFrameFormat::Jpeg as i32,
                         });
                     } else if is_device_mirror {

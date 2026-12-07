@@ -172,6 +172,22 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   accepts a remote `BrowserHostRef` only when both `ssh_target` and `profile`
   match this computer's own locally configured `BrowserHostConfig` exactly,
   never opening SSH to untrusted targets.
+- **The view menu of a mirrored browser panel sends only an engine that the home published, and shows hub text as text.**
+  `MirrorEngineOffer::from_meta` (`browser/sync_mirror.rs`) reads the untrusted
+  `BrowserPanelMeta.engine` and `available_engines` of the panel. It maps only
+  Chromium and Firefox, ignores unknown values, and gives no choice when the
+  home published no engine or when the meta has a `browser_host_ref`. The menu
+  (`crates/horizon-ui/src/browser_widget/mirror_menu.rs`) offers an engine only
+  to a `Full` device. `app/sync/actions/mirror_engine.rs` examines the role and
+  the offer again before it sends, and sends one `SetBrowserEngineAction` for
+  one choice through `SyncSubscriber::send_board_action`. The home and the hub
+  make the decision: this device shows their `InputStatus` outcome, and the
+  detail, which protocol validation limits to `MAX_LABEL_CHARS`, as a text
+  label. A switch without an outcome is shown as failed after 45 seconds. The
+  picture quality presets (`sync/mirror_quality.rs`) set `max_fps` and
+  `quality` of the `BrowserWatchTarget` to fixed values inside the protocol
+  bounds; no value from the hub goes into a watch request. The choices stay in
+  memory for the life of the panel and are not written to disk.
 - **Panel file fetches run off the UI thread, require server capability and `Full` role, and never write to SQLite.**
   `SyncConfig.allow_panel_file_fetch` defaults to `false` for new and existing
   homes. `SyncSubscriber` records `CAPABILITY_PANEL_FILE_FETCH_V1` from

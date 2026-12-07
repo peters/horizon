@@ -19,6 +19,7 @@ mod chrome;
 mod file_chooser;
 mod ime;
 mod input;
+pub(crate) mod mirror_menu;
 mod orientation;
 mod render;
 mod review;
@@ -122,6 +123,9 @@ pub struct BrowserUiState {
     /// Shared page zoom (`SetZoom` + `browser_zoom`).
     zoom: render::BrowserZoomState,
     file_picker: Option<file_chooser::FilePicker>,
+    /// View choices of a mirrored panel. They belong to the panel on this
+    /// device, not to a browser session, so every reset below keeps them.
+    pub(crate) mirror: mirror_menu::MirrorViewState,
     pub(crate) drop_geometry: Option<(egui::Rect, [f32; 2])>,
     /// Shared with the browser driver's event waker so off-screen browsers do
     /// not wake the egui repaint loop on every screencast frame or DOM event.
@@ -179,6 +183,7 @@ impl BrowserUiState {
         *self = Self {
             screenshots: std::mem::take(&mut self.screenshots),
             zoom: self.zoom.preserve_for_replacement_session(),
+            mirror: std::mem::take(&mut self.mirror),
             ..Self::default()
         };
     }
@@ -191,6 +196,7 @@ impl BrowserUiState {
             screenshots: std::mem::take(&mut self.screenshots),
             zoom: self.zoom.clone(),
             file_picker: self.file_picker.take(),
+            mirror: std::mem::take(&mut self.mirror),
             ..Self::default()
         };
     }
@@ -221,6 +227,7 @@ impl BrowserUiState {
             active_backend: Some(backend),
             screenshots: std::mem::take(&mut self.screenshots),
             zoom: self.zoom.preserve_for_replacement_session(),
+            mirror: std::mem::take(&mut self.mirror),
             ..Self::default()
         };
         true

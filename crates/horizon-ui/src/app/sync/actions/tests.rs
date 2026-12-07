@@ -23,6 +23,7 @@ use crate::app::test_support::test_app;
 mod browser_engine;
 mod fit_insets;
 mod machine_activity;
+mod mirror_engine;
 mod model_switch;
 mod panel_width;
 

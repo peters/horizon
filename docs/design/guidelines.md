@@ -753,6 +753,23 @@ accessible button names identify Portrait and Landscape. Status remains in words
 below the toolbar, and the toolbar wraps to preserve the address field on narrow
 panels.
 
+A mirrored browser panel, which shows a page of a home, has a shorter toolbar:
+Back, Forward, Reload, Copy screenshot, one view menu button and the address
+field. It does not draw Record or the page zoom picker, because this device
+cannot do those for a page of another machine. The view menu button uses the
+secondary chrome look at 22 px height and radius 6, with an 11.5 `FG_SOFT`
+label that says the current state in words, for example `Chromium · Balanced`,
+and a small down triangle. Its menu is 300 px wide with 6 px padding and has
+one upper-case caption for each section (`BROWSER ENGINE`, `PICTURE QUALITY`),
+with a separator between the sections. Each section is a row of plain choice
+buttons that share the row width in equal parts with 6 px gaps (28 high,
+radius 8, 12 text, the choice chip fills and outlines, label `FG` for the
+current choice and `FG_SOFT` for the others) and one or two 11 `FG_SOFT` hint
+lines below it. The hint lines align left and are not justified. A wait is one 11 `PALETTE_YELLOW` line and a refusal is one 11
+`PALETTE_RED` line. A section that has no choice shows one hint line that gives
+the reason, not disabled buttons. Reload is a painted mark on the 22 px icon
+button on every browser panel, because the bundled fonts have no reload glyph.
+
 ### Segmented control / tabs
 
 The settings tab bar and the sidebar view switch (`Workspaces` | `Threads`) use

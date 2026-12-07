@@ -79,3 +79,31 @@ pub(crate) fn paint_clipboard(painter: &Painter, rect: Rect, color: Color32) {
     painter.line_segment([at(rect, 4.55, 8.35), at(rect, 11.45, 8.35)], line);
     painter.line_segment([at(rect, 4.55, 11.05), at(rect, 9.25, 11.05)], line);
 }
+
+/// Open ring with an arrow head at its end, for **Reload**. The ring runs
+/// clockwise from the upper right and ends at the top, where the head points
+/// right.
+pub(crate) fn paint_reload(painter: &Painter, rect: Rect, color: Color32) {
+    const RADIUS: f32 = 5.2;
+    const STEPS: u8 = 20;
+    const START: f32 = -std::f32::consts::FRAC_PI_6;
+    const SWEEP: f32 = std::f32::consts::PI * 5.0 / 3.0;
+    let center = Pos2::new(rect.center().x - 0.4, rect.center().y + 0.5);
+    let ring: Vec<Pos2> = (0..=STEPS)
+        .map(|step| {
+            let angle = START + SWEEP * f32::from(step) / f32::from(STEPS);
+            Pos2::new(center.x + RADIUS * angle.cos(), center.y + RADIUS * angle.sin())
+        })
+        .collect();
+    painter.add(egui::Shape::line(ring, mark(color)));
+    let end = Pos2::new(center.x, center.y - RADIUS);
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            Pos2::new(end.x + 3.4, end.y),
+            Pos2::new(end.x - 0.4, end.y - 2.9),
+            Pos2::new(end.x - 0.4, end.y + 2.9),
+        ],
+        color,
+        Stroke::NONE,
+    ));
+}

@@ -1,9 +1,11 @@
 //! Home-side execution of inbound [`SyncBoardAction`] commands, away-side dispatch,
-//! non-secret machine catalog publishing, and Fit-to-This-Device lease management.
+//! non-secret machine catalog publishing, Fit-to-This-Device lease management, and the
+//! away-side browser engine choice of a mirrored browser panel.
 
 mod board;
 pub(in crate::app::sync) mod fit_lease;
 mod machines;
+mod mirror_engine;
 mod model_switch;
 #[cfg(test)]
 mod tests;
