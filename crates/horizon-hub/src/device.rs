@@ -501,6 +501,9 @@ pub(crate) fn request_device_key_frame(st: &mut HubState, key: &PanelKey, now: I
         .get(key)
         .is_some_and(|d| d.active_watchers > 0 && d.format == DeviceFrameFormat::H264 as i32);
     if !is_h264_demand {
+        if let Some(state) = st.device_key_frames.get_mut(key) {
+            state.needs_key_frame = false;
+        }
         return;
     }
     let state = st.device_key_frames.entry(key.clone()).or_default();
@@ -514,6 +517,24 @@ pub(crate) fn request_device_key_frame(st: &mut HubState, key: &PanelKey, now: I
     state.epoch = state.epoch.saturating_add(1);
     state.last_requested_at = Some(now);
     recompute_device_demands(st, [key.clone()]);
+}
+
+/// Sends each key frame request that the rate limit held back, when its interval has ended.
+pub(crate) fn flush_deferred_key_frame_requests(st: &mut HubState, now: Instant) {
+    let due: Vec<PanelKey> = st
+        .device_key_frames
+        .iter()
+        .filter(|(_, state)| {
+            state.needs_key_frame
+                && state
+                    .last_requested_at
+                    .is_none_or(|prev| now.saturating_duration_since(prev) >= DEVICE_KEY_FRAME_REQUEST_INTERVAL)
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in due {
+        request_device_key_frame(st, &key, now);
+    }
 }
 
 pub(crate) fn recompute_device_demands(st: &mut HubState, keys: impl IntoIterator<Item = PanelKey>) {
@@ -530,7 +551,11 @@ pub(crate) fn recompute_device_demands(st: &mut HubState, keys: impl IntoIterato
         }
         if demand.active_watchers == 0 {
             st.device_demands.remove(&key);
-            st.device_key_frames.remove(&key);
+            // The epoch stays: it only goes up while the owning node connection lives.
+            if let Some(state) = st.device_key_frames.get_mut(&key) {
+                state.needs_key_frame = false;
+                state.last_requested_at = None;
+            }
         } else {
             st.device_demands.insert(key.clone(), demand.clone());
         }

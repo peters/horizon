@@ -823,6 +823,14 @@ fn h264_relay_delta_flood_rate_limit_mixed_caps_and_disconnect() {
         .is_none(),
         "key frame requests must be rate-limited to at most once per second"
     );
+    // The held-back request is sent when the interval ends: it is not lost.
+    assert!(
+        recv_until(&mut ws_a, Duration::from_secs(3), |p| {
+            matches!(p, EnvelopePayload::DeviceWatchDemand(d) if d.key_frame_epoch == 2)
+        })
+        .is_some(),
+        "a rate-limited key frame request must reach the node after the interval"
+    );
 
     // Mixed-capability watcher (without device-video-v1) forces JPEG demand and never gets H.264.
     let (mut ws_jpeg, _) = connect_client(
@@ -855,4 +863,64 @@ fn h264_relay_delta_flood_rate_limit_mixed_caps_and_disconnect() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(hub.device_frame_cache_bytes(), 0);
+}
+
+#[test]
+fn h264_key_frame_epoch_keeps_rising_after_the_last_watcher_leaves() {
+    let (_tmp, _, hub) = start_test_hub();
+    let tok_a = issue_tok(&hub, "dev-a", "Node A", DeviceRole::Full, "node-a");
+    let tok_v1 = issue_tok(&hub, "dev-v1", "Viewer 1", DeviceRole::Full, "");
+
+    let (mut ws_a, _) = connect_client(
+        hub.local_addr(),
+        &tok_a,
+        mk_video_hello("dev-a", "node-a", DeviceRole::Full),
+    );
+    send_payload(
+        &mut ws_a,
+        EnvelopePayload::NodePublish(device_publish("node-a", vec![device_panel("node-a", "dev-1")])),
+    );
+    let (mut ws_v1, _) = connect_client(
+        hub.local_addr(),
+        &tok_v1,
+        mk_video_hello("dev-v1", "", DeviceRole::Full),
+    );
+    send_h264_watch(&mut ws_v1, "node-a", "dev-1", 0);
+    assert_eq!(recv_demand(&mut ws_a, 1).format, DeviceFrameFormat::H264 as i32);
+
+    // A delta frame with no key frame in the hub makes the hub ask the node.
+    send_payload(
+        &mut ws_a,
+        EnvelopePayload::DeviceFrame(h264_frame("node-a", "dev-1", 1, 1, false, 64)),
+    );
+    assert!(
+        recv_until(&mut ws_a, Duration::from_secs(2), |p| {
+            matches!(p, EnvelopePayload::DeviceWatchDemand(d) if d.key_frame_epoch == 1)
+        })
+        .is_some(),
+        "expected the first key frame request"
+    );
+
+    // The last watcher leaves and comes back on the same node connection.
+    send_payload(
+        &mut ws_v1,
+        EnvelopePayload::DeviceWatch(DeviceWatch { targets: Vec::new() }),
+    );
+    let _ = recv_demand(&mut ws_a, 0);
+    send_h264_watch(&mut ws_v1, "node-a", "dev-1", 0);
+    let back = recv_demand(&mut ws_a, 1);
+    assert_eq!(back.format, DeviceFrameFormat::H264 as i32);
+    assert!(back.key_frame_epoch >= 1, "the epoch must not start again");
+
+    send_payload(
+        &mut ws_a,
+        EnvelopePayload::DeviceFrame(h264_frame("node-a", "dev-1", 2, 1, false, 64)),
+    );
+    assert!(
+        recv_until(&mut ws_a, Duration::from_secs(2), |p| {
+            matches!(p, EnvelopePayload::DeviceWatchDemand(d) if d.key_frame_epoch == 2)
+        })
+        .is_some(),
+        "the next request must carry a larger epoch than each earlier one"
+    );
 }

@@ -25,8 +25,9 @@ use crate::browser::{
     recompute_browser_demands, sync_node_browser_demands,
 };
 use crate::device::{
-    DeviceSlotState, apply_device_frame_ack, apply_device_watch, ingest_device_frame, on_node_device_disconnect,
-    recompute_device_demands, request_device_key_frame, sync_node_device_demands,
+    DeviceSlotState, apply_device_frame_ack, apply_device_watch, flush_deferred_key_frame_requests,
+    ingest_device_frame, on_node_device_disconnect, recompute_device_demands, request_device_key_frame,
+    sync_node_device_demands,
 };
 use crate::folder_list::{
     handle_folder_list_reply, handle_folder_list_request, on_client_disconnect as on_folder_list_client_disconnect,
@@ -504,6 +505,7 @@ fn collect_media_lane(st: &mut HubState, conn_id: u64, out: &mut Vec<SyncEnvelop
     for key in timed_out_device_keys {
         request_device_key_frame(st, &key, now);
     }
+    flush_deferred_key_frame_requests(st, now);
     out.extend(
         browser_out
             .into_iter()

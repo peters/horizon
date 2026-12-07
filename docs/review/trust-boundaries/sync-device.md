@@ -41,7 +41,11 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
   delta frame would exceed the frame count or byte bound, the hub drops the
   group, marks the panel as needing a key frame, and asks the node by
   increasing `DeviceWatchDemand.key_frame_epoch` at most once per second per
-  panel. `DeviceSlotState` enforces per-subscriber 1-in-flight `DeviceFrameAck`
+  panel. A request that the rate limit holds back is not lost:
+  `flush_deferred_key_frame_requests` sends it when the interval ends, and
+  again each interval until a key frame arrives. The epoch of a panel only
+  goes up while the owning node connection lives, also when the last watcher
+  leaves and a watcher comes back. `DeviceSlotState` enforces per-subscriber 1-in-flight `DeviceFrameAck`
   pacing with a `3` s timeout for JPEG, and an ordered per-subscriber group
   cursor with an `8`-frame in-flight window for H.264 that never skips a delta
   and resets to needing a key frame after the `3` s timeout. A subscriber that
