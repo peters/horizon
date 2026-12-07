@@ -1,86 +1,161 @@
 //! The browser network routes of the settings: named proxies that a local
 //! browser panel can send its traffic through.
 
-use egui::{Color32, Stroke, Ui};
+use egui::{Align, Layout, RichText, Ui};
 use horizon_core::Config;
 use horizon_core::browser::route::{BrowserRoute, MAX_ROUTES};
 
+use super::widgets::{self, TextWellOptions};
 use crate::theme;
 
-/// Render the network routes section. Returns `true` when a route changed.
-pub(super) fn render(ui: &mut Ui, config: &mut Config) -> bool {
+const ROUTES_INTRO_NOTE: &str = "A route sends one browser panel through a proxy, for example an SSH tunnel \
+    (ssh -D 1080 host) to another machine. Choose the route in the panel's toolbar or its menu. Agents see the \
+    names, never the address.";
+
+const ROUTES_SCHEME_NOTE: &str = "socks5:// also looks up site names at the proxy. http:// and https:// (Chromium \
+    only) are HTTP proxies. A proxy address holds no user name or password.";
+
+/// Render the network routes card. Returns `true` when a route changed.
+pub(super) fn render_card(ui: &mut Ui, config: &mut Config) -> bool {
     let mut changed = false;
-    super::section_heading(ui, "Browser network routes");
-    super::section_card(ui, |ui| {
-        super::dim_label(
-            ui,
-            "A route sends one browser panel through a proxy, for example an SSH tunnel (ssh -D 1080 host) to another machine. Choose the route in the panel's toolbar or its menu. Agents see the names, never the address.",
-        );
-        ui.add_space(8.0);
-        let mut remove = None;
-        // One row per route. A grid would size its columns from the previous
-        // frame and squeeze the text fields.
-        for (index, route) in config.browser_routes.0.iter_mut().enumerate() {
-            ui.horizontal(|ui| {
-                changed |= ui
-                    .add(
-                        egui::TextEdit::singleline(&mut route.name)
-                            .desired_width(120.0)
-                            .hint_text("name")
-                            .id_salt(("browser-route-name", index)),
-                    )
-                    .changed();
-                changed |= ui
-                    .add(
-                        egui::TextEdit::singleline(&mut route.proxy)
-                            .desired_width(220.0)
-                            .hint_text("socks5://127.0.0.1:1080")
-                            .font(egui::FontId::monospace(11.0))
-                            .id_salt(("browser-route-proxy", index)),
-                    )
-                    .changed();
-                let delete = egui::Button::new(egui::RichText::new("X").size(11.0).color(theme::PALETTE_RED()))
-                    .fill(Color32::TRANSPARENT)
-                    .corner_radius(4);
-                if ui.add(delete).on_hover_text("Remove this route").clicked() {
-                    remove = Some(index);
-                }
-            });
+    let mut add_clicked = false;
+    let can_add = config.browser_routes.0.len() < MAX_ROUTES;
+
+    let mut header_action = |ui: &mut Ui| {
+        if widgets::secondary_button_enabled(ui, "Add route", can_add).clicked() {
+            add_clicked = true;
         }
+    };
+
+    widgets::card(ui, "BROWSER NETWORK ROUTES", Some(&mut header_action), |ui, scope| {
+        scope.note_row(ui, ROUTES_INTRO_NOTE);
+
+        let mut remove = None;
+        for (index, route) in config.browser_routes.0.iter_mut().enumerate() {
+            changed |= render_route_row(ui, scope, index, route, &mut remove);
+        }
+
         if let Some(index) = remove {
             config.browser_routes.0.remove(index);
             changed = true;
         }
-        let add = egui::Button::new(egui::RichText::new("+ Add route").size(11.0).color(theme::ACCENT()))
-            .fill(theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.08))
-            .stroke(Stroke::new(
-                1.0_f32,
-                theme::blend(theme::BORDER_SUBTLE(), theme::ACCENT(), 0.3),
-            ))
-            .corner_radius(8);
-        if ui
-            .add_enabled(config.browser_routes.0.len() < MAX_ROUTES, add)
-            .clicked()
-        {
-            config.browser_routes.0.push(BrowserRoute {
-                name: format!("route-{}", config.browser_routes.0.len() + 1),
-                proxy: "socks5://127.0.0.1:1080".to_string(),
-            });
-            changed = true;
-        }
+
         if let Err(error) = config.browser_routes.validate() {
-            ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(error.to_string())
-                    .color(theme::PALETTE_RED())
-                    .size(11.0),
-            );
+            scope.body_row(ui, |ui| {
+                ui.add(
+                    egui::Label::new(RichText::new(error.to_string()).color(theme::PALETTE_RED()).size(12.0)).wrap(),
+                );
+            });
         }
-        ui.add_space(4.0);
-        super::dim_label(
-            ui,
-            "socks5:// also looks up site names at the proxy. http:// and https:// (Chromium only) are HTTP proxies. A proxy address holds no user name or password.",
-        );
+
+        scope.note_row(ui, ROUTES_SCHEME_NOTE);
+    });
+
+    if add_clicked {
+        config.browser_routes.0.push(BrowserRoute {
+            name: format!("route-{}", config.browser_routes.0.len() + 1),
+            proxy: "socks5://127.0.0.1:1080".to_string(),
+        });
+        changed = true;
+    }
+
+    changed
+}
+
+fn render_route_row(
+    ui: &mut Ui,
+    scope: &mut widgets::CardScope,
+    index: usize,
+    route: &mut BrowserRoute,
+    remove: &mut Option<usize>,
+) -> bool {
+    let mut changed = false;
+    scope.body_row(ui, |ui| {
+        let inner_width = ui.available_width().max(1.0);
+        let name_id = ui.scope_id().with(("browser-route-name", index));
+        let proxy_id = ui.scope_id().with(("browser-route-proxy", index));
+
+        if inner_width >= 420.0 {
+            let name_width = if inner_width >= 480.0 { 160.0 } else { 120.0 };
+            let proxy_width = (inner_width - name_width - 88.0 - 16.0).max(120.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                changed |= widgets::text_well(
+                    ui,
+                    name_id,
+                    &mut route.name,
+                    TextWellOptions {
+                        hint: "name",
+                        width: name_width,
+                        monospace: false,
+                        invalid: false,
+                        char_limit: None,
+                    },
+                )
+                .changed();
+                changed |= widgets::text_well(
+                    ui,
+                    proxy_id,
+                    &mut route.proxy,
+                    TextWellOptions {
+                        hint: "socks5://127.0.0.1:1080",
+                        width: proxy_width,
+                        monospace: true,
+                        invalid: false,
+                        char_limit: None,
+                    },
+                )
+                .changed();
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::danger_button(ui, "Delete")
+                        .on_hover_text("Remove this route")
+                        .clicked()
+                    {
+                        *remove = Some(index);
+                    }
+                });
+            });
+        } else {
+            let name_width = (inner_width - 88.0).max(100.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                changed |= widgets::text_well(
+                    ui,
+                    name_id,
+                    &mut route.name,
+                    TextWellOptions {
+                        hint: "name",
+                        width: name_width,
+                        monospace: false,
+                        invalid: false,
+                        char_limit: None,
+                    },
+                )
+                .changed();
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if widgets::danger_button(ui, "Delete")
+                        .on_hover_text("Remove this route")
+                        .clicked()
+                    {
+                        *remove = Some(index);
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            changed |= widgets::text_well(
+                ui,
+                proxy_id,
+                &mut route.proxy,
+                TextWellOptions {
+                    hint: "socks5://127.0.0.1:1080",
+                    width: inner_width,
+                    monospace: true,
+                    invalid: false,
+                    char_limit: None,
+                },
+            )
+            .changed();
+        }
     });
     changed
 }

@@ -53,7 +53,16 @@ fn search_filter_matches_labels_and_keywords_case_insensitively() {
     );
     assert_eq!(matching("YAML"), vec![SettingsTab::Advanced]);
     assert_eq!(matching("apple tv"), vec![SettingsTab::RemoteDevices]);
+    assert_eq!(matching("Paired devices"), vec![SettingsTab::RemoteDevices]);
+    assert_eq!(matching("Forget pairing"), vec![SettingsTab::RemoteDevices]);
     assert_eq!(matching("remote browsers"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Credential stores"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("OS credential store"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Session-only values"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Portable profile"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Remote allocations"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Shared provider usage"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Add route"), vec![SettingsTab::RemoteBrowsers]);
     assert_eq!(matching("Remote Devices"), vec![SettingsTab::RemoteDevices]);
     assert!(matching("nonexistent-xyz").is_empty());
 

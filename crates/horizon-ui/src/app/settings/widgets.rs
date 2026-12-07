@@ -469,12 +469,22 @@ pub(super) fn search_field(ui: &mut Ui, query: &mut String, id: egui::Id) -> Res
 
 /// Secondary action button matching the settings design (32 pt high, `PANEL_BG_ALT`, radius 8).
 pub(super) fn secondary_button(ui: &mut Ui, label: &str) -> Response {
+    secondary_button_enabled(ui, label, true)
+}
+
+/// Secondary action button with explicit enabled state (32 pt high, `PANEL_BG_ALT`, radius 8).
+pub(super) fn secondary_button_enabled(ui: &mut Ui, label: &str, enabled: bool) -> Response {
     let button = egui::Button::new(RichText::new(label).size(13.0).color(theme::FG()))
         .fill(theme::PANEL_BG_ALT())
         .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
         .corner_radius(CornerRadius::same(8))
         .min_size(Vec2::new(0.0, 32.0));
-    ui.add(button).on_hover_cursor(egui::CursorIcon::PointingHand)
+    let response = ui.add_enabled(enabled, button);
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
 /// Primary action button (32 pt high, solid `ACCENT` fill with `BG` label, radius 8).
@@ -494,12 +504,22 @@ pub(super) fn primary_button(ui: &mut Ui, label: &str, enabled: bool) -> Respons
 
 /// Destructive text button (32 pt high, `PANEL_BG_ALT` fill, `PALETTE_RED` text, radius 8).
 pub(super) fn danger_button(ui: &mut Ui, label: &str) -> Response {
+    danger_button_enabled(ui, label, true)
+}
+
+/// Destructive text button with explicit enabled state (32 pt high, `PANEL_BG_ALT` fill, `PALETTE_RED` text, radius 8).
+pub(super) fn danger_button_enabled(ui: &mut Ui, label: &str, enabled: bool) -> Response {
     let button = egui::Button::new(RichText::new(label).size(13.0).color(theme::PALETTE_RED()))
         .fill(theme::PANEL_BG_ALT())
         .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
         .corner_radius(CornerRadius::same(8))
         .min_size(Vec2::new(0.0, 32.0));
-    ui.add(button).on_hover_cursor(egui::CursorIcon::PointingHand)
+    let response = ui.add_enabled(enabled, button);
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    }
 }
 
 /// Monospace 12 pt editable key-binding chip (`BG` fill, 1 px `BORDER_SUBTLE`, radius 7, hover/focus `ACCENT`).

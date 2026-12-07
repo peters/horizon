@@ -86,15 +86,16 @@ pub(super) const SECTIONS: &[SectionMeta] = &[
         group: Some("REMOTE"),
         label: "Browsers",
         lead: "Providers, credentials and capacity for remote browser sessions.",
-        keywords: "remote browsers providers provider credential credentials stores os store session shared usage \
-                   allocations reconcile portable profile export import browser network routes route proxy",
+        keywords: "remote browsers providers provider credential credentials stores os credential store session-only \
+                   session only values clear all shared provider usage allocations reconcile portable profile export \
+                   import browser network routes add route proxy socks5 bound unbound",
     },
     SectionMeta {
         tab: SettingsTab::RemoteDevices,
         group: None,
         label: "Devices",
         lead: "Your Apple TVs are remembered here, ready for the next cast.",
-        keywords: "remote devices paired apple tv cast pairing forget refresh",
+        keywords: "remote devices paired devices apple tv cast pairing forget pairing refresh saved pairing",
     },
     SectionMeta {
         tab: SettingsTab::Advanced,
