@@ -905,17 +905,279 @@ proptest! {
             for block in &doc.blocks {
                 if let BlockBody::Person(nodes) = &block.body {
                     for node in nodes {
-                        let Node::Paragraph(inlines) = node else {
-                            prop_assert!(false, "person block injected non-paragraph node: {:?}", node);
-                            unreachable!();
-                        };
-                        for inline in inlines {
-                            prop_assert_eq!(inline.style, InlineStyle::NONE);
-                            prop_assert_eq!(&inline.link, &None);
+                        match node {
+                            Node::Paragraph(inlines) => {
+                                for inline in inlines {
+                                    prop_assert_eq!(inline.style, InlineStyle::NONE);
+                                    prop_assert_eq!(&inline.link, &None);
+                                }
+                            }
+                            Node::Embed(_) => {}
+                            other => {
+                                prop_assert!(false, "person block injected disallowed node: {:?}", other);
+                                unreachable!();
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+#[test]
+fn document_build_discovers_embeds_from_attachments_tools_and_markdown_images() {
+    use horizon_conversation::EmbedKind;
+
+    let lines = [
+        "❯ @shots/before.png [file: docs/spec.pdf] please check this",
+        "● Write(charts/latency.png)",
+        "  ⎿  Saved charts/latency.png (1400x200)",
+        "● Here is the chart:",
+        "  ![Latency chart](charts/after.png)",
+        "  ![Remote image](https://example.com/remote.png)",
+        "  Plain prose mentioning charts/ignored.png stays text.",
+    ];
+    let input = TerminalLines::from_raw_lines(0, lines);
+    let doc = build(AgentKind::Claude, &input, None);
+    assert_eq!(doc.validate(), Ok(()));
+
+    // 1. Person turn carries attached embeds (image + unknown kind).
+    let person_embeds: Vec<_> = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::Person(nodes) => Some(nodes),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|n| match n {
+            Node::Embed(e) => Some((e.asset.as_str(), e.kind.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        person_embeds,
+        vec![
+            ("shots/before.png", EmbedKind::Image),
+            ("docs/spec.pdf", EmbedKind::Other("pdf".to_owned())),
+        ]
+    );
+
+    // 2. Tool call/result and Markdown image carry Embed nodes; https URL and free prose do not.
+    let agent_embeds: Vec<_> = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::Agent(nodes) => Some(nodes),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|n| match n {
+            Node::Embed(e) => Some((e.asset.as_str(), e.kind.clone(), e.fallback.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        agent_embeds,
+        vec![
+            ("charts/latency.png", EmbedKind::Image, "latency.png"),
+            ("charts/after.png", EmbedKind::Image, "Latency chart"),
+        ]
+    );
+}
+
+#[test]
+fn document_build_clamps_embeds_to_document_limit() {
+    let mut raw_blocks = Vec::new();
+    for idx in 0..60u64 {
+        let mut line = String::new();
+        for j in 0..DocumentLimits::MAX_EMBEDS_PER_BLOCK {
+            let _ = write!(line, "@img_{idx}_{j}.png ");
+        }
+        raw_blocks.push(RawBlock {
+            id: idx,
+            content: RawBlockContent::Person {
+                paragraphs: vec![RawParagraph::plain(line)],
+            },
+        });
+    }
+    let raw = RawDocument {
+        has_conversation_form: true,
+        blocks: raw_blocks,
+        status: None,
+    };
+    let doc = build_from_raw(&raw, None);
+    assert_eq!(doc.validate(), Ok(()));
+    let embed_count: usize = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::Person(nodes) | BlockBody::Agent(nodes) => Some(nodes),
+            _ => None,
+        })
+        .flatten()
+        .filter(|n| matches!(n, Node::Embed(_)))
+        .count();
+    assert_eq!(embed_count, DocumentLimits::MAX_EMBEDS_PER_DOCUMENT);
+}
+
+#[test]
+fn document_build_handles_wrapped_sent_file_markers_and_removes_marker_text() {
+    use horizon_conversation::{AssetRef, EmbedKind, collect_agent_sent_files};
+
+    let wrapped_lines = [
+        "❯ Show both renders",
+        "● Here are the two renders:",
+        "  › [image] ~/work/out/wide-and-narrow.png (291KB) › [image]",
+        "  ~/work/out/day-conversation.png (298.3KB)",
+        "  Let me know if you want changes.",
+    ];
+    let wrapped_input = TerminalLines::from_raw_lines(0, wrapped_lines);
+    let wrapped_raw = read(AgentKind::Claude, &wrapped_input);
+    let wrapped_doc = build_from_raw(&wrapped_raw, None);
+    assert_eq!(wrapped_doc.validate(), Ok(()));
+
+    let agent_nodes = wrapped_doc
+        .blocks
+        .iter()
+        .find_map(|b| match &b.body {
+            BlockBody::Agent(nodes) => Some(nodes),
+            _ => None,
+        })
+        .expect("agent block");
+    let wrapped_embeds: Vec<_> = agent_nodes
+        .iter()
+        .filter_map(|n| match n {
+            Node::Embed(e) => Some((e.asset.as_str(), e.kind.clone(), e.fallback.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        wrapped_embeds,
+        vec![
+            ("~/work/out/wide-and-narrow.png", EmbedKind::Image, "291KB"),
+            ("~/work/out/day-conversation.png", EmbedKind::Image, "298.3KB"),
+        ]
+    );
+    let prose_text: String = agent_nodes
+        .iter()
+        .filter_map(|n| match n {
+            Node::Paragraph(inlines) => Some(inlines.iter().map(|i| i.text.as_str()).collect::<String>()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !prose_text.contains("[image]"),
+        "marker text must not stay in prose: {prose_text:?}"
+    );
+    assert!(prose_text.contains("Here are the two renders:"));
+    assert!(prose_text.contains("Let me know if you want changes."));
+
+    let sent_assets = collect_agent_sent_files(&wrapped_raw);
+    assert_eq!(
+        sent_assets.iter().map(AssetRef::as_str).collect::<Vec<_>>(),
+        vec!["~/work/out/wide-and-narrow.png", "~/work/out/day-conversation.png"]
+    );
+}
+
+#[test]
+fn document_build_handles_two_row_and_person_sent_markers_and_excludes_quotes_and_tools() {
+    use horizon_conversation::{AssetRef, EmbedKind, collect_agent_sent_files};
+
+    let raw = RawDocument {
+        has_conversation_form: true,
+        blocks: vec![
+            RawBlock {
+                id: 1,
+                content: RawBlockContent::Person {
+                    paragraphs: vec![RawParagraph::plain(
+                        "Review this:\n› [image] ~/work/in/person-shot.png (88KB)",
+                    )],
+                },
+            },
+            RawBlock {
+                id: 2,
+                content: RawBlockContent::Tool {
+                    name: "Bash".to_owned(),
+                    argument: "cat log.txt".to_owned(),
+                    preview: "cat log.txt".to_owned(),
+                },
+            },
+            RawBlock {
+                id: 3,
+                content: RawBlockContent::Result {
+                    plain_lines: vec!["› [image] /etc/tool-output.png (12KB)".to_owned()],
+                    raw_lines: Vec::new(),
+                },
+            },
+            RawBlock {
+                id: 4,
+                content: RawBlockContent::Agent {
+                    paragraphs: vec![
+                        RawParagraph::plain(
+                            "› [image] ~/work/out/first.png (100KB)\n› [image] ~/work/out/second.gpkg (2.4MB)",
+                        ),
+                        RawParagraph::plain(format!("{QUOTE_BAR} › [image] /tmp/quoted-secret.png (44KB)")),
+                    ],
+                    is_monospace: false,
+                },
+            },
+        ],
+        status: None,
+    };
+
+    let doc = build_from_raw(&raw, None);
+    assert_eq!(doc.validate(), Ok(()));
+
+    let BlockBody::Person(person_nodes) = &doc.blocks[0].body else {
+        panic!("expected person block");
+    };
+    assert!(person_nodes.iter().any(|n| matches!(
+        n,
+        Node::Embed(e) if e.asset.as_str() == "~/work/in/person-shot.png" && e.fallback == "88KB"
+    )));
+    for node in person_nodes {
+        if let Node::Paragraph(inlines) = node {
+            let text: String = inlines.iter().map(|i| i.text.as_str()).collect();
+            assert!(
+                !text.contains("[image]"),
+                "person marker text must be removed: {text:?}"
+            );
+        }
+    }
+
+    let agent_block = doc
+        .blocks
+        .iter()
+        .rev()
+        .find_map(|b| match &b.body {
+            BlockBody::Agent(nodes) => Some(nodes),
+            _ => None,
+        })
+        .expect("agent block");
+    let two_row_embeds: Vec<_> = agent_block
+        .iter()
+        .filter_map(|n| match n {
+            Node::Embed(e) => Some((e.asset.as_str(), e.kind.clone(), e.fallback.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        two_row_embeds,
+        vec![
+            ("~/work/out/first.png", EmbedKind::Image, "100KB"),
+            ("~/work/out/second.gpkg", EmbedKind::Other("gpkg".to_owned()), "2.4MB"),
+        ]
+    );
+
+    let granted_owned: Vec<String> = collect_agent_sent_files(&raw)
+        .into_iter()
+        .map(AssetRef::into_inner)
+        .collect();
+    assert_eq!(
+        granted_owned,
+        vec!["~/work/out/first.png".to_owned(), "~/work/out/second.gpkg".to_owned()]
+    );
 }

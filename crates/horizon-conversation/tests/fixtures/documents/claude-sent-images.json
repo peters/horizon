@@ -1,0 +1,66 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 6,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Render the wide and day conversation views and send both pictures.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Here are the two renders:",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Embed": {
+              "kind": "Image",
+              "asset": "~/work/out/wide-and-narrow.png",
+              "width": 0,
+              "height": 0,
+              "fallback": "291KB"
+            }
+          },
+          {
+            "Embed": {
+              "kind": "Image",
+              "asset": "~/work/out/day-conversation.png",
+              "width": 0,
+              "height": 0,
+              "fallback": "298.3KB"
+            }
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "Both snapshots were saved with default dimensions.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

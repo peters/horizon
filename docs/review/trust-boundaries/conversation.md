@@ -35,7 +35,17 @@ workstation. The receiver examines the block again.
   turn literal `**bold**` and `` `code` `` into inline styles; person messages
   and tool output always stay plain text.
 - **An embed names only a panel file.** An asset reference is an opaque value
-  for the panel file path. It is never a URL. A surface gets the content
+  for the panel file path. It is never a URL. Embed discovery in
+  `horizon_conversation::embeds` runs only on structured sources (attached file
+  markers, explicit sent-file markers of the exact form `(chevron '›' or line
+  start) [letters] <path> (<size>)` in non-code, non-quote agent or person
+  prose, tool call arguments and preview lines naming image files, and Markdown
+  images with `asset:` or valid local file paths) and never scans bare paths in
+  free prose. One shared extension table (`SUPPORTED_IMAGE_EXTENSIONS`: `png`,
+  `jpg`, `jpeg`, `gif`, `webp`, `bmp`) classifies raster images; `svg` and all
+  other extensions map to `EmbedKind::Other` regardless of the bracket word.
+  Counts are bounded at `DocumentLimits::MAX_EMBEDS_PER_BLOCK` (16) and
+  `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT` (512). A surface gets the content
   through the panel file path, which has its own boundary and its own limits.
 - **Links.** One shared rule in `horizon_conversation::links::is_allowed_link_target`
   checks every link target. A target passes only when it uses the `https`
