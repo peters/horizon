@@ -98,9 +98,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   normalized short pairing digests, 20-attempt pairing cancellation,
   constant-time comparison, `AuthRateLimiter`, and `UpgradeCallback`.
   `src/probe.rs` owns the bounded unauthenticated `GET /sync/probe` HTTP
-  responder. `src/browser.rs` and `src/device.rs` own the RAM-only latest-slot
-  `BrowserFrameCache` and `DeviceFrameCache`, watch demand aggregation, and
-  per-subscriber 1-in-flight ACK pacing. `src/panel_file/` (`mod.rs`, `discard.rs`) connects a file transfer to its
+  responder. `src/frame_relay.rs` owns the generic RAM-only `FrameCache`
+  (latest-slot and bounded H.264 group entries), per-subscriber `FramePacer`,
+  and `PanelKeyFrameState` rate-limit state. `src/browser.rs` and
+  `src/device.rs` own panel-specific watch demand aggregation and relay glue
+  (`BrowserFrameCache`, `DeviceFrameCache`, `BrowserSlotState`, and
+  `DeviceSlotState`). `src/panel_file/` (`mod.rs`, `discard.rs`) connects a file transfer to its
   authorized device, panel and node and releases its route on timeout or disconnect.
   `src/store.rs` owns `0600` SQLite initialization and per-node catalog
   storage, and `src/queue.rs` owns one-row-per-line `scrollback_lines`,

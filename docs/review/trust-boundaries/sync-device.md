@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
+applyTo: "crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-hub/src/frame_relay.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
 ---
 
 # Trust boundary of synced VNC device panels
@@ -7,7 +7,8 @@ applyTo: "crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/devi
 The Sync v2 device frame path streams native VNC panel frames and interactive
 actions between a home node, a sync hub, and paired away devices. The wire
 validators live in `crates/horizon-sync-protocol/src/device.rs`, the hub relay
-lives in `crates/horizon-hub/src/device.rs`, the off-UI-thread exporter and
+lives in `crates/horizon-hub/src/device.rs` and `crates/horizon-hub/src/frame_relay.rs`,
+the off-UI-thread exporter and
 decoder live in `crates/horizon-core/src/sync/device.rs`, and the mirrored
 panel handle lives in `crates/horizon-core/src/device/sync_mirror.rs`.
 The module boundary notes live in `docs/architecture/maintainability.md`.
@@ -32,10 +33,11 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
   and quality to `[30, 90]`. `aggregate_device_watch_demand`
   returns `active_watchers = 0` when no subscriber watches a panel, so unwatched
   panels send zero bytes and use zero encoder CPU. In
-  `crates/horizon-hub/src/device.rs`, `DeviceFrameCache` stores either the
+  `crates/horizon-hub/src/frame_relay.rs` and `crates/horizon-hub/src/device.rs`,
+  `DeviceFrameCache` (a `FrameCache<DeviceFrame>`) stores either the
   newest JPEG `DeviceFrame` or one bounded H.264 group (the newest key frame
-  and its ordered delta frames, capped at `MAX_DEVICE_H264_GROUP_FRAMES`
-  (`120`) frames and `MAX_DEVICE_H264_GROUP_BYTES` (`8 MiB`) per panel) per
+  and its ordered delta frames, capped at `MAX_H264_GROUP_FRAMES`
+  (`120`) frames and `MAX_H264_GROUP_BYTES` (`8 MiB`) per panel) per
   `(node_id, panel_id)` in memory under the global `32 MiB`
   (`MAX_DEVICE_HUB_FRAME_BYTES`) LRU cap and writes zero bytes to SQLite.
   A new H.264 key frame or a new `stream_id` replaces the panel group. If a

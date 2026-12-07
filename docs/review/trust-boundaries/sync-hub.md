@@ -9,7 +9,7 @@ private SQLite store for Horizon Sync v2, and `deploy/horizon-hub` ships its
 production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/lib.rs`, `crates/horizon-hub/src/main.rs`,
 `crates/horizon-hub/src/auth.rs`, `crates/horizon-hub/src/auth/upgrade.rs`,
-`crates/horizon-hub/src/browser.rs`, `crates/horizon-hub/src/device.rs`, `crates/horizon-hub/src/network_share/mod.rs`,
+`crates/horizon-hub/src/browser.rs`, `crates/horizon-hub/src/device.rs`, `crates/horizon-hub/src/frame_relay.rs`, `crates/horizon-hub/src/network_share/mod.rs`,
 `crates/horizon-hub/src/network_share/stream.rs`, `crates/horizon-hub/src/panel_file.rs`,
 `crates/horizon-hub/src/probe.rs`,
 `crates/horizon-hub/src/store.rs`, `crates/horizon-hub/src/queue.rs`,
