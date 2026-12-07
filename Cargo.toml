@@ -131,6 +131,8 @@ openh264 = { version = "0.9.10", default-features = false, features = ["libloadi
 bzip2 = "0.6.1"
 # HTTPS client (reuses the workspace rustls stack) for pinned OpenH264 library downloads.
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
+# libjpeg-turbo encoder (bundled C + SIMD via cmake/NASM) for mirrored browser and device frames.
+turbojpeg = { version = "1.5.1", default-features = false, features = ["cmake", "require-simd"] }
 # CommonMark and GFM pull parser (no HTML renderer or CLI binary) for conversation blocks.
 pulldown-cmark = { version = "0.13.6", default-features = false }
 # Property-based testing for plain-text Markdown escaping invariants.

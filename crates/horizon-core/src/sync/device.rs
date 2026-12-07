@@ -12,14 +12,13 @@ use horizon_sync_protocol::{
     MAX_DEVICE_QUALITY, MAX_DEVICE_SCROLL_DELTA, MAX_DEVICE_TEXT_BYTES, MAX_DEVICE_WATCH_TARGETS, MIN_DEVICE_FPS,
     MIN_DEVICE_FRAMEBUFFER_HEIGHT, MIN_DEVICE_FRAMEBUFFER_WIDTH, MIN_DEVICE_QUALITY, validate_sync_id,
 };
-use image::codecs::jpeg::JpegEncoder;
-use image::{ColorType, ImageFormat, ImageReader};
+use image::{ImageFormat, ImageReader};
 use thiserror::Error;
 
-use super::SyncPanelRegistration;
 use super::device_video::budget::EncodeBudgetController;
 use super::device_video::encoder::{H264FrameRequest, H264PanelStream, H264PixelLayout, OpenH264EncoderFactory};
 use super::device_video::{DeviceH264EncoderFactory, DeviceVideoLibraryManager, quality_to_bitrate_bps};
+use super::{SyncPanelRegistration, frame_jpeg};
 use crate::config::DeviceMirrorConfig;
 use crate::device::{SyncDeviceMirrorHandle, WeakDeviceMirrorHandle};
 use crate::{DeviceFrame as LocalDeviceFrame, DeviceInputCommand, DeviceSessionBridge, current_unix_millis};
@@ -752,11 +751,7 @@ fn encode_bounded_device_jpeg(
             if last_q.replace(q) == Some(q) {
                 continue;
             }
-            let mut buf = Vec::new();
-            if JpegEncoder::new_with_quality(&mut buf, q)
-                .encode(&current_rgb, width, height, ColorType::Rgb8.into())
-                .is_ok()
-                && !buf.is_empty()
+            if let Some(buf) = frame_jpeg::encode_rgb_jpeg(width, height, &current_rgb, q)
                 && buf.len() <= MAX_DEVICE_FRAME_BYTES
             {
                 return Some((width, height, buf));
@@ -1333,5 +1328,23 @@ mod tests {
         assert_eq!(bridge.sync_demanded_fps(), 30);
         drop(exporter);
         assert_eq!(bridge.sync_demanded_fps(), 0);
+    }
+
+    #[test]
+    fn encode_bounded_device_jpeg_roundtrips_at_min_and_max_device_quality() {
+        let (w, h) = (64, 48);
+        let rgb = vec![128u8; (w as usize) * (h as usize) * 3];
+        let min_q = u8::try_from(MIN_DEVICE_QUALITY).expect("min device quality");
+        let max_q = u8::try_from(MAX_DEVICE_QUALITY).expect("max device quality");
+
+        for quality in [min_q, max_q] {
+            let (enc_w, enc_h, jpeg) = encode_bounded_device_jpeg(w, h, &rgb, quality).expect("encode device jpeg");
+            assert_eq!((enc_w, enc_h), (w, h));
+            let decoded = ImageReader::with_format(Cursor::new(&jpeg), ImageFormat::Jpeg)
+                .decode()
+                .expect("decode device jpeg")
+                .into_rgb8();
+            assert_eq!(decoded.dimensions(), (w, h));
+        }
     }
 }

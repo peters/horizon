@@ -52,6 +52,7 @@ zeroize.workspace = true
 openh264.workspace = true
 bzip2.workspace = true
 ureq.workspace = true
+turbojpeg.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true

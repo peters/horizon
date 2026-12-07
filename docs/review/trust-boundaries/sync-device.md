@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-hub/src/frame_relay.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
+applyTo: "crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-hub/src/frame_relay.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
 ---
 
 # Trust boundary of synced VNC device panels
@@ -75,9 +75,14 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
   In `crates/horizon-core/src/sync/device.rs`, `DeviceFrameExporter` reads
   `DeviceSessionBridge::latest_frame` only on `horizon-sync-pub` while
   `active_watchers > 0`. It skips unchanged frames by sequence, dimensions, and
-  a deterministic 64-bit word hash, downscales proportionally without upscaling, and steps
-  down JPEG quality (and resolution if needed) to stay within
-  `MAX_DEVICE_FRAME_BYTES` (`524_288` bytes). When `sync.device_mirror.video_codec`
+  a deterministic 64-bit word hash, downscales proportionally without upscaling,
+  encodes baseline 4:4:4 JPEG with libjpeg-turbo through `turbojpeg` in
+  `crates/horizon-core/src/sync/frame_jpeg.rs`, and steps down JPEG quality (and
+  resolution if needed) to stay within `MAX_DEVICE_FRAME_BYTES` (`524_288`
+  bytes). The encoder input is the home's own frame buffer, not data from a
+  peer. `encode_rgb_jpeg` checks non-zero dimensions and exact RGB8 byte length
+  before the C library reads the buffer, and `decode_device_frame_rgb` keeps
+  decoding of frames from a home on the Rust decoder of `image`. When `sync.device_mirror.video_codec`
   is `auto`, the runtime library is verified and loaded, and demand selects H.264,
   `H264PanelStream` in `crates/horizon-core/src/sync/device_video/encoder.rs`
   encodes even-dimension RGBA (device) or RGB (browser) frames into single-thread
