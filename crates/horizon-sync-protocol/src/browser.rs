@@ -70,6 +70,8 @@ pub fn aggregate_browser_watch_demand<'a>(
     let mut quality = 0u32;
     let mut saw_webp = false;
     let mut saw_jpeg = false;
+    let mut saw_h264 = false;
+    let mut all_h264 = true;
 
     for target in targets {
         active_watchers = active_watchers.saturating_add(1);
@@ -77,9 +79,14 @@ pub fn aggregate_browser_watch_demand<'a>(
         max_height = max_height.max(clamp_height(target.max_height));
         max_fps = max_fps.max(clamp_fps(target.max_fps));
         quality = quality.max(clamp_quality(target.quality));
-        match BrowserFrameFormat::try_from(target.preferred_format).unwrap_or(BrowserFrameFormat::Unspecified) {
+        let fmt = BrowserFrameFormat::try_from(target.preferred_format).unwrap_or(BrowserFrameFormat::Unspecified);
+        if fmt != BrowserFrameFormat::H264 {
+            all_h264 = false;
+        }
+        match fmt {
             BrowserFrameFormat::Webp => saw_webp = true,
             BrowserFrameFormat::Jpeg => saw_jpeg = true,
+            BrowserFrameFormat::H264 => saw_h264 = true,
             BrowserFrameFormat::Unspecified => {}
         }
     }
@@ -94,11 +101,15 @@ pub fn aggregate_browser_watch_demand<'a>(
             max_fps: 0,
             quality: 0,
             format: BrowserFrameFormat::Unspecified as i32,
+            key_frame_epoch: 0,
         };
     }
 
-    // Prefer JPEG when any watcher requests JPEG (or none specifies WebP) for universal compatibility.
-    let format = if saw_webp && !saw_jpeg {
+    // Use H.264 only when every watcher asks for H.264; otherwise preserve the WebP/JPEG rule
+    // and fall back to JPEG whenever H.264 and non-H.264 watchers disagree.
+    let format = if all_h264 {
+        BrowserFrameFormat::H264
+    } else if saw_webp && !saw_jpeg && !saw_h264 {
         BrowserFrameFormat::Webp
     } else {
         BrowserFrameFormat::Jpeg
@@ -113,6 +124,7 @@ pub fn aggregate_browser_watch_demand<'a>(
         max_fps,
         quality,
         format: format as i32,
+        key_frame_epoch: 0,
     }
 }
 
@@ -235,8 +247,24 @@ pub(crate) fn sanitize_browser_frame(frame: BrowserFrame) -> VResult<BrowserFram
         matches_encoded_magic(fmt, &frame.data),
         VErr::InvalidPayload("browser_frame.format"),
     )?;
-    if let Some(rect) = &frame.dirty_rect {
-        validate_dirty_rect(rect, frame.viewport_width, frame.viewport_height)?;
+    match fmt {
+        BrowserFrameFormat::Jpeg | BrowserFrameFormat::Webp => {
+            ensure(
+                !frame.key_frame && frame.stream_id == 0,
+                VErr::InvalidPayload("browser_frame.format"),
+            )?;
+            if let Some(rect) = &frame.dirty_rect {
+                validate_dirty_rect(rect, frame.viewport_width, frame.viewport_height)?;
+            }
+        }
+        BrowserFrameFormat::H264 => {
+            ensure(frame.stream_id > 0, VErr::InvalidPayload("browser_frame.stream_id"))?;
+            ensure(
+                frame.dirty_rect.is_none(),
+                VErr::InvalidPayload("browser_frame.dirty_rect"),
+            )?;
+        }
+        BrowserFrameFormat::Unspecified => return Err(VErr::InvalidPayload("browser_frame.format")),
     }
     Ok(frame)
 }
@@ -245,6 +273,9 @@ fn matches_encoded_magic(format: BrowserFrameFormat, data: &[u8]) -> bool {
     match format {
         BrowserFrameFormat::Jpeg => data.len() >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF,
         BrowserFrameFormat::Webp => data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP",
+        BrowserFrameFormat::H264 => {
+            data.starts_with(&[0x00, 0x00, 0x01]) || data.starts_with(&[0x00, 0x00, 0x00, 0x01])
+        }
         BrowserFrameFormat::Unspecified => false,
     }
 }

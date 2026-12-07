@@ -65,6 +65,22 @@ when the cursor is hidden, or when scrolled back. Visible predictions paint in
 the normal foreground with a theme accent underline and move the drawn cursor
 after the last prediction.
 
+The session file of an away desktop keeps the view of each board apart: the
+local board, and the board of each home by its node ID (`board_views`). A view
+is the pan and the zoom, the frames of the workspaces at that time, and the
+workspace nearest the centre. A mirror workspace is not in the session file,
+and its position comes from the home, so a raw pan offset can point at an
+empty area on the next start. The first board of a home in a run thus opens
+relative to the saved workspace, found by its home ID or by its name, with the
+fallbacks of `horizon_core::plan_view_restore` (`SYNC-114`). That one-time
+restore replaces the view only when the board of the home replaces the board
+on screen; a later board summary does not move the view. There is one
+exception. When the board opens from the offline cache, the restore runs one
+more time on the first board that the home sends, because that board can be
+without the workspace of the saved view. It runs only if the person did not
+pan or zoom in between. No timer is necessary: a home that does not connect
+leaves the view on the board of the cache.
+
 ### 2. In-process hub on loopback and tailnet addresses only
 
 On a home, `SyncHomeService` (`crates/horizon-core/src/sync/home.rs`) runs
@@ -120,6 +136,19 @@ once per dirty transition per panel, and `OutputCoalescer` (`crates/horizon-core
 exports the first change after a quiet period of at least `poll_interval` immediately (`FIRST_OUTPUT_COALESCE`)
 while batching further output within `poll_interval` under the existing upper rate bound. On the away device,
 `update_panel` applies each received terminal delta to attached mirror handles before it writes the SQLite cache.
+
+To notice a silent dead link while the person types (`SYNC-113`), `horizon-sync-sub` runs a per-session
+`DeadLinkProbe` (`crates/horizon-core/src/sync/subscriber/dead_link.rs`) on its local monotonic clock.
+When the oldest unacknowledged outbound input is at least `ack_probe_after = clamp(3 x hub RTT p95, 1.5 s, 6 s)`
+old (6 s when no hub RTT samples exist) and no `Ping` is in flight, the subscriber sends one existing `Ping`
+frame at once. If no frame arrives from the hub within `dead_after = ack_probe_after` after that probe,
+the subscriber ends the session with the typed reason `"no answer from the hub"`, records the outage in
+`HubLatencyHistory`, closes the dead socket, and reconnects with `reconnect_min`. Any inbound frame clears
+the active probe, and the subscriber sends at most one probe `Ping` per `ack_probe_after`. Without
+unacknowledged input, the 10-second `Ping` and 25-second silence rules stay unchanged and no extra pings
+go out. The poll timeout (`next_sub_poll_timeout`) includes the probe deadlines so the loop wakes on time
+without polling. On reconnect, the outbox replays unacknowledged inputs and the hub deduplicates by
+sequence number so every keystroke reaches the home PTY once and in order.
 
 This choice avoids raw PTY desynchronization after reconnects and blocks unsafe
 escape passthrough (such as clipboard writes or terminal queries), while
@@ -397,6 +426,25 @@ previous engine during the watch, or stays on the previous engine after the
 notice in the view menu and under the toolbar for 60 seconds (or until the next
 choice). The notice line height is added back to the `SYNC-96` fit size so the
 page does not resize.
+
+The capability `browser-video-v1` extends the browser frame path with an Annex B
+H.264 stream format (`BrowserFrameFormat::H264`, one access unit per
+`BrowserFrame`) using the same wire shape and shared hub relay as device video
+(`SYNC-112`, `SYNC-115`). `BrowserFrame` adds `key_frame` (field `10`) and
+`stream_id` (field `11`, non-zero for H.264 and changed on encoder restart or
+size change; H.264 frames refuse `dirty_rect`). `BrowserWatchTarget` adds
+`key_frame_epoch` (field `8`) and `BrowserWatchDemand` adds `key_frame_epoch`
+(field `9`). The frame rate (`MAX_BROWSER_FPS = 20`), quality, and viewport
+bounds do not change. A node, hub, or away device without `browser-video-v1`
+keeps the existing JPEG and WebP path unchanged. In `horizon-hub`,
+`crates/horizon-hub/src/browser.rs` shares `FrameCache`, `FramePacer`, and
+`PanelKeyFrameState` (`crates/horizon-hub/src/frame_relay.rs`) with the device
+relay: one bounded RAM-only group per panel (120 frames, 8 MiB inside the
+32 MiB `MAX_BROWSER_HUB_FRAME_BYTES` cap), an 8-frame per-subscriber in-flight
+window with a 3-second ACK timeout reset, rate-limited 1-second key frame
+requests with deferred flushing, cursor rewind when a group is cached, and full
+cleanup on disconnect, takeover, and panel prune. No home encoder or away
+decoder advertises `browser-video-v1` yet; those follow in later changes.
 
 The **Page size** section sets the size of the page on the home (`SYNC-96`).
 The page has one size for all devices, because the home has one browser

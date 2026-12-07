@@ -106,10 +106,21 @@ input.
   targets at `MAX_BROWSER_WATCH_TARGETS` (`16`), rejects duplicate
   `(node_id, panel_id)` entries, and clamps width to `[160, 1_920]`, height to
   `[120, 1_200]`, frame rate to `[1, 20]`, and quality to `[30, 85]`.
+  `CAPABILITY_BROWSER_VIDEO_V1` (`"browser-video-v1"`) declares support for
+  `BrowserFrameFormat::H264` (`3`, Annex B byte stream, one access unit per
+  `BrowserFrame`), `BrowserFrame.key_frame` (field `10`),
+  `BrowserFrame.stream_id` (field `11`), `BrowserWatchTarget.key_frame_epoch`
+  (field `8`), and `BrowserWatchDemand.key_frame_epoch` (field `9`).
+  `aggregate_browser_watch_demand` selects H.264 only when every watcher asks
+  for H.264, falls back to JPEG when H.264 and non-H.264 watchers disagree, and
+  returns `key_frame_epoch = 0` (the hub sets the epoch).
   `BrowserFrame` requires `frame_rev > 0`, viewport within `[1, 1_920]` by
   `[1, 1_200]`, non-empty data up to `MAX_BROWSER_FRAME_BYTES` (`524_288`),
-  JPEG (`FF D8 FF`) or WebP (`RIFF....WEBP`) magic bytes matching `format`, and
-  optional `dirty_rect` strictly inside the viewport without integer overflow.
+  and format-specific magic bytes: JPEG (`FF D8 FF`), WebP (`RIFF....WEBP`), or
+  H.264 Annex B start code (`00 00 01` or `00 00 00 01`). JPEG and WebP refuse
+  `key_frame = true` or `stream_id != 0` and validate optional `dirty_rect`
+  strictly inside the viewport without integer overflow. H.264 requires
+  `stream_id > 0` and refuses `dirty_rect`.
   `BrowserAction::NavigateUrl` allows only `http://` and `https://` URLs with a
   non-empty authority and no whitespace or control characters (refusing
   `file://`, `javascript:`, `chrome://`, `about:`, and `data:`). Pointer and
@@ -348,5 +359,9 @@ The capability `panel-file-discard-v1` adds `PanelFileDiscard` (field `46`) and 
   authority. Brief fields and prompt detail fields are display text only and
   carry no secret redaction. `prompt_harmless` is a display hint only and is
   never trusted from the wire for authorization or execution.
+- **An authenticated node controls its published H.264 video stream bytes.**
+  Protocol validation checks only the Annex B start code, byte cap, and
+  `stream_id > 0` on H.264 frames and does not parse H.264 NAL units. A
+  subscriber's H.264 decoder must treat every relayed byte as untrusted input.
 - **Same-user local processes share OS privileges.** This library cannot isolate
   memory from another process of the same operating-system user.

@@ -392,27 +392,28 @@ impl HorizonApp {
     }
 
     pub(super) fn workspace_focus_frame(&self, workspace_id: WorkspaceId) -> Option<(Pos2, Vec2)> {
+        let workspace = self.board.workspace(workspace_id)?;
         let bounds = self.board.workspace_bounds_map();
-        if let Some(&(min, max)) = bounds.get(&workspace_id) {
-            return Some((
-                Pos2::new(min[0] - WS_BG_PAD, min[1] - WS_BG_PAD - WS_TITLE_HEIGHT),
-                Vec2::new(
-                    max[0] - min[0] + 2.0 * WS_BG_PAD,
-                    max[1] - min[1] + 2.0 * WS_BG_PAD + WS_TITLE_HEIGHT,
-                ),
-            ));
-        }
-
-        self.board.workspace(workspace_id).map(|workspace| {
-            (
-                Pos2::new(workspace.position[0], workspace.position[1]),
-                Self::empty_workspace_size(),
-            )
-        })
+        Some(workspace_frame(bounds.get(&workspace_id).copied(), workspace.position))
     }
 
     pub(super) fn empty_workspace_size() -> Vec2 {
         Vec2::new(super::WS_EMPTY_SIZE[0], super::WS_EMPTY_SIZE[1])
+    }
+}
+
+/// The frame of a workspace: its panel `bounds` with the background padding
+/// and the title, or the empty-workspace frame at `position`.
+pub(super) fn workspace_frame(bounds: Option<([f32; 2], [f32; 2])>, position: [f32; 2]) -> (Pos2, Vec2) {
+    match bounds {
+        Some((min, max)) => (
+            Pos2::new(min[0] - WS_BG_PAD, min[1] - WS_BG_PAD - WS_TITLE_HEIGHT),
+            Vec2::new(
+                max[0] - min[0] + 2.0 * WS_BG_PAD,
+                max[1] - min[1] + 2.0 * WS_BG_PAD + WS_TITLE_HEIGHT,
+            ),
+        ),
+        None => (Pos2::new(position[0], position[1]), HorizonApp::empty_workspace_size()),
     }
 }
 

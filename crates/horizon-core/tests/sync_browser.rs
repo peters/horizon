@@ -192,6 +192,7 @@ fn browser_frames_stream_strictly_on_demand_and_actions_respect_role() {
         max_fps: 10,
         quality: 75,
         preferred_format: SyncBrowserFrameFormat::Jpeg as i32,
+        key_frame_epoch: 0,
     }]);
 
     // Publisher encodes & downscales off UI thread -> hub -> subscriber decodes into mirror FrameSlot

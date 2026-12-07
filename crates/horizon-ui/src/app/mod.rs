@@ -79,6 +79,7 @@ mod transcript_deletes;
 mod undrawn;
 pub(crate) mod util;
 mod view;
+mod view_restore;
 mod welcome;
 mod work_resume;
 mod workspace;
@@ -353,6 +354,7 @@ pub struct HorizonApp {
     startup_workspace_organization_pending: bool,
     startup_selection_restored: bool,
     initial_pan_done: bool,
+    view_restore: view_restore::ViewRestoreState,
     root_viewport_stabilizer: Option<root_viewport::RootViewportStabilizer>,
     file_hover_positions: HashMap<ViewportId, Pos2>,
     file_drop_highlight: Option<file_drop::FileDropHighlight>,
@@ -476,11 +478,14 @@ impl HorizonApp {
         // before its one-shot layout and initial viewport are finalized.
         if root_viewport_is_stable {
             let organization_was_requested = self.startup_workspace_organization_pending;
+            let view_before_organization = self.canvas_view;
             let aligned_leftmost_workspace = self.apply_startup_workspace_organization(ctx);
             if !self.initial_pan_done {
                 let preserve_restored_selection = organization_was_requested && self.startup_selection_restored;
                 self.seed_initial_pan(ctx, aligned_leftmost_workspace, preserve_restored_selection);
             }
+            // After the tidy, so that the saved view follows its workspace to the new place.
+            self.apply_pending_local_view_restore(ctx, view_before_organization);
         }
         let transitions_done = Instant::now();
         self.render_active_view(ui, block_root_interaction);

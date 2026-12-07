@@ -67,6 +67,7 @@ pub const PROTOCOL_VERSION_V2: u32 = PROTOCOL_VERSION;
 pub const CAPABILITY_BOARD_ACTIONS_V1: &str = "board-actions-v1";
 pub const CAPABILITY_BROWSER_ENGINE_V1: &str = "browser-engine-v1";
 pub const CAPABILITY_BROWSER_FRAMES_V1: &str = "browser-frames-v1";
+pub const CAPABILITY_BROWSER_VIDEO_V1: &str = "browser-video-v1";
 pub const CAPABILITY_BROWSER_HOST_REF_V1: &str = "browser-host-ref-v1";
 pub const CAPABILITY_DEVICE_FRAMES_V1: &str = "device-frames-v1";
 pub const CAPABILITY_DEVICE_VIDEO_V1: &str = "device-video-v1";

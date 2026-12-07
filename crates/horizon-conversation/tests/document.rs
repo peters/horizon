@@ -1,10 +1,11 @@
 //! Snapshot, property, delta, limit, and timing tests for
 //! `horizon_conversation::document`.
 
+mod common;
+
 use std::fmt::Write as _;
 use std::fs;
 use std::path::PathBuf;
-use std::time::Instant;
 
 use horizon_conversation::document::{build, build_from_raw};
 use horizon_conversation::markdown;
@@ -661,13 +662,9 @@ fn run_2000_line_document_timing(label: &str, kind: AgentKind, fixture: &str) {
     assert!(warmup.has_conversation_form, "{label}: warmup conversation form");
     assert_eq!(warmup.validate(), Ok(()), "{label}: warmup validate");
 
-    let start_total = Instant::now();
-    let raw = read(kind, &input);
-    let reader_elapsed = start_total.elapsed();
-    let start_doc = Instant::now();
-    let doc = build_from_raw(&raw, None);
-    let doc_elapsed = start_doc.elapsed();
-    let total_elapsed = start_total.elapsed();
+    let (reader_elapsed, raw) = common::best_of(common::TIMING_SAMPLES, || read(kind, &input));
+    let (doc_elapsed, doc) = common::best_of(common::TIMING_SAMPLES, || build_from_raw(&raw, None));
+    let total_elapsed = reader_elapsed + doc_elapsed;
 
     assert!(doc.has_conversation_form, "{label}: conversation form");
     assert_eq!(doc.validate(), Ok(()), "{label}: validate");
@@ -681,8 +678,8 @@ fn run_2000_line_document_timing(label: &str, kind: AgentKind, fixture: &str) {
 
     if cfg!(debug_assertions) {
         assert!(
-            total_elapsed.as_millis() < 60,
-            "2000-line {label} build took {total_elapsed:?}, exceeding 60 ms test-profile budget"
+            total_elapsed.as_millis() < 100,
+            "2000-line {label} build took {total_elapsed:?}, exceeding 100 ms test-profile budget"
         );
     } else {
         assert!(

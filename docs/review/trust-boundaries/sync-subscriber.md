@@ -27,6 +27,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/panel_upload_client.rs`,
 `crates/horizon-core/src/sync/subscriber.rs`,
 `crates/horizon-core/src/sync/subscriber/connection.rs`,
+`crates/horizon-core/src/sync/subscriber/dead_link.rs`,
 `crates/horizon-core/src/sync/subscriber/panel_files.rs`, and
 `crates/horizon-core/src/sync/ws_poll.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
@@ -91,6 +92,21 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   bounds. `update_panel` applies received terminal deltas to attached in-memory
   `SyncMirrorHandle`s before it writes `SyncSubscriberCache` so cache disk I/O
   does not delay typing echo.
+- **Dead-link probing reads only local monotonic timers and hub RTT samples, and bounds probe rate (`SYNC-113`).**
+  `DeadLinkProbe` (`crates/horizon-core/src/sync/subscriber/dead_link.rs`) reads
+  only local monotonic send times of unacknowledged outbound `ClientInput`
+  frames (bounded by `MAX_PENDING_INPUTS_PER_DEVICE`), the local hub RTT p95
+  from `HubLatencyHistory`, and the local monotonic time of the last inbound
+  frame. It never trusts peer clocks and adds no protocol field. It sends a
+  probe `Ping` only when unacknowledged input is at least `ack_probe_after`
+  (`clamp(3 x hub RTT p95, 1.5 s, 6 s)`, or `6 s` with no samples) old and no
+  `Ping` is in flight. Any inbound frame clears an active probe, and a
+  per-connection cooldown (`last_probe_sent_at`) guarantees that a hub cannot make the
+  away device send more than one probe `Ping` per `ack_probe_after` even if the
+  hub sends other frames without `InputAck`. An unanswered probe ends only the
+  current session with `SyncConnectionFailure::Unreachable` and reason
+  `"no answer from the hub"`, records the outage in `HubLatencyHistory`, and
+  reconnects with `reconnect_min`.
 - **Configuration, credential handling, and transport bounds run before traffic.**
   `SyncSubscriberConfig::validate` checks the `ws://` hub URL, refuses
   `DeviceRole::Unspecified`, empty `cache_path`, invalid `device_id`
@@ -550,6 +566,25 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   active connection and the store identity. It queues existing arrange and
   absolute move actions for the attached workspaces within the reliable
   input limit. Each device renders the resulting home summary.
+- **The saved view of a home board keeps bounded catalog values, and uses them only to select a view.**
+  The session file of an away desktop keeps, for each home, the pan and the
+  zoom of the main window, the ID, the name and the frame of each mirror
+  workspace, and the ID of the focused mirror panel
+  (`RuntimeState.board_views`, `crates/horizon-core/src/view_restore.rs`).
+  These values come from a validated board summary. One view keeps at most 256
+  workspace frames and the file keeps the views of at most 8 homes, the newest
+  first. On the next start, `plan_view_restore` compares the saved IDs and
+  names with the live board and does arithmetic on the frames: it ignores a
+  frame or a centre that is not finite, limits the zoom to the normal range,
+  and replaces a view that shows no workspace with a fit of a live workspace.
+  The restore runs one time for each home in a run, and one more time when
+  the first board came from the offline cache; a pan or a zoom of the person
+  in between cancels the second one, so a home cannot move the view again
+  with later summaries.
+  A saved value is never a path, a command or input for a panel, and a home
+  cannot select the view of another home or of the local board. Not
+  guaranteed: that a home which gives a workspace the name of another one
+  does not move the view to that workspace.
 - **The home sets the initial size of a new terminal.**
   `CreatePanel` uses the panel rectangle after the home applies its workspace
   layout. The home calculates the columns and rows before it starts the PTY.

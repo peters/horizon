@@ -77,12 +77,14 @@ impl HorizonApp {
             })
             .collect();
 
-        let runtime_state = RuntimeState::from_board_with_detached_workspaces(
+        let board_views = self.board_views_for_save();
+        let mut runtime_state = RuntimeState::from_board_with_detached_workspaces(
             &self.board,
             self.window_config.clone(),
-            self.canvas_view,
+            self.local_canvas_view_for_save(&board_views),
             detached_workspaces,
         );
+        runtime_state.board_views = board_views;
         // The session writer saves it durably on its own thread; a failure is logged there
         // and tried again with the newest board.
         let _ = self

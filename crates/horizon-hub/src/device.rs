@@ -1,5 +1,5 @@
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::time::{Duration, Instant};
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use horizon_sync_protocol::{
     CAPABILITY_DEVICE_VIDEO_V1, DeviceFrame, DeviceFrameAck, DeviceFrameFormat, DeviceWatch, DeviceWatchDemand,
@@ -7,83 +7,42 @@ use horizon_sync_protocol::{
     aggregate_device_watch_demand,
 };
 
-use crate::browser::PanelKey;
+pub(crate) use crate::frame_relay::PanelKeyFrameState;
+use crate::frame_relay::{FrameCache, FramePacer, H264InsertOutcome, PanelKey, RelayFrame, collect_due_key_frame_keys};
 use crate::server::HubState;
 
-/// Maximum time a subscriber's in-flight device frame can remain unacknowledged before
-/// the hub recovers (JPEG releases the newer revision; H.264 resets to needing a key frame).
-const DEVICE_FRAME_IN_FLIGHT_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// Maximum number of frames (key frame plus deltas) retained in one panel's H.264 group.
-pub(crate) const MAX_DEVICE_H264_GROUP_FRAMES: usize = 120;
-
-/// Maximum encoded payload bytes retained in one panel's H.264 group (inside `MAX_DEVICE_HUB_FRAME_BYTES`).
-pub(crate) const MAX_DEVICE_H264_GROUP_BYTES: usize = 8 * 1024 * 1024;
-
-/// Maximum unacknowledged H.264 frames in flight per subscriber per panel so 30 fps is reachable.
-pub(crate) const DEVICE_H264_IN_FLIGHT_WINDOW: usize = 8;
-
-/// Minimum interval between hub-to-node H.264 key frame requests for one panel.
-const DEVICE_KEY_FRAME_REQUEST_INTERVAL: Duration = Duration::from_secs(1);
-
-/// Per-panel hub-side key frame request epoch and rate-limit state.
-#[derive(Default)]
-pub(crate) struct PanelKeyFrameState {
-    pub(crate) epoch: u64,
-    pub(crate) needs_key_frame: bool,
-    pub(crate) last_requested_at: Option<Instant>,
-}
-
-/// Ordered RAM-only H.264 group: `frames[0]` is always a key frame and `frames[1..]` are deltas.
-pub(crate) struct H264Group {
-    pub(crate) group_id: u64,
-    pub(crate) stream_id: u64,
-    pub(crate) frames: Vec<DeviceFrame>,
-    pub(crate) bytes: usize,
-}
-
-impl H264Group {
-    fn latest_rev(&self) -> u64 {
-        self.frames.last().map_or(0, |f| f.frame_rev)
+impl RelayFrame for DeviceFrame {
+    fn node_id(&self) -> &str {
+        &self.node_id
     }
-}
 
-pub(crate) enum DeviceCacheEntry {
-    Jpeg(DeviceFrame),
-    H264(H264Group),
-}
-
-impl DeviceCacheEntry {
-    fn bytes(&self) -> usize {
-        match self {
-            Self::Jpeg(f) => f.data.len(),
-            Self::H264(g) => g.bytes,
-        }
+    fn panel_id(&self) -> &str {
+        &self.panel_id
     }
-}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum H264InsertOutcome {
-    Stored,
-    Ignored,
-    NeedsKeyFrame,
+    fn frame_rev(&self) -> u64 {
+        self.frame_rev
+    }
+
+    fn payload_len(&self) -> usize {
+        self.data.len()
+    }
+
+    fn is_video(&self) -> bool {
+        DeviceFrameFormat::try_from(self.format).ok() == Some(DeviceFrameFormat::H264)
+    }
+
+    fn key_frame(&self) -> bool {
+        self.key_frame
+    }
+
+    fn stream_id(&self) -> u64 {
+        self.stream_id
+    }
 }
 
 /// Bounded, RAM-only cache for [`DeviceFrame`]s.
-///
-/// Device frames are never persisted to `SQLite`. For JPEG, each `(node_id, panel_id)` keeps only
-/// the newest `frame_rev`. For H.264, each `(node_id, panel_id)` keeps one bounded group (newest
-/// key frame plus ordered deltas). Total encoded payload bytes across all panels stay within
-/// `max_bytes` using LRU eviction.
-pub(crate) struct DeviceFrameCache {
-    max_bytes: usize,
-    max_group_frames: usize,
-    max_group_bytes: usize,
-    total_bytes: usize,
-    tick: u64,
-    next_group_id: u64,
-    entries: HashMap<PanelKey, (DeviceCacheEntry, u64)>,
-}
+pub(crate) type DeviceFrameCache = FrameCache<DeviceFrame>;
 
 impl Default for DeviceFrameCache {
     fn default() -> Self {
@@ -91,206 +50,11 @@ impl Default for DeviceFrameCache {
     }
 }
 
-impl DeviceFrameCache {
-    pub(crate) fn new(max_bytes: usize) -> Self {
-        Self::with_limits(
-            max_bytes,
-            MAX_DEVICE_H264_GROUP_FRAMES,
-            MAX_DEVICE_H264_GROUP_BYTES.min(max_bytes),
-        )
-    }
-
-    pub(crate) fn with_limits(max_bytes: usize, max_group_frames: usize, max_group_bytes: usize) -> Self {
-        Self {
-            max_bytes,
-            max_group_frames: max_group_frames.max(1),
-            max_group_bytes: max_group_bytes.min(max_bytes),
-            total_bytes: 0,
-            tick: 0,
-            next_group_id: 0,
-            entries: HashMap::new(),
-        }
-    }
-
-    pub(crate) fn total_bytes(&self) -> usize {
-        self.total_bytes
-    }
-
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub(crate) fn insert(&mut self, frame: DeviceFrame) -> bool {
-        let key = (frame.node_id.clone(), frame.panel_id.clone());
-        let new_bytes = frame.data.len();
-        if new_bytes > self.max_bytes {
-            return false;
-        }
-        if let Some((prev, _)) = self.entries.get(&key) {
-            if let DeviceCacheEntry::Jpeg(prev_jpeg) = prev
-                && frame.frame_rev <= prev_jpeg.frame_rev
-            {
-                return false;
-            }
-            self.total_bytes = self.total_bytes.saturating_sub(prev.bytes());
-        }
-        self.tick = self.tick.saturating_add(1);
-        let stamp = self.tick;
-        self.total_bytes = self.total_bytes.saturating_add(new_bytes);
-        self.entries.insert(key, (DeviceCacheEntry::Jpeg(frame), stamp));
-        self.evict_lru();
-        true
-    }
-
-    pub(crate) fn insert_h264(&mut self, frame: DeviceFrame) -> H264InsertOutcome {
-        let key = (frame.node_id.clone(), frame.panel_id.clone());
-        let new_bytes = frame.data.len();
-        let group_byte_cap = self.max_group_bytes.min(self.max_bytes);
-        if new_bytes > group_byte_cap {
-            self.remove_entry(&key);
-            return H264InsertOutcome::NeedsKeyFrame;
-        }
-        if frame.key_frame {
-            if let Some((DeviceCacheEntry::H264(prev), _)) = self.entries.get(&key)
-                && prev.stream_id == frame.stream_id
-                && frame.frame_rev <= prev.latest_rev()
-            {
-                return H264InsertOutcome::Ignored;
-            }
-            self.remove_entry(&key);
-            self.next_group_id = self.next_group_id.saturating_add(1);
-            let group_id = self.next_group_id;
-            self.tick = self.tick.saturating_add(1);
-            let stamp = self.tick;
-            self.total_bytes = self.total_bytes.saturating_add(new_bytes);
-            let group = H264Group {
-                group_id,
-                stream_id: frame.stream_id,
-                frames: vec![frame],
-                bytes: new_bytes,
-            };
-            self.entries.insert(key, (DeviceCacheEntry::H264(group), stamp));
-            self.evict_lru();
-            return H264InsertOutcome::Stored;
-        }
-
-        let action = match self.entries.get(&key) {
-            Some((DeviceCacheEntry::H264(group), _)) => {
-                if group.stream_id != frame.stream_id {
-                    Err(H264InsertOutcome::NeedsKeyFrame)
-                } else if frame.frame_rev <= group.latest_rev() {
-                    Err(H264InsertOutcome::Ignored)
-                } else if group.frames.len() >= self.max_group_frames
-                    || group.bytes.saturating_add(new_bytes) > group_byte_cap
-                {
-                    Err(H264InsertOutcome::NeedsKeyFrame)
-                } else {
-                    Ok(())
-                }
-            }
-            Some((DeviceCacheEntry::Jpeg(_), _)) | None => return H264InsertOutcome::NeedsKeyFrame,
-        };
-
-        if let Err(outcome) = action {
-            if outcome == H264InsertOutcome::NeedsKeyFrame {
-                self.remove_entry(&key);
-            }
-            return outcome;
-        }
-
-        self.tick = self.tick.saturating_add(1);
-        let stamp = self.tick;
-        if let Some((DeviceCacheEntry::H264(group), entry_stamp)) = self.entries.get_mut(&key) {
-            group.frames.push(frame);
-            group.bytes = group.bytes.saturating_add(new_bytes);
-            *entry_stamp = stamp;
-            self.total_bytes = self.total_bytes.saturating_add(new_bytes);
-        }
-        self.evict_lru();
-        H264InsertOutcome::Stored
-    }
-
-    pub(crate) fn has_h264_group(&self, key: &PanelKey) -> Option<u64> {
-        match self.entries.get(key) {
-            Some((DeviceCacheEntry::H264(g), _)) if !g.frames.is_empty() => Some(g.group_id),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn get_entry_mut(&mut self, key: &PanelKey) -> Option<&DeviceCacheEntry> {
-        let entry = self.entries.get_mut(key)?;
-        self.tick = self.tick.saturating_add(1);
-        entry.1 = self.tick;
-        Some(&entry.0)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn get_mut(&mut self, key: &PanelKey) -> Option<&DeviceFrame> {
-        match self.get_entry_mut(key)? {
-            DeviceCacheEntry::Jpeg(f) => Some(f),
-            DeviceCacheEntry::H264(g) => g.frames.last(),
-        }
-    }
-
-    fn remove_entry(&mut self, key: &PanelKey) {
-        if let Some((evicted, _)) = self.entries.remove(key) {
-            self.total_bytes = self.total_bytes.saturating_sub(evicted.bytes());
-        }
-    }
-
-    pub(crate) fn retain_panels(&mut self, live: &HashMap<PanelKey, crate::store::PanelHead>) {
-        self.entries.retain(|k, (entry, _)| {
-            let keep = live.contains_key(k);
-            if !keep {
-                self.total_bytes = self.total_bytes.saturating_sub(entry.bytes());
-            }
-            keep
-        });
-    }
-
-    pub(crate) fn remove_node(&mut self, node_id: &str) {
-        self.entries.retain(|k, (entry, _)| {
-            let keep = k.0 != node_id;
-            if !keep {
-                self.total_bytes = self.total_bytes.saturating_sub(entry.bytes());
-            }
-            keep
-        });
-    }
-
-    fn evict_lru(&mut self) {
-        while self.total_bytes > self.max_bytes {
-            let Some(oldest_key) = self
-                .entries
-                .iter()
-                .min_by_key(|(_, (_, stamp))| *stamp)
-                .map(|(k, _)| k.clone())
-            else {
-                self.total_bytes = 0;
-                break;
-            };
-            self.remove_entry(&oldest_key);
-        }
-    }
-}
-
-#[derive(Default)]
-struct H264Cursor {
-    group_id: Option<u64>,
-    next_index: usize,
-    in_flight: VecDeque<(u64, Instant)>,
-    skip_group_id: Option<u64>,
-}
-
 /// Per-subscriber device watch state, JPEG 1-in-flight pacer, and H.264 group cursors.
 #[derive(Default)]
 pub(crate) struct DeviceSlotState {
     watches: HashMap<PanelKey, DeviceWatchTarget>,
-    in_flight: HashMap<PanelKey, (u64, Instant)>,
-    last_sent_rev: HashMap<PanelKey, u64>,
-    h264_cursors: HashMap<PanelKey, H264Cursor>,
-    last_key_frame_epoch: HashMap<PanelKey, u64>,
+    pacer: FramePacer,
 }
 
 impl DeviceSlotState {
@@ -301,31 +65,21 @@ impl DeviceSlotState {
         for target in targets {
             let key = (target.node_id.clone(), target.panel_id.clone());
             affected.insert(key.clone());
-            let prev_epoch = self.last_key_frame_epoch.get(&key).copied().unwrap_or(0);
-            if target.key_frame_epoch > prev_epoch {
-                self.last_key_frame_epoch.insert(key.clone(), target.key_frame_epoch);
-                if target.preferred_format == DeviceFrameFormat::H264 as i32 {
-                    key_frame_requested.push(key.clone());
-                }
-            }
-            if target.preferred_format != DeviceFrameFormat::H264 as i32 {
-                self.h264_cursors.remove(&key);
+            let prefers_h264 = target.preferred_format == DeviceFrameFormat::H264 as i32;
+            if self
+                .pacer
+                .record_watch_target(&key, prefers_h264, target.key_frame_epoch)
+            {
+                key_frame_requested.push(key.clone());
             }
             self.watches.insert(key, target);
         }
-        self.in_flight.retain(|k, _| self.watches.contains_key(k));
-        self.last_sent_rev.retain(|k, _| self.watches.contains_key(k));
-        self.h264_cursors.retain(|k, _| self.watches.contains_key(k));
-        self.last_key_frame_epoch.retain(|k, _| self.watches.contains_key(k));
+        self.pacer.retain_watched(&self.watches);
         (affected.into_iter().collect(), key_frame_requested)
     }
 
     pub(crate) fn rewind_h264_cursor(&mut self, key: &PanelKey, group_id: Option<u64>) {
-        let cursor = self.h264_cursors.entry(key.clone()).or_default();
-        cursor.group_id = group_id;
-        cursor.next_index = 0;
-        cursor.in_flight.clear();
-        cursor.skip_group_id = None;
+        self.pacer.rewind_h264_cursor(key, group_id);
     }
 
     pub(crate) fn watched_keys(&self) -> Vec<PanelKey> {
@@ -338,16 +92,7 @@ impl DeviceSlotState {
 
     pub(crate) fn ack_frame(&mut self, ack: &DeviceFrameAck) {
         let key = (ack.node_id.clone(), ack.panel_id.clone());
-        if let Some(&(in_flight_rev, _)) = self.in_flight.get(&key)
-            && ack.frame_rev >= in_flight_rev
-        {
-            self.in_flight.remove(&key);
-        }
-        if let Some(cursor) = self.h264_cursors.get_mut(&key) {
-            while cursor.in_flight.front().is_some_and(|&(rev, _)| rev <= ack.frame_rev) {
-                cursor.in_flight.pop_front();
-            }
-        }
+        self.pacer.ack(&key, ack.frame_rev);
     }
 
     pub(crate) fn collect_ready_frames(
@@ -357,79 +102,17 @@ impl DeviceSlotState {
         now: Instant,
         max_frames: usize,
     ) -> (Vec<DeviceFrame>, Vec<PanelKey>) {
-        let mut out = Vec::new();
-        let mut timed_out = Vec::new();
-        let keys: Vec<PanelKey> = self.watches.keys().cloned().collect();
-        for key in keys {
-            if let Some(cursor) = self.h264_cursors.get_mut(&key)
-                && let Some(&(_, oldest_sent)) = cursor.in_flight.front()
-                && now.saturating_duration_since(oldest_sent) >= DEVICE_FRAME_IN_FLIGHT_TIMEOUT
-            {
-                cursor.in_flight.clear();
-                cursor.group_id = None;
-                cursor.next_index = 0;
-                cursor.skip_group_id = cache.has_h264_group(&key);
-                timed_out.push(key.clone());
-                continue;
-            }
-            if out.len() >= max_frames {
-                continue;
-            }
-            let preferred_h264 = self
-                .watches
-                .get(&key)
-                .is_some_and(|t| t.preferred_format == DeviceFrameFormat::H264 as i32);
-            let Some(entry) = cache.get_entry_mut(&key) else {
-                continue;
-            };
-            match entry {
-                DeviceCacheEntry::Jpeg(frame) => {
-                    if let Some(&(_, sent_at)) = self.in_flight.get(&key) {
-                        if now.saturating_duration_since(sent_at) < DEVICE_FRAME_IN_FLIGHT_TIMEOUT {
-                            continue;
-                        }
-                        self.in_flight.remove(&key);
-                    }
-                    let last_sent = self.last_sent_rev.get(&key).copied().unwrap_or(0);
-                    if frame.frame_rev <= last_sent {
-                        continue;
-                    }
-                    self.last_sent_rev.insert(key.clone(), frame.frame_rev);
-                    self.in_flight.insert(key, (frame.frame_rev, now));
-                    out.push(frame.clone());
-                }
-                DeviceCacheEntry::H264(group) => {
-                    if !supports_device_video || !preferred_h264 {
-                        continue;
-                    }
-                    let cursor = self.h264_cursors.entry(key).or_default();
-                    if cursor.skip_group_id == Some(group.group_id) {
-                        continue;
-                    }
-                    if cursor.group_id != Some(group.group_id) {
-                        cursor.group_id = Some(group.group_id);
-                        cursor.next_index = 0;
-                        cursor.skip_group_id = None;
-                    }
-                    while out.len() < max_frames
-                        && cursor.in_flight.len() < DEVICE_H264_IN_FLIGHT_WINDOW
-                        && cursor.next_index < group.frames.len()
-                    {
-                        let frame = &group.frames[cursor.next_index];
-                        cursor.next_index += 1;
-                        cursor.in_flight.push_back((frame.frame_rev, now));
-                        out.push(frame.clone());
-                    }
-                }
-            }
-        }
-        (out, timed_out)
+        let watched: Vec<(PanelKey, bool)> = self
+            .watches
+            .iter()
+            .map(|(k, t)| (k.clone(), t.preferred_format == DeviceFrameFormat::H264 as i32))
+            .collect();
+        self.pacer
+            .collect_ready_frames(cache, watched, supports_device_video, now, max_frames)
     }
 
     pub(crate) fn reset_node(&mut self, node_id: &str) {
-        self.in_flight.retain(|k, _| k.0 != node_id);
-        self.last_sent_rev.retain(|k, _| k.0 != node_id);
-        self.h264_cursors.retain(|k, _| k.0 != node_id);
+        self.pacer.reset_node(node_id);
     }
 }
 
@@ -477,12 +160,12 @@ pub(crate) fn ingest_device_frame(st: &mut HubState, owned: Option<&str>, frame:
     if !st.panel_heads.contains_key(&key) {
         return true;
     }
-    if DeviceFrameFormat::try_from(frame.format).ok() == Some(DeviceFrameFormat::H264) {
+    if frame.is_video() {
         let is_key = frame.key_frame;
         match st.device_frames.insert_h264(frame) {
             H264InsertOutcome::Stored => {
                 if is_key && let Some(kf) = st.device_key_frames.get_mut(&key) {
-                    kf.needs_key_frame = false;
+                    kf.on_key_frame_stored();
                 }
             }
             H264InsertOutcome::Ignored => {}
@@ -503,37 +186,18 @@ pub(crate) fn request_device_key_frame(st: &mut HubState, key: &PanelKey, now: I
         .is_some_and(|d| d.active_watchers > 0 && d.format == DeviceFrameFormat::H264 as i32);
     if !is_h264_demand {
         if let Some(state) = st.device_key_frames.get_mut(key) {
-            state.needs_key_frame = false;
+            state.on_key_frame_stored();
         }
         return;
     }
-    let state = st.device_key_frames.entry(key.clone()).or_default();
-    state.needs_key_frame = true;
-    if state
-        .last_requested_at
-        .is_some_and(|prev| now.saturating_duration_since(prev) < DEVICE_KEY_FRAME_REQUEST_INTERVAL)
-    {
-        return;
+    if st.device_key_frames.entry(key.clone()).or_default().request(now) {
+        recompute_device_demands(st, [key.clone()]);
     }
-    state.epoch = state.epoch.saturating_add(1);
-    state.last_requested_at = Some(now);
-    recompute_device_demands(st, [key.clone()]);
 }
 
 /// Sends each key frame request that the rate limit held back, when its interval has ended.
 pub(crate) fn flush_deferred_key_frame_requests(st: &mut HubState, now: Instant) {
-    let due: Vec<PanelKey> = st
-        .device_key_frames
-        .iter()
-        .filter(|(_, state)| {
-            state.needs_key_frame
-                && state
-                    .last_requested_at
-                    .is_none_or(|prev| now.saturating_duration_since(prev) >= DEVICE_KEY_FRAME_REQUEST_INTERVAL)
-        })
-        .map(|(key, _)| key.clone())
-        .collect();
-    for key in due {
+    for key in collect_due_key_frame_keys(&st.device_key_frames, now) {
         request_device_key_frame(st, &key, now);
     }
 }
@@ -552,10 +216,8 @@ pub(crate) fn recompute_device_demands(st: &mut HubState, keys: impl IntoIterato
         }
         if demand.active_watchers == 0 {
             st.device_demands.remove(&key);
-            // The epoch stays: it only goes up while the owning node connection lives.
             if let Some(state) = st.device_key_frames.get_mut(&key) {
-                state.needs_key_frame = false;
-                state.last_requested_at = None;
+                state.on_watchers_cleared();
             }
         } else {
             st.device_demands.insert(key.clone(), demand.clone());
@@ -647,9 +309,12 @@ fn push_demand_to_owner(st: &mut HubState, node_id: &str, demand: DeviceWatchDem
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use horizon_sync_protocol::DeviceFrameFormat;
 
     use super::*;
+    use crate::frame_relay::FRAME_IN_FLIGHT_TIMEOUT as DEVICE_FRAME_IN_FLIGHT_TIMEOUT;
 
     fn mk_frame(panel: &str, rev: u64, size: usize) -> DeviceFrame {
         let mut data = vec![0xFF, 0xD8, 0xFF, 0xE0];

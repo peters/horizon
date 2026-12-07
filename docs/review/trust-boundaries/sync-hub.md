@@ -9,7 +9,7 @@ private SQLite store for Horizon Sync v2, and `deploy/horizon-hub` ships its
 production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/lib.rs`, `crates/horizon-hub/src/main.rs`,
 `crates/horizon-hub/src/auth.rs`, `crates/horizon-hub/src/auth/upgrade.rs`,
-`crates/horizon-hub/src/browser.rs`, `crates/horizon-hub/src/device.rs`, `crates/horizon-hub/src/network_share/mod.rs`,
+`crates/horizon-hub/src/browser.rs`, `crates/horizon-hub/src/device.rs`, `crates/horizon-hub/src/frame_relay.rs`, `crates/horizon-hub/src/network_share/mod.rs`,
 `crates/horizon-hub/src/network_share/stream.rs`, `crates/horizon-hub/src/panel_file.rs`,
 `crates/horizon-hub/src/probe.rs`,
 `crates/horizon-hub/src/store.rs`, `crates/horizon-hub/src/queue.rs`,
@@ -173,18 +173,40 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   and `11` `last_agent_activity_ms` after protocol sanitization as home-side
   display hints without computing billing).
 - **Browser and device frames stay RAM-only with bounded LRU storage, demand aggregation, and lower outbound priority.**
-  `BrowserFrameCache` and `DeviceFrameCache` keep at most one latest frame per
-  `(node_id, panel_id)` in memory under global `32 MiB` LRU caps
-  (`MAX_BROWSER_HUB_FRAME_BYTES` and `MAX_DEVICE_HUB_FRAME_BYTES`) and write
-  zero frame bytes to SQLite. `BrowserSlotState` and `DeviceSlotState` aggregate
-  active `BrowserWatch` and `DeviceWatch` targets into `BrowserWatchDemand` and
-  `DeviceWatchDemand` updates (sending `active_watchers = 0` when the last
-  watcher stops or disconnects), enforce per-subscriber 1-in-flight ACK
-  coalescing with a `3` s stale-in-flight recovery timeout, reset per-node
-  state on disconnect or takeover reconnect, and emit `BrowserFrame` and
-  `DeviceFrame` payloads only on a lower-priority lane after control, live
-  screen, and terminal scrollback traffic. `enqueue_client_input` clamps
-  `BrowserAction` and `DeviceAction` inputs to `5_000` ms
+  `BrowserFrameCache` and `DeviceFrameCache` (backed by `FrameCache` in
+  `crates/horizon-hub/src/frame_relay.rs`) store either the newest latest-slot
+  frame (JPEG or WebP) or one bounded H.264 group (the newest key frame and its
+  ordered delta frames, capped at `MAX_H264_GROUP_FRAMES` (`120`) frames and
+  `MAX_H264_GROUP_BYTES` (`8 MiB`) per panel) per `(node_id, panel_id)` in
+  memory under global `32 MiB` LRU caps (`MAX_BROWSER_HUB_FRAME_BYTES` and
+  `MAX_DEVICE_HUB_FRAME_BYTES`) and write zero frame bytes to SQLite.
+  A new H.264 key frame or a new `stream_id` replaces the panel group. If a
+  delta frame would exceed the frame count or byte bound, the hub drops the
+  group, marks the panel as needing a key frame, and asks the node by
+  increasing `key_frame_epoch` on `BrowserWatchDemand` or `DeviceWatchDemand`
+  at most once per second per panel (`KEY_FRAME_REQUEST_INTERVAL`). A held-back
+  request is flushed when the interval ends
+  (`flush_deferred_browser_key_frame_requests` and
+  `flush_deferred_key_frame_requests`), and the panel epoch only rises while the
+  owning node connection lives. `BrowserSlotState` and `DeviceSlotState`
+  aggregate active `BrowserWatch` and `DeviceWatch` targets into
+  `BrowserWatchDemand` and `DeviceWatchDemand` updates (sending
+  `active_watchers = 0` when the last watcher stops or disconnects), enforce
+  per-subscriber 1-in-flight ACK coalescing with a `3` s stale-in-flight
+  recovery timeout for JPEG and WebP, and maintain an ordered per-subscriber
+  group cursor with an `8`-frame in-flight window (`H264_IN_FLIGHT_WINDOW`) for
+  H.264 that never skips a delta and resets to needing a key frame after the
+  `3` s timeout. The hub advertises `browser-video-v1` and `device-video-v1` in
+  `Welcome.capabilities`. A watcher that did not declare the matching video
+  capability, or asked for JPEG or WebP, never receives H.264 frames, and
+  mixed-format watchers or an owner without the capability fall back to JPEG
+  demand. A subscriber key frame request (`key_frame_epoch`) rewinds only that
+  subscriber's cursor when a group is cached and reaches the node only when no
+  group is cached. Node disconnect, takeover reconnect, and panel prune clear
+  groups, key-frame state, and subscriber cursors, and `BrowserFrame` and
+  `DeviceFrame` payloads emit only on the lower-priority media lane after
+  control, live screen, and terminal scrollback traffic. `enqueue_client_input`
+  clamps `BrowserAction` and `DeviceAction` inputs to `5_000` ms
   (`BROWSER_ACTION_MAX_TTL_MS` / `MAX_DEVICE_ACTION_TTL_MS`) and rejects them
   from `DeviceRole::ViewAndApprove` with `InputOutcome::RoleDenied`.
 - **Panel file transfers stay RAM-only, 1-in-flight, role-gated, rate-limited, and timed out.**
@@ -416,11 +438,14 @@ Every network-share frame from an away device, every byte from the remote networ
   read the board or send actions.
 - **An authenticated `Full` node controls the content of its own `node_id`.**
   A node with a valid `DeviceRole::Full` token can publish arbitrary bounded
-  panel metadata and SGR text under its granted `node_id`. On relayed
-  `PanelFileChunk` frames the hub checks the wire bounds, the sequence, the
-  total size, that the media type is on the allowlist and stays the same in all
-  chunks, and that the first bytes of chunk 0 agree with that media type. The
-  home node owns path, panel-output, and file-content policy.
+  panel metadata, SGR text, and browser or device video streams under its
+  granted `node_id`. On relayed H.264 frames the hub checks only the Annex B
+  start code, byte cap, and `stream_id > 0` and does not parse H.264 NAL units.
+  A subscriber's H.264 decoder must treat every relayed byte as untrusted input.
+  On relayed `PanelFileChunk` frames the hub checks the wire bounds, the
+  sequence, the total size, that the media type is on the allowlist and stays
+  the same in all chunks, and that the first bytes of chunk 0 agree with that
+  media type. The home node owns path, panel-output, and file-content policy.
 - **An offline away device or an older home cannot complete self-revoke.**
   An away device that is offline cannot send `DeviceSelfRevoke`, so the home
   keeps that device active until **Revoke** or `horizon home revoke`. An older
