@@ -378,16 +378,12 @@ fn rgba_content_hash(width: u32, height: u32, rgba: &[u8]) -> u64 {
     let dims = (u64::from(width) << 32) | u64::from(height);
     hash = (hash.rotate_left(5) ^ dims).wrapping_mul(MULTIPLIER);
 
-    let mut chunks = rgba.chunks_exact(8);
-    for chunk in &mut chunks {
-        let Ok(bytes) = <[u8; 8]>::try_from(chunk) else {
-            continue;
-        };
-        let word = u64::from_le_bytes(bytes);
+    let (words, remainder) = rgba.as_chunks::<8>();
+    for bytes in words {
+        let word = u64::from_le_bytes(*bytes);
         hash = (hash.rotate_left(5) ^ word).wrapping_mul(MULTIPLIER);
     }
 
-    let remainder = chunks.remainder();
     if !remainder.is_empty() {
         let mut tail = [0u8; 8];
         tail[..remainder.len()].copy_from_slice(remainder);
