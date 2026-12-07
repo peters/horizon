@@ -665,7 +665,7 @@ fn dims_within_protocol_cap(width: u32, height: u32) -> bool {
             .is_some_and(|pixels| pixels <= MAX_DEVICE_PIXELS)
 }
 
-fn rgba_content_hash(width: u32, height: u32, rgba: &[u8]) -> u64 {
+pub(super) fn rgba_content_hash(width: u32, height: u32, rgba: &[u8]) -> u64 {
     const SEED: u64 = 0xcbf2_9ce4_8422_2325;
     const MULTIPLIER: u64 = 0x517c_c1b7_2722_0a95;
 

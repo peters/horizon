@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,11 +14,10 @@ use horizon_sync_protocol::{
     MAX_BROWSER_FRAME_BYTES, MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MIN_BROWSER_QUALITY,
     MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, validate_browser_navigation_url,
 };
-use image::codecs::jpeg::JpegEncoder;
-use image::{ColorType, ImageFormat, ImageReader};
+use image::{ImageFormat, ImageReader};
 
-use super::SyncPanelRegistration;
 use super::frame_pacing::{due_slot, export_interval, frame_wait};
+use super::{SyncPanelRegistration, device, frame_jpeg};
 use crate::browser::RemoteHostBackend;
 use crate::config::BrowserHostConfig;
 use crate::current_unix_millis;
@@ -305,13 +305,17 @@ impl BrowserFrameExporter {
             let expected_rgb = (frame_data.width as usize)
                 .saturating_mul(frame_data.height as usize)
                 .saturating_mul(3);
-            if frame_data.width == 0 || frame_data.height == 0 || frame_data.rgb.len() < expected_rgb {
+            let Some(rgb) = frame_data
+                .rgb
+                .get(..expected_rgb)
+                .filter(|_| frame_data.width > 0 && frame_data.height > 0)
+            else {
                 continue;
-            }
+            };
             if state.last_frame_seq == frame_data.seq && state.last_frame_seq != 0 {
                 continue;
             }
-            let hash = fnv1a_frame_hash(frame_data.width, frame_data.height, &frame_data.rgb);
+            let hash = frame_content_hash(frame_data.width, frame_data.height, rgb);
             state.last_frame_seq = frame_data.seq;
             if state.last_content_hash == hash && hash != 0 {
                 continue;
@@ -319,7 +323,7 @@ impl BrowserFrameExporter {
             let (enc_w, enc_h, scaled) = scale_rgb_to_bounds(
                 frame_data.width,
                 frame_data.height,
-                &frame_data.rgb,
+                rgb,
                 demand.max_width,
                 demand.max_height,
             );
@@ -731,24 +735,17 @@ fn wire_to_browser_key(raw: &str) -> Option<BrowserKey> {
     Some(key)
 }
 
-fn fnv1a_frame_hash(width: u32, height: u32, rgb: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in width.to_le_bytes().into_iter().chain(height.to_le_bytes()) {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    for &b in rgb {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
+/// Hash a packed RGB8 frame in 8-byte words after mixing in the dimensions.
+/// Delegates to `device::rgba_content_hash`, which is layout-agnostic.
+fn frame_content_hash(width: u32, height: u32, rgb: &[u8]) -> u64 {
+    device::rgba_content_hash(width, height, rgb)
 }
 
-fn scale_rgb_to_bounds(src_w: u32, src_h: u32, rgb: &[u8], max_w: u32, max_h: u32) -> (u32, u32, Vec<u8>) {
+fn scale_rgb_to_bounds(src_w: u32, src_h: u32, rgb: &[u8], max_w: u32, max_h: u32) -> (u32, u32, Cow<'_, [u8]>) {
     let max_w = max_w.clamp(MIN_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_VIEWPORT_WIDTH);
     let max_h = max_h.clamp(MIN_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_HEIGHT);
     if src_w <= max_w && src_h <= max_h {
-        return (src_w, src_h, rgb.to_vec());
+        return (src_w, src_h, Cow::Borrowed(rgb));
     }
     let scale_w = f64::from(max_w) / f64::from(src_w);
     let scale_h = f64::from(max_h) / f64::from(src_h);
@@ -770,16 +767,17 @@ fn scale_rgb_to_bounds(src_w: u32, src_h: u32, rgb: &[u8], max_w: u32, max_h: u3
             }
         }
     }
-    (dst_w, dst_h, out)
+    (dst_w, dst_h, Cow::Owned(out))
 }
 
 fn encode_bounded_jpeg(width: u32, height: u32, rgb: &[u8], initial_quality: u8) -> Option<Vec<u8>> {
     let min_q = u8::try_from(MIN_BROWSER_QUALITY).unwrap_or(20);
+    let mut last_q = None;
     for q in [initial_quality, initial_quality.min(45), min_q] {
-        let mut buf = Vec::new();
-        let mut encoder = JpegEncoder::new_with_quality(&mut buf, q);
-        if encoder.encode(rgb, width, height, ColorType::Rgb8.into()).is_ok()
-            && !buf.is_empty()
+        if last_q.replace(q) == Some(q) {
+            continue;
+        }
+        if let Some(buf) = frame_jpeg::encode_rgb_jpeg(width, height, rgb, q)
             && buf.len() <= MAX_BROWSER_FRAME_BYTES
         {
             return Some(buf);
@@ -790,13 +788,14 @@ fn encode_bounded_jpeg(width: u32, height: u32, rgb: &[u8], initial_quality: u8)
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use browserctl_core::FrameSlot;
     use horizon_sync_protocol::{BrowserFrameFormat, BrowserPanelMeta, BrowserWatchDemand};
 
-    use super::{BrowserFrameExporter, SyncBrowserHandle};
+    use super::{BrowserFrameExporter, SyncBrowserHandle, frame_content_hash, scale_rgb_to_bounds};
     use crate::sync::SyncPanelRegistration;
     use crate::sync::frame_pacing::{FRAME_LOOK_INTERVAL, FRAME_LOOK_WINDOW};
 
@@ -1010,5 +1009,50 @@ mod tests {
             stream_id: 1,
         };
         assert!(super::decode_browser_frame_rgb(&frame, None).is_none());
+    }
+
+    #[test]
+    fn frame_content_hash_detects_single_byte_and_dimension_changes() {
+        // 5x3 RGB8 = 45 bytes (not a multiple of 8).
+        let rgb: Vec<u8> = (0u8..45).collect();
+        let base = frame_content_hash(5, 3, &rgb);
+        for index in [0usize, 22, 44] {
+            let mut mutated = rgb.clone();
+            mutated[index] ^= 0x01;
+            assert_ne!(
+                frame_content_hash(5, 3, &mutated),
+                base,
+                "expected hash change at byte {index}"
+            );
+        }
+
+        // Same 18-byte pixel buffer (6 pixels, not a multiple of 8) with distinct dimensions.
+        let pixels: Vec<u8> = (0u8..18).collect();
+        let hashes = [
+            frame_content_hash(6, 1, &pixels),
+            frame_content_hash(3, 2, &pixels),
+            frame_content_hash(2, 3, &pixels),
+            frame_content_hash(1, 6, &pixels),
+        ];
+        for i in 0..hashes.len() {
+            for j in (i + 1)..hashes.len() {
+                assert_ne!(hashes[i], hashes[j], "dimensions {i} and {j} collided");
+            }
+        }
+    }
+
+    #[test]
+    fn scale_rgb_to_bounds_borrows_in_bounds_and_scales_oversize_frames() {
+        let in_bounds = vec![42u8; 320 * 240 * 3];
+        let (w, h, out) = scale_rgb_to_bounds(320, 240, &in_bounds, 640, 480);
+        assert_eq!((w, h), (320, 240));
+        assert!(matches!(out, Cow::Borrowed(_)));
+        assert_eq!(out.as_ref(), in_bounds.as_slice());
+
+        let oversize = vec![99u8; 640 * 320 * 3];
+        let (sw, sh, scaled) = scale_rgb_to_bounds(640, 320, &oversize, 320, 240);
+        assert_eq!((sw, sh), (320, 160));
+        assert!(matches!(scaled, Cow::Owned(_)));
+        assert_eq!(scaled.len(), 320 * 160 * 3);
     }
 }
