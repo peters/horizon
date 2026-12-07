@@ -539,8 +539,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   pointer-capture state machines in `browser_widget/input/keyboard.rs` and
   `browser_widget/input/pointer.rs`.
 
-- `app::settings::remote_browsers` renders provider readiness and credential
-  entry for remote browser targets. It reads the editing config and the
+- `app::settings::remote_browsers` (`remote_browsers/mod.rs`, `providers.rs`,
+  `credentials.rs`, and `profile.rs`) renders remote browser allocations,
+  provider readiness, credential entry, portable profiles, and browser network
+  routes inside the settings card grid. It reads the editing config and the
   app-held `CredentialWorkbench`; typed values go to the workbench only, never
   to the YAML buffer, and its input buffers are scrubbed when the settings
   editor closes.

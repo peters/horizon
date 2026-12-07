@@ -16,14 +16,13 @@ mod tests;
 mod widgets;
 mod yaml_editor;
 
-use egui::{Frame, Margin, Pos2, Rect, RichText, Stroke};
+use egui::{Pos2, Rect};
 use horizon_core::{Config, PanelId, ShortcutBinding, ShortcutKey, ShortcutModifiers};
 
 use self::menu::SettingsTab;
 use super::settings_io::SettingsReply;
 use super::util;
 use super::{HorizonApp, resolve_shortcuts};
-use crate::theme;
 
 pub(super) const SETTINGS_BAR_ID: &str = "settings_bar";
 pub(super) const SETTINGS_BAR_HEIGHT: f32 = 48.0;
@@ -449,31 +448,4 @@ pub(super) fn panel_rect(ui: &egui::Ui) -> Rect {
     let available = ui.available_rect_before_wrap();
     let width = settings_panel_default_width(util::viewport_local_rect(ui).width()).min(available.width());
     Rect::from_min_max(Pos2::new(available.max.x - width, available.min.y), available.max)
-}
-
-// -- Shared section helpers used by legacy tab modules -------------------
-
-fn section_heading(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(4.0);
-    ui.label(RichText::new(title).color(theme::FG_SOFT()).size(13.0).strong());
-    ui.add_space(6.0);
-}
-
-fn section_card<R>(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let result = Frame::default()
-        .fill(theme::PANEL_BG())
-        .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE()))
-        .corner_radius(10)
-        .inner_margin(Margin::same(16))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            content(ui)
-        })
-        .inner;
-    ui.add_space(12.0);
-    result
-}
-
-fn dim_label(ui: &mut egui::Ui, text: &str) {
-    ui.add(egui::Label::new(RichText::new(text).color(theme::FG_DIM()).size(11.0)).wrap());
 }

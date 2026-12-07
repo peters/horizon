@@ -94,8 +94,13 @@ None of the steps deletes data, rents compute, or changes access.
    `LOCAL AGENTS` and `REMOTE MACHINES`. `Shortcuts` shows `GLOBAL`, `VIEW`,
    and `BUILT IN` (with a `Not editable` tag). `Presets` shows one full-width
    `PANEL PRESETS` card (max 1100 points) with `New preset` in its heading.
-   `Secrets` shows `NAMED SECRETS` and `ADD A SECRET`. `Advanced` shows
-   `CONFIG FILE` with a `Valid` tag and `RESET` with `Reset defaults`.
+   `Secrets` shows `NAMED SECRETS` and `ADD A SECRET`. `Browsers` shows
+   `PROVIDERS`, one card per configured provider, `CREDENTIAL STORES`,
+   `PORTABLE PROFILE`, and `BROWSER NETWORK ROUTES` (plus `REMOTE ALLOCATIONS`
+   when unresolved allocations exist). `Devices` shows one `PAIRED DEVICES`
+   card (max 760 points) with `Refresh` in its heading on Linux, or a Linux
+   availability note on other platforms. `Advanced` shows `CONFIG FILE` with a
+   `Valid` tag and `RESET` with `Reset defaults`.
 
 2. In `Shortcuts`, edit one binding chip to a valid binding and then to a
    duplicate binding, and check the `BUILT IN` card in both `Dark` and `Light`
@@ -123,13 +128,32 @@ None of the steps deletes data, rents compute, or changes access.
    the typed value, and keeps both cards readable in wide and narrow forms and
    in both themes.
 
-5. In `General`, click `Light` in the `Theme` segmented control, then switch
+5. In `Browsers`, check `PROVIDERS`, a provider card (with authentication tags
+   and shared usage), `CREDENTIAL STORES`, `PORTABLE PROFILE`, and `BROWSER
+   NETWORK ROUTES` in both wide (1600 x 900 pixels) and narrow (800 x 600
+   pixels) forms, and in both `Dark` and `Light` themes. Click `Add route` in
+   the `BROWSER NETWORK ROUTES` heading, edit the row, and click `Delete`.
+
+   Result: Cards lay out in a responsive grid without horizontal overflow.
+   `Add route` adds a route row, edits update the live config, and `Delete`
+   removes the row.
+
+6. In `Devices`, check `PAIRED DEVICES` in wide and narrow forms and in both
+   themes. On Linux with a paired Apple TV, click `Forget pairing` and verify
+   the confirmation step (`Forget pairing` and `Cancel`). When no TV is paired,
+   verify the empty state.
+
+   Result: `PAIRED DEVICES` stays within 760 points, shows `Apple TV · Paired`
+   and availability tags for each TV, requires confirmation before forgetting a
+   pairing, and disables `Forget pairing` with a note while a session is active.
+
+7. In `General`, click `Light` in the `Theme` segmented control, then switch
    back to `Dark`.
 
    Result: Panel surfaces, cards, switches, segmented controls, and inputs all
    switch in one frame with no mixed dark and light widgets.
 
-6. Change a switch in `Workspaces` or `Agents`, then click `Revert` in the
+8. Change a switch in `Workspaces` or `Agents`, then click `Revert` in the
    footer bar.
 
    Result: While unsaved, the footer bar shows a yellow dot with `Unsaved
@@ -137,7 +161,7 @@ None of the steps deletes data, rents compute, or changes access.
    `Save` does not move. After `Revert`, the change resets and the bar shows a
    green dot with `Saved`.
 
-7. Change a setting again and click `Save`.
+9. Change a setting again and click `Save`.
 
    Result: The footer bar shows `Saving` and then a green dot with `Saved`.
 
