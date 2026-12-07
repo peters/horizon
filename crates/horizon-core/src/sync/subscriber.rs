@@ -287,8 +287,7 @@ impl SyncSubscriber {
     pub fn attach_mirror(&self, node_id: &str, panel_id: &str, handle: &SyncMirrorHandle) {
         let (sh, nid, pid) = (Arc::clone(&self.0), node_id.to_string(), panel_id.to_string());
         handle.set_input_sink(Some(Arc::new(move |bytes| {
-            let p = ClientInputPayload::RawBytes(bytes.to_vec());
-            let _ = enqueue_mem(&sh, (&nid, &pid), p, DEFAULT_INPUT_TTL_MS);
+            let _ = enqueue_mem_raw_chunks(&sh, (&nid, &pid), bytes, DEFAULT_INPUT_TTL_MS);
         })));
         let mut st = self.0.lock();
         let key = (node_id.to_string(), panel_id.to_string());
@@ -466,6 +465,39 @@ fn enqueue_mem(sh: &SharedSub, dst: (&str, &str), payload: ClientInputPayload, t
     m.outbox.1.push_back(clean);
     sh.wake(m);
     Ok(seq)
+}
+
+fn enqueue_mem_raw_chunks(sh: &SharedSub, dst: (&str, &str), bytes: &[u8], ttl_ms: u32) -> PubResult<()> {
+    if bytes.is_empty() {
+        return Ok(());
+    }
+    let chunks: Vec<&[u8]> = bytes.chunks(horizon_sync_protocol::MAX_RAW_INPUT_BYTES).collect();
+    let now = now_ms();
+    let mut m = sh.lock();
+    expire_records(&mut m.outbox.2, now);
+    let pending = m.outbox.2.iter().filter(|r| r.outcome.is_none()).count();
+    if pending.saturating_add(chunks.len()) > MAX_PENDING_INPUTS_PER_DEVICE {
+        m.outbox.3 = Some(SyncError::OutboxFull.to_string());
+        return Err(SyncError::OutboxFull);
+    }
+    let base_seq = m.outbox.0.max(1);
+    let eff_role = m.granted_role.unwrap_or(sh.0.1);
+    let mut prepared = Vec::with_capacity(chunks.len());
+    for (idx, chunk) in chunks.into_iter().enumerate() {
+        let seq = base_seq.saturating_add(idx as u64);
+        let payload = ClientInputPayload::RawBytes(chunk.to_vec());
+        let clean = prepare_input((&sh.0.0, eff_role, seq, ttl_ms, now), dst, payload)
+            .inspect_err(|e| m.outbox.3 = Some(e.to_string()))?;
+        prepared.push(clean);
+    }
+    let next_seq = base_seq.saturating_add(prepared.len() as u64);
+    (m.outbox.0, m.outbox.3, m.dirty.1) = (next_seq, None, true);
+    for clean in prepared {
+        m.outbox.2.push(record_from_input(&clean));
+        m.outbox.1.push_back(clean);
+    }
+    sh.wake(m);
+    Ok(())
 }
 
 fn expire_records(recs: &mut [SyncInputRecord], now: u64) {
@@ -1141,5 +1173,28 @@ mod tests {
             DEFAULT_INPUT_TTL_MS,
         );
         assert!(prompt_ok.is_ok());
+    }
+
+    #[test]
+    fn enqueue_mem_raw_chunks_is_all_or_nothing_when_outbox_lacks_capacity() {
+        let pol = ("dev-away".to_string(), DeviceRole::Full, RetentionPolicy::default());
+        let sh = SharedSub(
+            pol,
+            Mutex::new(SubscriberMem::default()),
+            AtomicBool::new(false),
+            Condvar::new(),
+        );
+        // 3 chunks (40 KiB) fit in an empty outbox and enqueue in order.
+        let ok_paste = vec![b'a'; horizon_sync_protocol::MAX_RAW_INPUT_BYTES * 2 + 128];
+        assert!(enqueue_mem_raw_chunks(&sh, ("node-a", "panel-1"), &ok_paste, DEFAULT_INPUT_TTL_MS).is_ok());
+        assert_eq!(sh.lock().outbox.1.len(), 3);
+        assert_eq!(sh.lock().outbox.2.len(), 3);
+
+        // An oversized paste needing more chunks than free outbox slots fails atomically with 0 partial chunks added.
+        let too_big = vec![b'b'; horizon_sync_protocol::MAX_RAW_INPUT_BYTES * MAX_PENDING_INPUTS_PER_DEVICE + 1];
+        let res = enqueue_mem_raw_chunks(&sh, ("node-a", "panel-1"), &too_big, DEFAULT_INPUT_TTL_MS);
+        assert!(matches!(res, Err(SyncError::OutboxFull)));
+        assert_eq!(sh.lock().outbox.1.len(), 3);
+        assert_eq!(sh.lock().outbox.2.len(), 3);
     }
 }

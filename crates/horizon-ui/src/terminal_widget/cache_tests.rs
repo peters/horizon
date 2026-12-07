@@ -349,6 +349,116 @@ fn tab_does_not_steal_focus_from_another_text_field() {
     }
 }
 
+#[test]
+fn shift_tab_and_escape_stay_locked_to_active_mirror_terminal_and_forward_all_keys() {
+    use std::sync::{Arc, Mutex};
+
+    use crate::clipboard_image::ClipboardImages;
+    use horizon_core::sync::{SyncPanelMirrorState, SyncScreenSnapshot, with_kitty_keyboard_flags};
+    use horizon_core::{PanelContent, PanelId, PanelKind, Terminal, WorkspaceId};
+
+    let sent = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let sent_sink = Arc::clone(&sent);
+    let (term, handle) = Terminal::spawn_synced_mirror(10, 40, 100);
+    handle.set_input_sink(Some(Arc::new(move |bytes: &[u8]| {
+        sent_sink.lock().expect("sent lock").push(bytes.to_vec());
+    })));
+    let mut panel = Panel::from_content(
+        PanelId(42),
+        WorkspaceId(1),
+        PanelKind::Codex,
+        PanelContent::Terminal(term),
+    );
+    let ctx = egui::Context::default();
+    let primary_selection = PrimarySelection::default();
+    let clipboard_images = ClipboardImages::new();
+    let mut selection_drag = TerminalSelectionDragState::default();
+    let mut cache = TerminalGridCache::default();
+
+    let mut run_frame = |events: Vec<Event>| {
+        let keyboard_events = crate::input::terminal_input_events(&events, Vec::new());
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))),
+            events,
+            ..RawInput::default()
+        };
+        let _ = ctx
+            .run_ui(input, |ui| {
+                // Sibling focusable buttons (like Allow/Deny/sidebar) must not steal Shift+Tab or Tab.
+                let _ = ui.button("Deny");
+                let _ = ui.button("Allow");
+                TerminalView::new(&mut panel, Some(&mut cache), 0.0).show(
+                    ui,
+                    true,
+                    true,
+                    &mut selection_drag,
+                    TerminalKeyboardContext {
+                        keyboard_events: &keyboard_events,
+                        primary_selection: &primary_selection,
+                        clipboard_images: &clipboard_images,
+                        local_ssh_reconnect_enabled: false,
+                        reconnect_requested: &mut false,
+                        input_blocked: false,
+                        input_blocked_triggered: &mut false,
+                    },
+                );
+            })
+            .discard_textures();
+    };
+
+    // Frame 0 claims egui focus and schedules a follow-up frame; Frame 1 installs the focus-lock filter.
+    run_frame(Vec::new());
+    run_frame(Vec::new());
+
+    // Legacy mode: Shift+Tab, Tab, Escape, then Shift+Tab again, ArrowUp, Ctrl+C.
+    run_frame(vec![chord(egui::Key::Tab, egui::Modifiers::SHIFT)]);
+    run_frame(vec![chord(egui::Key::Tab, egui::Modifiers::NONE)]);
+    run_frame(vec![chord(egui::Key::Escape, egui::Modifiers::NONE)]);
+    run_frame(vec![chord(egui::Key::Tab, egui::Modifiers::SHIFT)]);
+    run_frame(vec![chord(egui::Key::ArrowUp, egui::Modifiers::NONE)]);
+    run_frame(vec![chord(egui::Key::C, egui::Modifiers::CTRL)]);
+
+    let legacy_sent: Vec<Vec<u8>> = std::mem::take(&mut *sent.lock().expect("sent lock"));
+    assert_eq!(
+        legacy_sent,
+        vec![
+            b"\x1b[Z".to_vec(),
+            b"\t".to_vec(),
+            b"\x1b".to_vec(),
+            b"\x1b[Z".to_vec(),
+            b"\x1b[A".to_vec(),
+            b"\x03".to_vec(),
+        ],
+        "legacy Shift+Tab, Tab, Escape, ArrowUp and Ctrl+C must forward without losing focus"
+    );
+
+    // Enable Kitty DISAMBIGUATE_ESC_CODES on the mirror via ScreenSnapshot.input_modes.
+    let mut state = SyncPanelMirrorState::new("home", "codex-1");
+    let mut snap = SyncScreenSnapshot::default();
+    (snap.node_id, snap.panel_id, snap.epoch, snap.screen_rev) = ("home".into(), "codex-1".into(), 1, 1);
+    (snap.rows, snap.cols, snap.lines) = (10, 40, vec!["codex> ".into()]);
+    snap.input_modes = with_kitty_keyboard_flags(0, 1);
+    let _ = state.apply_screen_snapshot(&snap);
+    assert!(handle.apply_mirror_state(&state));
+
+    run_frame(vec![chord(egui::Key::Tab, egui::Modifiers::SHIFT)]);
+    run_frame(vec![chord(egui::Key::Enter, egui::Modifiers::SHIFT)]);
+    run_frame(vec![chord(egui::Key::Escape, egui::Modifiers::NONE)]);
+    run_frame(vec![chord(egui::Key::Tab, egui::Modifiers::SHIFT)]);
+
+    let kitty_sent: Vec<Vec<u8>> = std::mem::take(&mut *sent.lock().expect("sent lock"));
+    assert_eq!(
+        kitty_sent,
+        vec![
+            b"\x1b[9;2u".to_vec(),
+            b"\x1b[13;2u".to_vec(),
+            b"\x1b[27u".to_vec(),
+            b"\x1b[9;2u".to_vec(),
+        ],
+        "Kitty Shift+Tab, Shift+Enter and Escape must forward to the mirror input sink"
+    );
+}
+
 fn scrollback(harness: &TerminalHarness) -> usize {
     harness.panel.terminal().expect("terminal").scrollback()
 }

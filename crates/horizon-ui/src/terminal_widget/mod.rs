@@ -113,6 +113,9 @@ impl<'a> TerminalView<'a> {
                 },
             );
         }
+        if !is_active_panel && interaction.body.has_focus() && !interaction.body.clicked() {
+            interaction.body.surrender_focus();
+        }
         let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));
         let other_widget_has_focus = ui
             .memory(egui::Memory::focused)
@@ -125,9 +128,10 @@ impl<'a> TerminalView<'a> {
             let target_id = egui::Id::unique(("native_image_paste_target", ui.ctx().viewport_id()));
             ui.ctx()
                 .data_mut(|data| data.insert_temp(target_id, (self.panel.id, interaction.body.id)));
-        }
-
-        if interactive && has_terminal_focus {
+            if !interaction.body.has_focus() {
+                interaction.body.request_focus();
+            }
+            let focus_lock_ready = ui.memory(|mem| mem.had_focus_last_frame(interaction.body.id));
             ui.memory_mut(|mem| {
                 mem.set_focus_lock_filter(
                     interaction.body.id,
@@ -135,10 +139,13 @@ impl<'a> TerminalView<'a> {
                         tab: true,
                         horizontal_arrows: true,
                         vertical_arrows: true,
-                        escape: false,
+                        escape: true,
                     },
                 );
             });
+            if !focus_lock_ready {
+                ui.ctx().request_repaint();
+            }
             publish_terminal_ime_output(ui, self.panel, &interaction, &metrics);
         } else {
             clear_terminal_ime_state(ui, interaction.body.id);
