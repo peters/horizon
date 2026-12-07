@@ -265,10 +265,19 @@ output and can hold secrets.
 
 - **Bounded, sanitized, paired devices only, cleared when the prompt ends.**
   `build_panel_summaries` runs `sanitize_prompt_detail` and
-  `sanitize_prompt_tool` on the fields so `prompt_detail` holds at most `4`
-  lines, `300` characters, and `512` UTF-8 bytes with ANSI sequences and control
+  `sanitize_prompt_tool` on the fields so `prompt_detail` holds at most `12`
+  lines, `512` characters, and `512` UTF-8 bytes with ANSI sequences and control
   characters removed, and `prompt_tool` holds one line of at most `40`
-  characters. When the panel has no active prompt, the publisher clears all
+  characters. For a Claude Code `AskUserQuestion` call with one single-select
+  question and 2 to 9 options with non-empty labels that fit in `512` UTF-8
+  bytes, `prompt_detail` contains the flattened question line followed by
+  `1. label` through `N. label` (each label flattened and capped at `60`
+  characters with `…`). Otherwise, and for Codex `request_user_input`,
+  `prompt_detail` contains only the flattened question text with no option
+  lines, so numbered menu lines come only from the options array and the home
+  never sends a partial menu. The home assumes that Claude Code lists options in
+  input order before its free-text items, so an away device can send digit `N`.
+  When the panel has no active prompt, the publisher clears all
   three fields. The hub relays `PanelSummary` only to authenticated paired
   devices.
 - **Conservative home-side harmless classification.** The home tracks pending

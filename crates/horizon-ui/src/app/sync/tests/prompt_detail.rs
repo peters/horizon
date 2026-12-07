@@ -134,4 +134,11 @@ fn away_mirror_panel_stores_synced_prompt_detail_and_formats_tooltip() {
         format_prompt_detail_tooltip(&remote.prompt_tool, &remote.prompt_detail).as_deref(),
         Some("Bash: cargo test -p horizon-core")
     );
+
+    // Multi-line question with numbered options keeps all option lines in the away tooltip.
+    let menu = "Pick target\n1. main\n2. staging\n3. release\n4. hotfix\n5. canary";
+    assert_eq!(
+        format_prompt_detail_tooltip("AskUserQuestion", menu).as_deref(),
+        Some("AskUserQuestion: Pick target\n1. main\n2. staging\n3. release\n4. hotfix\n5. canary")
+    );
 }

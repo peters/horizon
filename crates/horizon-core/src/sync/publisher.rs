@@ -1019,4 +1019,46 @@ mod tests {
             Some(b"n\r".to_vec())
         );
     }
+
+    #[test]
+    fn build_panel_summaries_preserves_question_options_prompt_detail_and_clears_without_prompt() {
+        let menu = "Pick target\n1. alpha\n2. beta\n3. gamma\n4. delta\n5. epsilon\n6. zeta\n7. eta\n8. theta\n9. iota";
+        let mut catalog = SyncNodeCatalog::default();
+        let mut panel = SyncPanelRegistration {
+            summary: horizon_sync_protocol::PanelSummary {
+                panel_id: "p1".into(),
+                workspace_id: "w1".into(),
+                name: "Claude".into(),
+                prompt_detail: menu.into(),
+                prompt_tool: "AskUserQuestion".into(),
+                prompt_harmless: false,
+                ..Default::default()
+            },
+            terminal: None,
+            browser: None,
+            device: None,
+            file_working_dir: None,
+            active_prompt: Some(SyncActivePrompt {
+                prompt_id: "prompt:p1:1".into(),
+                label: crate::SYNC_PROMPT_LABEL_QUESTION.into(),
+                approve_bytes: Vec::new(),
+                reject_bytes: Vec::new(),
+            }),
+        };
+        catalog.panels.push(panel.clone());
+
+        let clamped = clamp_panels(&catalog);
+        let (wire_active, _) = build_panel_summaries("rig-home", &clamped, &HashMap::new());
+        assert_eq!(wire_active[0].prompt_detail, menu);
+        assert_eq!(wire_active[0].prompt_tool, "AskUserQuestion");
+        assert!(!wire_active[0].prompt_harmless);
+
+        panel.active_prompt = None;
+        catalog.panels = vec![panel];
+        let clamped_idle = clamp_panels(&catalog);
+        let (wire_idle, _) = build_panel_summaries("rig-home", &clamped_idle, &HashMap::new());
+        assert_eq!(wire_idle[0].prompt_detail, "");
+        assert_eq!(wire_idle[0].prompt_tool, "");
+        assert!(!wire_idle[0].prompt_harmless);
+    }
 }
