@@ -7,6 +7,7 @@ mod device;
 pub mod device_video;
 mod discover;
 mod folder_list;
+mod frame_jpeg;
 mod frame_pacing;
 mod home;
 mod latency;

@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -70,10 +70,10 @@ input.
   thread while `BrowserWatchDemand.active_watchers > 0`, performing zero captures
   or encodes when no peer watches the panel. It exports at most
   `MAX_BROWSER_FPS` (`20`) frames each second for one panel, whatever rate a
-  watcher requests, and one stream serves all watchers of the panel. It skips unchanged frames via a
-  64-bit FNV-1a content hash, downscales RGB8 buffers to the demanded bounds,
-  and steps down JPEG quality as needed to stay within `MAX_BROWSER_FRAME_BYTES`
-  (`524_288` bytes). Inbound `ClientInputPayload::BrowserAction` frames are
+  watcher requests, and one stream serves all watchers of the panel. It skips
+  unchanged frames with a deterministic 64-bit word hash and downscales RGB8
+  buffers to the demanded bounds. It steps down JPEG quality to stay within
+  `MAX_BROWSER_FRAME_BYTES` (`524_288` bytes). Inbound `ClientInputPayload::BrowserAction` frames are
   evaluated with `BROWSER_ACTION_MAX_TTL_MS` (`5_000` ms), deduplicated in
   `recent_inputs`, re-validated on URL navigation (`http://` / `https://` only),
   and dispatched only to live registered browser panels. A browser panel keeps
