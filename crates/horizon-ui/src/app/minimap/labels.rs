@@ -6,9 +6,7 @@ use horizon_core::WorkspaceId;
 use crate::badge::{BadgeStyle, paint_badge};
 use crate::{text::single_line_label_job, theme};
 
-use super::{
-    HorizonApp, MinimapModel, MinimapScope, WS_TITLE_HEIGHT, scope_includes_workspace, workspace_minimap_screen_rect,
-};
+use super::{HorizonApp, MinimapModel, MinimapScope, scope_includes_workspace, workspace_minimap_screen_rect};
 
 pub(super) struct MinimapWorkspaceLabel<'a> {
     name: &'a str,
@@ -59,7 +57,7 @@ fn collect_minimap_workspace_labels<'a>(
             workspace_bounds,
             HorizonApp::empty_workspace_size(),
         );
-        let title_strip_rect = minimap_workspace_title_strip_rect(workspace_rect, model.scale_y);
+        let title_strip_rect = minimap_workspace_title_strip_rect(workspace_rect);
 
         labels.push(MinimapWorkspaceLabel {
             name: &workspace.name,
@@ -88,7 +86,7 @@ fn minimap_workspace_label_order(left: &MinimapWorkspaceLabel<'_>, right: &Minim
         .then_with(|| left.workspace_rect.min.x.total_cmp(&right.workspace_rect.min.x))
 }
 
-fn minimap_workspace_title_strip_rect(workspace_rect: Rect, scale_y: f32) -> Option<Rect> {
+fn minimap_workspace_title_strip_rect(workspace_rect: Rect) -> Option<Rect> {
     const MIN_LABEL_WIDTH: f32 = 34.0;
     const MIN_STRIP_HEIGHT: f32 = 10.0;
 
@@ -96,7 +94,7 @@ fn minimap_workspace_title_strip_rect(workspace_rect: Rect, scale_y: f32) -> Opt
         return None;
     }
 
-    let desired_height = (WS_TITLE_HEIGHT * scale_y).clamp(10.0, 18.0);
+    let desired_height = (workspace_rect.height() * 0.5).clamp(MIN_STRIP_HEIGHT, 20.0);
     let strip_height = desired_height.min(workspace_rect.height() - 2.0);
     if strip_height < MIN_STRIP_HEIGHT {
         return None;
@@ -112,7 +110,7 @@ const HORIZ_LABEL_PAD_X: f32 = 5.0;
 const HORIZ_MIN_TEXT_WIDTH: f32 = 12.0;
 const VERT_PAD: f32 = 3.0;
 const VERT_MIN_HEIGHT: f32 = 16.0;
-const FONT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 6.5..=10.5;
+const FONT_SIZE_RANGE: std::ops::RangeInclusive<f32> = 6.5..=12.0;
 /// Both label paths clip glyphs to their badge shrunk by 1px on each side.
 const BADGE_CLIP_MARGIN: f32 = 2.0;
 
@@ -196,7 +194,7 @@ fn font_fitting_row_height(painter: &Painter, max_row_height: f32) -> Option<Fon
 
 fn horizontal_label_layout(painter: &Painter, label: &MinimapWorkspaceLabel<'_>) -> Option<HorizontalLabelLayout> {
     let strip = label.title_strip_rect?;
-    let badge_height = (strip.height() - 2.0).clamp(10.0, 16.0);
+    let badge_height = (strip.height() - 2.0).max(10.0);
     let max_text_width = strip.width() - HORIZ_LABEL_PAD_X * 2.0 - 4.0;
     if max_text_width < HORIZ_MIN_TEXT_WIDTH {
         return None;

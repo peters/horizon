@@ -5,6 +5,8 @@ use egui::containers::panel::PanelState;
 use egui::{Context, Id, Pos2, Rect, Vec2};
 use horizon_core::{PanelId, WorkspaceId};
 
+use crate::app::detached_viewports::detached_canvas_rect;
+use crate::app::minimap::{minimap_area_id, minimap_fit_size, minimap_fits, minimap_room};
 use crate::app::settings::{SETTINGS_BAR_HEIGHT, SETTINGS_BAR_ID, settings_panel_default_width};
 use crate::app::util::{OverlayExclusion, viewport_local_rect};
 use crate::app::{HorizonApp, MINIMAP_MARGIN, MINIMAP_PAD, SIDEBAR_WIDTH, TOOLBAR_HEIGHT};
@@ -115,7 +117,7 @@ impl HorizonApp {
             }
         }
 
-        if let Some(rect) = self.minimap_overlay_rect_for(ctx, root) {
+        if let Some(rect) = self.minimap_overlay_rect_for(ctx, detached_workspace) {
             zones.push(rect);
         }
 
@@ -133,26 +135,43 @@ impl HorizonApp {
 
     #[cfg(test)]
     pub(in crate::app) fn minimap_overlay_rect(&self, ctx: &Context) -> Option<Rect> {
-        self.minimap_overlay_rect_for(ctx, true)
+        self.minimap_overlay_rect_for(ctx, None)
     }
 
-    fn minimap_overlay_rect_for(&self, ctx: &Context, root: bool) -> Option<Rect> {
-        if !self.fixed_overlays_visible() || !self.minimap_visible || (root && !self.any_attached_workspace()) {
+    fn minimap_overlay_rect_for(&self, ctx: &Context, detached_workspace: Option<WorkspaceId>) -> Option<Rect> {
+        if !self.fixed_overlays_visible()
+            || !self.minimap_visible
+            || (detached_workspace.is_none() && !self.any_attached_workspace())
+        {
             return None;
         }
         let viewport = viewport_local_rect(ctx);
         let overlays = &self.template_config.overlays;
         let configured = Vec2::new(overlays.minimap_width, overlays.minimap_height);
-        let canvas = if root {
-            self.canvas_rect(ctx)
+        let (canvas, area_id) = if let Some(id) = detached_workspace {
+            (
+                detached_canvas_rect(ctx),
+                minimap_area_id(Some(&self.board.workspace(id)?.local_id)),
+            )
         } else {
-            Rect::from_min_max(Pos2::new(viewport.min.x, viewport.min.y + TOOLBAR_HEIGHT), viewport.max)
+            (self.canvas_rect(ctx), minimap_area_id(None))
         };
-        // The map takes the shape of the board inside its room, so the room is
-        // the largest rectangle that the map can cover.
-        let size = crate::app::minimap::minimap_room(canvas, configured) + Vec2::splat(MINIMAP_PAD * 2.0);
-        crate::app::minimap::minimap_fits(canvas, crate::app::minimap::minimap_fit_size(configured))
-            .then(|| Rect::from_min_size(viewport.max - Vec2::splat(MINIMAP_MARGIN) - size, size))
+        if !minimap_fits(canvas, minimap_fit_size(configured)) {
+            return None;
+        }
+        let corner = viewport.max - Vec2::splat(MINIMAP_MARGIN);
+        let painted = ctx.memory(|memory| {
+            let layer = egui::LayerId::new(egui::Order::Foreground, area_id);
+            memory.area_rect(area_id).filter(|_| memory.areas().is_visible(&layer))
+        });
+        if let Some(rect) = painted
+            && rect.max.distance(corner) <= ctx.pixels_per_point().recip()
+        {
+            return Some(rect);
+        }
+        // Before the first paint at this window size, reserve the largest possible map.
+        let size = minimap_room(canvas, configured) + Vec2::splat(MINIMAP_PAD * 2.0);
+        Some(Rect::from_min_size(corner - size, size))
     }
 
     pub(in crate::app) fn root_panel_focused(&self) -> bool {

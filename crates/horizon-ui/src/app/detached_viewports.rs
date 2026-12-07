@@ -243,7 +243,7 @@ impl HorizonApp {
             &workspace_bounds,
             workspace_id,
             canvas_rect,
-            egui::Id::unique(("detached_workspace_minimap", workspace_local_id)),
+            super::minimap::minimap_area_id(Some(workspace_local_id)),
         );
         self.render_detached_overlays(ctx, workspace_id, canvas_rect, session_picker_open);
 
@@ -590,7 +590,7 @@ fn consume_detached_position_restore(
     pending_detached_window_position_restore.remove(workspace_local_id)
 }
 
-fn detached_canvas_rect(ctx: &Context) -> Rect {
+pub(super) fn detached_canvas_rect(ctx: &Context) -> Rect {
     let viewport = viewport_local_rect(ctx);
     Rect::from_min_max(Pos2::new(viewport.min.x, viewport.min.y + TOOLBAR_HEIGHT), viewport.max)
 }
