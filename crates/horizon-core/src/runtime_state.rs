@@ -346,62 +346,7 @@ impl RuntimeState {
                     .iter()
                     .filter_map(|panel_id| board.panel(*panel_id))
                     .filter(|panel| !panel.transient)
-                    .map(|panel| {
-                        let terminal = panel.terminal();
-                        let browser = panel.browser();
-
-                        PanelState {
-                            local_id: panel.local_id.clone(),
-                            remote_workspace: panel.remote_workspace().cloned(),
-                            name: panel.title.clone(),
-                            name_is_custom: Some(panel.name_is_custom()),
-                            kind: panel.kind,
-                            command: panel.launch_command.clone(),
-                            args: panel.launch_args.clone(),
-                            cwd: if panel.kind.is_agent() || panel.kind == PanelKind::Ssh {
-                                panel.launch_cwd.clone()
-                            } else {
-                                terminal
-                                    .and_then(Terminal::current_cwd)
-                                    .or_else(|| panel.launch_cwd.clone())
-                            }
-                            .map(|path| path.display().to_string()),
-                            rows: terminal.map_or(DEFAULT_ROWS, Terminal::rows),
-                            cols: terminal.map_or(DEFAULT_COLS, Terminal::cols),
-                            resume: panel.resume.clone(),
-                            work_resume: panel.work_resume.clone(),
-                            position: Some(panel.layout.position),
-                            size: Some(panel.layout.size),
-                            ssh_connection: panel.ssh_connection.clone(),
-                            session_binding: panel.session_binding.clone(),
-                            template: panel.template.clone(),
-                            device_identity: panel.device_identity().cloned(),
-                            browser_profile: browser
-                                .map(|browser| {
-                                    browser_profile_state(
-                                        browser,
-                                        !panel.visible && !board.is_hidden_for_disposal(panel.id),
-                                    )
-                                })
-                                .or_else(|| {
-                                    panel.disconnected_browser_profile.clone().map(|mut profile| {
-                                        profile.hidden = !panel.visible && !board.is_hidden_for_disposal(panel.id);
-                                        profile
-                                    })
-                                }),
-                            // `Some("")` is meaningful: Chrome committed its
-                            // blank startup target, so restore must not fall
-                            // back to the requested/configured URL.
-                            browser_url: browser
-                                .and_then(|browser| browser.committed_url_for_persistence().map(str::to_string))
-                                .or_else(|| {
-                                    panel
-                                        .disconnected_browser_profile
-                                        .as_ref()
-                                        .and(panel.launch_command.clone())
-                                }),
-                        }
-                    })
+                    .map(|panel| panel_state_from_board(board, panel))
                     .collect();
                 if (workspace.transient || !workspace.panels.is_empty()) && panels.is_empty() {
                     return None;
@@ -446,6 +391,59 @@ impl RuntimeState {
             // The app sets the saved views; a board does not own a view.
             ..Self::default()
         }
+    }
+}
+
+fn panel_state_from_board(board: &Board, panel: &crate::panel::Panel) -> PanelState {
+    let terminal = panel.terminal();
+    let browser = panel.browser();
+
+    PanelState {
+        local_id: panel.local_id.clone(),
+        remote_workspace: panel.remote_workspace().cloned(),
+        name: panel.title.clone(),
+        name_is_custom: Some(panel.name_is_custom()),
+        kind: panel.kind,
+        view: panel.view_override(),
+        command: panel.launch_command.clone(),
+        args: panel.launch_args.clone(),
+        cwd: if panel.kind.is_agent() || panel.kind == PanelKind::Ssh {
+            panel.launch_cwd.clone()
+        } else {
+            terminal
+                .and_then(Terminal::current_cwd)
+                .or_else(|| panel.launch_cwd.clone())
+        }
+        .map(|path| path.display().to_string()),
+        rows: terminal.map_or(DEFAULT_ROWS, Terminal::rows),
+        cols: terminal.map_or(DEFAULT_COLS, Terminal::cols),
+        resume: panel.resume.clone(),
+        work_resume: panel.work_resume.clone(),
+        position: Some(panel.layout.position),
+        size: Some(panel.layout.size),
+        ssh_connection: panel.ssh_connection.clone(),
+        session_binding: panel.session_binding.clone(),
+        template: panel.template.clone(),
+        device_identity: panel.device_identity().cloned(),
+        browser_profile: browser
+            .map(|browser| browser_profile_state(browser, !panel.visible && !board.is_hidden_for_disposal(panel.id)))
+            .or_else(|| {
+                panel.disconnected_browser_profile.clone().map(|mut profile| {
+                    profile.hidden = !panel.visible && !board.is_hidden_for_disposal(panel.id);
+                    profile
+                })
+            }),
+        // `Some("")` is meaningful: Chrome committed its
+        // blank startup target, so restore must not fall
+        // back to the requested/configured URL.
+        browser_url: browser
+            .and_then(|browser| browser.committed_url_for_persistence().map(str::to_string))
+            .or_else(|| {
+                panel
+                    .disconnected_browser_profile
+                    .as_ref()
+                    .and(panel.launch_command.clone())
+            }),
     }
 }
 

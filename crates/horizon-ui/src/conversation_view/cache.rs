@@ -88,30 +88,36 @@ impl BlockLayoutCache {
         }
     }
 
+    #[allow(dead_code)]
     #[must_use]
     pub const fn capacity(&self) -> usize {
         self.capacity
     }
 
+    #[allow(dead_code)]
     #[must_use]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    #[allow(dead_code)]
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
+    #[allow(dead_code)]
     #[must_use]
     pub const fn stats(&self) -> LayoutCacheStats {
         self.stats
     }
 
+    #[allow(dead_code)]
     pub fn reset_stats(&mut self) {
         self.stats = LayoutCacheStats::default();
     }
 
+    #[allow(dead_code)]
     pub fn clear(&mut self) {
         self.entries.clear();
     }

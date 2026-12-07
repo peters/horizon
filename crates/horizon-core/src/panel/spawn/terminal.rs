@@ -12,7 +12,7 @@ use crate::workspace::WorkspaceId;
 
 use super::super::{
     CloudWait, DEFAULT_CELL_HEIGHT, DEFAULT_CELL_WIDTH, DEFAULT_PANEL_SIZE, Panel, PanelId, PanelKind, PanelLayout,
-    PanelOptions, PanelResume,
+    PanelOptions, PanelResume, PanelView,
 };
 use super::{
     ResolvedTerminalLaunch, current_unix_millis, default_shell, kitty_keyboard_for_kind,
@@ -25,6 +25,7 @@ struct TerminalPanelBuildArgs {
     remote_workspace: Option<RemoteWorkspaceReference>,
     title: String,
     kind: PanelKind,
+    view_override: Option<PanelView>,
     resume: PanelResume,
     work_resume: crate::agent_work::ResumePolicy,
     position: Option<[f32; 2]>,
@@ -110,6 +111,7 @@ pub(in crate::panel) fn placeholder_panel(
         rows,
         cols,
         kind,
+        view,
         resume,
         work_resume,
         position,
@@ -143,6 +145,7 @@ pub(in crate::panel) fn placeholder_panel(
             remote_workspace,
             title,
             kind,
+            view_override: view.filter(|_| kind.conversation_agent_kind().is_some()),
             resume,
             work_resume,
             position,
@@ -215,6 +218,7 @@ pub(super) fn waiting_terminal_panel(
         rows,
         cols,
         kind,
+        view,
         resume,
         work_resume,
         position,
@@ -242,6 +246,7 @@ pub(super) fn waiting_terminal_panel(
             remote_workspace: None,
             title,
             kind,
+            view_override: view.filter(|_| kind.conversation_agent_kind().is_some()),
             resume,
             work_resume,
             position,
@@ -344,6 +349,7 @@ pub(super) fn spawn_terminal(
         rows,
         cols,
         kind,
+        view,
         resume,
         work_resume,
         position,
@@ -392,6 +398,7 @@ pub(super) fn spawn_terminal(
         remote_workspace: None,
         title,
         kind,
+        view_override: view.filter(|_| kind.conversation_agent_kind().is_some()),
         resume,
         work_resume,
         position,
@@ -412,9 +419,31 @@ pub(super) fn spawn_terminal(
     }
     // The wrapper runs the resolved program, so the program starts inside it.
     let (program, launch_args) = apply_launch_wrapper(&launch_wrapper, program, launch_args);
-    let mut terminal = Terminal::spawn(TerminalSpawnOptions {
+    let mut terminal = spawn_live_terminal(id, kind, program, launch_args, cwd, rows, cols, replay_bytes, env)?;
+    terminal.work_owner = work_plan.owner;
+    terminal.work_continuation = work_plan.state;
+    tracing::info!("created panel '{}' (id={})", panel_args.title, panel_args.id.0);
+    Ok(build_terminal_panel(panel_args, terminal, initial_ssh_status))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal helper mirrors TerminalSpawnOptions fields to keep spawn_terminal concise"
+)]
+fn spawn_live_terminal(
+    id: PanelId,
+    kind: PanelKind,
+    program: String,
+    args: Vec<String>,
+    cwd: Option<PathBuf>,
+    rows: u16,
+    cols: u16,
+    replay_bytes: Vec<u8>,
+    env: HashMap<String, String>,
+) -> Result<Terminal> {
+    Terminal::spawn(TerminalSpawnOptions {
         program,
-        args: launch_args,
+        args,
         cwd,
         rows,
         cols,
@@ -425,11 +454,7 @@ pub(super) fn spawn_terminal(
         replay_bytes,
         env,
         kitty_keyboard: kitty_keyboard_for_kind(kind),
-    })?;
-    terminal.work_owner = work_plan.owner;
-    terminal.work_continuation = work_plan.state;
-    tracing::info!("created panel '{}' (id={})", panel_args.title, panel_args.id.0);
-    Ok(build_terminal_panel(panel_args, terminal, initial_ssh_status))
+    })
 }
 
 pub(super) fn apply_launch_wrapper(
@@ -628,6 +653,7 @@ fn build_terminal_panel(
         remote_workspace,
         title,
         kind,
+        view_override,
         resume,
         work_resume,
         position,
@@ -684,6 +710,7 @@ fn build_terminal_panel(
         ssh_end: None,
         starting: false,
         conversation: super::super::conversation::ConversationSource::new(id, kind),
+        view_override,
     }
 }
 

@@ -54,8 +54,8 @@ pub(super) const SECTIONS: &[SectionMeta] = &[
         lead: "Key bindings use modifier+key syntax, for example Ctrl+Shift+K.",
         keywords: "keyboard shortcuts keys key bindings global view built in not editable command palette new terminal \
                    focus fit workspace next agent that needs you remote hosts sessions toggle sidebar hud minimap \
-                   tidy workspaces settings reset zoom in out fullscreen panel exit window search terminals copy \
-                   selection paste reconnect ssh",
+                   conversation view tidy workspaces settings reset zoom in out fullscreen panel exit window search \
+                   terminals copy selection paste reconnect ssh",
     },
     SectionMeta {
         tab: SettingsTab::Agents,
@@ -63,7 +63,7 @@ pub(super) const SECTIONS: &[SectionMeta] = &[
         label: "Agents",
         lead: "How agent programs run and what Horizon watches.",
         keywords: "local agents keep agent programs running when horizon restarts restart panels after an update holder \
-                   remote machines watch tmux sessions",
+                   conversation view for agent panels remote machines watch tmux sessions",
     },
     SectionMeta {
         tab: SettingsTab::Presets,

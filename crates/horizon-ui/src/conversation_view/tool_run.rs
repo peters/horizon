@@ -90,7 +90,7 @@ pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx
                 pos2((pill_rect.max.x - pad_right).max(names_x), pill_rect.max.y),
             );
             if clip.width() > 4.0 {
-                ui.painter().with_clip_rect(clip).galley(
+                ui.painter().with_clip_rect(ui.clip_rect().intersect(clip)).galley(
                     pos2(names_x, pill_rect.center().y - names_g.size().y * 0.5),
                     names_g,
                     theme::FG_DIM(),

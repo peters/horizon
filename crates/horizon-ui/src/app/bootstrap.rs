@@ -250,7 +250,7 @@ impl HorizonApp {
             transcript_deletes: super::transcript_deletes::PendingTranscriptDeletes::default(),
             keep_running: super::keep_running::KeepRunning::default(),
             window_wake: super::keep_running::WindowWakeWorker::default(),
-            pending_close_workspace_panels: None, restart_drain: None, restart_wake: None, restart_seed_wake: None, agent_updates: AgentUpdateRestarts::default(),
+            pending_close_workspace_panels: None, restart_drain: None, restart_wake: None, restart_seed_wake: None, agent_updates: AgentUpdateRestarts::default(), conversation_worker: horizon_core::ConversationWorker::new(), conversation_repaint_hook: None,
         }
     }
 }

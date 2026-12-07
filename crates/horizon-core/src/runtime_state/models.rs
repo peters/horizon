@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::board::WorkspaceLayout;
 use crate::config::{Config, TerminalConfig, WindowConfig, WorkspaceConfig};
 use crate::error::{Error, Result};
-use crate::panel::{PanelKind, PanelOptions, PanelResume};
+use crate::panel::{PanelKind, PanelOptions, PanelResume, PanelView};
 use crate::place::{WorkspacePlace, extract_managed_tmux_session};
 use crate::ssh::SshConnection;
 
@@ -216,6 +216,10 @@ pub struct PanelState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name_is_custom: Option<bool>,
     pub kind: PanelKind,
+    /// Explicit view choice for an agent panel; omitted when unset so older
+    /// runtime snapshots migrate cleanly.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<PanelView>,
     pub command: Option<String>,
     pub args: Vec<String>,
     pub cwd: Option<String>,
@@ -308,6 +312,7 @@ impl PanelState {
             name: panel.name.clone(),
             name_is_custom: Some(!panel.name.is_empty()),
             kind: panel.kind,
+            view: None,
             command: command.clone(),
             args: args.clone(),
             cwd: cwd.clone(),
@@ -378,6 +383,7 @@ impl PanelState {
             rows: self.rows,
             cols: self.cols,
             kind: self.kind,
+            view: self.view,
             resume: self.resume.clone(),
             work_resume: self.work_resume.clone(),
             position: self.position,
@@ -423,6 +429,7 @@ impl Default for PanelState {
             name: String::new(),
             name_is_custom: None,
             kind: PanelKind::default(),
+            view: None,
             command: None,
             args: Vec::new(),
             cwd: None,

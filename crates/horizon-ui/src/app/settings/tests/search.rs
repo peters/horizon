@@ -31,6 +31,10 @@ fn search_filter_matches_labels_and_keywords_case_insensitively() {
         matching("Restart agent panels after an agent update"),
         vec![SettingsTab::Agents]
     );
+    assert_eq!(
+        matching("Conversation view for agent panels"),
+        vec![SettingsTab::Agents]
+    );
     assert_eq!(matching("Accordion sidebar"), vec![SettingsTab::Workspaces]);
     assert_eq!(
         matching("Organize workspaces on session load"),

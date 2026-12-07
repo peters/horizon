@@ -24,6 +24,7 @@ enum EditableShortcut {
     ToggleSidebar,
     ToggleHud,
     ToggleMinimap,
+    ToggleConversationView,
     AlignWorkspaces,
     ToggleSettings,
     ResetZoom,
@@ -49,10 +50,11 @@ impl EditableShortcut {
         Self::ToggleSettings,
     ];
 
-    const VIEW: [Self; 9] = [
+    const VIEW: [Self; 10] = [
         Self::ToggleSidebar,
         Self::ToggleHud,
         Self::ToggleMinimap,
+        Self::ToggleConversationView,
         Self::ZoomIn,
         Self::ZoomOut,
         Self::ResetZoom,
@@ -62,7 +64,7 @@ impl EditableShortcut {
     ];
 
     #[cfg(test)]
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::CommandPalette,
         Self::NewTerminal,
         Self::NextAttention,
@@ -76,6 +78,7 @@ impl EditableShortcut {
         Self::ToggleSidebar,
         Self::ToggleHud,
         Self::ToggleMinimap,
+        Self::ToggleConversationView,
         Self::ZoomIn,
         Self::ZoomOut,
         Self::ResetZoom,
@@ -96,6 +99,7 @@ impl EditableShortcut {
             Self::ToggleSidebar => "toggle_sidebar",
             Self::ToggleHud => "toggle_hud",
             Self::ToggleMinimap => "toggle_minimap",
+            Self::ToggleConversationView => "toggle_conversation_view",
             Self::AlignWorkspaces => "align_workspaces_horizontally",
             Self::ToggleSettings => "toggle_settings",
             Self::ResetZoom => "zoom_reset",
@@ -120,6 +124,7 @@ impl EditableShortcut {
             Self::ToggleSidebar => "Toggle Sidebar",
             Self::ToggleHud => "Toggle HUD",
             Self::ToggleMinimap => "Toggle Minimap",
+            Self::ToggleConversationView => "Toggle Conversation View",
             Self::AlignWorkspaces => "Tidy Workspaces",
             Self::ToggleSettings => "Toggle Settings",
             Self::ResetZoom => "Reset Zoom",
@@ -144,6 +149,7 @@ impl EditableShortcut {
             Self::ToggleSidebar => &shortcuts.toggle_sidebar,
             Self::ToggleHud => &shortcuts.toggle_hud,
             Self::ToggleMinimap => &shortcuts.toggle_minimap,
+            Self::ToggleConversationView => &shortcuts.toggle_conversation_view,
             Self::AlignWorkspaces => &shortcuts.align_workspaces_horizontally,
             Self::ToggleSettings => &shortcuts.toggle_settings,
             Self::ResetZoom => &shortcuts.zoom_reset,
@@ -168,6 +174,7 @@ impl EditableShortcut {
             Self::ToggleSidebar => &mut shortcuts.toggle_sidebar,
             Self::ToggleHud => &mut shortcuts.toggle_hud,
             Self::ToggleMinimap => &mut shortcuts.toggle_minimap,
+            Self::ToggleConversationView => &mut shortcuts.toggle_conversation_view,
             Self::AlignWorkspaces => &mut shortcuts.align_workspaces_horizontally,
             Self::ToggleSettings => &mut shortcuts.toggle_settings,
             Self::ResetZoom => &mut shortcuts.zoom_reset,

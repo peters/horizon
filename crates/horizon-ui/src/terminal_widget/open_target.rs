@@ -12,7 +12,7 @@ const FILE_SCHEME: &str = "file:";
 #[derive(Clone)]
 struct HomeFileClick(PanelId, String, ViewportId);
 
-pub(super) fn open_terminal_target(ctx: &Context, panel: &Panel, target: &str) {
+pub(crate) fn open_terminal_target(ctx: &Context, panel: &Panel, target: &str) {
     if panel.terminal().is_some_and(Terminal::is_synced_mirror) && names_file(target) {
         let click = HomeFileClick(panel.id, target.to_owned(), ctx.viewport_id());
         ctx.data_mut(|data| data.insert_temp(click_id(), Some(click)));

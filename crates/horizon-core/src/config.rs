@@ -161,6 +161,7 @@ pub struct ShortcutsConfig {
     pub fullscreen_window: String,
     pub search: String,
     pub next_attention: String,
+    pub toggle_conversation_view: String,
 }
 
 impl Default for ShortcutsConfig {
@@ -185,6 +186,7 @@ impl Default for ShortcutsConfig {
             fullscreen_window: "Ctrl+Shift+F11".to_string(),
             search: "Ctrl+Shift+F".to_string(),
             next_attention: "Ctrl+Shift+G".to_string(),
+            toggle_conversation_view: "Ctrl+Shift+T".to_string(),
         }
     }
 }
@@ -219,6 +221,7 @@ impl ShortcutsConfig {
             fullscreen_window: parse_shortcut("fullscreen_window", &self.fullscreen_window)?,
             search: parse_shortcut("search", &self.search)?,
             next_attention: parse_shortcut("next_attention", &self.next_attention)?,
+            toggle_conversation_view: parse_shortcut("toggle_conversation_view", &self.toggle_conversation_view)?,
         };
 
         validate_distinct_shortcuts([
@@ -241,6 +244,7 @@ impl ShortcutsConfig {
             ("fullscreen_window", shortcuts.fullscreen_window),
             ("search", shortcuts.search),
             ("next_attention", shortcuts.next_attention),
+            ("toggle_conversation_view", shortcuts.toggle_conversation_view),
         ])?;
 
         Ok(shortcuts)

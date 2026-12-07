@@ -90,6 +90,7 @@ impl HorizonApp {
             CommandId::ToggleSidebar => self.sidebar_visible = !self.sidebar_visible,
             CommandId::ToggleHud => self.hud_visible = !self.hud_visible,
             CommandId::ToggleMinimap => self.minimap_visible = !self.minimap_visible,
+            CommandId::ToggleConversationView => self.toggle_focused_panel_conversation_view(ctx),
             CommandId::ToggleFullscreenWindow => {
                 let is_fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!is_fullscreen));
@@ -184,7 +185,15 @@ impl HorizonApp {
             let command = shortcut_bindings
                 .iter()
                 .find(|(binding, _)| shortcut_pressed(input, *binding))
-                .map(|(binding, id)| (*binding, id.clone()));
+                .map(|(binding, id)| (*binding, id.clone()))
+                .or_else(|| {
+                    (self.template_config.features.conversation_view
+                        && shortcut_pressed(input, self.shortcuts.toggle_conversation_view))
+                    .then_some((
+                        self.shortcuts.toggle_conversation_view,
+                        CommandId::ToggleConversationView,
+                    ))
+                });
             (palette, command)
         });
 
@@ -195,6 +204,21 @@ impl HorizonApp {
         if let Some((binding, command_id)) = triggered_command {
             self.execute_command(ctx, &command_id);
             self.consume_navigation_key(ctx, binding);
+        }
+    }
+
+    pub(in crate::app) fn toggle_focused_panel_conversation_view(&mut self, ctx: &Context) {
+        if !self.template_config.features.conversation_view {
+            return;
+        }
+        let Some(panel_id) = self.board.focused else {
+            return;
+        };
+        if let Some(panel) = self.board.panel_mut(panel_id)
+            && panel.toggle_view(true).is_some()
+        {
+            self.mark_runtime_dirty();
+            ctx.request_repaint();
         }
     }
 }

@@ -482,10 +482,17 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   - `panel_chrome`: `panel_chrome.rs` paints the panel frame, border, focus
     glow, and titlebar background. `panel_chrome/titlebar.rs` paints the title,
     working indicator, close control, and inline rename editor.
+    `panel_chrome/view_toggle.rs` paints the agent Conversation/Terminal
+    segmented toggle and its hover tooltip.
     `panel_chrome/badges.rs` paints the session badge, SSH status badge, and
     history meter.
   - `panels`: `panels.rs` orchestrates panel areas and snapshots.
     `panels/body.rs` selects and draws the panel body and fullscreen view.
+    `panels/conversation_body.rs` feeds the shared conversation worker for
+    visible agent panels in Conversation view, renders `ConversationView`,
+    keeps PTY sizing and keyboard forwarding active, and routes link and code
+    copy actions (with focused UI integration tests in
+    `panels/conversation_tests.rs`).
     `panels/layout.rs` computes panel frames, body insets, screen geometry, and
     canvas clips. `panels/interaction.rs` collects widget interactions, applies
     panel outcomes, and commits terminal resizes. `panels/interaction/drag.rs`

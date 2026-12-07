@@ -108,13 +108,17 @@ fn paint_close_control(painter: &egui::Painter, close_rect: Rect, close_hovered:
 
 /// Compute the right x boundary where the title text must stop, accounting
 /// for all badges (history meter, SSH status) that sit to its
-/// right, the working slot, and the session badge when one is shown.
+/// right, the working slot, the optional view toggle, and the session badge
+/// when one is shown.
 fn title_right_boundary(chrome: &PanelChrome<'_>) -> f32 {
-    let right = if chrome.agent_status == AgentStatus::Working {
+    let mut right = if chrome.agent_status == AgentStatus::Working {
         badges_left_boundary(chrome) - working_indicator_reserve()
     } else {
         badges_left_boundary(chrome)
     };
+    if chrome.view_toggle_width > 0.0 {
+        right = (badges_left_boundary(chrome) - working_indicator_reserve() - chrome.view_toggle_width).min(right);
+    }
     match session_badge_rect(chrome) {
         Some(badge) => badge.min.x.min(right),
         None => right,
@@ -143,7 +147,20 @@ fn title_start_x(chrome: &PanelChrome<'_>) -> f32 {
 }
 
 fn session_badge_left(chrome: &PanelChrome<'_>) -> f32 {
-    badges_left_boundary(chrome) - working_indicator_reserve() - SESSION_BADGE_TITLE_GAP - SESSION_BADGE_WIDTH
+    badges_left_boundary(chrome)
+        - working_indicator_reserve()
+        - chrome.view_toggle_width
+        - SESSION_BADGE_TITLE_GAP
+        - SESSION_BADGE_WIDTH
+}
+
+/// Horizontal bounds `(min_left, right_edge)` available for the Conversation |
+/// Terminal view toggle inside the titlebar.
+pub(in crate::app) fn view_toggle_bounds(chrome: &PanelChrome<'_>) -> (f32, f32) {
+    (
+        title_start_x(chrome),
+        badges_left_boundary(chrome) - working_indicator_reserve(),
+    )
 }
 
 fn session_badge_rect(chrome: &PanelChrome<'_>) -> Option<Rect> {
@@ -258,6 +275,9 @@ pub(in crate::app) fn panel_title_content_rect(chrome: &PanelChrome<'_>) -> Rect
     // meter, SSH) narrowed to the session badge's left edge
     // when the badge is painted.
     let mut right = badges_left_boundary(chrome);
+    if chrome.view_toggle_width > 0.0 {
+        right = (badges_left_boundary(chrome) - working_indicator_reserve() - chrome.view_toggle_width).min(right);
+    }
     if let Some(badge) = session_badge_rect(chrome) {
         right = badge.min.x;
     }

@@ -1,6 +1,11 @@
-use egui::{Align, Layout, UiBuilder};
-use horizon_core::{AppShortcuts, Panel, PanelId, PanelKind, ShortcutBinding, Terminal};
+use std::sync::Arc;
 
+use egui::{Align, Layout, UiBuilder};
+use horizon_core::{
+    AppShortcuts, ConversationWorker, Panel, PanelId, PanelKind, PanelView, RepaintHook, ShortcutBinding, Terminal,
+};
+
+use crate::conversation_view::ConversationView;
 use crate::input::TerminalInputEvent;
 use crate::primary_selection::PrimarySelection;
 use crate::terminal_widget::{
@@ -10,6 +15,7 @@ use crate::theme;
 
 use super::super::HorizonApp;
 use super::super::shortcut_inventory::{global_shortcut_bindings, ssh_reconnect_shortcut_conflicts};
+use super::conversation_body::{ConversationBodyOutcome, show_conversation_body};
 use super::layout::panel_content_layout;
 use super::session_rebind::session_picker_panel;
 
@@ -36,6 +42,13 @@ pub(super) struct PanelBodyContext<'a> {
     pub(super) input_blocked: bool,
     pub(super) input_blocked_triggered: &'a mut bool,
     pub(super) predictive_echo: Option<PredictiveEchoFrame>,
+    pub(super) conversation: Option<ConversationBodyContext<'a>>,
+}
+
+pub(super) struct ConversationBodyContext<'a> {
+    pub(super) view: &'a mut ConversationView,
+    pub(super) worker: &'a ConversationWorker,
+    pub(super) repaint_hook: &'a RepaintHook,
 }
 
 fn show_sync_placeholder_body(ui: &mut egui::Ui, panel_name: &str, placeholder: &horizon_core::SyncPlaceholderState) {
@@ -96,29 +109,57 @@ pub(super) fn show_panel_body_contents(
             )
             .show(ui, body_context.browser_events, is_focused, interactive)
         }
-        _ => TerminalView::new(
-            panel,
-            body_context.terminal_grid_cache,
-            body_context.terminal_scrollbar_bottom_clearance,
-        )
-        .with_resize_locked(body_context.terminal_resize_locked)
-        .with_predictive_echo(body_context.predictive_echo)
-        .show(
-            ui,
-            is_focused,
-            interactive,
-            body_context.terminal_selection_drag,
-            TerminalKeyboardContext {
-                keyboard_events: body_context.keyboard_events,
-                primary_selection: body_context.primary_selection,
-                clipboard_images: body_context.clipboard_images,
-                local_ssh_reconnect_enabled: body_context.local_ssh_reconnect_enabled,
-                reconnect_requested: body_context.reconnect_requested,
-                input_blocked: body_context.input_blocked,
-                input_blocked_triggered: body_context.input_blocked_triggered,
-                predictive_echo_now: None,
-            },
-        ),
+        _ => {
+            if let Some(conv) = body_context.conversation
+                && panel.effective_view(true) == PanelView::Conversation
+                && let ConversationBodyOutcome::Rendered { clicked } = show_conversation_body(
+                    ui,
+                    panel,
+                    is_focused,
+                    interactive,
+                    conv.view,
+                    conv.worker,
+                    conv.repaint_hook,
+                    body_context.terminal_scrollbar_bottom_clearance,
+                    body_context.terminal_resize_locked,
+                    TerminalKeyboardContext {
+                        keyboard_events: body_context.keyboard_events,
+                        primary_selection: body_context.primary_selection,
+                        clipboard_images: body_context.clipboard_images,
+                        local_ssh_reconnect_enabled: body_context.local_ssh_reconnect_enabled,
+                        reconnect_requested: body_context.reconnect_requested,
+                        input_blocked: body_context.input_blocked,
+                        input_blocked_triggered: body_context.input_blocked_triggered,
+                        predictive_echo_now: None,
+                    },
+                )
+            {
+                return clicked;
+            }
+            TerminalView::new(
+                panel,
+                body_context.terminal_grid_cache,
+                body_context.terminal_scrollbar_bottom_clearance,
+            )
+            .with_resize_locked(body_context.terminal_resize_locked)
+            .with_predictive_echo(body_context.predictive_echo)
+            .show(
+                ui,
+                is_focused,
+                interactive,
+                body_context.terminal_selection_drag,
+                TerminalKeyboardContext {
+                    keyboard_events: body_context.keyboard_events,
+                    primary_selection: body_context.primary_selection,
+                    clipboard_images: body_context.clipboard_images,
+                    local_ssh_reconnect_enabled: body_context.local_ssh_reconnect_enabled,
+                    reconnect_requested: body_context.reconnect_requested,
+                    input_blocked: body_context.input_blocked,
+                    input_blocked_triggered: body_context.input_blocked_triggered,
+                    predictive_echo_now: None,
+                },
+            )
+        }
     }
 }
 
@@ -144,6 +185,13 @@ impl HorizonApp {
 
     pub(super) fn local_ssh_reconnect_shortcut_enabled(&self) -> bool {
         !ssh_reconnect_shortcut_conflicts(&self.shortcuts)
+    }
+
+    pub(super) fn ensure_conversation_repaint_hook(&mut self, ctx: &egui::Context) -> RepaintHook {
+        Arc::clone(self.conversation_repaint_hook.get_or_insert_with(|| {
+            let repaint_ctx = ctx.clone();
+            Arc::new(move || repaint_ctx.request_repaint())
+        }))
     }
 
     #[profiling::function]
@@ -217,6 +265,9 @@ impl HorizonApp {
                         let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
                         let predictive_echo = self.mirror_predictive_echo_frame(panel_id, input_blocked);
                         let mut input_blocked_triggered = false;
+                        let conversation_enabled = self.template_config.features.conversation_view;
+                        let conversation_repaint =
+                            conversation_enabled.then(|| self.ensure_conversation_repaint_hook(ui.ctx()));
                         if let Some(panel) = self.board.panel_mut(panel_id) {
                             let browser_state = if panel.kind == PanelKind::Browser {
                                 Some(self.panel_render_caches.browser_ui_state.entry(panel_id).or_default())
@@ -225,6 +276,19 @@ impl HorizonApp {
                             };
                             let device_state = (panel.kind == PanelKind::Device && panel.device().is_some())
                                 .then(|| self.panel_render_caches.device_ui_state.entry(panel_id).or_default());
+                            let conversation = conversation_repaint.as_ref().and_then(|repaint_hook| {
+                                (panel.effective_view(true) == PanelView::Conversation).then(|| {
+                                    ConversationBodyContext {
+                                        view: self
+                                            .panel_render_caches
+                                            .conversation_views
+                                            .entry(panel_id)
+                                            .or_insert_with(|| ConversationView::new(panel_id.0)),
+                                        worker: &self.conversation_worker,
+                                        repaint_hook,
+                                    }
+                                })
+                            });
                             show_panel_body_contents(
                                 ui,
                                 panel,
@@ -251,6 +315,7 @@ impl HorizonApp {
                                     input_blocked,
                                     input_blocked_triggered: &mut input_blocked_triggered,
                                     predictive_echo,
+                                    conversation,
                                 },
                             );
                         }

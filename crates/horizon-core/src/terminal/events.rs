@@ -103,6 +103,13 @@ impl Terminal {
         *self.term.lock().mode()
     }
 
+    /// Whether the terminal is currently in the alternate screen buffer
+    /// (including synced mirror terminals whose remote screen is in alt-screen).
+    #[must_use]
+    pub fn is_alternate_screen(&self) -> bool {
+        self.is_synced_mirror_alt_screen() || self.mode().contains(TermMode::ALT_SCREEN)
+    }
+
     pub fn set_focused(&mut self, focused: bool) {
         let mode = {
             let mut term = self.term.lock();

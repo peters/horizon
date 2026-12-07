@@ -115,6 +115,10 @@ impl HorizonApp {
                 request.keep_agents_through_restart = self.template_config.features.keep_agents_through_restart;
                 let (generation, cancel) = self.panel_restarts.begin(panel_id);
                 self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
+                self.panel_render_caches.conversation_views.remove(&panel_id);
+                if let Some(panel) = self.board.panel_mut(panel_id) {
+                    panel.conversation_mut().reset(Some(&self.conversation_worker));
+                }
                 self.sync.invalidate_catalog();
                 self.browser_create_host.io.then(
                     move || prepare_panel_restart(request, &cancel),
@@ -125,6 +129,10 @@ impl HorizonApp {
             }
             Ok(None) => {
                 self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
+                self.panel_render_caches.conversation_views.remove(&panel_id);
+                if let Some(panel) = self.board.panel_mut(panel_id) {
+                    panel.conversation_mut().reset(Some(&self.conversation_worker));
+                }
                 self.panel_render_caches.browser_ui_state.remove(&panel_id);
                 self.panel_render_caches.device_ui_state.remove(&panel_id);
                 self.sync.invalidate_catalog();

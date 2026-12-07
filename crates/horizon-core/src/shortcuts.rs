@@ -234,6 +234,7 @@ pub struct AppShortcuts {
     pub fullscreen_window: ShortcutBinding,
     pub search: ShortcutBinding,
     pub next_attention: ShortcutBinding,
+    pub toggle_conversation_view: ShortcutBinding,
 }
 
 impl Default for AppShortcuts {
@@ -259,6 +260,7 @@ impl Default for AppShortcuts {
             fullscreen_window: ShortcutBinding::new(ps, ShortcutKey::Function(11)),
             search: ShortcutBinding::new(ps, ShortcutKey::Letter('F')),
             next_attention: ShortcutBinding::new(ps, ShortcutKey::Letter('G')),
+            toggle_conversation_view: ShortcutBinding::new(ps, ShortcutKey::Letter('T')),
         }
     }
 }
@@ -510,6 +512,10 @@ mod tests {
         assert_eq!(
             shortcuts.next_attention,
             ShortcutBinding::new(ps, ShortcutKey::Letter('G'))
+        );
+        assert_eq!(
+            shortcuts.toggle_conversation_view,
+            ShortcutBinding::new(ps, ShortcutKey::Letter('T'))
         );
     }
 

@@ -82,10 +82,13 @@ pub struct ConversationViewOutput {
     /// Ordered user interactions triggered during this frame.
     pub actions: Vec<ConversationAction>,
     /// `true` when the view is following the latest output at the bottom.
+    #[allow(dead_code)]
     pub is_at_bottom: bool,
     /// Number of blocks rendered in the visible viewport this frame.
+    #[allow(dead_code)]
     pub visible_block_count: usize,
     /// Total virtualized content height in logical points.
+    #[allow(dead_code)]
     pub total_height: f32,
 }
 
@@ -204,40 +207,47 @@ impl ConversationView {
     }
 
     /// Return cumulative layout cache hit/miss/eviction counters.
+    #[allow(dead_code)]
     #[must_use]
     pub const fn layout_stats(&self) -> LayoutCacheStats {
         self.cache.stats()
     }
 
     /// Reset cumulative layout cache counters without clearing cached entries.
+    #[allow(dead_code)]
     pub fn reset_layout_stats(&mut self) {
         self.cache.reset_stats();
     }
 
     /// Number of entries currently stored in the bounded block layout cache.
+    #[allow(dead_code)]
     #[must_use]
     pub fn cached_block_count(&self) -> usize {
         self.cache.len()
     }
 
     /// Whether the view is currently following the bottom of the conversation.
+    #[allow(dead_code)]
     #[must_use]
     pub const fn is_following_tail(&self) -> bool {
         self.virtual_list.is_following_tail()
     }
 
     /// Current vertical scroll offset in logical points.
+    #[allow(dead_code)]
     #[must_use]
     pub const fn scroll_offset_y(&self) -> f32 {
         self.virtual_list.scroll_offset_y()
     }
 
     /// Jump to the latest block and re-enable follow-the-tail scrolling.
+    #[allow(dead_code)]
     pub fn jump_to_latest(&mut self) {
         self.virtual_list.jump_to_latest();
     }
 
     /// Programmatically set the vertical scroll offset (for tests or restored state).
+    #[allow(dead_code)]
     pub fn set_scroll_offset_y(&mut self, offset: f32) {
         self.virtual_list.set_scroll_offset_y(offset);
     }
@@ -296,14 +306,15 @@ impl ConversationView {
         let mut above_height_delta = 0.0_f32;
         let mut first_column_rect: Option<Rect> = None;
         let viewport_height = scroll_rect.height().max(1.0);
-        let scroll_override = self.virtual_list.take_scroll_override(viewport_height);
+        let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
+        let scroll_override = self.virtual_list.take_scroll_override(viewport_height, content_pad_y);
 
         let scroll_out = ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(scroll_rect)
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
-                ui.set_clip_rect(scroll_rect);
+                ui.set_clip_rect(ui.clip_rect().intersect(scroll_rect));
                 let mut scroll = ScrollArea::vertical()
                     .id_salt(("horizon_conversation_scroll", self.id_salt))
                     .auto_shrink([false, false])
@@ -338,12 +349,17 @@ impl ConversationView {
         self.virtual_list.flush_offsets(metrics.block_gap);
         self.virtual_list.finish_scroll_frame(
             scroll_out.inner.state.clamped_offset().y,
+            scroll_out.inner.content_size.y,
             viewport_height,
+            content_pad_y,
             above_height_delta,
             metrics.tail_threshold,
         );
 
         let chrome = self.paint_frame_chrome(ui, scroll_rect, status_rect, viewport_height, doc, options, &metrics);
+        if self.virtual_list.has_pending_scroll() {
+            ui.ctx().request_repaint();
+        }
         #[cfg(test)]
         self.record_test_layout(full_rect, scroll_rect, first_column_rect, chrome);
         #[cfg(not(test))]
@@ -378,7 +394,8 @@ impl ConversationView {
         options: ConversationViewOptions,
         metrics: &ConversationMetrics,
     ) -> FrameChromeState {
-        let can_scroll = self.virtual_list.total_height() > viewport_height + metrics.tail_threshold;
+        let can_scroll = self.virtual_list.total_height() + metrics.scroll_pad_top + metrics.scroll_pad_bottom
+            > viewport_height + metrics.tail_threshold;
         let mut jump_rect = None;
         if can_scroll && !self.virtual_list.is_following_tail() {
             let (clicked, rect) = paint_jump_to_live(ui, scroll_rect, metrics);
@@ -664,7 +681,7 @@ fn paint_status_line(
         let galley = ui.painter().layout_job(job);
         let rows = galley.rows.len();
         let elided = galley.elided;
-        ui.painter().with_clip_rect(text_clip).galley(
+        ui.painter().with_clip_rect(ui.clip_rect().intersect(text_clip)).galley(
             pos2(text_x, inner.center().y - galley.size().y * 0.5),
             galley,
             theme::FG_SOFT(),

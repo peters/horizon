@@ -14,6 +14,7 @@ pub enum CommandId {
     ToggleSidebar,
     ToggleHud,
     ToggleMinimap,
+    ToggleConversationView,
     ToggleFullscreenWindow,
     ToggleFullscreenPanel,
     ZoomReset,
@@ -157,6 +158,12 @@ fn view_commands(shortcuts: &AppShortcuts, primary_label: &str) -> Vec<CommandEn
             "Toggle Minimap",
             shortcuts.toggle_minimap.display_label(primary_label),
             &["overview", "map"],
+        ),
+        command_entry(
+            CommandId::ToggleConversationView,
+            "Toggle conversation view",
+            shortcuts.toggle_conversation_view.display_label(primary_label),
+            &["conversation", "terminal", "view", "toggle", "agent"],
         ),
         command_entry(
             CommandId::ToggleFullscreenWindow,

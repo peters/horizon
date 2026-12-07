@@ -30,12 +30,12 @@ update its status here.
 
 | ID | Requirement | Check | Status |
 |---|---|---|---|
-| CONV-01 | An agent panel of each of the seven agent kinds opens in the Conversation view when the flag is on. A shell, SSH or command panel has no view control. | `CV-01` | Not built |
-| CONV-02 | The segmented control in the title bar and `Ctrl+Shift+T` change the view of the focused panel in one frame. | `CV-02` | Not built |
-| CONV-03 | A change of view does not change the size of the terminal and writes nothing to the agent. | `CV-02` | Not built |
-| CONV-04 | Horizon keeps the view for each agent kind through a restart. | `CV-03` | Not built |
-| CONV-05 | With the flag off, each panel shows the terminal and no view control, as before the feature. | `CV-04` | Not built |
-| CONV-06 | If the reader finds no conversation, the panel shows the terminal and one line with the reason. | `CV-05` | Not built |
+| CONV-01 | An agent panel of each of the seven agent kinds opens in the Conversation view when the flag is on. A shell, SSH or command panel has no view control. | `CV-01`, `panel_view_defaults_and_toggles_by_kind_and_flag`, `flag_on_shows_control_on_agent_panel_and_hides_on_shell_panel` | Not tested |
+| CONV-02 | The segmented control in the title bar and `Ctrl+Shift+T` change the view of the focused panel in one frame. | `toggle_view_by_titlebar_click_and_ctrl_shift_t_shortcut`, `CV-02` | Pass |
+| CONV-03 | A change of view does not change the size of the terminal and writes nothing to the agent. | `toggle_view_by_titlebar_click_and_ctrl_shift_t_shortcut`, `CV-02` | Pass |
+| CONV-04 | Horizon keeps the view for each agent kind through a restart. | `CV-03`, `runtime_state_round_trips_panel_view_and_migrates_legacy_snapshots`, `view_override_round_trips_through_runtime_state_snapshot` | Not tested |
+| CONV-05 | With the flag off, each panel shows the terminal and no view control, as before the feature. | `flag_off_hides_view_control_renders_terminal_and_never_starts_worker`, `CV-04` | Pass |
+| CONV-06 | If the reader finds no conversation, the panel shows the terminal and one line with the reason. | `fallback_reasons_fall_back_to_terminal_and_explain_in_tooltip`, `alternate_screen_round_trip_falls_back_to_terminal_and_restores_same_ids`, `CV-05` | Pass |
 
 ### Reader
 

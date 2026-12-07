@@ -1,0 +1,18 @@
+\x1b[38;2;255;255;255m\x1b[48;2;10;10;10m  \x1b[38;2;92;156;245m┃\x1b[38;2;255;255;255m\x1b[48;2;20;20;20m  \x1b[38;2;238;238;238mRead notes.txt and summarize tide pool habitats with a table and Python snippet.\x1b[38;2;255;255;255m    \x1b[48;2;10;10;10m
+
+     \x1b[38;2;128;128;128m→\x1b[38;2;255;255;255m \x1b[38;2;128;128;128mRead notes.txt \x1b[38;2;255;255;255m
+
+     \x1b[38;2;238;238;238mTide pools are small, temporary worlds carved into rocky shorelines, where seawater lingers between\x1b[38;2;255;255;255m
+     \x1b[38;2;238;238;238mtides and shelters a surprising variety of life.\x1b[38;2;255;255;255m
+
+     \x1b[38;2;238;238;238m┌──────────┬──────────┐\x1b[38;2;255;255;255m
+     \x1b[38;2;238;238;238m│ Organism │ Zone     │\x1b[38;2;255;255;255m
+     \x1b[38;2;238;238;238m├──────────┼──────────┤\x1b[38;2;255;255;255m
+     \x1b[38;2;238;238;238m│ Anemone  │ Low tide │\x1b[38;2;255;255;255m
+     \x1b[38;2;238;238;238m│ Barnacle │ High     │\x1b[38;2;255;255;255m
+     \x1b[38;2;238;238;238m└──────────┴──────────┘\x1b[38;2;255;255;255m
+
+     \x1b[38;2;157;124;216mdef\x1b[38;2;238;238;238m \x1b[38;2;130;170;255mcount_shells\x1b[38;2;238;238;238m(items):\x1b[38;2;255;255;255m
+     \x1b[38;2;238;238;238m    \x1b[38;2;157;124;216mreturn\x1b[38;2;238;238;238m \x1b[38;2;250;178;131mlen\x1b[38;2;238;238;238m(items)\x1b[38;2;255;255;255m
+
+• Working (7s • esc to interrupt)

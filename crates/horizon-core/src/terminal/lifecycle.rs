@@ -163,7 +163,7 @@ impl Terminal {
     /// Used for panels waiting on background startup or displaying a startup error
     /// without opening a PTY or spawning a process on the UI thread.
     #[must_use]
-    pub(crate) fn new_static(
+    pub fn new_static(
         rows: u16,
         cols: u16,
         scrollback_limit: usize,
@@ -224,6 +224,16 @@ impl Terminal {
             answered_query: false,
             child_exit_status: None,
         }
+    }
+
+    /// Append VT bytes into a PTY-less static terminal and bump its output
+    /// generation so incremental conversation streaming can be driven in tests.
+    pub fn feed_static_bytes(&self, bytes: &[u8]) {
+        if self.event_sender.is_some() || bytes.is_empty() {
+            return;
+        }
+        replay_live_bytes(&self.term, bytes);
+        self.output_wake.bump_generation();
     }
 
     /// Create an in-memory waiting terminal that buffers keystrokes and pastes

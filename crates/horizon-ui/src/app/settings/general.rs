@@ -286,6 +286,22 @@ pub(super) fn render_agents(ui: &mut Ui, config: &mut Config) -> bool {
                         .changed();
                     },
                 );
+
+                scope.setting_row(
+                    ui,
+                    "Conversation view for agent panels",
+                    "Show agent panels as a conversation by default, with a switch to the terminal in the title bar.",
+                    None,
+                    40.0,
+                    |ui| {
+                        changed |= widgets::toggle_switch(
+                            ui,
+                            &mut config.features.conversation_view,
+                            "Conversation view for agent panels",
+                        )
+                        .changed();
+                    },
+                );
             });
         }
         _ => {

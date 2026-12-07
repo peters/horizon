@@ -54,9 +54,15 @@ need a real window, a real agent or two machines.
 
    Result: one Horizon window is in view on the isolated desktop.
 
-2. Set **Settings > Conversation view for agent panels** to on.
+2. Set **Settings > Agents > Conversation view for agent panels** to on.
 
-   Result: the setting stays on after a restart of the candidate.
+   Result: open agent panels switch to Conversation view without a restart, and
+   the setting stays on after a restart of the candidate.
+
+   For offline smoke runs without signed-in agent accounts, run agent panels
+   with `scripts/conversation-smoke/replay_fixture.py --fixture <path>` against
+   committed synthetic captures under
+   `crates/horizon-conversation/tests/fixtures/terminal/`.
 
 3. Make one workspace in the demo project.
 
