@@ -4,6 +4,9 @@ use crate::{
     validate_sync_id,
 };
 
+/// Maximum number of unacknowledged upload chunks a device with `panel-file-upload-window-v1` may have in flight.
+pub const PANEL_FILE_UPLOAD_WINDOW: usize = 8;
+
 /// The hub and the home use the same sequence and length checks on an upload.
 #[derive(Debug, Default)]
 pub struct PanelUploadProgress {

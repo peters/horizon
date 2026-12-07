@@ -713,7 +713,7 @@ fn flush_outbound(ctx: &mut SubRun<'_>, sw: &mut Instant) -> bool {
     if dev_watch_opt.is_some_and(|w| send_payload(ctx.0, EnvelopePayload::DeviceWatch(w)).is_err()) {
         return false;
     }
-    if !file_out.into_iter().flatten().all(|p| send_payload(ctx.0, p).is_ok()) {
+    if !file_out.into_iter().all(|p| send_payload(ctx.0, p).is_ok()) {
         return false;
     }
     if due || persisted {

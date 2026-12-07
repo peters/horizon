@@ -4,8 +4,9 @@
 use std::time::Instant;
 
 use horizon_sync_protocol::{
-    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, EnvelopePayload, PanelFileChunk,
-    PanelFileUploadReply, validate_panel_file_path, validate_sync_id,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
+    DeviceRole, EnvelopePayload, PANEL_FILE_UPLOAD_WINDOW, PanelFileChunk, PanelFileUploadReply,
+    validate_panel_file_path, validate_sync_id,
 };
 
 use super::{SubRun, SyncSubscriber, send_payload};
@@ -20,6 +21,7 @@ use crate::sync::panel_upload_client::{
 pub(super) struct PanelFileTransfers {
     fetch_capable: bool,
     upload_capable: bool,
+    upload_window_capable: bool,
     fetch: SubscriberFileFetchState,
     upload: SubscriberFileUploadState,
 }
@@ -30,26 +32,31 @@ impl PanelFileTransfers {
         self.disconnected();
         self.fetch_capable = capabilities.iter().any(|c| c == CAPABILITY_PANEL_FILE_FETCH_V1);
         self.upload_capable = capabilities.iter().any(|c| c == CAPABILITY_PANEL_FILE_TRANSFER_V1);
+        self.upload_window_capable =
+            self.upload_capable && capabilities.iter().any(|c| c == CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1);
     }
 
     pub(super) fn disconnected(&mut self) {
-        (self.fetch_capable, self.upload_capable) = (false, false);
+        (self.fetch_capable, self.upload_capable, self.upload_window_capable) = (false, false, false);
         self.fetch.fail_all(PanelFileFetchError::Disconnected);
         self.upload.fail_all(PanelFileUploadError::Disconnected);
     }
 
-    /// End the transfers that timed out and take the messages that start a new transfer.
-    pub(super) fn take_outbound(&mut self, now: Instant) -> [Option<EnvelopePayload>; 2] {
+    /// End the transfers that timed out and take the messages that start or advance a transfer.
+    pub(super) fn take_outbound(&mut self, now: Instant) -> Vec<EnvelopePayload> {
         self.fetch.sweep_timeout(now);
         self.upload.sweep_timeout(now);
-        [
-            self.fetch
-                .take_outbound_request()
-                .map(EnvelopePayload::PanelFileRequest),
+        let mut out = Vec::new();
+        if let Some(req) = self.fetch.take_outbound_request() {
+            out.push(EnvelopePayload::PanelFileRequest(req));
+        }
+        out.extend(
             self.upload
-                .take_outbound_chunk(now)
+                .take_outbound_chunks(now)
+                .into_iter()
                 .map(EnvelopePayload::PanelFileUpload),
-        ]
+        );
+        out
     }
 }
 
@@ -135,10 +142,15 @@ impl SyncSubscriber {
         if st.panel_files.fetch.has_in_flight() {
             return Err(PanelFileUploadError::Busy);
         }
+        let window = if st.panel_files.upload_window_capable {
+            PANEL_FILE_UPLOAD_WINDOW
+        } else {
+            1
+        };
         let handle = st
             .panel_files
             .upload
-            .start(node_id, panel_id, file, DEFAULT_CLIENT_PANEL_FILE_TIMEOUT)?;
+            .start(node_id, panel_id, file, DEFAULT_CLIENT_PANEL_FILE_TIMEOUT, window)?;
         self.0.wake(st);
         Ok(handle)
     }
@@ -151,5 +163,6 @@ pub(super) fn apply_chunk(ctx: &mut SubRun<'_>, chunk: &PanelFileChunk) -> bool 
 
 pub(super) fn apply_upload_reply(ctx: &mut SubRun<'_>, reply: &PanelFileUploadReply) -> bool {
     let next = ctx.2.lock().panel_files.upload.on_reply(reply, Instant::now());
-    next.is_none_or(|chunk| send_payload(ctx.0, EnvelopePayload::PanelFileUpload(chunk)).is_ok())
+    next.into_iter()
+        .all(|chunk| send_payload(ctx.0, EnvelopePayload::PanelFileUpload(chunk)).is_ok())
 }
