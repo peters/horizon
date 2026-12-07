@@ -1,0 +1,212 @@
+# Conversation view of an agent panel
+
+- **Status:** Accepted (2026-12-07). The parts are built in sequence behind the
+  flag `features.conversation_view`.
+- **Scope:** `crates/horizon-conversation/`, the conversation body of a panel in
+  `crates/horizon-ui/src/app/panels/`, and the `conversation-v1` capability of
+  Device Sync.
+- **Contract:** [the conversation contract](conversation-contract.md) holds the
+  requirements `CONV-01` and up, with their checks and statuses.
+
+## Context
+
+An agent panel shows the terminal of the agent. A terminal is correct, but it
+is hard to read: tables are drawn with box characters, long text wraps at the
+terminal width, tool calls fill the screen, and an image is only a file path.
+
+A person reads the work of an agent as a conversation: a message, the answer,
+and a question that waits. Horizon must show that conversation as the default
+view of an agent panel. The terminal stays one click away.
+
+Three conditions limit the design:
+
+- Horizon shows many panels at the same time. A panel that does not change
+  must cost no work in a frame.
+- An away device must show the same conversation as the home workstation. A
+  correction of the reader must reach each device without a second
+  implementation.
+- The output of an agent is untrusted input.
+
+## Decisions
+
+### 1. Two views of one session
+
+An agent panel has two views of the same session: **Conversation** and
+**Terminal**. A segmented control in the title bar changes the view. The
+shortcut is `Ctrl+Shift+T`.
+
+- Conversation is the default view for the agent kinds Claude Code, Codex,
+  OpenCode, Agy, Kilo Code, Pi and Grok. Terminal is the only view of a shell
+  panel, an SSH panel and a command panel.
+- Horizon keeps the view of the person for each agent kind.
+- The terminal continues to run in the two views. A change of view does not
+  change the size of the terminal and sends nothing to the agent.
+- If the reader finds no conversation in the terminal, the panel shows the
+  terminal and one line that gives the reason. No text is lost.
+
+### 2. One reader crate, at the home workstation
+
+The crate `horizon-conversation` owns each step from terminal lines to blocks.
+It has no dependency on the UI and does no I/O.
+
+1. **A reader for each agent kind** finds the messages of the person, the text
+   of the agent, the tool calls, a question that waits and the status line.
+   The input is the last 2,000 lines of the terminal with their styles.
+2. **Each reader writes Markdown** (CommonMark with tables, fenced code and
+   task lists). A character from the terminal that has a meaning in Markdown
+   is written with an escape. A property test proves that plain text in gives
+   the same plain text out.
+3. **One Markdown step makes typed blocks** with `pulldown-cmark`: paragraph,
+   heading, list, quote, code, table and embed.
+4. **One step adds syntax token classes** to code, so each surface colors code
+   from the same tokens.
+
+The first source is the terminal, because it works for each agent kind. A
+later source can be the transcript file of an agent, which is Markdown
+already. A new source feeds step 3 and changes no surface.
+
+### 3. Blocks with stable IDs
+
+A conversation is a list of blocks: a person block, an agent block, a tool run
+and a question. The ID of a block is the absolute line number of the terminal
+log where the block starts.
+
+- A block above the first changed line keeps its ID and its content.
+- A reader pass reads only the tail again when the lines above did not change.
+- A surface keeps its layout for a block while the ID and the content are the
+  same.
+
+### 4. The desktop draws blocks with its own egui renderer
+
+Horizon does not use a ready-made Markdown widget. A ready-made widget lays out
+the full document in each frame and has no block model.
+
+- The reader runs on a worker thread. The UI thread only replaces one
+  immutable document with a newer one
+  ([the UI thread guide](ui-thread.md)).
+- The renderer draws only the blocks in view. It keeps the height of each
+  block and keeps the scroll position when a height changes.
+- The renderer keeps the text layout of a block. The key is the block ID, the
+  content, the wrap width, the zoom and the theme.
+- A panel that is not in view does no reader pass for the desktop.
+- The text column is at most 720 points wide and is in the center of the
+  panel.
+- There is no animation loop. The status line changes only when the terminal
+  changes.
+
+### 5. An away device gets the same blocks
+
+Device Sync gets a new capability, `conversation-v1`. A home workstation that
+has the capability sends the blocks of a panel to an away device that asks for
+them: a revision number, the new and changed blocks by ID, the removed IDs and
+the status line.
+
+- An away device draws the blocks with its own renderer. It has no reader.
+- An away device without the capability, or a home workstation without it,
+  uses the terminal mirror as before.
+- The limits of the terminal mirror apply: a bounded message size, a bounded
+  rate and bounded text lengths. The sync contract gets a requirement for each
+  new rule.
+
+### 6. The composer
+
+The conversation view has a text field below the conversation.
+
+- `Enter` sends. `Shift+Enter` adds a line. The field grows to 8 lines.
+- The crate decides what a send writes to the terminal: one line and a
+  carriage return, or a bracketed paste for more than one line, with the paths
+  of attached files before the text. Each surface calls the same function.
+- A person can attach files: a file picker, a drop on the panel, or an image
+  from the clipboard. The limits are 10 files and 20 MB for each file. The
+  files go through the panel file path that exists.
+- `/` opens the command list of the agent.
+- A model control shows the model and the effort level.
+- While the agent works, the send button is a stop button. It sends the
+  interrupt key of the agent.
+- When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
+- A prompt that waits for permission shows as a card above the field, with the
+  full command and the keys `1`, `2` and `3`.
+
+### 7. Embeds are the extension point
+
+An embed is a block with a kind, an asset reference, a size and a fallback
+text.
+
+1. The crate finds an embed: an attached file, a file path in a tool call or
+   an image in Markdown.
+2. The block reserves its space from the size before the content is there.
+3. A surface gets the content only when the block is in view, through the
+   panel file path.
+4. A surface has one small drawer for each kind. An unknown kind shows the
+   fallback: the file name and an **Open** control.
+
+The first kind is `image`. A later kind, for example a document page, adds a
+drawer and no new message type.
+
+### 8. Tool calls stay closed
+
+A run of tool calls shows as one row, `N tool calls`. A click opens the list.
+The status line tells what the agent does now. A setting shows each tool call
+as a row.
+
+## Trust boundary
+
+The text of an agent is untrusted input. The rules are in
+[the conversation boundary](../review/trust-boundaries/conversation.md). In
+short:
+
+- The reader has fixed limits for lines, blocks, text length, table size and
+  nesting depth. Input above a limit is cut, not refused.
+- Horizon never gets an image or other content from the network because a
+  conversation names it. An embed can only name a file that the panel file
+  path permits.
+- A link opens only with the `https` scheme, and only when the person clicks
+  it.
+- Text from a conversation is never a command. Only the composer writes to the
+  terminal.
+
+## Performance targets
+
+Each target has a workload that can be repeated and a requirement in the
+contract.
+
+| Workload | Target |
+|---|---|
+| 12 conversation panels in view, no change | less than 0.5 ms more for each frame, in total |
+| One panel that streams an answer | less than 1 ms for each frame |
+| One reader pass of 2,000 lines | less than 5 ms |
+| A scroll through 10,000 blocks | no frame above the frame budget |
+| A change between the two views | one frame |
+| A pointer move outside a conversation | no work in the conversation |
+
+## Verification
+
+The feature has three levels of checks. Each requirement in
+[the conversation contract](conversation-contract.md) names its check.
+
+1. **Fixture tests.** The crate has recorded terminal text for each agent kind
+   and the expected blocks for each file. The tests run in CI on Linux and
+   macOS.
+2. **Property and limit tests.** Random text keeps its content through the
+   Markdown step. Input above each limit is cut and does not stop the reader.
+3. **Smoke procedures with real agents.**
+   [The conversation view procedure](../testing/procedures/conversation-view.md)
+   runs each agent kind in an isolated desktop, in the dark theme and the
+   light theme, and compares the window with the design. A cross-machine run
+   proves the `conversation-v1` capability between Linux and macOS.
+
+A change to the crate, the renderer or the capability must keep each
+requirement that has the status Pass.
+
+## Rollout
+
+1. The crate, the model and the flag (off).
+2. The readers, the Markdown step, the renderer and the composer.
+3. The panel integration, the capability, images.
+4. The flag changes to on after the smoke procedure passes for each agent
+   kind.
+
+## Not in this record
+
+- A transcript file as the source.
+- Embed kinds other than `image`.
