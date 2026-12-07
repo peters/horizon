@@ -34,6 +34,9 @@ keywords = [
 license = "MIT"
 repository = "https://github.com/smithay/smithay-clipboard"
 
+[lints]
+workspace = true
+
 [features]
 default = ["dlopen"]
 dlopen = ["wayland-backend/dlopen"]
