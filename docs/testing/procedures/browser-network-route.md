@@ -297,7 +297,7 @@ apply instead of opening the panel direct.
 
 ### 6.10 R10 — Edit the routes in the Settings window
 
-1. Open the Settings window, tab `General`, and scroll to
+1. Open the Settings window, select `Browsers`, and scroll to
    `Browser network routes`.
 
    Result: The section shows the rows `fixture` and `tls-only` with their

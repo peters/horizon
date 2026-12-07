@@ -65,7 +65,7 @@ now.
 
 ### 6.1 RUA-1 — Default is off
 
-1. Open Settings > General > Features.
+1. Open Settings > Agents > Local agents.
 
    Result: "Restart agent panels after an agent update" is clear.
 

@@ -1,4 +1,4 @@
-//! Remote browsers tab: provider readiness, credential entry and the portable
+//! Browsers section of Settings: provider readiness, credential entry and the portable
 //! profile. Values typed here go straight into the credential workbench and
 //! are never written to the YAML buffer, the config file, the process
 //! environment or an exported profile.
@@ -23,7 +23,7 @@ use crate::theme;
 const MAX_NOTICES: usize = 8;
 
 /// Identity of one text buffer: the row plus the exact destination a value
-/// typed there would be sent to. The YAML tab can change a provider's
+/// typed there would be sent to. The Advanced section can change a provider's
 /// endpoint or a binding's store and slot while a draft is pending; a draft
 /// belongs to the destination it was typed for and is scrubbed, never
 /// rebound, when that destination changes.
@@ -97,7 +97,7 @@ impl CredentialInputs {
     }
 
     /// Scrub every draft whose row or destination is no longer in the parsed
-    /// configuration, so a provider removed or rebound in the YAML tab (or
+    /// configuration, so a provider removed or rebound in the Advanced section (or
     /// by Reset) never keeps a secret that could reappear later.
     fn retain_current(&mut self, config: &Config) {
         let current: std::collections::BTreeSet<InputKey> = config
@@ -255,7 +255,7 @@ pub(super) fn render(
             super::dim_label(
                 ui,
                 "No remote device services are configured. Import a portable profile above or add a \
-                 browser.remote section in the YAML tab; see docs/architecture/remote-browser-sessions.md \
+                 browser.remote section under Advanced; see docs/architecture/remote-browser-sessions.md \
                  for the schema.",
             );
         });

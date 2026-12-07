@@ -558,7 +558,7 @@ fn run_remote_profile_command(config_path: &std::path::Path, command: &RemotePro
         {
             Ok(summary) => {
                 println!(
-                    "imported {} into {}: {}; enter this computer's credentials in Settings > Remote browsers",
+                    "imported {} into {}: {}; enter this computer's credentials in Settings > Browsers",
                     path.display(),
                     config_path.display(),
                     remote_profile::summary_line(&summary)

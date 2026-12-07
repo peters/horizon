@@ -13,7 +13,7 @@ Two halves, run on two computers:
                          --export-config` (Horizon keeps them in
                          `settings.sqlite`, not in a YAML file), binds each
                          credential reference to this computer's OS store (the
-                         same binding the Settings > Remote browsers row adds),
+                         same binding the Settings > Browsers row adds),
                          writes that bound copy where the first start imports
                          it, enters the credential into the OS store,
                          starts Horizon, drives one target through the public
@@ -478,7 +478,7 @@ def store_has_items(keychain: str | None) -> bool | None:
 
 def bind_references(document: str) -> tuple[str, dict]:
     """Add this computer's bindings under the imported provider, exactly as
-    the Settings > Remote browsers row does when "OS credential store" is
+    the Settings > Browsers row does when "OS credential store" is
     chosen for an unbound reference: `store: os_keychain`, slot
     `remote-browser/<provider>/<reference>`. The input is the YAML that
     `horizon --export-config` writes, so the provider block is located by its

@@ -447,7 +447,11 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     toolbar in `sidebar/toolbar.rs` (its Menu in
     `sidebar/toolbar/buttons.rs`), and the described Menu rows in
     `sidebar/rich_menu.rs`
-  - `settings`: settings editor state and save/apply flows
+  - `settings`: settings editor state and save/apply flows (`settings/shell.rs`
+    owns the wide/narrow shell and section dispatch, `settings/menu.rs` owns
+    section metadata, search filtering, side menu, and narrow chip bar, and
+    `settings/widgets.rs` owns shared cards, rows, switches, and segmented
+    choices)
   - `session`: startup bootstrap and session catalog/rebind flows, with startup
     result types in `session/types.rs` and loading/recovery rendering in
     `session/loading.rs`
@@ -645,7 +649,7 @@ and credential logic must not be copied into either transport or UI rendering.
 Long-term identities live in private per-device files managed by
 `castctl_airplay::PairingStore` (pinned from `peters/castctl`), separate from
 YAML and temporary PINs. Its file lease spans authentication, streaming and
-teardown; forgetting uses the same lease. Settings Remote Devices and MCP
+teardown; forgetting uses the same lease. Settings Devices and MCP
 `paired`/`forget` share the host casting state, including busy checks and
 metadata refresh. The settings leaf module only renders metadata and collects
 actions.

@@ -474,7 +474,7 @@ impl Config {
     /// tool that does not read the store.
     ///
     /// Horizon never reads the file that this writes. A person changes a setting
-    /// in the Settings window, or in the YAML tab of that window.
+    /// in the Settings window, or in the Advanced section of that window.
     ///
     /// The settings come from the store only, never from a YAML copy, so an
     /// export can never replace a copy before the start that imports it. An

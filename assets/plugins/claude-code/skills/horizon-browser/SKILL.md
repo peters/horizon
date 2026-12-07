@@ -350,7 +350,7 @@ and one returned `reference`. This checks only the exact retired allocation
 at its original provider. Active, unidentified, or uncertain sessions retain
 their holds. Repeated reconciliation is safe; never infer release from an
 empty panel list or account-wide session counts. The user can also reconcile
-in Settings > Remote browsers.
+in Settings > Browsers.
 
 ## Provider discovery and usage
 
