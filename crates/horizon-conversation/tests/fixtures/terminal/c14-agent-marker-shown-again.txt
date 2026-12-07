@@ -1,0 +1,16 @@
+❯ Check the parser stability and run the test suite.
+
+● Bash(scripts/checks.sh logic)
+  ⎿  \x1b[32m0022\x1b[0m C1..C13 pass
+
+● All checks pass and the running tool stays in place while its marker blinks.
+  No block above moves when a redraw clears the marker cell.
+
+  Next I will verify the simulator frames.
+
+✻ Working… (5s)
+
+────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts · Opus 4 · 22% context

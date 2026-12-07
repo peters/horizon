@@ -1,0 +1,19 @@
+earlier output line one from scrolled history
+earlier output line two from scrolled history
+
+❯ Run the formatter and inspect the diff.
+
+● Read(crates/tide-core/src/table.rs)
+  ⎿  Read 120 lines
+
+● Bash(git diff --stat -- crates/tide-core/src/table.rs crates/tide-core/src/zone.rs)
+  ⎿  2 files changed, 140 insertions(+)
+
+✻ Worked for 42s
+
+✽ Thinking…
+
+────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts

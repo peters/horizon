@@ -1,0 +1,10 @@
+  ❯ Please describe the sample parcel.
+
+  The sample parcel is ready.
+  │ Handle with care.
+  │ Keep it dry.
+
+╭──────────────────────────────────────────────────────────────╮
+│ ❯ Unsent sample draft                                        │
+│   Text that wraps to the next row.                           │
+╰─ sample model ────────────────────────────────────────────────╯

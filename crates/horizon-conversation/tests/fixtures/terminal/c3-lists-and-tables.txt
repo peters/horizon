@@ -1,0 +1,16 @@
+❯ Summarize the layout checks and token table.
+
+● Here is the checklist:
+
+  - Keep 16 pt horizontal padding on body text
+  - Limit person shapes to 85 percent width
+  - Group consecutive tool rows with thin dividers
+
+  | Token | Dark | Light |
+  | --- | --- | --- |
+  | background | #070A10 | #F3F0EA |
+
+────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts

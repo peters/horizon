@@ -1,0 +1,20 @@
+❯ Describe the sample parcel and read note.txt.
+
+The sample parcel is ready.
+
+\x1b[2m│\x1b[0m Handle with care.
+\x1b[2m│\x1b[0m Keep it dry.
+
+│ Field │ Value │
+│ State │ Ready │
+
+┃ ◆ Read note.txt
+┃   \x1b[32mHandle with care.\x1b[0m
+
+Done checking note.txt:
+  > Quoted follow-up stays in reply.
+
+────────────────────────────────────────────────────────────────
+❯\x20
+────────────────────────────────────────────────────────────────
+  ? for shortcuts · ⇣ 1.2k tokens

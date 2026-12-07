@@ -1,0 +1,11 @@
+←  ☒ Shore  ☒ Color  ✔ Submit  →
+
+Review your answers
+
+ ● Which shore?
+   → North
+ ● Which color?
+   → Blue
+
+❯ 1. Submit answers
+  2. Cancel

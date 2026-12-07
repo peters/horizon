@@ -1,0 +1,16 @@
+[package]
+name = "horizon-conversation"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Typed conversation block model and delta helpers for agent panels, with no UI or I/O"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true

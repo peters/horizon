@@ -1,0 +1,13 @@
+❯ How do I run the fixture?
+
+● Run it like this:
+
+  setup(config)
+  run()
+
+  Then check the logs.
+
+────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts · Opus 4 · 22% context

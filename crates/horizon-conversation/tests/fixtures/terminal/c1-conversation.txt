@@ -1,0 +1,53 @@
+╭──────────────────────────────────────────────────────────────────────────╮
+│ ✻ Welcome to Claude Code!                                                │
+│   /help for help, /status for your current setup                         │
+│   cwd: /work/sample-project                                              │
+╰──────────────────────────────────────────────────────────────────────────╯
+
+❯ Check why the reconnect backoff stalls after a clean server shutdown and verify the fix.
+
+● I inspected the session state machine and found that the reconnect timer was not reset after the transport reported a
+  clean goodbye frame from the home server, which caused the next connection attempt to wait for the full maximum delay
+  window before opening a new socket.
+
+  I updated **SessionEngine** so that `handleDisconnect` resets the retry counter when the close reason is clean, while
+  preserving exponential backoff for transient network drops.
+
+● Bash(cargo test --package sample-sync-protocol -- --nocapture)
+  ⎿  \x1b[32mCompiling\x1b[0m sample-sync-protocol v0.4.0 (/work/sample-project/crates/sync)
+     \x1b[32mFinished\x1b[0m test [unoptimized + debuginfo] target(s) in 1.42s
+     running 24 tests
+     test codec::frame_roundtrip ... \x1b[32mok\x1b[0m
+     test codec::rejects_oversized_header ... \x1b[32mok\x1b[0m
+     test codec::unknown_field_ignored ... \x1b[32mok\x1b[0m
+     test pairing::normalizes_code ... \x1b[32mok\x1b[0m
+     test pairing::rejects_short_code ... \x1b[32mok\x1b[0m
+     test session::initial_handshake ... \x1b[32mok\x1b[0m
+     test session::clean_shutdown_resets_backoff ... \x1b[32mok\x1b[0m
+     test session::network_drop_increases_backoff ... \x1b[32mok\x1b[0m
+     test session::caps_backoff_at_maximum ... \x1b[32mok\x1b[0m
+     test session::resubscribes_with_cursor ... \x1b[32mok\x1b[0m
+     test mirror::applies_line_batch ... \x1b[32mok\x1b[0m
+     test mirror::drops_stale_epoch ... \x1b[32mok\x1b[0m
+     test mirror::requests_gap_sync ... \x1b[32mok\x1b[0m
+     test mirror::prepends_scrollback_page ... \x1b[32mok\x1b[0m
+     test mirror::caps_total_bytes ... \x1b[32mok\x1b[0m
+     test input::preserves_fifo_order ... \x1b[32mok\x1b[0m
+     test input::enforces_queue_limit ... \x1b[32mok\x1b[0m
+     test input::retries_after_reconnect ... \x1b[32mok\x1b[0m
+     test board::groups_needs_you_first ... \x1b[32mok\x1b[0m
+     test board::sorts_within_group ... \x1b[32mok\x1b[0m
+     test board::hides_empty_workspaces ... \x1b[32mok\x1b[0m
+     test prompt::clears_on_prompt_change ... \x1b[32mok\x1b[0m
+     test prompt::rejects_empty_reply ... \x1b[32mok\x1b[0m
+     test prompt::sanitizes_control_chars ... \x1b[32mok\x1b[0m
+     test result: \x1b[32mok\x1b[0m. 24 passed; 0 failed; 0 ignored
+     \x1b[36mSummary:\x1b[0m all protocol checks green
+     elapsed: 0.18s
+
+● All 24 checks pass and clean disconnects now reconnect immediately. Ready for review whenever you are.
+
+────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts · Opus 4 · 18% context

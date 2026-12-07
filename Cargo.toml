@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/horizon-browser-routines",
+    "crates/horizon-conversation",
     "crates/horizon-core",
     "crates/horizon-hub",
     "crates/horizon-pty-tap",

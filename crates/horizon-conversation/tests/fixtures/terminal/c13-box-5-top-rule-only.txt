@@ -1,0 +1,8 @@
+❯ Run the parser checks and verify the input box is dropped.
+
+● I am running the logic check suite on the conversation parser.
+
+● Bash(scripts/checks.sh logic)
+  ⎿  \x1b[32m0022\x1b[0m C1..C12 pass
+
+────────────────────────────────────────────────────────────────────────────

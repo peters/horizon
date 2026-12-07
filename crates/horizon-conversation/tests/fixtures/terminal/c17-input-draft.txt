@@ -1,0 +1,35 @@
+❯ Reply with only the word ok.
+
+● ok
+
+✻ Crunched for 1s · done 6:18 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ e? https://example.com/billing/0000-AAAA-BBBB and a second sentence that is long enough to wrap
+  onto another line of the input box
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
+  Now using usage credits /rc

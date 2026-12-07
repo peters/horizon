@@ -1,0 +1,49 @@
+  \x1b[38;2;99;168;248m>_ \x1b[1m\x1b[39mOpenAI Codex\x1b[0;2m (v0.174.0)\x1b[0m
+     \x1b[2m/home/demo/codex\x1b[0m
+
+\x1b[38;2;238;238;238m\x1b[48;2;68;68;68m
+\x1b[1;2m› \x1b[0m\x1b[38;2;238;238;238m\x1b[48;2;68;68;68mRead notes.txt with your file read tool. Then reply in markdown with: one paragraph of at least 60 words
+  about tide pools, a bullet list of three items, a numbered list of two items, a table with two columns and
+  three rows, a two-line blockquote, and a code block of three lines of Python. Do not edit any file.
+
+\x1b[39m\x1b[49m
+\x1b[2m▸ Worked for 12s • 8:52 PM
+\x1b[0m
+\x1b[2m• \x1b[0mWhen the tide retreats from a rocky shore, seawater stays behind in hollows that keep small animals
+  submerged until the sea returns. A pool barely wider than your hand can hold a grazing limpet and a sea
+  anemone with its tentacles spread. Over a sunny afternoon, evaporation can make the water saltier, while a
+  passing shower can freshen it. When the tide rises again, waves mix the pool with the sea and bring tiny
+  drifting animals within reach of the anemone.
+
+  \x1b[38;2;148;226;213m• \x1b[39mLook for pale grazing trails in the thin film of algae on a rock.
+  \x1b[38;2;148;226;213m• \x1b[39mWatch a submerged barnacle sweep its feathery legs through the water.
+  \x1b[38;2;148;226;213m• \x1b[39mFollow a moving snail shell to see whether a hermit crab peeks out.
+
+  \x1b[38;5;12m1. \x1b[39mChoose one patch of the pool and count the animals you can see.
+  \x1b[38;5;12m2. \x1b[39mWatch the same patch for a minute, then count again as more animals stir.
+
+\x1b[1m\x1b[38;2;249;226;175m   Animal        Where to look
+\x1b[0m  \x1b[2m━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━\x1b[0m
+   Limpet        On an exposed rock face
+  \x1b[2m────────────  ──────────────────────────\x1b[0m
+   Shore crab    In the shadow of a ledge
+  \x1b[2m────────────  ──────────────────────────\x1b[0m
+   Shrimp        Among strands of seaweed
+
+\x1b[38;2;245;194;231m  > For a moment the pool holds a patch of sky.\x1b[39m
+\x1b[38;2;245;194;231m  > A shrimp flicks its tail, and the clouds ripple.\x1b[39m
+
+  \x1b[38;2;205;214;244mcounts \x1b[38;2;148;226;213m=\x1b[38;2;205;214;244m \x1b[38;2;147;153;178m{\x1b[38;2;166;227;161m"limpets"\x1b[38;2;147;153;178m:\x1b[38;2;205;214;244m \x1b[38;2;250;179;135m4\x1b[38;2;147;153;178m,\x1b[38;2;205;214;244m \x1b[38;2;166;227;161m"shore crabs"\x1b[38;2;147;153;178m:\x1b[38;2;205;214;244m \x1b[38;2;250;179;135m2\x1b[38;2;147;153;178m,\x1b[38;2;205;214;244m \x1b[38;2;166;227;161m"shrimp"\x1b[38;2;147;153;178m:\x1b[38;2;205;214;244m \x1b[38;2;250;179;135m3\x1b[38;2;147;153;178m}\x1b[39m
+  \x1b[38;2;205;214;244mtotal \x1b[38;2;148;226;213m=\x1b[38;2;205;214;244m \x1b[38;2;250;179;135msum\x1b[38;2;147;153;178m(\x1b[38;2;137;180;250mcounts\x1b[38;2;148;226;213m.\x1b[38;2;137;180;250mvalues\x1b[38;2;147;153;178m())\x1b[39m
+  \x1b[38;2;250;179;135mprint\x1b[38;2;147;153;178m(\x1b[38;2;166;227;161mf"\x1b[38;2;147;153;178m{\x1b[38;2;205;214;244mtotal\x1b[38;2;147;153;178m}\x1b[38;2;166;227;161m animals spotted"\x1b[38;2;147;153;178m)\x1b[39m
+
+
+
+
+\x1b[38;2;128;128;128m──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+\x1b[1m\x1b[38;2;255;178;66m›\x1b[0m this is a draft that I have not sent yet and it is long enough to wrap onto a second line of the input box
+  for sure
+\x1b[38;2;128;128;128m──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+\x1b[39m  \x1b[38;2;246;226;183mGPT-6.2-Astra max ultrafast\x1b[39m · \x1b[38;2;242;181;144mContext 93% left\x1b[39m · \x1b[38;2;171;223;167m/home/demo/codex\x1b[39m ·
+  \x1b[38;2;233;144;169mweekly 27% left\x1b[39m · \x1b[38;2;148;153;174m0.174.0\x1b[39m · \x1b[38;2;242;181;144m258K window\x1b[39m · \x1b[38;2;242;181;144mContext 7% used\x1b[39m · \x1b[38;2;200;169;238mUltrafast\x1b[39m
+                                                                                    ⚠ \x1b[38;2;196;167;103m2 warnings\x1b[39m · \x1b[1mf2\x1b[0m to view
