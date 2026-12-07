@@ -1,0 +1,44 @@
+❯ Call AskUserQuestion exactly once with two questions. Q1: question "Which color?", header "Color",
+  multiSelect false, options "Red" (description "Warm"), "Blue" (description "Cold"). Q2: question "Which
+  sizes?", header "Size", multiSelect true, options "Small" (description "S"), "Large" (description "L").
+  Then reply with only the answers.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Color  ☐ Size  ✔ Submit  →
+
+Which sizes?
+
+❯ 1. [ ] Small
+         S
+  2. [ ] Large
+         L
+  3. [ ] Type something
+     Submit
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

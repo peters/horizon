@@ -1,0 +1,8 @@
+\x1b[48;2;223;231;236m                                                                \x1b[49m
+\x1b[48;2;223;231;236m \x1b[38;2;59;63;65mPlease describe the sample parcel.\x1b[39m                             \x1b[49m
+\x1b[48;2;223;231;236m                                                                \x1b[49m
+
+ The sample parcel is ready.                                   \x20
+                                                               \x20
+ \x1b[38;2;103;113;118m│ \x1b[39m\x1b[38;2;103;113;118m\x1b[3mHandle with care.\x1b[23m                                           \x20
+ \x1b[38;2;103;113;118m│ \x1b[39m\x1b[38;2;103;113;118m\x1b[3mKeep it dry.\x1b[23m\x1b[39m                                                \x20

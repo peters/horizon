@@ -1175,6 +1175,25 @@ workspaces:
     }
 
     #[test]
+    fn conversation_view_defaults_disabled_and_round_trips() {
+        assert!(!FeaturesConfig::default().conversation_view);
+        assert!(!Config::default().features.conversation_view);
+
+        let missing_section = Config::from_yaml("appearance:\n  theme: dark\n").expect("config should deserialize");
+        assert!(!missing_section.features.conversation_view);
+
+        let missing_field =
+            Config::from_yaml("features:\n  sidebar_accordion: true\n").expect("config should deserialize");
+        assert!(!missing_field.features.conversation_view);
+
+        let enabled = Config::from_yaml("features:\n  conversation_view: true\n").expect("config should deserialize");
+        assert!(enabled.features.conversation_view);
+        let yaml = enabled.to_yaml().expect("config should serialize");
+        let round_tripped = Config::from_yaml(&yaml).expect("serialized config should deserialize");
+        assert!(round_tripped.features.conversation_view);
+    }
+
+    #[test]
     fn default_config_includes_one_pi_preset() {
         let config = Config::default();
         let pi_presets: Vec<_> = config

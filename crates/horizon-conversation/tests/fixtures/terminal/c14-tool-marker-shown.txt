@@ -1,0 +1,14 @@
+❯ Check the parser stability and run the test suite.
+
+● Read(crates/tide-core/src/table.rs)
+  ⎿  Read 92 lines (lines 1 to 92)
+     \x1b[90m 18\x1b[0m  static func parse(lines: [String], baseLineNo: UInt64 = 0) -> ConversationDocument {
+
+● Bash(scripts/checks.sh logic)
+
+✻ Working… (3s)
+
+────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts · Opus 4 · 22% context

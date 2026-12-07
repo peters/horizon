@@ -2108,6 +2108,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "horizon-conversation"
+version = "0.2.7"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "horizon-core"
 version = "0.2.7"
 dependencies = [

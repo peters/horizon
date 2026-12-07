@@ -6,6 +6,7 @@ MAX_LINES=1000
 ALLOW_PATTERN='#\[allow\(clippy::too_many_lines\)\]'
 SOURCE_DIRS=(
   "$ROOT_DIR/crates/horizon-browser-routines/src"
+  "$ROOT_DIR/crates/horizon-conversation/src"
   "$ROOT_DIR/crates/horizon-core/src"
   "$ROOT_DIR/crates/horizon-hub/src"
   "$ROOT_DIR/crates/horizon-pty-tap/src"

@@ -1,0 +1,49 @@
+\x1b[38;2;255;255;255m\x1b[48;2;10;10;10m  \x1b[38;2;92;156;245m┃\x1b[38;2;255;255;255m\x1b[48;2;20;20;20m  \x1b[38;2;238;238;238mwords about tide pools, a bullet list of three items, a numbered list of two items, a table with two \x1b[38;2;255;255;255m  \x1b[48;2;10;10;10m
+  \x1b[38;2;92;156;245m┃\x1b[38;2;255;255;255m\x1b[48;2;20;20;20m  \x1b[38;2;238;238;238mcolumns and three rows, a two-line blockquote, and a code block of three lines of Python. Do not edit \x1b[38;2;255;255;255m \x1b[48;2;10;10;10m
+  \x1b[38;2;92;156;245m┃\x1b[38;2;255;255;255m\x1b[48;2;20;20;20m  \x1b[38;2;238;238;238many file.\x1b[38;2;255;255;255m                                                                                              \x1b[48;2;10;10;10m
+  \x1b[38;2;92;156;245m┃\x1b[38;2;255;255;255m\x1b[48;2;20;20;20m                                                                                                         \x1b[48;2;10;10;10m
+
+     \x1b[38;2;128;128;128m→\x1b[38;2;255;255;255m \x1b[38;2;128;128;128mRead notes.txt \x1b[38;2;255;255;255m
+
+     \x1b[38;2;245;167;66m+ Thought: 89ms\x1b[38;2;255;255;255m
+
+     \x1b[38;2;238;238;238mTide pools are small, temporary worlds carved into rocky shorelines, where seawater lingers between \x1b[38;2;255;255;255m
+     \x1b[38;2;238;238;238mtides and shelters a surprising variety of life. Anemones unfurl their tentacles, hermit crabs shuffle \x1b[38;2;255;255;255m
+     \x1b[38;2;238;238;238mbetween borrowed shells, and barnacles filter tiny particles from each returning wave. Because the \x1b[38;2;255;255;255m
+     \x1b[38;2;238;238;238mpools warm and cool with the sun, and their saltiness shifts as freshwater drips in, the creatures \x1b[38;2;255;255;255m
+     \x1b[38;2;238;238;238mliving there must endure harsh, rapidly changing conditions. These pockets also function as natural \x1b[38;2;255;255;255m
+     \x1b[38;2;238;238;238mnurseries for juvenile fish, crabs, and mollusks before they move into the open ocean. Exploring a \x1b[38;2;255;255;255m
+     \x1b[38;2;238;238;238mtide pool rewards patience and careful observation, revealing delicate balances between exposure, tide,\x1b[38;2;255;255;255m
+     \x1b[38;2;238;238;238m and the resilience of intertidal organisms.\x1b[38;2;255;255;255m
+
+     \x1b[38;2;250;178;131m- \x1b[38;2;238;238;238mAnemones sway gently in the calm water\x1b[38;2;255;255;255m
+     \x1b[38;2;250;178;131m- \x1b[38;2;238;238;238mHermit crabs trade shells as they grow\x1b[38;2;255;255;255m
+     \x1b[38;2;250;178;131m- \x1b[38;2;238;238;238mBarnacles filter food whenever the tide returns\x1b[38;2;255;255;255m
+
+     \x1b[38;2;250;178;131m1. \x1b[38;2;238;238;238mObserve quietly to avoid disturbing the inhabitants.\x1b[38;2;255;255;255m
+     \x1b[38;2;250;178;131m2. \x1b[38;2;238;238;238mReturn creatures and rocks to their original places.\x1b[38;2;255;255;255m
+
+     \x1b[38;2;128;128;128m┌───────────────────────────────────────────────┬─────────────────────────────────────────────────────┐\x1b[38;2;255;255;255m
+     \x1b[38;2;128;128;128m│\x1b[1m\x1b[38;2;157;124;216mZone\x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;10;10;10m                                           \x1b[38;2;128;128;128m│\x1b[1m\x1b[38;2;157;124;216mCommon Life\x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;10;10;10m                                          \x1b[38;2;128;128;128m│\x1b[38;2;255;255;255m
+     \x1b[38;2;128;128;128m├───────────────────────────────────────────────┼─────────────────────────────────────────────────────┤\x1b[38;2;255;255;255m
+     \x1b[38;2;128;128;128m│\x1b[38;2;238;238;238mHigh tide line\x1b[38;2;255;255;255m                                 \x1b[38;2;128;128;128m│\x1b[38;2;238;238;238mBarnacles, limpets\x1b[38;2;255;255;255m                                   \x1b[38;2;128;128;128m│\x1b[38;2;255;255;255m
+     \x1b[38;2;128;128;128m├───────────────────────────────────────────────┼─────────────────────────────────────────────────────┤\x1b[38;2;255;255;255m
+     \x1b[38;2;128;128;128m│\x1b[38;2;238;238;238mMid intertidal\x1b[38;2;255;255;255m                                 \x1b[38;2;128;128;128m│\x1b[38;2;238;238;238mCrabs, mussels\x1b[38;2;255;255;255m                                       \x1b[38;2;128;128;128m│\x1b[38;2;255;255;255m
+     \x1b[38;2;128;128;128m├───────────────────────────────────────────────┼─────────────────────────────────────────────────────┤\x1b[38;2;255;255;255m
+     \x1b[38;2;128;128;128m│\x1b[38;2;238;238;238mLow tide pools\x1b[38;2;255;255;255m                                 \x1b[38;2;128;128;128m│\x1b[38;2;238;238;238mAnemones, small fish\x1b[38;2;255;255;255m                                 \x1b[38;2;128;128;128m│\x1b[38;2;255;255;255m
+     \x1b[38;2;128;128;128m└───────────────────────────────────────────────┴─────────────────────────────────────────────────────┘\x1b[38;2;255;255;255m
+
+     \x1b[38;2;128;128;128m│\x1b[38;2;255;255;255m \x1b[3m\x1b[38;2;238;238;238mThe tide pulls back and reveals a hidden world among the rocks.\x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;10;10;10m
+     \x1b[38;2;128;128;128m│\x1b[38;2;255;255;255m \x1b[3m\x1b[38;2;238;238;238mEach pool holds a quiet, self-contained ecosystem waiting to be noticed.\x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;10;10;10m
+
+     \x1b[3m\x1b[38;2;157;124;216mfor\x1b[0m\x1b[38;2;238;238;238m\x1b[48;2;10;10;10m \x1b[38;2;224;108;117mcreature\x1b[38;2;238;238;238m \x1b[38;2;86;182;194min\x1b[38;2;238;238;238m [\x1b[38;2;127;216;143m"anemone"\x1b[38;2;238;238;238m, \x1b[38;2;127;216;143m"crab"\x1b[38;2;238;238;238m, \x1b[38;2;127;216;143m"barnacle"\x1b[38;2;238;238;238m]:\x1b[38;2;255;255;255m
+     \x1b[38;2;238;238;238m    \x1b[38;2;224;108;117mprint\x1b[38;2;238;238;238m(\x1b[38;2;127;216;143mf"Found a \x1b[38;2;86;182;194m{\x1b[38;2;224;108;117mcreature\x1b[38;2;86;182;194m}\x1b[38;2;127;216;143m in the pool"\x1b[38;2;238;238;238m)\x1b[38;2;255;255;255m
+
+     \x1b[38;2;92;156;245m▣ \x1b[38;2;255;255;255m \x1b[38;2;238;238;238mBuild\x1b[38;2;128;128;128m · Big Pickle · 8.2s\x1b[38;2;255;255;255m
+
+  \x1b[38;2;92;156;245m┃\x1b[38;2;255;255;255m\x1b[48;2;30;30;30m                                                                                                         \x1b[48;2;10;10;10m
+  \x1b[38;2;92;156;245m┃\x1b[38;2;255;255;255m\x1b[48;2;30;30;30m                                                                                                         \x1b[48;2;10;10;10m
+  \x1b[38;2;92;156;245m┃\x1b[38;2;255;255;255m\x1b[48;2;30;30;30m                                                                                                         \x1b[48;2;10;10;10m
+  \x1b[38;2;92;156;245m┃\x1b[38;2;255;255;255m\x1b[48;2;30;30;30m  \x1b[38;2;92;156;245mBuild\x1b[38;2;255;255;255m \x1b[38;2;128;128;128m·\x1b[38;2;255;255;255m \x1b[38;2;238;238;238mBig Pickle\x1b[38;2;255;255;255m \x1b[38;2;128;128;128mOpenCode\x1b[38;2;255;255;255m                                                                            \x1b[48;2;10;10;10m
+  \x1b[38;2;92;156;245m╹\x1b[38;2;30;30;30m▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\x1b[38;2;255;255;255m
+   \x1b[38;2;128;128;128m/home/demo/opencode\x1b[38;2;255;255;255m                     \x1b[38;2;128;128;128m22.3K (11%)\x1b[38;2;255;255;255m  \x1b[38;2;238;238;238mctrl+p \x1b[38;2;128;128;128mcommands\x1b[38;2;255;255;255m

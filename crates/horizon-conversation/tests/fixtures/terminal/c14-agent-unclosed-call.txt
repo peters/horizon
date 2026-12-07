@@ -1,0 +1,13 @@
+❯ How do I configure the fixture?
+
+● Pass the options like this:
+
+  setup(config,
+    retries: 3)
+
+  Then check the logs.
+
+────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts · Opus 4 · 22% context

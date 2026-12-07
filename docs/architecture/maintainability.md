@@ -24,6 +24,17 @@ are retained only as inert compatibility data with command-replay guards until
 versioned migration; no remote-development controller consumes them. Config v11
 omits obsolete top-level provider profiles while preserving `browser.remote`.
 
+### `horizon-conversation`
+
+- The `horizon-conversation` crate owns the typed conversation block model
+  (`ConversationDocument`, `Block`, `BlockId`, `BlockBody`, `Node`, `Inline`,
+  `InlineStyle`, `CodeToken`, `Embed`, `AssetRef`, `StatusLine`, and
+  `AgentKind`), its finite structural bounds (`DocumentLimits`,
+  `DocumentError`, `ConversationDocumentBuilder`), and the block delta helper
+  (`changed_blocks`, `BlockDelta`). It has no UI, PTY, or I/O dependencies and
+  does not depend on `horizon-core` or `horizon-ui`, so desktop rendering and
+  sync layers can share the same data model.
+
 ### `horizon-terminal`
 
 - The `horizon-terminal` crate owns the click targets and the search of a
@@ -497,13 +508,14 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 ## File Size Policy
 
 The automated line-limit and `too_many_lines` suppression checks cover
-`horizon-browser-routines`, `horizon-core`, `horizon-hub`,
-`horizon-sync-protocol`, `horizon-terminal`, and `horizon-ui`; extracting a new
-crate is not an escape hatch for oversized modules.
+`horizon-browser-routines`, `horizon-conversation`, `horizon-core`,
+`horizon-hub`, `horizon-sync-protocol`, `horizon-terminal`, and `horizon-ui`;
+extracting a new crate is not an escape hatch for oversized modules.
 
 - Start splitting a Rust source file before it reaches roughly 600 lines.
 - CI fails non-test Rust source files above 1000 lines in:
   - `crates/horizon-browser-routines/src`
+  - `crates/horizon-conversation/src`
   - `crates/horizon-core/src`
   - `crates/horizon-hub/src`
   - `crates/horizon-sync-protocol/src`

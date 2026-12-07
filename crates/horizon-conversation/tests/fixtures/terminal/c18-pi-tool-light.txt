@@ -1,0 +1,11 @@
+\x1b[0;48;5;189m                                                                \x1b[0m
+\x1b[0;48;5;189m \x1b[0;38;5;237;48;5;189mPlease describe the sample parcel.\x1b[0;48;5;189m                             \x1b[0m
+\x1b[0;48;5;189m                                                                \x1b[0m
+
+\x1b[0;48;5;188m                                                                \x1b[0m
+\x1b[0;48;5;188m \x1b[0;38;5;237;48;5;188mread\x1b[0;48;5;188m \x1b[0;38;5;97;48;5;188mnote.txt\x1b[0;48;5;188m                                                  \x1b[0m
+\x1b[0;48;5;188m                                                                \x1b[0m
+\x1b[0;48;5;188m \x1b[0;38;5;60;48;5;188mHandle with care.\x1b[0;48;5;188m                                              \x1b[0m
+\x1b[0;48;5;188m                                                                \x1b[0m
+
+ The sample parcel is ready.

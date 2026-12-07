@@ -1,0 +1,13 @@
+←  ☐ Shore  ☐ Colors  ✔ Submit  →
+
+Which shore?
+
+❯ 1. North
+     North shore.
+  2. South
+     South shore.
+  3. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

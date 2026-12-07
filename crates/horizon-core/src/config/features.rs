@@ -25,6 +25,7 @@ pub struct FeaturesConfig {
     pub notifications: crate::notify::NotificationSetting,
     #[serde(default = "default_true")]
     pub watch_machine_sessions: bool,
+    pub conversation_view: bool,
 }
 
 impl Default for FeaturesConfig {
@@ -39,6 +40,7 @@ impl Default for FeaturesConfig {
             when_window_closes: crate::WindowCloseSetting::default(),
             notifications: crate::notify::NotificationSetting::default(),
             watch_machine_sessions: true,
+            conversation_view: false,
         }
     }
 }

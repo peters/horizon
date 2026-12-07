@@ -1,0 +1,44 @@
+\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231mRead notes.txt with your file read tool. Then reply in markdown with: one paragraph of at least 60 words \x1b[39m
+  \x1b[38;5;231mabout tide pools, a bullet list of three items, a numbered list of two items, a table with two columns and \x1b[39m
+  \x1b[38;5;231mthree rows, a two-line blockquote, and a code block of three lines of Python. Do not edit any file.\x1b[39m
+\x1b[49m
+  \x1b[38;5;246mRead \x1b[1m1\x1b[0m\x1b[38;5;246m file (ctrl+o to expand)\x1b[39m
+
+\x1b[38;5;231m●\x1b[39m I read \x1b[38;5;153mnotes.txt\x1b[39m. It contains a single line, \x1b[38;5;153mhello\x1b[39m, and I haven't edited any files.
+
+  Tide pools are small worlds left behind on rocky shores when the tide goes out. Twice a day these shallow
+  basins are cut off from the open ocean. Their residents have to cope with sudden swings in temperature,
+  salinity and oxygen, as well as hungry birds overhead. Sea anemones, hermit crabs, sea stars, snails and
+  seaweeds all manage it. That makes tide pools some of the most resilient and fascinating habitats on Earth,
+  and a great place for curious beachgoers to watch marine life up close.
+
+  - Sea anemones close up to keep moisture in at low tide.
+  - Hermit crabs move into bigger shells as they grow.
+  - Ochre sea stars are a keystone species that keep mussel populations in check.
+
+  1. Check a tide chart and visit at low tide.
+  2. Look gently, and put any rock you lift back where you found it.
+
+  ┌─────────────┬──────────────────────┐
+  │  Creature   │    Notable Trait     │
+  ├─────────────┼──────────────────────┤
+  │ Sea anemone │ Stinging tentacles   │
+  ├─────────────┼──────────────────────┤
+  │ Hermit crab │ Borrows snail shells │
+  ├─────────────┼──────────────────────┤
+  │ Sea star    │ Can regrow lost arms │
+  └─────────────┴──────────────────────┘
+
+  \x1b[2m▎\x1b[0m \x1b[3mThe\x1b[0m \x1b[3mtide\x1b[0m \x1b[3mrecedes,\x1b[0m \x1b[3mand\x1b[0m \x1b[3ma\x1b[0m \x1b[3mtiny\x1b[0m \x1b[3mocean\x1b[0m \x1b[3mremains.\x1b[0m
+  \x1b[2m▎\x1b[0m \x1b[3mWithin\x1b[0m \x1b[3mit,\x1b[0m \x1b[3mlife\x1b[0m \x1b[3mwaits\x1b[0m \x1b[3mpatiently\x1b[0m \x1b[3mfor\x1b[0m \x1b[3mthe\x1b[0m \x1b[3msea's\x1b[0m \x1b[3mreturn.\x1b[0m
+
+  creatures = [\x1b[31m"anemone"\x1b[39m, \x1b[31m"hermit\x1b[39m \x1b[31mcrab"\x1b[39m, \x1b[31m"sea\x1b[39m \x1b[31mstar"\x1b[39m]
+  \x1b[94mfor\x1b[39m creature \x1b[94min\x1b[39m creatures:
+      \x1b[36mprint\x1b[39m(\x1b[31mf"Found\x1b[39m \x1b[31ma\x1b[39m {creature} in the tide pool!")
+
+\x1b[38;5;246m✻\x1b[39m \x1b[38;5;246mCooked for 10s · done 8:56 PM\x1b[39m
+
+\x1b[38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+\x1b[39m❯ 
+\x1b[38;5;244m──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+\x1b[39m  \x1b[38;5;220m⏵⏵\x1b[39m \x1b[38;5;220mauto\x1b[39m \x1b[38;5;220mmode\x1b[39m \x1b[38;5;220mon\x1b[38;5;246m (shift+tab\x1b[39m \x1b[38;5;246mto\x1b[39m \x1b[38;5;246mcycle)\x1b[39m \x1b[38;5;246m·\x1b[39m \x1b[38;5;246m← 1\x1b[39m \x1b[38;5;246magent\x1b[39m

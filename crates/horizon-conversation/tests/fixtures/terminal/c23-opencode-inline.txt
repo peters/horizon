@@ -1,0 +1,15 @@
+  \x1b[38;2;92;156;245m┃\x1b[38;2;255;255;255m\x1b[48;2;20;20;20m  \x1b[38;2;238;238;238mPlease reply about a fictional tide pool. Do not use tools. Write a sentence with **North \x1b[38;2;255;255;255m   \x1b[48;2;10;10;10m
+  \x1b[38;2;92;156;245m┃\x1b[38;2;255;255;255m\x1b[48;2;20;20;20m  \x1b[38;2;238;238;238mcove** in bold, *low tide* in italics, and `reef_map` in inline code. Then write two bullet \x1b[38;2;255;255;255m \x1b[48;2;10;10;10m
+  \x1b[38;2;92;156;245m┃\x1b[38;2;255;255;255m\x1b[48;2;20;20;20m  \x1b[38;2;238;238;238mitems and two numbered steps, each with a bold lead word and some prose. Do not put the \x1b[38;2;255;255;255m     \x1b[48;2;10;10;10m
+  \x1b[38;2;92;156;245m┃\x1b[38;2;255;255;255m\x1b[48;2;20;20;20m  \x1b[38;2;238;238;238manswer inside a code fence.\x1b[38;2;255;255;255m                                                                  \x1b[48;2;10;10;10m
+  \x1b[38;2;92;156;245m┃\x1b[38;2;255;255;255m\x1b[48;2;20;20;20m                                                                                               \x1b[48;2;10;10;10m
+
+     \x1b[38;2;245;167;66m+ Thought: 515ms\x1b[38;2;255;255;255m
+
+     \x1b[38;2;238;238;238mAt \x1b[1m\x1b[38;2;245;167;66mNorth cove\x1b[0m\x1b[38;2;238;238;238m\x1b[48;2;10;10;10m, the \x1b[3m\x1b[38;2;229;192;123mlow tide\x1b[0m\x1b[38;2;238;238;238m\x1b[48;2;10;10;10m reveals a hidden basin best explored with the \x1b[38;2;127;216;143mreef_map\x1b[38;2;238;238;238m.\x1b[38;2;255;255;255m
+
+     \x1b[38;2;250;178;131m- \x1b[1m\x1b[38;2;245;167;66mAnemones\x1b[0m\x1b[38;2;238;238;238m\x1b[48;2;10;10;10m cluster in the shaded crevices, swaying gently with the current.\x1b[38;2;255;255;255m
+     \x1b[38;2;250;178;131m- \x1b[1m\x1b[38;2;245;167;66mHermit crabs\x1b[0m\x1b[38;2;238;238;238m\x1b[48;2;10;10;10m trade shells along the sandy channel between the rocks.\x1b[38;2;255;255;255m
+
+     \x1b[38;2;250;178;131m1. \x1b[1m\x1b[38;2;245;167;66mObserve\x1b[0m\x1b[38;2;238;238;238m\x1b[48;2;10;10;10m the pool from its edge before stepping onto the wet stones.\x1b[38;2;255;255;255m
+     \x1b[38;2;250;178;131m2. \x1b[1m\x1b[38;2;245;167;66mRecord\x1b[0m\x1b[38;2;238;238;238m\x1b[48;2;10;10;10m any unusual colors or movements in a small field notebook.\x1b[38;2;255;255;255m

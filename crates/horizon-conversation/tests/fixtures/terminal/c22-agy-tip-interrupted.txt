@@ -1,0 +1,16 @@
+      ▄▀▀▄        Antigravity CLI 1.5.24
+     ▀▀▀▀▀▀       demo@example.com (Google AI Ultra)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Neon (High)
+   ▄▀▀    ▀▀▄     /home/demo/agy
+
+> Run the shell command: sleep 30; echo done
+○ Thought for 5.3s (Target command involves a thirty-second delay before ex...)
+● Ran (sleep 30; echo done) (ctrl+o to expand)
+ ┃ Auto is now the default agent mode
+ ┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config.
+ ┃ esc to dismiss
+  ⎿  Interrupted · What should Antigravity CLI do instead?
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                  auto · Gemini 4 Neon · high · AI Credits: 13705

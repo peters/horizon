@@ -1,0 +1,22 @@
+❯ Any news?
+
+● Task "Run the nightly check" still running in background
+  ⎿  Skills restored (horizon:horizon-browser)
+
+● Bash(git fetch -q origin)
+  ⎿  (No output)
+
+● Nothing new. The lab board stays off until 19:03.
+
+* Running scheduled task (Dec 4 5:48pm)
+
+● Bash(/var/tmp/watch.sh > /var/tmp/watch.log)
+  ⎿  ok
+
+● Nothing new: the pilot is healthy.
+
+────────────────────────────────────────────────────────────────────────────────
+❯ e? https://example.com/billing/0000-AAAA-BBBB
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on · 3 background tasks
+  Now using usage credits /rc

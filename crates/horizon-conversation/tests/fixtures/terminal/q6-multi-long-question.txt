@@ -1,0 +1,44 @@
+❯ Call the AskUserQuestion tool exactly once with one question. question: "The other session asks everyone to
+  free disk space on the workstation (the disk is full again). Which of these folders can go? Keep the
+  results of today and the build cache.", header "Cleanup", multiSelect true, options: "Old inputs"
+  (description "About 20 folders"), "Merged worktrees" (description "Branches that merged"), "Two work
+  folders" (description "14 GB each"), "Delete nothing" (description "Keep all for now"). After the answer,
+  reply with only the selected labels.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+←  ☒ Cleanup  ✔ Submit  →
+
+│ The other session asks everyone to free disk space on the workstation (the disk is full again). Which of
+│ these folders can go? Keep the results of today and the build cache.
+
+❯ 1. [ ] Old inputs
+         About 20 folders
+  2. [✔] Merged worktrees
+         Branches that merged
+  3. [ ] Two work folders
+         14 GB each
+  4. [ ] Delete nothing
+         Keep all for now
+  5. [ ] Type something
+     Submit
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  6. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

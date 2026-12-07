@@ -1,0 +1,17 @@
+❯ Configure the storage and sync defaults for the new profile.
+
+● I have two short questions before generating the configuration.
+
+────────────────────────────────────────────────────────────────────────────
+←  ☐ Storage  ☐ Sync  ✔ Submit  →
+
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Which storage backend should we use for the local mirror cache?          │
+└──────────────────────────────────────────────────────────────────────────┘
+❯ 1. SQLite (Recommended)
+     Embedded database with fast indexed reads and atomic writes.
+  2. JSON file store
+     Plain files on disk, easy to inspect by hand during debugging.
+  3. Type something.
+
+Enter to select · Tab/Arrow keys to navigate · Esc to cancel

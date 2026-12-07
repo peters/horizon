@@ -1,0 +1,14 @@
+\x1b[0;48;5;23m                                                                \x1b[0m
+\x1b[0;48;5;23m \x1b[0;38;5;254;48;5;23mPlease describe the sample parcel.\x1b[0;48;5;23m                             \x1b[0m
+\x1b[0;48;5;23m                                                                \x1b[0m
+
+ The sample parcel is ready.
+
+ \x1b[0;38;5;145m──────────────────────────────────────────────────────────────\x1b[0m
+
+ \x1b[0;38;5;145m│ Handle with care.\x1b[0m
+ \x1b[0;38;5;145m│ Keep it dry.\x1b[0m
+
+ \x1b[0;38;5;145m──────────────────────────────────────────────────────────────\x1b[0m
+
+ That is the last sent answer.
