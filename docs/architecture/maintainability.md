@@ -42,6 +42,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   (`highlight/mod.rs` for dispatch and `diff`, `highlight/clike.rs` for Rust,
   TypeScript/JavaScript, Python, Go, shell, C/C++, and C#, and
   `highlight/structured.rs` for JSON, TOML, YAML, and Markdown).
+- `composer/` owns the pure composer rules (`ComposerDraft`, `ComposerAction`,
+  `resolve_key_action`, `PromptHistory`, `plan_submit_bytes`, and
+  `PROMPT_SUBMIT_ENTER_DELAY`, which `horizon-core::sync` re-exports), so each
+  surface uses the same submission rules.
 
 ### `horizon-terminal`
 
@@ -532,6 +536,15 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   - `view`: canvas pan/zoom state, coordinate transforms, and focus-to-bounds helpers
   - `workspace`: workspace frame orchestration and rename/drag UI, with
     paint/render/toolbar helpers split into `workspace/`
+- `conversation_composer/` (`mod.rs`, `input.rs`, `paint.rs`, and `tests/`)
+  owns the egui composer widget of the conversation view: the growing
+  multi-line field, attachment tiles, Send and Stop controls, question answer
+  card, and focus release (`Ctrl+Escape`). It emits `ComposerAction` values
+  only and does no file I/O and no PTY writes. It does not read dropped files
+  or drop positions from egui input; the host file-drop router
+  (`app/file_drop.rs` in the panel integration task) hit-tests
+  `ComposerWidgetState::last_drop_rect`, sets `ComposerProps::file_drop_hovered`,
+  and delivers drops through `ComposerWidgetState::offer_dropped_files`.
 - `input/` and `terminal_widget/` follow the same rule: split event
   translation, layout, rendering, and behavior helpers into dedicated modules
   instead of extending a single file. Browser-widget input keeps frame-level
