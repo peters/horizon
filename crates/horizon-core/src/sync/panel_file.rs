@@ -10,10 +10,10 @@ use super::panel_upload::{
     PanelUploads, UploadKeeper, UploadLimits, UploadRoots, UploadScope, node_folder, open_directory, panel_folder,
     preview_location, upload_root,
 };
-use horizon_sync_protocol::PanelFileUploadReply;
 use horizon_sync_protocol::{
-    MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, PanelFileChunk, PanelFileChunkAck, PanelFileOutcome,
-    PanelFileRequest, detect_allowed_panel_file_media_type, panel_file_terminal_chunk, validate_panel_file_path,
+    MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, PanelFileChunk, PanelFileChunkAck, PanelFileDiscard,
+    PanelFileDiscardReply, PanelFileOutcome, PanelFileRequest, PanelFileUploadReply,
+    detect_allowed_panel_file_media_type, panel_file_terminal_chunk, validate_panel_file_path,
 };
 use rustix::fs::{Mode, OFlags, openat};
 use rustix::process::getuid;
@@ -186,6 +186,21 @@ impl PanelFileNodeService {
     pub(super) fn upload(&mut self, chunk: &PanelFileChunk, allowed: bool, local_panel: bool) -> PanelFileUploadReply {
         self.uploads
             .handle(self.policy.upload_dir.as_deref(), allowed, local_panel, chunk)
+    }
+
+    pub(super) fn discard(
+        &mut self,
+        req: &PanelFileDiscard,
+        allowed: bool,
+        local_panel: bool,
+    ) -> PanelFileDiscardReply {
+        self.uploads.discard(
+            self.policy.upload_dir.as_deref(),
+            self.policy.home_dir.as_deref(),
+            allowed,
+            local_panel,
+            req,
+        )
     }
 
     /// Keep the upload folders in step with the panels of the home: `live_panels` gives the ID of each panel in

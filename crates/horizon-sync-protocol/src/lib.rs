@@ -80,6 +80,7 @@ pub const PRUNED_INPUT_STATUS_DETAIL: &str = "outcome unknown (hub history prune
 pub const CAPABILITY_NODE_PUBLISH_GRANT_V1: &str = "node_publish_grant_v1";
 /// An away device with Full access can share its local private network over TCP streams.
 pub const CAPABILITY_NETWORK_SHARE_V1: &str = "network-share-v1";
+pub const CAPABILITY_PANEL_FILE_DISCARD_V1: &str = "panel-file-discard-v1";
 pub const CAPABILITY_PANEL_FILE_TRANSFER_V1: &str = "panel-file-transfer-v1";
 pub const CAPABILITY_PANEL_FILE_FETCH_V1: &str = "panel-file-fetch-v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;

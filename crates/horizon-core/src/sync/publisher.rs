@@ -10,10 +10,11 @@ use horizon_sync_protocol::{
     Attention, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, FolderListRequest, InputOutcome,
     InputStatus, MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
     MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary,
-    NodePublish, PanelFileChunk, PanelFileChunkAck, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor,
-    PendingRestart, Ping, Pong, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms, decode_and_sanitize_envelope,
-    effective_client_input_ttl_ms, evaluate_node_input, sanitize_brief_field, sanitize_label, sanitize_path_display,
-    sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name, validate_machine_session, validate_sync_id,
+    NodePublish, PanelFileChunk, PanelFileChunkAck, PanelFileDiscard, PanelFileRequest, PanelKind, PanelSummary,
+    PanelSyncCursor, PendingRestart, Ping, Pong, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms,
+    decode_and_sanitize_envelope, effective_client_input_ttl_ms, evaluate_node_input, sanitize_brief_field,
+    sanitize_label, sanitize_path_display, sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name,
+    validate_machine_session, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
@@ -482,6 +483,7 @@ impl SessionCtx<'_> {
                         Some(EnvelopePayload::PanelFileRequest(req)) => self.handle_panel_file_request(&req, false),
                         Some(EnvelopePayload::PanelFilePreview(req)) => self.handle_panel_file_request(&req, true),
                         Some(EnvelopePayload::PanelFileUpload(chunk)) => self.handle_panel_upload(&chunk),
+                        Some(EnvelopePayload::PanelFileDiscard(req)) => self.handle_panel_discard(&req),
                         Some(EnvelopePayload::PanelFileChunkAck(ack)) => self.handle_panel_file_chunk_ack(&ack),
                         Some(EnvelopePayload::FolderListRequest(req)) => self.handle_folder_list_request(req),
                         Some(EnvelopePayload::Error(err)) => {
@@ -651,6 +653,19 @@ impl SessionCtx<'_> {
                 .is_some_and(|p| p.terminal.is_some() && p.file_working_dir.is_some());
         let reply = self.rt.panel_files.upload(chunk, allowed, local);
         send_payload(self.ws, EnvelopePayload::PanelFileUploadReply(reply)).is_ok()
+    }
+
+    fn handle_panel_discard(&mut self, req: &PanelFileDiscard) -> bool {
+        if req.node_id != self.cfg.node_id {
+            return true;
+        }
+        let allowed = self.slot.allow_panel_file_fetch();
+        let local = allowed
+            && self
+                .file_panel(&req.panel_id)
+                .is_some_and(|p| p.terminal.is_some() && p.file_working_dir.is_some());
+        let reply = self.rt.panel_files.discard(req, allowed, local);
+        send_payload(self.ws, EnvelopePayload::PanelFileDiscardReply(reply)).is_ok()
     }
 
     fn handle_panel_file_chunk_ack(&mut self, ack: &PanelFileChunkAck) -> bool {

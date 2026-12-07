@@ -116,10 +116,22 @@ CAUTION: Enabling panel files gives an away device with Full access permission t
 
 Enable `sync.allow_panel_file_fetch` in the home settings and restart the test home. Repeat the upload and preview with a file larger than 256 KiB. Record the outcome and the byte count. Keep paths and file contents private.
 
+### 5.8 `PFILE-09`: Upload discard and in-progress cancellation
+
+1. Run the discard unit and end-to-end tests:
+
+   ```bash
+   cargo nextest run -p horizon-sync-protocol -- sync_discard
+   cargo nextest run -p horizon-core --lib sync_discard
+   cargo nextest run -p horizon-core --test sync_panel_file_discard
+   ```
+
+   Result: All tests pass. A **Full access** device deletes a saved upload in that panel's private upload folder below `horizon/panel-files/node-<digest>/` in the user cache folder (or the legacy `~/.horizon-panel-files/panel-<digest>/` folder of the same panel) and receives `Deleted`; a second discard returns `NotFound`. Symlinks, `..`, other panels' folders, directories, outside paths, `.part` files, and non-upload filenames return `Refused`. A **View & approve** device receives `Refused`. A home with `sync.allow_panel_file_fetch` off returns `Disabled`. Discarding an in-progress upload cancels it and frees the transfer slot. Disconnecting mid-upload causes the hub to notify a capable home node to drop the partial upload. A home without `panel-file-discard-v1` receives no `PanelFileDiscard` frame and the hub returns `Unavailable`.
+
 ## 6. Pass criteria
 
 - Every command in Section 5 exits with status `0`.
-- Requirements `SYNC-54`, `SYNC-56`, `SYNC-57`, `SYNC-59`, `SYNC-60` and `SYNC-99` pass.
+- Requirements `SYNC-54`, `SYNC-56`, `SYNC-57`, `SYNC-59`, `SYNC-60`, `SYNC-99` and `SYNC-103` pass.
 
 ## 7. Cleanup
 

@@ -68,6 +68,18 @@ enum PanelFileOutcome {
   PANEL_FILE_OUTCOME_DISABLED = 6;
 }
 
+// Delivery outcome carried on `PanelFileDiscardReply`.
+enum PanelFileDiscardOutcome {
+  PANEL_FILE_DISCARD_OUTCOME_UNSPECIFIED = 0;
+  PANEL_FILE_DISCARD_OUTCOME_DELETED = 1;
+  PANEL_FILE_DISCARD_OUTCOME_NOT_FOUND = 2;
+  PANEL_FILE_DISCARD_OUTCOME_REFUSED = 3;
+  PANEL_FILE_DISCARD_OUTCOME_DISABLED = 4;
+  PANEL_FILE_DISCARD_OUTCOME_UNAVAILABLE = 5;
+  PANEL_FILE_DISCARD_OUTCOME_RATE_LIMITED = 6;
+  PANEL_FILE_DISCARD_OUTCOME_TIMED_OUT = 7;
+}
+
 // Delivery outcome carried on `FolderListReply`.
 enum FolderListOutcome {
   FOLDER_LIST_OUTCOME_UNSPECIFIED = 0;
@@ -824,6 +836,24 @@ message PanelFileUploadReply {
   string saved_path = 6;
 }
 
+// Away-device request to delete a saved upload in a panel's private upload folder,
+// or to cancel an in-progress upload for that panel.
+message PanelFileDiscard {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 request_id = 3;
+  string saved_path = 4;
+  uint64 upload_request_id = 5;
+}
+
+// Home-node or hub reply to a `PanelFileDiscard`.
+message PanelFileDiscardReply {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 request_id = 3;
+  PanelFileDiscardOutcome outcome = 4;
+}
+
 // Away-device request to list the subfolders of one folder of a home node.
 message FolderListRequest {
   string node_id = 1;
@@ -947,6 +977,8 @@ message SyncEnvelope {
     PanelFileChunk panel_file_upload = 43;
     PanelFileUploadReply panel_file_upload_reply = 44;
     PanelFileRequest panel_file_preview = 45;
+    PanelFileDiscard panel_file_discard = 46;
+    PanelFileDiscardReply panel_file_discard_reply = 47;
 
     DeviceWatch device_watch = 50;
     DeviceWatchDemand device_watch_demand = 51;

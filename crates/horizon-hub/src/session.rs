@@ -11,10 +11,11 @@ use horizon_sync_protocol::{
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
     CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_SELF_REVOKE_V1,
     CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1,
-    CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
-    CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION,
-    PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError,
-    ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
+    CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, DeviceRole, EnvelopePayload, Hello, InputAck,
+    MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest,
+    Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame,
+    encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
@@ -39,9 +40,9 @@ use crate::network_share::{
     on_client_disconnect as on_network_share_client_disconnect,
 };
 use crate::panel_file::{
-    FileOperation, handle_panel_file_chunk, handle_panel_file_chunk_ack, handle_panel_file_request, handle_upload,
-    handle_upload_reply, on_client_disconnect as on_panel_file_client_disconnect,
-    on_node_disconnect as on_panel_file_node_disconnect,
+    FileOperation, handle_discard, handle_discard_reply, handle_panel_file_chunk, handle_panel_file_chunk_ack,
+    handle_panel_file_request, handle_upload, handle_upload_reply,
+    on_client_disconnect as on_panel_file_client_disconnect, on_node_disconnect as on_panel_file_node_disconnect,
 };
 use crate::server::{
     HubState, SharedHub, apply_panel_sync_request, apply_subscription, broadcast_board_summary,
@@ -226,6 +227,44 @@ fn read_verified_hello(ws: &mut WebSocket<TcpStream>, dev: &DeviceInfo) -> Optio
     Some(hello)
 }
 
+fn negotiate_capabilities(
+    dev: &DeviceInfo,
+    hello: &Hello,
+    store_id: &str,
+    node_opt: Option<&str>,
+) -> (Vec<String>, HashSet<String>) {
+    let mut caps = vec![
+        "line_log_v2".into(),
+        "paged_scrollback_v2".into(),
+        CAPABILITY_BOARD_ACTIONS_V1.into(),
+        CAPABILITY_BROWSER_ENGINE_V1.into(),
+        CAPABILITY_BROWSER_FRAMES_V1.into(),
+        CAPABILITY_BROWSER_HOST_REF_V1.into(),
+        CAPABILITY_DEVICE_FRAMES_V1.into(),
+        CAPABILITY_DEVICE_SELF_REVOKE_V1.into(),
+        CAPABILITY_DEVICE_VIDEO_V1.into(),
+        CAPABILITY_FOLDER_LIST_V1.into(),
+        CAPABILITY_NETWORK_SHARE_V1.into(),
+        CAPABILITY_PANEL_FILE_FETCH_V1.into(),
+    ];
+    if dev.role == DeviceRole::Full && !dev.node_id.is_empty() {
+        caps.push(CAPABILITY_NODE_PUBLISH_GRANT_V1.into());
+    }
+    let mut peer_caps: HashSet<String> = hello.capabilities.iter().cloned().collect();
+    if node_opt.is_some() || hello.known_store_id != store_id {
+        peer_caps.remove(CAPABILITY_INPUT_STATUS_RECONCILE_V1);
+    } else if peer_caps.contains(CAPABILITY_INPUT_STATUS_RECONCILE_V1) {
+        caps.push(CAPABILITY_INPUT_STATUS_RECONCILE_V1.into());
+    }
+    if peer_caps.contains(CAPABILITY_PANEL_FILE_TRANSFER_V1) {
+        caps.push(CAPABILITY_PANEL_FILE_TRANSFER_V1.into());
+    }
+    if peer_caps.contains(CAPABILITY_PANEL_FILE_DISCARD_V1) {
+        caps.push(CAPABILITY_PANEL_FILE_DISCARD_V1.into());
+    }
+    (caps, peer_caps)
+}
+
 fn register_session(
     shared: &Arc<SharedHub>,
     auth: &AuthenticatedDevice,
@@ -268,32 +307,7 @@ fn register_session(
     };
     let acked_seq = st.store.acked_input_seq(&dev.device_id).unwrap_or(0);
     let _ = st.store.touch_device_seen(&dev.device_id, now_ms);
-    let mut caps = vec![
-        "line_log_v2".into(),
-        "paged_scrollback_v2".into(),
-        CAPABILITY_BOARD_ACTIONS_V1.into(),
-        CAPABILITY_BROWSER_ENGINE_V1.into(),
-        CAPABILITY_BROWSER_FRAMES_V1.into(),
-        CAPABILITY_BROWSER_HOST_REF_V1.into(),
-        CAPABILITY_DEVICE_FRAMES_V1.into(),
-        CAPABILITY_DEVICE_SELF_REVOKE_V1.into(),
-        CAPABILITY_DEVICE_VIDEO_V1.into(),
-        CAPABILITY_FOLDER_LIST_V1.into(),
-        CAPABILITY_NETWORK_SHARE_V1.into(),
-        CAPABILITY_PANEL_FILE_FETCH_V1.into(),
-    ];
-    if dev.role == DeviceRole::Full && !dev.node_id.is_empty() {
-        caps.push(CAPABILITY_NODE_PUBLISH_GRANT_V1.into());
-    }
-    let mut peer_caps: HashSet<String> = hello.capabilities.iter().cloned().collect();
-    if node_opt.is_some() || hello.known_store_id != st.store.store_id() {
-        peer_caps.remove(CAPABILITY_INPUT_STATUS_RECONCILE_V1);
-    } else if peer_caps.contains(CAPABILITY_INPUT_STATUS_RECONCILE_V1) {
-        caps.push(CAPABILITY_INPUT_STATUS_RECONCILE_V1.into());
-    }
-    if peer_caps.contains(CAPABILITY_PANEL_FILE_TRANSFER_V1) {
-        caps.push(CAPABILITY_PANEL_FILE_TRANSFER_V1.into());
-    }
+    let (caps, peer_caps) = negotiate_capabilities(dev, hello, st.store.store_id(), node_opt.as_deref());
     let display_name = if dev.display_name.is_empty() {
         hello.display_name.clone()
     } else {
@@ -575,6 +589,7 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
                     | EnvelopePayload::DeviceFrame(_)
                     | EnvelopePayload::PanelFileChunk(_)
                     | EnvelopePayload::PanelFileUploadReply(_)
+                    | EnvelopePayload::PanelFileDiscardReply(_)
                     | EnvelopePayload::FolderListReply(_)
             )
         {
@@ -634,25 +649,7 @@ fn dispatch_payload(
             }
         }
         EnvelopePayload::ClientInput(inp) if inp.device_id == dev_id => {
-            let Ok((ack, maybe_st)) = st.store.enqueue_client_input(role, &inp, now_ms) else {
-                return false;
-            };
-            if let Some(slot) = st.sessions.get_mut(&cid) {
-                slot.push_control(EnvelopePayload::InputAck(InputAck {
-                    device_id: dev_id.into(),
-                    acked_input_seq: ack,
-                }));
-                // A node that submitted the input also gets its immediate reply. Only a subscriber confirms delivery.
-                if owned.is_some()
-                    && let Some(status) = &maybe_st
-                {
-                    slot.push_control(EnvelopePayload::InputStatus(status.clone()));
-                }
-            }
-            if let Some(status) = maybe_st {
-                offer_status_to_device(st, &status);
-            }
-            dispatch_pending_inputs_to_node(st, &inp.target_node_id, now_ms);
+            return dispatch_client_input(st, cid, dev_id, role, owned, &inp, now_ms);
         }
         EnvelopePayload::InputStatus(status) => {
             let Some(nid) = owned else { return false };
@@ -681,6 +678,12 @@ fn dispatch_payload(
         EnvelopePayload::PanelFileUploadReply(reply) if owned.is_some() => {
             return handle_upload_reply(st, cid, reply, Instant::now());
         }
+        EnvelopePayload::PanelFileDiscard(req) if owned.is_none() => {
+            return handle_discard(st, cid, dev_id, req, Instant::now());
+        }
+        EnvelopePayload::PanelFileDiscardReply(reply) if owned.is_some() => {
+            return handle_discard_reply(st, cid, reply);
+        }
         EnvelopePayload::PanelFileChunk(chunk) => return handle_panel_file_chunk(st, owned, chunk, Instant::now()),
         EnvelopePayload::PanelFileChunkAck(ack) => {
             return handle_panel_file_chunk_ack(st, cid, dev_id, &ack, Instant::now());
@@ -693,6 +696,36 @@ fn dispatch_payload(
         }
         other => return dispatch_network_share_payload(st, cid, owned, other),
     }
+    true
+}
+
+fn dispatch_client_input(
+    st: &mut HubState,
+    cid: u64,
+    dev_id: &str,
+    role: DeviceRole,
+    owned: Option<&str>,
+    inp: &horizon_sync_protocol::ClientInput,
+    now_ms: u64,
+) -> bool {
+    let Ok((ack, maybe_st)) = st.store.enqueue_client_input(role, inp, now_ms) else {
+        return false;
+    };
+    if let Some(slot) = st.sessions.get_mut(&cid) {
+        slot.push_control(EnvelopePayload::InputAck(InputAck {
+            device_id: dev_id.into(),
+            acked_input_seq: ack,
+        }));
+        if owned.is_some()
+            && let Some(status) = &maybe_st
+        {
+            slot.push_control(EnvelopePayload::InputStatus(status.clone()));
+        }
+    }
+    if let Some(status) = maybe_st {
+        offer_status_to_device(st, &status);
+    }
+    dispatch_pending_inputs_to_node(st, &inp.target_node_id, now_ms);
     true
 }
 
