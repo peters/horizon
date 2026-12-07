@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -66,7 +66,7 @@ input.
   before it adds links. It closes each link before a style reset or the row end.
   The terminal supplies neither the OSC parameters nor the sequence delimiters.
 - **Browser frame export runs strictly off the UI thread and strictly on demand.**
-  `BrowserFrameExporter` reads `FrameSlot` only on the `horizon-sync-pub` worker
+  `BrowserFrameExporter` (`crates/horizon-core/src/sync/browser/exporter.rs`) reads `FrameSlot` only on the `horizon-sync-pub` worker
   thread while `BrowserWatchDemand.active_watchers > 0`, performing zero captures
   or encodes when no peer watches the panel. It exports at most
   `MAX_BROWSER_FPS` (`20`) frames each second for one panel, whatever rate a
