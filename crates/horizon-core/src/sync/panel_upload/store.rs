@@ -152,17 +152,29 @@ fn child(parent: &OwnedFd, name: &str, private: bool) -> Result<OwnedFd, Errno> 
     Ok(dir)
 }
 
+/// The cache folder of the user that holds `root`.
+fn cache_dir_of(root: &Path) -> Option<&Path> {
+    root.parent().and_then(Path::parent).filter(|p| p.is_absolute())
+}
+
+/// Open the folder `root` when it exists. The path to the cache folder of the user can go through a link, for
+/// example a home folder or a cache folder on a different disk. The two folders of Horizon below it cannot.
+fn open_existing_root(root: &Path) -> Option<OwnedFd> {
+    let cache = cache_dir_of(root)?.canonicalize().ok()?;
+    let mut dir = open_directory(&cache).ok()?;
+    for name in CACHE_FOLDERS {
+        dir = openat(&dir, name, DIRECTORY, Mode::empty()).ok()?;
+    }
+    Some(dir)
+}
+
 /// Open the folder of one panel below `root` and make the missing folders: `folders` gives the node folder and
 /// the panel folder. Returns the folder and its real path.
 ///
 /// The `horizon` cache folder can be older than this function and can be open for reading. The `panel-files`
 /// folder and the folders below it permit access only to the home user.
 pub(super) fn open_panel_folder(root: &Path, folders: [&str; 2]) -> Result<(OwnedFd, PathBuf), Errno> {
-    let cache = root
-        .parent()
-        .and_then(Path::parent)
-        .filter(|p| p.is_absolute())
-        .ok_or(Errno::INVAL)?;
+    let cache = cache_dir_of(root).ok_or(Errno::INVAL)?;
     std::fs::create_dir_all(cache).map_err(|_| Errno::ACCESS)?;
     let mut path = cache.canonicalize().map_err(|_| Errno::ACCESS)?;
     let mut dir = open_directory(&path)?;
@@ -324,7 +336,7 @@ impl UploadKeeper {
         }
         let wall = SystemTime::now();
         let mut seen = HashSet::new();
-        let nodes = open_directory(root).ok();
+        let nodes = open_existing_root(root);
         for node_name in nodes.iter().flat_map(|root| folders(root, is_node_folder)) {
             let Some(node_dir) = nodes.as_ref().and_then(|root| panel_dir(root, &node_name)) else {
                 continue;
@@ -357,7 +369,10 @@ impl UploadKeeper {
 
 /// The folder of earlier versions gets no new file. Its uploads leave it by age, then the empty folders leave.
 fn age_out_old_root(home: &Path, now: SystemTime, max_age: Duration) {
-    let Ok(home) = open_directory(home) else { return };
+    // The path to the home folder can go through a link. The upload folder below it cannot.
+    let Some(home) = home.canonicalize().ok().and_then(|p| open_directory(&p).ok()) else {
+        return;
+    };
     let Ok(root) = openat(&home, OLD_UPLOADS, DIRECTORY, Mode::empty()) else {
         return;
     };
@@ -536,6 +551,63 @@ mod tests {
         assert!(!closed_dir.exists());
         assert!(foreign.exists() && stray.exists() && kept.exists());
         assert!(other_kept.exists() && !other_old.exists());
+    }
+
+    #[test]
+    fn sync_upload_store_keeps_the_folders_of_a_home_behind_a_link() {
+        let tmp = tempfile::tempdir().expect("root");
+        let real = tmp.path().canonicalize().expect("root").join("disk");
+        fs::create_dir(&real).expect("disk");
+        let home = tmp.path().join("home");
+        symlink(&real, &home).expect("home link");
+        // The cache folder of the user is a link too, as on a computer that keeps it on a different disk.
+        fs::create_dir(real.join("cache-disk")).expect("cache disk");
+        symlink(real.join("cache-disk"), home.join(".cache")).expect("cache link");
+        let root = upload_root(&home, Some(home.join(".cache")));
+
+        let node = node_folder("node").expect("node");
+        let closed = panel_folder("node", "closed").expect("folder");
+        let (_fd, closed_dir) = open_panel_folder(&root, [&node, &closed]).expect("open");
+        upload(&closed_dir, "png", 1, DAY);
+        let old_dir = home.join(OLD_UPLOADS).join(&closed);
+        fs::create_dir_all(&old_dir).expect("old folder");
+        for private in [home.join(OLD_UPLOADS), old_dir.clone()] {
+            fs::set_permissions(private, fs::Permissions::from_mode(0o700)).expect("mode");
+        }
+        upload(&old_dir, "png", 1, 9 * DAY);
+
+        let limits = limits();
+        let mut keeper = UploadKeeper::default();
+        let start = Instant::now();
+        keeper.keep(&root, &node, Some(&home), &HashSet::new(), start, &limits);
+        assert!(closed_dir.exists() && !home.join(OLD_UPLOADS).exists());
+        keeper.keep(
+            &root,
+            &node,
+            Some(&home),
+            &HashSet::new(),
+            start + limits.orphan_grace,
+            &limits,
+        );
+        assert!(!closed_dir.exists());
+
+        // A link in the place of a folder of Horizon is not followed.
+        fs::remove_dir_all(real.join("cache-disk/horizon")).expect("remove");
+        let elsewhere = real.join("elsewhere");
+        let (_fd, moved) = open_panel_folder(&upload_root(&elsewhere, None), [&node, &closed]).expect("open");
+        upload(&moved, "png", 1, DAY);
+        symlink(elsewhere.join(".cache/horizon"), real.join("cache-disk/horizon")).expect("horizon link");
+        let mut keeper = UploadKeeper::default();
+        keeper.keep(&root, &node, None, &HashSet::new(), start, &limits);
+        keeper.keep(
+            &root,
+            &node,
+            None,
+            &HashSet::new(),
+            start + limits.orphan_grace,
+            &limits,
+        );
+        assert_eq!(fs::read_dir(&moved).expect("dir").count(), 1);
     }
 
     #[test]
