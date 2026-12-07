@@ -1,5 +1,5 @@
 //! Home-side H.264 encoder, pinned runtime library loader, and encode CPU budget controller
-//! for mirrored VNC device panels.
+//! for mirrored device and browser panels.
 
 pub(crate) mod budget;
 pub(crate) mod encoder;
@@ -7,13 +7,27 @@ pub(crate) mod library;
 
 pub use self::encoder::{
     DeviceH264Encoder, DeviceH264EncoderFactory, EncodedH264Frame, H264_KEY_FRAME_INTERVAL, H264EncodeParams,
-    OpenH264DeviceEncoder, OpenH264EncoderFactory, even_bounded_dimensions, quality_to_bitrate_bps,
+    OpenH264DeviceEncoder, OpenH264EncoderFactory, browser_quality_to_bitrate_bps, even_bounded_dimensions,
+    quality_to_bitrate_bps,
 };
 pub use self::library::{
     DeviceVideoLibraryManager, DeviceVideoLibraryState, OPENH264_LIBRARY_VERSION, OPENH264_VENDOR_HOST,
     OpenH264LibraryError, PINNED_LIBRARIES, PinnedOpenH264Library, ensure_current_target_library,
 };
 use thiserror::Error;
+
+/// Home-side H.264 capabilities advertised in node `Hello`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct VideoCapabilities {
+    pub(crate) device_video: bool,
+    pub(crate) browser_video: bool,
+}
+
+/// True when either advertised H.264 capability no longer matches the current encoder state.
+pub(crate) fn video_capabilities_are_stale(advertised: VideoCapabilities, current: VideoCapabilities) -> bool {
+    super::device::device_video_advert_is_stale(advertised.device_video, current.device_video)
+        || super::device::device_video_advert_is_stale(advertised.browser_video, current.browser_video)
+}
 
 /// Typed errors produced by the home-side H.264 device video encoder pipeline.
 #[derive(Debug, Error)]
@@ -24,6 +38,8 @@ pub enum DeviceVideoError {
     InvalidGeometry { width: u32, height: u32 },
     #[error("invalid RGBA input buffer length: expected {expected} bytes, got {actual}")]
     InvalidRgbaLength { expected: usize, actual: usize },
+    #[error("invalid RGB input buffer length: expected {expected} bytes, got {actual}")]
+    InvalidRgbLength { expected: usize, actual: usize },
     #[error("H.264 encoder initialization failed: {0}")]
     EncoderInit(String),
     #[error("H.264 encode failed: {0}")]

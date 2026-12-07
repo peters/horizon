@@ -80,15 +80,20 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
   `MAX_DEVICE_FRAME_BYTES` (`524_288` bytes). When `sync.device_mirror.video_codec`
   is `auto`, the runtime library is verified and loaded, and demand selects H.264,
   `H264PanelStream` in `crates/horizon-core/src/sync/device_video/encoder.rs`
-  encodes even-dimension RGBA frames into single-thread constrained baseline
-  Annex B H.264 access units with a forced key frame on stream start, on a rising
-  `key_frame_epoch`, and at least every `90` frames (`H264_KEY_FRAME_INTERVAL`),
-  bumps `stream_id` on restart or size change, retries at lower bitrate or size
-  if an access unit exceeds `524_288` bytes, and drops any frame that still
-  exceeds the cap. `EncodeBudgetController` in
-  `crates/horizon-core/src/sync/device_video/budget.rs` measures moving-average
-  encode time per panel and scales all watched panels down equally (never below
-  `5` fps) when total load exceeds `sync.device_mirror.encode_budget_percent`.
+  encodes even-dimension RGBA (device) or RGB (browser) frames into single-thread
+  constrained baseline Annex B H.264 access units with a forced key frame on
+  stream start, on a rising `key_frame_epoch`, and at least every `90` frames
+  (`H264_KEY_FRAME_INTERVAL`), bumps `stream_id` on restart or size change,
+  retries at lower bitrate or size if an access unit exceeds `524_288` bytes,
+  and drops any frame that still exceeds the cap. `EncodeBudgetController` in
+  `crates/horizon-core/src/sync/device_video/budget.rs` is owned by
+  `PublisherRuntime` and shared across all watched device panels and H.264
+  browser panels on `horizon-sync-pub`; it measures moving-average encode time
+  per panel and scales all watched panels down equally (never below `5` fps)
+  when total load exceeds `sync.device_mirror.encode_budget_percent`. Because
+  device and browser exporters also share the single `DeviceVideoLibraryManager`
+  on `PublisherSlot`, `3` consecutive encode failures on either panel kind mark
+  the shared manager failed and stop H.264 on that home until restart.
   `DeviceFrameExporter` publishes each watched panel's budget-adjusted demanded
   rate through an atomic value on `DeviceSessionBridge` (`0` when unwatched) and
   clears it when the last watcher leaves, the publisher session ends, or the

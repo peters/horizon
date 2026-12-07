@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -73,7 +73,27 @@ input.
   watcher requests, and one stream serves all watchers of the panel. It skips
   unchanged frames with a deterministic 64-bit word hash and downscales RGB8
   buffers to the demanded bounds. It steps down JPEG quality to stay within
-  `MAX_BROWSER_FRAME_BYTES` (`524_288` bytes). Inbound `ClientInputPayload::BrowserAction` frames are
+  `MAX_BROWSER_FRAME_BYTES` (`524_288` bytes). When `BROWSER_VIDEO_ADVERTISED` is enabled, the run-time
+  gate `browser_video_codec_allows_h264` (`sync.device_mirror.video_codec == auto`)
+  permits H.264, the shared `DeviceVideoLibraryManager` is ready, and
+  `BrowserWatchDemand.format` is `BrowserFrameFormat::H264`, it encodes RGB8
+  pixels directly through the shared `H264PanelStream`
+  (`crates/horizon-core/src/sync/device_video/encoder.rs`) with even dimensions
+  not above the source, a forced key frame on stream start, on a rising
+  `key_frame_epoch` (also on an unchanged page), on a format switch from JPEG,
+  and at least every `90` frames, a new `stream_id` on restart or size change,
+  and bounded retries so no access unit exceeds `MAX_BROWSER_FRAME_BYTES`.
+  `BROWSER_VIDEO_ADVERTISED` stays `false` until the away decoder lands, so the
+  home does not advertise `browser-video-v1` or fetch the runtime library for
+  browser panels yet. H.264 browser panels share the single
+  `EncodeBudgetController` (`crates/horizon-core/src/sync/device_video/budget.rs`)
+  with device panels on `horizon-sync-pub` under
+  `sync.device_mirror.encode_budget_percent`. An encode error drops the stream
+  and retries the same source frame on the next tick; `3` consecutive failures
+  mark the shared `DeviceVideoLibraryManager` failed, fall back to JPEG for
+  both browser and device panels until restart, and trigger one publisher
+  reconnect without the video capabilities. The runtime library loader boundary
+  lives in `docs/review/trust-boundaries/device-video-library.md`. Inbound `ClientInputPayload::BrowserAction` frames are
   evaluated with `BROWSER_ACTION_MAX_TTL_MS` (`5_000` ms), deduplicated in
   `recent_inputs`, re-validated on URL navigation (`http://` / `https://` only),
   and dispatched only to live registered browser panels. A browser panel keeps
