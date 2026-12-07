@@ -473,7 +473,7 @@ impl HorizonApp {
         let highlighted = hovered || fold_focused || row_focused;
         let mark = fold::Mark::of(open, fold::reveal_folded(workspace.is_active, highlighted), foldable);
         let activity_age = self.sidebar_chrome.order.age_label(workspace.id);
-        let parts = if row_visible {
+        let parts = row_visible.then(|| {
             rows::paint(
                 ui,
                 row_rect,
@@ -483,16 +483,9 @@ impl HorizonApp {
                 hovered,
                 allow_drag && self.sidebar_drag_workspace == Some(workspace.id),
             )
-        } else {
-            rows::Parts {
-                fold: mark.shows().then(|| fold::rect(row_rect)),
-                text: Rect::NOTHING,
-                name_elided: false,
-                line_elided: false,
-            }
-        };
+        });
 
-        let fold_rect = foldable.then(|| parts.fold.unwrap_or_else(|| fold::rect(row_rect)));
+        let fold_rect = foldable.then(|| fold::rect(row_rect));
         let close_rect = workspace
             .capabilities
             .can_remove_empty
@@ -512,7 +505,9 @@ impl HorizonApp {
         });
         // Full-text tooltip when the row elides text or carries waiting counts.
         let waiting_shown = workspace.row.waiting != horizon_core::Waiting::default();
-        if row_visible && (parts.name_elided || parts.line_elided || waiting_shown) {
+        if let Some(parts) = parts
+            && (parts.name_elided || parts.line_elided || waiting_shown)
+        {
             let hover_response = ui.interact(
                 parts.text,
                 ui.make_persistent_id(("sidebar_ws_text", workspace.id.0)),

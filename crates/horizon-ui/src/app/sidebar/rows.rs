@@ -44,9 +44,8 @@ pub(super) fn card(row: Rect) -> Rect {
     row.shrink2(vec2(ROW_INSET, 0.0))
 }
 
-/// Interactive/tooltip geometry produced by [`paint`].
+/// Text geometry for the workspace row tooltip.
 pub(super) struct Parts {
-    pub(super) fold: Option<Rect>,
     pub(super) text: Rect,
     pub(super) name_elided: bool,
     pub(super) line_elided: bool,
@@ -132,13 +131,11 @@ pub(super) fn paint(
     paint_workspace_tile(ui, tile, &workspace.name, workspace.color, workspace.is_active);
     let text_left = tile.max.x + TEXT_GAP;
 
-    let fold = mark.shows().then(|| super::fold::rect(row));
     let right = text_right(card, mark.shows() || workspace.capabilities.can_remove_empty);
     let name_right = paint_detached_badge(ui, card, workspace, text_left, right);
     let text = paint_text(ui, card, workspace, activity_age, text_left, name_right, right);
 
     Parts {
-        fold,
         text: text.box_rect,
         name_elided: text.name_elided,
         line_elided: text.line_elided,
@@ -520,6 +517,7 @@ mod tests {
     fn painted_row_reserves_fold_control_and_shows_second_line() {
         let ctx = egui::Context::default();
         let mut parts = None;
+        let row = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(210.0, ROW_HEIGHT));
         let _ = ctx
             .run_ui(
                 egui::RawInput {
@@ -527,7 +525,6 @@ mod tests {
                     ..egui::RawInput::default()
                 },
                 |ui| {
-                    let row = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(210.0, ROW_HEIGHT));
                     let entry = sample_entry(
                         true,
                         WorkspaceRow {
@@ -545,7 +542,7 @@ mod tests {
             )
             .discard_textures();
         let parts = parts.expect("painted parts");
-        assert!(parts.fold.is_some());
+        assert!(parts.text.right() < crate::app::sidebar::fold::rect(row).left());
         assert!(parts.text.height() > 22.0, "second line present: {:?}", parts.text);
     }
 }
