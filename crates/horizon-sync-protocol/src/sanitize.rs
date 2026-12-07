@@ -14,6 +14,10 @@ use crate::device::{
     sanitize_device_watch, sanitize_device_watch_demand,
 };
 use crate::folder_list::{sanitize_folder_list_reply, sanitize_folder_list_request};
+use crate::network_share::{
+    sanitize_network_share_offer, sanitize_network_stream_close, sanitize_network_stream_data,
+    sanitize_network_stream_open, sanitize_network_stream_result, sanitize_network_stream_window,
+};
 use crate::osc8;
 use crate::panel_file::{sanitize_panel_file_chunk, sanitize_panel_file_chunk_ack, sanitize_panel_file_request};
 use crate::prompt_detail::{sanitize_prompt_detail, sanitize_prompt_tool};
@@ -292,6 +296,13 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
         }
         EnvelopePayload::BrowserFrame(m) => EnvelopePayload::BrowserFrame(sanitize_browser_frame(m)?),
         EnvelopePayload::BrowserFrameAck(m) => EnvelopePayload::BrowserFrameAck(sanitize_browser_frame_ack(m)?),
+        other => sanitize_extension_payload(other)?,
+    };
+    Ok(SyncEnvelope { payload: Some(clean) })
+}
+
+fn sanitize_extension_payload(payload: EnvelopePayload) -> VResult<EnvelopePayload> {
+    Ok(match payload {
         EnvelopePayload::PanelFileUpload(m) => {
             EnvelopePayload::PanelFileUpload(crate::panel_upload::sanitize_upload(m)?)
         }
@@ -308,8 +319,20 @@ pub fn validate_and_sanitize_envelope(envelope: SyncEnvelope) -> Result<SyncEnve
         EnvelopePayload::DeviceFrameAck(m) => EnvelopePayload::DeviceFrameAck(sanitize_device_frame_ack(m)?),
         EnvelopePayload::FolderListRequest(m) => EnvelopePayload::FolderListRequest(sanitize_folder_list_request(m)?),
         EnvelopePayload::FolderListReply(m) => EnvelopePayload::FolderListReply(sanitize_folder_list_reply(m)?),
-    };
-    Ok(SyncEnvelope { payload: Some(clean) })
+        EnvelopePayload::NetworkShareOffer(m) => EnvelopePayload::NetworkShareOffer(sanitize_network_share_offer(m)?),
+        EnvelopePayload::NetworkStreamOpen(m) => EnvelopePayload::NetworkStreamOpen(sanitize_network_stream_open(m)?),
+        EnvelopePayload::NetworkStreamResult(m) => {
+            EnvelopePayload::NetworkStreamResult(sanitize_network_stream_result(m)?)
+        }
+        EnvelopePayload::NetworkStreamData(m) => EnvelopePayload::NetworkStreamData(sanitize_network_stream_data(m)?),
+        EnvelopePayload::NetworkStreamWindow(m) => {
+            EnvelopePayload::NetworkStreamWindow(sanitize_network_stream_window(m)?)
+        }
+        EnvelopePayload::NetworkStreamClose(m) => {
+            EnvelopePayload::NetworkStreamClose(sanitize_network_stream_close(m)?)
+        }
+        other => other,
+    })
 }
 
 /// # Errors

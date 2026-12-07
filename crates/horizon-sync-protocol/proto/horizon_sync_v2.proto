@@ -850,6 +850,60 @@ message DeviceSelfRevokeResult {
   bool revoked = 1;
 }
 
+// Away-device statement that it shares, or stops sharing, the local network that it is on.
+// The hub also sends `NetworkShareOffer { active: false }` with an empty `label` and no `cidrs`
+// to the sharing device (after `NetworkStreamClose` for its streams) when the hub ends the share
+// for a reason the device did not cause: home stop, replacement by another device, hub stop, or
+// control overflow if the session still lives. This is the only `NetworkShareOffer` sent from the
+// hub to a device; the hub does not send it on device stop (`active = false`), session close, or
+// device revoke.
+message NetworkShareOffer {
+  bool active = 1;
+  string label = 2;
+  repeated string cidrs = 3;
+}
+
+// Hub request to open one TCP connection from the sharing device.
+message NetworkStreamOpen {
+  uint64 stream_id = 1;
+  string host = 2;
+  uint32 port = 3;
+}
+
+// Result of a `NetworkStreamOpen` attempt on the sharing device.
+enum NetworkStreamOutcome {
+  NETWORK_STREAM_OUTCOME_UNSPECIFIED = 0;
+  NETWORK_STREAM_OUTCOME_OPENED = 1;
+  NETWORK_STREAM_OUTCOME_REFUSED_SCOPE = 2;
+  NETWORK_STREAM_OUTCOME_UNREACHABLE = 3;
+  NETWORK_STREAM_OUTCOME_TIMEOUT = 4;
+  NETWORK_STREAM_OUTCOME_LIMIT = 5;
+  NETWORK_STREAM_OUTCOME_FAILED = 6;
+}
+
+// Device answer to `NetworkStreamOpen`.
+message NetworkStreamResult {
+  uint64 stream_id = 1;
+  NetworkStreamOutcome outcome = 2;
+}
+
+// Bytes of one stream, in either direction. At most 32 KiB per message.
+message NetworkStreamData {
+  uint64 stream_id = 1;
+  bytes data = 2;
+}
+
+// The receiver of data grants the sender more bytes for one stream.
+message NetworkStreamWindow {
+  uint64 stream_id = 1;
+  uint32 credit_bytes = 2;
+}
+
+// Either side ends one stream. After it, no message for that `stream_id` is valid.
+message NetworkStreamClose {
+  uint64 stream_id = 1;
+}
+
 // Top-level binary WebSocket frame envelope for Horizon Sync v2.
 message SyncEnvelope {
   oneof payload {
@@ -894,5 +948,12 @@ message SyncEnvelope {
 
     DeviceSelfRevoke device_self_revoke = 70;
     DeviceSelfRevokeResult device_self_revoke_result = 71;
+
+    NetworkShareOffer network_share_offer = 80;
+    NetworkStreamOpen network_stream_open = 81;
+    NetworkStreamResult network_stream_result = 82;
+    NetworkStreamData network_stream_data = 83;
+    NetworkStreamWindow network_stream_window = 84;
+    NetworkStreamClose network_stream_close = 85;
   }
 }

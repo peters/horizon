@@ -9,7 +9,8 @@ private SQLite store for Horizon Sync v2, and `deploy/horizon-hub` ships its
 production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/lib.rs`, `crates/horizon-hub/src/main.rs`,
 `crates/horizon-hub/src/auth.rs`, `crates/horizon-hub/src/auth/upgrade.rs`,
-`crates/horizon-hub/src/browser.rs`, `crates/horizon-hub/src/device.rs`, `crates/horizon-hub/src/panel_file.rs`,
+`crates/horizon-hub/src/browser.rs`, `crates/horizon-hub/src/device.rs`, `crates/horizon-hub/src/network_share/mod.rs`,
+`crates/horizon-hub/src/network_share/stream.rs`, `crates/horizon-hub/src/panel_file.rs`,
 `crates/horizon-hub/src/probe.rs`,
 `crates/horizon-hub/src/store.rs`, `crates/horizon-hub/src/queue.rs`,
 `crates/horizon-hub/src/self_revoke.rs`,
@@ -378,6 +379,14 @@ code candidate on the home listeners is untrusted input.
 
 The hub confirms its transfer capability when an away device connects. For each new transfer it checks that the device has Full access and the connected target node declares the capability. The hub binds the transfer to both connections and to the panel. It replaces the request identifier on the node side. It accepts one upload chunk per acknowledgement, shares the per-device rate and concurrency limits with previews, and expires idle transfers. It keeps file bytes out of the store. A disconnect or revocation removes the route.
 
+## Network share
+
+Every network-share frame from an away device, every byte from the remote network, and every local stream caller of the same user is untrusted input.
+
+- **Role, capability, and direction are enforced in the hub.** `register_session` advertises `CAPABILITY_NETWORK_SHARE_V1` (`"network-share-v1"`) in `Welcome.capabilities`. `handle_network_share_offer` in `crates/horizon-hub/src/network_share/mod.rs` accepts `NetworkShareOffer` only from an authenticated away device (`node_id == None`) with `DeviceRole::Full` that declared `network-share-v1`, and refuses `DeviceRole::ViewAndApprove` and node publisher sessions with fatal `policy_violation`. `NetworkStreamOpen` from any peer is refused with fatal `policy_violation`. `NetworkStreamResult` is device-to-hub only; `NetworkStreamOpen` is hub-to-device only; data, window, and close frames go both ways. The only `NetworkShareOffer` sent from the hub to a device is `NetworkShareOffer { active: false }` with an empty label and no ranges, queued after `NetworkStreamClose` for its streams when the hub ends the share for a reason the sharing device did not cause (home stop, replacement by another device, hub stop, or control overflow if the session still lives). Stream frames from a non-sharing session, without an active share, or for an unknown `stream_id` are ignored without affecting active streams.
+- **Scope, concurrency, and flow control stay bounded in RAM.** The hub keeps at most one active share per home; a new active offer replaces the earlier share and closes its streams. Active offers accept only private CIDR ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, or `fc00::/7`, with prefix `/16`+ for IPv4 and `/48`+ for IPv6; `100.64.0.0/10` is refused). `open_network_stream` checks IP literals against the offered ranges before sending `NetworkStreamOpen`, forwards DNS names to the sharing device, and enforces at most `MAX_NETWORK_SHARE_STREAMS` (`16`) concurrent streams and a `10 s` connect timeout. Each stream starts with a `262_144`-byte window in each direction and bounded per-stream queues (`StreamRx` and `StreamTx` in `crates/horizon-hub/src/network_share/stream.rs`), never holds the hub lock across slow local reads or writes, and closes any stream whose peer exceeds its window. Each session bounds outbound network-share control frames at `MAX_NETWORK_CONTROL_QUEUE` (`256`) entries; an overflow never drops a control frame silently—it ends the active share of that session with reason `control_overflow`, closes all local stream handles, logs a warning, and sets that session's disconnect flag without affecting other sessions. Payload bytes are never written to SQLite and never logged.
+- **The share ends with the session, revocation, overflow, or stop.** The active share and all its streams close immediately when the sharing device sends `active = false`, its session disconnects (`on_client_disconnect`), its outbound network control queue overflows (`control_overflow`), the device is revoked (`on_device_revoked`), a second device replaces the share, `HubHandle::stop_network_share` runs, or the hub stops. On home stop, replacement by another device, hub stop, or control overflow (if the session still lives), the hub sends `NetworkShareOffer { active: false }` with an empty label and no ranges to the sharing device after `NetworkStreamClose` for its streams; it does not send this message when the device itself sent `active = false`, when its session closed, or when the device was revoked (its sessions close).
+
 ## What the guarantees do not cover
 
 - **TLS termination belongs to Caddy or an external tunnel on non-loopback links.**
@@ -413,7 +422,14 @@ The hub confirms its transfer capability when an away device connects. For each 
   keeps the device active.
 - **Same-user local processes share OS privileges.** Another process of the same
   operating-system user can read the `0600` SQLite file or connect to a loopback
-  listener if it holds a valid token.
+  listener if it holds a valid token. When the loopback network-share proxy is
+  added on the home, any local process of the same user can use that loopback
+  proxy.
+- **The sharing away device controls its remote network and stream bytes are opaque.**
+  The sharing away device decides what services exist on its local network and
+  resolves DNS names on its side. The hub relays stream bytes without inspecting
+  or filtering payload content. The remote local network may belong to another
+  person, and the owner is responsible for having permission to use it.
 - **Tailscale recovery trusts the local Tailscale installation and platform URL handler.**
   Horizon runs the local `tailscale` executable from fixed candidate paths and
   passes a validated `https://` sign-in URL to the platform browser handler.

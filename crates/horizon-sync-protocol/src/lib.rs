@@ -20,6 +20,7 @@ mod browser;
 mod device;
 mod folder_list;
 mod input_modes;
+mod network_share;
 pub mod osc8;
 mod outbox;
 mod pairing_code;
@@ -47,6 +48,7 @@ pub use self::browser::*;
 pub use self::device::*;
 pub use self::folder_list::*;
 pub use self::input_modes::*;
+pub use self::network_share::*;
 pub use self::outbox::*;
 pub use self::pairing_code::*;
 pub use self::panel_file::*;
@@ -75,6 +77,8 @@ pub const CAPABILITY_INPUT_STATUS_RECONCILE_V1: &str = "input-status-reconcile-v
 /// The store has pruned this sequence. Only a negotiated reconciliation reply uses this detail.
 pub const PRUNED_INPUT_STATUS_DETAIL: &str = "outcome unknown (hub history pruned)";
 pub const CAPABILITY_NODE_PUBLISH_GRANT_V1: &str = "node_publish_grant_v1";
+/// An away device with Full access can share its local private network over TCP streams.
+pub const CAPABILITY_NETWORK_SHARE_V1: &str = "network-share-v1";
 pub const CAPABILITY_PANEL_FILE_TRANSFER_V1: &str = "panel-file-transfer-v1";
 pub const CAPABILITY_PANEL_FILE_FETCH_V1: &str = "panel-file-fetch-v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;
