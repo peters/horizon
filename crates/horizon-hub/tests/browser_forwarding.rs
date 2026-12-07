@@ -9,9 +9,9 @@ use horizon_hub::{HubConfig, build_bearer_ws_request, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
     BROWSER_ACTION_MAX_TTL_MS, BrowserAction, BrowserActionKind, BrowserFrame, BrowserFrameAck, BrowserFrameFormat,
     BrowserPanelMeta, BrowserPointerEvent, BrowserWatch, BrowserWatchTarget, CAPABILITY_BROWSER_FRAMES_V1,
-    CAPABILITY_BROWSER_HOST_REF_V1, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello, InputOutcome,
-    NodePublish, PROTOCOL_VERSION, PanelKind, PanelSummary, Pong, SyncEnvelope, WorkspaceSummary,
-    decode_and_sanitize_envelope, encode_envelope,
+    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, ClientInput, ClientInputPayload, DeviceRole,
+    EnvelopePayload, Hello, InputOutcome, NodePublish, PROTOCOL_VERSION, PanelKind, PanelSummary, Pong, SyncEnvelope,
+    WorkspaceSummary, decode_and_sanitize_envelope, encode_envelope,
 };
 use tempfile::TempDir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -222,6 +222,8 @@ fn jpeg_frame(node_id: &str, panel_id: &str, rev: u64, size: usize) -> BrowserFr
         data,
         captured_at_ms: unix_now_ms(),
         dirty_rect: None,
+        key_frame: false,
+        stream_id: 0,
     }
 }
 
@@ -247,6 +249,7 @@ fn send_watch(ws: &mut ClientWs, node_id: &str, panel_id: &str, dims: (u32, u32)
                 max_fps: fps,
                 quality,
                 preferred_format: BrowserFrameFormat::Jpeg as i32,
+                key_frame_epoch: 0,
             }],
         }),
     );
@@ -515,4 +518,329 @@ fn takeover_reconnect_resets_browser_frame_revisions() {
     );
     assert_eq!(recv_frame(&mut ws_v).frame_rev, 1);
     drop(ws_old);
+}
+
+fn mk_video_hello(device_id: &str, node_id: &str, role: DeviceRole) -> Hello {
+    let mut h = mk_hello(device_id, node_id, role);
+    h.capabilities.push(CAPABILITY_BROWSER_VIDEO_V1.into());
+    h
+}
+
+fn h264_frame(node_id: &str, panel_id: &str, rev: u64, stream_id: u64, key_frame: bool, size: usize) -> BrowserFrame {
+    let mut data = vec![0x00, 0x00, 0x00, 0x01, if key_frame { 0x65 } else { 0x41 }];
+    data.resize(size.max(16), u8::try_from(rev % 251).unwrap_or(1));
+    BrowserFrame {
+        node_id: node_id.into(),
+        panel_id: panel_id.into(),
+        frame_rev: rev,
+        viewport_width: 1_280,
+        viewport_height: 720,
+        format: BrowserFrameFormat::H264 as i32,
+        data,
+        captured_at_ms: unix_now_ms(),
+        dirty_rect: None,
+        key_frame,
+        stream_id,
+    }
+}
+
+fn send_h264_watch(ws: &mut ClientWs, node_id: &str, panel_id: &str, key_frame_epoch: u64) {
+    send_payload(
+        ws,
+        EnvelopePayload::BrowserWatch(BrowserWatch {
+            targets: vec![BrowserWatchTarget {
+                node_id: node_id.into(),
+                panel_id: panel_id.into(),
+                max_width: 1_280,
+                max_height: 720,
+                max_fps: 20,
+                quality: 75,
+                preferred_format: BrowserFrameFormat::H264 as i32,
+                key_frame_epoch,
+            }],
+        }),
+    );
+}
+
+fn start_browser_test_hub() -> (TempDir, horizon_hub::HubHandle) {
+    let tmp = TempDir::new().expect("tmp");
+    let mut cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), tmp.path().join("hub.sqlite"));
+    cfg.flush_interval = Duration::from_millis(40);
+    let hub = start_hub(&cfg).expect("hub");
+    (tmp, hub)
+}
+
+#[test]
+fn browser_h264_relay_join_window_and_key_frame_rewind() {
+    let (_tmp, hub) = start_browser_test_hub();
+    let tok_a = issue_tok(&hub, "dev-a", "Node A", DeviceRole::Full, "node-a");
+    let tok_v1 = issue_tok(&hub, "dev-v1", "Viewer 1", DeviceRole::Full, "");
+    let tok_v2 = issue_tok(&hub, "dev-v2", "Viewer 2", DeviceRole::Full, "");
+
+    let (mut ws_a, caps) = connect_client(
+        hub.local_addr(),
+        &tok_a,
+        mk_video_hello("dev-a", "node-a", DeviceRole::Full),
+    );
+    assert!(caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1));
+    send_payload(
+        &mut ws_a,
+        EnvelopePayload::NodePublish(browser_publish("node-a", "br-1", "https://example.com")),
+    );
+
+    // 1. H.264 watcher gets H.264 demand and receives key frame + deltas in order within the 8-frame window.
+    let (mut ws_v1, _) = connect_client(
+        hub.local_addr(),
+        &tok_v1,
+        mk_video_hello("dev-v1", "", DeviceRole::Full),
+    );
+    send_h264_watch(&mut ws_v1, "node-a", "br-1", 0);
+    let d_h264 = recv_demand(&mut ws_a, 1);
+    assert_eq!(d_h264.format, BrowserFrameFormat::H264 as i32);
+
+    send_payload(
+        &mut ws_a,
+        EnvelopePayload::BrowserFrame(h264_frame("node-a", "br-1", 1, 1, true, 512)),
+    );
+    for rev in 2..=10u64 {
+        send_payload(
+            &mut ws_a,
+            EnvelopePayload::BrowserFrame(h264_frame("node-a", "br-1", rev, 1, false, 256)),
+        );
+    }
+    let mut got_v1 = Vec::new();
+    for _ in 0..8 {
+        got_v1.push(recv_frame(&mut ws_v1).frame_rev);
+    }
+    assert_eq!(got_v1, (1..=8).collect::<Vec<_>>());
+    assert!(no_frame_within(&mut ws_v1, Duration::from_millis(120)));
+
+    // Acking rev 8 delivers revs 9 and 10 in order.
+    send_ack(&mut ws_v1, "node-a", "br-1", 8);
+    assert_eq!(recv_frame(&mut ws_v1).frame_rev, 9);
+    assert_eq!(recv_frame(&mut ws_v1).frame_rev, 10);
+    send_ack(&mut ws_v1, "node-a", "br-1", 10);
+
+    // 2. Late-joining H.264 watcher starts at the cached key frame (rev 1) and gets deltas in order.
+    let (mut ws_v2, _) = connect_client(
+        hub.local_addr(),
+        &tok_v2,
+        mk_video_hello("dev-v2", "", DeviceRole::Full),
+    );
+    send_h264_watch(&mut ws_v2, "node-a", "br-1", 0);
+    let _ = recv_demand(&mut ws_a, 2);
+    let first_v2 = recv_frame(&mut ws_v2);
+    assert_eq!((first_v2.frame_rev, first_v2.key_frame), (1, true));
+    assert_eq!(recv_frame(&mut ws_v2).frame_rev, 2);
+    send_ack(&mut ws_v2, "node-a", "br-1", 2);
+
+    // 3. Subscriber key frame request rewinds only that subscriber when hub holds a group (node not asked).
+    send_h264_watch(&mut ws_v1, "node-a", "br-1", 1);
+    let rewound = recv_frame(&mut ws_v1);
+    assert_eq!((rewound.frame_rev, rewound.key_frame), (1, true));
+    send_ack(&mut ws_v1, "node-a", "br-1", 1);
+    assert!(
+        recv_until(&mut ws_a, Duration::from_millis(150), |p| {
+            matches!(p, EnvelopePayload::BrowserWatchDemand(d) if d.key_frame_epoch > 0)
+        })
+        .is_none(),
+        "node must not be asked when hub still holds a key frame"
+    );
+}
+
+#[test]
+fn browser_h264_relay_delta_flood_rate_limit_mixed_caps_prune_and_disconnect() {
+    let (_tmp, hub) = start_browser_test_hub();
+    let tok_a = issue_tok(&hub, "dev-a", "Node A", DeviceRole::Full, "node-a");
+    let tok_v1 = issue_tok(&hub, "dev-v1", "Viewer 1", DeviceRole::Full, "");
+    let tok_jpeg = issue_tok(&hub, "dev-jpeg", "Legacy Viewer", DeviceRole::ViewAndApprove, "");
+
+    let (mut ws_a, _) = connect_client(
+        hub.local_addr(),
+        &tok_a,
+        mk_video_hello("dev-a", "node-a", DeviceRole::Full),
+    );
+    send_payload(
+        &mut ws_a,
+        EnvelopePayload::NodePublish(browser_publish("node-a", "br-1", "https://example.com")),
+    );
+
+    let (mut ws_v1, _) = connect_client(
+        hub.local_addr(),
+        &tok_v1,
+        mk_video_hello("dev-v1", "", DeviceRole::Full),
+    );
+    send_h264_watch(&mut ws_v1, "node-a", "br-1", 0);
+    assert_eq!(recv_demand(&mut ws_a, 1).format, BrowserFrameFormat::H264 as i32);
+
+    // Prime group with key frame, then flood > 120 deltas to trigger group drop and rate-limited key frame request.
+    send_payload(
+        &mut ws_a,
+        EnvelopePayload::BrowserFrame(h264_frame("node-a", "br-1", 1, 1, true, 512)),
+    );
+    for rev in 2..=135u64 {
+        send_payload(
+            &mut ws_a,
+            EnvelopePayload::BrowserFrame(h264_frame("node-a", "br-1", rev, 1, false, 64)),
+        );
+    }
+    let Some(EnvelopePayload::BrowserWatchDemand(kf_req1)) = recv_until(
+        &mut ws_a,
+        Duration::from_secs(2),
+        |p| matches!(p, EnvelopePayload::BrowserWatchDemand(d) if d.key_frame_epoch == 1),
+    ) else {
+        panic!("expected hub to request key frame epoch 1 after delta flood");
+    };
+    assert_eq!(kf_req1.format, BrowserFrameFormat::H264 as i32);
+    assert_eq!(hub.browser_frame_cache_bytes(), 0);
+
+    // Additional subscriber key frame request within 1s while hub has no group is rate-limited.
+    send_h264_watch(&mut ws_v1, "node-a", "br-1", 1);
+    assert!(
+        recv_until(&mut ws_a, Duration::from_millis(250), |p| {
+            matches!(p, EnvelopePayload::BrowserWatchDemand(d) if d.key_frame_epoch > 1)
+        })
+        .is_none(),
+        "key frame requests must be rate-limited to at most once per second"
+    );
+    // The held-back request is sent when the interval ends: it is not lost.
+    assert!(
+        recv_until(&mut ws_a, Duration::from_secs(3), |p| {
+            matches!(p, EnvelopePayload::BrowserWatchDemand(d) if d.key_frame_epoch == 2)
+        })
+        .is_some(),
+        "a rate-limited key frame request must reach the node after the interval"
+    );
+
+    // Mixed-capability watcher (without browser-video-v1) forces JPEG demand and never gets H.264.
+    let (mut ws_jpeg, _) = connect_client(
+        hub.local_addr(),
+        &tok_jpeg,
+        mk_hello("dev-jpeg", "", DeviceRole::ViewAndApprove),
+    );
+    send_watch(&mut ws_jpeg, "node-a", "br-1", (1_280, 720), 10, 75);
+    let Some(EnvelopePayload::BrowserWatchDemand(d_mixed)) = recv_until(
+        &mut ws_a,
+        Duration::from_secs(2),
+        |p| matches!(p, EnvelopePayload::BrowserWatchDemand(d) if d.active_watchers == 2),
+    ) else {
+        panic!("expected mixed demand with 2 watchers");
+    };
+    assert_eq!(d_mixed.format, BrowserFrameFormat::Jpeg as i32);
+    send_payload(
+        &mut ws_a,
+        EnvelopePayload::BrowserFrame(h264_frame("node-a", "br-1", 200, 2, true, 512)),
+    );
+    assert!(no_frame_within(&mut ws_jpeg, Duration::from_millis(150)));
+    assert!(hub.browser_frame_cache_bytes() > 0);
+
+    // Panel prune and node disconnect clear cached H.264 group.
+    assert_prune_and_disconnect_clear_browser_cache(&hub, ws_a, &mut ws_v1);
+}
+
+fn wait_for_cache_bytes(hub: &horizon_hub::HubHandle, pred: impl Fn(usize) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline && !pred(hub.browser_frame_cache_bytes()) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(pred(hub.browser_frame_cache_bytes()));
+}
+
+fn assert_prune_and_disconnect_clear_browser_cache(
+    hub: &horizon_hub::HubHandle,
+    mut ws_a: ClientWs,
+    ws_v1: &mut ClientWs,
+) {
+    send_payload(
+        &mut ws_a,
+        EnvelopePayload::NodePublish(NodePublish {
+            node_id: "node-a".into(),
+            catalog_rev: 2,
+            workspaces: Vec::new(),
+            panels: Vec::new(),
+            machines: Vec::new(),
+            agent_models: Vec::new(),
+            pending_restart: None,
+        }),
+    );
+    wait_for_cache_bytes(hub, |b| b == 0);
+
+    let mut repub = browser_publish("node-a", "br-1", "https://example.com");
+    repub.catalog_rev = 3;
+    send_payload(&mut ws_a, EnvelopePayload::NodePublish(repub));
+    assert!(
+        recv_until(ws_v1, Duration::from_secs(2), |p| {
+            matches!(p, EnvelopePayload::BoardSummary(b) if b.panels.iter().any(|pn| pn.panel_id == "br-1"))
+        })
+        .is_some()
+    );
+    send_payload(
+        &mut ws_a,
+        EnvelopePayload::BrowserFrame(h264_frame("node-a", "br-1", 201, 3, true, 512)),
+    );
+    wait_for_cache_bytes(hub, |b| b > 0);
+
+    let _ = ws_a.close(None);
+    drop(ws_a);
+    wait_for_cache_bytes(hub, |b| b == 0);
+}
+
+#[test]
+fn browser_h264_key_frame_epoch_keeps_rising_after_the_last_watcher_leaves() {
+    let (_tmp, hub) = start_browser_test_hub();
+    let tok_a = issue_tok(&hub, "dev-a", "Node A", DeviceRole::Full, "node-a");
+    let tok_v1 = issue_tok(&hub, "dev-v1", "Viewer 1", DeviceRole::Full, "");
+
+    let (mut ws_a, _) = connect_client(
+        hub.local_addr(),
+        &tok_a,
+        mk_video_hello("dev-a", "node-a", DeviceRole::Full),
+    );
+    send_payload(
+        &mut ws_a,
+        EnvelopePayload::NodePublish(browser_publish("node-a", "br-1", "https://example.com")),
+    );
+    let (mut ws_v1, _) = connect_client(
+        hub.local_addr(),
+        &tok_v1,
+        mk_video_hello("dev-v1", "", DeviceRole::Full),
+    );
+    send_h264_watch(&mut ws_v1, "node-a", "br-1", 0);
+    assert_eq!(recv_demand(&mut ws_a, 1).format, BrowserFrameFormat::H264 as i32);
+
+    // A delta frame with no key frame in the hub makes the hub ask the node.
+    send_payload(
+        &mut ws_a,
+        EnvelopePayload::BrowserFrame(h264_frame("node-a", "br-1", 1, 1, false, 64)),
+    );
+    assert!(
+        recv_until(&mut ws_a, Duration::from_secs(2), |p| {
+            matches!(p, EnvelopePayload::BrowserWatchDemand(d) if d.key_frame_epoch == 1)
+        })
+        .is_some(),
+        "expected the first key frame request"
+    );
+
+    // The last watcher leaves and comes back on the same node connection.
+    send_payload(
+        &mut ws_v1,
+        EnvelopePayload::BrowserWatch(BrowserWatch { targets: Vec::new() }),
+    );
+    let _ = recv_demand(&mut ws_a, 0);
+    send_h264_watch(&mut ws_v1, "node-a", "br-1", 0);
+    let back = recv_demand(&mut ws_a, 1);
+    assert_eq!(back.format, BrowserFrameFormat::H264 as i32);
+    assert!(back.key_frame_epoch >= 1, "the epoch must not start again");
+
+    send_payload(
+        &mut ws_a,
+        EnvelopePayload::BrowserFrame(h264_frame("node-a", "br-1", 2, 1, false, 64)),
+    );
+    assert!(
+        recv_until(&mut ws_a, Duration::from_secs(2), |p| {
+            matches!(p, EnvelopePayload::BrowserWatchDemand(d) if d.key_frame_epoch == 2)
+        })
+        .is_some(),
+        "the next request must carry a larger epoch than each earlier one"
+    );
 }

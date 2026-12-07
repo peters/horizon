@@ -9,21 +9,23 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
-    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_SELF_REVOKE_V1,
-    CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1,
-    CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1,
-    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
-    DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL,
-    PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope,
-    Welcome, decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
+    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_DEVICE_FRAMES_V1,
+    CAPABILITY_DEVICE_SELF_REVOKE_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1,
+    CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
+    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
+    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES,
+    PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Ping, Pong,
+    ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame,
+    encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
 
 use crate::auth::{AuthenticatedDevice, UpgradeCallback};
 use crate::browser::{
-    BrowserSlotState, apply_browser_frame_ack, apply_browser_watch, ingest_browser_frame, on_node_disconnect,
-    recompute_browser_demands, sync_node_browser_demands,
+    BrowserSlotState, apply_browser_frame_ack, apply_browser_watch, flush_deferred_browser_key_frame_requests,
+    ingest_browser_frame, on_node_disconnect, recompute_browser_demands, request_browser_key_frame,
+    sync_node_browser_demands,
 };
 use crate::device::{
     DeviceSlotState, apply_device_frame_ack, apply_device_watch, flush_deferred_key_frame_requests,
@@ -274,6 +276,7 @@ fn negotiate_capabilities(
         CAPABILITY_BROWSER_ENGINE_V1.into(),
         CAPABILITY_BROWSER_FRAMES_V1.into(),
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
+        CAPABILITY_BROWSER_VIDEO_V1.into(),
         CAPABILITY_DEVICE_FRAMES_V1.into(),
         CAPABILITY_DEVICE_SELF_REVOKE_V1.into(),
         CAPABILITY_DEVICE_VIDEO_V1.into(),
@@ -563,7 +566,7 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Result<Vec<Sy
 
 fn collect_media_lane(st: &mut HubState, conn_id: u64, out: &mut Vec<SyncEnvelope>) {
     let now = Instant::now();
-    let (browser_out, device_out, timed_out_device_keys, file_chunk) = {
+    let (browser_out, timed_out_browser_keys, device_out, timed_out_device_keys, file_chunk) = {
         let HubState {
             sessions,
             browser_frames,
@@ -571,22 +574,33 @@ fn collect_media_lane(st: &mut HubState, conn_id: u64, out: &mut Vec<SyncEnvelop
             ..
         } = &mut *st;
         sessions.get_mut(&conn_id).map_or_else(
-            || (Vec::new(), Vec::new(), Vec::new(), None),
+            || (Vec::new(), Vec::new(), Vec::new(), Vec::new(), None),
             |slot| {
-                let supports_video = slot.capabilities.contains(CAPABILITY_DEVICE_VIDEO_V1);
-                let (dev_frames, timed_out) = slot.device.collect_ready_frames(device_frames, supports_video, now, 2);
+                let supports_browser_video = slot.capabilities.contains(CAPABILITY_BROWSER_VIDEO_V1);
+                let (br_frames, timed_out_br) =
+                    slot.browser
+                        .collect_ready_frames(browser_frames, supports_browser_video, now, 2);
+                let supports_device_video = slot.capabilities.contains(CAPABILITY_DEVICE_VIDEO_V1);
+                let (dev_frames, timed_out_dev) =
+                    slot.device
+                        .collect_ready_frames(device_frames, supports_device_video, now, 2);
                 (
-                    slot.browser.collect_ready_frames(browser_frames, now, 2),
+                    br_frames,
+                    timed_out_br,
                     dev_frames,
-                    timed_out,
+                    timed_out_dev,
                     slot.pending_file_chunk.take(),
                 )
             },
         )
     };
+    for key in timed_out_browser_keys {
+        request_browser_key_frame(st, &key, now);
+    }
     for key in timed_out_device_keys {
         request_device_key_frame(st, &key, now);
     }
+    flush_deferred_browser_key_frame_requests(st, now);
     flush_deferred_key_frame_requests(st, now);
     out.extend(
         browser_out
@@ -728,8 +742,8 @@ fn dispatch_payload(
                 offer_status_to_device(st, &clean);
             }
         }
-        EnvelopePayload::BrowserWatch(watch) => apply_browser_watch(st, cid, watch),
-        EnvelopePayload::BrowserFrame(frame) => return ingest_browser_frame(st, owned, frame),
+        EnvelopePayload::BrowserWatch(watch) => apply_browser_watch(st, cid, watch, Instant::now()),
+        EnvelopePayload::BrowserFrame(frame) => return ingest_browser_frame(st, owned, frame, Instant::now()),
         EnvelopePayload::BrowserFrameAck(ack) => apply_browser_frame_ack(st, cid, &ack),
         EnvelopePayload::DeviceWatch(watch) => apply_device_watch(st, cid, watch, Instant::now()),
         EnvelopePayload::DeviceFrame(frame) => return ingest_device_frame(st, owned, frame, Instant::now()),

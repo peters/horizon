@@ -187,6 +187,8 @@ enum BrowserFrameFormat {
   BROWSER_FRAME_FORMAT_UNSPECIFIED = 0;
   BROWSER_FRAME_FORMAT_JPEG = 1;
   BROWSER_FRAME_FORMAT_WEBP = 2;
+  // Annex B byte stream, one access unit per `BrowserFrame`.
+  BROWSER_FRAME_FORMAT_H264 = 3;
 }
 
 // Browser engine for remote browser panel creation and switching.
@@ -465,6 +467,8 @@ message BrowserWatchTarget {
   uint32 max_fps = 5;
   uint32 quality = 6;
   BrowserFrameFormat preferred_format = 7;
+  // Monotonic counter increased by the subscriber to request an H.264 key frame for this panel.
+  uint64 key_frame_epoch = 8;
 }
 
 // Subscriber-to-hub replacement of the active remote browser watch set.
@@ -482,6 +486,8 @@ message BrowserWatchDemand {
   uint32 max_fps = 6;
   uint32 quality = 7;
   BrowserFrameFormat format = 8;
+  // Monotonic counter increased by the hub when the node should emit an H.264 key frame.
+  uint64 key_frame_epoch = 9;
 }
 
 // Optional sub-rectangle within a `BrowserFrame` viewport.
@@ -492,7 +498,7 @@ message BrowserDirtyRect {
   uint32 height = 4;
 }
 
-// Latest-slot encoded browser frame (in-memory only, never persisted to SQLite).
+// Latest-slot or video-group encoded browser frame (in-memory only, never persisted to SQLite).
 message BrowserFrame {
   string node_id = 1;
   string panel_id = 2;
@@ -503,6 +509,10 @@ message BrowserFrame {
   bytes data = 7;
   uint64 captured_at_ms = 8;
   BrowserDirtyRect dirty_rect = 9;
+  // True when this H.264 access unit is an IDR key frame. Always false for JPEG and WebP.
+  bool key_frame = 10;
+  // Non-zero H.264 stream generation, changed on encoder restart or size change. Always 0 for JPEG and WebP.
+  uint64 stream_id = 11;
 }
 
 // Subscriber-to-hub 1-in-flight pacing acknowledgement for `BrowserFrame`.

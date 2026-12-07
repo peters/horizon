@@ -427,6 +427,25 @@ notice in the view menu and under the toolbar for 60 seconds (or until the next
 choice). The notice line height is added back to the `SYNC-96` fit size so the
 page does not resize.
 
+The capability `browser-video-v1` extends the browser frame path with an Annex B
+H.264 stream format (`BrowserFrameFormat::H264`, one access unit per
+`BrowserFrame`) using the same wire shape and shared hub relay as device video
+(`SYNC-112`, `SYNC-115`). `BrowserFrame` adds `key_frame` (field `10`) and
+`stream_id` (field `11`, non-zero for H.264 and changed on encoder restart or
+size change; H.264 frames refuse `dirty_rect`). `BrowserWatchTarget` adds
+`key_frame_epoch` (field `8`) and `BrowserWatchDemand` adds `key_frame_epoch`
+(field `9`). The frame rate (`MAX_BROWSER_FPS = 20`), quality, and viewport
+bounds do not change. A node, hub, or away device without `browser-video-v1`
+keeps the existing JPEG and WebP path unchanged. In `horizon-hub`,
+`crates/horizon-hub/src/browser.rs` shares `FrameCache`, `FramePacer`, and
+`PanelKeyFrameState` (`crates/horizon-hub/src/frame_relay.rs`) with the device
+relay: one bounded RAM-only group per panel (120 frames, 8 MiB inside the
+32 MiB `MAX_BROWSER_HUB_FRAME_BYTES` cap), an 8-frame per-subscriber in-flight
+window with a 3-second ACK timeout reset, rate-limited 1-second key frame
+requests with deferred flushing, cursor rewind when a group is cached, and full
+cleanup on disconnect, takeover, and panel prune. No home encoder or away
+decoder advertises `browser-video-v1` yet; those follow in later changes.
+
 The **Page size** section sets the size of the page on the home (`SYNC-96`).
 The page has one size for all devices, because the home has one browser
 session for the panel. The decision is that the device in use sets the size:

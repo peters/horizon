@@ -476,6 +476,7 @@ fn browser_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
         max_fps: 10,
         quality: 70,
         preferred_format: SyncBrowserFrameFormat::Jpeg as i32,
+        key_frame_epoch: 0,
     }]);
     let (stop_feeder, feeder) = start_synthetic_browser_feeder(src_slot);
 

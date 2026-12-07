@@ -1,30 +1,46 @@
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use horizon_sync_protocol::{
-    BrowserFrame, BrowserFrameAck, BrowserWatch, BrowserWatchDemand, BrowserWatchTarget, EnvelopePayload,
-    MAX_BROWSER_HUB_FRAME_BYTES, aggregate_browser_watch_demand,
+    BrowserFrame, BrowserFrameAck, BrowserFrameFormat, BrowserWatch, BrowserWatchDemand, BrowserWatchTarget,
+    CAPABILITY_BROWSER_VIDEO_V1, EnvelopePayload, MAX_BROWSER_HUB_FRAME_BYTES, aggregate_browser_watch_demand,
 };
 
+use crate::frame_relay::{FrameCache, FramePacer, H264InsertOutcome, PanelKey, RelayFrame, collect_due_key_frame_keys};
 use crate::server::HubState;
 
-pub(crate) type PanelKey = (String, String);
+impl RelayFrame for BrowserFrame {
+    fn node_id(&self) -> &str {
+        &self.node_id
+    }
 
-/// Maximum time a subscriber's single in-flight browser frame can remain unacknowledged before
-/// the hub allows delivering a newer revision (so a lost ACK never freezes a live viewer).
-const BROWSER_FRAME_IN_FLIGHT_TIMEOUT: Duration = Duration::from_secs(3);
+    fn panel_id(&self) -> &str {
+        &self.panel_id
+    }
 
-/// Bounded, RAM-only latest-slot cache for [`BrowserFrame`]s.
-///
-/// Browser frames are never persisted to SQLite. Each `(node_id, panel_id)` keeps only the
-/// newest `frame_rev`, and total encoded payload bytes across all panels stay within `max_bytes`
-/// using LRU eviction.
-pub(crate) struct BrowserFrameCache {
-    max_bytes: usize,
-    total_bytes: usize,
-    tick: u64,
-    entries: HashMap<PanelKey, (BrowserFrame, u64)>,
+    fn frame_rev(&self) -> u64 {
+        self.frame_rev
+    }
+
+    fn payload_len(&self) -> usize {
+        self.data.len()
+    }
+
+    fn is_video(&self) -> bool {
+        BrowserFrameFormat::try_from(self.format).ok() == Some(BrowserFrameFormat::H264)
+    }
+
+    fn key_frame(&self) -> bool {
+        self.key_frame
+    }
+
+    fn stream_id(&self) -> u64 {
+        self.stream_id
+    }
 }
+
+/// Bounded, RAM-only cache for [`BrowserFrame`]s.
+pub(crate) type BrowserFrameCache = FrameCache<BrowserFrame>;
 
 impl Default for BrowserFrameCache {
     fn default() -> Self {
@@ -32,110 +48,36 @@ impl Default for BrowserFrameCache {
     }
 }
 
-impl BrowserFrameCache {
-    pub(crate) fn new(max_bytes: usize) -> Self {
-        Self {
-            max_bytes,
-            total_bytes: 0,
-            tick: 0,
-            entries: HashMap::new(),
-        }
-    }
-
-    pub(crate) fn total_bytes(&self) -> usize {
-        self.total_bytes
-    }
-
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub(crate) fn insert(&mut self, frame: BrowserFrame) -> bool {
-        let key = (frame.node_id.clone(), frame.panel_id.clone());
-        let new_bytes = frame.data.len();
-        if new_bytes > self.max_bytes {
-            return false;
-        }
-        if let Some((prev, _)) = self.entries.get(&key) {
-            if frame.frame_rev <= prev.frame_rev {
-                return false;
-            }
-            self.total_bytes = self.total_bytes.saturating_sub(prev.data.len());
-        }
-        self.tick = self.tick.saturating_add(1);
-        let stamp = self.tick;
-        self.total_bytes = self.total_bytes.saturating_add(new_bytes);
-        self.entries.insert(key, (frame, stamp));
-        self.evict_lru();
-        true
-    }
-
-    pub(crate) fn get_mut(&mut self, key: &PanelKey) -> Option<&BrowserFrame> {
-        let entry = self.entries.get_mut(key)?;
-        self.tick = self.tick.saturating_add(1);
-        entry.1 = self.tick;
-        Some(&entry.0)
-    }
-
-    pub(crate) fn retain_panels(&mut self, live: &HashMap<PanelKey, crate::store::PanelHead>) {
-        self.entries.retain(|k, (frame, _)| {
-            let keep = live.contains_key(k);
-            if !keep {
-                self.total_bytes = self.total_bytes.saturating_sub(frame.data.len());
-            }
-            keep
-        });
-    }
-
-    pub(crate) fn remove_node(&mut self, node_id: &str) {
-        self.entries.retain(|k, (frame, _)| {
-            let keep = k.0 != node_id;
-            if !keep {
-                self.total_bytes = self.total_bytes.saturating_sub(frame.data.len());
-            }
-            keep
-        });
-    }
-
-    fn evict_lru(&mut self) {
-        while self.total_bytes > self.max_bytes {
-            let Some(oldest_key) = self
-                .entries
-                .iter()
-                .min_by_key(|(_, (_, stamp))| *stamp)
-                .map(|(k, _)| k.clone())
-            else {
-                self.total_bytes = 0;
-                break;
-            };
-            if let Some((evicted, _)) = self.entries.remove(&oldest_key) {
-                self.total_bytes = self.total_bytes.saturating_sub(evicted.data.len());
-            }
-        }
-    }
-}
-
-/// Per-subscriber browser watch state and 1-in-flight ACK pacer.
+/// Per-subscriber browser watch state, JPEG/WebP 1-in-flight pacer, and H.264 group cursors.
 #[derive(Default)]
 pub(crate) struct BrowserSlotState {
     watches: HashMap<PanelKey, BrowserWatchTarget>,
-    in_flight: HashMap<PanelKey, (u64, Instant)>,
-    last_sent_rev: HashMap<PanelKey, u64>,
+    pacer: FramePacer,
 }
 
 impl BrowserSlotState {
-    pub(crate) fn replace_watches(&mut self, targets: Vec<BrowserWatchTarget>) -> Vec<PanelKey> {
+    pub(crate) fn replace_watches(&mut self, targets: Vec<BrowserWatchTarget>) -> (Vec<PanelKey>, Vec<PanelKey>) {
         let mut affected: HashSet<PanelKey> = self.watches.keys().cloned().collect();
+        let mut key_frame_requested = Vec::new();
         self.watches.clear();
         for target in targets {
             let key = (target.node_id.clone(), target.panel_id.clone());
             affected.insert(key.clone());
+            let prefers_h264 = target.preferred_format == BrowserFrameFormat::H264 as i32;
+            if self
+                .pacer
+                .record_watch_target(&key, prefers_h264, target.key_frame_epoch)
+            {
+                key_frame_requested.push(key.clone());
+            }
             self.watches.insert(key, target);
         }
-        self.in_flight.retain(|k, _| self.watches.contains_key(k));
-        self.last_sent_rev.retain(|k, _| self.watches.contains_key(k));
-        affected.into_iter().collect()
+        self.pacer.retain_watched(&self.watches);
+        (affected.into_iter().collect(), key_frame_requested)
+    }
+
+    pub(crate) fn rewind_h264_cursor(&mut self, key: &PanelKey, group_id: Option<u64>) {
+        self.pacer.rewind_h264_cursor(key, group_id);
     }
 
     pub(crate) fn watched_keys(&self) -> Vec<PanelKey> {
@@ -148,59 +90,58 @@ impl BrowserSlotState {
 
     pub(crate) fn ack_frame(&mut self, ack: &BrowserFrameAck) {
         let key = (ack.node_id.clone(), ack.panel_id.clone());
-        if let Some(&(in_flight_rev, _)) = self.in_flight.get(&key)
-            && ack.frame_rev >= in_flight_rev
-        {
-            self.in_flight.remove(&key);
-        }
+        self.pacer.ack(&key, ack.frame_rev);
     }
 
     pub(crate) fn collect_ready_frames(
         &mut self,
         cache: &mut BrowserFrameCache,
+        supports_browser_video: bool,
         now: Instant,
         max_frames: usize,
-    ) -> Vec<BrowserFrame> {
-        let mut out = Vec::new();
-        let keys: Vec<PanelKey> = self.watches.keys().cloned().collect();
-        for key in keys {
-            if out.len() >= max_frames {
-                break;
-            }
-            if let Some(&(_, sent_at)) = self.in_flight.get(&key) {
-                if now.saturating_duration_since(sent_at) < BROWSER_FRAME_IN_FLIGHT_TIMEOUT {
-                    continue;
-                }
-                self.in_flight.remove(&key);
-            }
-            let Some(frame) = cache.get_mut(&key) else {
-                continue;
-            };
-            let last_sent = self.last_sent_rev.get(&key).copied().unwrap_or(0);
-            if frame.frame_rev <= last_sent {
-                continue;
-            }
-            self.last_sent_rev.insert(key.clone(), frame.frame_rev);
-            self.in_flight.insert(key, (frame.frame_rev, now));
-            out.push(frame.clone());
-        }
-        out
+    ) -> (Vec<BrowserFrame>, Vec<PanelKey>) {
+        let watched: Vec<(PanelKey, bool)> = self
+            .watches
+            .iter()
+            .map(|(k, t)| (k.clone(), t.preferred_format == BrowserFrameFormat::H264 as i32))
+            .collect();
+        self.pacer
+            .collect_ready_frames(cache, watched, supports_browser_video, now, max_frames)
     }
 
     pub(crate) fn reset_node(&mut self, node_id: &str) {
-        self.in_flight.retain(|k, _| k.0 != node_id);
-        self.last_sent_rev.retain(|k, _| k.0 != node_id);
+        self.pacer.reset_node(node_id);
     }
 }
 
-pub(crate) fn apply_browser_watch(st: &mut HubState, conn_id: u64, watch: BrowserWatch) {
-    let affected = {
+pub(crate) fn apply_browser_watch(st: &mut HubState, conn_id: u64, watch: BrowserWatch, now: Instant) {
+    let (affected, kf_requested, supports_video) = {
         let Some(slot) = st.sessions.get_mut(&conn_id) else {
             return;
         };
-        slot.browser.replace_watches(watch.targets)
+        let (affected, kf_requested) = slot.browser.replace_watches(watch.targets);
+        (
+            affected,
+            kf_requested,
+            slot.capabilities.contains(CAPABILITY_BROWSER_VIDEO_V1),
+        )
     };
     recompute_browser_demands(st, affected);
+    if !supports_video {
+        return;
+    }
+    for key in kf_requested {
+        if let Some(group_id) = st.browser_frames.has_h264_group(&key) {
+            if let Some(slot) = st.sessions.get_mut(&conn_id) {
+                slot.browser.rewind_h264_cursor(&key, Some(group_id));
+            }
+        } else {
+            if let Some(slot) = st.sessions.get_mut(&conn_id) {
+                slot.browser.rewind_h264_cursor(&key, None);
+            }
+            request_browser_key_frame(st, &key, now);
+        }
+    }
 }
 
 pub(crate) fn apply_browser_frame_ack(st: &mut HubState, conn_id: u64, ack: &BrowserFrameAck) {
@@ -209,7 +150,7 @@ pub(crate) fn apply_browser_frame_ack(st: &mut HubState, conn_id: u64, ack: &Bro
     }
 }
 
-pub(crate) fn ingest_browser_frame(st: &mut HubState, owned: Option<&str>, frame: BrowserFrame) -> bool {
+pub(crate) fn ingest_browser_frame(st: &mut HubState, owned: Option<&str>, frame: BrowserFrame, now: Instant) -> bool {
     if owned != Some(frame.node_id.as_str()) {
         return false;
     }
@@ -217,8 +158,46 @@ pub(crate) fn ingest_browser_frame(st: &mut HubState, owned: Option<&str>, frame
     if !st.panel_heads.contains_key(&key) {
         return true;
     }
-    let _ = st.browser_frames.insert(frame);
+    if frame.is_video() {
+        let is_key = frame.key_frame;
+        match st.browser_frames.insert_h264(frame) {
+            H264InsertOutcome::Stored => {
+                if is_key && let Some(kf) = st.browser_key_frames.get_mut(&key) {
+                    kf.on_key_frame_stored();
+                }
+            }
+            H264InsertOutcome::Ignored => {}
+            H264InsertOutcome::NeedsKeyFrame => {
+                request_browser_key_frame(st, &key, now);
+            }
+        }
+    } else {
+        let _ = st.browser_frames.insert(frame);
+    }
     true
+}
+
+pub(crate) fn request_browser_key_frame(st: &mut HubState, key: &PanelKey, now: Instant) {
+    let is_h264_demand = st
+        .browser_demands
+        .get(key)
+        .is_some_and(|d| d.active_watchers > 0 && d.format == BrowserFrameFormat::H264 as i32);
+    if !is_h264_demand {
+        if let Some(state) = st.browser_key_frames.get_mut(key) {
+            state.on_key_frame_stored();
+        }
+        return;
+    }
+    if st.browser_key_frames.entry(key.clone()).or_default().request(now) {
+        recompute_browser_demands(st, [key.clone()]);
+    }
+}
+
+/// Sends each browser key frame request that the rate limit held back, when its interval has ended.
+pub(crate) fn flush_deferred_browser_key_frame_requests(st: &mut HubState, now: Instant) {
+    for key in collect_due_key_frame_keys(&st.browser_key_frames, now) {
+        request_browser_key_frame(st, &key, now);
+    }
 }
 
 pub(crate) fn recompute_browser_demands(st: &mut HubState, keys: impl IntoIterator<Item = PanelKey>) {
@@ -235,6 +214,9 @@ pub(crate) fn recompute_browser_demands(st: &mut HubState, keys: impl IntoIterat
         }
         if demand.active_watchers == 0 {
             st.browser_demands.remove(&key);
+            if let Some(state) = st.browser_key_frames.get_mut(&key) {
+                state.on_watchers_cleared();
+            }
         } else {
             st.browser_demands.insert(key.clone(), demand.clone());
         }
@@ -261,6 +243,7 @@ pub(crate) fn sync_node_browser_demands(st: &mut HubState, node_id: &str) {
 pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
     st.browser_frames.remove_node(node_id);
     st.browser_demands.retain(|k, _| k.0 != node_id);
+    st.browser_key_frames.retain(|k, _| k.0 != node_id);
     for slot in st.sessions.values_mut() {
         slot.browser.reset_node(node_id);
     }
@@ -268,6 +251,7 @@ pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
 
 pub(crate) fn prune_browser_state(st: &mut HubState) {
     st.browser_frames.retain_panels(&st.panel_heads);
+    st.browser_key_frames.retain(|k, _| st.panel_heads.contains_key(k));
     let gone: Vec<PanelKey> = st
         .browser_demands
         .keys()
@@ -281,12 +265,35 @@ pub(crate) fn prune_browser_state(st: &mut HubState) {
 }
 
 fn aggregate_demand_for_key(st: &HubState, key: &PanelKey) -> BrowserWatchDemand {
+    let mut all_watchers_video_capable = true;
     let targets: Vec<&BrowserWatchTarget> = st
         .sessions
         .values()
-        .filter_map(|slot| slot.browser.watch_target(key))
+        .filter_map(|slot| {
+            let target = slot.browser.watch_target(key)?;
+            if !slot.capabilities.contains(CAPABILITY_BROWSER_VIDEO_V1) {
+                all_watchers_video_capable = false;
+            }
+            Some(target)
+        })
         .collect();
-    aggregate_browser_watch_demand(&key.0, &key.1, targets)
+    let mut demand = aggregate_browser_watch_demand(&key.0, &key.1, targets);
+    if demand.active_watchers > 0 {
+        let owner_video_capable = st
+            .active_node_conn
+            .get(&key.0)
+            .and_then(|cid| st.sessions.get(cid))
+            .is_some_and(|slot| slot.capabilities.contains(CAPABILITY_BROWSER_VIDEO_V1));
+        if demand.format == BrowserFrameFormat::H264 as i32 && (!all_watchers_video_capable || !owner_video_capable) {
+            demand.format = BrowserFrameFormat::Jpeg as i32;
+        }
+        demand.key_frame_epoch = if demand.format == BrowserFrameFormat::H264 as i32 {
+            st.browser_key_frames.get(key).map_or(0, |kf| kf.epoch)
+        } else {
+            0
+        };
+    }
+    demand
 }
 
 fn push_demand_to_owner(st: &mut HubState, node_id: &str, demand: BrowserWatchDemand) {
@@ -299,9 +306,12 @@ fn push_demand_to_owner(st: &mut HubState, node_id: &str, demand: BrowserWatchDe
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use horizon_sync_protocol::BrowserFrameFormat;
 
     use super::*;
+    use crate::frame_relay::FRAME_IN_FLIGHT_TIMEOUT as BROWSER_FRAME_IN_FLIGHT_TIMEOUT;
 
     fn mk_frame(panel: &str, rev: u64, size: usize) -> BrowserFrame {
         let mut data = vec![0xFF, 0xD8, 0xFF, 0xE0];
@@ -316,6 +326,8 @@ mod tests {
             data,
             captured_at_ms: rev * 100,
             dirty_rect: None,
+            key_frame: false,
+            stream_id: 0,
         }
     }
 
@@ -349,5 +361,129 @@ mod tests {
         // Removing node clears all entries and resets total_bytes to 0
         cache.remove_node("node-a");
         assert_eq!((cache.len(), cache.total_bytes()), (0, 0));
+    }
+
+    fn mk_h264(panel: &str, rev: u64, stream_id: u64, key_frame: bool, size: usize) -> BrowserFrame {
+        let mut data = vec![0x00, 0x00, 0x00, 0x01, if key_frame { 0x65 } else { 0x41 }];
+        data.resize(size.max(5), 0x33);
+        BrowserFrame {
+            node_id: "node-a".into(),
+            panel_id: panel.into(),
+            frame_rev: rev,
+            viewport_width: 1_280,
+            viewport_height: 720,
+            format: BrowserFrameFormat::H264 as i32,
+            data,
+            captured_at_ms: rev * 50,
+            dirty_rect: None,
+            key_frame,
+            stream_id,
+        }
+    }
+
+    #[test]
+    fn browser_h264_group_and_cursor_unit_tests() {
+        // Count cap and byte cap drop the group and report NeedsKeyFrame.
+        let mut cache = BrowserFrameCache::with_limits(512, 3, 256);
+        assert_eq!(
+            cache.insert_h264(mk_h264("p1", 1, 1, true, 64)),
+            H264InsertOutcome::Stored
+        );
+        assert_eq!(
+            cache.insert_h264(mk_h264("p1", 2, 1, false, 64)),
+            H264InsertOutcome::Stored
+        );
+        assert_eq!(
+            cache.insert_h264(mk_h264("p1", 3, 1, false, 64)),
+            H264InsertOutcome::Stored
+        );
+        assert_eq!(cache.total_bytes(), 192);
+        assert_eq!(
+            cache.insert_h264(mk_h264("p1", 4, 1, false, 64)),
+            H264InsertOutcome::NeedsKeyFrame
+        );
+        assert_eq!((cache.len(), cache.total_bytes()), (0, 0));
+
+        // Byte cap drops group on overflow.
+        assert_eq!(
+            cache.insert_h264(mk_h264("p1", 5, 1, true, 150)),
+            H264InsertOutcome::Stored
+        );
+        assert_eq!(
+            cache.insert_h264(mk_h264("p1", 6, 1, false, 150)),
+            H264InsertOutcome::NeedsKeyFrame
+        );
+        assert_eq!((cache.len(), cache.total_bytes()), (0, 0));
+    }
+
+    #[test]
+    fn browser_h264_cursor_window_and_timeout_unit_tests() {
+        // In-flight window of 8 delivers key frame + deltas in order, never skips, and resets on 3s timeout.
+        let mut big_cache = BrowserFrameCache::new(65_536);
+        assert_eq!(
+            big_cache.insert_h264(mk_h264("br-1", 1, 1, true, 64)),
+            H264InsertOutcome::Stored
+        );
+        for rev in 2..=12u64 {
+            assert_eq!(
+                big_cache.insert_h264(mk_h264("br-1", rev, 1, false, 64)),
+                H264InsertOutcome::Stored
+            );
+        }
+        let mut slot = BrowserSlotState::default();
+        let _ = slot.replace_watches(vec![BrowserWatchTarget {
+            node_id: "node-a".into(),
+            panel_id: "br-1".into(),
+            max_width: 1_280,
+            max_height: 720,
+            max_fps: 20,
+            quality: 75,
+            preferred_format: BrowserFrameFormat::H264 as i32,
+            key_frame_epoch: 0,
+        }]);
+        let t0 = Instant::now();
+        // Subscriber without browser-video-v1 receives nothing.
+        assert!(slot.collect_ready_frames(&mut big_cache, false, t0, 16).0.is_empty());
+
+        // Eligible subscriber receives exactly 8 frames (window cap), revs 1..=8 in order.
+        let (batch1, to1) = slot.collect_ready_frames(&mut big_cache, true, t0, 16);
+        assert!(to1.is_empty());
+        assert_eq!(
+            batch1.iter().map(|f| f.frame_rev).collect::<Vec<_>>(),
+            (1..=8).collect::<Vec<_>>()
+        );
+        assert!(slot.collect_ready_frames(&mut big_cache, true, t0, 16).0.is_empty());
+
+        // Acking rev 2 opens 2 slots and delivers revs 9 and 10 in order.
+        slot.ack_frame(&BrowserFrameAck {
+            node_id: "node-a".into(),
+            panel_id: "br-1".into(),
+            frame_rev: 2,
+        });
+        let (batch2, _) = slot.collect_ready_frames(&mut big_cache, true, t0 + Duration::from_millis(50), 16);
+        assert_eq!(batch2.iter().map(|f| f.frame_rev).collect::<Vec<_>>(), vec![9, 10]);
+
+        // 3s timeout resets cursor to NeedsKeyFrame and skips the stale group until a new key frame arrives.
+        let (batch3, timed_out) =
+            slot.collect_ready_frames(&mut big_cache, true, t0 + BROWSER_FRAME_IN_FLIGHT_TIMEOUT, 16);
+        assert!(batch3.is_empty());
+        assert_eq!(timed_out, vec![("node-a".into(), "br-1".into())]);
+        assert!(
+            slot.collect_ready_frames(&mut big_cache, true, t0 + Duration::from_secs(4), 16)
+                .0
+                .is_empty()
+        );
+
+        // New key frame (rev 13) unblocks the lagging subscriber from that key frame.
+        assert_eq!(
+            big_cache.insert_h264(mk_h264("br-1", 13, 1, true, 64)),
+            H264InsertOutcome::Stored
+        );
+        assert_eq!(
+            big_cache.insert_h264(mk_h264("br-1", 14, 1, false, 64)),
+            H264InsertOutcome::Stored
+        );
+        let (recovered, _) = slot.collect_ready_frames(&mut big_cache, true, t0 + Duration::from_secs(4), 16);
+        assert_eq!(recovered.iter().map(|f| f.frame_rev).collect::<Vec<_>>(), vec![13, 14]);
     }
 }
