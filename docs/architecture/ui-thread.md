@@ -197,7 +197,14 @@ start one thread for each write.
   [`panel/conversation/worker.rs`](../../crates/horizon-core/src/panel/conversation/worker.rs)
   builds `ConversationDocument` snapshots on its `"horizon-conversation"` worker
   thread with a bounded queue (`CONVERSATION_WORKER_QUEUE_LIMIT`) and per-panel
-  coalescing.
+  coalescing. On the UI thread, `extract_grid_snapshot` in
+  [`panel/conversation/extract.rs`](../../crates/horizon-core/src/panel/conversation/extract.rs)
+  holds the terminal lock only to copy at most
+  `CONVERSATION_MAX_SNAPSHOT_ROWS` (2,048) trailing grid rows and at most
+  `CONVERSATION_MAX_LOCK_CELLS` (100,000) cells (`conversation_lock_row_budget`)
+  in one pass, and runs all anchor hashing, column-resize reflow matching
+  (bounded to `CONVERSATION_PARSE_WINDOW`, 2,000 logical lines, with a
+  monotonic restart on miss), and logical-line joining outside the lock.
 - `HostIo` in
   [`browser_host_io.rs`](../../crates/horizon-ui/src/app/browser_host_io.rs)
   does the work on the browser coordination files. #1489 added its first jobs.

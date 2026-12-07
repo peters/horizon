@@ -150,20 +150,24 @@ fn lock_hold_time_for_2000_lines_of_200_cols_meets_budget() {
     const SAMPLES: usize = 5;
 
     let terminal = make_mirror_terminal(50, 200, 4_096);
-    let mut payload = String::with_capacity(2_000 * 215);
-    let body = "a".repeat(190);
-    for i in 0..2_000 {
-        if i > 0 {
-            payload.push_str("\r\n");
-        }
-        let _ = write!(payload, "\x1b[38;5;{}m{:04} {body}\x1b[0m", i % 256, i);
-    }
-    terminal.feed_test_bytes(payload.as_bytes());
-
     let mut tracker = ConversationScrollTracker::default();
-    // Warm up once so tracker is anchored and allocator caches are warm.
-    let warmup = extract_grid_snapshot(&terminal, &mut tracker);
-    assert!(!warmup.is_alternate_screen());
+    let body = "a".repeat(190);
+    // Stream 2,000 lines in 5 batches of 400 lines so the incremental history
+    // cache fills to the full CONVERSATION_PARSE_WINDOW without exceeding the
+    // per-lock cell cap on any single update.
+    for batch in 0..5usize {
+        let mut payload = String::with_capacity(400 * 215);
+        for offset in 0..400usize {
+            let i = batch * 400 + offset;
+            if i > 0 {
+                payload.push_str("\r\n");
+            }
+            let _ = write!(payload, "\x1b[38;5;{}m{:04} {body}\x1b[0m", i % 256, i);
+        }
+        terminal.feed_test_bytes(payload.as_bytes());
+        let warmup = extract_grid_snapshot(&terminal, &mut tracker);
+        assert!(!warmup.is_alternate_screen());
+    }
 
     // Take the best of several samples so a single OS scheduling pause on a
     // shared CI runner does not cause a false failure.

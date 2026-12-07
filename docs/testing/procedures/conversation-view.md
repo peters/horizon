@@ -116,7 +116,13 @@ that names the design.
   terminals, soft-wrapped rows join into logical lines with `base_line` and
   block IDs stable across 5,000 lines, partial wrapped-line eviction, and
   column resizes, the worker coalesces rapid changes and never blocks the
-  caller, and the 2,000 by 200 lock hold stays below 1 ms in a release build.
+  caller, every update at maximum 24,000 by 200 wrapped history reads at most
+  `conversation_lock_row_budget(cols)` (capped by
+  `CONVERSATION_MAX_SNAPSHOT_ROWS` and `CONVERSATION_MAX_LOCK_CELLS`) rows
+  under the terminal lock, unmatched reflows outside the bound restart
+  monotonically with a valid document, and both the 2,000 by 200 steady-state
+  and 24,000 by 200 column-resize lock holds stay below 1 ms in a release
+  build.
 
 ### 6.3 Drawing
 

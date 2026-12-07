@@ -1,3 +1,4 @@
+mod bounded_lock;
 mod worker;
 mod wrap_and_scroll;
 

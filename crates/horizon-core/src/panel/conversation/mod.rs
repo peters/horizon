@@ -6,7 +6,9 @@
 //! short lock, and polls finished [`ConversationDocument`]s through a
 //! non-blocking channel.
 
+mod anchors;
 mod extract;
+mod grid_copy;
 mod scroll_tracker;
 mod worker;
 
@@ -45,7 +47,8 @@ impl Panel {
 
 pub use extract::{
     CONVERSATION_MAX_CELLS_PER_LINE, CONVERSATION_MAX_COMBINING_SCALARS, CONVERSATION_MAX_LINK_BYTES,
-    CONVERSATION_MAX_LINKS_PER_SNAPSHOT, CONVERSATION_PARSE_WINDOW, GridSnapshot, extract_grid_snapshot,
+    CONVERSATION_MAX_LINKS_PER_SNAPSHOT, CONVERSATION_MAX_LOCK_CELLS, CONVERSATION_MAX_SNAPSHOT_ROWS,
+    CONVERSATION_PARSE_WINDOW, GridSnapshot, conversation_lock_row_budget, extract_grid_snapshot,
     extract_grid_snapshot_from_term, extract_terminal_lines,
 };
 pub use scroll_tracker::ConversationScrollTracker;

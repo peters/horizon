@@ -24,11 +24,20 @@ workstation. The receiver examines the block again.
 - **Fixed limits.** The crate has one place for its limits: the lines of one
   reader pass, the blocks of one document, the bytes of one text node, the
   rows and columns of one table, the items of one list and the nesting depth.
-  The panel extraction layer in `horizon-core` joins `WRAPLINE`-connected grid
-  rows into logical lines, enforces the same logical-line window, cell,
+  The panel extraction layer in `horizon-core` reads at most
+  `CONVERSATION_MAX_SNAPSHOT_ROWS` (2,048) grid rows and at most
+  `CONVERSATION_MAX_LOCK_CELLS` (100,000) grid cells (`conversation_lock_row_budget`)
+  under the terminal lock on each update, regardless of scrollback history size,
+  and drops the lock before hashing anchors, matching column-resize reflows, or
+  joining `WRAPLINE`-connected rows into logical lines. It enforces the same
+  logical-line window (`CONVERSATION_PARSE_WINDOW`, 2,000 lines), cell,
   combining-mark, and link-byte limits plus a snapshot link-table cap, a
-  bounded scrollback row cache, and a bounded worker queue before text reaches
-  the reader. A logical line above the cell cap is cut once and its remaining
+  bounded scrollback row cache (`CONVERSATION_MAX_SNAPSHOT_ROWS`), and a
+  bounded worker queue before text reaches the reader. After a column resize,
+  anchor matching searches near the expected position newest-first and falls
+  back only inside the copied parse window; if no anchor matches inside that
+  bound, tracking starts a new monotonic base instead of scanning older
+  history. A logical line above the cell cap is cut once and its remaining
   wrapped rows are skipped without starting a new line; partially evicted
   wrapped rows at the top of scrollback are dropped so every logical line
   starts at a non-continuation row.
