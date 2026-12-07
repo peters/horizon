@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -138,10 +138,51 @@ input.
      `;`, or one `.`, `!` or `?` that the line end or whitespace follows. So a
      request cannot name the end part of a longer printed path or the start of a
      longer printed file name.
-  2. After `canonicalize`, the path is under the user temporary folder or under
-     the user home folder, and under the home folder no path component starts
-     with a dot (for example `.ssh`, `.config`, or `.horizon`). The temporary
-     folder rule stands by itself.
+  2. After `canonicalize`, the path is under the user temporary folder, or
+     under the user home folder and not in the refuse list, or it is a
+     complete upload of that panel (see [Panel file transfer](#panel-file-transfer)).
+     The temporary folder rule stands by itself.
+     The refuse list (`REFUSED_BELOW_HOME` in
+     `crates/horizon-core/src/sync/panel_file_refuse.rs`) is one table of paths
+     below the home folder. It is a refuse list, not a permit list: the home
+     serves a file from each other folder of the home user, also from a folder
+     with a name that starts with a dot, because agents and tools write
+     pictures to such folders (for example `.config/app` or `.github` in a
+     project). The list names the places where a program keeps a secret or
+     the private data of the person:
+     - keys and passwords (`.ssh`, `.gnupg`, `.pki`, `.password-store`,
+       `.local/share/keyrings`, `.netrc`, `.git-credentials`,
+       `Library/Keychains`);
+     - cloud accounts (`.aws`, `.azure`, `.kube`, `.docker`, `.config/gcloud`,
+       `.config/gh`, `.config/hcloud`, `.runpod`);
+     - browser and mail profiles, also those of snap and Flatpak packages and
+       of macOS (`.mozilla`, `.librewolf`, `.thunderbird`,
+       `.config/google-chrome*`, `.config/chromium*`, `.config/BraveSoftware`,
+       `.config/microsoft-edge*`, `.config/vivaldi*`, `.config/opera*`,
+       `.var/app`, `snap/chromium`, `snap/firefox`, `snap/*/common/.mozilla`,
+       `Library/Cookies`, `Library/Safari` and the browser folders in
+       `Library/Application Support`);
+     - the state of Horizon (`.horizon`, `.horizon-panel-files`,
+       `.config/horizon*`, `.cache/horizon`, `Library/Caches/horizon`,
+       `Library/Application Support/horizon*`);
+     - the trash (`.Trash`, `.local/share/Trash`).
+     The folders of coding agents (`.claude`, `.claude.json`, `.codex`,
+     `.gemini`, `.grok`, `.pi`, `.config/claude*`) are not in the list, and
+     the home serves from them. An agent keeps and prints pictures there, and
+     that is the main use of the fetch. These folders also hold the sign-in
+     files of the agent. Four checks guard those files: the first bytes must
+     be those of a PNG, JPEG, GIF, WebP or PDF file (a JSON or text file of
+     credentials is refused by its type), the panel must show the full path,
+     the file must be a regular file of the home user, and it must be
+     `20 MiB` or smaller.
+     The check uses the real path after `canonicalize`, so a link cannot give
+     a refused folder a different name. It ignores ASCII case, and it refuses
+     the entry and all that is below it. A path with a part that is not a
+     text name is refused. The list cannot name each program that keeps a
+     secret in the home folder. The limit that stays for such a folder is the
+     type check: the home sends only a file whose first bytes are those of a
+     PNG, JPEG, GIF, WebP or PDF file, and only when the panel shows its full
+     path.
   3. Before opening the path, `std::fs::symlink_metadata` on the canonical path
      confirms that the target is a regular file, so the node never opens a
      device, a socket, or a FIFO.
@@ -184,7 +225,25 @@ input.
 
 ## Panel file transfer
 
-File bytes, type declarations, lengths, sequences and paths from a peer are untrusted. The home checks the file setting and the local panel registration before file access. The worker selects the panel's folder and generates the name of each uploaded file. It publishes a complete file after checking its length and signature. The upload folder and files permit access only to the home user. A preview must name a file in that panel's working folder or private upload folder. The home checks the path against retained panel output and opens an owned regular file under the permitted root. A refusal carries no path or file data. Local programs that run as the home user can read or change these files.
+File bytes, type declarations, lengths, sequences and paths from a peer are untrusted. The home checks the file setting and the local panel registration before file access. The worker selects the panel's folder and generates the name of each uploaded file. It publishes a complete file after checking its length and signature. The upload folder and files permit access only to the home user. A preview must name a file in that panel's working folder or a complete upload of that panel. Below the working folder, the refuse list of the fetch applies to the part of the path below the home folder. The home checks the path against retained panel output and opens an owned regular file under the permitted root. A refusal carries no path or file data. Local programs that run as the home user can read or change these files.
+
+### The upload folder
+
+An uploaded file is a temporary file. The home keeps it in a folder of Horizon in the cache folder of the home user: `horizon/panel-files/node-<digest>/panel-<digest>/` below `XDG_CACHE_HOME` or `~/.cache`, and below `~/Library/Caches` on macOS. A relative `XDG_CACHE_HOME` is ignored. The node digest is a part of the SHA-256 of the node ID, and the panel digest is the SHA-256 of the node ID and the panel ID. Two homes of the same user, for example a desktop and a test home, share the cache folder; the node folder keeps their panels apart. The home makes the `panel-files` folder and the folders below it with mode `0700`, opens them without a link (the path to the cache folder itself can go through a link, for example a home folder or a cache folder on a different disk), and refuses a folder that a different user owns or that others can enter. Each file has mode `0600` and a name that the home makes: a random identifier and the suffix of the checked type. The home writes a file under a hidden name that ends with `.part` and gives it the final name only when it is complete. The agent or the shell of the panel runs as the home user, so it can read the path that the home returns.
+
+The home serves an upload only to a request that names the panel of that folder, and only a file with the name form of a complete upload. An unfinished file, a file with a different name, the upload of a different panel and each other file below the cache folder of Horizon are refused.
+
+The home removes uploads with these rules (`crates/horizon-core/src/sync/panel_upload/store.rs`). They run on the publisher thread, not on the UI thread:
+
+- When an upload arrives, the home first removes the uploads of that panel that are older than 7 days.
+- A panel folder holds at most 2 GiB and at most 1024 entries. All entries count, also an entry that the home did not write. When a new file does not fit after the age pass, the home refuses it with `RateLimited`. It does not delete a newer file to make room.
+- A panel that is absent from the catalog of the home for 10 minutes loses its uploads and its folder. The home applies this rule only below its own node folder, so it never removes the folder of a panel of a different home. The home examines the folders every 30 seconds while it has a connection to its hub. The grace time starts again when the panel comes back, so a catalog that is not complete for a moment deletes nothing. This rule also removes the folders that a stopped home left: their grace time starts at the first examination after the start.
+- Every 6 hours, and at the first examination after the start, the home makes the age pass on the panel folders of all node folders. The age rule is the same for each home, so this is correct also for the folders of a different home. An empty node folder of a home that no longer exists stays.
+- The folder `~/.horizon-panel-files` of earlier versions gets no new file. The home does not move its files, because a panel can still show their paths; it serves them with the rule above. The age pass removes them after 7 days, then the empty panel folders and the empty folder itself.
+
+Each removal goes through the open handle of the panel folder and removes only a regular file that the home user owns and that has a name form of the home (a complete upload, or an unfinished file that is older than 1 hour; the home deletes a newer unfinished file only together with the folder of a closed panel). The save and the removal run one after the other on the same thread, so a removal never meets a file that a save still writes. The home never follows a link, never deletes below a folder that is not a panel folder, and removes a folder only when it is empty. A panel folder that holds a foreign entry stays, without its uploads. A file that a fetch has open stays readable until the transfer ends.
+
+The rules give no guarantee about the time of a removal on a home without a hub connection, and a program that runs as the home user can keep a copy of an upload in a different place.
 
 ## Agent model catalogs
 
@@ -354,8 +413,10 @@ output and can hold secrets.
   `created_at_ms + ttl_ms` against local `current_unix_millis`.
 - **An agent that writes text to a panel can expose allowed files under the home or temporary folder.**
   When `allow_panel_file_fetch` is on, any program that prints an image or PDF
-  path to a panel makes that file (up to `20 MiB`, outside dot components of the
-  home folder) fetchable by a paired `DeviceRole::Full` away device.
+  path to a panel makes that file (up to `20 MiB`, outside the refuse list of
+  the home folder) fetchable by a paired `DeviceRole::Full` away device. This
+  includes a picture or a PDF file in a dot folder that the refuse list does
+  not name.
 - **In-place writes to the same open file can alter unread bytes.** Opening the
   file one time stops a path swap or symlink swap from serving another file, but
   a same-user process that modifies the same open file in place can still change

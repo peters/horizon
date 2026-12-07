@@ -141,13 +141,14 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
 2. Release the file.
 
    Result: The panel shows one absolute path that starts with
-   `$T/home-user/.horizon-panel-files/` and ends with `.png`, and a space
+   `$T/home-user/.cache/horizon/panel-files/` (on macOS
+   `$T/home-user/Library/Caches/horizon/panel-files/`) and ends with `.png`, and a space
    after it. The panel does not show `$T/files`.
 
 3. Compare the files:
 
    ```sh
-   sha256sum "$T/files/shot.png" "$T"/home-user/.horizon-panel-files/*/*.png
+   sha256sum "$T/files/shot.png" "$T"/home-user/.cache/horizon/panel-files/*/*/*.png
    ```
 
    Result: The two digests are the same. `ls -l` shows the mode `-rw-------`

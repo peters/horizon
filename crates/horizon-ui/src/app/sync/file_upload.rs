@@ -22,7 +22,7 @@ use crate::app::HorizonApp;
 use crate::app::file_drop::format_posix_path;
 
 /// The files of one drop. The hub permits 20 transfers in one minute for each device, and the folder of a home panel
-/// holds 32 files.
+/// is full.
 pub(in crate::app) const MAX_FILES_PER_DROP: usize = 8;
 const TICK: Duration = Duration::from_millis(100);
 const MAX_NAME_CHARS: usize = 48;
@@ -492,7 +492,8 @@ fn failure_message(name: &str, error: &PanelFileUploadError) -> String {
         }
         E::RateLimited => format!(
             "The home accepted no more files, so Horizon did not send {name}. Wait one minute. If it fails again, \
-             the folder of this panel on the home is full (32 files)."
+             the folder of this panel on the home is full (2 GiB). The home removes a file after 7 days and all \
+             files when the panel closes."
         ),
         E::TimedOut => {
             format!("The home did not answer in time, so Horizon did not send {name}. Drop the files again.")

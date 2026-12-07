@@ -14,6 +14,7 @@ pub(crate) mod pairing_link;
 mod pairing_qr;
 mod panel_file;
 mod panel_file_client;
+mod panel_file_refuse;
 mod panel_upload;
 mod panel_upload_client;
 mod publisher;

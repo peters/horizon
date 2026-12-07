@@ -60,7 +60,7 @@ Linux machine with Xvfb. Use synthetic files only.
 
    ```sh
    export T="$HOME/horizon-file-open-test"
-   mkdir -p -m 700 "$T" "$T/home" "$T/home-user/pictures" "$T/home-user/.cache-test" \
+   mkdir -p -m 700 "$T" "$T/home" "$T/home-user/pictures" "$T/home-user/.ssh" \
      "$T/away" "$T/away-user" "$T/bin"
    picture() { python3 - "$@" <<'PY'
    import os, struct, sys, zlib
@@ -80,7 +80,7 @@ Linux machine with Xvfb. Use synthetic files only.
    printf '\211PNG\r\n\032\nsynthetic diagram' > "$T/home-user/pictures/a-long-folder-name-for-a-path-that-does-not-fit-on-one-row-of-the-panel/diagram.png"
    printf '%%PDF-1.7\nsynthetic report' > "$T/home-user/pictures/report.pdf"
    printf 'plain text' > "$T/home-user/pictures/notes.txt"
-   printf '\211PNG\r\n\032\nhidden image' > "$T/home-user/.cache-test/hidden.png"
+   printf '\211PNG\r\n\032\nhidden image' > "$T/home-user/.ssh/hidden.png"
    printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> "%s/opened.log"\n' "$T" > "$T/bin/xdg-open"
    cp "$T/bin/xdg-open" "$T/bin/open"
    chmod +x "$T/bin/xdg-open" "$T/bin/open"
@@ -149,7 +149,7 @@ Linux machine with Xvfb. Use synthetic files only.
    push Enter:
 
    ```sh
-   clear; printf '~/pictures/%s\n' chart.png photo.png report.pdf broken.png notes.txt; echo '~/.cache-test/hidden.png' /tmp/absent.png file:///tmp/chart.png
+   clear; printf '~/pictures/%s\n' chart.png photo.png report.pdf broken.png notes.txt; echo '~/.ssh/hidden.png' /tmp/absent.png file:///tmp/chart.png
    ```
 
    Result: The panel shows five paths that start with `~/pictures/`, one
