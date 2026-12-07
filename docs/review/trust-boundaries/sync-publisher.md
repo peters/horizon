@@ -79,6 +79,15 @@ input.
   missing or exited terminals return `InputOutcome::TargetMissing`, and
   `PromptAction` inputs whose `prompt_id` does not match the panel's current
   `active_prompt` return `InputOutcome::PromptStale` without writing to the PTY.
+  When a validated `PromptAction` resolves to non-empty bytes with a trailing
+  `\r` (such as `y\r`, `n\r`, or a reply), the publisher writes the prefix to
+  the PTY at once and queues the trailing `\r` in a bounded
+  `MAX_PENDING_PROMPT_SUBMITS` (`64`) list with a `PROMPT_SUBMIT_ENTER_DELAY`
+  (`250` ms) delay. The list drains during active sessions and offline backoff
+  and clears on a `Welcome.store_id` change; when an entry becomes due, the
+  publisher checks again that the panel is still in the live catalog with the
+  same active `prompt_id` and a live terminal before it writes `\r`, so a
+  resolved or replaced prompt never receives a late Enter.
   Validated `ClientInputPayload::BoardAction` frames queue into a bounded
   `MAX_INBOUND_BOARD_ACTIONS` (`64`) buffer with their computed
   `created_at_ms + effective_client_input_ttl_ms` deadline. Both

@@ -61,6 +61,8 @@ type PublishSignature = (
 );
 
 struct PendingPromptSubmit {
+    panel_id: String,
+    prompt_id: String,
     terminal: crate::SyncTerminalHandle,
     due_at: Instant,
     bytes: Vec<u8>,
@@ -94,6 +96,7 @@ impl PublisherRuntime {
         if store_changed {
             (self.catalog_rev, self.hub_epochs, self.recent_inputs) = (None, HashMap::new(), VecDeque::new());
             self.in_flight_board_actions.clear();
+            self.pending_prompt_submits.clear();
             for t in self.panels.values_mut() {
                 (t.has_published, t.hub_acked) = (false, PanelSyncCursor::default());
                 (t.grid.epoch_floor, t.grid.published_floor) = (t.grid.epoch, 0);
@@ -148,21 +151,40 @@ impl PublisherRuntime {
         t
     }
 
-    fn flush_pending_prompt_submits(&mut self, now: Instant) {
+    fn flush_pending_prompt_submits(&mut self, now: Instant, catalog: Option<&SyncNodeCatalog>) {
         self.pending_prompt_submits.retain(|entry| {
             if now < entry.due_at {
                 return true;
             }
-            let _ = entry.terminal.write_input(&entry.bytes);
+            let prompt_still_active = catalog.is_some_and(|cat| {
+                cat.panels.iter().any(|p| {
+                    p.summary.panel_id == entry.panel_id
+                        && p.active_prompt
+                            .as_ref()
+                            .is_some_and(|active| active.prompt_id == entry.prompt_id)
+                })
+            });
+            if prompt_still_active && entry.terminal.is_live() {
+                let _ = entry.terminal.write_input(&entry.bytes);
+            }
             false
         });
     }
 
-    fn queue_prompt_submit(&mut self, terminal: crate::SyncTerminalHandle, due_at: Instant, bytes: Vec<u8>) {
+    fn queue_prompt_submit(
+        &mut self,
+        panel_id: String,
+        prompt_id: String,
+        terminal: crate::SyncTerminalHandle,
+        due_at: Instant,
+        bytes: Vec<u8>,
+    ) {
         if self.pending_prompt_submits.len() >= MAX_PENDING_PROMPT_SUBMITS {
             self.pending_prompt_submits.remove(0);
         }
         self.pending_prompt_submits.push(PendingPromptSubmit {
+            panel_id,
+            prompt_id,
             terminal,
             due_at,
             bytes,
@@ -262,8 +284,8 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &PublisherSl
 fn wait_offline_backoff(slot: &PublisherSlot, step: Duration, rt: &mut PublisherRuntime, total: Duration) {
     let deadline = Instant::now() + total;
     while Instant::now() < deadline && !slot.is_stopped() {
-        rt.flush_pending_prompt_submits(Instant::now());
         let cat = slot.catalog_lock().clone();
+        rt.flush_pending_prompt_submits(Instant::now(), cat.as_ref());
         rt.refresh_offline_grids(cat.as_ref());
         let wait = step.min(deadline.saturating_duration_since(Instant::now()));
         let guard = slot.catalog_lock();
@@ -297,7 +319,10 @@ fn run_session(ws: &mut Ws, cfg: &SyncPublisherConfig, slot: &PublisherSlot, rt:
             return;
         }
         let now = Instant::now();
-        ctx.rt.flush_pending_prompt_submits(now);
+        if !ctx.rt.pending_prompt_submits.is_empty() {
+            let cat = ctx.slot.catalog_lock().clone();
+            ctx.rt.flush_pending_prompt_submits(now, cat.as_ref());
+        }
         ctx.rt.panel_files.sweep_expired(now);
         if !ctx.flush_folder_list_replies() {
             return;
@@ -567,9 +592,14 @@ impl SessionCtx<'_> {
             .as_ref()
             .and_then(|c| c.panels.iter().find(|p| p.summary.panel_id == inp.target_panel_id));
         let (outcome, delayed_submit) = evaluate_panel_input(&inp, panel);
-        if let Some((terminal, bytes)) = delayed_submit {
-            self.rt
-                .queue_prompt_submit(terminal, Instant::now() + PROMPT_SUBMIT_ENTER_DELAY, bytes);
+        if let Some((prompt_id, terminal, bytes)) = delayed_submit {
+            self.rt.queue_prompt_submit(
+                inp.target_panel_id.clone(),
+                prompt_id,
+                terminal,
+                Instant::now() + PROMPT_SUBMIT_ENTER_DELAY,
+                bytes,
+            );
         }
         let mut status = InputStatus::default();
         (status.device_id, status.input_seq, status.outcome) = (inp.device_id.clone(), inp.input_seq, outcome as i32);
@@ -675,7 +705,7 @@ impl SessionCtx<'_> {
 fn evaluate_panel_input(
     inp: &ClientInput,
     panel: Option<&SyncPanelRegistration>,
-) -> (InputOutcome, Option<(crate::SyncTerminalHandle, Vec<u8>)>) {
+) -> (InputOutcome, Option<(String, crate::SyncTerminalHandle, Vec<u8>)>) {
     if let Some(ClientInputPayload::BrowserAction(action)) = &inp.payload {
         let browser = panel.and_then(|p| p.browser.as_ref());
         let live = browser.is_some_and(super::SyncBrowserHandle::is_live);
@@ -709,8 +739,8 @@ fn evaluate_panel_input(
             (Some(t), Some(b)) if is_prompt_action => {
                 let (head, tail) = split_prompt_submit_bytes(&b);
                 if t.write_input(head) {
-                    if let Some(tail) = tail {
-                        delayed_submit = Some((t.clone(), tail.to_vec()));
+                    if let (Some(tail), Some(prompt_id)) = (tail, pid) {
+                        delayed_submit = Some((prompt_id.to_owned(), t.clone(), tail.to_vec()));
                     }
                 } else {
                     oc = InputOutcome::TargetMissing;
@@ -1118,5 +1148,39 @@ mod tests {
             (&b"printf 'ok'\n"[..], None)
         );
         assert_eq!(split_prompt_submit_bytes(b""), (&b""[..], None));
+    }
+
+    #[test]
+    fn pending_prompt_submit_drops_when_prompt_resolves_before_due() {
+        let (term, _mirror) = crate::Terminal::spawn_synced_mirror(4, 20, 16);
+        let mut rt = PublisherRuntime::default();
+        let now = Instant::now();
+        rt.queue_prompt_submit(
+            "p1".into(),
+            "prompt:p1:1".into(),
+            term.sync_handle(),
+            now + Duration::from_millis(250),
+            b"\r".to_vec(),
+        );
+        // Before due: stays queued even if catalog is empty.
+        rt.flush_pending_prompt_submits(now + Duration::from_millis(100), None);
+        assert_eq!(rt.pending_prompt_submits.len(), 1);
+
+        // At due with resolved prompt (no active_prompt in catalog): dropped without writing.
+        let mut cat = SyncNodeCatalog::default();
+        cat.panels.push(SyncPanelRegistration {
+            summary: horizon_sync_protocol::PanelSummary {
+                panel_id: "p1".into(),
+                workspace_id: "w1".into(),
+                ..Default::default()
+            },
+            terminal: Some(term.sync_handle()),
+            browser: None,
+            device: None,
+            file_working_dir: None,
+            active_prompt: None,
+        });
+        rt.flush_pending_prompt_submits(now + Duration::from_millis(250), Some(&cat));
+        assert!(rt.pending_prompt_submits.is_empty());
     }
 }
