@@ -12,6 +12,7 @@ production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/browser.rs`, `crates/horizon-hub/src/device.rs`, `crates/horizon-hub/src/panel_file.rs`,
 `crates/horizon-hub/src/probe.rs`,
 `crates/horizon-hub/src/store.rs`, `crates/horizon-hub/src/queue.rs`,
+`crates/horizon-hub/src/self_revoke.rs`,
 `crates/horizon-hub/src/server.rs`, `crates/horizon-hub/src/session.rs`,
 `crates/horizon-hub/src/session/input_status.rs`,
 `deploy/horizon-hub/horizon-hub.service`,
@@ -121,6 +122,21 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   disconnect live sockets of that `device_id` (both publisher and subscriber
   sessions when present), and keep sibling devices open. Every inbound frame
   rechecks `HubStore::holds_credential` for the token of its session.
+- **Self-revoke affects only the authenticated away device and never a publisher.**
+  `DeviceSelfRevoke` (field `70`) is untrusted input from a paired device and
+  carries no `device_id`. `register_session` advertises
+  `CAPABILITY_DEVICE_SELF_REVOKE_V1` (`"device-self-revoke-v1"`) in
+  `Welcome.capabilities`. `handle_device_self_revoke` in
+  `crates/horizon-hub/src/self_revoke.rs` reads `device_id`, `has_node_grant`,
+  and `node_id` only from the authenticated `SessionSlot`. It allows both
+  `DeviceRole::Full` and `DeviceRole::ViewAndApprove` away devices, and refuses
+  any node publisher session, any device with a node publish grant, or
+  `HOME_LOCAL_DEVICE_ID` (shared with `SyncHomeService::revoke` through
+  `is_internal_home_publisher`) with fatal `policy_violation` and zero store
+  changes. On acceptance, it calls `revoke_device_locked` (the same path as
+  `HubHandle::revoke_device`), sends `DeviceSelfRevokeResult` (field `71`), and
+  closes every session of that `device_id`. A second request or a request after
+  a home revoke closes cleanly with no side effect.
 
 ## Untrusted: multi-node publications, terminal logs, inputs, database paths, and deployment CLI inputs
 
@@ -389,6 +405,12 @@ The hub confirms its transfer capability when an away device connects. For each 
   total size, that the media type is on the allowlist and stays the same in all
   chunks, and that the first bytes of chunk 0 agree with that media type. The
   home node owns path, panel-output, and file-content policy.
+- **An offline away device or an older home cannot complete self-revoke.**
+  An away device that is offline cannot send `DeviceSelfRevoke`, so the home
+  keeps that device active until **Revoke** or `horizon home revoke`. An older
+  home that does not advertise `device-self-revoke-v1` skips unknown field `70`,
+  decodes an empty envelope, closes the socket with fatal `invalid_frame`, and
+  keeps the device active.
 - **Same-user local processes share OS privileges.** Another process of the same
   operating-system user can read the `0600` SQLite file or connect to a loopback
   listener if it holds a valid token.

@@ -828,6 +828,15 @@ message FolderListReply {
   string home = 9;
 }
 
+// Away-device request to revoke its own pairing on the hub.
+// Carries no device identifier; the hub revokes only the authenticated session's device.
+message DeviceSelfRevoke {}
+
+// Hub reply reporting the outcome of a `DeviceSelfRevoke` request before disconnecting.
+message DeviceSelfRevokeResult {
+  bool revoked = 1;
+}
+
 // Top-level binary WebSocket frame envelope for Horizon Sync v2.
 message SyncEnvelope {
   oneof payload {
@@ -869,5 +878,8 @@ message SyncEnvelope {
 
     FolderListRequest folder_list_request = 60;
     FolderListReply folder_list_reply = 61;
+
+    DeviceSelfRevoke device_self_revoke = 70;
+    DeviceSelfRevokeResult device_self_revoke_result = 71;
   }
 }

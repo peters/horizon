@@ -392,10 +392,40 @@ separate-hub upgrade continuity (`SYNC-53`), and `horizon home join` (`SYNC-47`)
    Result: Horizon opens with the home address and the fresh pairing code
    filled in, ready for **Connect**.
 
+### 6.12 SETUP-12 — Away device revokes its own pairing (`SYNC-95`)
+
+> **CAUTION:** THIS TASK REVOKES TEST DEVICES. Run it only against temporary
+> test stores and private test homes.
+
+1. Run the protocol and hub tests for away-device self-revoke:
+
+   ```bash
+   cargo nextest run -p horizon-sync-protocol -p horizon-hub -- device_self_revoke
+   ```
+
+   Result: All tests pass. The tests show that:
+
+   - `Welcome.capabilities` contains `device-self-revoke-v1`.
+   - A **Full access** away device and a **View & approve** away device each
+     revoke their own pairing, receive `DeviceSelfRevokeResult { revoked: true }`,
+     lose every open session, and get HTTP `401` with their old token.
+   - A sibling away device stays connected and active.
+   - A node publisher session, a publisher device on a subscriber session, and
+     the internal home publisher device receive a fatal `ProtocolError` and
+     stay active.
+   - A self-revoked away device pairs again with a new pairing code (`SYNC-68`).
+   - A repeated request or a request after a home revoke causes no error.
+
+2. Check that an older peer skips unknown field `70` and rejects the empty
+   envelope with `WireCodecError::EmptyEnvelope` (covered by
+   `device_self_revoke_messages_roundtrip_and_capability_validates`).
+
+   Result: The test passes.
+
 ## 7. Pass criteria
 
-- Tasks `6.1` through `6.11` pass with zero errors and zero regressions across
-  `SYNC-01` through `SYNC-53`, `SYNC-68`, and `SYNC-85`.
+- Tasks `6.1` through `6.12` pass with zero errors and zero regressions across
+  `SYNC-01` through `SYNC-53`, `SYNC-68`, `SYNC-85`, and `SYNC-95`.
 - Blocking and strict Clippy tiers and `./scripts/check-maintainability.sh`
   pass on the candidate commit.
 
