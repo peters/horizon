@@ -637,7 +637,7 @@ and credential logic must not be copied into either transport or UI rendering.
 Long-term identities live in private per-device files managed by
 `castctl_airplay::PairingStore` (pinned from `peters/castctl`), separate from
 YAML and temporary PINs. Its file lease spans authentication, streaming and
-teardown; forgetting uses the same lease. Settings Remote Devices and MCP
+teardown; forgetting uses the same lease. Settings Devices and MCP
 `paired`/`forget` share the host casting state, including busy checks and
 metadata refresh. The settings leaf module only renders metadata and collects
 actions.

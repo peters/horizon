@@ -44,7 +44,7 @@ close prompts, and ephemeral windows without a session lease.
 1. Start Horizon with a saved session in the private `HORIZON_HOME`, then open
    `Menu > Settings`.
 
-   Result: Under `General > Features`, `When the window is closed` shows three
+   Result: Under `General > Window`, `When the window is closed` shows three
    options (`Ask`, `Keep Horizon running`, and `Quit Horizon`) with `Ask`
    selected.
 

@@ -57,7 +57,7 @@ fn an_edited_export_never_reaches_the_editor() {
     assert!(editor.buffer.contains("theme: auto"), "{}", editor.buffer);
 }
 
-/// The YAML tab shows long lines, which must scroll and must not widen the
+/// The Advanced section shows long lines, which must scroll and must not widen the
 /// panel: the panel is a fraction of the viewport, and a wider panel covers the
 /// canvas it is meant to sit beside. The widths are compared with the same
 /// panel on the same machine, because the default width and the scroll bar
@@ -743,6 +743,8 @@ fn search_filter_matches_labels_and_keywords_case_insensitively() {
     assert_eq!(matching("minimap"), vec![SettingsTab::Workspaces]);
     assert_eq!(matching("YAML"), vec![SettingsTab::Advanced]);
     assert_eq!(matching("apple tv"), vec![SettingsTab::RemoteDevices]);
+    assert_eq!(matching("remote browsers"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(matching("Remote Devices"), vec![SettingsTab::RemoteDevices]);
     assert!(matching("nonexistent-xyz").is_empty());
 
     let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());

@@ -154,7 +154,7 @@ and `ps` every 2 seconds, or every 30 seconds when no `tmux` server is running).
   `tmux` panel attached to that session.
 - **Unfocused desktop notifications:** When an unattached remote agent
   transitions to **Needs you** or **Done** while no Horizon window has focus,
-  Horizon sends a desktop notification honoring **Settings > General > Features >
+  Horizon sends a desktop notification honoring **Settings > General > Notifications >
   Desktop notifications** (skipping sessions that already have a local panel
   attached).
 - **Setup requirements and limits:**
@@ -166,7 +166,7 @@ and `ps` every 2 seconds, or every 30 seconds when no `tmux` server is running).
     shows **Auth failed**.
   - Horizon watches up to 8 registered machines concurrently; extra machines
     show **Watch limit reached**.
-  - Turn background watching off at **Settings > General > Features > Watch
+  - Turn background watching off at **Settings > Agents > Remote machines > Watch
     remote tmux sessions** (`features.watch_machine_sessions: false`); zero
     watcher threads or `ssh` processes run when disabled or when no machines are
     registered.

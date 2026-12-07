@@ -79,14 +79,14 @@ pub(super) const SECTIONS: &[SectionMeta] = &[
         group: Some("REMOTE"),
         label: "Browsers",
         lead: "Providers, credentials and capacity for remote browser sessions.",
-        keywords: "provider credential usage allocation profile export import route proxy",
+        keywords: "remote browsers provider credential usage allocation profile export import route proxy",
     },
     SectionMeta {
         tab: SettingsTab::RemoteDevices,
         group: None,
         label: "Devices",
         lead: "Your Apple TVs are remembered here, ready for the next cast.",
-        keywords: "apple tv cast pairing",
+        keywords: "remote devices apple tv cast pairing",
     },
     SectionMeta {
         tab: SettingsTab::Advanced,

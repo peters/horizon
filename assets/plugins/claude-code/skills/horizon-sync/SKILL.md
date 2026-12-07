@@ -591,7 +591,7 @@ when no terminal is attached. The script stops each version command after
 
 ### Move the agent panels to the new programs
 
-A home on Linux can move each agent panel alone: in Settings > General,
+A home on Linux can move each agent panel alone: in Settings > Agents,
 set "Restart agent panels after an agent update"
 (`features.restart_updated_agents`, off by default). Then each minute Horizon
 looks for agent panels that run an older program. It restarts such a panel
