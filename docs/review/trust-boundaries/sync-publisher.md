@@ -53,7 +53,9 @@ input.
 - **Browser frame export runs strictly off the UI thread and strictly on demand.**
   `BrowserFrameExporter` reads `FrameSlot` only on the `horizon-sync-pub` worker
   thread while `BrowserWatchDemand.active_watchers > 0`, performing zero captures
-  or encodes when no peer watches the panel. It skips unchanged frames via a
+  or encodes when no peer watches the panel. It exports at most
+  `MAX_BROWSER_FPS` (`20`) frames each second for one panel, whatever rate a
+  watcher requests, and one stream serves all watchers of the panel. It skips unchanged frames via a
   64-bit FNV-1a content hash, downscales RGB8 buffers to the demanded bounds,
   and steps down JPEG quality as needed to stay within `MAX_BROWSER_FRAME_BYTES`
   (`524_288` bytes). Inbound `ClientInputPayload::BrowserAction` frames are

@@ -105,7 +105,7 @@ input.
   already configured in its own local `BrowserHostConfig`. `BrowserWatch` caps
   targets at `MAX_BROWSER_WATCH_TARGETS` (`16`), rejects duplicate
   `(node_id, panel_id)` entries, and clamps width to `[160, 1_920]`, height to
-  `[120, 1_200]`, frame rate to `[1, 10]`, and quality to `[30, 85]`.
+  `[120, 1_200]`, frame rate to `[1, 20]`, and quality to `[30, 85]`.
   `BrowserFrame` requires `frame_rev > 0`, viewport within `[1, 1_920]` by
   `[1, 1_200]`, non-empty data up to `MAX_BROWSER_FRAME_BYTES` (`524_288`),
   JPEG (`FF D8 FF`) or WebP (`RIFF....WEBP`) magic bytes matching `format`, and

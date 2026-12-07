@@ -341,6 +341,10 @@ in the browser panel.
 - VIEW-01 through VIEW-07 give the results above.
 - `cargo test -p horizon-core --lib -- mirror_quality mirror_page_size sync_mirror`
   passes.
+- `cargo test -p horizon-core --lib -- sync::browser::tests` and
+  `cargo test -p horizon-sync-protocol --test browser_v2` pass. They show that
+  a home exports a frame no more than each 50 milliseconds (20 frames each
+  second) and that a higher request gets that bound.
 - `cargo test -p horizon-ui --bins -- mirror_engine mirror_menu mirror_page_size browser_widget::chrome`
   passes.
 

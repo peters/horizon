@@ -133,7 +133,9 @@ pub const MAX_BROWSER_VIEWPORT_WIDTH: u32 = 1_920;
 pub const MIN_BROWSER_VIEWPORT_HEIGHT: u32 = 120;
 pub const MAX_BROWSER_VIEWPORT_HEIGHT: u32 = 1_200;
 pub const MIN_BROWSER_FPS: u32 = 1;
-pub const MAX_BROWSER_FPS: u32 = 10;
+/// The highest frame rate of a mirrored browser panel. A hub or a home from
+/// before this value clamps a request to its own lower bound.
+pub const MAX_BROWSER_FPS: u32 = 20;
 pub const MIN_BROWSER_QUALITY: u32 = 30;
 pub const MAX_BROWSER_QUALITY: u32 = 85;
 pub const DEFAULT_BROWSER_QUALITY: u32 = 65;
