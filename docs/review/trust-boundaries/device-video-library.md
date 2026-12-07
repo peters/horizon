@@ -1,8 +1,8 @@
 ---
-applyTo: "crates/horizon-core/src/sync/device_video/library.rs,crates/horizon-core/src/sync/device_video/mod.rs"
+applyTo: "crates/horizon-core/src/sync/device_video/library.rs,crates/horizon-core/src/sync/device_video/mod.rs,crates/horizon-core/src/sync/device_video/decoder.rs"
 ---
 
-# Trust boundary of the runtime H.264 encoder library loader
+# Trust boundary of the runtime H.264 codec library loader
 
 A home loads the vendor prebuilt OpenH264 shared library at run time through `crates/horizon-core/src/sync/device_video/library.rs`. Horizon does not compile OpenH264 from source.
 
@@ -17,8 +17,19 @@ All bytes from the network, from `ciscobinary.openh264.org`, and from the local 
 - **Re-verification on every load and no unpinned fallback.** `load_verified_api` calls `verify_library_file` before each load through `openh264`'s safe `OpenH264API::from_blob_path`. A file that fails the SHA-256 or size check is deleted and returns a typed error. Horizon never falls back to an unpinned file or a system shared library.
 - **Off the UI thread, on request.** `DeviceVideoLibraryManager` does no file or network work at start. The first `request_ready` call starts one `horizon-openh264-fetch` worker thread and returns at once. `state` reports `Disabled`, `Idle`, `Downloading`, `Ready`, `UnsupportedTarget` or `Failed`. A disabled manager never starts the worker.
 
+## Untrusted: H.264 access units given to the decoder
+
+`crates/horizon-core/src/sync/device_video/decoder.rs` decodes Annex B H.264 access units into RGB8 pictures. The bytes come from a paired home through the hub and are untrusted input. No production code path calls the decoder yet.
+
+- **Input checks before the library.** `OpenH264DeviceDecoder::decode` refuses an empty access unit, an access unit that does not start with an Annex B start code, and a length that does not fit in `i32`. It returns `DeviceVideoError::InvalidBitstream`.
+- **Bounded picture size before allocation.** `checked_rgb_len` accepts a decoded picture only when its width and height are in `1..=MAX_BROWSER_VIEWPORT_WIDTH` and `1..=MAX_BROWSER_VIEWPORT_HEIGHT`. The decoder allocates one RGB8 buffer of `width * height * 3` bytes only after this check.
+- **Errors are values.** Each library error becomes `DeviceVideoError::DecodeFailed`. The decoder code has no panic path for input data.
+- **Stream rules.** `H264PanelDecodeStream` starts a new decoder on each key frame. It gives no picture and reports that a key frame is necessary for a delta frame before a key frame, for a delta frame of a different `stream_id`, for a `frame_rev` that is not the last one plus one, and after a decode error.
+
+The decoder does not guarantee the behaviour of the vendor library while it parses hostile bytes. The library is native code, and the pin and the SHA-256 check are the mitigation, as for the encoder. The library allocates its own picture buffers before `checked_rgb_len` sees the size.
+
 ## What the guarantees do not cover
 
-- **Behaviour of the vendor binary once loaded.** After the pinned SHA-256 matches and the library is loaded into the process, Horizon relies on the vendor prebuilt library for H.264 encoding.
-- **A process of the same user.** The check and the load are two reads of the same path. A process that runs as the user of the home, and can write in the private folder, can replace the file between them. The folder mode `0700` keeps other users out.
-- **Vendor host availability.** If `ciscobinary.openh264.org` is offline, blocked or slow, the worker logs a warning and records `DeviceVideoLibraryState::Failed`. It does not try again until the home starts again.
+- **Behaviour of the vendor binary once loaded.** After the pinned SHA-256 matches and the library is loaded into the process, Horizon relies on the vendor prebuilt library for H.264 encoding and decoding.
+- **A process of the same user.** The check and the load are two reads of the same path. A process that runs as the same user, and can write in the private folder, can replace the file between them. The folder mode `0700` keeps other users out.
+- **Vendor host availability.** If `ciscobinary.openh264.org` is offline, blocked or slow, the worker logs a warning and records `DeviceVideoLibraryState::Failed`. It does not try again until Horizon starts again.
