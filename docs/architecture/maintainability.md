@@ -94,6 +94,23 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `crates/horizon-core/tests/sync_netem_qualification.rs` cover `300 ms` RTT,
   `2%` loss, and `5 s` blackout qualification.
 
+### `horizon-netsim`
+
+- The `horizon-netsim` crate owns the canonical network impairment profile table
+  (`clean`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`) and the
+  userspace TCP link simulator (`LinkProxy` library and `horizon-netsim` CLI),
+  with `#![forbid(unsafe_code)]` and no UI, PTY, or protocol dependencies.
+  `src/profile.rs` holds the single source of truth for profile parameters,
+  `tc netem` arguments, and shell assignments (tested against the fallback table
+  in `scripts/netsim-profiles.sh`). `src/model.rs` holds the deterministic
+  SplitMix64 PRNG, `Clock` trait, exact nanosecond-credit `TokenBucket`,
+  periodic gap schedule, and FIFO-ordered RTO loss-to-stall `DirectionShaper`.
+  `src/proxy.rs` runs the loopback-by-default TCP proxy with `Condvar`-paced
+  writer threads and zero busy loops. `src/main.rs` exposes `horizon-netsim`
+  proxy mode and `horizon-netsim profiles [--netem <name>]`. `scripts/netsim-shape.sh`
+  and `scripts/qualify-sync-netem.sh` apply the same profiles through Linux
+  `tc netem` and `ifb`.
+
 ### `horizon-wayland`
 
 - Owns the Wayland protocol bridges winit 0.30 does not provide, currently
@@ -524,8 +541,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 
 The automated line-limit and `too_many_lines` suppression checks cover
 `horizon-browser-routines`, `horizon-conversation`, `horizon-core`,
-`horizon-hub`, `horizon-sync-protocol`, `horizon-terminal`, and `horizon-ui`;
-extracting a new crate is not an escape hatch for oversized modules.
+`horizon-hub`, `horizon-netsim`, `horizon-sync-protocol`, `horizon-terminal`,
+and `horizon-ui`; extracting a new crate is not an escape hatch for oversized
+modules.
 
 - Start splitting a Rust source file before it reaches roughly 600 lines.
 - CI fails non-test Rust source files above 1000 lines in:
@@ -533,6 +551,7 @@ extracting a new crate is not an escape hatch for oversized modules.
   - `crates/horizon-conversation/src`
   - `crates/horizon-core/src`
   - `crates/horizon-hub/src`
+  - `crates/horizon-netsim/src`
   - `crates/horizon-sync-protocol/src`
   - `crates/horizon-terminal/src`
   - `crates/horizon-ui/src`

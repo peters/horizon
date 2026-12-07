@@ -9,6 +9,7 @@ SOURCE_DIRS=(
   "$ROOT_DIR/crates/horizon-conversation/src"
   "$ROOT_DIR/crates/horizon-core/src"
   "$ROOT_DIR/crates/horizon-hub/src"
+  "$ROOT_DIR/crates/horizon-netsim/src"
   "$ROOT_DIR/crates/horizon-pty-tap/src"
   "$ROOT_DIR/crates/horizon-sync-protocol/src"
   "$ROOT_DIR/crates/horizon-terminal/src"

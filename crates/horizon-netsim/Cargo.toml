@@ -1,0 +1,22 @@
+[package]
+name = "horizon-netsim"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Userspace TCP link simulator and network impairment profile table for Horizon Device Sync"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "horizon-netsim"
+path = "src/main.rs"
+
+[dependencies]
+thiserror.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+signal-hook.workspace = true
