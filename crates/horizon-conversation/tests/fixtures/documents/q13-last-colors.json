@@ -1,0 +1,41 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Question": {
+          "title": "Which colors?",
+          "prompt": null,
+          "options": [
+            {
+              "label": "Blue",
+              "description": "Blue tones.",
+              "selected": true
+            },
+            {
+              "label": "Green",
+              "description": "Green tones.",
+              "selected": true
+            }
+          ],
+          "multi_select": true,
+          "tabs": [
+            {
+              "title": "Shore",
+              "answered": true
+            },
+            {
+              "title": "Colors",
+              "answered": true
+            }
+          ],
+          "review": [],
+          "allow_free_text": true
+        }
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

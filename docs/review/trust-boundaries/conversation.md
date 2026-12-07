@@ -31,7 +31,9 @@ workstation. The receiver examines the block again.
 - **Text stays text.** A character of the terminal that has a meaning in
   Markdown is written with an escape, so the content of an agent cannot make a
   heading, a link, a table or an embed that the reader did not find. Raw HTML
-  in Markdown becomes plain text.
+  in Markdown becomes plain text. In unstyled agent prose only, the reader can
+  turn literal `**bold**` and `` `code` `` into inline styles; person messages
+  and tool output always stay plain text.
 - **An embed names only a panel file.** An asset reference is an opaque value
   for the panel file path. It is never a URL. A surface gets the content
   through the panel file path, which has its own boundary and its own limits.

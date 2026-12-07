@@ -1,0 +1,49 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 5,
+      "body": {
+        "Agent": [
+          {
+            "Code": {
+              "language": null,
+              "text": "> Run the shell command: sleep 30; echo done",
+              "tokens": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 7,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Ran",
+            "argument": "(sleep 30; echo done)",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "┃ Auto is now the default agent mode ┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config. ┃ esc to dismiss ⎿  Interrupted · What should Antigravity CLI do instead?",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

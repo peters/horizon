@@ -1,0 +1,73 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Configure the storage and sync defaults for the new profile.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "I have two short questions before generating the configuration.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "body": {
+        "Question": {
+          "title": "Which storage backend should we use for the local mirror cache?",
+          "prompt": null,
+          "options": [
+            {
+              "label": "SQLite (Recommended)",
+              "description": "Embedded database with fast indexed reads and atomic writes.",
+              "selected": true
+            },
+            {
+              "label": "JSON file store",
+              "description": "Plain files on disk, easy to inspect by hand during debugging.",
+              "selected": false
+            }
+          ],
+          "multi_select": false,
+          "tabs": [
+            {
+              "title": "Storage",
+              "answered": false
+            },
+            {
+              "title": "Sync",
+              "answered": false
+            }
+          ],
+          "review": [],
+          "allow_free_text": true
+        }
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

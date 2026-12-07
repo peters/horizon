@@ -1,0 +1,52 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "/plan Text only, no planning or tools. Please answer in Markdown using a quote for exactly Handle with care. followed by the normal paragraph Sample inspection complete.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "body": {
+        "Agent": [
+          {
+            "Quote": [
+              {
+                "Paragraph": [
+                  {
+                    "text": "Handle with care.",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "Sample inspection complete.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

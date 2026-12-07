@@ -1,0 +1,104 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Describe the sample parcel and read note.txt.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The sample parcel is ready.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Quote": [
+              {
+                "Paragraph": [
+                  {
+                    "text": "Handle with care.\nKeep it dry.",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "│ Field │ Value │ │ State │ Ready │",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "note.txt",
+            "preview": [
+              "Handle with care."
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 13,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Done checking note.txt:",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Quote": [
+              {
+                "Paragraph": [
+                  {
+                    "text": "Quoted follow-up stays in reply.",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

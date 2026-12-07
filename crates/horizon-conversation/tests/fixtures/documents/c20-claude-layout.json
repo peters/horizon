@@ -1,0 +1,418 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Read notes.txt with your file read tool. Then reply in markdown with: one paragraph of at least 60 words about tide pools, a bullet list of three items, a numbered list of two items, a table with two columns and three rows, a two-line blockquote, and a code block of three lines of Python. Do not edit any file.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "I read ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "notes.txt",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ". It contains a single line, ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "hello",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", and I haven't edited any files.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "Tide pools are small worlds left behind on rocky shores when the tide goes out. Twice a day these shallow basins are cut off from the open ocean. Their residents have to cope with sudden swings in temperature, salinity and oxygen, as well as hungry birds overhead. Sea anemones, hermit crabs, sea stars, snails and seaweeds all manage it. That makes tide pools some of the most resilient and fascinating habitats on Earth, and a great place for curious beachgoers to watch marine life up close.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sea anemones close up to keep moisture in at low tide.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Hermit crabs move into bigger shells as they grow.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Ochre sea stars are a keystone species that keep mussel populations in check.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Check a tide chart and visit at low tide.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Look gently, and put any rock you lift back where you found it.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Creature",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Notable Trait",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "Sea anemone",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Stinging tentacles",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Hermit crab",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Borrows snail shells",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Sea star",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Can regrow lost arms",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Quote": [
+              {
+                "Paragraph": [
+                  {
+                    "text": "The",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": " ",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "tide",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": " ",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "recedes,",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": " ",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "and",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": " ",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "a",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": " ",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "tiny",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": " ",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "ocean",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": " ",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "remains.",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": "\n",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "Within",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": " ",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "it,",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": " ",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "life",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": " ",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "waits",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": " ",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "patiently",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": " ",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "for",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": " ",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "the",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": " ",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "sea's",
+                    "style": 2,
+                    "link": null
+                  },
+                  {
+                    "text": " ",
+                    "style": 0,
+                    "link": null
+                  },
+                  {
+                    "text": "return.",
+                    "style": 2,
+                    "link": null
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "creatures = [\"anemone\", \"hermit crab\", \"sea star\"]\nfor creature in creatures:\n    print(f\"Found a {creature} in the tide pool!\")",
+              "tokens": []
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "status": {
+    "text": "Cooked for 10s · done 8:56 PM"
+  },
+  "revision": 1
+}

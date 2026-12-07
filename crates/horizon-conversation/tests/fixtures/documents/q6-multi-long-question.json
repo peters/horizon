@@ -1,0 +1,63 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Call the AskUserQuestion tool exactly once with one question. question: \"The other session asks everyone to free disk space on the workstation (the disk is full again). Which of these folders can go? Keep the results of today and the build cache.\", header \"Cleanup\", multiSelect true, options: \"Old inputs\" (description \"About 20 folders\"), \"Merged worktrees\" (description \"Branches that merged\"), \"Two work folders\" (description \"14 GB each\"), \"Delete nothing\" (description \"Keep all for now\"). After the answer, reply with only the selected labels.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 24,
+      "body": {
+        "Question": {
+          "title": "The other session asks everyone to free disk space on the workstation (the disk is full again). Which of these folders can go? Keep the results of today and the build cache.",
+          "prompt": null,
+          "options": [
+            {
+              "label": "Old inputs",
+              "description": "About 20 folders",
+              "selected": false
+            },
+            {
+              "label": "Merged worktrees",
+              "description": "Branches that merged",
+              "selected": true
+            },
+            {
+              "label": "Two work folders",
+              "description": "14 GB each",
+              "selected": false
+            },
+            {
+              "label": "Delete nothing",
+              "description": "Keep all for now",
+              "selected": false
+            }
+          ],
+          "multi_select": true,
+          "tabs": [
+            {
+              "title": "Cleanup",
+              "answered": true
+            }
+          ],
+          "review": [],
+          "allow_free_text": true
+        }
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

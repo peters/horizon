@@ -620,13 +620,14 @@ fn line_format_indented_result_rows_keep_indentation_and_sync_plain_with_raw() {
     assert_eq!(plain_lines, &["fn main() {", "    println!(\"hi\");", "}"]);
     assert_result_plain_and_raw_agree(plain_lines, raw_lines);
 
-    // Grok heavy tool rail (`┃`) + `└` hook.
+    // Grok heavy tool rail (`┃`) + `└` hook: tool header `┃ ◆ Read` pads
+    // result lines with 3 spaces after `┃` to align under the tool verb.
     let grok_lines = [
         "❯ show file",
         "  ┃ ◆ Read main.rs",
-        "  ┃  fn main() {",
-        "  ┃      \x1b[36mprintln!(\"hi\");\x1b[0m",
-        "  ┃  }",
+        "  ┃   fn main() {",
+        "  ┃       \x1b[36mprintln!(\"hi\");\x1b[0m",
+        "  ┃   }",
         "  \x1b[2m└\x1b[0m      \x1b[32m// trailing indented hook\x1b[0m",
     ];
     let grok_doc = read(AgentKind::Grok, &TerminalLines::from_raw_lines(1, grok_lines));

@@ -1,0 +1,281 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Read notes.txt with your file read tool. Then reply in markdown with: one paragraph of at least 60 words about tide pools, a bullet list of three items, a numbered list of two items, a table with two columns and three rows, a two-line blockquote, and a code block of three lines of Python. Do not edit any file.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Explored",
+            "argument": "1 file (notes.txt)",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Tide pools are rocky coastal depressions that trap seawater as the ocean recedes during low tide, creating miniature marine ecosystems teeming with resilient life. Organisms inhabiting these intertidal basins, including sea anemones, hermit crabs, mussels, barnacles, and starfish, must endure dramatic shifts in temperature, salinity, dissolved oxygen, and crashing wave energy twice every day. Between tidal cycles, shallow pools offer sheltered feeding grounds and vital nurseries while giving shoreline observers a vivid window into marine biodiversity.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sea anemones anchored to submerged basalt ledges",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Hermit crabs scavenging along sandy crevices",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Purple sea urchins grazing on encrusting algae",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Check local tide charts to arrive shortly before low tide.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Step only on bare rock to avoid disturbing fragile organisms.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Organism",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Intertidal Zone",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "Barnacle",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "High tide",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Mussel",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Mid-tide",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Sea star",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Low tide",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Quote": [
+              {
+                "Paragraph": [
+                  {
+                    "text": "Every retreating wave leaves behind a temporary ocean carved in stone.\nLook closely without lifting rocks, and the whole basin comes alive.",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "zones = [\"high\", \"mid\", \"low\"]\nfor index, zone in enumerate(zones, start=1):\n    print(f\"Zone {index}: {zone} tide\")",
+              "tokens": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 36,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Run the shell command `ls -la` and then the shell command `wc -l notes.txt`, then answer with one short sentence.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 39,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Ran",
+            "argument": "2 commands (ls -la · wc -l notes.txt)",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 41,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The workspace contains ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": ".git",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " and notes.txt, which has 1 line.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

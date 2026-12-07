@@ -50,6 +50,13 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   writers (`markdown/write.rs`), and the bounded `pulldown-cmark` parser
   (`markdown/parse.rs`) that enforces `DocumentLimits` and trust-boundary rules
   for HTML, `https` links, and `asset:` embeds.
+- `document/` owns the pure worker-thread pipeline from `TerminalLines` or
+  `RawDocument` to a validated `ConversationDocument` (`document/mod.rs` for
+  orchestration, tool-run grouping, stable IDs, and revision tracking;
+  `document/prose.rs` for person escaping and agent Markdown emission;
+  `document/table.rs` for pipe-table conversion with OSC 8 links; and
+  `document/question.rs` for bounded `Question`, `QuestionTab`, and
+  `QuestionReviewAnswer` conversion).
 - `highlight/` owns the single-pass syntax and diff tokenizers
   (`highlight/mod.rs` for dispatch and `diff`, `highlight/clike.rs` for Rust,
   TypeScript/JavaScript, Python, Go, shell, C/C++, and C#, and

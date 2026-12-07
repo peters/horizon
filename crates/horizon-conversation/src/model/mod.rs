@@ -94,10 +94,7 @@ pub struct ToolCall {
     pub preview: Vec<String>,
 }
 
-/// Minimal interactive question payload presented by an agent.
-///
-/// A later task expands interactive response metadata; this struct holds the
-/// core prompt fields needed by the shared block model.
+/// Interactive question payload presented by an agent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Question {
     /// Short heading or title of the question.
@@ -108,6 +105,33 @@ pub struct Question {
     pub options: Vec<QuestionOption>,
     /// Whether the person can select more than one option.
     pub multi_select: bool,
+    /// Optional multi-question tab headers shown above the card.
+    #[serde(default)]
+    pub tabs: Vec<QuestionTab>,
+    /// Optional confirmed question/answer pairs shown on a review card.
+    #[serde(default)]
+    pub review: Vec<QuestionReviewAnswer>,
+    /// Whether the question allows a free-text custom answer.
+    #[serde(default)]
+    pub allow_free_text: bool,
+}
+
+/// One tab header inside a multi-question [`Question`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionTab {
+    /// Short tab heading.
+    pub title: String,
+    /// Whether this tab already has an answer.
+    pub answered: bool,
+}
+
+/// One confirmed question/answer pair inside a review [`Question`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuestionReviewAnswer {
+    /// Prompt text that was answered.
+    pub question: String,
+    /// Chosen answer text.
+    pub answer: String,
 }
 
 /// One selectable choice inside a [`Question`].

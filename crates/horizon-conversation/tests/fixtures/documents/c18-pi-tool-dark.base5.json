@@ -1,0 +1,53 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 6,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Please describe the sample parcel.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "note.txt",
+            "preview": [
+              "Handle with care."
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 15,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The sample parcel is ready.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

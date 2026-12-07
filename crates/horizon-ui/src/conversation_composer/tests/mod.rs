@@ -154,6 +154,9 @@ fn sample_question() -> Question {
             },
         ],
         multi_select: false,
+        tabs: Vec::new(),
+        review: Vec::new(),
+        allow_free_text: false,
     }
 }
 

@@ -1,0 +1,127 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 46,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Check why the reconnect backoff stalls after a clean server shutdown and verify the fix.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 48,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "I inspected the session state machine and found that the reconnect timer was not reset after the transport reported a clean goodbye frame from the home server, which caused the next connection attempt to wait for the full maximum delay window before opening a new socket.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "I updated ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "SessionEngine",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " so that ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "handleDisconnect",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " resets the retry counter when the close reason is clean, while preserving exponential backoff for transient network drops.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 55,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Bash",
+            "argument": "cargo test --package sample-sync-protocol -- --nocapture",
+            "preview": [
+              "Compiling sample-sync-protocol v0.4.0 (/work/sample-project/crates/sync)",
+              "Finished test [unoptimized + debuginfo] target(s) in 1.42s",
+              "running 24 tests",
+              "test codec::frame_roundtrip ... ok",
+              "test codec::rejects_oversized_header ... ok",
+              "test codec::unknown_field_ignored ... ok",
+              "test pairing::normalizes_code ... ok",
+              "test pairing::rejects_short_code ... ok",
+              "test session::initial_handshake ... ok",
+              "test session::clean_shutdown_resets_backoff ... ok",
+              "test session::network_drop_increases_backoff ... ok",
+              "test session::caps_backoff_at_maximum ... ok",
+              "test session::resubscribes_with_cursor ... ok",
+              "test mirror::applies_line_batch ... ok",
+              "test mirror::drops_stale_epoch ... ok",
+              "test mirror::requests_gap_sync ... ok",
+              "test mirror::prepends_scrollback_page ... ok",
+              "test mirror::caps_total_bytes ... ok",
+              "test input::preserves_fifo_order ... ok",
+              "test input::enforces_queue_limit ... ok",
+              "test input::retries_after_reconnect ... ok",
+              "test board::groups_needs_you_first ... ok",
+              "test board::sorts_within_group ... ok",
+              "test board::hides_empty_workspaces ... ok",
+              "test prompt::clears_on_prompt_change ... ok",
+              "test prompt::rejects_empty_reply ... ok",
+              "test prompt::sanitizes_control_chars ... ok",
+              "test result: ok. 24 passed; 0 failed; 0 ignored",
+              "Summary: all protocol checks green",
+              "elapsed: 0.18s"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 87,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "All 24 checks pass and clean disconnects now reconnect immediately. Ready for review whenever you are.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}
