@@ -435,7 +435,13 @@ enum ReadEnd {
     Abort,
 }
 
-fn spawn_direction(mut rx: TcpStream, mut tx: TcpStream, direction: Direction, conn: Arc<ConnState>, ctrl: Arc<ProxyCtrl>) {
+fn spawn_direction(
+    mut rx: TcpStream,
+    mut tx: TcpStream,
+    direction: Direction,
+    conn: Arc<ConnState>,
+    ctrl: Arc<ProxyCtrl>,
+) {
     let (q_tx, q_rx) = sync_channel::<(u64, Vec<u8>)>(MAX_QUEUED_CHUNKS);
     let read_end = Arc::new(Mutex::new(ReadEnd::Abort));
     let w_ctrl = Arc::clone(&ctrl);
