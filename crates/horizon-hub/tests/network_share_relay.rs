@@ -173,6 +173,8 @@ fn start_tcp_echo_server(stop: Arc<AtomicBool>) -> (SocketAddr, std::thread::Joi
                 Ok((mut conn, _)) => {
                     let stop_conn = Arc::clone(&stop);
                     std::thread::spawn(move || {
+                        // macOS gives an accepted socket the nonblocking mode of its listener.
+                        let _ = conn.set_nonblocking(false);
                         let _ = conn.set_read_timeout(Some(Duration::from_millis(50)));
                         let mut buf = [0u8; 16_384];
                         while !stop_conn.load(Ordering::Acquire) {
