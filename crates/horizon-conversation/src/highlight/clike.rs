@@ -679,6 +679,8 @@ fn scan_rust_raw_string(bytes: &[u8], start: usize) -> Option<usize> {
             if matched == hashes {
                 return Some(i + 1 + hashes);
             }
+            i += 1 + matched;
+            continue;
         }
         i += 1;
     }

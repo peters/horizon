@@ -663,8 +663,7 @@ fn allowed_https_link(dest: &str) -> Option<&str> {
 }
 
 fn parse_asset_ref(dest: &str) -> Option<String> {
-    let trimmed = dest.trim();
-    let rest = trimmed.strip_prefix("asset:")?;
+    let rest = dest.strip_prefix("asset:")?;
     if rest.is_empty() || rest.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return None;
     }

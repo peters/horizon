@@ -219,3 +219,35 @@ fn large_256kib_code_tokenizes_in_bounded_time() {
     // Deterministic generous upper bound (expected ~1-5 ms).
     assert!(elapsed.as_secs() < 5, "256 KiB tokenization took too long: {elapsed:?}");
 }
+
+#[test]
+fn large_256kib_adversarial_inputs_tokenize_in_bounded_time() {
+    const SIZE: usize = 256 * 1024;
+    let cases: [(&str, &str, String); 5] = [
+        (
+            "markdown_unclosed_bold",
+            "markdown",
+            format!("**{}", "* ".repeat(SIZE / 2)),
+        ),
+        (
+            "rust_raw_string_hashes",
+            "rust",
+            format!("r{}\"{}", "#".repeat(256), format!("\"{}", "#".repeat(255)).repeat(512)),
+        ),
+        ("only_spaces", "rust", " ".repeat(SIZE)),
+        ("only_backslashes", "python", "\\".repeat(SIZE)),
+        ("only_backticks", "markdown", "`".repeat(SIZE)),
+    ];
+
+    for (name, lang, code) in cases {
+        let start = Instant::now();
+        let toks = tokens(Some(lang), &code);
+        let elapsed = start.elapsed();
+
+        assert_valid_tokens(&code, &toks);
+        assert!(
+            elapsed.as_secs() < 5,
+            "256 KiB adversarial highlight case {name} took too long: {elapsed:?}"
+        );
+    }
+}

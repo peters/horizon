@@ -30,14 +30,8 @@ pub use parse::to_nodes;
 #[must_use]
 pub fn escape(text: &str) -> String {
     let normalized = normalize_line_endings_and_nul(text);
-    let mut lines: Vec<&str> = normalized.split('\n').map(trim_ascii_line_ws).collect();
-
-    while lines.first().is_some_and(|line| line.is_empty()) {
-        lines.remove(0);
-    }
-    while lines.last().is_some_and(|line| line.is_empty()) {
-        lines.pop();
-    }
+    let raw_lines: Vec<&str> = normalized.split('\n').map(trim_ascii_line_ws).collect();
+    let lines = trim_edge_empty_lines(&raw_lines);
 
     if lines.is_empty() {
         return String::new();
@@ -61,16 +55,18 @@ pub fn escape(text: &str) -> String {
 #[must_use]
 pub fn normalize_plain_text(text: &str) -> String {
     let normalized = normalize_line_endings_and_nul(text);
-    let mut lines: Vec<&str> = normalized.split('\n').map(trim_ascii_line_ws).collect();
-
-    while lines.first().is_some_and(|line| line.is_empty()) {
-        lines.remove(0);
-    }
-    while lines.last().is_some_and(|line| line.is_empty()) {
-        lines.pop();
-    }
+    let raw_lines: Vec<&str> = normalized.split('\n').map(trim_ascii_line_ws).collect();
+    let lines = trim_edge_empty_lines(&raw_lines);
 
     lines.join("\n")
+}
+
+pub(crate) fn trim_edge_empty_lines<'a>(lines: &'a [&'a str]) -> &'a [&'a str] {
+    let Some(start) = lines.iter().position(|line| !line.is_empty()) else {
+        return &[];
+    };
+    let end = lines.iter().rposition(|line| !line.is_empty()).unwrap_or(start);
+    &lines[start..=end]
 }
 
 pub(crate) fn push_escaped_inline(out: &mut String, text: &str) {
@@ -86,7 +82,7 @@ pub(crate) fn push_escaped_inline(out: &mut String, text: &str) {
     }
 }
 
-fn normalize_line_endings_and_nul(text: &str) -> String {
+pub(crate) fn normalize_line_endings_and_nul(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(ch) = chars.next() {
@@ -104,6 +100,10 @@ fn normalize_line_endings_and_nul(text: &str) -> String {
     out
 }
 
-fn trim_ascii_line_ws(line: &str) -> &str {
-    line.trim_matches(|ch: char| matches!(ch, ' ' | '\t' | '\x0b' | '\x0c'))
+pub(crate) fn is_ascii_line_ws(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\x0b' | '\x0c')
+}
+
+pub(crate) fn trim_ascii_line_ws(line: &str) -> &str {
+    line.trim_matches(is_ascii_line_ws)
 }

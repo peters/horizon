@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 
 use crate::model::{AssetRef, DocumentLimits, Inline};
 
-use super::push_escaped_inline;
+use super::{is_ascii_line_ws, normalize_line_endings_and_nul, push_escaped_inline};
 
 /// Format a Markdown ATX heading (`#`..`######`) from inline runs.
 ///
@@ -164,20 +164,14 @@ pub fn table(head: &[Vec<Inline>], rows: &[Vec<Vec<Inline>>]) -> String {
 }
 
 /// Format an opaque panel asset embed as a Markdown image with the `asset:`
-/// scheme (`![alt](asset:<id>)`).
+/// scheme (`![alt](<asset:id>)`).
 #[must_use]
 pub fn embed(asset: &AssetRef, alt: &str) -> String {
     let mut out = String::from("![");
     push_single_line_escaped(&mut out, alt);
-    out.push_str("](");
-    let raw = asset.as_str();
-    let dest = if raw.starts_with("asset:") {
-        raw.to_owned()
-    } else {
-        format!("asset:{raw}")
-    };
-    push_link_destination(&mut out, &dest);
-    out.push(')');
+    out.push_str("](<asset:");
+    push_asset_destination(&mut out, asset.as_str());
+    out.push_str(">)");
     out
 }
 
@@ -210,14 +204,139 @@ fn write_table_row(out: &mut String, cells: &[Vec<Inline>], col_count: usize) {
 }
 
 fn format_inlines(runs: &[Inline], single_line: bool, in_table: bool) -> String {
-    let mut out = String::new();
+    if single_line {
+        let mut line_runs = Vec::with_capacity(runs.len());
+        for run in runs {
+            if run.text.is_empty() {
+                continue;
+            }
+            if run.style.is_code() {
+                line_runs.push(run.clone());
+            } else {
+                line_runs.push(Inline {
+                    text: normalize_single_line_text(&run.text),
+                    style: run.style,
+                    link: run.link.clone(),
+                });
+            }
+        }
+        trim_line_runs(&mut line_runs);
+        let mut out = String::new();
+        for run in &line_runs {
+            format_inline_on_line(&mut out, run, true, in_table);
+        }
+        return out;
+    }
+
+    let mut lines: Vec<Vec<Inline>> = vec![Vec::new()];
     for run in runs {
-        format_inline(&mut out, run, single_line, in_table);
+        if run.text.is_empty() {
+            continue;
+        }
+        if run.style.is_code() {
+            if let Some(current) = lines.last_mut() {
+                current.push(run.clone());
+            }
+            continue;
+        }
+        let normalized = normalize_line_endings_and_nul(&run.text);
+        for (idx, part) in normalized.split('\n').enumerate() {
+            if idx > 0 {
+                lines.push(Vec::new());
+            }
+            if !part.is_empty()
+                && let Some(current) = lines.last_mut()
+            {
+                current.push(Inline {
+                    text: part.to_owned(),
+                    style: run.style,
+                    link: run.link.clone(),
+                });
+            }
+        }
+    }
+
+    for line in &mut lines {
+        trim_line_runs(line);
+    }
+
+    let Some(first) = lines.iter().position(|line| !line.is_empty()) else {
+        return String::new();
+    };
+    let last = lines.iter().rposition(|line| !line.is_empty()).unwrap_or(first);
+
+    let mut out = String::new();
+    for (idx, line_runs) in lines[first..=last].iter().enumerate() {
+        if idx > 0 {
+            out.push_str("\\\n");
+        }
+        for run in line_runs {
+            format_inline_on_line(&mut out, run, false, in_table);
+        }
     }
     out
 }
 
-fn format_inline(out: &mut String, run: &Inline, single_line: bool, in_table: bool) {
+fn trim_line_runs(line: &mut Vec<Inline>) {
+    let mut start = 0;
+    while let Some(run) = line.get_mut(start) {
+        if run.style.is_code() {
+            break;
+        }
+        let trimmed = run.text.trim_start_matches(is_ascii_line_ws);
+        if trimmed.is_empty() {
+            start += 1;
+        } else {
+            if trimmed.len() != run.text.len() {
+                run.text = trimmed.to_owned();
+            }
+            break;
+        }
+    }
+    if start > 0 {
+        line.drain(..start);
+    }
+
+    while let Some(run) = line.last_mut() {
+        if run.style.is_code() {
+            break;
+        }
+        let trimmed = run.text.trim_end_matches(is_ascii_line_ws);
+        if trimmed.is_empty() {
+            line.pop();
+        } else {
+            if trimmed.len() != run.text.len() {
+                run.text.truncate(trimmed.len());
+            }
+            break;
+        }
+    }
+}
+
+fn normalize_single_line_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev_cr = false;
+    for ch in text.chars() {
+        if ch == '\n' {
+            if !prev_cr {
+                out.push(' ');
+            }
+            prev_cr = false;
+        } else if ch == '\r' {
+            out.push(' ');
+            prev_cr = true;
+        } else if ch == '\0' {
+            prev_cr = false;
+            out.push('\u{FFFD}');
+        } else {
+            prev_cr = false;
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn format_inline_on_line(out: &mut String, run: &Inline, single_line: bool, in_table: bool) {
     if run.text.is_empty() {
         return;
     }
@@ -235,7 +354,7 @@ fn format_inline(out: &mut String, run: &Inline, single_line: bool, in_table: bo
     };
 
     if core.is_empty() && has_emphasis && !style.is_code() {
-        push_inline_text(out, &run.text, single_line, in_table);
+        push_escaped_inline(out, &run.text);
         return;
     }
 
@@ -243,7 +362,7 @@ fn format_inline(out: &mut String, run: &Inline, single_line: bool, in_table: bo
     if style.is_code() {
         push_code_span(&mut inner, &run.text, single_line, in_table);
     } else {
-        push_inline_text(&mut inner, core, single_line, in_table);
+        push_escaped_inline(&mut inner, core);
     }
 
     let mut styled = String::new();
@@ -280,21 +399,6 @@ fn format_inline(out: &mut String, run: &Inline, single_line: bool, in_table: bo
         out.push_str(&styled);
         out.push_str(trail_ws);
     }
-}
-
-fn push_inline_text(out: &mut String, text: &str, single_line: bool, in_table: bool) {
-    if single_line {
-        push_single_line_escaped(out, text);
-        return;
-    }
-    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
-    for (idx, line) in normalized.split('\n').enumerate() {
-        if idx > 0 {
-            out.push_str("\\\n");
-        }
-        push_escaped_inline(out, line);
-    }
-    let _ = in_table;
 }
 
 fn push_single_line_escaped(out: &mut String, text: &str) {
@@ -350,6 +454,18 @@ fn push_code_span(out: &mut String, text: &str, single_line: bool, in_table: boo
     }
     for _ in 0..delim_len {
         out.push('`');
+    }
+}
+
+fn push_asset_destination(out: &mut String, asset: &str) {
+    for ch in asset.chars() {
+        if (ch as u32) < 0x20 || ch == '\x7f' {
+            continue;
+        }
+        if matches!(ch, '<' | '>' | '\\' | '&') {
+            out.push('\\');
+        }
+        out.push(ch);
     }
 }
 

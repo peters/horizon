@@ -1,6 +1,7 @@
 //! Property, round-trip, and trust-boundary tests for `horizon_conversation::markdown`.
 
 use std::fmt::Write as _;
+use std::time::Instant;
 
 use horizon_conversation::markdown::{self, write};
 use horizon_conversation::{
@@ -124,6 +125,70 @@ fn adversarial_line_strategy() -> impl Strategy<Value = String> {
     })
 }
 
+fn normalize_single_line_plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut prev_cr = false;
+    for ch in text.chars() {
+        if ch == '\n' {
+            if !prev_cr {
+                out.push(' ');
+            }
+            prev_cr = false;
+        } else if ch == '\r' {
+            out.push(' ');
+            prev_cr = true;
+        } else if ch == '\0' {
+            prev_cr = false;
+            out.push('\u{FFFD}');
+        } else {
+            prev_cr = false;
+            out.push(ch);
+        }
+    }
+    out.trim_matches(|ch: char| matches!(ch, ' ' | '\t' | '\x0b' | '\x0c'))
+        .to_owned()
+}
+
+fn plain_runs_strategy() -> impl Strategy<Value = Vec<String>> {
+    let piece = prop_oneof![
+        adversarial_line_strategy(),
+        any::<String>(),
+        Just("\n".to_owned()),
+        Just("\r\n".to_owned()),
+        Just("    ".to_owned()),
+        Just("\t".to_owned()),
+    ];
+    prop::collection::vec(piece, 1..6)
+}
+
+fn allowed_asset_ref_strategy() -> impl Strategy<Value = String> {
+    let ch = prop_oneof![
+        Just(' '),
+        Just('\\'),
+        Just('<'),
+        Just('>'),
+        Just('('),
+        Just(')'),
+        Just('%'),
+        Just('&'),
+        Just(';'),
+        Just('#'),
+        Just('['),
+        Just(']'),
+        Just('/'),
+        Just('.'),
+        Just(':'),
+        any::<char>().prop_filter("non-control char", |&c| (c as u32) >= 0x20 && c != '\x7f'),
+    ];
+    prop::collection::vec(ch, 1..96).prop_map(|chars| {
+        let mut s: String = chars.into_iter().collect();
+        while s.len() > DocumentLimits::MAX_ASSET_REF_BYTES {
+            s.pop();
+        }
+        s
+    })
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
@@ -145,6 +210,113 @@ proptest! {
         let nodes = markdown::to_nodes(&escaped, &DocumentLimits);
         let expected = markdown::normalize_plain_text(&input);
         assert_only_plain_paragraphs(&nodes, &expected);
+        validate_nodes(nodes);
+    }
+
+    #[test]
+    fn write_helpers_round_trip_random_plain_text_inlines(
+        pieces in plain_runs_strategy(),
+        level in 1u8..=6,
+    ) {
+        let joined: String = pieces.concat();
+        let inlines: Vec<Inline> = pieces.iter().map(|p| plain(p)).collect();
+
+        let expected_multi = markdown::normalize_plain_text(&joined);
+        let expected_multi_nodes = if expected_multi.is_empty() {
+            Vec::new()
+        } else {
+            vec![Node::Paragraph(vec![plain(&expected_multi)])]
+        };
+
+        let expected_single = normalize_single_line_plain(&joined);
+        let expected_single_inlines = if expected_single.is_empty() {
+            Vec::new()
+        } else {
+            vec![plain(&expected_single)]
+        };
+
+        let para_md = write::paragraph(&inlines);
+        let para_nodes = markdown::to_nodes(&para_md, &DocumentLimits);
+        prop_assert_eq!(&para_nodes, &expected_multi_nodes);
+        validate_nodes(para_nodes);
+
+        let heading_md = write::heading(level, &inlines);
+        let heading_nodes = markdown::to_nodes(&heading_md, &DocumentLimits);
+        prop_assert_eq!(
+            &heading_nodes,
+            &vec![Node::Heading {
+                level,
+                text: expected_single_inlines.clone(),
+            }]
+        );
+        validate_nodes(heading_nodes);
+
+        let bullet_md = write::bullet_list(&[para_md.as_str()]);
+        let bullet_nodes = markdown::to_nodes(&bullet_md, &DocumentLimits);
+        prop_assert_eq!(
+            &bullet_nodes,
+            &vec![Node::List {
+                ordered: false,
+                start: 1,
+                items: vec![ListItem {
+                    task: None,
+                    nodes: expected_multi_nodes.clone(),
+                }],
+            }]
+        );
+        validate_nodes(bullet_nodes);
+
+        let ordered_md = write::ordered_list(3, &[para_md.as_str()]);
+        let ordered_nodes = markdown::to_nodes(&ordered_md, &DocumentLimits);
+        prop_assert_eq!(
+            &ordered_nodes,
+            &vec![Node::List {
+                ordered: true,
+                start: 3,
+                items: vec![ListItem {
+                    task: None,
+                    nodes: expected_multi_nodes.clone(),
+                }],
+            }]
+        );
+        validate_nodes(ordered_nodes);
+
+        let quote_md = write::quote(&para_md);
+        let quote_nodes = markdown::to_nodes(&quote_md, &DocumentLimits);
+        prop_assert_eq!(&quote_nodes, &vec![Node::Quote(expected_multi_nodes)]);
+        validate_nodes(quote_nodes);
+
+        let table_md = write::table(
+            std::slice::from_ref(&inlines),
+            &[vec![inlines.clone()]],
+        );
+        let table_nodes = markdown::to_nodes(&table_md, &DocumentLimits);
+        prop_assert_eq!(
+            &table_nodes,
+            &vec![Node::Table {
+                head: vec![expected_single_inlines.clone()],
+                rows: vec![vec![expected_single_inlines]],
+            }]
+        );
+        validate_nodes(table_nodes);
+    }
+
+    #[test]
+    fn embed_round_trips_any_allowed_asset_ref(
+        raw_ref in allowed_asset_ref_strategy(),
+        alt in any::<String>(),
+    ) {
+        let asset = AssetRef::new(raw_ref.clone());
+        let md = write::embed(&asset, &alt);
+        let nodes = markdown::to_nodes(&md, &DocumentLimits);
+        prop_assert_eq!(nodes.len(), 1);
+        match &nodes[0] {
+            Node::Embed(embed) => {
+                prop_assert_eq!(&embed.kind, &EmbedKind::Image);
+                prop_assert_eq!(embed.asset.as_str(), raw_ref.as_str());
+            }
+            other => prop_assert!(false, "expected Node::Embed, got {other:?}"),
+        }
         validate_nodes(nodes);
     }
 }
@@ -393,6 +565,84 @@ fn trust_one_mib_paragraph_is_cut_to_text_limit() {
         other => panic!("expected bounded paragraph, got {other:?}"),
     }
     validate_nodes(nodes);
+}
+
+#[test]
+fn write_paragraph_normalizes_leading_indentation_and_trailing_newline() {
+    let indented = write::paragraph(&[plain("    # x")]);
+    assert_eq!(
+        markdown::to_nodes(&indented, &DocumentLimits),
+        vec![Node::Paragraph(vec![plain("# x")])]
+    );
+
+    let indented_bold = write::paragraph(&[styled("    bold", InlineStyle::BOLD)]);
+    assert_eq!(
+        markdown::to_nodes(&indented_bold, &DocumentLimits),
+        vec![Node::Paragraph(vec![styled("bold", InlineStyle::BOLD)])]
+    );
+
+    let trailing_nl = write::paragraph(&[plain("line\n")]);
+    assert_eq!(trailing_nl, "line");
+    assert_eq!(
+        markdown::to_nodes(&trailing_nl, &DocumentLimits),
+        vec![Node::Paragraph(vec![plain("line")])]
+    );
+
+    let split_indent = write::paragraph(&[plain("  "), plain("  # x\n\n")]);
+    assert_eq!(
+        markdown::to_nodes(&split_indent, &DocumentLimits),
+        vec![Node::Paragraph(vec![plain("# x")])]
+    );
+}
+
+#[test]
+fn write_embed_round_trips_special_characters() {
+    for raw in [
+        "shots/my file.png",
+        "shots/a <b &amp; c> (1) \\ 100%.png",
+        " leading and trailing ",
+        "asset:nested-prefix.png",
+    ] {
+        let md = write::embed(&AssetRef::new(raw), "alt text");
+        let nodes = markdown::to_nodes(&md, &DocumentLimits);
+        assert_eq!(
+            nodes,
+            vec![Node::Embed(Embed {
+                kind: EmbedKind::Image,
+                asset: AssetRef::new(raw),
+                width: 0,
+                height: 0,
+                fallback: "alt text".to_owned(),
+            })],
+            "failed round-trip for asset ref {raw:?} (md: {md:?})"
+        );
+        validate_nodes(nodes);
+    }
+}
+
+#[test]
+fn large_256kib_worst_cases_escape_and_parse_in_bounded_time() {
+    const SIZE: usize = 256 * 1024;
+    let cases: [(&str, String); 6] = [
+        ("newlines_with_tail", format!("{}x", "\n".repeat(SIZE))),
+        ("only_newlines", "\n".repeat(SIZE)),
+        ("only_spaces", " ".repeat(SIZE)),
+        ("only_backslashes", "\\".repeat(SIZE)),
+        ("only_backticks", "`".repeat(SIZE)),
+        ("alternating_blank_lines", "x\n\n".repeat(SIZE / 3)),
+    ];
+
+    for (name, input) in cases {
+        let start = Instant::now();
+        let escaped = markdown::escape(&input);
+        let normalized = markdown::normalize_plain_text(&input);
+        let nodes = markdown::to_nodes(&escaped, &DocumentLimits);
+        let elapsed = start.elapsed();
+
+        assert!(elapsed.as_secs() < 5, "256 KiB case {name} took too long: {elapsed:?}");
+        validate_nodes(nodes);
+        let _ = normalized;
+    }
 }
 
 #[test]

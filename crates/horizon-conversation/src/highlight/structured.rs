@@ -321,6 +321,9 @@ fn tokenize_markdown_inline(code: &str, bytes: &[u8], mut i: usize, line_end: us
         i += 2;
     }
 
+    let mut no_more_star = false;
+    let mut no_more_underscore = false;
+
     while i < line_end && !sink.is_full() {
         let b = bytes[i];
         if b >= 0x80 {
@@ -344,7 +347,7 @@ fn tokenize_markdown_inline(code: &str, bytes: &[u8], mut i: usize, line_end: us
             i += 1;
             continue;
         }
-        if (b == b'*' || b == b'_') && bytes.get(i + 1) == Some(&b) {
+        if ((b == b'*' && !no_more_star) || (b == b'_' && !no_more_underscore)) && bytes.get(i + 1) == Some(&b) {
             let mut end = i + 2;
             while end + 1 < line_end && !(bytes[end] == b && bytes[end + 1] == b) {
                 end += 1;
@@ -354,6 +357,11 @@ fn tokenize_markdown_inline(code: &str, bytes: &[u8], mut i: usize, line_end: us
                 sink.push(i, end, TokenClass::Type, code);
                 i = end;
                 continue;
+            }
+            if b == b'*' {
+                no_more_star = true;
+            } else {
+                no_more_underscore = true;
             }
         }
         i += 1;
