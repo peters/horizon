@@ -436,7 +436,11 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     toolbar in `sidebar/toolbar.rs` (its Menu in
     `sidebar/toolbar/buttons.rs`), and the described Menu rows in
     `sidebar/rich_menu.rs`
-  - `settings`: settings editor state and save/apply flows
+  - `settings`: settings editor state and save/apply flows (`settings/shell.rs`
+    owns the wide/narrow shell and section dispatch, `settings/menu.rs` owns
+    section metadata, search filtering, side menu, and narrow chip bar, and
+    `settings/widgets.rs` owns shared cards, rows, switches, and segmented
+    choices)
   - `session`: startup bootstrap and session catalog/rebind flows, with startup
     result types in `session/types.rs` and loading/recovery rendering in
     `session/loading.rs`

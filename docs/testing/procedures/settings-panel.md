@@ -12,22 +12,22 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure shows that the Settings panel keeps its width and stays beside
-the canvas. It also shows that wide content in the panel scrolls inside the
-panel and does not draw over the canvas.
+This procedure checks that the Settings panel opens in its wide form with a
+side menu and switches to its narrow form in a small window. It also checks
+search filtering, section navigation, the footer bar, both themes, and that
+wide YAML content scrolls inside the panel without covering the canvas.
 
 ## 2. Applicability
 
-- Candidate: any build of Horizon with a Settings panel.
-- Platforms: Linux and macOS. Step 6.4 also needs X11 to send the key and
-  pointer events from a terminal.
-- This procedure does not test: the settings themselves, the settings store and
-  the export of the configuration. Use
+- Candidate: any build of Horizon with the wide Settings panel.
+- Platforms: Linux and macOS. Step 6.5 also needs X11 to send key and pointer
+  events from a terminal.
+- This procedure does not test the settings store or config export. Use
   [the settings store procedure](settings-store.md) for those.
 
 ## 3. Safety
 
-None of the steps deletes data, rents compute or changes access.
+None of the steps deletes data, rents compute, or changes access.
 
 ## 4. Equipment and preconditions
 
@@ -37,16 +37,17 @@ None of the steps deletes data, rents compute or changes access.
   `version: 11`, a window of 1600 x 1000 pixels, and at least one line of 100
   characters or more, for example
   `default_workspace: 'a-very-long-workspace-name-a-very-long-workspace-name-...'`
-  under `remote_hosts`. Use words that name no real host, person or path.
-- A free X display number. This procedure uses `:93`. Step 6.4 needs `Xvfb`,
-  `openbox` and `xdotool`.
+  under `remote_hosts`. Use words that name no real host, person, or path.
+- A free X display number. This procedure uses `:93`. Step 6.5 needs `Xvfb`,
+  `openbox`, and `xdotool`.
 
 ## 5. Setup
 
 1. Start a private desktop and a private home for the run.
 
-   Result: A display at 1600 x 1000 pixels and a home that holds only the
-   synthetic configuration file, with an empty `sessions` folder.
+   Result: A display at 2560 x 1300 pixels (or 1600 x 1000 pixels) and a home
+   that holds only the synthetic configuration file, with an empty `sessions`
+   folder.
 
 2. Start the candidate with `--ephemeral` and the private home.
 
@@ -54,79 +55,96 @@ None of the steps deletes data, rents compute or changes access.
 
 ## 6. Tasks
 
-### 6.1 S1 — The panel opens beside the canvas
+### 6.1 S1 - The panel opens in wide form beside the canvas
 
 1. Press the Settings shortcut. The default is `Ctrl+Shift+Comma`.
 
-   Result: The Settings panel opens on the right side. The General tab is
-   active. The canvas is visible on the left of the panel, with its dot grid
-   and its glow.
+   Result: The Settings panel opens on the right side. The canvas stays visible
+   on the left with its dot grid and glow. The panel width is 60 percent of the
+   viewport width, clamped between 444 and 1680 points.
 
-2. Read the left edge of the panel.
+2. Check the side menu and content header.
 
-   Result: In a window that is 1480 points wide or wider, the panel takes
-   about 30 percent of the window width. In a narrower window the panel is 444
-   points wide. The canvas keeps the rest.
+   Result: When the panel content width is 760 points or more, a 248 point side
+   menu appears on the left of the panel with the title `Settings`, the Toggle
+   Settings shortcut label, the `Search settings` field, and four groups: `APP`
+   (`General`, `Workspaces`, `Shortcuts`), `PANELS` (`Agents`, `Presets`,
+   `Secrets`), `REMOTE` (`Browsers`, `Devices`), and `MORE` (`Advanced`). The
+   content header shows `General`, its lead line, and a 32 x 32 close button
+   with an `X` at the top right.
 
-### 6.2 S2 — The YAML tab keeps the panel width
+### 6.2 S2 - Search filters the navigation items
 
-1. Select the `YAML` tab.
+1. Type `tmux` in `Search settings`.
 
-   Result: The panel shows the highlighted YAML of the configuration file. The
-   panel keeps the width that it had on the General tab. The canvas stays
-   visible on the left.
+   Result: Group labels hide and only `Agents` stays visible.
 
-2. Read the tab row.
+2. Replace the search text with `no-such-setting`.
 
-   Result: Each tab is in the panel. The panel does not push the tabs off its
-   left edge.
+   Result: The menu shows `No setting matches that search.`. Clear the search
+   field to restore all groups and items.
 
-### 6.3 S3 — A long line scrolls inside the panel
+### 6.3 S3 - Sections and controls update live
 
-1. Point at the YAML text and keep `Shift` down while you turn the wheel down
-   three or more times.
+1. Open `General`, `Workspaces`, `Agents`, `Shortcuts`, `Presets`, `Secrets`,
+   `Browsers`, `Devices`, and `Advanced` in turn.
 
-   Result: The text moves to the left and shows the end of the long lines. A
-   horizontal scroll bar shows at the bottom of the editor. The panel width
-   does not change and the canvas stays visible.
+   Result: `General` shows `APPEARANCE`, `NOTIFICATIONS`, and `WINDOW` cards in
+   a responsive grid. `Workspaces` shows `LAYOUT` and `MINIMAP`. `Agents` shows
+   `LOCAL AGENTS` and `REMOTE MACHINES`. `Advanced` shows `CONFIG FILE` with a
+   `Valid` tag and `RESET` with `Reset defaults`.
+
+2. In `General`, click `Light` in the `Theme` segmented control, then switch
+   back to `Dark`.
+
+   Result: Panel surfaces, cards, switches, segmented controls, and inputs all
+   switch in one frame with no mixed dark and light widgets.
+
+3. Change a switch in `Workspaces` or `Agents`, then click `Revert` in the
+   footer bar.
+
+   Result: While unsaved, the footer bar shows a yellow dot with `Unsaved
+   changes, previewing live`, `Revert` appears to the left of `Save`, and
+   `Save` does not move. After `Revert`, the change resets and the bar shows a
+   green dot with `Saved`.
+
+4. Change a setting again and click `Save`.
+
+   Result: The footer bar shows `Saving` and then a green dot with `Saved`.
+
+### 6.4 S4 - Long lines in Advanced scroll inside the panel
+
+1. Select `Advanced`. Point at the YAML text and keep `Shift` down while you
+   turn the wheel down three or more times.
+
+   Result: The text scrolls horizontally and shows the end of the long lines.
+   The panel width does not change and the canvas stays visible.
 
 2. Turn the wheel up without `Shift`.
 
-   Result: The text moves up and down. The panel width does not change.
+   Result: The text scrolls vertically. The panel width does not change.
 
-### 6.4 S4 — The panel follows a resize
+### 6.5 S5 - Narrow form and close behavior
 
-1. Resize the window to 1000 x 700 pixels.
+1. Resize the window to 800 x 600 pixels.
 
-   Result: The panel keeps a width between 15 and 50 percent of the window. The
-   canvas is visible beside it.
+   Result: The panel content width drops below 760 points. The side menu
+   switches to a compact top header with the title row, search field, and a
+   single horizontal scrolling row of section chips. Cards take the full width.
+   Wheel scrolling over the Settings pane scrolls Settings rather than any
+   panel behind it.
 
-2. Select the `General` tab, set `Height` to a new value, and click `Save` in
-   the Settings bar. The value alone is only a live preview.
+2. Change a field, click the `X` close button at the top right, and reopen
+   Settings.
 
-   Result: The control answers. The bar shows `Revert` while the value is not
-   saved, without shifting `Save`, `Reset Defaults`, or `Close`. After `Save`,
-   the bar shows `Saving` and then `Saved`. The panel width does not change.
+   Result: The `X` button closes Settings and discards the unsaved draft.
 
-3. Switch **Theme** between `Dark` and `Light`.
+3. Change a field, press `Escape`, and reopen Settings.
 
-   Result: Panel background, inputs, checkboxes, and dropdowns all switch in
-   the same frame without mixed dark/light widgets.
-
-4. Resize the window to 800 x 600 pixels and select each tab in turn.
-
-   Result: The panel is 444 points wide with its right edge aligned to the
-   window edge. All seven tabs fit on one row inside the panel, and wheel
-   scrolling over the Settings pane scrolls Settings rather than any panel
-   behind it.
-
-5. Change a field, press `Escape`, and reopen Settings.
-
-   Result: `Escape` closes Settings and discards the unsaved draft, matching
-   `Close`. When a dropdown, Command Palette, inline rename field, text input,
-   or focused terminal/browser panel owns keyboard focus, `Escape` goes to that
-   target first and keeps Settings open with its unsaved draft intact. Clicking
-   back inside Settings returns focus so `Escape` closes it.
+   Result: `Escape` closes Settings and discards the unsaved draft. When a
+   popup, Command Palette, inline rename field, text input, or focused terminal
+   or browser panel owns keyboard focus, `Escape` goes to that target first and
+   keeps Settings open with its unsaved draft intact.
 
 ## 7. Cleanup
 
@@ -140,11 +158,12 @@ None of the steps deletes data, rents compute or changes access.
 
 ## 8. Pass criteria
 
-- The panel keeps its width on every tab, with long lines in the editor, and
-  all seven tabs stay on one row at 800 x 600.
-- Wide content scrolls inside the panel in both directions, and wheel scrolling
-  over Settings never scrolls a terminal behind it.
-- The canvas stays visible beside the panel and stops cleanly at its left edge.
-- Theme changes update both the panel surfaces and widget visuals in one frame.
-- `Save`, `Reset Defaults`, and `Close` keep fixed positions when `Revert`
-  appears, and `Escape` closes Settings and discards unsaved edits.
+- The panel takes 60 percent of the viewport width between 444 and 1680 points
+  and keeps one width across every section, including long lines in `Advanced`.
+- Wide form (>= 760 points) shows the 248 point side menu; narrow form (< 760
+  points) shows the horizontal scrolling chip bar.
+- Search filters items by label and keywords and shows the empty message when
+  nothing matches.
+- Theme changes update panel surfaces and controls in one frame.
+- `Save` keeps a fixed position when `Revert` appears, and both `Escape` and
+  the header `X` button close Settings and discard unsaved edits.

@@ -85,7 +85,7 @@ page scroll, the navigation and the fixed limit of the pointer.
 
    Result: the export holds a `browser_host` section. Add the SSH target of the
    remote machine of step 1 and the profile `mail` to that section, then set it
-   with the Settings window YAML tab:
+   with the Settings window Advanced section:
 
    ```yaml
    browser_host:
@@ -321,7 +321,7 @@ person.
 This task needs a Linux computer with a Secret Service daemon, for example
 GNOME Keyring or `kwalletd` behind `gnome-keyring-daemon`.
 
-1. Open Settings > Remote browsers with a value of a provider in the OS store,
+1. Open Settings > Browsers with a value of a provider in the OS store,
    and keep the section on screen.
 
    Result: the entry shows the value as present.

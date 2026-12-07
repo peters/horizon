@@ -93,8 +93,9 @@ Give each result to the report with the task ID.
 
 5. Open **Menu** and click **Settings**.
 
-   Result: The Settings window opens with tabs for General, Shortcuts, Presets,
-   Remote browsers and YAML (no Browser VM or Tailnets tabs). Close it.
+   Result: The Settings panel opens with sections for General, Workspaces,
+   Shortcuts, Agents, Presets, Secrets, Browsers, Devices, and Advanced (no
+   Browser VM or Tailnets sections). Close it.
 
 ### 6.3 NARROW — A narrow window
 

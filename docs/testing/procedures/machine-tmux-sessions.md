@@ -189,7 +189,7 @@ notifications, and stops the watch when **Watch remote tmux sessions** is off.
 
 1. Open **Settings** from the toolbar **Menu**.
 
-   Result: Under **General** > **Features**, **Watch remote tmux sessions** is
+   Result: Under **Agents** > **Remote machines**, **Watch remote tmux sessions** is
    selected.
 
 2. Clear **Watch remote tmux sessions**.

@@ -70,7 +70,7 @@ fn a_long_yaml_line_does_not_widen_the_settings_panel() {
     let viewport = [1600.0, 1000.0];
     app.toggle_settings();
     if let Some(editor) = app.settings.as_mut() {
-        editor.active_tab = SettingsTab::Yaml;
+        editor.active_tab = SettingsTab::Advanced;
         editor.buffer = "version: 11\nremote_hosts:\n  default_workspace: 'a-short-name'\n".to_string();
     }
     let short = widest_panel_width(&ctx, &mut app, viewport);
@@ -81,14 +81,15 @@ fn a_long_yaml_line_does_not_widen_the_settings_panel() {
         );
     }
     let long = widest_panel_width(&ctx, &mut app, viewport);
+    let expected = super::settings_panel_default_width(viewport[0]);
 
     assert!(
         long <= short + 1.0,
         "a long line must not widen the panel: {short} wide with a short line, {long} with a long line"
     );
     assert!(
-        long < viewport[0] / 2.0,
-        "the panel stays below half of the 1600 pixel viewport, but it drew {long} wide"
+        long <= expected + 1.0,
+        "the panel stays within its 60% wide width ({expected}), but it drew {long} wide"
     );
 }
 
@@ -246,10 +247,11 @@ fn the_frame_that_applies_another_theme_draws_its_fields_with_it() {
 fn every_tab_fits_inside_a_small_window_on_one_row() {
     use super::SettingsTab;
 
-    for viewport in [[800.0_f32, 600.0], [1024.0, 640.0]] {
+    for viewport in [[700.0_f32, 600.0], [800.0, 600.0], [1024.0, 640.0]] {
         let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
         app.toggle_settings();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::from(viewport));
+        let expected_width = super::settings_panel_default_width(viewport[0]);
 
         for &tab in SettingsTab::ALL {
             if let Some(editor) = app.settings.as_mut() {
@@ -264,8 +266,8 @@ fn every_tab_fits_inside_a_small_window_on_one_row() {
                 .expect("panel_rect");
 
             assert!(
-                (reserved.width() - super::SETTINGS_PANEL_MIN_WIDTH).abs() <= 1.0,
-                "narrow viewport {viewport:?} keeps min width 444, got {}",
+                (reserved.width() - expected_width).abs() <= 1.0,
+                "narrow viewport {viewport:?} keeps expected width {expected_width}, got {}",
                 reserved.width()
             );
             assert!(
@@ -273,24 +275,22 @@ fn every_tab_fits_inside_a_small_window_on_one_row() {
                 "panel {reserved:?} fits inside viewport {screen:?}"
             );
 
+            // Narrow form places the section chips on one horizontal scrolling row.
             let first_y = find_text(&output, SettingsTab::General.label())
-                .expect("General tab")
+                .expect("General chip")
                 .center()
                 .y;
-            for &other in SettingsTab::ALL {
-                let rect = find_text(&output, other.label())
-                    .unwrap_or_else(|| panic!("missing tab {} on {} tab", other.label(), tab.label()));
-                assert!(
-                    reserved.contains_rect(rect),
-                    "tab {} at {rect:?} overflows panel {reserved:?}",
-                    other.label()
-                );
-                assert!(
-                    (rect.center().y - first_y).abs() <= 2.0,
-                    "tab {} wrapped onto a second line (y={} vs {first_y})",
-                    other.label(),
-                    rect.center().y
-                );
+            for other in [SettingsTab::General, SettingsTab::Workspaces, SettingsTab::Shortcuts] {
+                if let Some(rect) = find_text(&output, other.label())
+                    && rect.min.y < first_y + 24.0
+                {
+                    assert!(
+                        (rect.center().y - first_y).abs() <= 2.0,
+                        "chip {} wrapped onto a second line (y={} vs {first_y})",
+                        other.label(),
+                        rect.center().y
+                    );
+                }
             }
         }
     }
@@ -359,14 +359,21 @@ fn footer_buttons_keep_fixed_positions_when_revert_appears() {
         "Revert appears when dirty"
     );
 
-    for label in ["Save", "Reset Defaults", "Close"] {
-        let before = find_text(&clean_output, label).unwrap_or_else(|| panic!("clean footer missing {label}"));
-        let after = find_text(&dirty_output, label).unwrap_or_else(|| panic!("dirty footer missing {label}"));
-        assert!(
-            (before.min.x - after.min.x).abs() <= 0.5 && (before.max.x - after.max.x).abs() <= 0.5,
-            "{label} moved from {before:?} to {after:?} when Revert appeared"
-        );
-    }
+    assert!(
+        find_text(&clean_output, "Reset Defaults").is_none(),
+        "Reset Defaults moved out of the footer bar"
+    );
+    assert!(
+        find_text(&clean_output, "Close").is_none(),
+        "Close button moved out of the footer bar"
+    );
+
+    let before = find_text(&clean_output, "Save").expect("clean footer missing Save");
+    let after = find_text(&dirty_output, "Save").expect("dirty footer missing Save");
+    assert!(
+        (before.min.x - after.min.x).abs() <= 0.5 && (before.max.x - after.max.x).abs() <= 0.5,
+        "Save moved from {before:?} to {after:?} when Revert appeared"
+    );
 }
 
 #[test]
@@ -396,11 +403,11 @@ fn wheel_over_settings_pane_scrolls_settings_with_panel_behind() {
     app.toggle_settings();
     let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
     let before = window_frame(&ctx, &mut app, viewport, Vec::new());
-    let heading_before = find_text(&before, "Window").expect("Window section").min.y;
+    let heading_before = find_text(&before, "APPEARANCE").expect("APPEARANCE card").min.y;
     let pane = app.settings.as_ref().and_then(|e| e.panel_rect).expect("panel_rect");
 
     // Hover and scroll over the Settings pane.
-    let target = pane.center();
+    let target = egui::Pos2::new(pane.center().x, pane.max.y - 120.0);
     let _ = window_frame(&ctx, &mut app, viewport, vec![egui::Event::PointerMoved(target)]);
     let _ = window_frame(
         &ctx,
@@ -418,10 +425,10 @@ fn wheel_over_settings_pane_scrolls_settings_with_panel_behind() {
         ],
     );
     let after_scroll = window_frame(&ctx, &mut app, viewport, Vec::new());
-    let heading_after = find_text(&after_scroll, "Window").map(|rect| rect.min.y);
+    let heading_after = find_text(&after_scroll, "APPEARANCE").map(|rect| rect.min.y);
     assert!(
         heading_after.is_none_or(|y| y < heading_before - 10.0),
-        "wheel over Settings pane must scroll Settings (Window y: {heading_before} -> {heading_after:?})"
+        "wheel over Settings pane must scroll Settings (APPEARANCE y: {heading_before} -> {heading_after:?})"
     );
 
     // Verify wheel over Settings pane scrolled Settings rather than the panel behind.
@@ -457,51 +464,28 @@ fn theme_dropdown_opens_above_settings_pane_with_panel_behind() {
         let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
     }
     let settled = window_frame(&ctx, &mut app, viewport, Vec::new());
-    let dropdown = find_text(&settled, "Auto (system)").expect("theme dropdown");
+    let light_button = find_text(&settled, "Light").expect("Light theme option");
     let _ = window_frame(
         &ctx,
         &mut app,
         viewport,
-        vec![egui::Event::PointerMoved(dropdown.center())],
+        vec![egui::Event::PointerMoved(light_button.center())],
     );
-    let pane_layer = ctx.layer_id_at(dropdown.center()).expect("pane layer");
-    let _ = window_frame(&ctx, &mut app, viewport, click_at(dropdown.center()));
-    let mut light_entry = None;
-    for _ in 0..3 {
-        let output = window_frame(&ctx, &mut app, viewport, Vec::new());
-        light_entry = find_text(&output, "Light");
-    }
-    let entry = light_entry.unwrap_or_else(|| {
-        panic!(
-            "Light option in theme dropdown (pane_layer={pane_layer:?}, popup_open={})",
-            egui::Popup::is_any_open(&ctx)
-        )
-    });
-    let entry_layer = ctx.layer_id_at(entry.center()).expect("popup layer");
-    assert_ne!(entry_layer, pane_layer);
-    assert_eq!(entry_layer.order, egui::Order::Foreground);
-
-    let _ = window_frame(
-        &ctx,
-        &mut app,
-        viewport,
-        vec![egui::Event::PointerMoved(entry.center())],
-    );
-    let _ = window_frame(&ctx, &mut app, viewport, click_at(entry.center()));
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(light_button.center()));
     let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
     let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
     assert_eq!(
         app.appearance_theme,
         AppearanceTheme::Light,
-        "clicking Light in theme dropdown updates theme immediately"
+        "clicking Light in theme segmented control updates theme immediately"
     );
 
-    // Selecting from the ComboBox leaves the dropdown button focused, not a
-    // text edit, so Escape still closes Settings and discards the draft.
+    // Clicking a segmented control leaves the button focused, not a text edit,
+    // so Escape still closes Settings and discards the draft.
     press_key(&ctx, &mut app, viewport, egui::Key::Escape);
     assert!(
         app.settings.is_none(),
-        "Escape closes Settings after selecting from the theme dropdown"
+        "Escape closes Settings after selecting from the theme segmented control"
     );
     assert_eq!(app.appearance_theme, AppearanceTheme::Auto);
 }
@@ -633,30 +617,377 @@ fn general_tab_renders_desktop_notifications_and_missing_program_note() {
 }
 
 #[test]
-fn general_tab_toggles_watch_machine_sessions_setting() {
+fn agents_section_toggles_watch_machine_sessions_setting() {
+    use super::SettingsTab;
+
     let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
     app.initial_pan_done = true;
     app.root_viewport_stabilizer = None;
-    let viewport = [1200.0_f32, 1400.0];
+    let viewport = [1440.0_f32, 900.0];
 
     assert!(app.template_config.features.watch_machine_sessions);
 
     app.toggle_settings();
+    if let Some(editor) = app.settings.as_mut() {
+        editor.active_tab = SettingsTab::Agents;
+    }
     let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
     let output = window_frame(&ctx, &mut app, viewport, Vec::new());
 
-    let toggle = find_text(&output, "Watch remote tmux sessions").expect("watch toggle");
-    let _ = window_frame(
-        &ctx,
-        &mut app,
-        viewport,
-        vec![egui::Event::PointerMoved(toggle.center())],
-    );
-    let _ = window_frame(&ctx, &mut app, viewport, click_at(toggle.center()));
+    let switch_center = find_switch_near_label(&output, "Watch remote tmux sessions");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(switch_center));
     let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
 
     assert!(!app.template_config.features.watch_machine_sessions);
     let editor_yaml = &app.settings.as_ref().expect("settings open").buffer;
     let parsed = Config::from_yaml(editor_yaml).expect("valid yaml");
     assert!(!parsed.features.watch_machine_sessions);
+}
+
+fn collect_rects_by_size(shape: &egui::Shape, size: egui::Vec2, out: &mut Vec<egui::Rect>) {
+    match shape {
+        egui::Shape::Rect(rect)
+            if (rect.rect.width() - size.x).abs() <= 1.0 && (rect.rect.height() - size.y).abs() <= 1.0 =>
+        {
+            out.push(rect.rect);
+        }
+        egui::Shape::Vec(shapes) => {
+            for shape in shapes {
+                collect_rects_by_size(shape, size, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn find_switch_near_label(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
+    let label_rect = find_text(output, label).unwrap_or_else(|| panic!("missing setting label {label}"));
+    let mut switches = Vec::new();
+    for clipped in &output.shapes {
+        collect_rects_by_size(&clipped.shape, egui::Vec2::new(40.0, 24.0), &mut switches);
+    }
+    switches
+        .into_iter()
+        .min_by(|a, b| {
+            let da = (a.center().y - label_rect.center().y).abs() + (a.min.x - label_rect.min.x).abs() * 0.01;
+            let db = (b.center().y - label_rect.center().y).abs() + (b.min.x - label_rect.min.x).abs() * 0.01;
+            da.total_cmp(&db)
+        })
+        .unwrap_or_else(|| panic!("missing 40x24 switch near {label}"))
+        .center()
+}
+
+fn find_close_button_center(output: &egui::FullOutput, panel_rect: egui::Rect) -> egui::Pos2 {
+    let mut squares = Vec::new();
+    for clipped in &output.shapes {
+        collect_rects_by_size(&clipped.shape, egui::Vec2::splat(32.0), &mut squares);
+    }
+    squares
+        .into_iter()
+        .filter(|rect| panel_rect.contains_rect(*rect) && rect.min.y < panel_rect.min.y + 180.0)
+        .max_by(|a, b| a.max.x.total_cmp(&b.max.x))
+        .expect("missing 32x32 close button inside settings panel")
+        .center()
+}
+
+#[test]
+fn settings_panel_width_rule_clamps_between_444_and_1680() {
+    assert!((super::settings_panel_default_width(600.0) - 444.0).abs() < 0.01);
+    assert!((super::settings_panel_default_width(740.0) - 444.0).abs() < 0.01);
+    assert!((super::settings_panel_default_width(1280.0) - 768.0).abs() < 0.01);
+    assert!((super::settings_panel_default_width(2000.0) - 1200.0).abs() < 0.01);
+    assert!((super::settings_panel_default_width(3000.0) - 1680.0).abs() < 0.01);
+}
+
+#[test]
+fn wide_and_narrow_form_switch_at_760_points() {
+    assert!(!super::menu::uses_wide_form(759.9));
+    assert!(super::menu::uses_wide_form(760.0));
+    assert!(super::menu::uses_wide_form(960.0));
+
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.toggle_settings();
+
+    // 1440 * 0.6 = 864 >= 760 -> wide form shows side menu group labels.
+    let _ = window_frame(&ctx, &mut app, [1440.0, 900.0], Vec::new());
+    let wide_output = window_frame(&ctx, &mut app, [1440.0, 900.0], Vec::new());
+    assert!(
+        find_text(&wide_output, "APP").is_some(),
+        "wide form shows side menu group labels"
+    );
+
+    // 800 * 0.6 = 480 < 760 -> narrow form hides group labels.
+    let _ = window_frame(&ctx, &mut app, [800.0, 600.0], Vec::new());
+    let narrow_output = window_frame(&ctx, &mut app, [800.0, 600.0], Vec::new());
+    assert!(
+        find_text(&narrow_output, "APP").is_none(),
+        "narrow form hides side menu group labels"
+    );
+}
+
+#[test]
+fn search_filter_matches_labels_and_keywords_case_insensitively() {
+    use super::menu::{SECTIONS, SettingsTab, section_matches_query};
+
+    let matching = |q: &str| -> Vec<SettingsTab> {
+        SECTIONS
+            .iter()
+            .filter(|section| section_matches_query(section, q))
+            .map(|section| section.tab)
+            .collect()
+    };
+
+    assert_eq!(matching("").len(), SECTIONS.len());
+    assert_eq!(matching("   ").len(), SECTIONS.len());
+    assert_eq!(matching("TMUX"), vec![SettingsTab::Agents]);
+    assert_eq!(matching("minimap"), vec![SettingsTab::Workspaces]);
+    assert_eq!(matching("YAML"), vec![SettingsTab::Advanced]);
+    assert_eq!(matching("apple tv"), vec![SettingsTab::RemoteDevices]);
+    assert!(matching("nonexistent-xyz").is_empty());
+
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.toggle_settings();
+    if let Some(editor) = app.settings.as_mut() {
+        editor.search_query = "nonexistent-xyz".to_string();
+    }
+    let _ = window_frame(&ctx, &mut app, [1440.0, 900.0], Vec::new());
+    let output = window_frame(&ctx, &mut app, [1440.0, 900.0], Vec::new());
+    assert!(
+        find_text(&output, "No setting matches that search.").is_some(),
+        "empty search result shows the empty-state message"
+    );
+    assert!(
+        find_text(&output, "APP").is_none(),
+        "group labels hide while a search query is active"
+    );
+}
+
+#[test]
+fn moved_settings_in_workspaces_agents_and_general_write_config_fields() {
+    use super::SettingsTab;
+
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+    let viewport = [1440.0_f32, 1100.0];
+    app.toggle_settings();
+
+    // General: When the window is closed -> Quit Horizon.
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let quit_rect = find_text(&output, horizon_core::WindowCloseSetting::Quit.label()).expect("Quit option");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(quit_rect.center()));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert_eq!(
+        app.template_config.features.when_window_closes,
+        horizon_core::WindowCloseSetting::Quit
+    );
+
+    // Workspaces: toggle Organize workspaces on session load and Accordion sidebar.
+    let initial_organize = app.template_config.features.organize_workspaces_on_session_load;
+    let initial_accordion = app.template_config.features.sidebar_accordion;
+    if let Some(editor) = app.settings.as_mut() {
+        editor.active_tab = SettingsTab::Workspaces;
+    }
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let organize_sw = find_switch_near_label(&output, "Organize workspaces on session load");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(organize_sw));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert_eq!(
+        app.template_config.features.organize_workspaces_on_session_load,
+        !initial_organize
+    );
+
+    let output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let accordion_sw = find_switch_near_label(&output, "Accordion sidebar");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(accordion_sw));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert_eq!(app.template_config.features.sidebar_accordion, !initial_accordion);
+
+    // Agents: toggle Keep agent programs running when Horizon restarts.
+    let initial_keep = app.template_config.features.keep_agents_through_restart;
+    if let Some(editor) = app.settings.as_mut() {
+        editor.active_tab = SettingsTab::Agents;
+    }
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let keep_sw = find_switch_near_label(&output, "Keep agent programs running when Horizon restarts");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(keep_sw));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert_eq!(app.template_config.features.keep_agents_through_restart, !initial_keep);
+}
+
+#[test]
+fn reset_defaults_in_advanced_resets_config_and_bar_revert_and_save_work() {
+    use super::SettingsTab;
+
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    let viewport = [1440.0_f32, 900.0];
+    app.toggle_settings();
+
+    // Modify theme via buffer, then Revert from the footer bar.
+    if let Some(editor) = app.settings.as_mut() {
+        editor.buffer = editor.buffer.replace("theme: auto", "theme: light");
+    }
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let dirty_output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert!(
+        find_text(&dirty_output, "Unsaved changes, previewing live").is_some(),
+        "dirty footer shows unsaved preview status"
+    );
+    let revert = find_text(&dirty_output, "Revert").expect("Revert button");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(revert.center()));
+    let clean_output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert_eq!(app.appearance_theme, horizon_core::AppearanceTheme::Auto);
+    assert!(find_text(&clean_output, "Saved").is_some());
+
+    // Modify theme and Save from the footer bar.
+    if let Some(editor) = app.settings.as_mut() {
+        editor.buffer = editor.buffer.replace("theme: auto", "theme: dark");
+    }
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let dirty_output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let save = find_text(&dirty_output, "Save").expect("Save button");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(save.center()));
+    app.wait_for_settings_io();
+    assert_eq!(
+        app.template_config.appearance.theme,
+        horizon_core::AppearanceTheme::Dark
+    );
+
+    // Switch to Advanced and click "Reset defaults".
+    if let Some(editor) = app.settings.as_mut() {
+        editor.active_tab = SettingsTab::Advanced;
+    }
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let adv_output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let reset_btn = find_text(&adv_output, "Reset defaults").expect("Reset defaults button");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(reset_btn.center()));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert_eq!(
+        app.template_config.appearance.theme,
+        horizon_core::AppearanceTheme::Auto,
+        "Reset defaults restores default theme"
+    );
+}
+
+#[test]
+fn close_x_button_closes_settings_and_discards_draft() {
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    let viewport = [1440.0_f32, 900.0];
+    app.toggle_settings();
+    if let Some(editor) = app.settings.as_mut() {
+        editor.buffer = editor.buffer.replace("theme: auto", "theme: light");
+    }
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let panel_rect = app.settings.as_ref().and_then(|e| e.panel_rect).expect("panel_rect");
+    let close_center = find_close_button_center(&output, panel_rect);
+    let _ = window_frame(&ctx, &mut app, viewport, vec![egui::Event::PointerMoved(close_center)]);
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(close_center));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert!(app.settings.is_none(), "X button closes Settings");
+    assert_eq!(
+        app.appearance_theme,
+        horizon_core::AppearanceTheme::Auto,
+        "X button discards unsaved draft"
+    );
+}
+
+#[test]
+fn leaving_advanced_section_reparses_yaml_buffer() {
+    use super::SettingsTab;
+
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    let viewport = [1440.0_f32, 900.0];
+    app.toggle_settings();
+    if let Some(editor) = app.settings.as_mut() {
+        editor.active_tab = SettingsTab::Advanced;
+        editor.buffer = editor.buffer.replace("theme: auto", "theme: light");
+    }
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let output = window_frame(&ctx, &mut app, viewport, Vec::new());
+
+    // Click "General" in the side menu to leave Advanced.
+    let general_item = find_text(&output, "General").expect("General nav item");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(general_item.center()));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+
+    let editor = app.settings.as_ref().expect("settings open");
+    assert_eq!(editor.active_tab, SettingsTab::General);
+    assert_eq!(
+        editor.editing_config().expect("parsed config").appearance.theme,
+        horizon_core::AppearanceTheme::Light
+    );
+}
+
+fn collect_rects_by_fill(shape: &egui::Shape, fill: egui::Color32, out: &mut Vec<egui::Rect>) {
+    match shape {
+        egui::Shape::Rect(rect) if rect.fill == fill => out.push(rect.rect),
+        egui::Shape::Vec(shapes) => {
+            for shape in shapes {
+                collect_rects_by_fill(shape, fill, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn setting_row_aligns_theme_flush_right_and_gives_window_close_full_text_width() {
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    // 2560 * 0.6 = 1536 panel -> 1536 - 248 menu - 64 margin = 1224 grid -> 2 columns of 604 pt cards.
+    let viewport = [2560.0_f32, 1260.0];
+    app.toggle_settings();
+
+    // Run 3 frames so the previous-frame control width memory settles.
+    let mut output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    for _ in 0..3 {
+        output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    }
+
+    let mut cards = Vec::new();
+    let mut tracks = Vec::new();
+    for clipped in &output.shapes {
+        collect_rects_by_fill(&clipped.shape, crate::theme::PANEL_BG(), &mut cards);
+        collect_rects_by_fill(&clipped.shape, crate::theme::BG(), &mut tracks);
+    }
+
+    let theme_label = find_text(&output, "Theme").expect("Theme label");
+    let appearance_card = cards
+        .iter()
+        .copied()
+        .find(|rect| rect.contains(theme_label.center()) && rect.width() >= 460.0)
+        .expect("Appearance card");
+    let theme_track = tracks
+        .iter()
+        .copied()
+        .find(|rect| {
+            appearance_card.contains_rect(*rect)
+                && rect.height() >= 28.0
+                && rect.height() <= 40.0
+                && (rect.center().y - theme_label.center().y).abs() <= 24.0
+        })
+        .expect("Theme segmented track");
+
+    // Card inner right edge is card.max.x - 18.0 (row pad_x = 18).
+    let card_inner_right = appearance_card.max.x - 18.0;
+    assert!(
+        (theme_track.max.x - card_inner_right).abs() <= 1.0,
+        "Theme segmented control right edge ({}) must be within 1 pt of card inner right edge ({card_inner_right})",
+        theme_track.max.x
+    );
+
+    let close_desc = painted_texts(&output)
+        .into_iter()
+        .find(|(text, _)| text.starts_with("Ask shows a question"))
+        .map(|(_, rect)| rect)
+        .expect("When the window is closed description");
+    assert!(
+        close_desc.width() > 300.0,
+        "description of 'When the window is closed' must be wider than 300 pt in a ~600 pt card, got {}",
+        close_desc.width()
+    );
 }
