@@ -102,6 +102,7 @@ impl HorizonApp {
         self.poll_ssh_upload_flow();
         self.poll_config_reload();
 
+        let device_status_changed = self.sync_undrawn_device_sessions();
         timing.lap(HomePhase::Host);
         let sync_activity = self.poll_sync(ctx, had_panel_output);
         timing.lap(HomePhase::Sync);
@@ -114,6 +115,7 @@ impl HorizonApp {
         timing.finish(self.board.panels.len());
 
         let active = had_panel_output
+            || device_status_changed
             || sync_activity
             || grids_fitted
             || reaped_mirrors

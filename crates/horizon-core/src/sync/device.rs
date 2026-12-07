@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
@@ -99,6 +99,7 @@ pub enum DeviceFrameDecodeError {
 #[derive(Default)]
 struct DeviceExportState {
     demand: Option<DeviceWatchDemand>,
+    bridge: Option<Weak<DeviceSessionBridge>>,
     last_frame_seq: u64,
     last_dims: (u32, u32),
     last_content_hash: u64,
@@ -143,6 +144,20 @@ impl Default for DeviceFrameExporter {
     }
 }
 
+impl Drop for DeviceFrameExporter {
+    fn drop(&mut self) {
+        for st in self.panels.values_mut() {
+            clear_bridge_demand(&mut st.bridge);
+        }
+    }
+}
+
+fn clear_bridge_demand(bridge: &mut Option<Weak<DeviceSessionBridge>>) {
+    if let Some(bridge) = bridge.take().and_then(|weak| weak.upgrade()) {
+        bridge.set_sync_demanded_fps(0);
+    }
+}
+
 impl DeviceFrameExporter {
     pub(crate) fn new(config: DeviceMirrorConfig, library: Arc<DeviceVideoLibraryManager>) -> Self {
         Self {
@@ -173,6 +188,7 @@ impl DeviceFrameExporter {
     pub(crate) fn reset(&mut self) {
         self.budget.reset();
         for st in self.panels.values_mut() {
+            clear_bridge_demand(&mut st.bridge);
             (
                 st.demand,
                 st.last_sent_at,
@@ -193,7 +209,9 @@ impl DeviceFrameExporter {
         let entry = self.panels.entry(panel_id.clone()).or_default();
         if demand.active_watchers == 0 {
             (entry.demand, entry.last_sent_at, entry.h264, entry.force_key_frame) = (None, None, None, false);
+            clear_bridge_demand(&mut entry.bridge);
             self.budget.remove_panel(&panel_id);
+            self.publish_demanded_fps();
             return;
         }
         if self.config.video_codec.allows_h264() {
@@ -222,11 +240,18 @@ impl DeviceFrameExporter {
         }
         entry.demand = Some(demand);
         self.budget.set_panel_asked_fps(&panel_id, asked_fps);
+        self.publish_demanded_fps();
     }
 
     pub(crate) fn prune_missing(&mut self, live: &HashSet<&str>) {
+        for (id, st) in &mut self.panels {
+            if !live.contains(id.as_str()) {
+                clear_bridge_demand(&mut st.bridge);
+            }
+        }
         self.panels.retain(|id, _| live.contains(id.as_str()));
         self.budget.prune_missing(live);
+        self.publish_demanded_fps();
     }
 
     pub(crate) fn export_due_frames(
@@ -264,14 +289,40 @@ impl DeviceFrameExporter {
             .map(|path| Arc::new(OpenH264EncoderFactory::new(path)) as Arc<dyn DeviceH264EncoderFactory>)
     }
 
+    fn can_encode_h264(&self) -> bool {
+        self.config.video_codec.allows_h264() && (self.factory_override.is_some() || self.library.is_ready())
+    }
+
     fn asked_fps_for_demand(&self, demand: &DeviceWatchDemand) -> u32 {
-        let is_h264 = demand.format == DeviceFrameFormat::H264 as i32 && self.active_h264_factory().is_some();
+        self.asked_fps_for_demand_with_h264(demand, self.can_encode_h264())
+    }
+
+    fn asked_fps_for_demand_with_h264(&self, demand: &DeviceWatchDemand, has_h264: bool) -> u32 {
+        let is_h264 = demand.format == DeviceFrameFormat::H264 as i32 && has_h264;
         let cap = if is_h264 {
             self.config.max_fps.clamp(MIN_DEVICE_FPS, MAX_DEVICE_H264_FPS)
         } else {
             self.config.max_fps.clamp(MIN_DEVICE_FPS, MAX_DEVICE_FPS)
         };
         demand.max_fps.clamp(MIN_DEVICE_FPS, cap)
+    }
+
+    fn publish_demanded_fps(&self) {
+        let has_h264 = self.can_encode_h264();
+        for st in self.panels.values() {
+            let Some(bridge) = st.bridge.as_ref().and_then(Weak::upgrade) else {
+                continue;
+            };
+            let fps = st
+                .demand
+                .as_ref()
+                .filter(|d| d.active_watchers > 0)
+                .map_or(0, |demand| {
+                    let asked = self.asked_fps_for_demand_with_h264(demand, has_h264);
+                    self.budget.effective_fps(asked)
+                });
+            bridge.set_sync_demanded_fps(fps);
+        }
     }
 
     fn export_panel_frame(
@@ -283,14 +334,16 @@ impl DeviceFrameExporter {
     ) -> Option<WireDeviceFrame> {
         let h264_factory = self.active_h264_factory();
         let (demand, force_key_frame) = {
-            let st = self.panels.get(panel_id)?;
+            let st = self.panels.get_mut(panel_id)?;
             let demand = st.demand.as_ref().filter(|d| d.active_watchers > 0)?.clone();
+            st.bridge = Some(Arc::downgrade(device.bridge()));
             (demand, st.force_key_frame)
         };
         let use_h264 = demand.format == DeviceFrameFormat::H264 as i32 && h264_factory.is_some();
-        let asked_fps = self.asked_fps_for_demand(&demand);
+        let asked_fps = self.asked_fps_for_demand_with_h264(&demand, h264_factory.is_some());
         self.budget.set_panel_asked_fps(panel_id, asked_fps);
         let effective_fps = self.budget.effective_fps(asked_fps);
+        device.bridge().set_sync_demanded_fps(effective_fps);
         let min_interval = Duration::from_millis(1_000 / u64::from(effective_fps.max(1)));
         let st = self.panels.get_mut(panel_id)?;
         if !force_key_frame
@@ -341,6 +394,7 @@ impl DeviceFrameExporter {
         };
         let encoded = self.encode_panel_payload(panel_id, &job, use_h264.then_some(h264_factory).flatten().as_deref());
         self.budget.record_encode_cost(panel_id, encode_started.elapsed());
+        self.publish_demanded_fps();
 
         let (enc_w, enc_h, format, data, key_frame, stream_id) = encoded?;
         let st = self.panels.get_mut(panel_id)?;
@@ -1165,5 +1219,84 @@ mod tests {
             let due = exporter.next_h264_frame_due_in(now).expect("an active stream");
             assert!(due >= Duration::from_millis(30), "tick {tick}: wait is {due:?}");
         }
+    }
+
+    #[test]
+    fn exporter_publishes_demanded_fps_updates_on_demand_and_budget_and_clears_on_end() {
+        let bridge = Arc::new(DeviceSessionBridge::new());
+        let reg = SyncPanelRegistration::new_device(
+            "dev-1",
+            "ws-1",
+            "Dev",
+            DevicePanelMeta::default(),
+            SyncDeviceHandle::new(Arc::clone(&bridge), false),
+        );
+        let factory = Arc::new(FakeH264Factory {
+            oversized_until_width: 0,
+        });
+        let cfg = DeviceMirrorConfig {
+            encode_budget_percent: 100,
+            ..DeviceMirrorConfig::default()
+        };
+        let mut exporter = DeviceFrameExporter::with_test_factory(cfg, Some(factory));
+        assert_eq!(bridge.sync_demanded_fps(), 0);
+
+        // H.264 demand publishes the demanded rate even before a frame is present.
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0));
+        let t0 = Instant::now();
+        let _ = exporter.export_due_frames("node-a", &[&reg], t0);
+        assert_eq!(bridge.sync_demanded_fps(), 30);
+
+        // Demand changes (including JPEG) update the published rate immediately.
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 24, 0));
+        assert_eq!(bridge.sync_demanded_fps(), 24);
+        exporter.apply_demand(DeviceWatchDemand {
+            node_id: "node-a".into(),
+            panel_id: "dev-1".into(),
+            active_watchers: 1,
+            max_width: 320,
+            max_height: 180,
+            max_fps: 10,
+            quality: 75,
+            format: DeviceFrameFormat::Jpeg as i32,
+            key_frame_epoch: 0,
+        });
+        assert_eq!(bridge.sync_demanded_fps(), 10);
+
+        // Budget scaling lowers the published rate to the budget-scaled effective fps.
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0));
+        assert_eq!(bridge.sync_demanded_fps(), 30);
+        // 50 ms/frame at 30 fps = 1500 ms/s > 1000 ms/s budget -> scale 2/3 -> 20 fps.
+        exporter.budget.record_encode_cost("dev-1", Duration::from_millis(50));
+        let _ = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(40));
+        assert_eq!(bridge.sync_demanded_fps(), 20);
+
+        // Last watcher leaving clears the bridge rate to 0.
+        exporter.apply_demand(DeviceWatchDemand {
+            active_watchers: 0,
+            ..h264_demand("dev-1", 320, 180, 30, 0)
+        });
+        assert_eq!(bridge.sync_demanded_fps(), 0);
+
+        // Ending the publisher session (reset) clears the bridge rate to 0.
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0));
+        let _ = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(80));
+        assert_eq!(bridge.sync_demanded_fps(), 30);
+        exporter.reset();
+        assert_eq!(bridge.sync_demanded_fps(), 0);
+
+        // Closing the panel (prune_missing) clears the bridge rate to 0.
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0));
+        let _ = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(120));
+        assert_eq!(bridge.sync_demanded_fps(), 30);
+        exporter.prune_missing(&HashSet::new());
+        assert_eq!(bridge.sync_demanded_fps(), 0);
+
+        // Dropping the exporter clears the bridge rate to 0.
+        exporter.apply_demand(h264_demand("dev-1", 320, 180, 30, 0));
+        let _ = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(160));
+        assert_eq!(bridge.sync_demanded_fps(), 30);
+        drop(exporter);
+        assert_eq!(bridge.sync_demanded_fps(), 0);
     }
 }

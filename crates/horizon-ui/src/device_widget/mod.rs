@@ -52,6 +52,8 @@ pub(crate) struct DeviceUiState {
     /// `session` so drop detaches the live source before joining the worker.
     bridge: Option<BridgeGuard>,
     session: Option<Session>,
+    /// Last `sync_demanded_fps` value applied to `session` (`0` = no watcher).
+    applied_sync_demanded_fps: u32,
     /// Last full desktop from the worker. View controls crop/scale this locally.
     source: Option<ColorImage>,
     texture: Option<TextureHandle>,
@@ -213,6 +215,7 @@ impl DeviceUiState {
     }
 
     pub(crate) fn finish_frame(&mut self, ctx: &Context) {
+        self.sync_demanded_source_rate();
         // A viewer that was not drawn this frame (hidden, collapsed, closed
         // workspace, another panel fullscreen) cannot see a release, so let go
         // of everything now rather than leave a key or button held remotely.
@@ -226,6 +229,71 @@ impl DeviceUiState {
         // Observations between passes (request pump, held reveals) describe
         // this completed pass rather than the one before it.
         self.commit_pass();
+    }
+
+    fn effective_view_options(&self, demanded_fps: u32) -> ViewOptions {
+        ViewOptions {
+            max_fps: session::effective_source_fps(self.controls.options.max_fps, demanded_fps),
+            ..self.controls.options
+        }
+    }
+
+    /// Absorb any pending session status change without converting or uploading
+    /// an image, and detach the sync bridge when the session ends.
+    ///
+    /// Costs one lock and `Option::take` when no status change is waiting, so
+    /// it is safe to call from `logic_pass` and the headless tick loop.
+    pub(crate) fn sync_session_status(&mut self) -> bool {
+        let Some(session) = self.session.as_ref() else {
+            return false;
+        };
+        let observation = session.observation();
+        self.image.received_sequence = observation.received_frame_sequence;
+        let Some(status) = observation.status else {
+            if matches!(self.status, Status::Disconnected { .. } | Status::Stopped) {
+                self.detach_bridge();
+            }
+            return false;
+        };
+        let disconnected = matches!(status, Status::Disconnected { .. } | Status::Stopped);
+        let details = session.take_server_details();
+        if let Some(metadata) = details.native_session {
+            self.set_native_metadata(metadata);
+        }
+        if let Some(name) = details.name {
+            self.server.name = Some(name);
+        }
+        if let Some(size) = details.desktop_size {
+            self.desktop = Some(size);
+            self.server.desktop_size = Some(size);
+        }
+        let changed = self.status != status;
+        self.status = status;
+        if disconnected {
+            self.detach_bridge();
+        }
+        changed
+    }
+
+    /// Apply any change in the sync watcher's demanded frame rate to the live VNC session.
+    ///
+    /// Costs one atomic load when unchanged, so it is safe to call from `show`,
+    /// `finish_frame`, `logic_pass`, and the headless tick loop.
+    pub(crate) fn sync_demanded_source_rate(&mut self) {
+        let Some(session) = &self.session else {
+            self.applied_sync_demanded_fps = 0;
+            return;
+        };
+        let demanded = self
+            .bridge
+            .as_ref()
+            .and_then(|guard| guard.0.upgrade())
+            .map_or(0, |bridge| bridge.sync_demanded_fps());
+        if demanded == self.applied_sync_demanded_fps {
+            return;
+        }
+        self.applied_sync_demanded_fps = demanded;
+        session.set_options(self.effective_view_options(demanded));
     }
 
     /// An undrawn viewer stays live: its evidence and texture follow the
@@ -361,6 +429,7 @@ impl DeviceUiState {
         if changed && self.apply_view_options(previous) {
             ui.ctx().request_repaint();
         }
+        self.sync_demanded_source_rate();
         ui.add_enabled_ui(interactive, |ui| self.interact_toggle(ui, device.input));
         self.refresh_presentation(ui.ctx());
         ui.separator();
@@ -529,8 +598,14 @@ impl DeviceUiState {
     }
 
     fn apply_view_options(&mut self, previous: ViewOptions) -> bool {
+        let demanded = self
+            .bridge
+            .as_ref()
+            .and_then(|guard| guard.0.upgrade())
+            .map_or(0, |bridge| bridge.sync_demanded_fps());
+        self.applied_sync_demanded_fps = demanded;
         if let Some(session) = &self.session {
-            session.set_options(self.controls.options);
+            session.set_options(self.effective_view_options(demanded));
         }
         if previous.same_presentation(self.controls.options) {
             return false;
@@ -608,6 +683,37 @@ impl DeviceUiState {
         }
     }
 
+    /// A viewer in `Connecting` state attached to `device` with a fixture
+    /// session whose pending status is `Connected`.
+    #[cfg(test)]
+    pub(crate) fn connecting_attached_fixture(device: &DevicePanelState) -> Self {
+        let image = ColorImage::filled([4, 4], egui::Color32::GREEN);
+        let mut state = Self {
+            initialized: true,
+            status: Status::Connecting,
+            ..Default::default()
+        };
+        state.attach_session(
+            device,
+            Session::pending_frame(image.clone(), image, ViewOptions::default()),
+        );
+        state
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push_session_disconnected_for_test(&self, message: &str) {
+        if let Some(session) = &self.session {
+            session.push_status_for_test(Status::disconnected(message));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn push_session_stopped_for_test(&self) {
+        if let Some(session) = &self.session {
+            session.push_status_for_test(Status::Stopped);
+        }
+    }
+
     #[cfg(test)]
     fn update_texture(&mut self, ctx: &Context, image: ColorImage) {
         self.set_source(ctx, image);
@@ -626,6 +732,7 @@ impl DeviceUiState {
 
     fn detach_bridge(&mut self) {
         self.bridge = None;
+        self.applied_sync_demanded_fps = 0;
     }
 
     pub(crate) fn disconnect(&mut self) {
@@ -648,9 +755,17 @@ impl DeviceUiState {
         self.native_labels = details::NativeLabels::default();
         self.input = InputState::default();
         self.captured = false;
-        match Session::start(device, ctx.clone(), ctx.viewport_id(), self.controls.options) {
+        let demanded_fps = device.bridge().sync_demanded_fps();
+        match Session::start(
+            device,
+            ctx.clone(),
+            ctx.viewport_id(),
+            self.effective_view_options(demanded_fps),
+        ) {
             Ok(session) => {
                 self.attach_session(device, session);
+                self.applied_sync_demanded_fps = demanded_fps;
+                self.sync_demanded_source_rate();
                 self.status = Status::Connecting;
             }
             Err(error) => self.status = Status::disconnected(error.to_string()),

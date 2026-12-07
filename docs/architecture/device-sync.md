@@ -230,7 +230,12 @@ An away desktop uses the fetch when the person opens a file path in a mirrored t
 
 A home VNC device panel publishes non-secret `DevicePanelMeta`
 (`framebuffer_width`, `framebuffer_height`, `connected`, `desktop_name`,
-`view_only`) and an off-UI-thread `SyncDeviceHandle` (`SYNC-61`–`SYNC-63`). The
+`view_only`) and an off-UI-thread `SyncDeviceHandle` (`SYNC-61`–`SYNC-63`). When
+the home draws no frame for the panel (on a headless home or in a hidden or
+minimized window), each pass reads the session status without image conversion
+or texture upload, updates `connected` and the server details, detaches the
+bridge when the session disconnects or stops, and publishes the updated catalog
+when the state changes. The
 capability `device-frames-v1` is declared in `Hello` and `Welcome`, so an away
 device falls back to a placeholder on an older hub and upgrades to a live mirror
 when the hub declares `device-frames-v1`. Away devices send quantized
@@ -311,7 +316,14 @@ that is less than one interval late keeps its scheduled time. While an H.264
 stream is active, the publisher waits for inbound data only until the exporter
 must look at the panel again, so the stream keeps the asked frame rate. That
 time counts from the last look: a screen that does not change keeps the usual
-wait. The away-device H.264 decoder and settings
+wait. While one or more away devices watch a device panel, the exporter publishes
+the budget-adjusted demanded rate through `DeviceSessionBridge` as one atomic
+value (`0` when no watcher is active), and clears it when the last watcher
+leaves, when the publisher session ends, or when the panel closes. The device
+widget applies `max(panel fps option, demanded rate)` up to `30` fps to the VNC
+session (also when the panel is not drawn, when the window is hidden, and on a
+headless home) without changing the stored option, and restores the panel's own
+option when no watcher remains. The away-device H.264 decoder and settings
 UI / CLI status controls follow in later changes.
 
 ### 10. Workspace layout presets for away devices
