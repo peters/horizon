@@ -1,6 +1,11 @@
 //! Away-side delivery of local files to a mirrored home panel. A local path names nothing on the home, so each file
 //! goes to the home through the panel file upload, and the panel gets the paths that the home saved. A worker thread
-//! reads the files and the subscriber thread sends them; the frame loop only polls.
+//! reads the files and the subscriber thread sends them; the frame loop only polls. A card in the panel shows each
+//! file of the drop, and the sync notice shows the cause only when no window draws that card.
+
+mod card;
+
+pub(in crate::app) use self::card::paint_drop_hint;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -21,19 +26,75 @@ use crate::app::file_drop::format_posix_path;
 pub(in crate::app) const MAX_FILES_PER_DROP: usize = 8;
 const TICK: Duration = Duration::from_millis(100);
 const MAX_NAME_CHARS: usize = 48;
+/// The time that the card of a completed drop stays.
+const DONE_TTL: Duration = Duration::from_secs(4);
+/// A failure card that no window drew in this time gives its cause to the sync notice.
+const CARD_GRACE: Duration = Duration::from_millis(500);
+
+const NOTHING_SENT: &str = "Nothing was sent";
+const SENDING_STOPPED: &str = "Sending stopped";
+const ONE_FILE_REFUSED: &str =
+    "One file cannot be sent, so nothing was sent and nothing was typed. Drop the others again.";
+const PATHS_TYPED: &str = "The paths on the home are typed into the panel.";
 
 const HOME_OFFLINE: &str = "The home of this panel is offline, so Horizon cannot send files to it now.";
 const HOME_TOO_OLD: &str = "The home runs an older Horizon that cannot receive files. Update Horizon on the home.";
 const TOO_MANY_FILES: &str = "Drop at most 8 files on a home panel at one time.";
 const READER_FAILED: &str = "Horizon could not read the dropped files.";
 
-type ReadResult = (usize, Result<PanelUploadFile, PanelFileUploadError>);
+enum ReadResult {
+    /// The size of each file in bytes, after the check of all files.
+    Sizes(Vec<u64>),
+    File(usize, Result<PanelUploadFile, PanelFileUploadError>),
+}
 
 #[derive(Default)]
 pub(in crate::app::sync) struct MirrorFileUploads {
     jobs: VecDeque<UploadJob>,
-    /// The progress text that this module put in the sync notice.
-    shown: Option<String>,
+    /// The last drop that ended, until its card closes.
+    ended: Option<EndedDrop>,
+}
+
+/// One file of a drop, as the card shows it.
+struct FileRow {
+    name: String,
+    /// The type tag from the file name, for example `PNG`.
+    tag: String,
+    /// The size of the file. It is zero until the reader thread has measured it.
+    bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowState {
+    Waiting,
+    /// The percentage of the file that the home has acknowledged.
+    Sending(u64),
+    Sent,
+    /// The file that stopped the drop, with a short cause.
+    Refused(&'static str),
+    NotSent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tone {
+    Sending,
+    Done,
+    Failed,
+}
+
+/// A drop that ended: the card stays for a short time.
+struct EndedDrop {
+    panel_id: PanelId,
+    tone: Tone,
+    title: String,
+    count: String,
+    text: String,
+    rows: Vec<(FileRow, RowState)>,
+    /// The cause as one sentence, for the sync notice when no window draws the card.
+    cause: Option<String>,
+    since: Instant,
+    until: Instant,
+    drawn: bool,
 }
 
 /// One drop or paste of files onto one mirrored panel.
@@ -41,13 +102,12 @@ struct UploadJob {
     panel_id: PanelId,
     key: PanelKey,
     focus: bool,
-    names: Vec<String>,
+    rows: Vec<FileRow>,
     files: Receiver<ReadResult>,
     sending: Option<PanelFileUploadHandle>,
     /// The paths on the home of the files that the home saved, in the order of the drop.
     saved: Vec<String>,
-    /// The file and the percentage that the notice shows.
-    progress: Option<(usize, u64)>,
+    since: Instant,
 }
 
 enum Step {
@@ -74,7 +134,13 @@ impl HorizonApp {
             return true;
         }
         if let Err(message) = self.start_mirror_file_upload(panel_id, dropped, focus) {
-            self.sync.notice = Some((message.to_owned(), Instant::now() + NOTICE_TTL));
+            self.sync.file_uploads.ended = Some(EndedDrop::failed(
+                panel_id,
+                NOTHING_SENT,
+                message.to_owned(),
+                Vec::new(),
+                Some(message.to_owned()),
+            ));
         }
         true
     }
@@ -105,7 +171,7 @@ impl HorizonApp {
             return Err(TOO_MANY_FILES);
         }
         let paths: Vec<PathBuf> = dropped.iter().map(|file| file.path().to_path_buf()).collect();
-        let names = paths.iter().map(|path| display_name(path)).collect();
+        let rows = paths.iter().map(|path| FileRow::new(path)).collect();
         let (tx, files) = sync_channel(1);
         std::thread::Builder::new()
             .name("sync-file-upload-read".into())
@@ -115,37 +181,58 @@ impl HorizonApp {
             panel_id,
             key,
             focus,
-            names,
+            rows,
             files,
             sending: None,
             saved: Vec::new(),
-            progress: None,
+            since: Instant::now(),
         });
+        // The card of an earlier drop gives its place to this drop.
+        self.sync.file_uploads.ended = None;
         Ok(())
     }
 
     /// Advance the first upload job: the hub permits one transfer for each device at a time.
     pub(super) fn advance_mirror_file_uploads(&mut self, ctx: &Context) {
+        self.expire_upload_card(ctx);
         while let Some(mut job) = self.sync.file_uploads.jobs.pop_front() {
             match self.step_mirror_file_upload(&mut job) {
                 Step::Wait => {
-                    self.show_upload_progress(&mut job);
                     self.sync.file_uploads.jobs.push_front(job);
                     ctx.request_repaint_after(TICK);
                     return;
                 }
                 Step::Done => {
-                    self.clear_upload_progress();
                     self.paste_native_text_into_terminal(job.panel_id, &terminal_payload(&job.saved), job.focus);
+                    self.sync.file_uploads.ended = Some(EndedDrop::done(&job));
                 }
-                Step::Dropped => self.clear_upload_progress(),
+                Step::Dropped => {}
                 Step::Failed(index, error) => {
-                    let name = job.names.get(index).map_or("the file", String::as_str);
-                    self.sync.file_uploads.shown = None;
-                    self.sync.notice = Some((failure_message(name, &error), Instant::now() + NOTICE_TTL));
+                    self.sync.file_uploads.ended = Some(EndedDrop::stopped(job, index, &error));
                 }
             }
             ctx.request_repaint();
+        }
+    }
+
+    /// Close the card of an ended drop at its time. Give the cause of a failure to the sync notice when no window
+    /// drew the card, for example because the panel is not on the screen.
+    fn expire_upload_card(&mut self, ctx: &Context) {
+        let Some(ended) = &self.sync.file_uploads.ended else {
+            return;
+        };
+        let now = Instant::now();
+        let unseen = !ended.drawn && now.duration_since(ended.since) >= CARD_GRACE;
+        if now >= ended.until || (unseen && self.board.panel(ended.panel_id).is_none()) {
+            self.sync.file_uploads.ended = None;
+            ctx.request_repaint();
+        } else if unseen && let Some(cause) = ended.cause.clone() {
+            self.sync.file_uploads.ended = None;
+            self.sync.notice = Some((cause, now + NOTICE_TTL));
+            ctx.request_repaint();
+        } else {
+            let wait = if ended.drawn { ended.until - now } else { CARD_GRACE };
+            ctx.request_repaint_after(wait);
         }
     }
 
@@ -161,14 +248,19 @@ impl HorizonApp {
                     Some(Ok(path)) => {
                         job.saved.push(path);
                         job.sending = None;
-                        if job.saved.len() == job.names.len() {
+                        if job.saved.len() == job.rows.len() {
                             return Step::Done;
                         }
                     }
                 }
             }
             match job.files.try_recv() {
-                Ok((index, Ok(file))) => {
+                Ok(ReadResult::Sizes(sizes)) => {
+                    for (row, bytes) in job.rows.iter_mut().zip(sizes) {
+                        row.bytes = bytes;
+                    }
+                }
+                Ok(ReadResult::File(index, Ok(file))) => {
                     let Some(sub) = self.sync.pub_sub.1.as_ref() else {
                         return Step::Failed(index, PanelFileUploadError::Offline);
                     };
@@ -177,7 +269,7 @@ impl HorizonApp {
                         Err(error) => return Step::Failed(index, error),
                     }
                 }
-                Ok((index, Err(error))) => return Step::Failed(index, error),
+                Ok(ReadResult::File(index, Err(error))) => return Step::Failed(index, error),
                 Err(TryRecvError::Empty) => return Step::Wait,
                 Err(TryRecvError::Disconnected) => {
                     return Step::Failed(job.saved.len(), PanelFileUploadError::Unreadable);
@@ -185,59 +277,161 @@ impl HorizonApp {
             }
         }
     }
+}
 
-    fn show_upload_progress(&mut self, job: &mut UploadJob) {
-        let index = job.saved.len();
-        let percent = job.sending.as_ref().map_or(0, |handle| {
-            let (acknowledged, total) = handle.progress();
-            acknowledged.saturating_mul(100) / total.max(1)
-        });
-        if job.progress == Some((index, percent)) {
-            // A slow link can hold one percentage for longer than the notice lives.
-            if let Some((text, until)) = &mut self.sync.notice
-                && self.sync.file_uploads.shown.as_ref() == Some(text)
-            {
-                *until = Instant::now() + NOTICE_TTL;
-            }
-            return;
+impl FileRow {
+    fn new(path: &Path) -> Self {
+        let tag: String = path
+            .extension()
+            .map(|ext| ext.to_string_lossy().to_ascii_uppercase())
+            .filter(|ext| (1..=4).contains(&ext.len()) && ext.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+            .unwrap_or_else(|| "FILE".into());
+        Self {
+            name: display_name(path),
+            tag,
+            bytes: 0,
         }
-        job.progress = Some((index, percent));
-        let name = job.names.get(index).map_or("file", String::as_str);
-        let text = if job.names.len() == 1 {
-            format!("Sending {name} to the home: {percent}%")
-        } else {
-            format!(
-                "Sending file {} of {} to the home ({name}): {percent}%",
-                index + 1,
-                job.names.len()
-            )
-        };
-        self.sync.notice = Some((text.clone(), Instant::now() + NOTICE_TTL));
-        self.sync.file_uploads.shown = Some(text);
+    }
+}
+
+impl UploadJob {
+    /// The state of each file, and the percentage of all bytes that the home has acknowledged.
+    fn progress(&self) -> (Vec<RowState>, u64) {
+        let current = self.saved.len();
+        let (acknowledged, of) = self.sending.as_ref().map_or((0, 1), PanelFileUploadHandle::progress);
+        let states = (0..self.rows.len())
+            .map(|index| match index.cmp(&current) {
+                std::cmp::Ordering::Less => RowState::Sent,
+                std::cmp::Ordering::Equal if self.sending.is_some() => {
+                    RowState::Sending(acknowledged.saturating_mul(100) / of.max(1))
+                }
+                _ => RowState::Waiting,
+            })
+            .collect();
+        let total: u64 = self.rows.iter().map(|row| row.bytes).sum();
+        let sent: u64 = self.rows.iter().take(current).map(|row| row.bytes).sum();
+        let percent = sent
+            .saturating_add(acknowledged.min(of))
+            .saturating_mul(100)
+            .checked_div(total)
+            .unwrap_or(0);
+        (states, percent.min(100))
+    }
+}
+
+impl EndedDrop {
+    fn done(job: &UploadJob) -> Self {
+        let now = Instant::now();
+        let count = job.rows.len();
+        let total: u64 = job.rows.iter().map(|row| row.bytes).sum();
+        Self {
+            panel_id: job.panel_id,
+            tone: Tone::Done,
+            title: if count == 1 {
+                "1 file is on the home".into()
+            } else {
+                format!("{count} files are on the home")
+            },
+            count: megabytes(total),
+            text: PATHS_TYPED.into(),
+            rows: Vec::new(),
+            cause: None,
+            since: now,
+            until: now + DONE_TTL,
+            drawn: false,
+        }
     }
 
-    /// Remove the progress text, unless another notice replaced it.
-    fn clear_upload_progress(&mut self) {
-        let shown = self.sync.file_uploads.shown.take();
-        if shown.is_some() && self.sync.notice.as_ref().map(|(text, _)| text) == shown.as_ref() {
-            self.sync.notice = None;
+    /// The drop stopped at the file `index`. Before the first send, no file went to the home.
+    fn stopped(job: UploadJob, index: usize, error: &PanelFileUploadError) -> Self {
+        let sent = job.saved.len();
+        let name = job.rows.get(index).map_or("the file", |row| row.name.as_str());
+        let cause = failure_message(name, error);
+        let checked = sent == 0 && job.sending.is_none();
+        let text = if checked && job.rows.len() > 1 {
+            ONE_FILE_REFUSED.to_owned()
+        } else {
+            cause.clone()
+        };
+        let title = if sent == 0 { NOTHING_SENT } else { SENDING_STOPPED };
+        let rows = job
+            .rows
+            .into_iter()
+            .enumerate()
+            .map(|(row, file)| {
+                let state = if row < sent {
+                    RowState::Sent
+                } else if row == index {
+                    RowState::Refused(short_cause(error))
+                } else {
+                    RowState::NotSent
+                };
+                (file, state)
+            })
+            .collect();
+        Self::failed(job.panel_id, title, text, rows, Some(cause))
+    }
+
+    fn failed(
+        panel_id: PanelId,
+        title: &str,
+        text: String,
+        rows: Vec<(FileRow, RowState)>,
+        cause: Option<String>,
+    ) -> Self {
+        let now = Instant::now();
+        Self {
+            panel_id,
+            tone: Tone::Failed,
+            title: title.into(),
+            count: String::new(),
+            text,
+            rows,
+            cause,
+            since: now,
+            until: now + NOTICE_TTL,
+            drawn: false,
         }
+    }
+}
+
+/// The size with one decimal, for example `3.4 MB`.
+fn megabytes(bytes: u64) -> String {
+    let tenths = bytes.saturating_add(50_000) / 100_000;
+    format!("{}.{} MB", tenths / 10, tenths % 10)
+}
+
+/// The cause in the row of the file that stopped the drop.
+fn short_cause(error: &PanelFileUploadError) -> &'static str {
+    use PanelFileUploadError as E;
+    match error {
+        E::UnsupportedType => "Only images and PDF",
+        E::TooLarge => "Larger than 20 MB",
+        E::Empty => "Empty file",
+        E::InvalidRequest(_) | E::Unreadable => "Cannot be read",
+        E::Refused | E::Disabled | E::RoleDenied | E::RateLimited => "Refused by the home",
+        _ => "Not sent",
     }
 }
 
 /// Check each file before the first send, so that a drop with a wrong file sends nothing. Then read the files in
 /// order, one at a time: the channel holds one file while the frame loop sends the file before it.
 fn read_files(paths: &[PathBuf], tx: &SyncSender<ReadResult>) {
+    let mut sizes = Vec::with_capacity(paths.len());
     for (index, path) in paths.iter().enumerate() {
         if let Err(error) = PanelUploadFile::probe(path) {
-            let _ = tx.send((index, Err(error)));
+            let _ = tx.send(ReadResult::File(index, Err(error)));
             return;
         }
+        sizes.push(std::fs::metadata(path).map_or(0, |metadata| metadata.len()));
+    }
+    if tx.send(ReadResult::Sizes(sizes)).is_err() {
+        return;
     }
     for (index, path) in paths.iter().enumerate() {
         let result = PanelUploadFile::read(path);
         let failed = result.is_err();
-        if tx.send((index, result)).is_err() || failed {
+        if tx.send(ReadResult::File(index, result)).is_err() || failed {
             return;
         }
     }

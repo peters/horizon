@@ -1,13 +1,16 @@
 use std::time::{Duration, Instant};
 
-use egui::Context;
+use egui::{Context, Pos2, RawInput, Rect, Shape, Vec2};
 use horizon_core::PanelId;
 use horizon_core::sync::{
     PanelFileUploadError, SyncBoardSummary, SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncNodeSummary,
     SyncPanelKind, SyncPanelSummary, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
 };
 
-use super::{HOME_OFFLINE, MAX_FILES_PER_DROP, TOO_MANY_FILES, failure_message, terminal_payload};
+use super::{
+    CARD_GRACE, EndedDrop, FileRow, HOME_OFFLINE, MAX_FILES_PER_DROP, NOTHING_SENT, ONE_FILE_REFUSED, PATHS_TYPED,
+    RowState, SENDING_STOPPED, TOO_MANY_FILES, Tone, UploadJob, failure_message, terminal_payload,
+};
 use crate::app::HorizonApp;
 use crate::app::sync::prompt::VIEW_AND_APPROVE_NOTICE;
 use crate::app::test_support::{dropped_file, test_app};
@@ -46,6 +49,88 @@ pub(in crate::app::sync) fn notice(app: &HorizonApp) -> Option<&str> {
     app.sync.notice.as_ref().map(|(text, _)| text.as_str())
 }
 
+/// The title and the text of the card of the last drop that ended.
+fn card(app: &HorizonApp) -> Option<(&str, &str)> {
+    let ended = app.sync.file_uploads.ended.as_ref()?;
+    Some((ended.title.as_str(), ended.text.as_str()))
+}
+
+/// The states of the file rows on the card of the last drop that ended.
+fn card_rows(app: &HorizonApp) -> Vec<(&str, RowState)> {
+    let ended = app.sync.file_uploads.ended.as_ref();
+    ended.map_or_else(Vec::new, |ended| {
+        ended
+            .rows
+            .iter()
+            .map(|(row, state)| (row.name.as_str(), *state))
+            .collect()
+    })
+}
+
+/// Draw the cards in a window that shows `panel`, and return the texts on the screen.
+fn draw_cards(app: &mut HorizonApp, ctx: &Context, panel: PanelId, click: Option<Pos2>) -> Vec<String> {
+    let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1_280.0, 820.0));
+    app.panel_screen_rects.insert(
+        panel,
+        Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::new(700.0, 500.0)),
+    );
+    let raw = |events| RawInput {
+        screen_rect: Some(screen),
+        events,
+        ..Default::default()
+    };
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let mut frame = |events| {
+        let mut out = ctx.run_ui(raw(events), |ui| app.render_mirror_upload_cards(ui.ctx()));
+        out.textures_delta.clear();
+        out.shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect()
+    };
+    // The first frame of a new area only measures it.
+    let _: Vec<String> = frame(Vec::new());
+    if let Some(pos) = click {
+        let _: Vec<String> = frame(vec![egui::Event::PointerMoved(pos), press(pos, true)]);
+        let _: Vec<String> = frame(vec![press(pos, false)]);
+    }
+    frame(Vec::new())
+}
+
+fn shows(texts: &[String], part: &str) -> bool {
+    texts.iter().any(|text| text.contains(part))
+}
+
+/// A drop of `names` on `panel` whose reader thread sent nothing yet.
+fn job(app: &HorizonApp, panel: PanelId, names: &[(&str, u64)]) -> UploadJob {
+    let (_tx, files) = std::sync::mpsc::sync_channel(1);
+    UploadJob {
+        panel_id: panel,
+        key: app.sync.remote_panel_key(panel).expect("mirror key"),
+        focus: true,
+        rows: names
+            .iter()
+            .map(|(name, bytes)| {
+                let mut row = FileRow::new(std::path::Path::new(name));
+                row.bytes = *bytes;
+                row
+            })
+            .collect(),
+        files,
+        sending: None,
+        saved: Vec::new(),
+        since: Instant::now(),
+    }
+}
+
 /// Advance the upload jobs until none is left.
 fn run_uploads(app: &mut HorizonApp, ctx: &Context) {
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -70,10 +155,17 @@ fn sync_file_drop_on_a_mirror_never_types_the_local_path() {
     app.sync.pub_sub.1 = Some(stub_subscriber(&tmp, SyncDeviceRole::Full));
     let mirror = mirror_agent_panel(&mut app, "studio");
     app.deliver_files_to_terminal(mirror, &files, viewport, true);
-    assert_eq!(notice(&app), Some(HOME_OFFLINE));
+    assert_eq!(card(&app), Some((NOTHING_SENT, HOME_OFFLINE)));
+    assert_eq!(notice(&app), None, "the card of the panel shows the cause");
     assert!(app.sync.file_uploads.jobs.is_empty());
     assert_eq!(app.sync.test_input_record_count(), 0, "the offline home gets no path");
     assert!(app.ssh_upload_flow.is_none());
+
+    // No window draws the card, for example because the panel is not on the screen: the notice gives the cause.
+    std::thread::sleep(CARD_GRACE);
+    app.advance_mirror_file_uploads(&Context::default());
+    assert_eq!(notice(&app), Some(HOME_OFFLINE));
+    assert_eq!(card(&app), None);
 }
 
 #[test]
@@ -83,7 +175,7 @@ fn sync_file_drop_on_a_view_and_approve_mirror_stays_blocked() {
     let mirror = mirror_agent_panel(&mut app, "studio");
     let files = [dropped_file(tmp.path().join("screenshot.png"))];
     app.deliver_files_to_terminal(mirror, &files, egui::ViewportId::ROOT, true);
-    assert_eq!(notice(&app), Some(VIEW_AND_APPROVE_NOTICE));
+    assert_eq!(card(&app), Some((NOTHING_SENT, VIEW_AND_APPROVE_NOTICE)));
     assert!(app.sync.file_uploads.jobs.is_empty());
     assert_eq!(app.sync.test_input_record_count(), 0);
 }
@@ -124,7 +216,7 @@ fn sync_file_drop_reports_the_refusal_of_a_live_home_and_types_nothing() {
 
     let many: Vec<_> = (0..=MAX_FILES_PER_DROP).map(|_| dropped_file(image.clone())).collect();
     app.deliver_files_to_terminal(mirror, &many, viewport, true);
-    assert_eq!(notice(&app), Some(TOO_MANY_FILES));
+    assert_eq!(card(&app), Some((NOTHING_SENT, TOO_MANY_FILES)));
     assert!(TOO_MANY_FILES.contains(&MAX_FILES_PER_DROP.to_string()));
     assert!(app.sync.file_uploads.jobs.is_empty());
 
@@ -136,9 +228,23 @@ fn sync_file_drop_reports_the_refusal_of_a_live_home_and_types_nothing() {
         true,
     );
     run_uploads(&mut app, &ctx);
+    assert_eq!(card(&app), Some((NOTHING_SENT, ONE_FILE_REFUSED)));
     assert_eq!(
-        notice(&app),
-        Some(failure_message("notes.txt", &PanelFileUploadError::UnsupportedType).as_str())
+        card_rows(&app),
+        [
+            ("screenshot.png", RowState::NotSent),
+            ("notes.txt", RowState::Refused("Only images and PDF")),
+        ]
+    );
+    let cause = app
+        .sync
+        .file_uploads
+        .ended
+        .as_ref()
+        .and_then(|ended| ended.cause.clone());
+    assert_eq!(
+        cause,
+        Some(failure_message("notes.txt", &PanelFileUploadError::UnsupportedType))
     );
 
     // Panel files are off on a new home: the home refuses, and the panel gets no path.
@@ -146,10 +252,18 @@ fn sync_file_drop_reports_the_refusal_of_a_live_home_and_types_nothing() {
     assert_eq!(app.sync.file_uploads.jobs.len(), 1);
     run_uploads(&mut app, &ctx);
     assert_eq!(
-        notice(&app),
-        Some(failure_message("screenshot.png", &PanelFileUploadError::Disabled).as_str())
+        card(&app),
+        Some((
+            NOTHING_SENT,
+            failure_message("screenshot.png", &PanelFileUploadError::Disabled).as_str()
+        ))
     );
-    assert!(notice(&app).is_some_and(|text| text.contains("sync.allow_panel_file_fetch")));
+    assert!(card(&app).is_some_and(|(_, text)| text.contains("sync.allow_panel_file_fetch")));
+    assert_eq!(
+        card_rows(&app),
+        [("screenshot.png", RowState::Refused("Refused by the home"))]
+    );
+    assert_eq!(notice(&app), None);
     assert_eq!(app.sync.test_input_record_count(), 0, "a failed drop types nothing");
     home.stop(Duration::from_secs(2));
 }
@@ -171,4 +285,109 @@ fn sync_file_drop_types_the_home_paths_with_the_quoting_of_a_local_drop() {
         super::display_name(std::path::Path::new("/tmp/a\u{1b}[31mb.png")),
         "a[31mb.png"
     );
+}
+
+#[test]
+fn sync_file_drop_card_shows_each_file_while_the_drop_goes_to_the_home() {
+    let (tmp, mut app) = test_app();
+    let ctx = Context::default();
+    app.sync.pub_sub.1 = Some(stub_subscriber(&tmp, SyncDeviceRole::Full));
+    let mirror = mirror_agent_panel(&mut app, "studio");
+    let mut sending = job(
+        &app,
+        mirror,
+        &[
+            ("/tmp/board.png", 1_200_000),
+            ("/tmp/invoice.pdf", 3_400_000),
+            ("/tmp/notes", 400_000),
+        ],
+    );
+    sending
+        .saved
+        .push("/home/user/.horizon-panel-files/panel-1/a.png".into());
+    assert_eq!(
+        sending.progress(),
+        (vec![RowState::Sent, RowState::Waiting, RowState::Waiting], 24),
+        "the percentage counts the bytes of all files"
+    );
+    let tags: Vec<_> = sending.rows.iter().map(|row| row.tag.as_str()).collect();
+    assert_eq!(tags, ["PNG", "PDF", "FILE"]);
+    app.sync.file_uploads.jobs.push_back(sending);
+
+    let texts = draw_cards(&mut app, &ctx, mirror, None);
+    for part in [
+        "Sending to the home",
+        "1 of 3",
+        "board.png",
+        "1.2 MB",
+        "invoice.pdf",
+        "Waiting",
+    ] {
+        assert!(shows(&texts, part), "{part} is not in {texts:?}");
+    }
+
+    // A window that does not show the panel draws no card.
+    app.panel_screen_rects.clear();
+    let mut out = ctx.run_ui(RawInput::default(), |ui| app.render_mirror_upload_cards(ui.ctx()));
+    out.textures_delta.clear();
+    assert!(!out.shapes.iter().any(|clipped| matches!(clipped.shape, Shape::Text(_))));
+}
+
+#[test]
+fn sync_file_drop_card_says_the_result_and_closes_on_a_click() {
+    let (tmp, mut app) = test_app();
+    let ctx = Context::default();
+    app.sync.pub_sub.1 = Some(stub_subscriber(&tmp, SyncDeviceRole::Full));
+    let mirror = mirror_agent_panel(&mut app, "studio");
+
+    let mut done = job(
+        &app,
+        mirror,
+        &[("/tmp/board.png", 1_200_000), ("/tmp/invoice.pdf", 3_400_000)],
+    );
+    done.saved = vec!["/a.png".into(), "/b.pdf".into()];
+    app.sync.file_uploads.ended = Some(EndedDrop::done(&done));
+    let texts = draw_cards(&mut app, &ctx, mirror, None);
+    for part in ["2 files are on the home", "4.6 MB", PATHS_TYPED] {
+        assert!(shows(&texts, part), "{part} is not in {texts:?}");
+    }
+    let ended = app.sync.file_uploads.ended.as_ref().expect("card");
+    assert!(ended.drawn && ended.tone == Tone::Done && ended.cause.is_none());
+    // A card that a window drew does not become a notice. It closes at its time.
+    std::thread::sleep(CARD_GRACE);
+    app.advance_mirror_file_uploads(&ctx);
+    assert!(card(&app).is_some() && notice(&app).is_none());
+
+    // The connection stops at the second file: the first file is on the home, and the panel gets no path.
+    let mut stopped = job(
+        &app,
+        mirror,
+        &[("/tmp/board.png", 1_200_000), ("/tmp/invoice.pdf", 3_400_000)],
+    );
+    stopped.saved.push("/a.png".into());
+    app.sync.file_uploads.ended = Some(EndedDrop::stopped(stopped, 1, &PanelFileUploadError::Disconnected));
+    assert_eq!(
+        card(&app),
+        Some((
+            SENDING_STOPPED,
+            failure_message("invoice.pdf", &PanelFileUploadError::Disconnected).as_str()
+        ))
+    );
+    assert_eq!(
+        card_rows(&app),
+        [
+            ("board.png", RowState::Sent),
+            ("invoice.pdf", RowState::Refused("Not sent"))
+        ]
+    );
+    let texts = draw_cards(&mut app, &ctx, mirror, None);
+    assert!(
+        shows(&texts, SENDING_STOPPED) && shows(&texts, "invoice.pdf"),
+        "{texts:?}"
+    );
+
+    // The card is in the lower right corner of the panel. A click on it closes it.
+    let texts = draw_cards(&mut app, &ctx, mirror, Some(Pos2::new(700.0, 480.0)));
+    assert_eq!(card(&app), None);
+    assert!(texts.is_empty(), "{texts:?}");
 }

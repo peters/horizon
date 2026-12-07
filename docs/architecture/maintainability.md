@@ -432,9 +432,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     attention overlays, and the View & approve prompt bar and input-block
     notice in `sync/prompt.rs` (tested in `sync/prompt_tests.rs`),
     the away-side send of dropped or pasted files to a mirrored home panel in
-    `sync/file_upload.rs`, the away-side fetch and preview of a home file that
-    the person clicks in a mirrored panel in `sync/file_open.rs` (the window
-    in `file_open/window.rs`, the save to the Downloads folder in
+    `sync/file_upload.rs` (its card, title bar chip and drop hint are paint
+    only, in `sync/file_upload/card.rs`), the away-side fetch and preview of a
+    home file that the person clicks in a mirrored panel in `sync/file_open.rs`
+    (the window in `file_open/window.rs`, the save to the Downloads folder in
     `file_open/save.rs`; the picture decode is `horizon_core::picture`), home-side
     inbound board action execution and away-side dispatch in `sync/actions/`
     (`mod.rs`, `board.rs` for remote workspace and panel create/rename/move/close
