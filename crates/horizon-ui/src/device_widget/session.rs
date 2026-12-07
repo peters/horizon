@@ -14,6 +14,23 @@ pub(super) use appctl_vnc::{Error as ViewError, Observation, Status, StreamEvide
 
 use super::picture::color_image;
 
+/// Maximum frame rate accepted by `appctl_vnc::ViewOptions.max_fps`.
+pub(super) const MAX_VNC_SOURCE_FPS: u8 = 30;
+
+/// Compute the effective VNC source frame rate for a local device panel.
+///
+/// While one or more away devices watch the panel (`demanded_fps > 0`), the
+/// session reads at `max(own_fps, demanded_fps)`, capped at [`MAX_VNC_SOURCE_FPS`].
+/// When no away device watches (`demanded_fps == 0`), the panel's own rate applies.
+pub(super) fn effective_source_fps(own_fps: u8, demanded_fps: u32) -> u8 {
+    let own = own_fps.min(MAX_VNC_SOURCE_FPS);
+    if demanded_fps == 0 {
+        return own;
+    }
+    let demanded = u8::try_from(demanded_fps.min(u32::from(MAX_VNC_SOURCE_FPS))).unwrap_or(MAX_VNC_SOURCE_FPS);
+    own.max(demanded)
+}
+
 pub(super) struct Updates {
     pub image: Option<ColorImage>,
     pub produced_with: Option<ViewOptions>,
@@ -29,6 +46,10 @@ pub(super) struct Session {
     /// The viewport whose pass uploads for this viewer, so a closed detached
     /// window cannot keep its wakes.
     viewport: Arc<Mutex<ViewportId>>,
+    #[cfg(test)]
+    applied_options: Mutex<ViewOptions>,
+    #[cfg(test)]
+    test_status_override: Mutex<Option<Status>>,
 }
 
 /// How the worker reaches the VNC server: directly, or through `ssh -W` on
@@ -82,6 +103,10 @@ impl Session {
         Ok(Self {
             inner: Arc::new(inner),
             viewport,
+            #[cfg(test)]
+            applied_options: Mutex::new(options),
+            #[cfg(test)]
+            test_status_override: Mutex::new(None),
         })
     }
 
@@ -96,6 +121,15 @@ impl Session {
 
     pub(super) fn set_options(&self, options: ViewOptions) {
         self.inner.set_options(options);
+        #[cfg(test)]
+        {
+            *self.applied_options.lock().unwrap_or_else(PoisonError::into_inner) = options;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn applied_options(&self) -> ViewOptions {
+        *self.applied_options.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(super) fn latest_full(&self) -> Option<ColorImage> {
@@ -201,7 +235,23 @@ impl Session {
     }
 
     pub(super) fn observation(&self) -> Observation {
-        self.inner.observation()
+        #[cfg(not(test))]
+        {
+            self.inner.observation()
+        }
+        #[cfg(test)]
+        {
+            let mut observation = self.inner.observation();
+            if let Some(status) = self
+                .test_status_override
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+            {
+                observation.status = Some(status);
+            }
+            observation
+        }
     }
 
     pub(super) fn stream_evidence(&self) -> (StreamEvidence, bool) {
@@ -229,8 +279,15 @@ impl Session {
         let session = Self {
             inner: Arc::new(inner),
             viewport: Arc::new(Mutex::new(ViewportId::ROOT)),
+            applied_options: Mutex::new(produced_with),
+            test_status_override: Mutex::new(None),
         };
         (session, input)
+    }
+
+    #[cfg(test)]
+    pub(super) fn push_status_for_test(&self, status: Status) {
+        *self.test_status_override.lock().unwrap_or_else(PoisonError::into_inner) = Some(status);
     }
 
     #[cfg(test)]
@@ -433,5 +490,16 @@ mod tests {
             keysym: appctl_vnc::input::XK_RETURN,
             down: false,
         }));
+    }
+
+    #[test]
+    fn effective_source_fps_combines_own_rate_and_demand_within_vnc_cap() {
+        assert_eq!(effective_source_fps(20, 0), 20);
+        assert_eq!(effective_source_fps(20, 10), 20);
+        assert_eq!(effective_source_fps(5, 10), 10);
+        assert_eq!(effective_source_fps(20, 30), 30);
+        assert_eq!(effective_source_fps(20, 60), 30);
+        assert_eq!(effective_source_fps(35, 0), 30);
+        assert_eq!(effective_source_fps(1, 0), 1);
     }
 }

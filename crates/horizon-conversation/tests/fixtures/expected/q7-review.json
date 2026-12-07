@@ -1,0 +1,70 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Call AskUserQuestion exactly once with two questions. Q1: question \"Which color?\", header \"Color\", multiSelect false, options \"Red\" (description \"Warm\"), \"Blue\" (description \"Cold\"). Q2: question \"Which sizes?\", header \"Size\", multiSelect true, options \"Small\" (description \"S\"), \"Large\" (description \"L\"). Then reply with only the answers.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Call AskUserQuestion exactly once with two questions. Q1: question \"Which color?\", header \"Color\", multiSelect false, options \"Red\" (description \"Warm\"), \"Blue\" (description \"Cold\"). Q2: question \"Which sizes?\", header \"Size\", multiSelect true, options \"Small\" (description \"S\"), \"Large\" (description \"L\"). Then reply with only the answers.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 30,
+      "kind": "question",
+      "questionState": "parsed",
+      "form": {
+        "tabs": [],
+        "question": "Review your answers",
+        "options": [
+          {
+            "number": 1,
+            "label": "Submit answers",
+            "description": "Which color? → Blue Which sizes? → Medium",
+            "isChecked": false
+          },
+          {
+            "number": 2,
+            "label": "Cancel",
+            "description": "",
+            "isChecked": false
+          }
+        ],
+        "otherOptionNumber": null,
+        "submitOptionNumber": null,
+        "isMultiSelect": false,
+        "cursorNumber": 1,
+        "review": {
+          "tabs": [
+            "Color",
+            "Size"
+          ],
+          "answers": [
+            {
+              "question": "Which color?",
+              "value": "Blue"
+            },
+            {
+              "question": "Which sizes?",
+              "value": "Medium"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

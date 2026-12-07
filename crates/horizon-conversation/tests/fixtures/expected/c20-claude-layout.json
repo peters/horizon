@@ -1,0 +1,337 @@
+{
+  "hasConversationForm": true,
+  "status": {
+    "symbol": "✻",
+    "text": "Cooked for 10s · done 8:56 PM"
+  },
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Read notes.txt with your file read tool. Then reply in markdown with: one paragraph of at least 60 words about tide pools, a bullet list of three items, a numbered list of two items, a table with two columns and three rows, a two-line blockquote, and a code block of three lines of Python. Do not edit any file.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Read notes.txt with your file read tool. Then reply in markdown with: one paragraph of at least 60 words about tide pools, a bullet list of three items, a numbered list of two items, a table with two columns and three rows, a two-line blockquote, and a code block of three lines of Python. Do not edit any file.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "kind": "tool",
+      "name": "Read",
+      "argument": "1 file",
+      "preview": "1 file"
+    },
+    {
+      "id": 6,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "I read notes.txt. It contains a single line, hello, and I haven't edited any files.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "I read ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "notes.txt",
+                  "style": 4,
+                  "linkURI": null
+                },
+                {
+                  "text": ". It contains a single line, ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "hello",
+                  "style": 4,
+                  "linkURI": null
+                },
+                {
+                  "text": ", and I haven't edited any files.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "Tide pools are small worlds left behind on rocky shores when the tide goes out. Twice a day these shallow basins are cut off from the open ocean. Their residents have to cope with sudden swings in temperature, salinity and oxygen, as well as hungry birds overhead. Sea anemones, hermit crabs, sea stars, snails and seaweeds all manage it. That makes tide pools some of the most resilient and fascinating habitats on Earth, and a great place for curious beachgoers to watch marine life up close.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Tide pools are small worlds left behind on rocky shores when the tide goes out. Twice a day these shallow basins are cut off from the open ocean. Their residents have to cope with sudden swings in temperature, salinity and oxygen, as well as hungry birds overhead. Sea anemones, hermit crabs, sea stars, snails and seaweeds all manage it. That makes tide pools some of the most resilient and fascinating habitats on Earth, and a great place for curious beachgoers to watch marine life up close.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "- Sea anemones close up to keep moisture in at low tide.\n- Hermit crabs move into bigger shells as they grow.\n- Ochre sea stars are a keystone species that keep mussel populations in check.",
+          "rows": [
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "Sea anemones close up to keep moisture in at low tide.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "Hermit crabs move into bigger shells as they grow.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "Ochre sea stars are a keystone species that keep mussel populations in check.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "1. Check a tide chart and visit at low tide.\n2. Look gently, and put any rock you lift back where you found it.",
+          "rows": [
+            {
+              "marker": "1.",
+              "runs": [
+                {
+                  "text": "Check a tide chart and visit at low tide.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "2.",
+              "runs": [
+                {
+                  "text": "Look gently, and put any rock you lift back where you found it.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "|---|\n| Creature | Notable Trait |\n|---|\n| Sea anemone | Stinging tentacles |\n|---|\n| Hermit crab | Borrows snail shells |\n|---|\n| Sea star | Can regrow lost arms |\n|---|",
+          "rows": null
+        },
+        {
+          "text": "\u258eThe tide recedes, and a tiny ocean remains.\nWithin it, life waits patiently for the sea's return.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "The",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "tide",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "recedes,",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "and",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "a",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "tiny",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "ocean",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "remains.",
+                  "style": 2,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Within",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "it,",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "life",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "waits",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "patiently",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "for",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "the",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "sea's",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "return.",
+                  "style": 2,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "\u2063creatures = [\"anemone\", \"hermit crab\", \"sea star\"]\n\u2063for creature in creatures:\n\u2063    print(f\"Found a {creature} in the tide pool!\")",
+          "rows": null
+        }
+      ]
+    }
+  ]
+}

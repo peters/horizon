@@ -1,0 +1,43 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "question",
+      "questionState": "parsed",
+      "form": {
+        "tabs": [
+          {
+            "title": "Shore",
+            "isAnswered": false
+          },
+          {
+            "title": "Colors",
+            "isAnswered": false
+          }
+        ],
+        "question": "Which shore?",
+        "options": [
+          {
+            "number": 1,
+            "label": "North",
+            "description": "North shore.",
+            "isChecked": false
+          },
+          {
+            "number": 2,
+            "label": "South",
+            "description": "South shore.",
+            "isChecked": false
+          }
+        ],
+        "otherOptionNumber": 3,
+        "submitOptionNumber": null,
+        "isMultiSelect": false,
+        "cursorNumber": 1,
+        "review": null
+      }
+    }
+  ]
+}

@@ -1,0 +1,167 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Call the AskUserQuestion tool exactly once with one question: question \"Which folders can go?\", header \"Cleanup\", multiSelect true, options: \"Old inputs\" (description \"About 20 folders\"), \"Merged worktrees\" (description \"Branches that merged\"), \"Two work folders\" (description \"14 GB each\"), \"Delete nothing\" (description \"Keep all for now\"). After the answer, reply with only the selected labels.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Call the AskUserQuestion tool exactly once with one question: question \"Which folders can go?\", header \"Cleanup\", multiSelect true, options: \"Old inputs\" (description \"About 20 folders\"), \"Merged worktrees\" (description \"Branches that merged\"), \"Two work folders\" (description \"14 GB each\"), \"Delete nothing\" (description \"Keep all for now\"). After the answer, reply with only the selected labels.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "←  ☒ Cleanup  ✔ Submit  →",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "←  ☒ Cleanup  ✔ Submit  →",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "Which folders can go?",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Which folders can go?",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "1. [✔] Old inputs About 20 folders\n2. [ ] Merged worktrees Branches that merged",
+          "rows": [
+            {
+              "marker": "1.",
+              "runs": [
+                {
+                  "text": "[✔] Old inputs About 20 folders",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "2.",
+              "runs": [
+                {
+                  "text": "[ ] Merged worktrees Branches that merged",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 34,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "3. [✔] Two work folders 14 GB each\n4. [ ] Delete nothing Keep all for now\n5. [ ] Type something Submit",
+          "rows": [
+            {
+              "marker": "3.",
+              "runs": [
+                {
+                  "text": "[✔] Two work folders 14 GB each",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "4.",
+              "runs": [
+                {
+                  "text": "[ ] Delete nothing Keep all for now",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "5.",
+              "runs": [
+                {
+                  "text": "[ ] Type something Submit",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 41,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "6. Chat about this",
+          "rows": [
+            {
+              "marker": "6.",
+              "runs": [
+                {
+                  "text": "Chat about this",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "Enter to select · ↑/↓ to navigate · Esc to cancel",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Enter to select · ↑/↓ to navigate · Esc to cancel",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

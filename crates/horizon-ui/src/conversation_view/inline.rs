@@ -1,0 +1,253 @@
+//! Styled inline span layout, `https`-only link validation, and cached galley painting.
+
+use egui::epaint::text::{Glyph, PlacedRow};
+use egui::text::{LayoutJob, TextFormat};
+use egui::{Color32, CursorIcon, FontId, Galley, Label, Rect, Response, Stroke, Ui, Vec2, WidgetText, pos2};
+use horizon_conversation::links::is_allowed_link_target;
+use horizon_conversation::{Inline, InlineStyle};
+
+use crate::theme;
+use crate::typeface::{self, Weight};
+
+use super::cache::{CachedTextGalley, LinkSpan};
+use super::style::ConversationMetrics;
+
+/// Provides pre-shaped galleys on a cache hit or builds and records them on a miss.
+pub enum GalleyPool<'a> {
+    Hit {
+        galleys: &'a [CachedTextGalley],
+        cursor: usize,
+    },
+    Miss {
+        galleys: Vec<CachedTextGalley>,
+    },
+}
+
+impl<'a> GalleyPool<'a> {
+    #[must_use]
+    pub const fn hit(galleys: &'a [CachedTextGalley]) -> Self {
+        Self::Hit { galleys, cursor: 0 }
+    }
+
+    #[must_use]
+    pub const fn miss() -> Self {
+        Self::Miss { galleys: Vec::new() }
+    }
+
+    /// Return the next cached galley, or build and shape it when missing.
+    pub fn next_or_layout(&mut self, ui: &Ui, build: impl FnOnce() -> (LayoutJob, Vec<LinkSpan>)) -> CachedTextGalley {
+        match self {
+            Self::Hit { galleys, cursor } => {
+                if let Some(cached) = galleys.get(*cursor) {
+                    *cursor += 1;
+                    return cached.clone();
+                }
+                let (job, links) = build();
+                CachedTextGalley {
+                    galley: ui.painter().layout_job(job),
+                    links,
+                }
+            }
+            Self::Miss { galleys } => {
+                let (job, links) = build();
+                let entry = CachedTextGalley {
+                    galley: ui.painter().layout_job(job),
+                    links,
+                };
+                galleys.push(entry.clone());
+                entry
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn into_galleys(self) -> Option<Vec<CachedTextGalley>> {
+        match self {
+            Self::Hit { .. } => None,
+            Self::Miss { galleys } => Some(galleys),
+        }
+    }
+}
+
+/// Build an egui [`LayoutJob`] and clickable link spans for a sequence of [`Inline`]s.
+#[must_use]
+pub fn build_inlines_job(
+    inlines: &[Inline],
+    base_font: &FontId,
+    base_color: Color32,
+    base_weight: Weight,
+    line_height: f32,
+    wrap_width: f32,
+    metrics: &ConversationMetrics,
+) -> (LayoutJob, Vec<LinkSpan>) {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = wrap_width.max(1.0);
+    let mut links = Vec::new();
+    let mut char_offset = 0usize;
+
+    for inline in inlines {
+        if inline.text.is_empty() {
+            continue;
+        }
+        let safe_link = inline.link.as_deref().filter(|url| is_allowed_link_target(url));
+
+        let format = text_format_for_inline(
+            inline.style,
+            safe_link.is_some(),
+            base_font,
+            base_color,
+            base_weight,
+            line_height,
+            metrics,
+        );
+
+        let char_count = inline.text.chars().count();
+        if let Some(url) = safe_link {
+            links.push(LinkSpan {
+                char_start: char_offset,
+                char_end: char_offset + char_count,
+                url: url.to_owned(),
+            });
+        }
+
+        job.append(&inline.text, 0.0, format);
+        char_offset += char_count;
+    }
+
+    // Ensure empty paragraphs still reserve one line of height cleanly.
+    if job.text.is_empty() {
+        job.append(
+            "",
+            0.0,
+            TextFormat {
+                line_height: Some(line_height),
+                ..typeface::format(base_font, base_color, base_weight)
+            },
+        );
+    }
+
+    (job, links)
+}
+
+fn text_format_for_inline(
+    style: InlineStyle,
+    is_link: bool,
+    base_font: &FontId,
+    base_color: Color32,
+    base_weight: Weight,
+    line_height: f32,
+    metrics: &ConversationMetrics,
+) -> TextFormat {
+    let weight = if style.is_bold() { Weight::Bold } else { base_weight };
+    let font_id = if style.is_code() {
+        metrics.inline_code_font()
+    } else {
+        base_font.clone()
+    };
+    let color = if is_link || style.is_code() {
+        theme::ACCENT()
+    } else {
+        base_color
+    };
+
+    let mut fmt = typeface::format(&font_id, color, weight);
+    fmt.line_height = Some(line_height);
+    if style.is_italic() {
+        fmt.italics = true;
+    }
+    if style.is_code() {
+        fmt.background = theme::PANEL_BG_ALT();
+    }
+    if style.is_strikethrough() {
+        fmt.strikethrough = Stroke::new(1.0, color);
+    }
+    if is_link {
+        fmt.underline = Stroke::new(1.0, color);
+    }
+    fmt
+}
+
+/// Paint a cached text galley as a selectable label and return any clicked `https` link URL.
+pub fn paint_selectable_galley(ui: &mut Ui, cached: &CachedTextGalley) -> (Response, Option<String>) {
+    let response = ui.add(Label::new(WidgetText::Galley(std::sync::Arc::clone(&cached.galley))).selectable(true));
+
+    if cached.links.is_empty() {
+        return (response, None);
+    }
+
+    let mut clicked_url = None;
+    if let Some(pointer_pos) = response.hover_pos() {
+        let local = pointer_pos - response.rect.min;
+        if let Some(link) = link_at_local_pos(cached, local)
+            && is_allowed_link_target(&link.url)
+        {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            if response.clicked() {
+                clicked_url = Some(link.url.clone());
+            }
+        }
+    } else if response.clicked()
+        && let Some(press_pos) = ui.ctx().input(|input| input.pointer.interact_pos())
+    {
+        let local = press_pos - response.rect.min;
+        if let Some(link) = link_at_local_pos(cached, local)
+            && is_allowed_link_target(&link.url)
+        {
+            clicked_url = Some(link.url.clone());
+        }
+    }
+
+    (response, clicked_url)
+}
+
+fn link_at_local_pos(cached: &CachedTextGalley, local: Vec2) -> Option<&LinkSpan> {
+    let char_index = char_index_at_local_pos(&cached.galley, local)?;
+    link_at_char_index(&cached.links, char_index)
+}
+
+/// Find the character index of the exact glyph whose rectangle contains `local`.
+///
+/// Outside every glyph (including in the leading gap between rows or past the
+/// end of a row) returns `None`.
+fn char_index_at_local_pos(galley: &Galley, local: Vec2) -> Option<usize> {
+    let mut row_char_start = 0usize;
+    for row in &galley.rows {
+        let row_min_y = row.pos.y;
+        let row_max_y = row_min_y + row.size.y;
+        if local.y >= row_min_y && local.y < row_max_y {
+            for (glyph_idx, glyph) in row.glyphs.iter().enumerate() {
+                let rect = glyph_hit_rect(row, glyph);
+                if local.x >= rect.min.x && local.x < rect.max.x && local.y >= rect.min.y && local.y < rect.max.y {
+                    return Some(row_char_start + glyph_idx);
+                }
+            }
+            return None;
+        }
+        row_char_start += usize::from(row.char_count_including_newline());
+    }
+    None
+}
+
+/// Compute the galley-local hit rectangle for one glyph using its font height
+/// rather than the padded line height so line gaps never activate a link.
+pub(super) fn glyph_hit_rect(row: &PlacedRow, glyph: &Glyph) -> Rect {
+    let min_x = row.pos.x + glyph.pos.x;
+    let max_x = min_x + glyph.advance_width;
+    let row_min_y = row.pos.y;
+    let row_max_y = row_min_y + row.size.y;
+    let height = if glyph.font_height > 0.0 {
+        glyph.font_height
+    } else {
+        glyph.line_height
+    }
+    .min(row.size.y);
+    let top = (row_min_y + glyph.pos.y - glyph.font_ascent).clamp(row_min_y, row_max_y);
+    let bottom = (top + height).min(row_max_y);
+    Rect::from_min_max(pos2(min_x, top), pos2(max_x, bottom))
+}
+
+fn link_at_char_index(links: &[LinkSpan], index: usize) -> Option<&LinkSpan> {
+    links
+        .iter()
+        .find(|span| index >= span.char_start && index < span.char_end)
+}

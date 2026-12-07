@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
+applyTo: "crates/horizon-sync-protocol/src/device.rs,crates/horizon-hub/src/device.rs,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-ui/src/device_widget/mirror.rs,crates/horizon-ui/src/device_widget/session.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-ui/src/app/sync/reconcile.rs,crates/horizon-ui/src/app/sync/ui.rs"
 ---
 
 # Trust boundary of synced VNC device panels
@@ -28,7 +28,8 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
 - **Frame delivery stays RAM-only and on demand.** `DeviceWatch` caps targets
   at `MAX_DEVICE_WATCH_TARGETS` (`16`), refuses duplicate `(node_id, panel_id)`
   pairs, and clamps width to `[160, 3_840]`, height to `[120, 2_160]`, frame
-  rate to `[1, 15]`, and quality to `[30, 90]`. `aggregate_device_watch_demand`
+  rate to `[1, 15]` for JPEG and `[1, 60]` for H.264 (`MAX_DEVICE_H264_FPS`),
+  and quality to `[30, 90]`. `aggregate_device_watch_demand`
   returns `active_watchers = 0` when no subscriber watches a panel, so unwatched
   panels send zero bytes and use zero encoder CPU. In
   `crates/horizon-hub/src/device.rs`, `DeviceFrameCache` stores either the
@@ -74,7 +75,27 @@ Every `DevicePanelMeta`, `DeviceWatch`, `DeviceWatchDemand`, `DeviceFrame`,
   `active_watchers > 0`. It skips unchanged frames by sequence, dimensions, and
   a deterministic 64-bit word hash, downscales proportionally without upscaling, and steps
   down JPEG quality (and resolution if needed) to stay within
-  `MAX_DEVICE_FRAME_BYTES` (`524_288` bytes). On `horizon-sync-sub`,
+  `MAX_DEVICE_FRAME_BYTES` (`524_288` bytes). When `sync.device_mirror.video_codec`
+  is `auto`, the runtime library is verified and loaded, and demand selects H.264,
+  `H264PanelStream` in `crates/horizon-core/src/sync/device_video/encoder.rs`
+  encodes even-dimension RGBA frames into single-thread constrained baseline
+  Annex B H.264 access units with a forced key frame on stream start, on a rising
+  `key_frame_epoch`, and at least every `90` frames (`H264_KEY_FRAME_INTERVAL`),
+  bumps `stream_id` on restart or size change, retries at lower bitrate or size
+  if an access unit exceeds `524_288` bytes, and drops any frame that still
+  exceeds the cap. `EncodeBudgetController` in
+  `crates/horizon-core/src/sync/device_video/budget.rs` measures moving-average
+  encode time per panel and scales all watched panels down equally (never below
+  `5` fps) when total load exceeds `sync.device_mirror.encode_budget_percent`.
+  `DeviceFrameExporter` publishes each watched panel's budget-adjusted demanded
+  rate through an atomic value on `DeviceSessionBridge` (`0` when unwatched) and
+  clears it when the last watcher leaves, the publisher session ends, or the
+  panel closes. The device widget clamps the effective VNC source rate to `30`
+  fps (`appctl_vnc::ViewOptions.max_fps`), never writes the raised rate into the
+  panel's stored option, and restores the panel's own option when demand clears.
+  The home node decodes no new untrusted wire data on this path; the runtime
+  library loader boundary lives in `docs/review/trust-boundaries/device-video-library.md`.
+  On `horizon-sync-sub`,
   `decode_device_frame_rgb` parses the JPEG header before allocating pixel
   memory, checks header dimensions against `3_840` by `2_160`,
   `MAX_DEVICE_PIXELS` (`8_294_400`), and wire `encoded_width` and

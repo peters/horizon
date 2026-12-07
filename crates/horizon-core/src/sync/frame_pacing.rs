@@ -64,6 +64,15 @@ pub(crate) fn frame_wait(prev_slot: Option<Instant>, now: Instant, interval: Dur
     }
 }
 
+/// The shorter of the waits of two frame sources (a browser page and a device panel),
+/// so that one read wait for each publisher pass keeps the rate of both.
+pub(crate) fn earliest_wait(first: Option<Duration>, second: Option<Duration>) -> Option<Duration> {
+    match (first, second) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (wait, None) | (None, wait) => wait,
+    }
+}
+
 /// Socket read wait for the next publisher pass, clamped below by `MIN_READ_WAIT`.
 pub(crate) fn read_wait(poll: Duration, frame_wait: Option<Duration>) -> Duration {
     frame_wait.map_or(poll, |wait| poll.min(wait)).max(MIN_READ_WAIT)
@@ -79,7 +88,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        FRAME_LOOK_INTERVAL, FRAME_LOOK_WINDOW, MIN_READ_WAIT, due_slot, export_interval, frame_wait,
+        FRAME_LOOK_INTERVAL, FRAME_LOOK_WINDOW, MIN_READ_WAIT, due_slot, earliest_wait, export_interval, frame_wait,
         publisher_read_poll, read_wait,
     };
 
@@ -293,5 +302,22 @@ mod tests {
         let fw = frame_wait(Some(base), after_window, interval);
         assert_eq!(fw, None);
         assert_eq!(read_wait(POLL, fw), POLL);
+    }
+
+    #[test]
+    fn one_read_wait_keeps_the_rate_of_a_browser_page_and_a_device_panel() {
+        let poll = Duration::from_millis(25);
+        let ms = Duration::from_millis;
+        // Each source alone, both together in either order, and neither.
+        assert_eq!(read_wait(poll, earliest_wait(Some(ms(8)), None)), ms(8));
+        assert_eq!(read_wait(poll, earliest_wait(None, Some(ms(12)))), ms(12));
+        assert_eq!(read_wait(poll, earliest_wait(Some(ms(8)), Some(ms(12)))), ms(8));
+        assert_eq!(read_wait(poll, earliest_wait(Some(ms(30)), Some(ms(3)))), ms(3));
+        assert_eq!(read_wait(poll, earliest_wait(None, None)), poll);
+        // A frame that is due now still gets a read wait above zero.
+        assert_eq!(
+            read_wait(poll, earliest_wait(Some(Duration::ZERO), Some(ms(12)))),
+            MIN_READ_WAIT
+        );
     }
 }

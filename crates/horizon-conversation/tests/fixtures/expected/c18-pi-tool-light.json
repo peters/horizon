@@ -1,0 +1,66 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 1,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Please describe the sample parcel.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Please describe the sample parcel.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "kind": "tool",
+      "name": "Read",
+      "argument": "note.txt",
+      "preview": "note.txt"
+    },
+    {
+      "id": 7,
+      "kind": "result",
+      "plainLines": [
+        "Handle with care."
+      ],
+      "rawLines": [
+        "\u001b[0;48;5;188m\u001b[0;38;5;60;48;5;188mHandle with care.\u001b[0;48;5;188m                                              \u001b[0m"
+      ]
+    },
+    {
+      "id": 10,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "The sample parcel is ready.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "The sample parcel is ready.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

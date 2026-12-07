@@ -5,9 +5,9 @@ use crate::{
     DeviceAction, DeviceActionKind, DeviceFrame, DeviceFrameAck, DeviceFrameFormat, DeviceKeyAction, DevicePanelMeta,
     DevicePointerAction, DeviceScrollAction, DeviceTextAction, DeviceWatch, DeviceWatchDemand, DeviceWatchTarget,
     MAX_DEVICE_FPS, MAX_DEVICE_FRAME_BYTES, MAX_DEVICE_FRAMEBUFFER_HEIGHT, MAX_DEVICE_FRAMEBUFFER_WIDTH,
-    MAX_DEVICE_PIXELS, MAX_DEVICE_QUALITY, MAX_DEVICE_SCROLL_DELTA, MAX_DEVICE_TEXT_BYTES, MAX_DEVICE_WATCH_TARGETS,
-    MAX_LABEL_CHARS, MIN_DEVICE_FPS, MIN_DEVICE_FRAMEBUFFER_HEIGHT, MIN_DEVICE_FRAMEBUFFER_WIDTH, MIN_DEVICE_QUALITY,
-    ProtocolValidationError, sanitize_label, validate_sync_id,
+    MAX_DEVICE_H264_FPS, MAX_DEVICE_PIXELS, MAX_DEVICE_QUALITY, MAX_DEVICE_SCROLL_DELTA, MAX_DEVICE_TEXT_BYTES,
+    MAX_DEVICE_WATCH_TARGETS, MAX_LABEL_CHARS, MIN_DEVICE_FPS, MIN_DEVICE_FRAMEBUFFER_HEIGHT,
+    MIN_DEVICE_FRAMEBUFFER_WIDTH, MIN_DEVICE_QUALITY, ProtocolValidationError, sanitize_label, validate_sync_id,
 };
 
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
@@ -51,7 +51,7 @@ pub fn aggregate_device_watch_demand<'a>(
         active_watchers = active_watchers.saturating_add(1);
         max_width = max_width.max(clamp_width(target.max_width));
         max_height = max_height.max(clamp_height(target.max_height));
-        max_fps = max_fps.max(clamp_fps(target.max_fps));
+        max_fps = max_fps.max(clamp_fps_for_format(target.max_fps, target.preferred_format));
         quality = quality.max(clamp_quality(target.quality));
         if target.preferred_format != DeviceFrameFormat::H264 as i32 {
             all_h264 = false;
@@ -72,19 +72,20 @@ pub fn aggregate_device_watch_demand<'a>(
         };
     }
 
+    let format = if all_h264 {
+        DeviceFrameFormat::H264 as i32
+    } else {
+        DeviceFrameFormat::Jpeg as i32
+    };
     DeviceWatchDemand {
         node_id: node_id.to_string(),
         panel_id: panel_id.to_string(),
         active_watchers,
         max_width,
         max_height,
-        max_fps,
+        max_fps: clamp_fps_for_format(max_fps, format),
         quality,
-        format: if all_h264 {
-            DeviceFrameFormat::H264 as i32
-        } else {
-            DeviceFrameFormat::Jpeg as i32
-        },
+        format,
         key_frame_epoch: 0,
     }
 }
@@ -111,9 +112,9 @@ pub(crate) fn sanitize_device_watch(mut watch: DeviceWatch) -> VResult<DeviceWat
         )?;
         target.max_width = clamp_width(target.max_width);
         target.max_height = clamp_height(target.max_height);
-        target.max_fps = clamp_fps(target.max_fps);
-        target.quality = clamp_quality(target.quality);
         target.preferred_format = DeviceFrameFormat::try_from(target.preferred_format).map_or(0, |v| v as i32);
+        target.max_fps = clamp_fps_for_format(target.max_fps, target.preferred_format);
+        target.quality = clamp_quality(target.quality);
     }
     Ok(watch)
 }
@@ -125,7 +126,7 @@ pub(crate) fn sanitize_device_watch_demand(mut demand: DeviceWatchDemand) -> VRe
     if demand.active_watchers > 0 {
         demand.max_width = clamp_width(demand.max_width);
         demand.max_height = clamp_height(demand.max_height);
-        demand.max_fps = clamp_fps(demand.max_fps);
+        demand.max_fps = clamp_fps_for_format(demand.max_fps, demand.format);
         demand.quality = clamp_quality(demand.quality);
     }
     Ok(demand)
@@ -242,8 +243,13 @@ fn clamp_height(h: u32) -> u32 {
     h.clamp(MIN_DEVICE_FRAMEBUFFER_HEIGHT, MAX_DEVICE_FRAMEBUFFER_HEIGHT)
 }
 
-fn clamp_fps(fps: u32) -> u32 {
-    fps.clamp(MIN_DEVICE_FPS, MAX_DEVICE_FPS)
+fn clamp_fps_for_format(fps: u32, format: i32) -> u32 {
+    let max_fps = if format == DeviceFrameFormat::H264 as i32 {
+        MAX_DEVICE_H264_FPS
+    } else {
+        MAX_DEVICE_FPS
+    };
+    fps.clamp(MIN_DEVICE_FPS, max_fps)
 }
 
 fn clamp_quality(q: u32) -> u32 {

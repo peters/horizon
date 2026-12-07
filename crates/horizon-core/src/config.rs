@@ -29,8 +29,8 @@ pub(crate) use presets::{
 };
 pub use remote_hosts::RemoteHostsConfig;
 pub use sync::{
-    MAX_SAVED_HOMES, SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION, SavedHome,
-    SyncConfig, SyncMode, SyncRole, normalize_home_ws_url,
+    DeviceMirrorConfig, DeviceMirrorVideoCodec, MAX_SAVED_HOMES, SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION,
+    SYNC_PROMPT_LABEL_QUESTION, SavedHome, SyncConfig, SyncMode, SyncRole, normalize_home_ws_url,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

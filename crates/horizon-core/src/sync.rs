@@ -52,8 +52,8 @@ pub use self::browser::{
 pub use self::cache::{SyncInputRecord, SyncSubscriberCache};
 pub use self::device::{DeviceFrameDecodeError, SyncDeviceHandle, decode_device_frame_rgb, dispatch_device_action};
 pub use self::device_video::{
-    DeviceVideoLibraryState, OPENH264_LIBRARY_VERSION, OPENH264_VENDOR_HOST, OpenH264LibraryError, PINNED_LIBRARIES,
-    PinnedOpenH264Library,
+    DeviceVideoError, DeviceVideoLibraryState, OPENH264_LIBRARY_VERSION, OPENH264_VENDOR_HOST, OpenH264LibraryError,
+    PINNED_LIBRARIES, PinnedOpenH264Library,
 };
 pub use self::discover::{
     DEFAULT_PROBE_TIMEOUT, DEFAULT_SYNC_DISCOVERY_PORT, DEFAULT_TAILSCALE_CMD_TIMEOUT, DiscoveredHome, DiscoveryReport,
@@ -93,7 +93,9 @@ pub use self::predict::{
     PREDICT_MIN_EXPIRY, PredictGridState, PredictMode, PredictedChar, prediction_expiry, should_show_predictions,
 };
 pub use self::subscriber::SyncSubscriber;
-pub use crate::config::{MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normalize_home_ws_url};
+pub use crate::config::{
+    DeviceMirrorConfig, DeviceMirrorVideoCodec, MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normalize_home_ws_url,
+};
 pub use crate::device::{SyncDeviceActionSink, SyncDeviceMirrorHandle};
 pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
 pub use horizon_sync_protocol::{
@@ -262,6 +264,10 @@ pub struct SyncPublisherConfig {
     pub folder_list_home_dir: Option<PathBuf>,
     /// Read the model catalogs of the local coding agents and publish them (a home sets this).
     pub read_agent_models: bool,
+    /// Home-side VNC device mirroring codec, FPS, height, and CPU budget settings.
+    pub device_mirror: DeviceMirrorConfig,
+    /// Optional Horizon home root where verified runtime codec libraries are stored.
+    pub horizon_root: Option<PathBuf>,
 }
 
 impl fmt::Debug for SyncPublisherConfig {
@@ -295,6 +301,8 @@ impl SyncPublisherConfig {
             panel_file_policy: None,
             folder_list_home_dir: None,
             read_agent_models: false,
+            device_mirror: DeviceMirrorConfig::default(),
+            horizon_root: None,
         }
     }
 
@@ -313,6 +321,9 @@ impl SyncPublisherConfig {
         validate_token_format(&self.bearer_token)?;
         validate_sync_id(&self.device_id, "device_id")?;
         validate_sync_id(&self.node_id, "node_id")?;
+        self.device_mirror
+            .validate()
+            .map_err(|e| SyncPublisherError::HomeConfig(e.to_string()))?;
         Ok(())
     }
 }
@@ -445,10 +456,7 @@ fn validate_ws_endpoint_and_timers(
     Ok(())
 }
 
-/// Delay between writing prompt text (such as `y`, `n`, or a reply) and the
-/// trailing Enter (`\r`) so TUI agents with paste-burst detection (such as
-/// Codex) treat the carriage return as a real submit instead of pasted text.
-pub const PROMPT_SUBMIT_ENTER_DELAY: Duration = Duration::from_millis(250);
+pub use horizon_conversation::composer::PROMPT_SUBMIT_ENTER_DELAY;
 
 /// Splits a trailing carriage return (`\r`) off non-empty prompt input bytes
 /// so the body can be written first and Enter can follow after
@@ -568,6 +576,7 @@ pub(crate) struct PublisherSlot {
     pub(crate) board_action_results: Mutex<VecDeque<InputStatus>>,
     pub(crate) allow_panel_file_fetch: AtomicBool,
     pub(crate) agent_models: Option<agent_models::AgentModelCache>,
+    pub(crate) device_video_library: Arc<device_video::DeviceVideoLibraryManager>,
     pub(crate) stop: AtomicBool,
     pub(crate) condvar: Condvar,
     pub(crate) io_wake: ws_poll::WsWakeSlot,
@@ -652,6 +661,11 @@ impl SyncPublisher {
         config.validate()?;
         let slot = Arc::new(PublisherSlot {
             agent_models: config.read_agent_models.then(agent_models::AgentModelCache::start),
+            device_video_library: Arc::new(device_video::DeviceVideoLibraryManager::new(
+                config.horizon_root.clone(),
+                config.device_mirror.video_codec.allows_h264(),
+                None,
+            )),
             ..PublisherSlot::default()
         });
         slot.allow_panel_file_fetch
@@ -660,6 +674,11 @@ impl SyncPublisher {
         let b = std::thread::Builder::new().name("horizon-sync-pub".into());
         let worker = b.spawn(move || publisher::run_publisher_worker(&config, &bg))?;
         Ok(Self(slot, Some(worker)))
+    }
+
+    #[must_use]
+    pub fn device_video_library_state(&self) -> DeviceVideoLibraryState {
+        self.0.device_video_library.state()
     }
 
     #[must_use]
@@ -759,7 +778,11 @@ pub(crate) fn send_payload(ws: &mut WebSocket<TcpStream>, payload: EnvelopePaylo
         .map_err(|e| SyncPublisherError::WebSocket(Box::new(e)))
 }
 
-pub(crate) fn connect_node_ws(cfg: &SyncPublisherConfig, known: &str) -> PubResult<(WebSocket<TcpStream>, Welcome)> {
+pub(crate) fn connect_node_ws(
+    cfg: &SyncPublisherConfig,
+    known: &str,
+    advertise_device_video: bool,
+) -> PubResult<(WebSocket<TcpStream>, Welcome)> {
     let parsed = Url::parse(&cfg.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
     let addrs = parsed.socket_addrs(|| Some(80))?;
     let init = Err(std::io::Error::new(ErrorKind::AddrNotAvailable, "no hub address"));
@@ -803,6 +826,9 @@ pub(crate) fn connect_node_ws(cfg: &SyncPublisherConfig, known: &str) -> PubResu
         CAPABILITY_PANEL_FILE_TRANSFER_V1.into(),
         CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1.into(),
     ];
+    if advertise_device_video {
+        hello.capabilities.push(CAPABILITY_DEVICE_VIDEO_V1.into());
+    }
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;
 

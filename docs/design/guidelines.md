@@ -810,7 +810,7 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   vertical padding. Note rows render wrapped 12 pt `FG_SOFT` text. Cards lay
   out in a responsive grid of columns at least 460 pt wide with 16 pt gaps up
   to 1680 pt max width (or a single full-width card up to 1100 pt for
-  `Presets`).
+  `Presets` and 760 pt for `Devices`).
 - **Key-binding chip** (settings): 28 pt high monospace 12 pt single-line input
   in a `BG` well with radius 7 and 1 px `BORDER_SUBTLE` stroke. Hover and focus
   use `ACCENT` stroke; invalid bindings use `PALETTE_RED` stroke and text with

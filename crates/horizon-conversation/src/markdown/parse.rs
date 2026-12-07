@@ -649,17 +649,7 @@ fn parse_code_language(info: &str) -> Option<String> {
 
 fn allowed_https_link(dest: &str) -> Option<&str> {
     let trimmed = dest.trim();
-    if trimmed.len() <= "https://".len() || trimmed.len() > DocumentLimits::MAX_TEXT_BYTES {
-        return None;
-    }
-    let prefix = trimmed.get(..8)?;
-    if !prefix.eq_ignore_ascii_case("https://") {
-        return None;
-    }
-    if trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
-        return None;
-    }
-    Some(trimmed)
+    crate::links::is_allowed_link_target(trimmed).then_some(trimmed)
 }
 
 fn parse_asset_ref(dest: &str) -> Option<String> {

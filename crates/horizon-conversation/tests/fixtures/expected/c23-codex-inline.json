@@ -1,0 +1,194 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Please reply about a fictional tide pool. Do not use tools. Write a sentence with North cove in bold, low tide in italics, and reef_map in inline code. Then write two bullet items and two numbered steps, each with a bold lead word and some prose. Do not put the answer inside a code fence.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Please reply about a fictional tide pool. Do not use tools. Write a sentence with ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "North cove",
+                  "style": 1,
+                  "linkURI": null
+                },
+                {
+                  "text": " in bold, ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "low tide",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": " in italics, and ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "reef_map",
+                  "style": 4,
+                  "linkURI": null
+                },
+                {
+                  "text": " in inline code. Then write two bullet items and two numbered steps, each with a bold lead word and some prose. Do not put the answer inside a code fence.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "At low tide, reef_map marks the singing pool in North cove with a tiny bell.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "At ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "low tide",
+                  "style": 2,
+                  "linkURI": null
+                },
+                {
+                  "text": ", ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "reef_map",
+                  "style": 4,
+                  "linkURI": null
+                },
+                {
+                  "text": " marks the singing pool in ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "North cove",
+                  "style": 1,
+                  "linkURI": null
+                },
+                {
+                  "text": " with a tiny bell.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "• Minnows carry green lights beneath their fins.\n• Barnacles chime whenever a minnow brushes past.",
+          "rows": [
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "Minnows",
+                  "style": 1,
+                  "linkURI": null
+                },
+                {
+                  "text": " carry green lights beneath their fins.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "text": "Barnacles",
+                  "style": 1,
+                  "linkURI": null
+                },
+                {
+                  "text": " chime whenever a minnow brushes past.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "1. Follow the green lights to the flat rock at the pool’s edge.\n2. Listen for three low notes as the sea begins to rise.",
+          "rows": [
+            {
+              "marker": "1.",
+              "runs": [
+                {
+                  "text": "Follow",
+                  "style": 1,
+                  "linkURI": null
+                },
+                {
+                  "text": " the green lights to the flat rock at the pool’s edge.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": "2.",
+              "runs": [
+                {
+                  "text": "Listen",
+                  "style": 1,
+                  "linkURI": null
+                },
+                {
+                  "text": " for three low notes as the sea begins to rise.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "Worked for 6s • 22:55",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Worked for 6s • 22:55",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

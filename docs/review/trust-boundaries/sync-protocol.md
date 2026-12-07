@@ -123,7 +123,9 @@ input.
   port, password, or SSH target. `DeviceWatch` caps targets at
   `MAX_DEVICE_WATCH_TARGETS` (`16`), rejects duplicate `(node_id, panel_id)`
   pairs, and clamps width to `[160, 3_840]`, height to `[120, 2_160]`, frame
-  rate to `[1, 15]`, and quality to `[30, 90]`. `DeviceFrame` requires
+  rate to `[1, 15]` for JPEG and `[1, 60]` for H.264 (`MAX_DEVICE_H264_FPS`),
+  and quality to `[30, 90]`. `DeviceWatchDemand` gets the same frame rate bound
+  for its format. `DeviceFrame` requires
   `frame_rev > 0`, framebuffer and encoded dimensions within `3_840` by `2_160`
   and `MAX_DEVICE_PIXELS` (`8_294_400`) with encoded dimensions at most
   framebuffer dimensions, `DeviceFrameFormat::Jpeg`, non-empty data up to

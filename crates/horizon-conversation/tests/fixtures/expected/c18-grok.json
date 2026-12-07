@@ -1,0 +1,143 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Describe the sample parcel and read note.txt.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Describe the sample parcel and read note.txt.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "The sample parcel is ready.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "The sample parcel is ready.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "\u258eHandle with care.\nKeep it dry.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Handle with care.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Keep it dry.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "│ Field │ Value │ │ State │ Ready │",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "│ Field │ Value │ │ State │ Ready │",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "kind": "tool",
+      "name": "Read",
+      "argument": "note.txt",
+      "preview": "note.txt"
+    },
+    {
+      "id": 11,
+      "kind": "result",
+      "plainLines": [
+        "Handle with care."
+      ],
+      "rawLines": [
+        " \u001b[32mHandle with care.\u001b[0m"
+      ]
+    },
+    {
+      "id": 13,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "Done checking note.txt:",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Done checking note.txt:",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "\u258eQuoted follow-up stays in reply.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Quoted follow-up stays in reply.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

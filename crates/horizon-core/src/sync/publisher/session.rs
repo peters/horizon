@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{EnvelopePayload, LineLogBatch, Ping, ScreenSnapshot};
 
+use super::super::device::device_video_advert_is_stale;
 use super::super::frame_pacing::{publisher_read_poll, read_wait};
 use super::super::output_coalesce::CoalesceDecision;
 use super::super::ws_poll::WsPoll;
@@ -19,8 +20,9 @@ pub(super) fn run_session(
     slot: &PublisherSlot,
     rt: &mut PublisherRuntime,
     sync_wake: &SyncWakeFn,
-) {
-    let Ok(mut ws_poll) = WsPoll::new(ws) else { return };
+    advertised_device_video: bool,
+) -> bool {
+    let Ok(mut ws_poll) = WsPoll::new(ws) else { return false };
     let _wake_guard = slot.io_wake.attach(ws_poll.waker());
     let mut ctx = SessionCtx {
         ws,
@@ -31,6 +33,7 @@ pub(super) fn run_session(
     };
     let (mut last_rx, mut last_ping, mut seq) = (Instant::now(), Instant::now(), 0u64);
     let grace = Instant::now() + cfg.hello_timeout.min(Duration::from_millis(250));
+    let mut reconnect_now = false;
     while !slot.is_stopped() && last_rx.elapsed() < cfg.silence_timeout {
         if last_ping.elapsed() >= cfg.ping_interval {
             (seq, last_ping) = (seq.saturating_add(1), Instant::now());
@@ -62,6 +65,15 @@ pub(super) fn run_session(
         } else {
             Some(grace)
         };
+        let can_encode_video = cfg.device_mirror.video_codec.allows_h264() && slot.device_video_library.is_ready();
+        if device_video_advert_is_stale(advertised_device_video, can_encode_video) {
+            tracing::info!(
+                can_encode_video,
+                "H.264 encoder state changed; reconnecting publisher once to advertise the current capabilities"
+            );
+            reconnect_now = true;
+            break;
+        }
         if hit_would_block && !slot.is_stopped() {
             let wait = next_poll_timeout(&ctx, last_ping, last_rx, next_wake);
             if !wait.is_zero() {
@@ -70,6 +82,7 @@ pub(super) fn run_session(
         }
     }
     WsPoll::restore_blocking(ctx.ws);
+    reconnect_now
 }
 
 fn next_poll_timeout(
@@ -92,9 +105,9 @@ fn next_poll_timeout(
         || ctx.rt.device_exporter.has_active_watchers()
         || ctx.rt.folder_lists.has_in_flight()
     {
-        // A watched browser panel paces its frames on its own schedule (`frame_pacing`):
-        // wait no longer than the time to its next due frame.
-        let frame_wait = ctx.rt.browser_exporter.next_frame_wait(now);
+        // A watched browser panel or H.264 device panel paces its frames on its own
+        // schedule (`frame_pacing`): wait no longer than the time to its next due frame.
+        let frame_wait = ctx.next_frame_wait(now);
         wait = wait.min(read_wait(publisher_read_poll(ctx.cfg.poll_interval), frame_wait));
     }
     if !ctx.slot.board_action_results_lock().is_empty() {

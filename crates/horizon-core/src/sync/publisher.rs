@@ -24,6 +24,7 @@ use super::agent_models::AgentModelCache;
 use super::browser::BrowserFrameExporter;
 use super::device::{DeviceFrameExporter, dispatch_device_action};
 use super::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, FolderListNodeService};
+use super::frame_pacing::earliest_wait;
 use super::output_coalesce::OutputCoalescer;
 use super::panel_file::PanelFileNodeService;
 use super::ws_poll::WsPoll;
@@ -262,7 +263,10 @@ impl PublisherRuntime {
 pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<PublisherSlot>) {
     let fold = cfg.node_id.bytes().fold(0u64, |a, b| a.rotate_left(5) ^ u64::from(b));
     let (mut delay, mut rng) = (cfg.reconnect_min, (now_ms() ^ fold) | 1);
-    let mut rt = PublisherRuntime::default();
+    let mut rt = PublisherRuntime {
+        device_exporter: DeviceFrameExporter::new(cfg.device_mirror, std::sync::Arc::clone(&slot.device_video_library)),
+        ..PublisherRuntime::default()
+    };
     if let Some(policy) = &cfg.panel_file_policy {
         rt.panel_files = PanelFileNodeService::new(policy.clone());
     }
@@ -276,16 +280,24 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
 
     while !slot.is_stopped() {
         let known = rt.store_id.clone().unwrap_or_default();
-        match connect_node_ws(cfg, &known) {
+        let advertise_device_video =
+            cfg.device_mirror.video_codec.allows_h264() && slot.device_video_library.is_ready();
+        match connect_node_ws(cfg, &known, advertise_device_video) {
             Ok((mut ws, welcome)) => {
                 let connected_at = Instant::now();
                 slot.set_status(true, None);
                 rt.on_welcome(&welcome);
-                session::run_session(&mut ws, cfg, slot, &mut rt, &sync_wake);
+                let reconnect_now =
+                    session::run_session(&mut ws, cfg, slot, &mut rt, &sync_wake, advertise_device_video);
+                rt.device_exporter.reset();
                 slot.set_online(false);
                 let _ = ws.close(None);
                 if slot.is_stopped() {
                     return;
+                }
+                if reconnect_now {
+                    delay = cfg.reconnect_min;
+                    continue;
                 }
                 if connected_at.elapsed() >= cfg.reconnect_min {
                     delay = cfg.reconnect_min;
@@ -417,6 +429,15 @@ impl SessionCtx<'_> {
             }
         }
         (true, next_wake)
+    }
+
+    /// The time until the publisher must look at a browser page or an H.264 device panel
+    /// again, so that a stream keeps its frame rate. `None` gives the usual poll time.
+    fn next_frame_wait(&self, now: Instant) -> Option<Duration> {
+        earliest_wait(
+            self.rt.browser_exporter.next_frame_wait(now),
+            self.rt.device_exporter.next_h264_frame_due_in(now),
+        )
     }
 
     fn read_inbound_step(&mut self, last_rx: &mut Instant) -> (bool, bool) {

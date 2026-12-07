@@ -1,0 +1,77 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Add local caching for the panel mirror so reconnects stay fast.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Add local caching for the panel mirror so reconnects stay fast.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "I checked the storage layer and found two clean ways to keep cached mirror snapshots on disk before I write the code.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "I checked the storage layer and found two clean ways to keep cached mirror snapshots on disk before I write the code.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "kind": "question",
+      "questionState": "parsed",
+      "form": {
+        "tabs": [],
+        "question": "Which storage backend should we use for the local mirror cache?",
+        "options": [
+          {
+            "number": 1,
+            "label": "SQLite (Recommended)",
+            "description": "Embedded database with fast indexed reads and atomic writes.",
+            "isChecked": false
+          },
+          {
+            "number": 2,
+            "label": "JSON file store",
+            "description": "Plain files on disk, easy to inspect by hand during debugging.",
+            "isChecked": false
+          }
+        ],
+        "otherOptionNumber": 3,
+        "submitOptionNumber": null,
+        "isMultiSelect": false,
+        "cursorNumber": 1,
+        "review": null
+      }
+    }
+  ]
+}

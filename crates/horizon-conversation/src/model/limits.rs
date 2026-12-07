@@ -84,6 +84,8 @@ pub enum DocumentError {
     TooManyTableRows { count: usize, max: usize },
     #[error("heading level {level} is outside 1..=6")]
     InvalidHeadingLevel { level: u8 },
+    #[error("inline link target is not an allowed https URL")]
+    InvalidLinkTarget,
 }
 
 /// Validated builder for [`ConversationDocument`].
@@ -312,6 +314,9 @@ fn validate_inlines(inlines: &[Inline]) -> Result<(), DocumentError> {
         check_text_len("inline.text", &inline.text, DocumentLimits::MAX_TEXT_BYTES)?;
         if let Some(link) = &inline.link {
             check_text_len("inline.link", link, DocumentLimits::MAX_TEXT_BYTES)?;
+            if !crate::links::is_allowed_link_target(link) {
+                return Err(DocumentError::InvalidLinkTarget);
+            }
         }
     }
     Ok(())
@@ -594,5 +599,65 @@ mod tests {
             InlineStyle::from_bits_truncate(0xFF),
             InlineStyle::BOLD | InlineStyle::ITALIC | InlineStyle::CODE | InlineStyle::STRIKETHROUGH
         );
+    }
+
+    #[test]
+    fn validate_rejects_disallowed_link_targets_and_accepts_clean_https() {
+        let valid_doc = ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![Block {
+                id: BlockId(1),
+                body: BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
+                    text: "docs".to_owned(),
+                    style: InlineStyle::NONE,
+                    link: Some("HTTPS://example.com/guide".to_owned()),
+                }])]),
+            }],
+            status: None,
+            revision: 1,
+        };
+        assert_eq!(valid_doc.validate(), Ok(()));
+
+        let bad_links = [
+            "http://example.com",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://",
+            "https:///empty-host",
+            "https://example.com/a b",
+            "https://example.com/\u{0085}x",
+            "https://example.com/\u{202E}x",
+            "https://example.com/\u{200B}x",
+            "https://example.com/\u{FEFF}x",
+        ];
+        for bad in bad_links {
+            let doc = ConversationDocument {
+                has_conversation_form: true,
+                blocks: vec![Block {
+                    id: BlockId(2),
+                    body: BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
+                        text: "bad".to_owned(),
+                        style: InlineStyle::NONE,
+                        link: Some(bad.to_owned()),
+                    }])]),
+                }],
+                status: None,
+                revision: 1,
+            };
+            assert_eq!(
+                doc.validate(),
+                Err(DocumentError::InvalidLinkTarget),
+                "bad link {bad:?} must fail validate"
+            );
+            let mut builder = ConversationDocumentBuilder::new(1);
+            let builder_err = builder
+                .push_block(doc.blocks[0].clone())
+                .expect_err("bad link must fail builder");
+            assert_eq!(
+                builder_err,
+                DocumentError::InvalidLinkTarget,
+                "bad link {bad:?} must fail builder"
+            );
+        }
     }
 }

@@ -1,5 +1,5 @@
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Callback invoked when a [`DeviceFrameSlot`] receives or clears a frame.
@@ -217,6 +217,7 @@ pub struct DeviceSessionBridge {
     frame_slot: Arc<DeviceFrameSlot>,
     live: Mutex<Option<LiveDeviceSource>>,
     input_dispatcher: Mutex<Option<DeviceInputDispatcher>>,
+    sync_demanded_fps: AtomicU32,
 }
 
 impl Default for DeviceSessionBridge {
@@ -237,6 +238,7 @@ impl fmt::Debug for DeviceSessionBridge {
             .field("frame_slot", &self.frame_slot)
             .field("has_live_source", &has_live_source)
             .field("has_input_dispatcher", &has_input_dispatcher)
+            .field("sync_demanded_fps", &self.sync_demanded_fps())
             .finish()
     }
 }
@@ -248,6 +250,7 @@ impl DeviceSessionBridge {
             frame_slot: Arc::new(DeviceFrameSlot::new()),
             live: Mutex::new(None),
             input_dispatcher: Mutex::new(None),
+            sync_demanded_fps: AtomicU32::new(0),
         }
     }
 
@@ -312,6 +315,19 @@ impl DeviceSessionBridge {
     #[must_use]
     pub fn frame_slot(&self) -> &Arc<DeviceFrameSlot> {
         &self.frame_slot
+    }
+
+    /// Record the frame rate (in frames per second) demanded by active sync watchers,
+    /// or `0` when no watcher is active.
+    pub fn set_sync_demanded_fps(&self, fps: u32) {
+        self.sync_demanded_fps.store(fps, Ordering::Release);
+    }
+
+    /// Return the frame rate (in frames per second) demanded by active sync watchers,
+    /// or `0` when no watcher is active.
+    #[must_use]
+    pub fn sync_demanded_fps(&self) -> u32 {
+        self.sync_demanded_fps.load(Ordering::Acquire)
     }
 }
 
@@ -474,5 +490,15 @@ mod tests {
 
         bridge.detach_live_source();
         assert!(!bridge.dispatch_input(cmd));
+    }
+
+    #[test]
+    fn session_bridge_tracks_sync_demanded_fps() {
+        let bridge = DeviceSessionBridge::new();
+        assert_eq!(bridge.sync_demanded_fps(), 0);
+        bridge.set_sync_demanded_fps(30);
+        assert_eq!(bridge.sync_demanded_fps(), 30);
+        bridge.set_sync_demanded_fps(0);
+        assert_eq!(bridge.sync_demanded_fps(), 0);
     }
 }

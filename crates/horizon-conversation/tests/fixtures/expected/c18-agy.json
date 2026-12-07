@@ -1,0 +1,156 @@
+{
+  "hasConversationForm": true,
+  "status": null,
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "/plan Text only, no planning or tools. Please answer in Markdown using a quote for exactly Handle with care. followed by the normal paragraph Sample inspection complete.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "/plan Text only, no planning or tools. Please answer in Markdown using a quote for",
+                  "style": 1,
+                  "linkURI": null
+                },
+                {
+                  "text": " ",
+                  "style": 0,
+                  "linkURI": null
+                },
+                {
+                  "text": "exactly Handle with care. followed by the normal paragraph Sample inspection complete.",
+                  "style": 1,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "\u258eHandle with care.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Handle with care.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "Sample inspection complete.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Sample inspection complete.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Check note.txt and update sample.txt.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Check note.txt and update sample.txt.",
+                  "style": 1,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "kind": "tool",
+      "name": "Explored",
+      "argument": "1 file (note.txt)",
+      "preview": "1 file (note.txt)"
+    },
+    {
+      "id": 13,
+      "kind": "result",
+      "plainLines": [
+        "Handle with care."
+      ],
+      "rawLines": [
+        "Handle with care."
+      ]
+    },
+    {
+      "id": 14,
+      "kind": "tool",
+      "name": "Edited",
+      "argument": "1 file (sample.txt)",
+      "preview": "1 file (sample.txt)"
+    },
+    {
+      "id": 16,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "Updated sample.txt with the note:",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Updated sample.txt with the note:",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "text": "\u258eKeep it dry.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Keep it dry.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

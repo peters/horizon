@@ -5,8 +5,8 @@ use horizon_core::remote_browser_credential::CredentialWorkbench;
 
 use super::menu::{self, SettingsTab};
 use super::{
-    SETTINGS_PANEL_ID, SettingsAction, SettingsEditor, bar, general, panel_rect, presets, remote_browsers,
-    remote_recovery, routes, secrets, shortcuts, widgets, yaml_editor,
+    SETTINGS_PANEL_ID, SettingsAction, SettingsEditor, bar, general, panel_rect, presets, remote_browsers, secrets,
+    shortcuts, widgets, yaml_editor,
 };
 use crate::theme;
 
@@ -190,7 +190,7 @@ fn render_content_pane(
                     #[cfg(target_os = "linux")]
                     editor.remote_devices.render(ui);
                     #[cfg(not(target_os = "linux"))]
-                    super::dim_label(ui, "Apple TV casting is currently available on Linux.");
+                    render_non_linux_devices_card(ui);
                 }
                 tab => render_gui_tab(
                     ui,
@@ -240,23 +240,30 @@ fn render_gui_tab(
         SettingsTab::Agents => general::render_agents(ui, config),
         SettingsTab::Shortcuts => shortcuts::render(ui, config),
         SettingsTab::Presets => presets::render(ui, config),
-        SettingsTab::RemoteBrowsers => {
-            remote_recovery::render(ui, allocations);
-            let browsers_changed = remote_browsers::render(
-                ui,
-                config,
-                credentials,
-                credential_inputs,
-                portable_profile,
-                provider_usage,
-            );
-            let routes_changed = routes::render(ui, config);
-            browsers_changed || routes_changed
-        }
+        SettingsTab::RemoteBrowsers => remote_browsers::render(
+            ui,
+            config,
+            credentials,
+            credential_inputs,
+            portable_profile,
+            provider_usage,
+            allocations,
+        ),
         SettingsTab::Secrets => secrets::render(ui, config, named_secrets, secret_inputs),
         SettingsTab::Advanced | SettingsTab::RemoteDevices => return,
     };
     if changed && let Ok(yaml) = config.to_yaml() {
         *buffer = yaml;
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn render_non_linux_devices_card(ui: &mut egui::Ui) {
+    let content_width = ui.available_width().clamp(1.0, 760.0);
+    ui.allocate_ui_with_layout(Vec2::new(content_width, 0.0), Layout::top_down(Align::LEFT), |ui| {
+        ui.set_width(content_width);
+        widgets::card(ui, "PAIRED DEVICES", None, |ui, scope| {
+            scope.note_row(ui, "Apple TV casting is currently available on Linux.");
+        });
+    });
 }

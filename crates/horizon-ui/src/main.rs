@@ -9,6 +9,10 @@ mod browser_widget;
 mod clipboard_image;
 mod command_palette;
 mod command_registry;
+#[allow(dead_code)]
+mod conversation_composer;
+#[allow(dead_code)]
+mod conversation_view;
 mod desktop_profile;
 mod device_widget;
 mod dir_picker;

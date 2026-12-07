@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     CAPABILITY_DEVICE_VIDEO_V1, DeviceFrame, DeviceFrameAck, DeviceFrameFormat, DeviceWatch, DeviceWatchDemand,
-    DeviceWatchTarget, EnvelopePayload, MAX_DEVICE_HUB_FRAME_BYTES, aggregate_device_watch_demand,
+    DeviceWatchTarget, EnvelopePayload, MAX_DEVICE_FPS, MAX_DEVICE_HUB_FRAME_BYTES, MIN_DEVICE_FPS,
+    aggregate_device_watch_demand,
 };
 
 use crate::browser::PanelKey;
@@ -625,6 +626,7 @@ fn aggregate_demand_for_key(st: &HubState, key: &PanelKey) -> DeviceWatchDemand 
             .is_some_and(|slot| slot.capabilities.contains(CAPABILITY_DEVICE_VIDEO_V1));
         if !all_watchers_video_capable || !owner_video_capable {
             demand.format = DeviceFrameFormat::Jpeg as i32;
+            demand.max_fps = demand.max_fps.clamp(MIN_DEVICE_FPS, MAX_DEVICE_FPS);
         }
         demand.key_frame_epoch = if demand.format == DeviceFrameFormat::H264 as i32 {
             st.device_key_frames.get(key).map_or(0, |kf| kf.epoch)

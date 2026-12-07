@@ -1,0 +1,394 @@
+//! Table and single-column frame normalization shared across agent formats.
+
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
+
+use super::TABLE_RULE;
+use crate::reader::common::trim_spaces;
+use crate::reader::input::{ReaderLimits, StyleRun, TerminalLine, find_line_runs};
+use crate::reader::raw::RawParagraph;
+
+fn is_rule_glyph(ch: char) -> bool {
+    matches!(ch, '─' | '━' | '═')
+}
+
+fn is_junction_glyph(ch: char) -> bool {
+    matches!(ch, '┬' | '┴' | '┼' | '╪')
+}
+
+fn is_table_glyph(ch: char) -> bool {
+    is_rule_glyph(ch) || is_junction_glyph(ch) || matches!(ch, '┌' | '┐' | '└' | '┘' | '├' | '┤' | '╞' | '╡' | ' ')
+}
+
+/// Result of normalizing single-column frames and tables across `0..end`.
+pub(crate) struct NormalizedTables {
+    pub lines: Vec<String>,
+    pub linked: HashMap<usize, RawParagraph>,
+    pub in_table: HashSet<usize>,
+}
+
+/// Return `true` when `line` is a horizontal table rule (boxed or space-aligned).
+#[must_use]
+pub(crate) fn is_table_rule(line: &str) -> bool {
+    let t = trim_spaces(line);
+    if t.len() < 3 {
+        return false;
+    }
+    let mut char_count = 0usize;
+    let mut has_rule = false;
+    let mut has_junction = false;
+    let mut groups = 0usize;
+    let mut in_group = false;
+    for ch in t.chars() {
+        if !is_table_glyph(ch) {
+            return false;
+        }
+        char_count += 1;
+        if is_rule_glyph(ch) {
+            has_rule = true;
+        } else if is_junction_glyph(ch) {
+            has_junction = true;
+        }
+        if ch == ' ' {
+            in_group = false;
+        } else if !in_group {
+            groups += 1;
+            in_group = true;
+        }
+    }
+    char_count >= 3 && has_rule && (has_junction || groups >= 2)
+}
+
+/// Normalize single-column frames and tables in `lines[..end]`.
+///
+/// Table rows become `| cell | cell |` and rule rows become [`TABLE_RULE`].
+#[must_use]
+pub(crate) fn mark_tables_and_frames(
+    mut lines: Vec<String>,
+    terminal_lines: &[TerminalLine],
+    end: usize,
+) -> NormalizedTables {
+    let marked: Vec<(usize, String)> = (0..end)
+        .filter_map(|i| {
+            let rest = lines[i].strip_prefix("● ").or_else(|| lines[i].strip_prefix("⏺ "))?;
+            if is_table_rule(rest) {
+                let prefix: String = lines[i].chars().take(2).collect();
+                Some((i, prefix))
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    for (i, _) in &marked {
+        if let Some(rest) = lines[*i].strip_prefix("● ").or_else(|| lines[*i].strip_prefix("⏺ ")) {
+            lines[*i] = format!("  {rest}");
+        }
+    }
+
+    let mut out: Option<Vec<String>> = None;
+    let first_text = lines.iter().position(|s| !s.is_empty()).unwrap_or(end);
+    let mut top = first_text.saturating_add(1);
+    while top < end {
+        let Some(close) = frame_close(&lines, top, end) else {
+            top += 1;
+            continue;
+        };
+        let target = out.get_or_insert_with(|| lines.clone());
+        target[top].clear();
+        target[close].clear();
+        for row in (top + 1)..close {
+            let lead_len = lines[row].bytes().take_while(|&b| b == b' ').count();
+            let lead = &lines[row][..lead_len];
+            let trimmed = trim_spaces(&lines[row]);
+            let after_left = trimmed.strip_prefix('│').map_or(trimmed, trim_spaces);
+            let inner = after_left.strip_suffix('│').map_or(after_left, trim_spaces);
+            target[row] = format!("{lead}{inner}");
+        }
+        top = close + 1;
+    }
+
+    let mut in_table = HashSet::new();
+    let mut linked = HashMap::new();
+    for rule in 0..end {
+        if in_table.contains(&rule) || !is_table_rule(&lines[rule]) {
+            continue;
+        }
+        let boxed = lines[rule].chars().any(is_junction_glyph);
+        let outer_bordered = boxed
+            && trim_spaces(&lines[rule])
+                .chars()
+                .next()
+                .is_some_and(|ch| matches!(ch, '┌' | '├' | '└' | '╞'));
+        let starts = if boxed {
+            Vec::new()
+        } else {
+            rule_group_starts(&lines[rule])
+        };
+
+        let mut lo = rule;
+        let mut hi = rule;
+        while lo > 0 && !in_table.contains(&(lo - 1)) && is_table_row(&lines[lo - 1], boxed, outer_bordered, &starts) {
+            lo -= 1;
+        }
+        while hi + 1 < end && is_table_row(&lines[hi + 1], boxed, outer_bordered, &starts) {
+            hi += 1;
+        }
+
+        for idx in lo..=hi {
+            in_table.insert(idx);
+        }
+        let mut rows: Vec<Option<Vec<RawParagraph>>> = (lo..=hi)
+            .map(|i| table_cells(&lines[i], &terminal_lines[i], if boxed { None } else { Some(&starts) }))
+            .collect();
+        if boxed {
+            merge_wrapped_rows(&mut rows);
+        }
+        let target = out.get_or_insert_with(|| lines.clone());
+        emit_table_rows(&lines, lo..=hi, rows, target, &mut linked);
+    }
+
+    let mut final_lines = out.unwrap_or(lines);
+    for (i, prefix) in marked {
+        let rest: String = final_lines[i].chars().skip(2).collect();
+        final_lines[i] = format!("{prefix}{rest}");
+    }
+
+    NormalizedTables {
+        lines: final_lines,
+        linked,
+        in_table,
+    }
+}
+
+fn emit_table_rows(
+    plain: &[String],
+    range: std::ops::RangeInclusive<usize>,
+    rows: Vec<Option<Vec<RawParagraph>>>,
+    out: &mut [String],
+    linked: &mut HashMap<usize, RawParagraph>,
+) {
+    let mut emitted_data_rows = 0usize;
+    for (i, cells) in range.zip(rows) {
+        let lead_len = plain[i].bytes().take_while(|&b| b == b' ').count();
+        let lead = &plain[i][..lead_len];
+        let Some(cells) = cells else {
+            if emitted_data_rows < ReaderLimits::MAX_TABLE_ROWS {
+                out[i] = format!("{lead}{TABLE_RULE}");
+            } else {
+                out[i].clear();
+            }
+            continue;
+        };
+        if emitted_data_rows >= ReaderLimits::MAX_TABLE_ROWS {
+            out[i].clear();
+            continue;
+        }
+        emitted_data_rows += 1;
+        let mut row = RawParagraph::plain("| ");
+        for (column, cell) in cells.into_iter().enumerate() {
+            row.append(cell, if column == 0 { "" } else { " | " });
+        }
+        row.append(RawParagraph::plain(" |"), "");
+        out[i] = format!("{lead}{}", row.text);
+        if row.has_links() {
+            linked.insert(i, row);
+        }
+    }
+}
+
+fn is_table_row(line: &str, boxed: bool, outer_bordered: bool, starts: &[usize]) -> bool {
+    let trimmed_left = line.trim_start_matches(' ');
+    if trimmed_left.is_empty() {
+        return false;
+    }
+    if is_table_rule(line) {
+        return true;
+    }
+    if boxed {
+        if outer_bordered {
+            let trimmed = trim_spaces(trimmed_left);
+            return trimmed.starts_with(['│', '┃'])
+                && trimmed.ends_with(['│', '┃'])
+                && trimmed.chars().skip(1).any(|c| c == '│' || c == '┃');
+        }
+        return trimmed_left.chars().skip(1).any(|c| c == '│' || c == '┃');
+    }
+    let chars: Vec<char> = line.chars().collect();
+    starts
+        .iter()
+        .skip(1)
+        .all(|&s| s >= 2 && s < chars.len() && chars[s - 1] == ' ' && chars[s - 2] == ' ')
+}
+
+fn frame_close(lines: &[String], top: usize, end: usize) -> Option<usize> {
+    let is_edge = |line: &str, left: &[char], right: &[char]| -> bool {
+        let t = trim_spaces(line);
+        let mut chars = t.chars();
+        let Some(first) = chars.next() else {
+            return false;
+        };
+        let Some(last) = chars.next_back() else {
+            return false;
+        };
+        if !left.contains(&first) || !right.contains(&last) {
+            return false;
+        }
+        let mut middle_count = 0usize;
+        for ch in chars {
+            if ch != '─' {
+                return false;
+            }
+            middle_count += 1;
+        }
+        middle_count >= 3
+    };
+
+    if !is_edge(&lines[top], &['╭', '┌'], &['╮', '┐']) {
+        return None;
+    }
+    let limit = end.min(top + 80);
+    for (row, line) in lines.iter().enumerate().take(limit).skip(top + 1) {
+        if is_edge(line, &['╰', '└'], &['╯', '┘']) {
+            return Some(row);
+        }
+        if !trim_spaces(line).starts_with('│') {
+            return None;
+        }
+    }
+    None
+}
+
+fn merge_wrapped_rows(rows: &mut [Option<Vec<RawParagraph>>]) {
+    if rows.len() < 3 {
+        return;
+    }
+    let inner_rules = rows[1..rows.len() - 1].iter().filter(|r| r.is_none()).count();
+    if inner_rules < 2 {
+        return;
+    }
+    let mut start = 0;
+    while start < rows.len() {
+        let stop = rows[start..]
+            .iter()
+            .position(Option::is_none)
+            .map_or(rows.len(), |rel| start + rel);
+        if stop - start > 1 {
+            let width = rows[start..stop]
+                .iter()
+                .filter_map(|r| r.as_ref().map(Vec::len))
+                .max()
+                .unwrap_or(0);
+            let mut merged: Vec<RawParagraph> = (0..width).map(|_| RawParagraph::plain("")).collect();
+            for row in &mut rows[start..stop] {
+                if let Some(line) = row.take() {
+                    for (index, cell) in line.into_iter().enumerate() {
+                        if !cell.text.is_empty()
+                            && let Some(target) = merged.get_mut(index)
+                        {
+                            let sep = if target.text.is_empty() { "" } else { " " };
+                            target.append(cell, sep);
+                        }
+                    }
+                }
+            }
+            rows[start] = Some(merged);
+            for slot in &mut rows[start + 1..stop] {
+                *slot = None;
+            }
+        }
+        start = stop + 1;
+    }
+}
+
+fn rule_group_starts(line: &str) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut previous = ' ';
+    for (i, ch) in line.chars().enumerate() {
+        if is_rule_glyph(ch) && previous == ' ' {
+            starts.push(i);
+        }
+        previous = ch;
+    }
+    starts
+}
+
+fn table_cells(line: &str, terminal_line: &TerminalLine, starts: Option<&[usize]>) -> Option<Vec<RawParagraph>> {
+    if is_table_rule(line) {
+        return None;
+    }
+    let mut cell_slices: Vec<(usize, &str)> = Vec::new();
+    if let Some(starts) = starts {
+        let mut char_offsets: Vec<usize> = line.char_indices().map(|(b, _)| b).collect();
+        char_offsets.push(line.len());
+        let last_idx = char_offsets.len() - 1;
+        for (k, &start_char) in starts.iter().take(ReaderLimits::MAX_TABLE_COLUMNS).enumerate() {
+            let next_char = starts.get(k + 1).copied().unwrap_or(last_idx).min(last_idx);
+            let s_byte = char_offsets[start_char.min(next_char)];
+            let e_byte = char_offsets[next_char];
+            cell_slices.push((s_byte, &line[s_byte..e_byte]));
+        }
+    } else {
+        // Keep at most MAX_TABLE_COLUMNS + 2 raw segments (leading/trailing border margin + columns).
+        let max_segments = ReaderLimits::MAX_TABLE_COLUMNS + 2;
+        let mut start = 0;
+        let mut truncated = false;
+        for (idx, ch) in line.char_indices() {
+            if ch == '│' || ch == '┃' {
+                cell_slices.push((start, &line[start..idx]));
+                start = idx + ch.len_utf8();
+                if cell_slices.len() >= max_segments {
+                    truncated = true;
+                    break;
+                }
+            }
+        }
+        if !truncated {
+            cell_slices.push((start, &line[start..]));
+        }
+        if cell_slices.first().is_some_and(|(_, s)| s.bytes().all(|b| b == b' ')) {
+            cell_slices.remove(0);
+        }
+        if !truncated && cell_slices.last().is_some_and(|(_, s)| s.bytes().all(|b| b == b' ')) {
+            cell_slices.pop();
+        }
+        if cell_slices.len() > ReaderLimits::MAX_TABLE_COLUMNS {
+            cell_slices.truncate(ReaderLimits::MAX_TABLE_COLUMNS);
+        }
+    }
+
+    let (match_start, mut run_slice): (usize, &[StyleRun]) = if terminal_line.has_links() {
+        find_line_runs(line, terminal_line, None).unwrap_or((0, &[]))
+    } else {
+        (0, &[])
+    };
+    Some(
+        cell_slices
+            .into_iter()
+            .map(|(offset, slice)| RawParagraph::from_table_cell(slice, offset, match_start, &mut run_slice))
+            .collect(),
+    )
+}
+
+/// Clamp a raw pipe-delimited table row (`| c1 | c2 | ...`) to at most
+/// [`ReaderLimits::MAX_TABLE_COLUMNS`] columns.
+#[must_use]
+pub(crate) fn clamp_pipe_table_columns(line: &str) -> Cow<'_, str> {
+    if line == TABLE_RULE || !line.starts_with('|') {
+        return Cow::Borrowed(line);
+    }
+    let mut pipes = 0usize;
+    let max_pipes = ReaderLimits::MAX_TABLE_COLUMNS + 1;
+    for (idx, b) in line.bytes().enumerate() {
+        if b == b'|' {
+            pipes += 1;
+            if pipes == max_pipes {
+                if idx + 1 == line.len() {
+                    return Cow::Borrowed(line);
+                }
+                return Cow::Owned(line[..=idx].to_owned());
+            }
+        }
+    }
+    Cow::Borrowed(line)
+}

@@ -521,7 +521,7 @@ traffic through a proxy that the person configured, while other panels stay
 direct. The person names the routes in the Horizon settings (`browser_routes`,
 for example `fintermac` = `socks5://127.0.0.1:1080`); agents see and pass the
 names only, never a proxy address. The person edits the routes in Settings,
-General, `Browser network routes`, and picks the route of a panel in its
+Browsers, `Browser network routes`, and picks the route of a panel in its
 toolbar (next to the engine picker) or in the `Network route` item of its panel
 menu; `browser_list` shows a route that the person picked too.
 

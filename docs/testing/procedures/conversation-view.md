@@ -99,7 +99,22 @@ that names the design.
   of two items, a quote, a table of three rows and a Rust code block of five
   lines.` Result: each of the six parts shows as its own block type.
 
+- **CV-17** In the checkout, run
+  `cargo nextest run -p horizon-conversation --test reader_fixtures`. Result:
+  the run passes. The output of `--no-capture` gives the number of recorded
+  terminal captures that the reader read to the recorded result, and the
+  number that it skipped.
+
 ### 6.3 Drawing
+
+You can run the standalone gallery before full panel integration:
+
+```bash
+cargo run -p horizon-ui --example conversation_gallery -- --theme dark --width 1280 --height 900
+```
+
+Use `--theme light` for the light theme and `--width 1920` for a wide window.
+Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 
 - **CV-20** Put the window beside the design page, in the dark theme and in
   the light theme. Result: the person bubble, prose, headings, lists, quotes,
@@ -145,7 +160,8 @@ that names the design.
 - **CV-36** During a long turn, click the stop button. Result: the agent
   stops the turn.
 - **CV-37** With an empty field, press `Shift+Tab`. Result: the agent changes
-  its mode. Type a word and press `Esc`. Result: the agent gets no key.
+  its mode. Type a word and press `Esc`. Result: the agent gets no key. Press
+  `Ctrl+Escape`. Result: the composer gives keyboard focus back to the panel.
 - **CV-38** Ask the agent to run `ls` in a mode that asks for permission.
   Result: a card shows the full command. Press `1`. Result: the command runs.
   Do the task again with **Deny**.
@@ -180,6 +196,10 @@ board for the run before and the run after.
   it with a script. Result: no frame above the frame budget.
 - **CV-53** Move the pointer over the empty canvas with a script for 20
   seconds. Result: no conversation span in the trace.
+- **CV-54** In the checkout, run
+  `cargo nextest run --release -p horizon-conversation --test reader_fixtures -- timing_budget`.
+  Result: the run passes. In a release build the test fails if one reader
+  pass of 2,000 lines takes 5 ms or more.
 
 ### 6.7 Away devices
 

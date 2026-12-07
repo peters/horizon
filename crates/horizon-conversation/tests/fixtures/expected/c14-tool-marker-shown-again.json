@@ -1,0 +1,66 @@
+{
+  "hasConversationForm": true,
+  "status": {
+    "symbol": "✻",
+    "text": "Working… (4s)"
+  },
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Check the parser stability and run the test suite.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Check the parser stability and run the test suite.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "tool",
+      "name": "Read",
+      "argument": "crates/tide-core/src/table.rs",
+      "preview": "crates/tide-core/src/table.rs"
+    },
+    {
+      "id": 3,
+      "kind": "result",
+      "plainLines": [
+        "Read 92 lines (lines 1 to 92)",
+        " 18  static func parse(lines: [String], baseLineNo: UInt64 = 0) -> ConversationDocument {"
+      ],
+      "rawLines": [
+        "Read 92 lines (lines 1 to 92)",
+        "\u001b[90m 18\u001b[0m  static func parse(lines: [String], baseLineNo: UInt64 = 0) -> ConversationDocument {"
+      ]
+    },
+    {
+      "id": 6,
+      "kind": "tool",
+      "name": "Bash",
+      "argument": "scripts/checks.sh logic",
+      "preview": "scripts/checks.sh logic"
+    },
+    {
+      "id": 7,
+      "kind": "result",
+      "plainLines": [
+        "0022 C1..C14 pass"
+      ],
+      "rawLines": [
+        "\u001b[32m0022\u001b[0m C1..C14 pass"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "hasConversationForm": true,
+  "status": {
+    "symbol": "✻",
+    "text": "Working… (4s)"
+  },
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "text": "Run the parser checks and verify the input box is dropped.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "Run the parser checks and verify the input box is dropped.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "kind": "agent",
+      "isMonospace": false,
+      "paragraphs": [
+        {
+          "text": "I am running the logic check suite on the conversation parser.",
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "text": "I am running the logic check suite on the conversation parser.",
+                  "style": 0,
+                  "linkURI": null
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "kind": "tool",
+      "name": "Bash",
+      "argument": "scripts/checks.sh logic",
+      "preview": "scripts/checks.sh logic"
+    },
+    {
+      "id": 5,
+      "kind": "result",
+      "plainLines": [
+        "0022 C1..C12 pass"
+      ],
+      "rawLines": [
+        "\u001b[32m0022\u001b[0m C1..C12 pass"
+      ]
+    }
+  ]
+}

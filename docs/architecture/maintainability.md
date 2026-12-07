@@ -30,10 +30,18 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   (`ConversationDocument`, `Block`, `BlockId`, `BlockBody`, `Node`, `Inline`,
   `InlineStyle`, `CodeToken`, `Embed`, `AssetRef`, `StatusLine`, and
   `AgentKind`), its finite structural bounds (`DocumentLimits`,
-  `DocumentError`, `ConversationDocumentBuilder`), and the block delta helper
-  (`changed_blocks`, `BlockDelta`). It has no UI, PTY, or I/O dependencies and
-  does not depend on `horizon-core` or `horizon-ui`, so desktop rendering and
-  sync layers can share the same data model.
+  `DocumentError`, `ConversationDocumentBuilder`), the block delta helper
+  (`changed_blocks`, `BlockDelta`), and the terminal reader tree under
+  `src/reader/`. `reader/input/` (`mod.rs`, `sgr.rs`) owns bounded
+  `TerminalLines` input, SGR and OSC 8 parsing, and cell encoding; `reader/raw.rs` owns the pre-Markdown
+  `RawDocument` model and inline span resolution; `reader/layout/` (`mod.rs`,
+  `tables.rs`) owns frame/table normalization, code-block marking, and prose
+  color inference; `reader/common.rs` owns shared block assembly and line
+  classifiers; `reader/claude/` (`mod.rs`, `blank_marker.rs`, `question.rs`)
+  owns the Claude Code reader and trailing question card parser. The crate has
+  no UI, PTY, or I/O dependencies and does not depend on `horizon-core` or
+  `horizon-ui`, so desktop rendering and sync layers can share the same data
+  model and reader.
 - `markdown/` owns plain-text escaping (`markdown/mod.rs`), structured Markdown
   writers (`markdown/write.rs`), and the bounded `pulldown-cmark` parser
   (`markdown/parse.rs`) that enforces `DocumentLimits` and trust-boundary rules
@@ -42,6 +50,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   (`highlight/mod.rs` for dispatch and `diff`, `highlight/clike.rs` for Rust,
   TypeScript/JavaScript, Python, Go, shell, C/C++, and C#, and
   `highlight/structured.rs` for JSON, TOML, YAML, and Markdown).
+- `composer/` owns the pure composer rules (`ComposerDraft`, `ComposerAction`,
+  `resolve_key_action`, `PromptHistory`, `plan_submit_bytes`, and
+  `PROMPT_SUBMIT_ENTER_DELAY`, which `horizon-core::sync` re-exports), so each
+  surface uses the same submission rules.
 
 ### `horizon-terminal`
 
@@ -532,15 +544,39 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   - `view`: canvas pan/zoom state, coordinate transforms, and focus-to-bounds helpers
   - `workspace`: workspace frame orchestration and rename/drag UI, with
     paint/render/toolbar helpers split into `workspace/`
+- `conversation_composer/` (`mod.rs`, `input.rs`, `paint.rs`, and `tests/`)
+  owns the egui composer widget of the conversation view: the growing
+  multi-line field, attachment tiles, Send and Stop controls, question answer
+  card, and focus release (`Ctrl+Escape`). It emits `ComposerAction` values
+  only and does no file I/O and no PTY writes. It does not read dropped files
+  or drop positions from egui input; the host file-drop router
+  (`app/file_drop.rs` in the panel integration task) hit-tests
+  `ComposerWidgetState::last_drop_rect`, sets `ComposerProps::file_drop_hovered`,
+  and delivers drops through `ComposerWidgetState::offer_dropped_files`.
 - `input/` and `terminal_widget/` follow the same rule: split event
   translation, layout, rendering, and behavior helpers into dedicated modules
   instead of extending a single file. Browser-widget input keeps frame-level
   coordination in `browser_widget/input.rs`, with independent keyboard/IME and
   pointer-capture state machines in `browser_widget/input/keyboard.rs` and
   `browser_widget/input/pointer.rs`.
+- `conversation_view/` owns the virtualized egui renderer for
+  `horizon_conversation::ConversationDocument`. `mod.rs` orchestrates the
+  scroll viewport, pinned status line, jump-to-latest control, and pure-data
+  `ConversationAction` output without mutating domain state. `style.rs` holds
+  the zoom-scaled typography, spacing, radii, and syntax token palette mapping.
+  `cache.rs` owns the bounded per-block `BlockLayoutCache` and FNV-1a content
+  hashing. `virtual_list.rs` owns prefix-sum offsets, visible-range binary
+  search, scroll-stability compensation, and follow-the-tail state. `inline.rs`,
+  `code.rs`, `table.rs`, `blocks.rs`, `tool_run.rs`, `question.rs`, and
+  `embed.rs` render styled spans (`https`-only link filtering), syntax-colored
+  unwrapped code blocks, horizontally scrollable tables, person bubbles, lists,
+  quotes, tool runs, question cards, and embed placeholders via `EmbedPainter`. `examples/conversation_gallery.rs` provides
+  a standalone gallery and 4,096-block benchmark harness.
 
-- `app::settings::remote_browsers` renders provider readiness and credential
-  entry for remote browser targets. It reads the editing config and the
+- `app::settings::remote_browsers` (`remote_browsers/mod.rs`, `providers.rs`,
+  `credentials.rs`, and `profile.rs`) renders remote browser allocations,
+  provider readiness, credential entry, portable profiles, and browser network
+  routes inside the settings card grid. It reads the editing config and the
   app-held `CredentialWorkbench`; typed values go to the workbench only, never
   to the YAML buffer, and its input buffers are scrubbed when the settings
   editor closes.
