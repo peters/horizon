@@ -215,6 +215,12 @@ fn sync_typing_echo_and_delivery_reflect_injected_round_trip_delay() {
         );
     }
 
+    // The first key of the burst starts an echo probe only after the panel was quiet for
+    // the current median echo time; the loop above types the burst as soon as the last
+    // echo shows, which can be sooner than the median. Wait two median echo times first.
+    let echo_p50 = sub.input_latency().typing_echo.map_or(ms(500), |echo| echo.p50);
+    sleep(echo_p50.saturating_mul(2));
+
     // Type a fast burst of individual keystrokes faster than the round trip.
     for byte in b"burst0123\n" {
         mirror_term.write_input(&[*byte]);
