@@ -562,8 +562,10 @@ mod tests {
         symlink(&real, &home).expect("home link");
         // The cache folder of the user is a link too, as on a computer that keeps it on a different disk.
         fs::create_dir(real.join("cache-disk")).expect("cache disk");
-        symlink(real.join("cache-disk"), home.join(".cache")).expect("cache link");
-        let root = upload_root(&home, Some(home.join(".cache")));
+        let root = upload_root(&home, None);
+        let cache = root.parent().and_then(Path::parent).expect("cache folder");
+        fs::create_dir_all(cache.parent().expect("parent")).expect("parent of the cache folder");
+        symlink(real.join("cache-disk"), cache).expect("cache link");
 
         let node = node_folder("node").expect("node");
         let closed = panel_folder("node", "closed").expect("folder");
@@ -594,9 +596,14 @@ mod tests {
         // A link in the place of a folder of Horizon is not followed.
         fs::remove_dir_all(real.join("cache-disk/horizon")).expect("remove");
         let elsewhere = real.join("elsewhere");
-        let (_fd, moved) = open_panel_folder(&upload_root(&elsewhere, None), [&node, &closed]).expect("open");
+        let elsewhere_root = upload_root(&elsewhere, None);
+        let (_fd, moved) = open_panel_folder(&elsewhere_root, [&node, &closed]).expect("open");
         upload(&moved, "png", 1, DAY);
-        symlink(elsewhere.join(".cache/horizon"), real.join("cache-disk/horizon")).expect("horizon link");
+        symlink(
+            elsewhere_root.parent().expect("horizon"),
+            real.join("cache-disk/horizon"),
+        )
+        .expect("horizon link");
         let mut keeper = UploadKeeper::default();
         keeper.keep(&root, &node, None, &HashSet::new(), start, &limits);
         keeper.keep(
