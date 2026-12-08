@@ -45,29 +45,39 @@ impl DeviceUiState {
         self.controls.options.for_desktop(desktop).layout(desktop).ok()
     }
 
-    pub(super) fn forward_input(&mut self, ui: &Ui, response: &egui::Response, visible_rect: egui::Rect) {
+    pub(super) fn forward_input(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        visible_rect: egui::Rect,
+        pointer_interactive: bool,
+    ) {
         let Some(layout) = self.image_layout() else {
             return;
         };
-        let press = ui.input(|input| {
-            input
-                .pointer
-                .any_pressed()
-                .then(|| input.pointer.interact_pos())
-                .flatten()
-        });
-        if let Some(position) = press {
-            let local = ui
-                .ctx()
-                .layer_transform_from_global(response.layer_id)
-                .map_or(position, |transform| transform * position);
-            if visible_rect.contains(local) && ui.ctx().layer_id_at(position) == Some(response.layer_id) {
-                response.request_focus();
-            } else {
-                response.surrender_focus();
+        let mut events = if pointer_interactive {
+            let press = ui.input(|input| {
+                input
+                    .pointer
+                    .any_pressed()
+                    .then(|| input.pointer.interact_pos())
+                    .flatten()
+            });
+            if let Some(position) = press {
+                let local = ui
+                    .ctx()
+                    .layer_transform_from_global(response.layer_id)
+                    .map_or(position, |transform| transform * position);
+                if visible_rect.contains(local) && ui.ctx().layer_id_at(position) == Some(response.layer_id) {
+                    response.request_focus();
+                } else {
+                    response.surrender_focus();
+                }
             }
-        }
-        let mut events = self.pointer_input(ui, response, visible_rect, &layout);
+            self.pointer_input(ui, response, visible_rect, &layout)
+        } else {
+            Vec::new()
+        };
         // Widget focus survives the window losing OS focus (Alt-Tab), after
         // which no key-up is guaranteed; treat that as the end of capture.
         let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));

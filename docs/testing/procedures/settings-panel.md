@@ -199,6 +199,25 @@ None of the steps deletes data, rents compute, or changes access.
    or browser panel owns keyboard focus, `Escape` goes to that target first and
    keeps Settings open with its unsaved draft intact.
 
+### 6.6 S6 - Visible terminal text stays readable through live theme switches
+
+1. Open a board in the dark theme with a shell panel and an agent panel in
+   Terminal view so that at least one terminal panel stays visible beside the
+   Settings drawer, and one panel stays behind it.
+
+2. Open Settings, select `Light` under `Theme`, click `Save`, and close
+   Settings.
+
+   Result: Every visible terminal line, shell prompt, agent output, panel head,
+   sidebar row, toolbar control, and minimap label stays readable with no wrong
+   or missing glyphs.
+
+3. Open Settings, select `Dark` under `Theme`, click `Save`, and close
+   Settings. Then switch between `Light` and `Dark` three times in a row.
+
+   Result: Every visible terminal panel and every surrounding control stays
+   readable after each switch, with no garbled glyphs.
+
 ## 7. Cleanup
 
 1. Close the Horizon window through its normal close path.
@@ -217,6 +236,7 @@ None of the steps deletes data, rents compute, or changes access.
   points) shows the horizontal scrolling chip bar.
 - Search filters items by label and keywords and shows the empty message when
   nothing matches.
-- Theme changes update panel surfaces and controls in one frame.
+- Theme changes update panel surfaces and controls in one frame, and keep text
+  in visible terminal panels readable after each live switch.
 - `Save` keeps a fixed position when `Revert` appears, and both `Escape` and
   the header `X` button close Settings and discard unsaved edits.

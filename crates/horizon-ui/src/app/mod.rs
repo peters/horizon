@@ -311,6 +311,7 @@ pub struct HorizonApp {
     rename_buffer: String,
     renaming_panel: Option<PanelId>,
     panel_rename_buffer: String,
+    details_drawer: panels::DetailsDrawerState,
     pub(in crate::app) session_store: SessionStore,
     active_session: Option<ActiveSession>,
     startup_chooser: Option<StartupChooserState>,

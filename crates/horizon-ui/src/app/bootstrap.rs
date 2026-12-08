@@ -186,7 +186,7 @@ impl HorizonApp {
             attention,
             minimap_visible: true, hud_visible: false,
             renaming_workspace: None, rename_buffer: String::new(),
-            renaming_panel: None, panel_rename_buffer: String::new(),
+            renaming_panel: None, panel_rename_buffer: String::new(), details_drawer: super::panels::DetailsDrawerState::default(),
             session_store,
             active_session: None,
             startup_chooser: None,

@@ -36,10 +36,11 @@ struct GridCacheKey {
     font_size_bits: u32,
     display_offset: usize,
     mirror_revision: u64,
+    atlas_epoch: u64,
 }
 
 impl GridCacheKey {
-    fn new(rect: Rect, display_offset: usize, metrics: &GridMetrics, mirror_revision: u64) -> Self {
+    fn new(rect: Rect, display_offset: usize, metrics: &GridMetrics, mirror_revision: u64, atlas_epoch: u64) -> Self {
         Self {
             rect_min_x_bits: rect.min.x.to_bits(),
             rect_min_y_bits: rect.min.y.to_bits(),
@@ -50,6 +51,7 @@ impl GridCacheKey {
             font_size_bits: metrics.font_id.size.to_bits(),
             display_offset,
             mirror_revision,
+            atlas_epoch,
         }
     }
 }
@@ -80,7 +82,8 @@ pub(super) fn render_grid(
     allow_grid_cache: bool,
 ) {
     let painter = ui.painter_at(rect);
-    let key = GridCacheKey::new(rect, content.display_offset, metrics, mirror_revision);
+    let atlas_epoch = crate::typeface::font_atlas_epoch(ui.ctx());
+    let key = GridCacheKey::new(rect, content.display_offset, metrics, mirror_revision, atlas_epoch);
     let has_selection = content.selection.is_some();
 
     if let Some(grid_cache) = grid_cache {
@@ -737,5 +740,113 @@ mod tests {
         };
         render_grid_pass_with_revision(&ctx, &mut term, &scaled, 2, &mut cache, true);
         assert_eq!(cache.rebuilds, 3);
+    }
+
+    fn first_cached_galley(cache: &TerminalGridCache) -> std::sync::Arc<egui::Galley> {
+        cache
+            .shapes
+            .iter()
+            .find_map(|shape| match shape {
+                Shape::Text(text) => Some(std::sync::Arc::clone(&text.galley)),
+                _ => None,
+            })
+            .expect("cached text shape")
+    }
+
+    #[test]
+    fn grid_cache_invalidates_after_live_theme_switch() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app::bootstrap::configure_fonts());
+        ctx.set_theme(egui::Theme::Dark);
+        let mut term = test_term_with_text("cargo test");
+        let metrics = GridMetrics {
+            char_width: 8.0,
+            line_height: 16.0,
+            font_id: FontId::monospace(13.0),
+        };
+        let mut cache = TerminalGridCache::default();
+
+        // Frame 1: dark theme populates the cache.
+        {
+            let _dark = ThemeGuard::set(theme::ResolvedTheme::Dark);
+            render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+            assert_eq!(cache.rebuilds, 1);
+            let dark_galley = first_cached_galley(&cache);
+
+            // Frame 2: steady dark frame reuses the cached shapes.
+            render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+            assert_eq!(cache.rebuilds, 1);
+            assert!(std::sync::Arc::ptr_eq(&dark_galley, &first_cached_galley(&cache)));
+        }
+
+        // Frame 3: transition frame where prepare_frame switches egui to Light
+        // and clears terminal_grid_cache while epaint still renders against the
+        // dark font atlas until the next pass.
+        let transition_galley = {
+            let _light = ThemeGuard::set(theme::ResolvedTheme::Light);
+            let _ = ctx
+                .run_ui(egui::RawInput::default(), |ui| {
+                    ui.ctx().set_theme(egui::Theme::Light);
+                    cache.invalidate();
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(96.0, 64.0));
+                        render_grid(ui, rect, term.renderable_content(), &metrics, 0, Some(&mut cache), true);
+                    });
+                })
+                .discard_textures();
+            assert_eq!(cache.rebuilds, 2);
+            first_cached_galley(&cache)
+        };
+
+        // Frame 4: begin_pass rebuilds the font atlas for Light theme. The grid
+        // cache must miss and rebuild against the new atlas instead of replaying
+        // the stale transition-frame shapes.
+        let _light = ThemeGuard::set(theme::ResolvedTheme::Light);
+        render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+        assert_eq!(cache.rebuilds, 3);
+        let light_after_reset = first_cached_galley(&cache);
+        assert!(
+            !std::sync::Arc::ptr_eq(&transition_galley, &light_after_reset),
+            "grid cache must not reuse a galley shaped before the font atlas reset"
+        );
+
+        // Frame 5: steady light frame reuses the freshly built shapes.
+        render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+        assert_eq!(cache.rebuilds, 3);
+        assert!(std::sync::Arc::ptr_eq(&light_after_reset, &first_cached_galley(&cache)));
+    }
+
+    #[test]
+    fn grid_cache_invalidates_after_set_fonts() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app::bootstrap::configure_fonts());
+        let mut term = test_term_with_text("git status");
+        let metrics = GridMetrics {
+            char_width: 8.0,
+            line_height: 16.0,
+            font_id: FontId::monospace(13.0),
+        };
+        let mut cache = TerminalGridCache::default();
+
+        render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+        assert_eq!(cache.rebuilds, 1);
+        let before = first_cached_galley(&cache);
+
+        render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+        assert_eq!(cache.rebuilds, 1);
+        assert!(std::sync::Arc::ptr_eq(&before, &first_cached_galley(&cache)));
+
+        ctx.set_fonts(egui::FontDefinitions::default());
+        render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+        assert_eq!(cache.rebuilds, 2);
+        let after = first_cached_galley(&cache);
+        assert!(
+            !std::sync::Arc::ptr_eq(&before, &after),
+            "replacing font definitions must rebuild cached terminal shapes"
+        );
+
+        render_grid_pass(&ctx, &mut term, &metrics, &mut cache, true);
+        assert_eq!(cache.rebuilds, 2);
+        assert!(std::sync::Arc::ptr_eq(&after, &first_cached_galley(&cache)));
     }
 }

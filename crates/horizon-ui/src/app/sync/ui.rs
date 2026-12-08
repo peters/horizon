@@ -170,7 +170,7 @@ pub(super) struct SyncStatusInput<'a> {
     pub error: Option<&'a str>,
 }
 
-pub(super) fn origin_display_text(chip_text: &str) -> &str {
+pub(in crate::app) fn origin_display_text(chip_text: &str) -> &str {
     chip_text.strip_prefix("On ").unwrap_or(chip_text)
 }
 

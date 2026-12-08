@@ -21,6 +21,7 @@ impl DeviceUiState {
         device: &DevicePanelState,
         mirror: &SyncDeviceMirrorHandle,
         interactive: bool,
+        pointer_interactive: bool,
     ) {
         if mirror.needs_waker() {
             let ctx = ui.ctx().clone();
@@ -57,7 +58,7 @@ impl DeviceUiState {
             0.0
         };
         let allow_input = interactive && policy_allows && mirror.can_interact();
-        let (image_visible, response) = visible_image(ui, texture, size * scale, allow_input);
+        let (image_visible, response) = visible_image(ui, texture, size * scale, allow_input && pointer_interactive);
         let visible_rect = response.rect.intersect(ui.clip_rect());
 
         self.image.displayed = image_visible;
@@ -65,7 +66,7 @@ impl DeviceUiState {
             self.image.last_displayed = Some(std::time::Instant::now());
         }
         if allow_input && image_visible {
-            self.forward_mirror_input(ui, &response, visible_rect, mirror);
+            self.forward_mirror_input(ui, &response, visible_rect, mirror, pointer_interactive);
         } else {
             self.release_mirror_input(mirror);
         }
@@ -210,26 +211,29 @@ impl DeviceUiState {
         response: &egui::Response,
         visible_rect: egui::Rect,
         mirror: &SyncDeviceMirrorHandle,
+        pointer_interactive: bool,
     ) {
-        let press = ui.input(|input| {
-            input
-                .pointer
-                .any_pressed()
-                .then(|| input.pointer.interact_pos())
-                .flatten()
-        });
-        if let Some(position) = press {
-            let local = ui
-                .ctx()
-                .layer_transform_from_global(response.layer_id)
-                .map_or(position, |transform| transform * position);
-            if visible_rect.contains(local) && ui.ctx().layer_id_at(position) == Some(response.layer_id) {
-                response.request_focus();
-            } else {
-                response.surrender_focus();
+        if pointer_interactive {
+            let press = ui.input(|input| {
+                input
+                    .pointer
+                    .any_pressed()
+                    .then(|| input.pointer.interact_pos())
+                    .flatten()
+            });
+            if let Some(position) = press {
+                let local = ui
+                    .ctx()
+                    .layer_transform_from_global(response.layer_id)
+                    .map_or(position, |transform| transform * position);
+                if visible_rect.contains(local) && ui.ctx().layer_id_at(position) == Some(response.layer_id) {
+                    response.request_focus();
+                } else {
+                    response.surrender_focus();
+                }
             }
+            self.forward_mirror_pointer(ui, response, visible_rect, mirror);
         }
-        self.forward_mirror_pointer(ui, response, visible_rect, mirror);
 
         let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));
         if window_focused && response.has_focus() {

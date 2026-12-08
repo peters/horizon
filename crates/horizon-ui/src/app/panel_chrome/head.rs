@@ -5,9 +5,15 @@ use egui::{FontId, Painter, Pos2, Rect, pos2};
 use horizon_core::{Attention, PanelKind};
 
 use super::mirror::{MirrorHeadInput, MirrorHeadLayout, place_mirror_items};
-use super::tool::{TOOL_GLYPH_SIZE, TOOL_HEIGHT, TOOL_ICON_LABEL_GAP, TOOL_PAD_X};
+use super::tool::TOOL_HEIGHT;
 use crate::theme;
 use crate::typeface::{self, Weight};
+
+#[cfg(test)]
+mod tests;
+mod tools;
+
+use tools::place_tools_cluster;
 
 /// Height of row 1 (title, status, close).
 pub(in crate::app) const ROW1_HEIGHT: f32 = 40.0;
@@ -30,6 +36,8 @@ const CLOSE_RIGHT_INSET_ADJUST: f32 = 7.0;
 pub(in crate::app) const CAST_HEIGHT: f32 = TOOL_HEIGHT;
 /// Panel width below which the Cast button shows only its glyph.
 pub(in crate::app) const CAST_COMPACT_THRESHOLD: f32 = 420.0;
+/// Panel width below which the Details button shows only its glyph.
+pub(in crate::app) const DETAILS_COMPACT_THRESHOLD: f32 = CAST_COMPACT_THRESHOLD;
 /// Gap between tools in the right-aligned tools cluster (history, Cast, mirror tools).
 pub(in crate::app) const TOOLS_GAP: f32 = 4.0;
 /// Gap between the title and the right-side status/tools cluster.
@@ -45,15 +53,15 @@ const ACCENT_DOT_TITLE_GAP: f32 = 8.0;
 /// Gap between the status element and the close hit square.
 const STATUS_CLOSE_GAP: f32 = 6.0;
 /// Gap between the tools cluster (when in row 1) and the status element.
-const TOOLS_STATUS_GAP: f32 = 10.0;
+pub(super) const TOOLS_STATUS_GAP: f32 = 10.0;
 /// Gap between mirror chips and the element to their right.
 const MIRROR_CHIPS_GAP: f32 = 8.0;
 /// Minimum title width before dropping the history readout in row 1.
-const MIN_TITLE_FOR_ROW1_HISTORY: f32 = 48.0;
+pub(super) const MIN_TITLE_FOR_ROW1_HISTORY: f32 = 48.0;
 /// Minimum title width before dropping the status word (except `NeedsYou`).
 const MIN_TITLE_FOR_STATUS_WORD: f32 = 48.0;
 /// Minimum gap between the Terminal tab and the history readout in row 2.
-const ROW2_TABS_TOOLS_GAP: f32 = 12.0;
+pub(super) const ROW2_TABS_TOOLS_GAP: f32 = 12.0;
 
 /// Status mark widths and chip metrics.
 pub(in crate::app) const WORKING_RING_DIAMETER: f32 = 9.0;
@@ -145,6 +153,7 @@ pub(in crate::app) struct HeadLabelWidths {
     theme: Option<theme::ResolvedTheme>,
     pixels_per_point_bits: u32,
     pub cast_word: f32,
+    pub details_word: f32,
     pub fit_word: f32,
     pub fitted_word: f32,
     pub working_word: f32,
@@ -169,6 +178,11 @@ impl HeadLabelWidths {
             let fg = theme::FG();
             self.cast_word = painter
                 .layout_no_wrap("Cast".to_owned(), regular.clone(), fg)
+                .size()
+                .x
+                .ceil();
+            self.details_word = painter
+                .layout_no_wrap("Details".to_owned(), regular.clone(), fg)
                 .size()
                 .x
                 .ceil();
@@ -205,6 +219,7 @@ impl HeadLabelWidths {
         }
         StaticLabelWidths {
             cast: self.cast_word,
+            details: self.details_word,
             fit: self.fit_word,
             fitted: self.fitted_word,
             working: self.working_word,
@@ -219,6 +234,7 @@ impl HeadLabelWidths {
 #[derive(Clone, Copy, Debug)]
 pub(in crate::app) struct StaticLabelWidths {
     pub cast: f32,
+    pub details: f32,
     pub fit: f32,
     pub fitted: f32,
     pub working: f32,
@@ -234,6 +250,7 @@ impl StaticLabelWidths {
     pub(in crate::app) const fn approx_default() -> Self {
         Self {
             cast: 28.0,
+            details: 40.0,
             fit: 16.0,
             fitted: 36.0,
             working: 49.0,
@@ -252,16 +269,6 @@ impl StaticLabelWidths {
             Attention::Done => self.done,
             Attention::NeedsYou => self.needs_you,
         }
-    }
-}
-
-/// Width of the Cast button in canvas points for a panel of `panel_width`.
-#[must_use]
-pub(in crate::app) fn cast_button_width(panel_width: f32, cast_word_width: f32) -> f32 {
-    if panel_width < CAST_COMPACT_THRESHOLD {
-        CAST_HEIGHT
-    } else {
-        TOOL_PAD_X * 2.0 + TOOL_GLYPH_SIZE + TOOL_ICON_LABEL_GAP + cast_word_width
     }
 }
 
@@ -324,7 +331,10 @@ pub(in crate::app) struct HeadLayout {
     pub attention_show_word: bool,
     pub ssh_rect: Option<Rect>,
     pub ssh_show_word: bool,
-    /// Cast button rect (in row 2 when `head.has_row2`, else in row 1), if `show_cast`.
+    /// Details button rect (in row 2 when `head.has_row2`, else in row 1), if it fits.
+    pub details_rect: Option<Rect>,
+    pub details_show_word: bool,
+    /// Cast button rect (in row 2 when `head.has_row2`, else in row 1), if `show_cast` and it fits.
     #[cfg(any(target_os = "linux", test))]
     pub cast_rect: Option<Rect>,
     #[cfg(any(target_os = "linux", test))]
@@ -372,7 +382,7 @@ impl HeadLayout {
         );
 
         // 3. Tools cluster: row 2 when present, else row 1 left of status.
-        let (cast_rect, history_rect) = place_tools_cluster(
+        let tools = place_tools_cluster(
             head,
             panel_w,
             &mut row1_cursor,
@@ -383,14 +393,12 @@ impl HeadLayout {
 
         // 4. Mirrored panel head items sit left of the row-1 right cluster (status + row-1 tools).
         let mirror = if let Some(mirror_input) = input.mirror {
-            let mirror_right_edge = if attention_rect.is_some()
-                || ssh_rect.is_some()
-                || (!head.has_row2 && (cast_rect.is_some() || history_rect.is_some()))
-            {
-                row1_cursor - MIRROR_CHIPS_GAP
-            } else {
-                head.close_rect.min.x - MIRROR_CHIPS_GAP
-            };
+            let mirror_right_edge =
+                if attention_rect.is_some() || ssh_rect.is_some() || (!head.has_row2 && tools.leftmost_x.is_some()) {
+                    row1_cursor - MIRROR_CHIPS_GAP
+                } else {
+                    head.close_rect.min.x - MIRROR_CHIPS_GAP
+                };
             let (mirror_layout, next_cursor) = place_mirror_items(
                 row1,
                 mirror_right_edge,
@@ -428,11 +436,13 @@ impl HeadLayout {
             attention_show_word,
             ssh_rect,
             ssh_show_word,
+            details_rect: tools.details_rect,
+            details_show_word: tools.details_show_word,
             #[cfg(any(target_os = "linux", test))]
-            cast_rect,
+            cast_rect: tools.cast_rect,
             #[cfg(any(target_os = "linux", test))]
-            cast_show_word: cast_rect.is_some() && panel_w >= CAST_COMPACT_THRESHOLD,
-            history_rect,
+            cast_show_word: tools.cast_show_word,
+            history_rect: tools.history_rect,
             mirror,
         }
     }
@@ -491,87 +501,6 @@ fn place_ssh_in_row1(
     (Some(rect), show_word)
 }
 
-fn place_tools_cluster(
-    head: PanelHead,
-    panel_w: f32,
-    row1_cursor: &mut f32,
-    title_start_x: f32,
-    has_status: bool,
-    input: HeadLayoutInput,
-) -> (Option<Rect>, Option<Rect>) {
-    if let Some(row2) = head.row2 {
-        let right_edge = row2.max.x - head.pad_x
-            + if input.show_cast && panel_w >= CAST_COMPACT_THRESHOLD {
-                TOOL_PAD_X
-            } else {
-                0.0
-            };
-        layout_tools_in_row(
-            row2,
-            panel_w,
-            right_edge,
-            input.row2_tabs_right + ROW2_TABS_TOOLS_GAP,
-            input.show_cast,
-            input.history_width,
-            input.static_widths.cast,
-        )
-    } else {
-        let tools_right = if has_status {
-            *row1_cursor - TOOLS_STATUS_GAP
-        } else {
-            *row1_cursor
-        };
-        let min_left_for_history = title_start_x + MIN_TITLE_FOR_ROW1_HISTORY + TITLE_RIGHT_GAP;
-        let (cast, hist) = layout_tools_in_row(
-            head.row1,
-            panel_w,
-            tools_right,
-            min_left_for_history,
-            input.show_cast,
-            input.history_width,
-            input.static_widths.cast,
-        );
-        if let Some(h) = hist {
-            *row1_cursor = h.min.x;
-        } else if let Some(c) = cast {
-            *row1_cursor = c.min.x;
-        }
-        (cast, hist)
-    }
-}
-
-fn layout_tools_in_row(
-    row: Rect,
-    panel_width: f32,
-    right_edge: f32,
-    min_left_for_history: f32,
-    show_cast: bool,
-    history_width: Option<f32>,
-    cast_word_width: f32,
-) -> (Option<Rect>, Option<Rect>) {
-    let mut cursor = right_edge.min(row.max.x - 2.0);
-    let cast_rect = if show_cast {
-        let w = cast_button_width(panel_width, cast_word_width);
-        let left = (cursor - w).max(row.min.x);
-        let rect = Rect::from_min_max(
-            pos2(left, row.center().y - CAST_HEIGHT * 0.5),
-            pos2(cursor.max(left), row.center().y + CAST_HEIGHT * 0.5),
-        );
-        cursor = rect.min.x - TOOLS_GAP;
-        Some(rect)
-    } else {
-        None
-    };
-
-    let history_rect = history_width.and_then(|w| {
-        let left = cursor - w;
-        (left >= min_left_for_history && w > 0.0)
-            .then(|| Rect::from_min_max(pos2(left, row.center().y - 8.0), pos2(cursor, row.center().y + 8.0)))
-    });
-
-    (cast_rect, history_rect)
-}
-
 /// Screen-space Cast button slot recorded from a painted [`HeadLayout`].
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -599,218 +528,4 @@ pub(in crate::app) fn cast_slot_to_screen(
         rect: Rect::from_min_size(panel_unclipped_screen_rect.min + offset, size),
         show_word: layout.cast_show_word,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use egui::{Pos2, Rect, Vec2};
-    use horizon_core::{Attention, PanelKind};
-
-    #[cfg(target_os = "linux")]
-    use super::cast_slot_to_screen;
-    use super::{
-        CAST_COMPACT_THRESHOLD, CAST_HEIGHT, CLOSE_HIT_SIZE, HEAD_PAD_NARROW, HEAD_PAD_WIDE, HeadLayout,
-        HeadLayoutInput, NARROW_PAD_THRESHOLD, PanelHead, ROW1_HEIGHT, ROW2_HEIGHT, StaticLabelWidths,
-        panel_shows_view_tabs,
-    };
-
-    #[test]
-    fn head_height_matches_panel_kind_and_setting() {
-        assert!((PanelHead::height_for_panel(PanelKind::Claude, true) - 76.0).abs() <= f32::EPSILON);
-        assert!((PanelHead::height_for_panel(PanelKind::Codex, true) - 76.0).abs() <= f32::EPSILON);
-        assert!((PanelHead::height_for_panel(PanelKind::Claude, false) - 40.0).abs() <= f32::EPSILON);
-        assert!((PanelHead::height_for_panel(PanelKind::Shell, true) - 40.0).abs() <= f32::EPSILON);
-        assert!((PanelHead::height_for_panel(PanelKind::Ssh, true) - 40.0).abs() <= f32::EPSILON);
-        assert!((PanelHead::height_for_panel(PanelKind::Browser, true) - 40.0).abs() <= f32::EPSILON);
-        assert!((PanelHead::height_for_panel(PanelKind::Device, true) - 40.0).abs() <= f32::EPSILON);
-        assert!(panel_shows_view_tabs(PanelKind::Claude, true));
-        assert!(!panel_shows_view_tabs(PanelKind::Shell, true));
-    }
-
-    #[test]
-    fn padding_switches_at_360() {
-        let narrow = PanelHead::for_rect(Rect::from_min_size(Pos2::ZERO, Vec2::new(359.0, 300.0)), true);
-        let wide = PanelHead::for_rect(
-            Rect::from_min_size(Pos2::ZERO, Vec2::new(NARROW_PAD_THRESHOLD, 300.0)),
-            true,
-        );
-        assert!((narrow.pad_x - HEAD_PAD_NARROW).abs() <= f32::EPSILON);
-        assert!((wide.pad_x - HEAD_PAD_WIDE).abs() <= f32::EPSILON);
-    }
-
-    fn assert_no_overlap_for_case(
-        head: PanelHead,
-        w: f32,
-        attention: Attention,
-        session_id_width: Option<f32>,
-        ssh_label_width: Option<f32>,
-        show_cast: bool,
-        static_widths: StaticLabelWidths,
-    ) {
-        let row2_tabs_right = head.head_rect.min.x + head.pad_x + 150.0;
-        let layout = HeadLayout::compute(
-            head,
-            HeadLayoutInput {
-                has_workspace_accent: true,
-                attention,
-                ssh_label_width,
-                session_id_width,
-                history_width: Some(54.0),
-                show_cast,
-                row2_tabs_right,
-                mirror: None,
-                static_widths,
-            },
-        );
-        let title_rect = Rect::from_min_max(
-            Pos2::new(layout.title_start_x, head.row1.min.y + 8.0),
-            Pos2::new(layout.title_max_right.max(layout.title_start_x), head.row1.max.y - 8.0),
-        );
-        let mut row1_rects: Vec<(&str, Rect)> = vec![("close", head.close_rect)];
-        if title_rect.width() > 0.0 {
-            row1_rects.push(("title", title_rect));
-        }
-        if let Some(sid_w) = session_id_width
-            && layout.session_id_fits
-        {
-            row1_rects.push((
-                "session_id",
-                Rect::from_min_max(
-                    Pos2::new(layout.session_id_max_right - sid_w, head.row1.min.y + 10.0),
-                    Pos2::new(layout.session_id_max_right, head.row1.max.y - 10.0),
-                ),
-            ));
-        }
-        if let Some(r) = layout.attention_rect {
-            row1_rects.push(("attention", r));
-        }
-        if let Some(r) = layout.ssh_rect {
-            row1_rects.push(("ssh", r));
-        }
-        if !head.has_row2 {
-            if let Some(r) = layout.cast_rect {
-                row1_rects.push(("cast", r));
-            }
-            if let Some(r) = layout.history_rect {
-                row1_rects.push(("history", r));
-            }
-        }
-        for i in 0..row1_rects.len() {
-            for j in (i + 1)..row1_rects.len() {
-                let (na, a) = row1_rects[i];
-                let (nb, b) = row1_rects[j];
-                assert!(
-                    !a.intersect(b).is_positive(),
-                    "row1 overlap between {na} ({a:?}) and {nb} ({b:?}) at w={w}, has_row2={}, attention={attention:?}",
-                    head.has_row2
-                );
-            }
-        }
-        if attention == Attention::NeedsYou {
-            assert!(layout.attention_show_word, "NeedsYou must keep its word at w={w}");
-        }
-        if let Some(row2) = head.row2 {
-            let tabs_rect = Rect::from_min_max(
-                Pos2::new(row2.min.x + head.pad_x, row2.min.y),
-                Pos2::new(row2_tabs_right, row2.max.y),
-            );
-            if let Some(h) = layout.history_rect {
-                assert!(!h.intersect(tabs_rect).is_positive(), "history overlaps tabs at w={w}");
-                if let Some(c) = layout.cast_rect {
-                    assert!(!h.intersect(c).is_positive(), "history overlaps cast at w={w}");
-                }
-            }
-            if let Some(c) = layout.cast_rect {
-                assert_eq!(layout.cast_show_word, w >= CAST_COMPACT_THRESHOLD);
-                if w < CAST_COMPACT_THRESHOLD {
-                    assert!((c.width() - CAST_HEIGHT).abs() <= f32::EPSILON);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn row1_and_row2_never_overlap_across_widths_and_states() {
-        let widths = [
-            320.0_f32, 340.0, 359.0, 360.0, 419.0, 420.0, 520.0, 760.0, 1200.0, 2000.0,
-        ];
-        let states = [
-            Attention::Idle,
-            Attention::Working,
-            Attention::Background,
-            Attention::Done,
-            Attention::NeedsYou,
-        ];
-        let static_widths = StaticLabelWidths::approx_default();
-
-        for &w in &widths {
-            for has_row2 in [false, true] {
-                let panel = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(w, 400.0));
-                let head = PanelHead::for_rect(panel, has_row2);
-                assert!((head.row1.height() - ROW1_HEIGHT).abs() <= f32::EPSILON);
-                assert!((head.close_rect.width() - CLOSE_HIT_SIZE).abs() <= f32::EPSILON);
-                assert!((head.close_rect.height() - CLOSE_HIT_SIZE).abs() <= f32::EPSILON);
-                if let Some(row2) = head.row2 {
-                    assert!((row2.height() - ROW2_HEIGHT).abs() <= f32::EPSILON);
-                    assert!((head.height - 76.0).abs() <= f32::EPSILON);
-                } else {
-                    assert!((head.height - 40.0).abs() <= f32::EPSILON);
-                }
-                for &attention in &states {
-                    for session_id_width in [None, Some(52.0)] {
-                        for ssh_label_width in [None, Some(64.0)] {
-                            for show_cast in [false, true] {
-                                assert_no_overlap_for_case(
-                                    head,
-                                    w,
-                                    attention,
-                                    session_id_width,
-                                    ssh_label_width,
-                                    show_cast,
-                                    static_widths,
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Cast controls only exist on Linux.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn cast_screen_rect_stays_inside_head_at_multiple_zooms() {
-        let static_widths = StaticLabelWidths::approx_default();
-        for zoom in [0.75_f32, 1.0, 1.5] {
-            for has_row2 in [false, true] {
-                let panel_canvas = Rect::from_min_size(Pos2::new(12.0, 24.0), Vec2::new(600.0, 400.0));
-                let panel_screen = Rect::from_min_size(Pos2::new(40.0, 50.0), panel_canvas.size() * zoom);
-                let head = PanelHead::for_rect(panel_canvas, has_row2);
-                let layout = HeadLayout::compute(
-                    head,
-                    HeadLayoutInput {
-                        has_workspace_accent: false,
-                        attention: Attention::Idle,
-                        ssh_label_width: None,
-                        session_id_width: None,
-                        history_width: None,
-                        show_cast: true,
-                        row2_tabs_right: 0.0,
-                        mirror: None,
-                        static_widths,
-                    },
-                );
-                let head_h = PanelHead::height_for(has_row2) * zoom;
-                let head_screen = Rect::from_min_size(panel_screen.min, Vec2::new(panel_screen.width(), head_h));
-                let slot = cast_slot_to_screen(&layout, panel_canvas, panel_screen, zoom).expect("cast slot");
-                assert!(slot.show_word);
-                assert!(
-                    head_screen.contains_rect(slot.rect),
-                    "cast rect {:?} must stay inside head {head_screen:?} (zoom={zoom}, has_row2={has_row2})",
-                    slot.rect
-                );
-            }
-        }
-    }
 }

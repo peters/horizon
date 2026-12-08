@@ -58,6 +58,8 @@ pub struct ConversationViewOptions {
     /// Whether to omit a trailing active `Question` block because the mounted
     /// composer renders it directly above the input field.
     pub hide_trailing_question: bool,
+    /// Whether pointer scrolling and pointer actions are enabled for this frame.
+    pub pointer_interactive: bool,
 }
 
 impl Default for ConversationViewOptions {
@@ -67,6 +69,7 @@ impl Default for ConversationViewOptions {
             expand_tool_runs_by_default: false,
             show_status_line: true,
             hide_trailing_question: false,
+            pointer_interactive: true,
         }
     }
 }
@@ -359,11 +362,16 @@ impl ConversationView {
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(scroll_rect));
+                let scroll_source = if options.pointer_interactive {
+                    ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL
+                } else {
+                    ScrollSource::NONE
+                };
                 let mut scroll = ScrollArea::vertical()
                     .id_salt(("horizon_conversation_scroll", self.id_salt))
                     .auto_shrink([false, false])
                     .animated(false)
-                    .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL);
+                    .scroll_source(scroll_source);
                 if let Some(offset) = scroll_override {
                     scroll = scroll.vertical_scroll_offset(offset);
                 }
@@ -391,7 +399,9 @@ impl ConversationView {
         );
         embed_painter.end_frame();
 
-        self.apply_tool_run_toggles(&actions);
+        if options.pointer_interactive {
+            self.apply_tool_run_toggles(&actions);
+        }
         self.virtual_list.flush_offsets(metrics.block_gap);
         self.virtual_list.finish_scroll_frame(
             scroll_out.inner.state.clamped_offset().y,
@@ -446,7 +456,7 @@ impl ConversationView {
         if can_scroll && !self.virtual_list.is_following_tail() {
             let (clicked, rect) = paint_jump_to_live(ui, scroll_rect, metrics);
             jump_rect = Some(rect);
-            if clicked {
+            if options.pointer_interactive && clicked {
                 self.virtual_list.jump_to_latest();
             }
         }

@@ -183,6 +183,12 @@ impl SyncController {
         self.origins.contains_key(&panel_id) || self.remote_state.contains_key(&panel_id)
     }
 
+    pub(in crate::app) fn mirror_origin_device_name(&self, panel_id: PanelId) -> Option<&str> {
+        self.origins
+            .get(&panel_id)
+            .map(|(_, chip, _)| ui::origin_display_text(chip))
+    }
+
     pub(in crate::app) fn is_away_panel_fitted(&self, panel_id: PanelId) -> bool {
         self.away_fitted_panels.contains_key(&panel_id)
     }
