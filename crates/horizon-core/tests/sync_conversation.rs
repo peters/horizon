@@ -2126,3 +2126,92 @@ fn sync_permission_prompt_device_without_conversation_capability_matches_main_fo
     assert!(publisher.shutdown(ms(1_500)));
     assert!(term.shutdown_with_timeout(ms(1_500)));
 }
+
+#[test]
+fn sync_conversation_deferred_subscribe_while_permission_prompt_open_emits_unavailable() {
+    let dir = tempdir().expect("tempdir");
+    let (mut term, screen_path) = spawn_screen_driven_terminal(dir.path());
+    append_screen_and_wait(
+        &mut term,
+        &screen_path,
+        "\r\n\u{276f} Clean the stale build directory.\r\n\u{25cf} I will remove build_dir first.\r\n".as_bytes(),
+        "I will remove build_dir first.",
+    );
+
+    let hub = start_hub(&test_hub_config(dir.path().join("hub.sqlite"))).expect("start hub");
+    let url = format!("ws://{}/sync", hub.local_addr());
+    let tok_home = issue_tok(&hub, "dev-home", SyncDeviceRole::Full, "node-home");
+    let tok_away = issue_tok(&hub, "dev-away", SyncDeviceRole::Full, "");
+
+    let mut pub1 = SyncPublisher::start(fast_pub_cfg(&url, &tok_home, true)).expect("pub1");
+    pub1.set_catalog(catalog_for(vec![("p-defer-perm", SyncPanelKind::Claude, &term)]));
+
+    let mut sub = SyncSubscriber::start(fast_sub_cfg(
+        &url,
+        &tok_away,
+        dir.path().join("away.sqlite"),
+        "dev-away",
+        SyncDeviceRole::Full,
+        true,
+    ))
+    .expect("sub");
+    wait_board_panel(&sub, "p-defer-perm");
+    sub.set_conversation_subscriptions(vec![panel_ref("p-defer-perm")]);
+
+    let initial_doc = wait_doc(&sub, "p-defer-perm", |d| doc_contains_text(d, "remove build_dir"));
+    let epoch_before = sub
+        .remote_conversation("node-home", "p-defer-perm")
+        .expect("initial snapshot")
+        .stream_epoch;
+    assert_ne!(epoch_before, 0);
+    assert!(initial_doc.permission_prompt.is_none());
+
+    // Restart home while a permission prompt is ALREADY open on the panel before
+    // the restarted home publishes its first catalog.
+    assert!(pub1.shutdown(ms(1_500)));
+    append_screen_and_wait(
+        &mut term,
+        &screen_path,
+        CLAUDE_PERMISSION_PROMPT_SCREEN.as_bytes(),
+        "Esc to cancel",
+    );
+
+    let mut pub2 = SyncPublisher::start(fast_pub_cfg(&url, &tok_home, true)).expect("pub2");
+    wait_until(ms(3_000), || pub2.is_online().then_some(()));
+    sleep(ms(150));
+
+    // Replayed subscribe must be held, not rejected with premature PanelClosed.
+    let snap_while_loading = sub.remote_conversation("node-home", "p-defer-perm").expect("snap");
+    assert_ne!(
+        snap_while_loading.status,
+        RemoteConversationStatus::Fallback(SyncConversationFallbackReason::PanelClosed),
+        "replayed subscribe before first catalog must not emit premature PanelClosed"
+    );
+
+    // First catalog arrives while the permission prompt is already open: the flushed
+    // subscribe must emit Unavailable fallback (never a document refused by the wire guard).
+    pub2.set_catalog(catalog_for(vec![("p-defer-perm", SyncPanelKind::Claude, &term)]));
+    wait_fallback(&sub, "p-defer-perm", SyncConversationFallbackReason::Unavailable);
+
+    // Once the permission prompt closes, the stream recovers cleanly with a full document
+    // on the restarted home's new stream_epoch.
+    append_screen_and_wait(
+        &mut term,
+        &screen_path,
+        "\x1b[2J\x1b[H\u{276f} Clean the stale build directory.\r\n\u{25cf} Removed build_dir.\r\n".as_bytes(),
+        "Removed build_dir.",
+    );
+    pub2.notify_output();
+    let resumed_doc = wait_doc(&sub, "p-defer-perm", |d| doc_contains_text(d, "Removed build_dir."));
+    assert!(resumed_doc.permission_prompt.is_none());
+    let epoch_after = sub
+        .remote_conversation("node-home", "p-defer-perm")
+        .expect("resumed snapshot")
+        .stream_epoch;
+    assert_ne!(epoch_after, 0);
+    assert_ne!(epoch_after, epoch_before);
+
+    assert!(sub.shutdown(ms(1_500)));
+    assert!(pub2.shutdown(ms(1_500)));
+    assert!(term.shutdown_with_timeout(ms(1_500)));
+}
