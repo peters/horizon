@@ -4,7 +4,7 @@
 //! starts with a direct hub connection.
 
 use std::io::ErrorKind;
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use horizon_netsim::{DEFAULT_SEED, LinkProxy, ProfileName, ProxyConfig};
@@ -174,27 +174,45 @@ pub(crate) fn open_sub_tcp_stream(
     simulated_link: Option<ActiveSimulatedLink>,
 ) -> PubResult<(TcpStream, Option<LinkProxy>)> {
     let addrs = parsed.socket_addrs(|| Some(80))?;
-    if let Some(link) = simulated_link {
-        let target = *addrs
-            .first()
-            .ok_or_else(|| std::io::Error::new(ErrorKind::AddrNotAvailable, "no hub address"))?;
-        let proxy_cfg = ProxyConfig::for_target(target, link.profile.profile())
-            .with_seed(link.seed)
-            .with_single_connection();
-        let proxy = LinkProxy::start(proxy_cfg).map_err(|err| std::io::Error::other(err.to_string()))?;
-        let stream = TcpStream::connect_timeout(&proxy.local_addr(), timeout)?;
-        return Ok((stream, Some(proxy)));
-    }
+    let direct = connect_first_reachable(&addrs, timeout)?;
+    let Some(link) = simulated_link else {
+        return Ok((direct, None));
+    };
+    // Pick the proxy target the same way as the direct path: the first address that accepts.
+    let target = direct.peer_addr()?;
+    drop(direct);
+    let proxy_cfg = ProxyConfig::for_target(target, link.profile.profile())
+        .with_seed(link.seed)
+        .with_single_connection();
+    let proxy = LinkProxy::start(proxy_cfg).map_err(|err| std::io::Error::other(err.to_string()))?;
+    let stream = TcpStream::connect_timeout(&proxy.local_addr(), timeout)?;
+    Ok((stream, Some(proxy)))
+}
+
+fn connect_first_reachable(addrs: &[SocketAddr], timeout: Duration) -> std::io::Result<TcpStream> {
     let init = Err(std::io::Error::new(ErrorKind::AddrNotAvailable, "no hub address"));
-    let stream = addrs
+    addrs
         .iter()
-        .fold(init, |acc, a| acc.or_else(|_| TcpStream::connect_timeout(a, timeout)))?;
-    Ok((stream, None))
+        .fold(init, |acc, a| acc.or_else(|_| TcpStream::connect_timeout(a, timeout)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simulated_path_targets_the_first_reachable_address_like_the_direct_path() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").expect("bind closed");
+        let closed_addr = closed.local_addr().expect("closed addr");
+        drop(closed);
+        let live = std::net::TcpListener::bind("127.0.0.1:0").expect("bind live");
+        let live_addr = live.local_addr().expect("live addr");
+        let addrs = [closed_addr, live_addr];
+        let stream = connect_first_reachable(&addrs, Duration::from_secs(2)).expect("connect");
+        assert_eq!(stream.peer_addr().expect("peer"), live_addr);
+        assert!(connect_first_reachable(&[closed_addr], Duration::from_secs(2)).is_err());
+        assert!(connect_first_reachable(&[], Duration::from_secs(2)).is_err());
+    }
 
     #[test]
     fn duration_clamp_enforces_bounds_and_default() {
