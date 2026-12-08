@@ -35,6 +35,7 @@ url.workspace = true
 time.workspace = true
 alacritty_terminal.workspace = true
 horizon-hub.workspace = true
+horizon-netsim.workspace = true
 horizon-pty-tap.workspace = true
 horizon-sync-protocol.workspace = true
 horizon-terminal.workspace = true
@@ -68,5 +69,4 @@ secret-service.workspace = true
 
 [dev-dependencies]
 browserctl-core = { workspace = true, features = ["test-support"] }
-horizon-netsim.workspace = true
 rqrr.workspace = true
