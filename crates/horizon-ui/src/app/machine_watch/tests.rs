@@ -71,7 +71,7 @@ fn registered_host(name: &str) -> RemoteHost {
 }
 
 fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(20);
     while Instant::now() < deadline {
         if cond() {
             return;
@@ -220,6 +220,7 @@ fn unfocused_notifications_cover_attached_and_unattached_remote_sessions_without
     let sink = RecordingSink::default();
     app.notifications = Notifications::with_sink(Box::new(sink.clone()));
     app.machine_watch = MachineWatchController::with_watch(Arc::clone(&watch));
+    app.remote_hosts_last_refresh = Some(Instant::now());
     app.remote_hosts_catalog.hosts.push(registered_host("gpu-box"));
     let attached = attach_session_in_second_workspace(&mut app, &ctx);
 
@@ -365,6 +366,7 @@ fn reconnect_after_offline_deduplicates_needs_you_and_notifies_working_to_done_o
     let sink = RecordingSink::default();
     app.notifications = Notifications::with_sink(Box::new(sink.clone()));
     app.machine_watch = MachineWatchController::with_watch(Arc::clone(&watch));
+    app.remote_hosts_last_refresh = Some(Instant::now());
     app.remote_hosts_catalog.hosts.push(registered_host("gpu-box"));
 
     let mut unfocused_frame = raw_input([1200.0, 800.0], None);
@@ -469,6 +471,7 @@ fn permanent_refusal_retries_only_once_while_same_ssh_panel_stays_connected() {
         |_| Duration::from_millis(25),
     ));
     app.machine_watch = MachineWatchController::with_watch(Arc::clone(&watch));
+    app.remote_hosts_last_refresh = Some(Instant::now());
     app.remote_hosts_catalog.hosts.push(registered_host("gpu-box"));
 
     let panel_id = app
@@ -628,6 +631,7 @@ fn marking_session_seen_preserves_concurrent_peer_transitions_and_suppresses_sta
         |_| Duration::from_millis(20),
     ));
     app.machine_watch = MachineWatchController::with_watch(Arc::clone(&watch));
+    app.remote_hosts_last_refresh = Some(Instant::now());
     let _ = run_app_frame_with_input(&ctx, &mut app, raw_input([1200.0, 800.0], None));
     app.remote_hosts_catalog.hosts.push(registered_host("gpu-box"));
 

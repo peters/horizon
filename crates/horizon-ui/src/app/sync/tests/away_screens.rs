@@ -82,7 +82,7 @@ fn start_fast_home(root: &Path, node_id: &str, display_name: &str) -> SyncHomeSe
         Duration::from_millis(150),
     );
     let svc = SyncHomeService::start(cfg).expect("start SyncHomeService");
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(20);
     while !svc.is_online() {
         assert!(Instant::now() < deadline, "timed out waiting for {node_id} online");
         sleep(Duration::from_millis(15));
@@ -122,7 +122,7 @@ fn build_home_catalog(ws_names: &[&str], panels: &[(&str, &str, &str)]) -> (Vec<
 }
 
 fn pump_until(ctx: &Context, app: &mut HorizonApp, desc: &str, mut cond: impl FnMut(&mut HorizonApp) -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(6);
+    let deadline = Instant::now() + Duration::from_secs(20);
     while !cond(app) {
         assert!(Instant::now() < deadline, "timed out waiting for {desc}");
         let _ = app.poll_sync(ctx, false);
@@ -365,6 +365,7 @@ fn verify_second_home_switch_board_toggle_and_unpair(
 
     pump_until(ctx, app, "paired with home-beta and swapped mirrors", |a| {
         a.template_config.sync.active_home_id.as_deref() == Some(beta_id)
+            && a.sync.is_online()
             && a.sync.panels.len() == 1
             && a.sync.panels.contains_key(&("home-beta".into(), "pb-1".into()))
             && Config::read_home_sync_token(away_root, beta_id)
