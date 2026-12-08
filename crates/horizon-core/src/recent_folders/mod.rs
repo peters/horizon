@@ -1,5 +1,5 @@
-//! Persistent store of recently used workspace folders and process-free Git
-//! branch reading.
+//! Persistent store of recently used workspace folders, process-free Git branch
+//! reading, and pure section-building for the "New workspace" picker.
 //!
 //! Persistence uses an owner-only (`0600`) atomic JSON file in the active
 //! Horizon data folder (`recent-folders.json`), bounded to
@@ -8,6 +8,7 @@
 
 mod git_head;
 mod io;
+pub mod sections;
 #[cfg(test)]
 mod tests;
 mod worker;
@@ -23,6 +24,10 @@ use crate::horizon_home::HorizonHome;
 use crate::session_pickup::one_line;
 
 pub use git_head::{MAX_GIT_HEAD_BYTES, read_git_branch};
+pub use sections::{
+    FolderCandidate, MAX_RECENT_EMPTY_QUERY, PickerRow, PickerSection, build_workspace_picker_sections,
+    format_recent_meta, format_relative_time,
+};
 pub use worker::RecentFoldersWorker;
 
 /// Maximum number of recent folders kept in the store.

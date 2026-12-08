@@ -1,10 +1,52 @@
 use std::fs;
+use std::path::PathBuf;
+use std::sync::mpsc;
 
+use egui::{Event, Key, Modifiers, RawInput};
+use horizon_core::recent_folders::{FolderCandidate, RecentFolder, RecentFolderSnapshot};
 use horizon_core::{PanelKind, PanelResume, PresetConfig, WorkspaceId};
 use tempfile::TempDir;
 
 use super::super::local::{DirPicker, DirPickerAction, DirPickerPurpose, seed_query};
-use super::super::modal::PickerModalState;
+use crate::test_egui::DiscardTextures;
+
+fn run_picker_frame(ctx: &egui::Context, picker: &mut DirPicker, events: Vec<Event>) -> DirPickerAction {
+    let input = RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+        events,
+        ..RawInput::default()
+    };
+    let mut action = DirPickerAction::None;
+    let _ = ctx
+        .run_ui(input, |ui| {
+            action = picker.show(ui.ctx());
+        })
+        .discard_textures();
+    action
+}
+
+fn key_press(key: Key, modifiers: Modifiers) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+fn workspace_picker_with_fixture(recents: Vec<RecentFolderSnapshot>, folders: Vec<FolderCandidate>) -> DirPicker {
+    let (_tx, rx) = mpsc::channel();
+    let mut picker = DirPicker::new_workspace(DirPickerPurpose::WorkspaceFolder, rx, Vec::new(), None);
+    picker.recents_rx = None;
+    picker.candidate_rx = None;
+    picker.recents_loaded = true;
+    picker.initial_results_loaded = true;
+    picker.recents = recents;
+    picker.folder_candidates = folders;
+    picker.rebuild_sections();
+    picker
+}
 
 #[test]
 fn seed_query_appends_trailing_separator() {
@@ -24,6 +66,7 @@ fn home_workspace_picker_accepts_a_typed_path_without_a_local_lookup() {
     picker.modal.set_query(remote_only.to_str().unwrap());
     assert!(picker.search_rx.is_none());
     assert!(picker.results.is_empty());
+    assert_eq!(picker.heading(), "New workspace on home");
     let DirPickerAction::Selected(Some(path), purpose) = picker.confirm_selection() else {
         panic!("expected a folder on the home");
     };
@@ -38,25 +81,198 @@ fn confirm_selection_prefers_typed_directory_over_selected_child() {
     let child_dir = current_dir.join("child");
     fs::create_dir_all(&child_dir).expect("child directory");
 
-    let mut picker = DirPicker {
-        modal: PickerModalState::new(format!("{}/", current_dir.display())),
-        results: vec![child_dir],
-        selected_purpose: Some(DirPickerPurpose::AddPanel {
+    let mut picker = DirPicker::with_seed(
+        DirPickerPurpose::AddPanel {
             workspace_id: WorkspaceId(1),
             preset: shell_preset(),
             canvas_pos: None,
-        }),
-        search_rx: None,
-        last_query_sent: String::new(),
-        last_query_time: std::time::Instant::now(),
-        initial_results_loaded: true,
-    };
+        },
+        Some(&current_dir),
+    );
+    picker.search_rx = None;
+    picker.results = vec![child_dir];
+    picker.initial_results_loaded = true;
+    assert_eq!(picker.heading(), "Select terminal directory");
 
     let DirPickerAction::Selected(Some(path), _) = picker.confirm_selection() else {
         panic!("expected typed directory selection");
     };
 
     assert_eq!(path, current_dir);
+}
+
+#[test]
+fn workspace_picker_enter_on_empty_field_opens_first_recent_folder() {
+    let ctx = egui::Context::default();
+    let first = PathBuf::from("/work/parking-web");
+    let second = PathBuf::from("/work/billing-service");
+    let mut picker = workspace_picker_with_fixture(
+        vec![
+            RecentFolderSnapshot {
+                entry: RecentFolder {
+                    path: first.clone(),
+                    name: "parking-web".to_string(),
+                    last_used_secs: 200,
+                },
+                branch: Some("main".to_string()),
+            },
+            RecentFolderSnapshot {
+                entry: RecentFolder {
+                    path: second,
+                    name: "billing-service".to_string(),
+                    last_used_secs: 100,
+                },
+                branch: None,
+            },
+        ],
+        Vec::new(),
+    );
+    assert_eq!(picker.heading(), "New workspace");
+
+    let _ = run_picker_frame(&ctx, &mut picker, Vec::new());
+    let action = run_picker_frame(&ctx, &mut picker, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    let DirPickerAction::Selected(Some(path), _) = action else {
+        panic!("expected first recent folder on Enter");
+    };
+    assert_eq!(path, first);
+}
+
+#[test]
+fn workspace_picker_ctrl_enter_opens_empty_workspace() {
+    let ctx = egui::Context::default();
+    let mut picker = workspace_picker_with_fixture(
+        vec![RecentFolderSnapshot {
+            entry: RecentFolder {
+                path: PathBuf::from("/work/parking-web"),
+                name: "parking-web".to_string(),
+                last_used_secs: 200,
+            },
+            branch: Some("main".to_string()),
+        }],
+        Vec::new(),
+    );
+
+    let _ = run_picker_frame(&ctx, &mut picker, Vec::new());
+    let action = run_picker_frame(&ctx, &mut picker, vec![key_press(Key::Enter, Modifiers::CTRL)]);
+    let DirPickerAction::Selected(None, _) = action else {
+        panic!("expected empty workspace on Ctrl+Enter");
+    };
+}
+
+#[test]
+fn workspace_picker_navigates_across_recent_and_folders_sections() {
+    let ctx = egui::Context::default();
+    let recent_path = PathBuf::from("/work/parking-web");
+    let folder_path = PathBuf::from("/work/docs");
+    let mut picker = workspace_picker_with_fixture(
+        vec![RecentFolderSnapshot {
+            entry: RecentFolder {
+                path: recent_path,
+                name: "parking-web".to_string(),
+                last_used_secs: 200,
+            },
+            branch: None,
+        }],
+        vec![FolderCandidate {
+            path: folder_path.clone(),
+            is_project: false,
+        }],
+    );
+
+    let _ = run_picker_frame(&ctx, &mut picker, Vec::new());
+    assert_eq!(picker.modal.selected_index(), 0);
+    let _ = run_picker_frame(&ctx, &mut picker, vec![key_press(Key::ArrowDown, Modifiers::NONE)]);
+    assert_eq!(picker.modal.selected_index(), 1);
+    let action = run_picker_frame(&ctx, &mut picker, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    let DirPickerAction::Selected(Some(path), _) = action else {
+        panic!("expected folder row after moving down across sections");
+    };
+    assert_eq!(path, folder_path);
+}
+
+#[test]
+fn workspace_picker_footer_empty_workspace_button_click_returns_none() {
+    let ctx = egui::Context::default();
+    let mut picker = workspace_picker_with_fixture(
+        vec![RecentFolderSnapshot {
+            entry: RecentFolder {
+                path: PathBuf::from("/work/parking-web"),
+                name: "parking-web".to_string(),
+                last_used_secs: 200,
+            },
+            branch: None,
+        }],
+        Vec::new(),
+    );
+
+    // Two frames settle layout; then find the "Empty workspace" button rect.
+    let _ = run_picker_frame(&ctx, &mut picker, Vec::new());
+    let output = ctx.run_ui(
+        RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+            ..RawInput::default()
+        },
+        |ui| {
+            let _ = picker.show(ui.ctx());
+        },
+    );
+    let button_center = find_text_center(&output.shapes, "Empty workspace");
+    let texts = collect_texts(&output.shapes);
+    let _ = output.discard_textures();
+    let pos = button_center.unwrap_or_else(|| panic!("Empty workspace button must be rendered; saw: {texts:?}"));
+
+    let action = run_picker_frame(
+        &ctx,
+        &mut picker,
+        vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+            Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    assert!(matches!(action, DirPickerAction::Selected(None, _)));
+}
+
+fn collect_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+    fn visit(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::epaint::Shape::Text(text) => out.push(text.galley.text().to_string()),
+            egui::epaint::Shape::Vec(children) => {
+                for child in children {
+                    visit(child, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in shapes {
+        visit(&clipped.shape, &mut out);
+    }
+    out
+}
+
+fn find_text_center(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<egui::Pos2> {
+    fn visit(shape: &egui::epaint::Shape, needle: &str) -> Option<egui::Pos2> {
+        match shape {
+            egui::epaint::Shape::Text(text) if text.galley.text() == needle => {
+                Some(shape.visual_bounding_rect().center())
+            }
+            egui::epaint::Shape::Vec(children) => children.iter().find_map(|child| visit(child, needle)),
+            _ => None,
+        }
+    }
+    shapes.iter().find_map(|clipped| visit(&clipped.shape, needle))
 }
 
 fn shell_preset() -> PresetConfig {

@@ -59,7 +59,17 @@ impl HorizonApp {
             return;
         }
         self.switch_to_local_for_created_workspace(ctx);
-        self.dir_picker = Some(DirPicker::new(DirPickerPurpose::WorkspaceFolder));
+        let repaint = ctx.clone();
+        let recents_rx = self
+            .recent_folders
+            .request_snapshot(Some(Box::new(move || repaint.request_repaint())));
+        let open_dirs = self.board.open_workspace_directories();
+        self.dir_picker = Some(DirPicker::new_workspace(
+            DirPickerPurpose::WorkspaceFolder,
+            recents_rx,
+            open_dirs,
+            Some(ctx.clone()),
+        ));
         ctx.request_repaint();
     }
 
@@ -249,7 +259,17 @@ impl HorizonApp {
             }
             PresetPickerAction::CreateWorkspace { canvas_pos, preset } => {
                 self.switch_to_local_for_created_workspace(ctx);
-                self.dir_picker = Some(DirPicker::new(DirPickerPurpose::NewWorkspace { canvas_pos, preset }));
+                let repaint = ctx.clone();
+                let recents_rx = self
+                    .recent_folders
+                    .request_snapshot(Some(Box::new(move || repaint.request_repaint())));
+                let open_dirs = self.board.open_workspace_directories();
+                self.dir_picker = Some(DirPicker::new_workspace(
+                    DirPickerPurpose::NewWorkspace { canvas_pos, preset },
+                    recents_rx,
+                    open_dirs,
+                    Some(ctx.clone()),
+                ));
             }
             PresetPickerAction::CreateWorkspaceDirect { canvas_pos, preset } => {
                 let name = format!("Workspace {}", self.board.workspaces.len() + 1);

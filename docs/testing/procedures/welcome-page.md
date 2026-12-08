@@ -244,7 +244,7 @@ Give each result to the report with the task ID.
 
 1. Click **Open a project folder**.
 
-   Result: The **Select workspace directory** dialog opens.
+   Result: The **New workspace** dialog opens.
 
 2. Select `$PRIVATE_HOME/projects/web-dashboard` in the list.
 

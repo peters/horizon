@@ -1,6 +1,7 @@
 mod chrome;
 mod local;
 mod modal;
+mod rows;
 #[cfg(test)]
 mod tests;
 
