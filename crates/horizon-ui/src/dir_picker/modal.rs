@@ -2,17 +2,14 @@ use std::time::Instant;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{
-    Align, Button, Color32, Context, CornerRadius, Id, Layout, Margin, Order, Rect, Sense, Stroke, StrokeKind,
-    UiBuilder, Vec2,
+    Align, Color32, Context, CornerRadius, Id, Layout, Margin, Order, Rect, Sense, Stroke, StrokeKind, UiBuilder, Vec2,
 };
 
+use super::chrome::{
+    INPUT_HEIGHT, MAX_VISIBLE_ROWS, PickerLayout, ROW_HEIGHT, paint_picker_card, picker_layout, render_empty_state,
+    render_footer, usize_to_f32,
+};
 use crate::theme;
-
-const PICKER_WIDTH: f32 = 520.0;
-const PICKER_MAX_HEIGHT: f32 = 460.0;
-const INPUT_HEIGHT: f32 = 44.0;
-const ROW_HEIGHT: f32 = 34.0;
-const MAX_VISIBLE_ROWS: usize = 12;
 
 pub struct PickerModalState {
     query: String,
@@ -44,13 +41,6 @@ pub struct PickerModalConfig<'a> {
     pub status_text: Option<&'a str>,
     pub empty_state: PickerEmptyState<'a>,
     pub footer_action_label: Option<&'a str>,
-}
-
-struct PickerLayout {
-    screen: Rect,
-    card: Rect,
-    inner: Rect,
-    footer_height: f32,
 }
 
 impl PickerModalState {
@@ -329,217 +319,5 @@ impl PickerModalState {
         });
 
         clicked_row
-    }
-}
-
-fn render_empty_state(ui: &mut egui::Ui, empty_state: &PickerEmptyState<'_>, results_empty: bool) {
-    if !results_empty {
-        return;
-    }
-
-    ui.add_space(16.0);
-    ui.vertical_centered(|ui| {
-        ui.label(
-            egui::RichText::new(empty_state.message)
-                .color(empty_state.color)
-                .size(12.0),
-        );
-    });
-}
-
-fn render_footer(ui: &mut egui::Ui, footer_action_label: Option<&str>, has_results: bool) -> bool {
-    let mut footer_action = false;
-    ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-        ui.horizontal(|ui| {
-            keyboard_hint(ui, "enter", "select");
-            if has_results {
-                keyboard_hint(ui, "tab", "complete");
-            }
-            keyboard_hint(ui, "esc", "cancel");
-            if let Some(label) = footer_action_label {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui
-                        .add(Button::new(egui::RichText::new(label).size(11.5).color(theme::FG_DIM())).frame(false))
-                        .clicked()
-                    {
-                        footer_action = true;
-                    }
-                });
-            }
-        });
-    });
-    footer_action
-}
-
-fn picker_layout(screen_rect: Rect) -> PickerLayout {
-    let footer_height = 36.0;
-    let max_results_height = usize_to_f32(MAX_VISIBLE_ROWS) * ROW_HEIGHT;
-    let card_height = (INPUT_HEIGHT + 16.0 + max_results_height + footer_height + 44.0).min(PICKER_MAX_HEIGHT);
-    let width = PICKER_WIDTH.min((screen_rect.width() - 24.0).max(200.0));
-    let height = card_height.min((screen_rect.height() - 24.0).max(200.0));
-    let card_min = screen_rect.min
-        + Vec2::new(
-            (screen_rect.width() - width) * 0.5,
-            (screen_rect.height() - height) * 0.35,
-        );
-    let card = Rect::from_min_size(card_min, Vec2::new(width, height));
-
-    PickerLayout {
-        screen: screen_rect,
-        inner: card.shrink2(Vec2::new(20.0, 16.0)),
-        card,
-        footer_height,
-    }
-}
-
-fn paint_picker_card(ui: &egui::Ui, card_rect: Rect) {
-    let painter = ui.painter();
-    painter.rect_filled(card_rect, CornerRadius::same(20), theme::PANEL_BG());
-    painter.rect_stroke(
-        card_rect,
-        CornerRadius::same(20),
-        Stroke::new(1.5_f32, theme::alpha(theme::ACCENT(), 80)),
-        StrokeKind::Outside,
-    );
-    painter.rect_stroke(
-        card_rect.expand(2.0),
-        CornerRadius::same(22),
-        Stroke::new(2.0_f32, theme::alpha(theme::ACCENT(), 25)),
-        StrokeKind::Outside,
-    );
-}
-
-fn keyboard_hint(ui: &mut egui::Ui, key: &str, desc: &str) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 3.0;
-        egui::Frame::default()
-            .fill(theme::BG_ELEVATED())
-            .corner_radius(4)
-            .inner_margin(Margin::symmetric(5, 2))
-            .stroke(Stroke::new(1.0_f32, theme::alpha(theme::BORDER_SUBTLE(), 160)))
-            .show(ui, |ui| {
-                ui.label(egui::RichText::new(key).monospace().size(10.0).color(theme::FG()));
-            });
-        ui.label(egui::RichText::new(desc).size(10.5).color(theme::FG_DIM()));
-        ui.add_space(8.0);
-    });
-}
-
-pub fn split_path_display(display: &str) -> (String, String) {
-    if let Some(last_slash) = display.rfind('/') {
-        (
-            display[..=last_slash].to_string(),
-            display[last_slash + 1..].to_string(),
-        )
-    } else {
-        (String::new(), display.to_string())
-    }
-}
-
-fn usize_to_f32(v: usize) -> f32 {
-    let clamped = u16::try_from(v).unwrap_or(u16::MAX);
-    f32::from(clamped)
-}
-
-#[cfg(test)]
-mod tests {
-    use egui::text::{CCursor, CCursorRange};
-    use egui::{Color32, Event, Id, RawInput};
-
-    use super::{PickerEmptyState, PickerModalConfig, PickerModalState};
-    use crate::test_egui::DiscardTextures;
-
-    const CONFIG: PickerModalConfig<'static> = PickerModalConfig {
-        id_source: "picker_caret_test",
-        heading: "Select directory",
-        hint_text: "",
-        status_text: None,
-        empty_state: PickerEmptyState {
-            message: "",
-            color: Color32::WHITE,
-        },
-        footer_action_label: None,
-    };
-
-    fn frame(ctx: &egui::Context, modal: &mut PickerModalState, events: Vec<Event>) {
-        let input = RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0))),
-            events,
-            ..RawInput::default()
-        };
-        let _ = ctx
-            .run_ui(input, |ui| {
-                modal.show(ui.ctx(), &CONFIG, &[] as &[()], |_, _, _, (), _| false);
-            })
-            .discard_textures();
-    }
-
-    #[test]
-    fn keyboard_selection_scrolls_to_results_beyond_the_original_row_limit() {
-        let ctx = egui::Context::default();
-        let mut modal = PickerModalState::new("");
-        let results: Vec<_> = (0..100).collect();
-        let mut rendered = Vec::new();
-        for step in 0..46 {
-            let events = if step > 0 {
-                vec![Event::Key {
-                    key: egui::Key::ArrowDown,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: step > 1,
-                    modifiers: egui::Modifiers::NONE,
-                }]
-            } else {
-                Vec::new()
-            };
-            let input = RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0))),
-                events,
-                ..RawInput::default()
-            };
-            rendered.clear();
-            let _ = ctx
-                .run_ui(input, |ui| {
-                    modal.show(ui.ctx(), &CONFIG, &results, |ui, width, index, _, _| {
-                        ui.allocate_space(egui::vec2(width, super::ROW_HEIGHT));
-                        rendered.push(index);
-                        false
-                    });
-                })
-                .discard_textures();
-        }
-        assert_eq!(modal.selected_index(), 45);
-        assert!(rendered.contains(&45));
-        assert!(rendered.len() < results.len(), "only visible results are rendered");
-    }
-
-    #[test]
-    fn seeded_and_completed_queries_continue_typing_at_their_end() {
-        let ctx = egui::Context::default();
-        let id = Id::unique((CONFIG.id_source, "query"));
-        // An earlier picker session left the shared edit's caret mid-text.
-        let mut stale = egui::TextEdit::load_state(&ctx, id).unwrap_or_default();
-        stale.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(2))));
-        stale.store(&ctx, id);
-
-        let mut modal = PickerModalState::new("~/src/");
-        frame(&ctx, &mut modal, Vec::new());
-        frame(&ctx, &mut modal, vec![Event::Text("repo".into())]);
-        assert_eq!(modal.query(), "~/src/repo");
-
-        modal.set_query("~/src/repository/");
-        frame(&ctx, &mut modal, Vec::new());
-        frame(&ctx, &mut modal, vec![Event::Text("crates".into())]);
-        assert_eq!(modal.query(), "~/src/repository/crates");
-    }
-
-    #[test]
-    fn a_late_first_frame_still_focuses_the_query() {
-        let ctx = egui::Context::default();
-        let mut modal = PickerModalState::new("");
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        frame(&ctx, &mut modal, Vec::new());
-        frame(&ctx, &mut modal, vec![Event::Text("~/src".into())]);
-        assert_eq!(modal.query(), "~/src");
     }
 }
