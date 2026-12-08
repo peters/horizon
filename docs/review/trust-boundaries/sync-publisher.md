@@ -157,7 +157,20 @@ input.
   drop any queued action whose deadline has passed, clear its in-flight key,
   and emit `InputOutcome::Expired` so an expired action never executes after
   the hub expires it. Non-expired actions drained by the home workstation UI
-  report terminal outcomes back through `SyncPublisher::complete_board_action`. `build_machine_summaries`
+  report terminal outcomes back through `SyncPublisher::complete_board_action`.
+- **Terminal input waits while a model change runs for its panel.** When a
+  `SetAgentModel` board action enters the queue, `HeldPanelInputs`
+  (`publisher/panel_input.rs`) holds each later `RawBytes` and `PromptAction`
+  input for the panel that the action names, until the outcome of that action
+  comes back or `MAX_HOLD` (`60` s) passes. Then the publisher delivers the held
+  inputs in their order of arrival and sends their `InputStatus`. A held input is
+  checked for expiry at its arrival time, because the wait comes from the home.
+  A second copy of a held `(device_id, input_seq)` is dropped, and more than
+  `MAX_HELD_PER_PANEL` (`64`) held inputs for one panel give
+  `InputOutcome::Refused` with a detail. Other panels, browser and device
+  actions, and board actions do not wait. The hold keeps the keys of the model
+  command and the keys of the person apart; it does not order input that reached
+  the publisher before the action. `build_machine_summaries`
   publishes only validated non-secret `MachineSummary` metadata (`MAX_SYNC_MACHINES`
   = `32`, `MAX_SYNC_MACHINE_SESSIONS` = `32`), clamps future `started_at_ms`
   and `last_agent_activity_ms` values beyond `MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS`

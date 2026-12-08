@@ -1,3 +1,4 @@
+mod panel_input;
 mod session;
 mod workspace_folder;
 
@@ -20,9 +21,10 @@ use horizon_sync_protocol::{
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
+use self::panel_input::{HOLD_FULL_DETAIL, HeldPanelInputs, Hold, evaluate_panel_input};
 use super::agent_models::AgentModelCache;
 use super::browser::{BROWSER_VIDEO_ADVERTISED, BrowserFrameExporter, can_advertise_browser_video};
-use super::device::{DeviceFrameExporter, dispatch_device_action};
+use super::device::DeviceFrameExporter;
 use super::device_video::VideoCapabilities;
 use super::device_video::budget::EncodeBudgetController;
 use super::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, FolderListNodeService};
@@ -31,9 +33,8 @@ use super::output_coalesce::OutputCoalescer;
 use super::panel_file::PanelFileNodeService;
 use super::ws_poll::WsPoll;
 use super::{
-    MAX_INBOUND_BOARD_ACTIONS, PROMPT_SUBMIT_ENTER_DELAY, PublisherSlot, SyncActivePrompt, SyncInboundBoardAction,
-    SyncNodeCatalog, SyncPanelRegistration, SyncPublisherConfig, connect_node_ws, next_backoff_delay, send_payload,
-    split_prompt_submit_bytes,
+    MAX_INBOUND_BOARD_ACTIONS, PROMPT_SUBMIT_ENTER_DELAY, PublisherSlot, SyncInboundBoardAction, SyncNodeCatalog,
+    SyncPanelRegistration, SyncPublisherConfig, connect_node_ws, next_backoff_delay, send_payload,
 };
 use crate::current_unix_millis;
 use crate::terminal::{GridScrollTracker, SyncWakeFn};
@@ -106,6 +107,7 @@ struct PublisherRuntime {
     hub_epochs: HashMap<String, u64>,
     recent_inputs: VecDeque<(String, u64, InputStatus)>,
     in_flight_board_actions: HashMap<(String, u64), Option<&'static str>>,
+    held_inputs: HeldPanelInputs,
     pending_prompt_submits: Vec<PendingPromptSubmit>,
 }
 
@@ -554,14 +556,15 @@ impl SessionCtx<'_> {
     }
 
     fn flush_board_action_results(&mut self) -> bool {
+        let overdue = self.rt.held_inputs.take_overdue(Instant::now());
+        if !self.deliver_held_inputs(overdue) {
+            return false;
+        }
         let mut pending = self.slot.sweep_expired_board_actions(now_ms());
         pending.extend(self.slot.board_action_results_lock().drain(..));
         for mut status in pending {
-            let folder_notice = self
-                .rt
-                .in_flight_board_actions
-                .remove(&(status.device_id.clone(), status.input_seq))
-                .flatten();
+            let key = (status.device_id.clone(), status.input_seq);
+            let folder_notice = self.rt.in_flight_board_actions.remove(&key).flatten();
             if status.outcome == InputOutcome::Delivered as i32
                 && let Some(notice) = folder_notice
             {
@@ -571,8 +574,17 @@ impl SessionCtx<'_> {
             if send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_err() {
                 return false;
             }
+            let released = self.rt.held_inputs.finish(&key);
+            if !self.deliver_held_inputs(released) {
+                return false;
+            }
         }
         true
+    }
+
+    fn deliver_held_inputs(&mut self, held: Vec<panel_input::HeldInput>) -> bool {
+        held.into_iter()
+            .all(|held| self.deliver_panel_input(held.input, held.received_at_ms))
     }
 
     fn record_recent_input(&mut self, device_id: String, input_seq: u64, status: InputStatus) {
@@ -630,15 +642,35 @@ impl SessionCtx<'_> {
                 input_seq: inp.input_seq,
                 action,
             };
+            self.rt.held_inputs.begin(key.clone(), &item.action, Instant::now());
             self.slot.board_actions_lock().push_back((item, expires_at_ms));
             self.rt.in_flight_board_actions.insert(key, folder_notice);
             return true;
         }
+        match self.rt.held_inputs.try_hold(inp, now_ms()) {
+            Hold::Deliver(inp) => self.deliver_panel_input(inp, now_ms()),
+            Hold::Held => true,
+            Hold::Full(inp) => {
+                let status = InputStatus {
+                    device_id: inp.device_id.clone(),
+                    input_seq: inp.input_seq,
+                    outcome: InputOutcome::Refused as i32,
+                    detail: HOLD_FULL_DETAIL.into(),
+                };
+                self.record_recent_input(inp.device_id, inp.input_seq, status.clone());
+                send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_ok()
+            }
+        }
+    }
+
+    /// Write one terminal, browser or device input to its panel, checked against the home time `at_ms`, and report
+    /// the outcome to the sender.
+    fn deliver_panel_input(&mut self, inp: ClientInput, at_ms: u64) -> bool {
         let cat = self.slot.catalog_lock().clone();
         let panel = cat
             .as_ref()
             .and_then(|c| c.panels.iter().find(|p| p.summary.panel_id == inp.target_panel_id));
-        let (outcome, delayed_submit) = evaluate_panel_input(&inp, panel);
+        let (outcome, delayed_submit) = evaluate_panel_input(&inp, panel, at_ms);
         if let Some((prompt_id, terminal, bytes)) = delayed_submit {
             self.rt.queue_prompt_submit(
                 inp.target_panel_id.clone(),
@@ -759,68 +791,6 @@ impl SessionCtx<'_> {
             }
         }
         true
-    }
-}
-
-fn evaluate_panel_input(
-    inp: &ClientInput,
-    panel: Option<&SyncPanelRegistration>,
-) -> (InputOutcome, Option<(String, crate::SyncTerminalHandle, Vec<u8>)>) {
-    if let Some(ClientInputPayload::BrowserAction(action)) = &inp.payload {
-        let browser = panel.and_then(|p| p.browser.as_ref());
-        let live = browser.is_some_and(super::SyncBrowserHandle::is_live);
-        let mut oc = evaluate_node_input(DeviceRole::Full, inp, now_ms(), live, None);
-        if oc == InputOutcome::Delivered && !browser.is_some_and(|b| b.dispatch_action(action)) {
-            oc = InputOutcome::TargetMissing;
-        }
-        return (oc, None);
-    }
-    if let Some(ClientInputPayload::DeviceAction(action)) = &inp.payload {
-        let oc = evaluate_node_input(DeviceRole::Full, inp, now_ms(), true, None);
-        if oc != InputOutcome::Delivered {
-            return (oc, None);
-        }
-        let device = panel.and_then(|p| p.device.as_ref());
-        return (
-            device.map_or(InputOutcome::TargetMissing, |d| dispatch_device_action(d, action)),
-            None,
-        );
-    }
-    let term = panel.and_then(|p| p.terminal.as_ref());
-    let prompt = panel.and_then(|p| p.active_prompt.as_ref());
-    let pid = prompt.map(|p| p.prompt_id.as_str());
-    let live = term.is_some_and(crate::SyncTerminalHandle::is_live);
-    let mut oc = evaluate_node_input(DeviceRole::Full, inp, now_ms(), live, pid);
-    let bytes = resolve_input_bytes(inp, prompt);
-    let mut delayed_submit = None;
-    if oc == InputOutcome::Delivered {
-        let is_prompt_action = matches!(&inp.payload, Some(ClientInputPayload::PromptAction(_)));
-        match (term, bytes) {
-            (Some(t), Some(b)) if is_prompt_action => {
-                let (head, tail) = split_prompt_submit_bytes(&b);
-                if t.write_input(head) {
-                    if let (Some(tail), Some(prompt_id)) = (tail, pid) {
-                        delayed_submit = Some((prompt_id.to_owned(), t.clone(), tail.to_vec()));
-                    }
-                } else {
-                    oc = InputOutcome::TargetMissing;
-                }
-            }
-            (Some(t), Some(b)) if t.write_input(&b) => {}
-            (_, None) if is_prompt_action => {
-                oc = InputOutcome::PromptStale;
-            }
-            _ => oc = InputOutcome::TargetMissing,
-        }
-    }
-    (oc, delayed_submit)
-}
-
-fn resolve_input_bytes(inp: &ClientInput, prompt: Option<&SyncActivePrompt>) -> Option<Vec<u8>> {
-    match &inp.payload {
-        Some(ClientInputPayload::RawBytes(bytes)) if !bytes.is_empty() => Some(bytes.clone()),
-        Some(ClientInputPayload::PromptAction(act)) => prompt?.resolve_action_bytes(act),
-        _ => None,
     }
 }
 
@@ -984,7 +954,9 @@ fn clamp_size(val: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use super::panel_input::resolve_input_bytes;
     use super::*;
+    use crate::sync::{SyncActivePrompt, split_prompt_submit_bytes};
     use horizon_sync_protocol::PanelKind;
 
     fn sample_catalog() -> SyncNodeCatalog {
