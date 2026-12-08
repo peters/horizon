@@ -157,6 +157,43 @@ impl UpDownRule {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ModelControlRule {
+    PasteDelayedEnter,
+    RefusedAgentBusy,
+    RefusedPermissionRequiresChoice,
+    RefusedUnknownPromptRequiresTerminal,
+    RefusedQuestionRequiresChoice,
+    RefusedAgentExited,
+    RefusedAlternateScreenActive,
+}
+
+impl ModelControlRule {
+    const fn doc_cell(self) -> &'static str {
+        match self {
+            Self::PasteDelayedEnter => r"Paste + delayed `\r` (if recorded)",
+            Self::RefusedAgentBusy => "Refused (`AgentBusy`)",
+            Self::RefusedPermissionRequiresChoice => "Refused (`PermissionRequiresChoice`)",
+            Self::RefusedUnknownPromptRequiresTerminal => "Refused (`UnknownPromptRequiresTerminal`)",
+            Self::RefusedQuestionRequiresChoice => "Refused (`QuestionRequiresChoice`)",
+            Self::RefusedAgentExited => "Refused (`AgentExited`)",
+            Self::RefusedAlternateScreenActive => "Refused (`AlternateScreenActive`)",
+        }
+    }
+
+    const fn expected_error(self) -> Option<ComposerError> {
+        match self {
+            Self::PasteDelayedEnter => None,
+            Self::RefusedAgentBusy => Some(ComposerError::AgentBusy),
+            Self::RefusedPermissionRequiresChoice => Some(ComposerError::PermissionRequiresChoice),
+            Self::RefusedUnknownPromptRequiresTerminal => Some(ComposerError::UnknownPromptRequiresTerminal),
+            Self::RefusedQuestionRequiresChoice => Some(ComposerError::QuestionRequiresChoice),
+            Self::RefusedAgentExited => Some(ComposerError::AgentExited),
+            Self::RefusedAlternateScreenActive => Some(ComposerError::AlternateScreenActive),
+        }
+    }
+}
+
 struct DocTableRow {
     doc_label: &'static str,
     states: &'static [PanelAgentState],
@@ -169,11 +206,13 @@ struct DocTableRow {
     enter_empty: bool,
     space_empty: bool,
     up_down: UpDownRule,
+    slash_popup: bool,
+    model_control: ModelControlRule,
     submit_q: Option<&'static [u8]>,
 }
 
 impl DocTableRow {
-    fn expected_doc_cells(&self) -> [&'static str; 10] {
+    fn expected_doc_cells(&self) -> [&'static str; 12] {
         [
             self.doc_label,
             self.submit.doc_cell(),
@@ -189,6 +228,8 @@ impl DocTableRow {
             if self.enter_empty { r"`\r`" } else { "No write" },
             if self.space_empty { "Space" } else { "No write" },
             self.up_down.doc_cell(),
+            if self.slash_popup { "Open" } else { "Blocked" },
+            self.model_control.doc_cell(),
         ]
     }
 }
@@ -208,6 +249,8 @@ const DECISION_TABLE: &[DocTableRow] = &[
         enter_empty: false,
         space_empty: false,
         up_down: UpDownRule::HistoryLocal,
+        slash_popup: true,
+        model_control: ModelControlRule::PasteDelayedEnter,
         submit_q: None,
     },
     DocTableRow {
@@ -222,6 +265,8 @@ const DECISION_TABLE: &[DocTableRow] = &[
         enter_empty: false,
         space_empty: false,
         up_down: UpDownRule::HistoryLocal,
+        slash_popup: false,
+        model_control: ModelControlRule::RefusedAgentBusy,
         submit_q: None,
     },
     DocTableRow {
@@ -245,6 +290,8 @@ const DECISION_TABLE: &[DocTableRow] = &[
         enter_empty: false,
         space_empty: false,
         up_down: UpDownRule::NoWrite,
+        slash_popup: false,
+        model_control: ModelControlRule::RefusedPermissionRequiresChoice,
         submit_q: None,
     },
     DocTableRow {
@@ -259,6 +306,8 @@ const DECISION_TABLE: &[DocTableRow] = &[
         enter_empty: false,
         space_empty: false,
         up_down: UpDownRule::NoWrite,
+        slash_popup: false,
+        model_control: ModelControlRule::RefusedUnknownPromptRequiresTerminal,
         submit_q: None,
     },
     DocTableRow {
@@ -284,6 +333,8 @@ const DECISION_TABLE: &[DocTableRow] = &[
         enter_empty: true,
         space_empty: false,
         up_down: UpDownRule::Arrows,
+        slash_popup: false,
+        model_control: ModelControlRule::RefusedQuestionRequiresChoice,
         submit_q: None,
     },
     DocTableRow {
@@ -314,6 +365,8 @@ const DECISION_TABLE: &[DocTableRow] = &[
         enter_empty: true,
         space_empty: false,
         up_down: UpDownRule::Arrows,
+        slash_popup: false,
+        model_control: ModelControlRule::RefusedQuestionRequiresChoice,
         submit_q: None,
     },
     DocTableRow {
@@ -339,6 +392,8 @@ const DECISION_TABLE: &[DocTableRow] = &[
         enter_empty: true,
         space_empty: true,
         up_down: UpDownRule::Arrows,
+        slash_popup: false,
+        model_control: ModelControlRule::RefusedQuestionRequiresChoice,
         submit_q: Some(b"\r"),
     },
     DocTableRow {
@@ -369,6 +424,8 @@ const DECISION_TABLE: &[DocTableRow] = &[
         enter_empty: true,
         space_empty: true,
         up_down: UpDownRule::Arrows,
+        slash_popup: false,
+        model_control: ModelControlRule::RefusedQuestionRequiresChoice,
         submit_q: Some(b"\r"),
     },
     DocTableRow {
@@ -392,6 +449,8 @@ const DECISION_TABLE: &[DocTableRow] = &[
         enter_empty: true,
         space_empty: false,
         up_down: UpDownRule::Arrows,
+        slash_popup: false,
+        model_control: ModelControlRule::RefusedQuestionRequiresChoice,
         submit_q: None,
     },
     DocTableRow {
@@ -406,6 +465,8 @@ const DECISION_TABLE: &[DocTableRow] = &[
         enter_empty: false,
         space_empty: false,
         up_down: UpDownRule::NoWrite,
+        slash_popup: false,
+        model_control: ModelControlRule::RefusedQuestionRequiresChoice,
         submit_q: None,
     },
     DocTableRow {
@@ -420,6 +481,8 @@ const DECISION_TABLE: &[DocTableRow] = &[
         enter_empty: false,
         space_empty: false,
         up_down: UpDownRule::NoWrite,
+        slash_popup: false,
+        model_control: ModelControlRule::RefusedAgentExited,
         submit_q: None,
     },
     DocTableRow {
@@ -434,6 +497,8 @@ const DECISION_TABLE: &[DocTableRow] = &[
         enter_empty: false,
         space_empty: false,
         up_down: UpDownRule::NoWrite,
+        slash_popup: false,
+        model_control: ModelControlRule::RefusedAlternateScreenActive,
         submit_q: None,
     },
 ];
@@ -556,6 +621,8 @@ fn markdown_write_table_matches_decision_table_and_rule() {
         "`Enter` (empty)",
         "`Space` (empty)",
         "`Up` / `Down` (empty)",
+        "Slash popup",
+        "Model control",
     ];
     assert_eq!(headers, expected_headers, "write table header mismatch");
     assert_eq!(
@@ -754,7 +821,50 @@ fn decision_table_covers_every_state_and_key_cell() {
             );
 
             assert_forwarded_keys(row, state, active_prompt, &label);
+
+            assert_eq!(state.allows_slash_popup(), row.slash_popup, "Slash popup in {label}");
+            assert_model_control_rule(row, state, active_prompt, &label);
         }
+    }
+}
+
+fn assert_model_control_rule(
+    row: &DocTableRow,
+    state: PanelAgentState,
+    active_prompt: Option<&PermissionPrompt>,
+    label: &str,
+) {
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy] {
+        for bp in [true, false] {
+            let outcome =
+                plan_composer_action_with_prompt(&ComposerAction::OpenModelPicker, kind, state, active_prompt, bp);
+            match row.model_control {
+                ModelControlRule::PasteDelayedEnter => {
+                    let ComposerWriteOutcome::Write(plan) = outcome else {
+                        panic!("expected Write for OpenModelPicker({kind:?}, bp={bp}) in {label}, got {outcome:?}");
+                    };
+                    let expected_initial: &[u8] = if bp { b"\x1b[200~/model\x1b[201~" } else { b"/model" };
+                    assert_eq!(plan.initial, expected_initial, "{kind:?} bp={bp} in {label}");
+                    let follow = plan.follow_up.expect("delayed Enter for model command");
+                    assert_eq!(follow.bytes, b"\r");
+                }
+                _ => {
+                    assert_eq!(
+                        outcome,
+                        ComposerWriteOutcome::Refused(row.model_control.expected_error().expect("error")),
+                        "expected Refused for OpenModelPicker({kind:?}) in {label}"
+                    );
+                }
+            }
+        }
+    }
+
+    for kind in [AgentKind::OpenCode, AgentKind::KiloCode, AgentKind::Pi, AgentKind::Grok] {
+        assert_eq!(
+            plan_composer_action_with_prompt(&ComposerAction::OpenModelPicker, kind, state, active_prompt, true),
+            ComposerWriteOutcome::NoWrite,
+            "OpenModelPicker({kind:?}) without recorded command must emit NoWrite in {label}"
+        );
     }
 }
 

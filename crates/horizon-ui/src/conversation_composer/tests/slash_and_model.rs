@@ -1,0 +1,389 @@
+//! Tests for the slash command popup and model control chip in the composer.
+
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+use horizon_conversation::{AgentKind, AgentState, ComposerAction};
+
+use super::{ComposerProps, ComposerWidgetState, run_frame};
+use crate::test_egui::{DiscardTextures as _, with_theme};
+use crate::theme::ResolvedTheme;
+
+fn key_event(key: Key) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+fn click_events(pos: Pos2) -> Vec<Event> {
+    vec![
+        Event::PointerMoved(pos),
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        },
+    ]
+}
+
+#[test]
+fn slash_popup_filters_navigates_with_up_down_and_enter_then_submits_on_second_enter() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let mut props = ComposerProps::new("slash_nav");
+    props.agent_kind = Some(AgentKind::Claude);
+
+    // Claim initial focus.
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+
+    // Type "/" -> popup opens with all Claude commands: /help, /status, /model, /effort, /rc.
+    state.draft.set_text("/").expect("set draft");
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    assert!(state.slash_popup_open());
+
+    // ArrowDown twice -> selects index 2 ("/model"), ArrowUp once -> index 1 ("/status"),
+    // ArrowDown once -> index 2 ("/model").
+    let down = run_frame(
+        &ctx,
+        RawInput {
+            events: vec![
+                key_event(Key::ArrowDown),
+                key_event(Key::ArrowDown),
+                key_event(Key::ArrowUp),
+                key_event(Key::ArrowDown),
+            ],
+            ..Default::default()
+        },
+        &mut state,
+        &props,
+    );
+    assert!(down.actions.is_empty(), "arrow navigation must not emit PTY actions");
+
+    // Enter picks "/model" into the draft without submitting yet.
+    let pick = run_frame(
+        &ctx,
+        RawInput {
+            events: vec![key_event(Key::Enter)],
+            ..Default::default()
+        },
+        &mut state,
+        &props,
+    );
+    assert!(pick.actions.is_empty(), "first Enter chooses command into draft");
+    assert_eq!(state.draft.text, "/model");
+    assert!(!state.slash_popup_open());
+
+    // Second Enter sends "/model" by the normal submit rule.
+    let send = run_frame(
+        &ctx,
+        RawInput {
+            events: vec![key_event(Key::Enter)],
+            ..Default::default()
+        },
+        &mut state,
+        &props,
+    );
+    assert_eq!(
+        send.actions,
+        vec![ComposerAction::Submit {
+            text: "/model".to_owned(),
+            attachments: Vec::new(),
+        }]
+    );
+}
+
+#[test]
+fn slash_popup_typed_filter_and_escape_writes_nothing() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let mut props = ComposerProps::new("slash_filter_esc");
+    props.agent_kind = Some(AgentKind::Claude);
+
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+
+    // Typing "/ef" filters to ["/effort"].
+    state.draft.set_text("/ef").expect("set draft");
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    assert!(state.slash_popup_open());
+
+    // Escape closes the popup, keeps the draft, and emits zero actions.
+    let esc = run_frame(
+        &ctx,
+        RawInput {
+            events: vec![key_event(Key::Escape)],
+            ..Default::default()
+        },
+        &mut state,
+        &props,
+    );
+    assert!(esc.actions.is_empty(), "Escape must close popup and write nothing");
+    assert_eq!(state.draft.text, "/ef");
+    assert!(!state.slash_popup_open());
+
+    // Typing another character reopens filtering if it matches; "/eff" matches "/effort".
+    state.draft.set_text("/eff").expect("set draft");
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    assert!(state.slash_popup_open());
+    let pick = run_frame(
+        &ctx,
+        RawInput {
+            events: vec![key_event(Key::Enter)],
+            ..Default::default()
+        },
+        &mut state,
+        &props,
+    );
+    assert!(pick.actions.is_empty());
+    assert_eq!(state.draft.text, "/effort");
+
+    // For a kind with no recorded commands (Pi), "/" is plain text and Enter submits directly.
+    let mut pi_state = ComposerWidgetState::new();
+    let mut pi_props = ComposerProps::new("slash_pi");
+    pi_props.agent_kind = Some(AgentKind::Pi);
+    let _ = run_frame(&ctx, RawInput::default(), &mut pi_state, &pi_props);
+    pi_state.draft.set_text("/custom").expect("set draft");
+    let _ = run_frame(&ctx, RawInput::default(), &mut pi_state, &pi_props);
+    assert!(!pi_state.slash_popup_open());
+    let pi_send = run_frame(
+        &ctx,
+        RawInput {
+            events: vec![key_event(Key::Enter)],
+            ..Default::default()
+        },
+        &mut pi_state,
+        &pi_props,
+    );
+    assert_eq!(
+        pi_send.actions,
+        vec![ComposerAction::Submit {
+            text: "/custom".to_owned(),
+            attachments: Vec::new(),
+        }]
+    );
+}
+
+#[test]
+fn slash_popup_is_blocked_when_disallowed_or_not_idle() {
+    let ctx = egui::Context::default();
+    let cases = [
+        ("permission_or_alt_screen", true, AgentState::Idle, false),
+        ("working", true, AgentState::Working, true),
+        ("asking", true, AgentState::Asking, true),
+        ("exited", false, AgentState::Idle, true),
+    ];
+
+    for (name, live_agent, agent_state, slash_popup_allowed) in cases {
+        let mut state = ComposerWidgetState::new();
+        state.draft.set_text("/").expect("set draft");
+        let mut props = ComposerProps::new(name);
+        props.agent_kind = Some(AgentKind::Claude);
+        props.live_agent = live_agent;
+        props.agent_state = agent_state;
+        props.slash_popup_allowed = slash_popup_allowed;
+
+        let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+        assert!(!state.slash_popup_open(), "slash popup must stay closed in case {name}");
+    }
+}
+
+#[test]
+fn model_chip_click_emits_open_model_picker_only_for_supported_kinds() {
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy] {
+        let ctx = egui::Context::default();
+        let mut state = ComposerWidgetState::new();
+        let mut props = ComposerProps::new("model_click_ok");
+        props.agent_kind = Some(kind);
+        props.model_label = Some("Opus 5.5 · medium");
+
+        let first = run_frame(&ctx, RawInput::default(), &mut state, &props);
+        let chip_rect = first.model_chip_rect.expect("model chip rect");
+
+        let clicked = run_frame(
+            &ctx,
+            RawInput {
+                events: click_events(chip_rect.center()),
+                ..Default::default()
+            },
+            &mut state,
+            &props,
+        );
+        assert_eq!(
+            clicked.actions,
+            vec![ComposerAction::OpenModelPicker],
+            "{kind:?} model chip click must emit OpenModelPicker"
+        );
+
+        // When no model name is on screen, clickable kinds show the neutral control.
+        let mut neutral_props = ComposerProps::new("model_neutral");
+        neutral_props.agent_kind = Some(kind);
+        neutral_props.model_label = None;
+        let neutral = run_frame(&ctx, RawInput::default(), &mut state, &neutral_props);
+        let neutral_rect = neutral
+            .model_chip_rect
+            .expect("clickable kind without a visible model must show the neutral control");
+        let neutral_clicked = run_frame(
+            &ctx,
+            RawInput {
+                events: click_events(neutral_rect.center()),
+                ..Default::default()
+            },
+            &mut state,
+            &neutral_props,
+        );
+        assert_eq!(
+            neutral_clicked.actions,
+            vec![ComposerAction::OpenModelPicker],
+            "{kind:?} neutral model control click must emit OpenModelPicker"
+        );
+    }
+
+    for kind in [AgentKind::OpenCode, AgentKind::KiloCode, AgentKind::Pi, AgentKind::Grok] {
+        let ctx = egui::Context::default();
+        let mut state = ComposerWidgetState::new();
+        let mut props = ComposerProps::new("model_click_ro");
+        props.agent_kind = Some(kind);
+        props.model_label = Some("sample-model");
+
+        let first = run_frame(&ctx, RawInput::default(), &mut state, &props);
+        let chip_rect = first.model_chip_rect.expect("read-only model chip rect");
+
+        let clicked = run_frame(
+            &ctx,
+            RawInput {
+                events: click_events(chip_rect.center()),
+                ..Default::default()
+            },
+            &mut state,
+            &props,
+        );
+        assert!(
+            clicked.actions.is_empty(),
+            "{kind:?} read-only model chip must emit no action"
+        );
+
+        // Read-only kinds hide the chip when no model name is on screen.
+        let mut empty_props = ComposerProps::new("model_empty_ro");
+        empty_props.agent_kind = Some(kind);
+        empty_props.model_label = None;
+        let empty = run_frame(&ctx, RawInput::default(), &mut state, &empty_props);
+        assert!(
+            empty.model_chip_rect.is_none(),
+            "{kind:?} read-only kind without visible model must hide chip"
+        );
+    }
+}
+
+#[test]
+fn slash_popup_and_model_chip_render_in_narrow_panel_zoom_and_both_themes() {
+    for theme in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+        for (width, zoom) in [(260.0_f32, 1.0_f32), (680.0_f32, 0.8_f32), (680.0_f32, 0.6_f32)] {
+            let _theme = with_theme(theme);
+            let ctx = egui::Context::default();
+            let mut state = ComposerWidgetState::new();
+            state.draft.set_text("/").expect("set draft");
+            let mut props = ComposerProps::new("narrow_zoom_theme");
+            props.agent_kind = Some(AgentKind::Claude);
+            props.model_label = Some("Gemini 4 Neon · high");
+
+            let mut out = super::ComposerOutput::default();
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 420.0))),
+                ..Default::default()
+            };
+            for _ in 0..2 {
+                let _ = ctx
+                    .run_ui(input.clone(), |ui| {
+                        egui::CentralPanel::default().show(ui, |ui| {
+                            ui.ctx()
+                                .set_transform_layer(ui.layer_id(), egui::emath::TSTransform::from_scaling(zoom));
+                            out = super::show(ui, &mut state, &props);
+                        });
+                    })
+                    .discard_textures();
+            }
+
+            assert!(state.slash_popup_open());
+            let send_rect = out.primary_button_rect.expect("send button rect");
+            let chip_rect = out.model_chip_rect.expect("model chip rect");
+            assert!(
+                chip_rect.right() <= send_rect.left() + 1.0,
+                "theme={theme:?} width={width} zoom={zoom}: model chip ({chip_rect:?}) must not overlap send button ({send_rect:?})"
+            );
+            assert!(
+                send_rect.right() <= width + 1.0,
+                "theme={theme:?} width={width} zoom={zoom}: send button ({send_rect:?}) must stay inside panel width {width}"
+            );
+        }
+    }
+}
+
+#[test]
+fn idle_slash_popup_does_not_rebuild_list_or_request_extra_repaints() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    state.draft.set_text("/").expect("set draft");
+    let mut props = ComposerProps::new("slash_idle_cache");
+    props.agent_kind = Some(AgentKind::Claude);
+    props.active = false;
+    props.model_label = Some("Opus 5.5 · medium");
+
+    // Settle initial frames.
+    for step in 0..4 {
+        let input = RawInput {
+            time: Some(f64::from(step) * 0.2),
+            focused: true,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 420.0))),
+            ..Default::default()
+        };
+        let _ = ctx
+            .run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = super::show(ui, &mut state, &props);
+                });
+            })
+            .discard_textures();
+    }
+
+    let rebuilds_after_open = state.slash_rebuild_count();
+    assert_eq!(rebuilds_after_open, 1, "popup list must build exactly once on open");
+
+    let mut repaints = 0usize;
+    for step in 4..14 {
+        let input = RawInput {
+            time: Some(f64::from(step) * 0.5),
+            focused: true,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 420.0))),
+            ..Default::default()
+        };
+        let full = ctx
+            .run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = super::show(ui, &mut state, &props);
+                });
+            })
+            .discard_textures();
+        if full
+            .viewport_output
+            .values()
+            .any(|v| v.repaint_delay.is_zero() || v.repaint_delay.as_secs_f64() < 10.0)
+        {
+            repaints += 1;
+        }
+    }
+
+    assert_eq!(
+        state.slash_rebuild_count(),
+        rebuilds_after_open,
+        "idle frames with slash popup open must perform zero per-frame list rebuilds"
+    );
+    assert_eq!(repaints, 0, "inactive idle slash popup must request zero repaints");
+}

@@ -722,3 +722,110 @@ Proceed with deployment? [y/N]";
         ComposerWriteOutcome::Refused(ComposerError::UnknownPromptRequiresTerminal)
     );
 }
+
+#[test]
+fn open_model_picker_and_picked_commands_replay_through_total_write_rule_per_kind() {
+    let claude_perm = "\
+\u{276f} Run rm -rf build_dir.
+
+  Bash command
+
+  rm -rf build_dir
+
+  Do you want to proceed?
+\u{276f} 1. Yes
+  2. Yes, and don't ask again for rm commands
+  3. No";
+    let perm_doc = parse_screen(AgentKind::Claude, claude_perm);
+    let perm_state = derive_agent_state(Some(&perm_doc), true, false);
+    assert!(!perm_state.allows_slash_popup());
+
+    for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy] {
+        let outcome = plan_composer_action(
+            &ComposerAction::OpenModelPicker,
+            kind,
+            PanelAgentState::WaitingForInput,
+            true,
+        );
+        let ComposerWriteOutcome::Write(plan) = outcome else {
+            panic!("{kind:?} must emit /model write plan when WaitingForInput");
+        };
+        assert_eq!(plan.initial, b"\x1b[200~/model\x1b[201~");
+        let follow = plan.follow_up.expect("delayed Enter");
+        assert_eq!(follow.bytes, b"\r");
+
+        // Plain (non-bracketed-paste) terminal sends raw `/model` + delayed `\r`.
+        let unbracketed = plan_composer_action(
+            &ComposerAction::OpenModelPicker,
+            kind,
+            PanelAgentState::WaitingForInput,
+            false,
+        );
+        let ComposerWriteOutcome::Write(unbracketed_plan) = unbracketed else {
+            panic!("{kind:?} must emit /model write plan when bp=false");
+        };
+        assert_eq!(unbracketed_plan.initial, b"/model");
+        assert!(unbracketed_plan.follow_up.is_some());
+
+        // Refused with zero bytes while working or while a permission prompt is open.
+        assert_eq!(
+            plan_composer_action(&ComposerAction::OpenModelPicker, kind, PanelAgentState::Working, true),
+            ComposerWriteOutcome::Refused(ComposerError::AgentBusy)
+        );
+        assert_eq!(
+            plan_composer_action(&ComposerAction::OpenModelPicker, kind, perm_state, true),
+            ComposerWriteOutcome::Refused(ComposerError::PermissionRequiresChoice)
+        );
+    }
+
+    for kind in [AgentKind::OpenCode, AgentKind::KiloCode, AgentKind::Pi, AgentKind::Grok] {
+        assert_eq!(
+            plan_composer_action(
+                &ComposerAction::OpenModelPicker,
+                kind,
+                PanelAgentState::WaitingForInput,
+                true,
+            ),
+            ComposerWriteOutcome::NoWrite
+        );
+    }
+
+    // Picked slash command per kind with recorded commands replays exact bytes,
+    // and drops delayed `\r` if a permission prompt opens before Enter fires.
+    for (kind, cmd) in [
+        (AgentKind::Claude, "/status"),
+        (AgentKind::Codex, "/model"),
+        (AgentKind::Agy, "/plan"),
+        (AgentKind::OpenCode, "/connect"),
+    ] {
+        let (written, draft, err) = replay_submit(
+            kind,
+            PanelAgentState::WaitingForInput,
+            PanelAgentState::WaitingForInput,
+            sample_draft(cmd, false),
+            true,
+        );
+        assert_eq!(err, None, "{kind:?} {cmd}");
+        assert!(draft.is_empty());
+        assert_eq!(
+            written,
+            vec![format!("\x1b[200~{cmd}\x1b[201~").into_bytes(), b"\r".to_vec()],
+            "{kind:?} {cmd} exact bytes"
+        );
+
+        let (written_race, restored, race_err) = replay_submit(
+            kind,
+            PanelAgentState::WaitingForInput,
+            perm_state,
+            sample_draft(cmd, false),
+            true,
+        );
+        assert_eq!(
+            written_race,
+            vec![format!("\x1b[200~{cmd}\x1b[201~").into_bytes()],
+            "{kind:?} {cmd} must drop delayed Enter when permission prompt opens"
+        );
+        assert_eq!(restored.text, cmd);
+        assert_eq!(race_err, Some(ComposerError::SubmitStateChanged));
+    }
+}

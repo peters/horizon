@@ -324,7 +324,8 @@ until validated.
   (`CheckedWriteSequence`, `ExpectedPanelStates`, and
   `DelayedTerminalWrites::advance_due`): before a delayed step fires,
   `validate_step` checks the live terminal state against that step's expected
-  states (`WaitingForInput` for plain prompts; `FreeTextQuestionEdit` accepting
+  states (`WaitingForInput` for plain prompts and model commands;
+  `FreeTextQuestionEdit` accepting
   the original parsed card form or the named transitional `Fallback` form while
   the typed text replaces `"Type something."`; `MultiSelectQuestion` for
   multi-select toggles and Submit). If the live state is not expected (including
@@ -351,6 +352,17 @@ until validated.
   `PermissionPromptKind::Unknown`
   (`PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown)`), which
   refuses free text, digits, and Enter.
+- **Static command list and model control.** Slash command suggestions come
+  only from a static per-agent table of recorded commands in
+  `horizon_conversation::composer::commands` with no filesystem or network I/O.
+  `PanelAgentState::allows_slash_popup` blocks the popup while the agent is
+  working, showing a question or permission prompt, on the alternate screen, or
+  exited. Model and effort labels are parsed from terminal lines on the
+  conversation worker thread (`horizon_conversation::reader::model_info`),
+  bounded in length, and sanitized before display. Clicking the model chip for
+  an agent with a recorded model command sends only that static command through
+  `plan_composer_action_with_prompt` and the checked delayed-write state
+  machine.
 - **Device Sync safety while a permission prompt is open.** Carrying
   `permission_prompt` on `conversation-v1` is a later change. Wire encoding
   refuses documents with an active `permission_prompt`, `ConversationPublisher`

@@ -131,8 +131,27 @@ The conversation view has a text field below the conversation.
 - A person can attach files: a file picker, a drop on the panel, or an image
   from the clipboard. The limits are 10 files and 20 MB for each file. The
   files go through the panel file path that exists.
-- `/` opens the command list of the agent.
-- A model control shows the model and the effort level.
+- `/` opens the command list of the agent from a static per-agent table of
+  recorded commands (no network or config-file I/O). Choosing a command inserts
+  it into the draft and `Enter` sends it by the normal write rule. Kinds
+  without recorded commands show no popup and keep `/` as plain text.
+- A model control shows the current model (and effort level where the agent
+  shows one) only when the evidence is current. One stateless forward pass
+  (`horizon_conversation::reader::model_info`) walks the bounded trailing
+  window in document order and takes the newest of the recorded startup banner,
+  live status line, or recorded switch confirmation (`Set model to`, `Kept
+  model as`, `Set effort level to` for `Claude`; `Model changed to` for
+  `Codex`; `Model set to` for `Agy`). Effort follows the same rule separately
+  from the model. Any unconfirmed `/model`, `/effort` (effort only), `/resume`,
+  `/clear`, restart, or scrollback eviction out of `ReaderLimits::MAX_PARSED_LINES`
+  drops the stale value to neutral (`Model` for kinds with a model command;
+  hidden for read-only kinds). `OpenCode`, `KiloCode`, `Pi`, and `Grok` have no
+  recorded confirmation lines in the repository, so after a model command with
+  no newer live footer below it the chip stays neutral. Clicking the chip sends
+  `/model` through the same total write rule and checked multi-step write;
+  because no real recording of an interactive `/model` menu exists yet,
+  selection stays in the agent's own UI. Kinds without a recorded model command
+  show a read-only label when a model name is visible.
 - While the agent works, the send button is a stop button. It sends the
   interrupt key of the agent.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
@@ -153,20 +172,20 @@ state again and drops the `\r` with an inline reason (restoring the draft) if
 the state changed (a question card or permission prompt opened, the card form
 changed, the agent started working or exited, or an alternate screen started).
 
-| Panel state / card form | Submit text | Stop button | Digits `1`..`9` (empty) | `Esc` / `Ctrl+C` (empty) | `Shift+Tab` (empty) | `Tab` / `Left` / `Right` (empty) | `Enter` (empty) | `Space` (empty) | `Up` / `Down` (empty) |
-|---|---|---|---|---|---|---|---|---|---|
-| `WaitingForInput` | Paste + delayed `\r` | `\x03` | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) |
-| `Working` | Refused (`AgentBusy`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) |
-| `PermissionOpen(Parsed)` | Refused (`PermissionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option bytes (`send_bytes`) | `\x1b` / `\x03` | No write | No write | No write | No write | No write |
-| `PermissionOpen(Unknown)` | Refused (`UnknownPromptRequiresTerminal`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | No write | No write | No write | No write | No write |
-| `SingleSelect` (`free_text` `1`..`9`) | Digit + paste + delayed `\r` | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | No write | `\x1b[A` / `\x1b[B` |
-| `SingleSelect` (no free text or `> 9`) | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | No write | `\x1b[A` / `\x1b[B` |
-| `MultiSelect` (`free_text` `1`..`9`) | Digit + paste + delayed `\r` | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | Space | `\x1b[A` / `\x1b[B` |
-| `MultiSelect` (no free text or `> 9`) | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | Space | `\x1b[A` / `\x1b[B` |
-| `Review` | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | No write | `\x1b[A` / `\x1b[B` |
-| `Fallback` | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | No write | No write | No write | No write | No write |
-| `Exited` | Refused (`AgentExited`) | No write | No write | No write | No write | No write | No write | No write | No write |
-| `AlternateScreen` | Refused (`AlternateScreenActive`) | No write | No write | No write | No write | No write | No write | No write | No write |
+| Panel state / card form | Submit text | Stop button | Digits `1`..`9` (empty) | `Esc` / `Ctrl+C` (empty) | `Shift+Tab` (empty) | `Tab` / `Left` / `Right` (empty) | `Enter` (empty) | `Space` (empty) | `Up` / `Down` (empty) | Slash popup | Model control |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `WaitingForInput` | Paste + delayed `\r` | `\x03` | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) | Open | Paste + delayed `\r` (if recorded) |
+| `Working` | Refused (`AgentBusy`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) | Blocked | Refused (`AgentBusy`) |
+| `PermissionOpen(Parsed)` | Refused (`PermissionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option bytes (`send_bytes`) | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`PermissionRequiresChoice`) |
+| `PermissionOpen(Unknown)` | Refused (`UnknownPromptRequiresTerminal`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`UnknownPromptRequiresTerminal`) |
+| `SingleSelect` (`free_text` `1`..`9`) | Digit + paste + delayed `\r` | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | No write | `\x1b[A` / `\x1b[B` | Blocked | Refused (`QuestionRequiresChoice`) |
+| `SingleSelect` (no free text or `> 9`) | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | No write | `\x1b[A` / `\x1b[B` | Blocked | Refused (`QuestionRequiresChoice`) |
+| `MultiSelect` (`free_text` `1`..`9`) | Digit + paste + delayed `\r` | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | Space | `\x1b[A` / `\x1b[B` | Blocked | Refused (`QuestionRequiresChoice`) |
+| `MultiSelect` (no free text or `> 9`) | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | Space | `\x1b[A` / `\x1b[B` | Blocked | Refused (`QuestionRequiresChoice`) |
+| `Review` | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | No write | `\x1b[A` / `\x1b[B` | Blocked | Refused (`QuestionRequiresChoice`) |
+| `Fallback` | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`QuestionRequiresChoice`) |
+| `Exited` | Refused (`AgentExited`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AgentExited`) |
+| `AlternateScreen` | Refused (`AlternateScreenActive`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AlternateScreenActive`) |
 
 ### 7. Embeds are the extension point
 

@@ -28,20 +28,24 @@
 //! returned as [`ComposerAction`] values in [`ComposerOutput::actions`] or from
 //! [`ComposerWidgetState::offer_dropped_files`].
 
+mod drops;
 mod input;
 mod paint;
+mod slash_popup;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use egui::{CornerRadius, Event, FontId, Id, ImeEvent, Key, Margin, Rect, ScrollArea, TextEdit, Ui};
 use horizon_conversation::{
-    AgentState, ComposerAction, ComposerDraft, ComposerError, ComposerKey, ComposerLimits, DocumentLimits,
-    ForwardedKey, ImageAttachmentData, KeyInput, PromptHistory, Question, QuestionCardForm, resolve_key_action,
+    AgentKind, AgentState, ComposerAction, ComposerDraft, ComposerError, ComposerKey, ComposerLimits, ForwardedKey,
+    ImageAttachmentData, KeyInput, PromptHistory, Question, QuestionCardForm, model_command_for_agent,
+    resolve_key_action,
 };
-use thiserror::Error;
+
+use self::drops::validate_dropped_files;
+pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
 
 use crate::theme;
 
@@ -51,10 +55,11 @@ use self::input::{
     is_plain_ctrl_c_modifiers, map_egui_key, set_cursor_to_end, take_pasted_images,
 };
 use self::paint::{
-    COMPOSER_MARGIN, COMPOSER_RADIUS, FIELD_FONT_SIZE, FIELD_LINE_HEIGHT, MAX_FIELD_HEIGHT, SECTION_GAP,
-    composer_border_stroke, composer_fill_color, field_height_for_galley, show_action_row, show_attachment_tiles,
-    show_question_card,
+    ActionRowProps, COMPOSER_MARGIN, COMPOSER_RADIUS, FIELD_FONT_SIZE, FIELD_LINE_HEIGHT, MAX_FIELD_HEIGHT,
+    SECTION_GAP, composer_border_stroke, composer_fill_color, field_height_for_galley, show_action_row,
+    show_attachment_tiles, show_question_card,
 };
+use self::slash_popup::{SlashPopupState, handle_slash_popup_keys, show_floating_slash_popup};
 
 const DEFAULT_PLACEHOLDER: &str = "Message the agent";
 const ASKING_PLACEHOLDER: &str = "Or write your own answer";
@@ -65,62 +70,6 @@ const CARET_BLINK_HALF_CYCLE_SECS: f64 = 0.53;
 /// Lead margin above egui's predicted frame subtraction (~16.7 ms) so a
 /// scheduled caret blink never collapses into an immediate-repaint burst.
 const CARET_BLINK_LEAD_SECS: f64 = 0.035;
-
-/// Description of a dropped file offered to the composer by the host's
-/// file-drop router (for example `app/file_drop.rs` after resolving the native
-/// X11, Wayland, or macOS drop position).
-///
-/// The composer performs no file I/O; when the host already knows the file
-/// size, passing `byte_size` lets [`ComposerWidgetState::offer_dropped_files`]
-/// refuse oversized drops immediately.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DroppedFileOffer {
-    /// Local path reported by the windowing system or host drop router.
-    pub path: PathBuf,
-    /// Optional known byte size checked against [`ComposerLimits::MAX_ATTACHMENT_BYTES`].
-    pub byte_size: Option<usize>,
-}
-
-impl DroppedFileOffer {
-    /// Construct an offer from a dropped file path with no pre-checked byte size.
-    #[must_use]
-    pub fn from_path(path: impl Into<PathBuf>) -> Self {
-        Self {
-            path: path.into(),
-            byte_size: None,
-        }
-    }
-
-    /// Construct an offer from a dropped file path and its known byte size.
-    #[must_use]
-    pub fn with_size(path: impl Into<PathBuf>, byte_size: usize) -> Self {
-        Self {
-            path: path.into(),
-            byte_size: Some(byte_size),
-        }
-    }
-}
-
-/// Typed refusal returned by [`ComposerWidgetState::offer_dropped_files`] when
-/// a host-delivered file drop cannot be accepted.
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
-pub enum ComposerDropRefusal {
-    /// The panel has no live agent, so the composer is disabled.
-    #[error("cannot attach files when the agent has ended")]
-    Disabled,
-    /// Accepting the offered files would exceed [`ComposerLimits::MAX_ATTACHMENTS`].
-    #[error("attachment count {count} exceeds limit of {max}")]
-    TooManyAttachments { count: usize, max: usize },
-    /// An offered file's known byte size exceeds [`ComposerLimits::MAX_ATTACHMENT_BYTES`].
-    #[error("attachment size {len} bytes exceeds limit of {max} bytes")]
-    AttachmentTooLarge { path: PathBuf, len: usize, max: usize },
-    /// An offered file path is empty.
-    #[error("attachment path must not be empty")]
-    EmptyPath,
-    /// An offered file path exceeds [`DocumentLimits::MAX_ASSET_REF_BYTES`].
-    #[error("attachment reference length {len} bytes exceeds limit of {max} bytes")]
-    InvalidAttachmentRef { path: PathBuf, len: usize, max: usize },
-}
 
 /// Persistent per-panel UI state for the conversation composer widget.
 #[derive(Clone, Debug)]
@@ -143,6 +92,7 @@ pub struct ComposerWidgetState {
     last_drop_rect: Option<Rect>,
     accepts_input: bool,
     last_caret_activity: Option<f64>,
+    slash: SlashPopupState,
 }
 
 impl Default for ComposerWidgetState {
@@ -167,6 +117,7 @@ impl ComposerWidgetState {
             last_drop_rect: None,
             accepts_input: true,
             last_caret_activity: None,
+            slash: SlashPopupState::new(),
         }
     }
 
@@ -240,57 +191,28 @@ impl ComposerWidgetState {
         &mut self,
         files: &[DroppedFileOffer],
     ) -> Result<Vec<ComposerAction>, ComposerDropRefusal> {
-        if files.is_empty() {
-            return Ok(Vec::new());
-        }
-        if !self.accepts_input {
-            let err = ComposerDropRefusal::Disabled;
-            self.submit_error = Some(err.to_string());
-            return Err(err);
-        }
-        let total = self.draft.attachments.len().saturating_add(files.len());
-        if total > ComposerLimits::MAX_ATTACHMENTS {
-            let err = ComposerDropRefusal::TooManyAttachments {
-                count: total,
-                max: ComposerLimits::MAX_ATTACHMENTS,
-            };
-            self.submit_error = Some(err.to_string());
-            return Err(err);
-        }
-        let mut actions = Vec::with_capacity(files.len());
-        for file in files {
-            if let Some(len) = file.byte_size
-                && len > ComposerLimits::MAX_ATTACHMENT_BYTES
-            {
-                let err = ComposerDropRefusal::AttachmentTooLarge {
-                    path: file.path.clone(),
-                    len,
-                    max: ComposerLimits::MAX_ATTACHMENT_BYTES,
-                };
-                self.submit_error = Some(err.to_string());
-                return Err(err);
+        match validate_dropped_files(self.accepts_input, self.draft.attachments.len(), files) {
+            Ok(actions) => {
+                if !actions.is_empty() {
+                    clear_error_if_valid(self);
+                }
+                Ok(actions)
             }
-            let path_str = file.path.to_string_lossy();
-            if path_str.is_empty() {
-                let err = ComposerDropRefusal::EmptyPath;
+            Err(err) => {
                 self.submit_error = Some(err.to_string());
-                return Err(err);
+                Err(err)
             }
-            if path_str.len() > DocumentLimits::MAX_ASSET_REF_BYTES {
-                let err = ComposerDropRefusal::InvalidAttachmentRef {
-                    path: file.path.clone(),
-                    len: path_str.len(),
-                    max: DocumentLimits::MAX_ASSET_REF_BYTES,
-                };
-                self.submit_error = Some(err.to_string());
-                return Err(err);
-            }
-            actions.push(ComposerAction::AttachImage(ImageAttachmentData::DroppedPath {
-                path: path_str.into_owned(),
-            }));
         }
-        clear_error_if_valid(self);
-        Ok(actions)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn slash_rebuild_count(&self) -> usize {
+        self.slash.rebuild_count
+    }
+
+    #[cfg(test)]
+    pub(crate) fn slash_popup_open(&self) -> bool {
+        !self.slash.commands().is_empty()
     }
 
     /// Whether the composer has a pending focus request for the next active frame.
@@ -318,8 +240,12 @@ impl ComposerWidgetState {
 pub struct ComposerProps<'a> {
     /// Stable per-panel salt used to derive egui widget IDs.
     pub id_salt: &'a str,
+    /// Agent kind for static slash-command lookup and model-picker support.
+    pub agent_kind: Option<AgentKind>,
     /// Current agent activity state (`Idle`, `Working`, or `Asking`).
     pub agent_state: AgentState,
+    /// Whether the panel's write rule allows the slash-command popup to open.
+    pub slash_popup_allowed: bool,
     /// Whether the panel has a live agent. When `false`, the composer is disabled.
     pub live_agent: bool,
     /// Whether the conversation view is currently active and eligible for focus.
@@ -344,7 +270,9 @@ impl<'a> ComposerProps<'a> {
     pub const fn new(id_salt: &'a str) -> Self {
         Self {
             id_salt,
+            agent_kind: None,
             agent_state: AgentState::Idle,
+            slash_popup_allowed: true,
             live_agent: true,
             active: true,
             placeholder: None,
@@ -379,6 +307,9 @@ pub struct ComposerOutput {
     /// Screen rectangle of the primary Send/Stop button, used in UI tests.
     #[cfg(test)]
     pub(crate) primary_button_rect: Option<Rect>,
+    /// Screen rectangle of the model control chip, used in UI tests.
+    #[cfg(test)]
+    pub(crate) model_chip_rect: Option<Rect>,
     /// Vertical scroll offset of the multiline text field, used in UI tests.
     #[cfg(test)]
     pub(crate) scroll_offset_y: f32,
@@ -402,15 +333,28 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
         state.wants_initial_focus = false;
     }
 
+    let slash_blocked = !props.slash_popup_allowed || !enabled || props.agent_state != AgentState::Idle;
+    state
+        .slash
+        .sync_commands(props.agent_kind, &state.draft.text, slash_blocked);
+
     let was_focused = ui.memory(|mem| mem.has_focus(text_edit_id));
     if enabled && was_focused {
         update_ime_state(ui.ctx(), &mut state.ime_composing);
         lock_composer_focus(ui, text_edit_id);
-        handle_keyboard_events(ui, state, props, text_edit_id, &mut output);
+        let popup_handled =
+            !state.ime_composing && handle_slash_popup_keys(ui.ctx(), text_edit_id, &mut state.draft, &mut state.slash);
+        if !popup_handled {
+            handle_keyboard_events(ui, state, props, text_edit_id, &mut output);
+        }
     } else {
         state.ime_composing = false;
     }
 
+    state
+        .slash
+        .sync_commands(props.agent_kind, &state.draft.text, slash_blocked);
+    let question_open = props.agent_state == AgentState::Asking && props.question.is_some();
     let placeholder = resolve_placeholder(props);
     let vertical_resp = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = SECTION_GAP;
@@ -430,6 +374,24 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
         show_composer_frame(ui, state, props, text_edit_id, placeholder, enabled, &mut output);
     });
     let composer_rect = vertical_resp.response.rect;
+    if !question_open && !state.slash.commands().is_empty() {
+        let mut selected_index = state.slash.selected_index;
+        let chosen = show_floating_slash_popup(
+            ui,
+            text_edit_id,
+            composer_rect,
+            state.slash.commands(),
+            &mut selected_index,
+            enabled,
+        );
+        state.slash.selected_index = selected_index;
+        if let Some(cmd) = chosen {
+            state
+                .slash
+                .accept_command(ui.ctx(), text_edit_id, &mut state.draft, cmd);
+            ui.memory_mut(|mem| mem.request_focus(text_edit_id));
+        }
+    }
     state.last_drop_rect = Some(composer_rect);
     output.drop_rect = Some(composer_rect);
 
@@ -494,21 +456,24 @@ fn show_composer_frame(
         let mut insert_slash = false;
         let send_allowed = props.agent_state == AgentState::Idle
             || (props.agent_state == AgentState::Asking && question_accepts_free_text(props.question));
-        let row_result = show_action_row(
-            ui,
-            props.agent_state,
-            state.draft.can_submit() && send_allowed,
+        let model_clickable = props
+            .agent_kind
+            .is_some_and(|kind| model_command_for_agent(kind).is_some());
+        let row_props = ActionRowProps {
+            agent_state: props.agent_state,
+            can_submit: state.draft.can_submit() && send_allowed,
             enabled,
-            props.model_label,
-            &mut output.actions,
-            &mut insert_slash,
-        );
+            model_label: props.model_label,
+            model_clickable,
+        };
+        let row_result = show_action_row(ui, &row_props, &mut output.actions, &mut insert_slash);
         output.stop_button_visible = row_result.stop_visible;
         #[cfg(test)]
         {
             output.primary_button_rect = row_result.primary_button_rect;
+            output.model_chip_rect = row_result.model_chip_rect;
         }
-        let _ = row_result.primary_button_rect;
+        let _ = (row_result.primary_button_rect, row_result.model_chip_rect);
 
         if row_result.attach_clicked && enabled {
             if state.draft.attachments.len() < ComposerLimits::MAX_ATTACHMENTS {
@@ -532,7 +497,11 @@ fn show_composer_frame(
                 commit_submit(state, &mut output.actions);
             }
         }
+        if row_result.model_clicked && enabled {
+            output.actions.push(ComposerAction::OpenModelPicker);
+        }
         if insert_slash && enabled {
+            state.slash.reopen();
             let result = if state.draft.text.is_empty() {
                 state.draft.set_text("/")
             } else if !state.draft.text.starts_with('/') {

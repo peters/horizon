@@ -1,5 +1,6 @@
 mod drops;
 mod shortcuts;
+mod slash_and_model;
 
 use egui::{Event, ImeEvent, Key, Modifiers, MouseWheelUnit, OutputCommand, Pos2, RawInput, Rect, vec2};
 use horizon_conversation::{
