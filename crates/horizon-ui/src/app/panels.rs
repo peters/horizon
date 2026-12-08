@@ -26,6 +26,9 @@ mod conversation_body;
 pub(crate) use conversation_body::{
     ConversationEmbedOpener, PanelConversationImageCache, default_conversation_embed_opener,
 };
+mod details_drawer;
+pub(super) use details_drawer::DetailsDrawerState;
+use details_drawer::{DetailsDrawerContext, DetailsDrawerOutcome};
 mod layout;
 #[cfg(test)]
 use layout::clip_screen_rect_to_canvas;
@@ -96,6 +99,7 @@ struct PanelUiOutcome {
     command: Option<PanelCommand>,
     rename_action: RenameEditAction,
     set_view: Option<PanelView>,
+    details: DetailsDrawerOutcome,
     #[cfg(target_os = "linux")]
     cast_slot: Option<CastButtonSlot>,
 }
@@ -456,6 +460,20 @@ impl HorizonApp {
                 // Release the shared board borrow before mutable sync/rename/body calls below.
                 drop(display_title);
 
+                let (prepared_drawer, pointer_in_drawer) = self.render_details_tool_and_prepare_drawer(
+                    ui,
+                    &DetailsDrawerContext {
+                        panel_id,
+                        snapshot,
+                        panel_rect: rects.panel,
+                        head: rects.head,
+                        head_layout: &head_layout,
+                        interactive,
+                    },
+                    &mut outcome,
+                );
+                let body_interactive = interactive && !pointer_in_drawer;
+
                 if snapshot.attention == Attention::NeedsYou
                     && let Some(chip_rect) = head_layout.attention_rect
                 {
@@ -508,8 +526,14 @@ impl HorizonApp {
                 if let Some(prompt_rect) = rects.prompt_bar {
                     let right_clearance =
                         resize::grip_canvas_span(rects.panel, self.canvas_view.zoom, rects.head.height) + 4.0;
-                    let prompt_bar =
-                        self.render_panel_prompt_bar(ui, panel_id, prompt_rect, interactive, right_clearance, false);
+                    let prompt_bar = self.render_panel_prompt_bar(
+                        ui,
+                        panel_id,
+                        prompt_rect,
+                        body_interactive,
+                        right_clearance,
+                        false,
+                    );
                     if prompt_bar.interacted {
                         outcome.request_focus();
                     }
@@ -593,7 +617,7 @@ impl HorizonApp {
                                 ui,
                                 panel,
                                 snapshot.is_focused,
-                                interactive,
+                                body_interactive,
                                 PanelBodyContext {
                                     keyboard_events: &self.terminal_keyboard_events,
                                     browser_events,
@@ -632,6 +656,7 @@ impl HorizonApp {
                         }
                     },
                 );
+                Self::paint_prepared_details_drawer(ui, panel_id, prepared_drawer, interactive, &mut outcome);
                 if interactive {
                     Self::update_panel_interactions(
                         snapshot.is_renaming,
@@ -659,5 +684,7 @@ mod conversation_image_tests;
 mod conversation_tests;
 #[cfg(test)]
 mod conversation_view_prefs_tests;
+#[cfg(test)]
+mod details_tests;
 #[cfg(test)]
 mod tests;

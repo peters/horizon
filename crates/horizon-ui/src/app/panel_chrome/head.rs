@@ -36,6 +36,8 @@ const CLOSE_RIGHT_INSET_ADJUST: f32 = 7.0;
 pub(in crate::app) const CAST_HEIGHT: f32 = TOOL_HEIGHT;
 /// Panel width below which the Cast button shows only its glyph.
 pub(in crate::app) const CAST_COMPACT_THRESHOLD: f32 = 420.0;
+/// Panel width below which the Details button shows only its glyph.
+pub(in crate::app) const DETAILS_COMPACT_THRESHOLD: f32 = CAST_COMPACT_THRESHOLD;
 /// Gap between tools in the right-aligned tools cluster (history, Cast, mirror tools).
 pub(in crate::app) const TOOLS_GAP: f32 = 4.0;
 /// Gap between the title and the right-side status/tools cluster.
@@ -151,6 +153,7 @@ pub(in crate::app) struct HeadLabelWidths {
     theme: Option<theme::ResolvedTheme>,
     pixels_per_point_bits: u32,
     pub cast_word: f32,
+    pub details_word: f32,
     pub fit_word: f32,
     pub fitted_word: f32,
     pub working_word: f32,
@@ -175,6 +178,11 @@ impl HeadLabelWidths {
             let fg = theme::FG();
             self.cast_word = painter
                 .layout_no_wrap("Cast".to_owned(), regular.clone(), fg)
+                .size()
+                .x
+                .ceil();
+            self.details_word = painter
+                .layout_no_wrap("Details".to_owned(), regular.clone(), fg)
                 .size()
                 .x
                 .ceil();
@@ -211,6 +219,7 @@ impl HeadLabelWidths {
         }
         StaticLabelWidths {
             cast: self.cast_word,
+            details: self.details_word,
             fit: self.fit_word,
             fitted: self.fitted_word,
             working: self.working_word,
@@ -225,6 +234,7 @@ impl HeadLabelWidths {
 #[derive(Clone, Copy, Debug)]
 pub(in crate::app) struct StaticLabelWidths {
     pub cast: f32,
+    pub details: f32,
     pub fit: f32,
     pub fitted: f32,
     pub working: f32,
@@ -240,6 +250,7 @@ impl StaticLabelWidths {
     pub(in crate::app) const fn approx_default() -> Self {
         Self {
             cast: 28.0,
+            details: 40.0,
             fit: 16.0,
             fitted: 36.0,
             working: 49.0,
@@ -320,7 +331,10 @@ pub(in crate::app) struct HeadLayout {
     pub attention_show_word: bool,
     pub ssh_rect: Option<Rect>,
     pub ssh_show_word: bool,
-    /// Cast button rect (in row 2 when `head.has_row2`, else in row 1), if `show_cast`.
+    /// Details button rect (in row 2 when `head.has_row2`, else in row 1), if it fits.
+    pub details_rect: Option<Rect>,
+    pub details_show_word: bool,
+    /// Cast button rect (in row 2 when `head.has_row2`, else in row 1), if `show_cast` and it fits.
     #[cfg(any(target_os = "linux", test))]
     pub cast_rect: Option<Rect>,
     #[cfg(any(target_os = "linux", test))]
@@ -368,7 +382,7 @@ impl HeadLayout {
         );
 
         // 3. Tools cluster: row 2 when present, else row 1 left of status.
-        let (cast_rect, history_rect) = place_tools_cluster(
+        let tools = place_tools_cluster(
             head,
             panel_w,
             &mut row1_cursor,
@@ -379,14 +393,12 @@ impl HeadLayout {
 
         // 4. Mirrored panel head items sit left of the row-1 right cluster (status + row-1 tools).
         let mirror = if let Some(mirror_input) = input.mirror {
-            let mirror_right_edge = if attention_rect.is_some()
-                || ssh_rect.is_some()
-                || (!head.has_row2 && (cast_rect.is_some() || history_rect.is_some()))
-            {
-                row1_cursor - MIRROR_CHIPS_GAP
-            } else {
-                head.close_rect.min.x - MIRROR_CHIPS_GAP
-            };
+            let mirror_right_edge =
+                if attention_rect.is_some() || ssh_rect.is_some() || (!head.has_row2 && tools.leftmost_x.is_some()) {
+                    row1_cursor - MIRROR_CHIPS_GAP
+                } else {
+                    head.close_rect.min.x - MIRROR_CHIPS_GAP
+                };
             let (mirror_layout, next_cursor) = place_mirror_items(
                 row1,
                 mirror_right_edge,
@@ -424,11 +436,13 @@ impl HeadLayout {
             attention_show_word,
             ssh_rect,
             ssh_show_word,
+            details_rect: tools.details_rect,
+            details_show_word: tools.details_show_word,
             #[cfg(any(target_os = "linux", test))]
-            cast_rect,
+            cast_rect: tools.cast_rect,
             #[cfg(any(target_os = "linux", test))]
-            cast_show_word: cast_rect.is_some() && panel_w >= CAST_COMPACT_THRESHOLD,
-            history_rect,
+            cast_show_word: tools.cast_show_word,
+            history_rect: tools.history_rect,
             mirror,
         }
     }

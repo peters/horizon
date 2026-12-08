@@ -188,6 +188,7 @@ impl HorizonApp {
         if let Some(view) = outcome.set_view {
             self.set_panel_conversation_view(ctx, panel_id, view);
         }
+        self.apply_details_drawer_outcome(ctx, panel_id, &outcome.details);
         match outcome.command {
             Some(PanelCommand::CreateWorkspace) => self.workspace_creates.push(panel_id),
             Some(PanelCommand::ToggleSyncFit) => {

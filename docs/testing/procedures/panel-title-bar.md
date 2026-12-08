@@ -18,7 +18,7 @@ This procedure proves that the panel head renders and behaves as specified in bo
 
 - Candidate: desktop builds of Horizon on Linux and macOS.
 - Platforms: Linux (includes Cast control) and macOS (omits Cast control).
-- This procedure does not test: Details drawer, project labels, or local Fit button.
+- This procedure does not test: project labels or local Fit button.
 
 ## 3. Equipment and preconditions
 
@@ -66,7 +66,7 @@ This procedure proves that the panel head renders and behaves as specified in bo
 
 1. Open a shell panel and an SSH panel.
 
-   Result: Each panel shows a 40 px one-row head with no hairline and no view tabs. The history readout and (on Linux) the Cast control sit in row 1 left of the status and close button. The SSH panel shows a 6 px status dot and frameless status text left of close.
+   Result: Each panel shows a 40 px one-row head with no hairline and no view tabs. The history readout, (on Linux) the Cast control, and the Details tool sit in row 1 left of the status and close button. The SSH panel shows a 6 px status dot and frameless status text left of close.
 
 2. Turn off **Conversation view** in Settings.
 
@@ -82,11 +82,11 @@ This procedure proves that the panel head renders and behaves as specified in bo
 
 1. Resize a two-row agent panel and a one-row shell panel to 320 wide.
 
-   Result: Row padding drops to 12 px. Below 420 wide, the Linux Cast control shows its 14 px glyph only. No element in row 1 or row 2 overlaps. The `Needs you` chip keeps its word while the title truncates with an ellipsis.
+   Result: Row padding drops to 12 px. Below 420 wide, the Linux Cast control and the Details tool show their 14 px glyphs only. No element in row 1 or row 2 overlaps. The `Needs you` chip keeps its word while the title truncates with an ellipsis.
 
 2. Resize the panels back above 420 wide.
 
-   Result: The Linux Cast control shows both its 14 px glyph and the word `Cast`.
+   Result: The Linux Cast control and the Details tool show both their 14 px glyphs and their words.
 
 ### 5.6 `PTB-06` - Zoom levels and head interactions
 
@@ -100,9 +100,23 @@ This procedure proves that the panel head renders and behaves as specified in bo
 
    Result: The mirrored panel shows one unified status element in row 1 (never two). The origin device glyph and name, the Fit tool, the upload indicator, and the linked tool sit in row 1 left of the status as plain frameless tools separated by the tools gap and never overlap the status, tools, title, or close button. When space runs out, words drop before glyphs in the order: upload word, Fit word, origin name, then linked word. An active upload paints its 2 px progress line along the bottom edge of the head.
 
+### 5.8 `PTB-08` - Details drawer and session copy
+
+1. Click **Details** in the head of an agent panel with a session id at about 600 wide, in dark and light themes.
+
+   Result: The `Details` glyph and word change to the accent color, the panel receives focus, and a strip opens directly below the head over the panel body without resizing the body or changing the PTY dimensions. The strip shows `Panel`, `Kind`, `Folder` (with home shown as `~`), `Machine`, `Session` (in monospace), and `Terminal history`, each only when Horizon knows the value. Clicking inside the strip does not start a terminal selection.
+
+2. Click the session id value in the drawer.
+
+   Result: Horizon copies the full session id to the clipboard and the label changes to `Copied` for about 1.5 seconds.
+
+3. Resize the panel to about 330 wide with the drawer open, then open **Details** on a shell panel, then press `Escape`.
+
+   Result: At 330 wide, the pairs wrap cleanly onto more lines inside the 12 px padding and the `Details` tool drops its word to the three-dot glyph only. Opening **Details** on the shell panel closes the first drawer and shows only the pairs that apply to the shell panel. Pressing `Escape` while the panel has focus closes the drawer without sending Escape to the terminal.
+
 ## 6. Pass criteria
 
-- All tasks `PTB-01` through `PTB-07` produce the stated results in dark and light themes.
+- All tasks `PTB-01` through `PTB-08` produce the stated results in dark and light themes.
 - No text, status mark, chip, or button overlaps at any width from 320 to 2000.
 
 ## 7. Cleanup

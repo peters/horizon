@@ -288,6 +288,7 @@ impl HorizonApp {
             if self.renaming_panel == Some(panel_id) {
                 self.clear_panel_rename();
             }
+            self.clear_details_drawer_if_open(panel_id);
         }
 
         self.drain_prepared_panel_restarts();
