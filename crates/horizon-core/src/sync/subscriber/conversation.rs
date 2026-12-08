@@ -90,6 +90,10 @@ impl ConversationSubState {
         self.clear_pending_resyncs();
         if store_changed {
             self.states.clear();
+        } else {
+            for state in self.states.values_mut() {
+                state.clear_partial_full();
+            }
         }
         self.dirty = self.hub_supported && !self.desired.is_empty();
     }
@@ -98,6 +102,9 @@ impl ConversationSubState {
         self.hub_supported = false;
         self.sent.clear();
         self.clear_pending_resyncs();
+        for state in self.states.values_mut() {
+            state.clear_partial_full();
+        }
     }
 
     pub(super) fn set_desired(&mut self, clean: Vec<PanelRef>) -> bool {
@@ -504,5 +511,337 @@ mod tests {
             }
         }
         assert_eq!(total_sent, CONVERSATION_RESYNC_MAX_RETRIES);
+    }
+
+    fn make_multi_chunk_doc(rev: u64, marker: char) -> horizon_conversation::ConversationDocument {
+        use horizon_conversation::{
+            Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node, StatusLine,
+        };
+
+        let chunk_text = marker.to_string().repeat(120_000);
+        ConversationDocument {
+            has_conversation_form: true,
+            blocks: (1..=10u64)
+                .map(|id| Block {
+                    id: BlockId::new(id),
+                    body: BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
+                        text: chunk_text.clone(),
+                        style: InlineStyle::NONE,
+                        link: None,
+                    }])]),
+                })
+                .collect(),
+            status: Some(StatusLine {
+                text: format!("Rev {rev}"),
+            }),
+            revision: rev,
+            agent_sent_files: Vec::new(),
+        }
+    }
+
+    fn conversation_caps() -> Vec<String> {
+        vec![
+            CAPABILITY_CONVERSATION_V1.to_owned(),
+            CAPABILITY_CONVERSATION_EPOCH_V1.to_owned(),
+        ]
+    }
+
+    #[test]
+    fn reconnect_mid_three_chunk_full_converges_without_resync_storm() {
+        use horizon_sync_protocol::conversation_full_chunks_from_document;
+
+        let caps = conversation_caps();
+        let now = Instant::now();
+        let mut st = ConversationSubState::default();
+        st.connected(true, &caps, false);
+        assert!(st.set_desired(vec![PanelRef {
+            node_id: "node-home".into(),
+            panel_id: "pa-1".into(),
+        }]));
+        let _ = st.take_outbound(now);
+
+        let doc = make_multi_chunk_doc(7, 'm');
+        let chunks = conversation_full_chunks_from_document("node-home", "pa-1", 0, 42, &doc).expect("chunks");
+        assert!(chunks.len() >= 3, "expected at least 3 chunks, got {}", chunks.len());
+        let key = ("node-home".to_owned(), "pa-1".to_owned());
+
+        // Receive chunk 0 of the 3-chunk full, then disconnect and reconnect to the same store.
+        st.apply_full(chunks[0].clone(), now);
+        assert_eq!(
+            st.states.get(&key).map(RemoteConversationState::buffered_chunks),
+            Some(1)
+        );
+        st.disconnected();
+        assert_eq!(
+            st.states.get(&key).map(RemoteConversationState::buffered_chunks),
+            Some(0)
+        );
+
+        st.connected(true, &caps, false);
+        let sub_out = st.take_outbound(now);
+        assert_eq!(sub_out.len(), 1);
+        assert!(matches!(
+            &sub_out[0],
+            EnvelopePayload::ConversationSubscribe(sub)
+                if sub.node_id == "node-home"
+                    && sub.panel_id == "pa-1"
+                    && sub.stream_epoch == 0
+                    && sub.last_revision == 0
+        ));
+
+        // Home resends the complete 3-chunk full for the SAME (stream_epoch, revision).
+        for chunk in chunks.iter().cloned() {
+            st.apply_full(chunk, now);
+            assert!(st.take_outbound(now).is_empty(), "complete resend must not resync");
+        }
+
+        let snap = st.snapshot("node-home", "pa-1").expect("snapshot");
+        assert_eq!(snap.stream_epoch, 42);
+        assert!(!snap.needs_resync);
+        assert_eq!(
+            snap.status,
+            crate::sync::conversation::RemoteConversationStatus::Document(std::sync::Arc::new(doc))
+        );
+
+        // Reconnect (same store without prior disconnect), fallback, and unsubscribe clear partial state.
+        st.apply_full(chunks[0].clone(), now);
+        st.connected(true, &caps, false);
+        assert_eq!(
+            st.states.get(&key).map(RemoteConversationState::buffered_chunks),
+            Some(0)
+        );
+        let _ = st.take_outbound(now);
+
+        st.apply_full(chunks[0].clone(), now);
+        st.apply_fallback(&ConversationFallback {
+            node_id: "node-home".into(),
+            panel_id: "pa-1".into(),
+            subscriber_id: 0,
+            reason: ConversationFallbackReason::AlternateScreen as i32,
+            stream_epoch: 0,
+        });
+        assert_eq!(
+            st.states.get(&key).map(RemoteConversationState::buffered_chunks),
+            Some(0)
+        );
+
+        st.apply_full(chunks[0].clone(), now);
+        assert!(st.set_desired(Vec::new()));
+        assert!(!st.states.contains_key(&key), "unsubscribe must drop partial state");
+    }
+
+    struct TestRng(u64);
+
+    impl TestRng {
+        fn next_u64(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+
+        fn gen_range(&mut self, upper: usize) -> usize {
+            usize::try_from(self.next_u64() % (upper as u64)).unwrap_or(0)
+        }
+    }
+
+    struct InterleaveScenario<'a> {
+        initial_chunks: Option<&'a [ConversationFull]>,
+        ep_a: u64,
+        chunks_a: Vec<ConversationFull>,
+        ep_b: u64,
+        doc_b: &'a horizon_conversation::ConversationDocument,
+        chunks_b: Vec<ConversationFull>,
+    }
+
+    fn step_expected_partial(expected: &mut Option<(u64, u64, u32, u32)>, chunk: &ConversationFull) -> bool {
+        if chunk.chunk_index == 0 {
+            *expected = (chunk.chunk_count > 1).then_some((chunk.stream_epoch, chunk.revision, chunk.chunk_count, 1));
+            false
+        } else if let Some((ep, rev, cnt, next_idx)) = *expected
+            && ep == chunk.stream_epoch
+            && rev == chunk.revision
+            && cnt == chunk.chunk_count
+            && next_idx == chunk.chunk_index
+        {
+            *expected = (next_idx + 1 < cnt).then_some((ep, rev, cnt, next_idx + 1));
+            false
+        } else {
+            *expected = None;
+            true
+        }
+    }
+
+    fn run_interleave_trial(
+        scenario_idx: usize,
+        trial: usize,
+        scenario: &InterleaveScenario<'_>,
+        rng: &mut TestRng,
+        caps: &[String],
+        base_now: Instant,
+    ) {
+        use std::sync::Arc;
+
+        use horizon_conversation::DocumentLimits;
+        use horizon_sync_protocol::{MAX_CONVERSATION_FULL_BYTES, MAX_CONVERSATION_FULL_CHUNKS};
+
+        use crate::sync::conversation::RemoteConversationStatus;
+
+        let key = ("node-home".to_owned(), "pa-1".to_owned());
+        let mut now = base_now;
+        let mut st = ConversationSubState::default();
+        st.connected(true, caps, false);
+        assert!(st.set_desired(vec![PanelRef {
+            node_id: "node-home".into(),
+            panel_id: "pa-1".into(),
+        }]));
+        let _ = st.take_outbound(now);
+
+        if let Some(init) = scenario.initial_chunks {
+            for chunk in init {
+                st.apply_full(chunk.clone(), now);
+            }
+            assert!(st.take_outbound(now).is_empty());
+        }
+
+        let mut expected_partial: Option<(u64, u64, u32, u32)> = None;
+        let (mut faults, mut resyncs, mut idx_a, mut idx_b) = (0usize, 0usize, 0usize, 0usize);
+        let steps = 16 + rng.gen_range(16);
+
+        for _ in 0..steps {
+            now += Duration::from_millis(10);
+            let chunk = match rng.gen_range(10) {
+                0..=3 => {
+                    let i = idx_a % scenario.chunks_a.len();
+                    idx_a = idx_a.wrapping_add(1);
+                    scenario.chunks_a[i].clone()
+                }
+                4..=7 => {
+                    let i = idx_b % scenario.chunks_b.len();
+                    idx_b = idx_b.wrapping_add(1);
+                    scenario.chunks_b[i].clone()
+                }
+                8 if rng.gen_range(2) == 0 => scenario.chunks_a[rng.gen_range(scenario.chunks_a.len())].clone(),
+                8 => scenario.chunks_b[rng.gen_range(scenario.chunks_b.len())].clone(),
+                _ => {
+                    st.disconnected();
+                    st.connected(true, caps, false);
+                    let _ = st.take_outbound(now);
+                    expected_partial = None;
+                    continue;
+                }
+            };
+
+            if step_expected_partial(&mut expected_partial, &chunk) {
+                faults += 1;
+            }
+            st.apply_full(chunk, now);
+            let step_resyncs = st
+                .take_outbound(now)
+                .iter()
+                .filter(|p| matches!(p, EnvelopePayload::ConversationResync(_)))
+                .count();
+            assert!(
+                step_resyncs <= 1,
+                "scenario {scenario_idx} trial {trial}: <= 1 resync/step"
+            );
+            resyncs += step_resyncs;
+
+            if let Some(panel_state) = st.states.get(&key) {
+                assert!(panel_state.buffered_chunks() <= MAX_CONVERSATION_FULL_CHUNKS);
+                assert!(panel_state.buffered_bytes() <= MAX_CONVERSATION_FULL_BYTES);
+                assert!(panel_state.buffered_blocks() <= DocumentLimits::MAX_BLOCKS);
+            }
+        }
+
+        assert!(
+            resyncs <= faults,
+            "scenario {scenario_idx} trial {trial} (ep_a={}, ep_b={}): resyncs={resyncs} > faults={faults}",
+            scenario.ep_a,
+            scenario.ep_b
+        );
+
+        for chunk in &scenario.chunks_b {
+            now += Duration::from_millis(10);
+            st.apply_full(chunk.clone(), now);
+            assert!(
+                st.take_outbound(now).is_empty(),
+                "final delivery must emit zero resyncs"
+            );
+        }
+
+        let snap = st.snapshot("node-home", "pa-1").expect("snapshot");
+        assert_eq!(snap.stream_epoch, scenario.ep_b);
+        assert!(!snap.needs_resync);
+        assert_eq!(
+            snap.status,
+            RemoteConversationStatus::Document(Arc::new(scenario.doc_b.clone()))
+        );
+        let panel_state = st.states.get(&key).expect("panel state");
+        assert_eq!(panel_state.buffered_chunks(), 0);
+        assert_eq!(panel_state.buffered_bytes(), 0);
+        assert_eq!(panel_state.buffered_blocks(), 0);
+    }
+
+    #[test]
+    fn property_random_chunk_interleavings_converge_with_bounded_memory_and_resyncs() {
+        use horizon_sync_protocol::conversation_full_chunks_from_document;
+
+        let caps = conversation_caps();
+        let doc_base = make_multi_chunk_doc(3, 'z');
+        let doc_a_same = make_multi_chunk_doc(5, 'a');
+        let doc_a_old = make_multi_chunk_doc(4, 'b');
+        let doc_b_new = make_multi_chunk_doc(6, 'c');
+        let doc_b_ep2 = make_multi_chunk_doc(2, 'd');
+
+        let chunks_base = conversation_full_chunks_from_document("node-home", "pa-1", 0, 100, &doc_base).expect("base");
+        let scenarios = [
+            InterleaveScenario {
+                initial_chunks: None,
+                ep_a: 100,
+                chunks_a: conversation_full_chunks_from_document("node-home", "pa-1", 0, 100, &doc_a_same)
+                    .expect("same a"),
+                ep_b: 100,
+                doc_b: &doc_a_same,
+                chunks_b: conversation_full_chunks_from_document("node-home", "pa-1", 0, 100, &doc_a_same)
+                    .expect("same b"),
+            },
+            InterleaveScenario {
+                initial_chunks: None,
+                ep_a: 100,
+                chunks_a: conversation_full_chunks_from_document("node-home", "pa-1", 0, 100, &doc_a_old).expect("old"),
+                ep_b: 100,
+                doc_b: &doc_b_new,
+                chunks_b: conversation_full_chunks_from_document("node-home", "pa-1", 0, 100, &doc_b_new).expect("new"),
+            },
+            InterleaveScenario {
+                initial_chunks: Some(&chunks_base),
+                ep_a: 100,
+                chunks_a: conversation_full_chunks_from_document("node-home", "pa-1", 0, 100, &doc_b_new).expect("ep1"),
+                ep_b: 200,
+                doc_b: &doc_b_ep2,
+                chunks_b: conversation_full_chunks_from_document("node-home", "pa-1", 0, 200, &doc_b_ep2).expect("ep2"),
+            },
+            InterleaveScenario {
+                initial_chunks: Some(&chunks_base),
+                ep_a: 100,
+                chunks_a: conversation_full_chunks_from_document("node-home", "pa-1", 0, 100, &doc_a_old)
+                    .expect("old2"),
+                ep_b: 100,
+                doc_b: &doc_b_new,
+                chunks_b: conversation_full_chunks_from_document("node-home", "pa-1", 0, 100, &doc_b_new)
+                    .expect("new2"),
+            },
+        ];
+
+        let mut rng = TestRng(0xC0DE_5EED_CAFE_BABE);
+        let base_now = Instant::now();
+        for (scenario_idx, scenario) in scenarios.iter().enumerate() {
+            assert!(scenario.chunks_a.len() >= 3);
+            assert!(scenario.chunks_b.len() >= 3);
+            for trial in 0..40usize {
+                run_interleave_trial(scenario_idx, trial, scenario, &mut rng, &caps, base_now);
+            }
+        }
     }
 }

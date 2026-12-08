@@ -967,4 +967,76 @@ mod tests {
             run_property_seed(seed);
         }
     }
+
+    fn mk_chunk(panel: &str, epoch: u64, rev: u64, idx: u32, count: u32, text: &str) -> ConversationFull {
+        let mut msg = mk_full(panel, rev, text);
+        msg.stream_epoch = epoch;
+        msg.chunk_index = idx;
+        msg.chunk_count = count;
+        msg
+    }
+
+    #[test]
+    fn full_restart_never_delivers_old_assembly_chunk_after_new_chunk_zero() {
+        let key = mk_key("panel-1");
+
+        // 1. Queued old chunks (c0, c1) are dropped when chunk 0 of a new assembly arrives
+        //    (same (epoch, rev), lower rev, higher rev, or new epoch).
+        for &(new_ep, new_rev, label) in &[
+            (100u64, 4u64, "same"),
+            (100, 3, "lower"),
+            (100, 5, "higher"),
+            (200, 1, "new-epoch"),
+        ] {
+            let mut q = ConversationOutboundQueue::default();
+            assert!(!q.enqueue_full(&key, mk_chunk("panel-1", 100, 4, 0, 3, "old-c0")));
+            assert!(!q.enqueue_full(&key, mk_chunk("panel-1", 100, 4, 1, 3, "old-c1")));
+            assert_eq!(q.total_frames(), 2);
+
+            assert!(!q.enqueue_full(&key, mk_chunk("panel-1", new_ep, new_rev, 0, 3, label)));
+            assert_eq!(q.total_frames(), 1, "{label}: old queued chunks must be dropped");
+
+            let mut out = Vec::new();
+            q.drain_outbound(8, &mut out);
+            assert_eq!(out.len(), 1, "{label}: only new chunk 0 may be delivered");
+            assert!(matches!(
+                &out[0].payload,
+                Some(EnvelopePayload::ConversationFull(f))
+                    if f.stream_epoch == new_ep && f.revision == new_rev && f.chunk_index == 0
+            ));
+        }
+
+        // 2. Old chunk 0 already drained, new chunk 0 arrives, then late old chunk 1 arrives:
+        //    hub must never deliver old chunk 1 after new chunk 0.
+        let mut q = ConversationOutboundQueue::default();
+        assert!(!q.enqueue_full(&key, mk_chunk("panel-1", 100, 4, 0, 3, "old-c0")));
+        let mut out = Vec::new();
+        q.drain_outbound(1, &mut out);
+        assert_eq!(out.len(), 1);
+
+        assert!(!q.enqueue_full(&key, mk_chunk("panel-1", 100, 5, 0, 3, "new-c0")));
+        assert!(
+            q.enqueue_full(&key, mk_chunk("panel-1", 100, 4, 1, 3, "late-old-c1")),
+            "late old chunk 1 must trigger NeedsResync instead of being queued after new chunk 0"
+        );
+        assert!(q.is_needs_resync(&key));
+        out.clear();
+        q.drain_outbound(8, &mut out);
+        assert!(out.is_empty(), "old chunk 1 must never be delivered after new chunk 0");
+
+        // 3. Old chunk 0 drained, single-chunk new full drained, then late old chunk 1 arrives.
+        let mut q = ConversationOutboundQueue::default();
+        assert!(!q.enqueue_full(&key, mk_chunk("panel-1", 100, 4, 0, 3, "old-c0")));
+        out.clear();
+        q.drain_outbound(1, &mut out);
+        assert!(!q.enqueue_full(&key, mk_chunk("panel-1", 100, 5, 0, 1, "new-single")));
+        out.clear();
+        q.drain_outbound(1, &mut out);
+        assert_eq!(out.len(), 1);
+        assert!(q.enqueue_full(&key, mk_chunk("panel-1", 100, 4, 1, 3, "late-old-c1")));
+        assert!(q.is_needs_resync(&key));
+        out.clear();
+        q.drain_outbound(8, &mut out);
+        assert!(out.is_empty());
+    }
 }

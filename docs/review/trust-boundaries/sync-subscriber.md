@@ -835,14 +835,19 @@ enabled.
   `RemoteConversationState` delegates multi-chunk `ConversationFull` reassembly
   to `ConversationFullReassembler` (`MAX_CONVERSATION_FULL_CHUNKS = 16`,
   `MAX_CONVERSATION_FULL_BYTES = 8 MiB`, `DocumentLimits::MAX_BLOCKS`, and
-  `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`), refuses out-of-order, duplicate,
-  stale, and oversized full or delta frames before allocating or mutating state,
-  updates uniquely owned documents in linear time without cloning unchanged
-  blocks, re-validates every committed full document with
-  `ConversationDocument::validate`, and queues deduplicated per-panel
-  `ConversationResync` requests (strictly bounded to
+  `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`). Chunk `0` of any
+  `ConversationFull` always clears any prior incomplete assembly and starts a
+  fresh bounded reassembly; the stale-document drop rule applies when the
+  assembled full completes without mutating the committed document or
+  requesting a resync. Out-of-order continuation chunks, mismatched chunk
+  headers, and oversized full or delta frames are refused before growing
+  buffered state and clear any partial assembly before queueing a deduplicated
+  per-panel `ConversationResync` request (strictly bounded to
   `MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE = 64` so one noisy panel cannot
-  evict another).
+  evict another). Disconnect, reconnect, fallback, and unsubscribe also clear
+  partial assembly state. Uniquely owned documents update in linear time
+  without cloning unchanged blocks, and every committed full document is
+  re-validated with `ConversationDocument::validate`.
 - **No automatic execution or network fetch, and no local file access for `agent_sent_files`.**
   Received conversation blocks are pure data; composer submissions travel only
   through explicit user actions over existing `ClientInputPayload::RawBytes`.

@@ -37,8 +37,8 @@ cargo nextest run --locked -p horizon-hub --test conversation_relay
 cargo nextest run --locked -p horizon-hub --lib conversation
 ```
 
-Confirm all 11 tests pass (7 integration tests in `tests/conversation_relay.rs`
-and 4 unit/property tests in `src/conversation/outbound.rs`):
+Confirm all 12 tests pass (7 integration tests in `tests/conversation_relay.rs`
+and 5 unit/property tests in `src/conversation/outbound.rs`):
 
 - Full, delta, and resync relay between a home node and an away device
   (including `View & approve` role), with immediate `ConversationUnsubscribe`
@@ -50,8 +50,9 @@ and 4 unit/property tests in `src/conversation/outbound.rs`):
   `8 MiB`, and `128` tracked panels per session): overflow on a noisy panel
   keeps an idle panel's delta and `ConversationFallback::PanelClosed` intact,
   emits one `ConversationResync` (`last_revision = 0`) for the overflowing
-  panel, and resumes a consistent state after the home sends a fresh full
-  document.
+  panel, never delivers a later chunk of an old full assembly after chunk `0`
+  of a new one, and resumes a consistent state after the home sends a fresh
+  full document.
 - Randomized property test across interleavings of full documents, deltas,
   fallbacks, closes, and slow/fast drains asserting zero silent gaps,
   convergence to the home's latest state (or explicit resync/fallback), and
@@ -105,7 +106,7 @@ names, tailnet names, IP addresses, or local paths in any report.
    subsequent updates arrive as `ConversationDelta` frames and converge to the
    exact document on the home workstation.
 
-### CONVO-SYNC-04: Reconnect and resume
+### CONVO-SYNC-04: Reconnect and resume (including during a large multi-chunk document)
 
 1. While the agent panel is subscribed on the away device, pause or drop the
    network link on the away device for 5 seconds while the agent prints one new
@@ -115,6 +116,14 @@ names, tailnet names, IP addresses, or local paths in any report.
    its last applied revision, receives a `ConversationDelta` (without a full
    document resend when within the 16-revision window), and matches the home
    document.
+4. Repeat with a large conversation that splits across 3 or more
+   `ConversationFull` chunks: drop the network link on the away device after
+   chunk `0` arrives and before the last chunk arrives, then restore the link
+   to the same home store.
+5. Confirm that the away device clears the incomplete partial assembly on
+   disconnect and reconnect, accepts chunk `0` of the resent full document for
+   the same `(stream_epoch, revision)` without triggering a resync storm, and
+   converges to the complete home document.
 
 ### CONVO-SYNC-05: Capability off and fallback states
 

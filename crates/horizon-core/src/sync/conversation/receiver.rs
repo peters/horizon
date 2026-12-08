@@ -49,7 +49,6 @@ pub struct RemoteConversationState {
     status: RemoteConversationStatus,
     stream_epoch: Option<u64>,
     reassembler: ConversationFullReassembler,
-    pending_full: Option<(u64, u64)>,
     total_embeds: usize,
     needs_resync: bool,
 }
@@ -68,7 +67,6 @@ impl RemoteConversationState {
             status: RemoteConversationStatus::Loading,
             stream_epoch: None,
             reassembler: ConversationFullReassembler::new(),
-            pending_full: None,
             total_embeds: 0,
             needs_resync: false,
         }
@@ -144,85 +142,54 @@ impl RemoteConversationState {
         self.reassembler.buffered_blocks()
     }
 
+    /// Discard any in-progress multi-chunk full-document assembly without disturbing the
+    /// committed document or fallback state.
+    pub fn clear_partial_full(&mut self) {
+        self.reassembler.reset();
+    }
+
     /// Apply one [`ConversationFull`] message (or chunk of a multi-chunk full document).
     ///
-    /// A valid full document of a NEW `stream_epoch` is always accepted and replaces the held
-    /// state. Within the SAME `stream_epoch`, a stale full (`revision < current`) or duplicate
-    /// full is dropped without a reply (`Ok(false)` without setting `needs_resync`).
+    /// Chunk `0` always starts a fresh assembly, dropping any incomplete prior assembly
+    /// regardless of its epoch or revision. The stale-document rule is applied only when
+    /// an assembly completes: a valid full document of a NEW `stream_epoch` is always
+    /// accepted and replaces the held state, while within the SAME `stream_epoch`, a stale
+    /// (`revision < current`) or duplicate (`revision == current` when `!needs_resync`) full
+    /// is dropped without a reply (`Ok(false)` without setting `needs_resync`).
     ///
     /// # Errors
-    /// Returns [`ProtocolValidationError`] without growing buffered state if any chunk order,
-    /// header, epoch, or document limit check fails. Marks `needs_resync` so the caller
+    /// Returns [`ProtocolValidationError`] if any chunk order, header, epoch, or document
+    /// limit check fails. Clears any partial assembly and marks `needs_resync` so the caller
     /// requests a fresh full document.
     pub fn apply_full(&mut self, msg: ConversationFull) -> Result<bool, ProtocolValidationError> {
         if msg.stream_epoch == 0 {
+            self.clear_partial_full();
             self.needs_resync = true;
             return Err(ProtocolValidationError::InvalidPayload(
                 "conversation_full.stream_epoch",
             ));
         }
         if msg.revision == 0 || msg.chunk_count == 0 || msg.chunk_count > MAX_CONVERSATION_FULL_CHUNKS {
+            self.clear_partial_full();
             self.needs_resync = true;
             return Err(ProtocolValidationError::InvalidPayload("conversation_full.chunks"));
         }
         if msg.chunk_index >= msg.chunk_count {
+            self.clear_partial_full();
             self.needs_resync = true;
             return Err(ProtocolValidationError::InvalidPayload("conversation_full.chunk_index"));
         }
 
         let incoming_epoch = msg.stream_epoch;
-        let incoming_rev = msg.revision;
-        let same_epoch = self.stream_epoch == Some(incoming_epoch);
-
-        if same_epoch {
-            let cur_rev = self.last_revision();
-            // Stale or already-applied full of the SAME epoch: drop without a reply.
-            if incoming_rev < cur_rev {
-                return Ok(false);
-            }
-            if incoming_rev == cur_rev && !self.needs_resync && self.reassembler.is_empty() {
-                return Ok(false);
-            }
-        }
-
-        // A valid new chunk 0 for a new epoch OR a strictly newer revision in the same epoch
-        // supersedes any stale incomplete assembly without losing buffered state if the new chunk
-        // is invalid. A duplicate chunk 0 for the same (epoch, revision) falls through to
-        // `reassembler.push` and is refused without growth.
-        let supersedes_pending = msg.chunk_index == 0
-            && self
-                .pending_full
-                .is_some_and(|(prev_ep, prev_rev)| prev_ep != incoming_epoch || incoming_rev > prev_rev);
-        if supersedes_pending {
-            let mut fresh = ConversationFullReassembler::new();
-            match fresh.push(msg) {
-                Ok(Some(doc)) => {
-                    self.reassembler.reset();
-                    self.pending_full = None;
-                    return self.commit_full_document(incoming_epoch, doc);
-                }
-                Ok(None) => {
-                    self.reassembler = fresh;
-                    self.pending_full = Some((incoming_epoch, incoming_rev));
-                    return Ok(false);
-                }
-                Err(err) => {
-                    self.needs_resync = true;
-                    return Err(err);
-                }
-            }
+        if msg.chunk_index == 0 {
+            self.clear_partial_full();
         }
 
         match self.reassembler.push(msg) {
-            Ok(Some(doc)) => {
-                self.pending_full = None;
-                self.commit_full_document(incoming_epoch, doc)
-            }
-            Ok(None) => {
-                self.pending_full = Some((incoming_epoch, incoming_rev));
-                Ok(false)
-            }
+            Ok(Some(doc)) => self.commit_full_document(incoming_epoch, doc),
+            Ok(None) => Ok(false),
             Err(err) => {
+                self.clear_partial_full();
                 self.needs_resync = true;
                 Err(err)
             }
@@ -235,9 +202,17 @@ impl RemoteConversationState {
         doc: ConversationDocument,
     ) -> Result<bool, ProtocolValidationError> {
         doc.validate().map_err(|_| {
+            self.clear_partial_full();
             self.needs_resync = true;
             ProtocolValidationError::InvalidPayload("conversation_full.validate")
         })?;
+        if self.stream_epoch == Some(stream_epoch) {
+            let cur_rev = self.last_revision();
+            // Stale or already-applied full of the SAME epoch: drop without a reply.
+            if doc.revision < cur_rev || (doc.revision == cur_rev && !self.needs_resync) {
+                return Ok(false);
+            }
+        }
         self.total_embeds = doc.blocks.iter().map(count_block_embeds).sum();
         self.stream_epoch = Some(stream_epoch);
         self.status = RemoteConversationStatus::Document(Arc::new(doc));
@@ -358,16 +333,14 @@ impl RemoteConversationState {
         }
 
         self.total_embeds = next_embeds;
-        self.reassembler.reset();
-        self.pending_full = None;
+        self.clear_partial_full();
         self.needs_resync = false;
         Ok(DeltaApplyOutcome::Applied)
     }
 
     /// Record a fallback state from the home or hub.
     pub fn apply_fallback(&mut self, reason: ConversationFallbackReason) {
-        self.reassembler.reset();
-        self.pending_full = None;
+        self.clear_partial_full();
         self.stream_epoch = None;
         self.total_embeds = 0;
         self.needs_resync = false;
@@ -734,12 +707,14 @@ mod tests {
         assert_eq!(rx.buffered_bytes(), 0);
         assert_eq!(rx.buffered_blocks(), 0);
 
-        // Duplicate chunk 0 while expecting chunk 1 is refused without growth.
+        // Retransmitted chunk 0 while expecting chunk 1 restarts assembly cleanly without growth or resync.
         assert!(!rx.apply_full(chunks[0].clone()).expect("chunk 0"));
         let bytes_after_c0 = rx.buffered_bytes();
         let blocks_after_c0 = rx.buffered_blocks();
-        assert!(rx.apply_full(chunks[0].clone()).is_err());
-        assert!(rx.needs_resync());
+        assert!(
+            !rx.apply_full(chunks[0].clone())
+                .expect("retransmitted chunk 0 restarts")
+        );
         assert_eq!(rx.buffered_chunks(), 1);
         assert_eq!(rx.buffered_bytes(), bytes_after_c0);
         assert_eq!(rx.buffered_blocks(), blocks_after_c0);
@@ -752,6 +727,137 @@ mod tests {
         assert!(!rx.needs_resync());
         assert_eq!(rx.buffered_chunks(), 0);
         assert_eq!(rx.buffered_bytes(), 0);
+    }
+
+    fn multi_chunk_doc(rev: u64, marker: char) -> ConversationDocument {
+        let chunk_text = marker.to_string().repeat(120_000);
+        ConversationDocument {
+            has_conversation_form: true,
+            blocks: (1..=10u64).map(|id| text_block(id, &chunk_text)).collect(),
+            status: Some(StatusLine {
+                text: format!("Rev {rev}"),
+            }),
+            revision: rev,
+            agent_sent_files: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn receiver_restarts_partial_full_on_chunk_zero_for_same_lower_higher_and_new_epoch() {
+        let doc4 = multi_chunk_doc(4, 'a');
+        let doc5 = multi_chunk_doc(5, 'b');
+        let doc6 = multi_chunk_doc(6, 'c');
+        let doc8 = multi_chunk_doc(8, 'd');
+        let doc_new_epoch = multi_chunk_doc(1, 'e');
+
+        let chunks4 = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc4).expect("chunks4");
+        let chunks5 = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc5).expect("chunks5");
+        let chunks6 = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc6).expect("chunks6");
+        let chunks8 = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc8).expect("chunks8");
+        let chunks_e2 = conversation_full_chunks_from_document("n1", "p1", 0, 200, &doc_new_epoch).expect("chunks_e2");
+        assert!(chunks4.len() >= 3);
+        assert!(chunks5.len() >= 3);
+        assert!(chunks6.len() >= 3);
+        assert!(chunks8.len() >= 3);
+        assert!(chunks_e2.len() >= 3);
+
+        let mut rx = RemoteConversationState::new();
+
+        // 1. Same (epoch, revision): partial chunk 0 + chunk 1, then chunk 0 again -> completes cleanly.
+        assert!(!rx.apply_full(chunks4[0].clone()).expect("4 c0"));
+        assert!(!rx.apply_full(chunks4[1].clone()).expect("4 c1"));
+        assert_eq!(rx.buffered_chunks(), 2);
+        for (i, chunk) in chunks4.iter().cloned().enumerate() {
+            let committed = rx.apply_full(chunk).expect("4 restart chunk");
+            assert_eq!(committed, i + 1 == chunks4.len());
+        }
+        assert_eq!(rx.document().as_deref(), Some(&doc4));
+        assert!(!rx.needs_resync());
+        assert_eq!(rx.buffered_chunks(), 0);
+
+        // 2. Lower revision than partial (5 < 6), newer than committed (4): chunk 0 of rev 5 replaces partial rev 6.
+        assert!(!rx.apply_full(chunks6[0].clone()).expect("6 c0"));
+        assert_eq!(rx.buffered_chunks(), 1);
+        for (i, chunk) in chunks5.iter().cloned().enumerate() {
+            let committed = rx.apply_full(chunk).expect("5 chunk");
+            assert_eq!(committed, i + 1 == chunks5.len());
+        }
+        assert_eq!(rx.document().as_deref(), Some(&doc5));
+        assert!(!rx.needs_resync());
+
+        // 3. Stale lower revision (4 < committed 5): chunk 0 still replaces partial rev 6, and stale rule applies on completion.
+        assert!(!rx.apply_full(chunks6[0].clone()).expect("6 c0"));
+        for chunk in chunks4.iter().cloned() {
+            let committed = rx.apply_full(chunk).expect("stale 4 chunk");
+            assert!(!committed, "stale full must not commit over rev 5");
+        }
+        assert_eq!(rx.document().as_deref(), Some(&doc5));
+        assert!(!rx.needs_resync());
+        assert_eq!(rx.buffered_chunks(), 0);
+        assert_eq!(rx.buffered_bytes(), 0);
+
+        // 4. Higher revision than partial (8 > 6): chunk 0 of rev 8 replaces partial rev 6.
+        assert!(!rx.apply_full(chunks6[0].clone()).expect("6 c0"));
+        for (i, chunk) in chunks8.iter().cloned().enumerate() {
+            let committed = rx.apply_full(chunk).expect("8 chunk");
+            assert_eq!(committed, i + 1 == chunks8.len());
+        }
+        assert_eq!(rx.document().as_deref(), Some(&doc8));
+        assert!(!rx.needs_resync());
+
+        // 5. New epoch with lower revision (ep 200, rev 1 < rev 8): chunk 0 replaces partial and commits.
+        assert!(!rx.apply_full(chunks6[0].clone()).expect("6 c0"));
+        for (i, chunk) in chunks_e2.iter().cloned().enumerate() {
+            let committed = rx.apply_full(chunk).expect("e2 chunk");
+            assert_eq!(committed, i + 1 == chunks_e2.len());
+        }
+        assert_eq!(rx.stream_epoch(), 200);
+        assert_eq!(rx.document().as_deref(), Some(&doc_new_epoch));
+        assert!(!rx.needs_resync());
+    }
+
+    #[test]
+    fn receiver_error_and_fallback_clear_partial_full_before_resync() {
+        let doc4 = multi_chunk_doc(4, 'f');
+        let doc5 = multi_chunk_doc(5, 'g');
+        let chunks4 = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc4).expect("chunks4");
+        let chunks5 = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc5).expect("chunks5");
+        assert!(chunks4.len() >= 3);
+
+        let mut rx = RemoteConversationState::new();
+
+        // Out-of-order chunk 2 after chunk 0 fails AND clears partial state.
+        assert!(!rx.apply_full(chunks4[0].clone()).expect("c0"));
+        assert_eq!(rx.buffered_chunks(), 1);
+        assert!(rx.buffered_bytes() > 0);
+        assert!(rx.apply_full(chunks4[2].clone()).is_err());
+        assert!(rx.needs_resync());
+        assert_eq!(rx.buffered_chunks(), 0);
+        assert_eq!(rx.buffered_bytes(), 0);
+        assert_eq!(rx.buffered_blocks(), 0);
+
+        // Mismatched-revision chunk 1 after chunk 0 also fails AND clears partial state.
+        assert!(!rx.apply_full(chunks4[0].clone()).expect("c0"));
+        assert!(rx.apply_full(chunks5[1].clone()).is_err());
+        assert!(rx.needs_resync());
+        assert_eq!(rx.buffered_chunks(), 0);
+        assert_eq!(rx.buffered_bytes(), 0);
+        assert_eq!(rx.buffered_blocks(), 0);
+
+        // Subsequent complete resend succeeds and clears needs_resync.
+        for chunk in chunks4.iter().cloned() {
+            let _ = rx.apply_full(chunk).expect("resend");
+        }
+        assert_eq!(rx.document().as_deref(), Some(&doc4));
+        assert!(!rx.needs_resync());
+
+        // Fallback clears any partial state.
+        assert!(!rx.apply_full(chunks5[0].clone()).expect("5 c0"));
+        assert_eq!(rx.buffered_chunks(), 1);
+        rx.apply_fallback(ConversationFallbackReason::AlternateScreen);
+        assert_eq!(rx.buffered_chunks(), 0);
+        assert_eq!(rx.buffered_bytes(), 0);
+        assert_eq!(rx.buffered_blocks(), 0);
     }
 
     #[test]
