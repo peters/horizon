@@ -9,7 +9,9 @@ use browserctl_core::{BackendAvailability, BackendCapabilities, BackendKind, Bro
 use horizon_sync_protocol::{BrowserEngine, BrowserHostRef, BrowserPanelMeta, BrowserViewportControl, DeviceRole};
 
 use super::{BrowserDrainOutput, BrowserPanelState, BrowserStatus, DEFAULT_VIEWPORT};
-use crate::sync::{HomePageSize, SyncBrowserHandle, SyncBrowserMirrorHandle, browser_action_to_commands};
+use crate::sync::{
+    AwayBrowserPicture, HomePageSize, SyncBrowserHandle, SyncBrowserMirrorHandle, browser_action_to_commands,
+};
 
 /// Map a local [`BackendKind`] to the Sync v2 [`BrowserEngine`] wire enum.
 #[must_use]
@@ -203,6 +205,13 @@ impl BrowserPanelState {
         self.sync_mirror
             .as_ref()
             .map(|handle| handle.with_meta(HomePageSize::from_meta))
+    }
+
+    /// The picture format that this mirrored panel receives now. `None` on a
+    /// panel that is not a mirror, not watched yet, or not connected.
+    #[must_use]
+    pub fn sync_mirror_picture(&self) -> Option<AwayBrowserPicture> {
+        self.sync_mirror.as_ref().and_then(SyncBrowserMirrorHandle::picture)
     }
 
     /// Build a compact [`BrowserPanelMeta`] snapshot for `NodePublish`.

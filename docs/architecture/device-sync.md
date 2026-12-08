@@ -468,30 +468,30 @@ browser quality presets (`MirrorPictureQuality`), this gives: **Data saver**
 and `75` -> `750` kbit/s; **Sharp** `70` -> `700` kbit/s and `85` -> `1,250`
 kbit/s. The curve stays at or below `quality_to_bitrate_bps` and at or above
 `MIN_H264_BITRATE_BPS`. Frame pacing uses the existing `frame_pacing` module
-with `MAX_BROWSER_FPS = 20`. A
-compile-time switch (`BROWSER_VIDEO_ADVERTISED = false`) keeps `browser-video-v1`
-off in `Hello` for every user until the away-device decoder lands in the final
-change of the series; when enabled, `browser_video_codec_allows_h264` checks
-`sync.device_mirror.video_codec` and the publisher reconnects once when the
-shared library state changes. Three consecutive encode failures on one panel
-mark the shared library manager failed and fall back to JPEG until the home
-starts again. On an away desktop, `SyncSubscriber` owns one
+with `MAX_BROWSER_FPS = 20`. The
+compile-time kill switch (`BROWSER_VIDEO_ADVERTISED`) is `true` by default, so
+both home and away sides negotiate `browser-video-v1` when
+`browser_video_codec_allows_h264` (`sync.device_mirror.video_codec == auto`, the
+default) permits H.264 and the shared library is ready; the publisher reconnects
+once when the shared library state changes. Three consecutive encode failures on
+one panel mark the shared library manager failed and fall back to JPEG until the
+home starts again. On an away desktop, `SyncSubscriber` owns one
 `DeviceVideoLibraryManager` and decodes inbound H.264 browser frames on
 `horizon-sync-sub` through `OpenH264DeviceDecoder` and `H264PanelDecodeStream`
 (`crates/horizon-core/src/sync/device_video/decoder.rs`) and
 `SessionBrowserVideo` (`crates/horizon-core/src/sync/subscriber/browser_video.rs`)
-(`SYNC-117`, `SYNC-118`). It requests the runtime library off the UI thread only when
-`BROWSER_VIDEO_ADVERTISED` is on, `browser_video_codec_allows_h264` permits
+(`SYNC-117`, `SYNC-118`). It requests the runtime library off the UI thread when
+`BROWSER_VIDEO_ADVERTISED` is `true`, `browser_video_codec_allows_h264` permits
 H.264, and a browser panel is watched, advertises `browser-video-v1` in `Hello`
-and asks for `BrowserFrameFormat::H264` only when the library is ready,
+and asks for `BrowserFrameFormat::H264` once the library is ready,
 reconnects once without backoff when that capability changes, bounds decoded
 dimensions to browser viewport limits before allocating one RGB8 buffer,
 requests a key frame through a non-decreasing `key_frame_epoch` at most once per
 second per panel on stream gaps or errors while acknowledging every frame, drops
 decoder state when a panel stops being watched or the connection ends, and marks
 the library failed and reconnects to JPEG after `3` consecutive decode failures
-on one panel. With `BROWSER_VIDEO_ADVERTISED = false`, nothing changes for a
-user.
+on one panel. Setting `sync.device_mirror.video_codec` to `jpeg` on either side
+keeps that side on JPEG and prevents the library download there.
 
 #### Picture format status
 
@@ -527,9 +527,15 @@ codec setting check.
   to a home that runs as `horizon home`; a desktop home has no control socket.
   The home does **not** know which away device watches which panel, only the
   aggregated watcher count and demanded format from the hub.
-- **Compile-time switch:** While `BROWSER_VIDEO_ADVERTISED` is `false`, every
-  public getter returns `None` or an empty list, and the output of
-  `horizon home devices` does not change.
+- **Away desktop view menu (`SYNC-129`):** While the view menu of a mirrored
+  browser panel is open (`crates/horizon-ui/src/browser_widget/mirror_menu.rs`),
+  the **PICTURE QUALITY** section reads `BrowserPanelState::sync_mirror_picture`
+  and shows `Format: H.264` or `Format: JPEG` (plus one wrapped hint line with
+  `AwayJpegReason::description` and a period for JPEG). When `picture()` is
+  `None`, no format line is shown.
+- **Compile-time kill switch:** `BROWSER_VIDEO_ADVERTISED` is `true` by default.
+  If it is set to `false` in code, every public getter returns `None` or an
+  empty list, and `horizon home devices` prints no browser panel block.
 
 On a desktop home and on `horizon home`, the host also stamps each watched
 browser panel's `HomeBrowserPicture` onto that panel's browser manifest off the

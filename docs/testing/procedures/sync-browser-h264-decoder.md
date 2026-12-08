@@ -13,9 +13,10 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves that an away desktop decodes inbound Annex B H.264 browser
-frames through the verified runtime OpenH264 library off the UI thread, enforces
-viewport bounds before pixel allocation, handles stream gaps and key frame
-requests, keeps `browser-video-v1` off while `BROWSER_VIDEO_ADVERTISED` is
+frames through the verified runtime OpenH264 library off the UI thread by default
+(`BROWSER_VIDEO_ADVERTISED = true`), enforces viewport bounds before pixel allocation,
+handles stream gaps and key frame requests, keeps `browser-video-v1` off when
+`video_codec` is `jpeg`, when the library is not ready, or when the kill switch is
 `false`, and falls back to JPEG after three consecutive decode failures.
 
 ## 2. Applicability
@@ -23,8 +24,9 @@ requests, keeps `browser-video-v1` off while `BROWSER_VIDEO_ADVERTISED` is
 - Candidate: a source build of `horizon-sync-protocol`, `horizon-hub`, `horizon-core`,
   and `horizon-ui`.
 - Platforms: Linux (`x86_64`, `aarch64`) and macOS (`aarch64`, `x86_64`).
-- This procedure does not test: enabling `BROWSER_VIDEO_ADVERTISED` for production
-  users or away-device H.264 decoding for VNC device panels.
+- This procedure does not test: away-device H.264 decoding for VNC device panels or
+  the away desktop view menu (see
+  [`sync-mirror-browser-view`](sync-mirror-browser-view.md)).
 
 ## 3. Safety
 
@@ -66,16 +68,17 @@ requests, keeps `browser-video-v1` off while `BROWSER_VIDEO_ADVERTISED` is
 1. Run the subscriber browser video unit tests:
 
    ```bash
-   cargo test -p horizon-core --lib sync::subscriber::browser_video::tests::subscriber_hello_omits_browser_video_with_shipped_constant_and_includes_when_ready
+   cargo test -p horizon-core --lib sync::subscriber::browser_video::tests::subscriber_hello_includes_browser_video_with_shipped_constant_and_omits_when_disabled
    cargo test -p horizon-core --lib sync::subscriber::browser_video::tests::h264_key_delta_gap_epoch_rate_limit_new_stream_and_jpeg_fallback_work
    cargo test -p horizon-core --lib sync::subscriber::browser_video::tests::three_consecutive_decode_failures_mark_library_failed_and_make_capability_stale
    cargo test -p horizon-core --lib sync::subscriber::browser_video::tests::h264_frame_without_decoder_drops_cleanly_without_panic
    cargo test -p horizon-core --lib sync::subscriber::browser_video::tests::jpeg_frame_ends_an_open_key_frame_request
    ```
 
-   Result: All five tests pass. With the shipped `BROWSER_VIDEO_ADVERTISED = false`,
-   `Hello` omits `browser-video-v1` and watches ask for JPEG. When enabled with a
-   ready library, `Hello` includes `browser-video-v1`, watches ask for H.264,
+   Result: All five tests pass. With the shipped `BROWSER_VIDEO_ADVERTISED = true`,
+   default config, and a ready library, `Hello` includes `browser-video-v1` and
+   watches ask for H.264. With `video_codec = jpeg`, a non-ready library, or the kill
+   switch set to `false`, `Hello` omits `browser-video-v1` and watches ask for JPEG.
    `frame_rev` gaps keep the last picture and raise `key_frame_epoch` at most once
    per second, new `stream_id` key frames start fresh, JPEG still works after H.264,
    three consecutive decode failures mark the library failed, and H.264 frames

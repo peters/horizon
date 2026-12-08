@@ -88,15 +88,17 @@ input.
   `key_frame_epoch` (also on an unchanged page), on a format switch from JPEG,
   and at least every `90` frames, a new `stream_id` on restart or size change,
   and bounded retries so no access unit exceeds `MAX_BROWSER_FRAME_BYTES`.
-  `BROWSER_VIDEO_ADVERTISED` stays `false` until the away decoder lands, so the
-  home does not advertise `browser-video-v1` or fetch the runtime library for
-  browser panels yet. Picture format status (`SYNC-127`,
+  `BROWSER_VIDEO_ADVERTISED` is `true` by default (a compile-time kill switch),
+  so a home with `sync.device_mirror.video_codec == auto` fetches the verified
+  runtime library on the first watched browser panel and advertises
+  `browser-video-v1` once ready; setting `video_codec: jpeg` prevents the
+  download and keeps the home on JPEG. Picture format status (`SYNC-127`,
   `crates/horizon-core/src/sync/browser/picture_status.rs`) is read-only
   observation derived from local settings, local library state, local failure
   counters, and already-validated `BrowserWatchDemand`; reason texts are fixed
   static strings, the snapshot is written only on change and cleared on
-  disconnect or stop, and the list stays empty while `BROWSER_VIDEO_ADVERTISED`
-  is `false`. On a home, `HorizonApp::stamp_browser_mirror_status`
+  disconnect or stop, and the list stays empty if `BROWSER_VIDEO_ADVERTISED`
+  is set to `false`. On a home, `HorizonApp::stamp_browser_mirror_status`
   (`crates/horizon-ui/src/app/browser_mirror_stamp.rs`, `SYNC-130`) stamps each
   watched panel's status onto that panel's browser manifest through
   `manifest::sync_host_mirror_in` on the coordination worker thread. The texts

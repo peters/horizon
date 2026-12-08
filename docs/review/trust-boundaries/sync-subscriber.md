@@ -239,15 +239,21 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   and dropped without panicking; unwatched panels and ended connections drop their
   decoder state; and `3` consecutive decode failures on one panel mark the
   subscriber's `DeviceVideoLibraryManager` failed and reconnect once without
-  `browser-video-v1` so JPEG is used until the app starts again. With
-  `BROWSER_VIDEO_ADVERTISED = false`, `Hello` omits `browser-video-v1`, watches ask
-  for JPEG, and the subscriber never fetches the runtime library. Away-side
-  picture format status (`SYNC-126`,
+  `browser-video-v1` so JPEG is used until the app starts again. Because
+  `BROWSER_VIDEO_ADVERTISED` is `true` by default, an away desktop with
+  `sync.device_mirror.video_codec == auto` downloads and loads the pinned vendor
+  OpenH264 library off the UI thread on the first watched browser panel; setting
+  `video_codec: jpeg` (or `BROWSER_VIDEO_ADVERTISED = false`) omits
+  `browser-video-v1`, asks for JPEG, and never fetches the runtime library.
+  Away-side picture format status (`SYNC-126`,
   `crates/horizon-core/src/sync/browser/picture_status.rs`) observes only
   validated `Welcome` capabilities, local runtime state, and decoded frame
   formats; it uses fixed static reason strings, performs no allocation on read,
   never alters decode, key-frame, or ACK behavior, clears on unwatch and
-  disconnect, and returns `None` while `BROWSER_VIDEO_ADVERTISED = false`. `match_local_browser_host_ref`
+  disconnect, and returns `None` if `BROWSER_VIDEO_ADVERTISED = false`. The view
+  menu (`SYNC-129`, `crates/horizon-ui/src/browser_widget/mirror_menu.rs`) reads
+  `BrowserPanelState::sync_mirror_picture` only while open and renders the
+  format and static reason text as read-only labels. `match_local_browser_host_ref`
   accepts a remote `BrowserHostRef` only when both `ssh_target` and `profile`
   match this computer's own locally configured `BrowserHostConfig` exactly,
   never opening SSH to untrusted targets.

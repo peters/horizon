@@ -4,7 +4,7 @@ applyTo: "crates/horizon-core/src/sync/device_video/library.rs,crates/horizon-co
 
 # Trust boundary of the runtime H.264 codec library loader
 
-A home or an away desktop loads the vendor prebuilt OpenH264 shared library at run time through `crates/horizon-core/src/sync/device_video/library.rs`. Horizon does not compile OpenH264 from source. On an away desktop, the subscriber requests the library only when `BROWSER_VIDEO_ADVERTISED` is on, `browser_video_codec_allows_h264` permits H.264, and a browser panel is watched, always off the UI thread.
+A home or an away desktop loads the vendor prebuilt OpenH264 shared library at run time through `crates/horizon-core/src/sync/device_video/library.rs`. Horizon does not compile OpenH264 from source. Because `BROWSER_VIDEO_ADVERTISED` is `true` by default, an away desktop now downloads and loads the verified vendor library off the UI thread by default when it watches a browser panel of a home while `sync.device_mirror.video_codec` is `auto`. Setting `sync.device_mirror.video_codec` to `jpeg` prevents the download and load on that side.
 
 ## Untrusted: network transport, vendor host, and cached disk file
 

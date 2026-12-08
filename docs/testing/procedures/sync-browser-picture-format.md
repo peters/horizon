@@ -16,20 +16,20 @@ This procedure makes sure that `horizon-core` reports the picture format
 (`H.264`, or `JPEG` with a reason in plain English) of mirrored browser panels
 on the away side and on the home side, that `horizon home devices` prints the
 status of the home, that `browser_list` shows the status on the home, and that
-nothing is reported while `BROWSER_VIDEO_ADVERTISED` is `false`.
+nothing is reported when the compile-time kill switch
+(`BROWSER_VIDEO_ADVERTISED`) is set to `false`.
 
 ## 2. Applicability
 
-- Candidate: commits that include `SYNC-126`, `SYNC-127`, `SYNC-128` and `SYNC-130`.
+- Candidate: commits that include `SYNC-126`, `SYNC-127`, `SYNC-128`,
+  `SYNC-129` and `SYNC-130`.
 - Platforms: Linux and macOS (automated unit and loopback integration tests, no
   network access, no real `OpenH264` download).
-- Note on the compile-time switch: while `BROWSER_VIDEO_ADVERTISED` is `false`,
-  every public status getter returns `None` or an empty list and the output of
-  `horizon home devices` does not change. The tests below
-  use the internal test seams to turn the status on. A later pull request turns
-  the switch on and adds the steps for the user interface and for two machines.
-- This procedure does not test: the status in a user interface, a real
-  `OpenH264` download, or a link between two machines.
+- For the away desktop view menu UI and live isolated desktop steps with a real
+  OpenH264 library, see `VIEW-10` in
+  [`sync-mirror-browser-view`](sync-mirror-browser-view.md).
+- This procedure does not test: a real `OpenH264` download or a link between two
+  machines.
 
 ## 3. Equipment and preconditions
 
@@ -69,7 +69,7 @@ nothing is reported while `BROWSER_VIDEO_ADVERTISED` is `false`.
    and `capabilities_are_stale` after three decode errors, status refresh on a
    library state change without a watch change or inbound frame, no status write
    or recorded format when a late frame arrives for an unwatched panel, and
-   `None` when `BROWSER_VIDEO_ADVERTISED` is `false`.
+   `None` when the compile-time kill switch is `false`.
 
 ### 5.3 BRPIC-03 - Home-side exporter and publisher snapshot status
 
@@ -80,8 +80,8 @@ nothing is reported while `BROWSER_VIDEO_ADVERTISED` is `false`.
    ```
 
    Result: All three tests pass, proving every `HomeJpegReason`, `EncoderFailed`
-   after three encode failures and clearing on reset, empty list when
-   `BROWSER_VIDEO_ADVERTISED` is `false`, zero extra slot writes when frames
+   after three encode failures and clearing on reset, empty list when the
+   compile-time kill switch is `false`, zero extra slot writes when frames
    arrive with unchanged status, and clearing on unwatch, publisher stop, and
    hub disconnect.
 
