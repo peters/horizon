@@ -12,13 +12,16 @@ Run the protocol test suite:
 cargo nextest run --locked -p horizon-sync-protocol --test conversation_v1
 ```
 
-Confirm all 10 tests pass:
+Confirm all 15 tests pass:
 
 - Round-trip and lossless model conversion for every block, node, inline, code
   token, embed, and question type.
 - Golden byte stability for all six messages (fields `90` to `95`).
-- Multi-chunk `ConversationFull` splitting (up to `16` chunks) and oversized
+- Multi-chunk `ConversationFull` splitting (up to `16` chunks), exact size
+  boundary handling, linear-time packing at `MAX_BLOCKS`, and oversized
   `ConversationDelta` fallback.
+- Bounded in-order chunk reassembly round-trip equality and refusal of
+  out-of-order, duplicate, or over-limit chunks without growing memory.
 - Boundary checks for every `DocumentLimits` constant, disallowed link target,
   unused variant field, and invalid revision or chunk index.
 - Fuzz-like truncated, oversized, and random payloads never panic.

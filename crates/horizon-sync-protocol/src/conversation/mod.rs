@@ -3,12 +3,16 @@
 //! All structural document limits come directly from [`horizon_conversation::DocumentLimits`]
 //! (no copied literals).
 
+mod chunks;
 mod convert;
 mod validate;
 
+pub use self::chunks::{
+    ConversationFullReassembler, conversation_delta_from_diff, conversation_full_chunks_from_document,
+};
 pub use self::convert::{
-    conversation_block_from_model, conversation_block_to_model, conversation_delta_from_diff,
-    conversation_full_chunks_from_document, conversation_status_from_model, conversation_status_to_model,
+    conversation_block_from_model, conversation_block_into_model, conversation_block_to_model,
+    conversation_status_from_model, conversation_status_into_model, conversation_status_to_model,
 };
 pub use self::validate::{
     sanitize_conversation_delta, sanitize_conversation_fallback, sanitize_conversation_full,
@@ -23,6 +27,9 @@ pub const MAX_CONVERSATION_MESSAGE_BYTES: usize = 524_288;
 
 /// Maximum number of ordered chunks allowed for one chunked `ConversationFull` document.
 pub const MAX_CONVERSATION_FULL_CHUNKS: u32 = 16;
+
+/// Maximum cumulative encoded bytes accepted across all chunks of one `ConversationFull` document.
+pub const MAX_CONVERSATION_FULL_BYTES: usize = MAX_CONVERSATION_MESSAGE_BYTES * MAX_CONVERSATION_FULL_CHUNKS as usize;
 
 /// Maximum concurrent panel conversation subscriptions per away device.
 pub const MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE: usize = crate::MAX_SUBSCRIBED_PANELS;

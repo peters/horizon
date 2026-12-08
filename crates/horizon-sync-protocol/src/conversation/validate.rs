@@ -16,19 +16,19 @@ use ProtocolValidationError as VErr;
 
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
 
-fn ensure(cond: bool, err: VErr) -> VResult {
+pub(crate) fn ensure(cond: bool, err: VErr) -> VResult {
     cond.then_some(()).ok_or(err)
 }
 
-fn check_count(len: usize, max: usize, field: &'static str) -> VResult {
+pub(crate) fn check_count(len: usize, max: usize, field: &'static str) -> VResult {
     ensure(len <= max, VErr::CountExceeded(field, len, max))
 }
 
-fn check_bytes(value: &str, max: usize, field: &'static str) -> VResult {
+pub(crate) fn check_bytes(value: &str, max: usize, field: &'static str) -> VResult {
     ensure(value.len() <= max, VErr::FieldTooLong(field, max))
 }
 
-fn validate_panel_ids(node_id: &str, panel_id: &str, ctx: &'static str) -> VResult {
+pub(crate) fn validate_panel_ids(node_id: &str, panel_id: &str, ctx: &'static str) -> VResult {
     validate_sync_id(node_id, ctx)?;
     validate_sync_id(panel_id, ctx)
 }
@@ -68,12 +68,14 @@ pub fn sanitize_conversation_fallback(msg: ConversationFallback) -> VResult<Conv
 
 /// # Errors
 /// Returns [`ProtocolValidationError`] when identifiers, chunk bounds, message size, or document limits fail.
-pub fn sanitize_conversation_full(mut msg: ConversationFull) -> VResult<ConversationFull> {
+pub fn sanitize_conversation_full(msg: ConversationFull) -> VResult<ConversationFull> {
+    sanitize_conversation_full_with_stats(msg).map(|(clean, _, _)| clean)
+}
+
+pub(crate) fn sanitize_conversation_full_with_stats(
+    mut msg: ConversationFull,
+) -> VResult<(ConversationFull, usize, usize)> {
     validate_panel_ids(&msg.node_id, &msg.panel_id, "conversation_full")?;
-    ensure(
-        msg.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES,
-        VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES),
-    )?;
     ensure(msg.revision > 0, VErr::InvalidPayload("conversation_full.revision"))?;
     ensure(
         (1..=MAX_CONVERSATION_FULL_CHUNKS).contains(&msg.chunk_count),
@@ -83,21 +85,26 @@ pub fn sanitize_conversation_full(mut msg: ConversationFull) -> VResult<Conversa
         msg.chunk_index < msg.chunk_count,
         VErr::InvalidPayload("conversation_full.chunk_index"),
     )?;
+    if msg.chunk_index + 1 < msg.chunk_count {
+        ensure(msg.status.is_none(), VErr::InvalidPayload("conversation_full.status"))?;
+    }
     if let Some(status) = &msg.status {
         validate_status(status)?;
     }
-    sanitize_blocks(&mut msg.blocks, "conversation_full.blocks")?;
-    Ok(msg)
+    check_count(msg.blocks.len(), DocumentLimits::MAX_BLOCKS, "conversation_full.blocks")?;
+    let encoded_len = msg.encoded_len();
+    ensure(
+        encoded_len <= MAX_CONVERSATION_MESSAGE_BYTES,
+        VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES),
+    )?;
+    let total_embeds = sanitize_blocks(&mut msg.blocks, "conversation_full.blocks")?;
+    Ok((msg, encoded_len, total_embeds))
 }
 
 /// # Errors
 /// Returns [`ProtocolValidationError`] when identifiers, revision order, message size, or document limits fail.
 pub fn sanitize_conversation_delta(mut msg: ConversationDelta) -> VResult<ConversationDelta> {
     validate_panel_ids(&msg.node_id, &msg.panel_id, "conversation_delta")?;
-    ensure(
-        msg.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES,
-        VErr::FieldTooLong("conversation_delta", MAX_CONVERSATION_MESSAGE_BYTES),
-    )?;
     ensure(
         msg.base_revision > 0 && msg.revision > msg.base_revision,
         VErr::InvalidPayload("conversation_delta.revision"),
@@ -107,6 +114,18 @@ pub fn sanitize_conversation_delta(mut msg: ConversationDelta) -> VResult<Conver
         DocumentLimits::MAX_BLOCKS,
         "conversation_delta.removed_block_ids",
     )?;
+    check_count(
+        msg.upsert_blocks.len(),
+        DocumentLimits::MAX_BLOCKS,
+        "conversation_delta.upsert_blocks",
+    )?;
+    if let Some(status) = &msg.status {
+        validate_status(status)?;
+    }
+    ensure(
+        msg.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES,
+        VErr::FieldTooLong("conversation_delta", MAX_CONVERSATION_MESSAGE_BYTES),
+    )?;
     let mut seen_removed = HashSet::with_capacity(msg.removed_block_ids.len());
     for &id in &msg.removed_block_ids {
         ensure(
@@ -114,10 +133,7 @@ pub fn sanitize_conversation_delta(mut msg: ConversationDelta) -> VResult<Conver
             VErr::IdentityConflict("conversation_delta.removed_block_ids"),
         )?;
     }
-    if let Some(status) = &msg.status {
-        validate_status(status)?;
-    }
-    sanitize_blocks(&mut msg.upsert_blocks, "conversation_delta.upsert_blocks")?;
+    let _ = sanitize_blocks(&mut msg.upsert_blocks, "conversation_delta.upsert_blocks")?;
     Ok(msg)
 }
 
@@ -125,7 +141,7 @@ fn validate_status(status: &ConversationStatusLine) -> VResult {
     check_bytes(&status.text, DocumentLimits::MAX_STATUS_BYTES, "conversation.status")
 }
 
-fn sanitize_blocks(blocks: &mut [ConversationBlock], field: &'static str) -> VResult {
+fn sanitize_blocks(blocks: &mut [ConversationBlock], field: &'static str) -> VResult<usize> {
     check_count(blocks.len(), DocumentLimits::MAX_BLOCKS, field)?;
     let mut seen_ids = HashSet::with_capacity(blocks.len());
     let mut total_embeds = 0usize;
@@ -139,10 +155,10 @@ fn sanitize_blocks(blocks: &mut [ConversationBlock], field: &'static str) -> VRe
             "conversation.embeds_per_document",
         )?;
     }
-    Ok(())
+    Ok(total_embeds)
 }
 
-fn sanitize_block(block: &mut ConversationBlock) -> VResult<usize> {
+pub(crate) fn sanitize_block(block: &mut ConversationBlock) -> VResult<usize> {
     let kind = ConversationBlockKind::try_from(block.kind).unwrap_or(ConversationBlockKind::Unspecified);
     match kind {
         ConversationBlockKind::Person | ConversationBlockKind::Agent => {

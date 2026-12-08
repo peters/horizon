@@ -380,11 +380,18 @@ protocol version `2` capability `conversation-v1`.
 - **Per-frame size and chunking caps.** `ConversationFull` and
   `ConversationDelta` are bounded at `MAX_CONVERSATION_MESSAGE_BYTES`
   (`524_288` bytes) inside `MAX_FRAME_BYTES` (`1 MiB`), and chunked full
-  documents are capped at `MAX_CONVERSATION_FULL_CHUNKS` (`16`).
-- **Strict receive validation.** Receive validation rejects invalid identifiers,
+  documents are capped at `MAX_CONVERSATION_FULL_CHUNKS` (`16`) and
+  `MAX_CONVERSATION_FULL_BYTES` (`8_388_608` bytes). `ConversationFullReassembler`
+  enforces strict chunk ordering, header equality, cumulative byte/block/embed
+  limits, and cross-chunk block-ID uniqueness before growing buffered state,
+  refusing out-of-order, duplicate, or over-limit chunks without allocating.
+- **Strict receive validation.** Receive validation checks header, revision,
+  chunk-index, and collection-count limits before computing encoded lengths or
+  allocating deduplication sets. It rejects invalid identifiers,
   `revision == 0`, `base_revision == 0`, `revision <= base_revision`, invalid
-  chunk indices, duplicate block or removed IDs, unused fields on block or node
-  variants, out-of-range heading levels, out-of-bounds or mid-UTF-8 code token
-  ranges, disallowed link targets, excess embeds, excess nesting depth, and
-  unspecified enum values with typed `ProtocolValidationError` values. Unknown
-  inline style bits are truncated to known `InlineStyle` flags.
+  chunk indices, `status` on non-final chunks, duplicate block or removed IDs,
+  unused fields on block or node variants, out-of-range heading levels,
+  out-of-bounds or mid-UTF-8 code token ranges, disallowed link targets, excess
+  embeds, excess nesting depth, and unspecified enum values with typed
+  `ProtocolValidationError` values. Unknown inline style bits are truncated to
+  known `InlineStyle` flags.

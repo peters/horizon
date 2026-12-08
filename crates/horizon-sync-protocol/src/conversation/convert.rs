@@ -1,20 +1,13 @@
 use horizon_conversation::{
-    AssetRef, Block, BlockBody, BlockDelta, BlockId, CodeToken, ConversationDocument, Embed, EmbedKind, Inline,
-    InlineStyle, ListItem, Node, Question, QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass,
-    ToolCall,
+    AssetRef, Block, BlockBody, BlockId, CodeToken, DocumentLimits, Embed, EmbedKind, Inline, InlineStyle, ListItem,
+    Node, Question, QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall,
 };
-use prost::Message as _;
 
-use super::{
-    MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES, sanitize_conversation_delta,
-    sanitize_conversation_full,
-};
 use crate::{
-    ConversationBlock, ConversationBlockKind, ConversationCodeToken, ConversationDelta, ConversationEmbed,
-    ConversationFull, ConversationInline, ConversationListItem, ConversationNode, ConversationNodeKind,
-    ConversationQuestion, ConversationQuestionOption, ConversationQuestionReviewAnswer, ConversationQuestionTab,
-    ConversationStatusLine, ConversationTableCell, ConversationTableRow, ConversationTokenClass, ConversationToolCall,
-    ProtocolValidationError,
+    ConversationBlock, ConversationBlockKind, ConversationCodeToken, ConversationEmbed, ConversationInline,
+    ConversationListItem, ConversationNode, ConversationNodeKind, ConversationQuestion, ConversationQuestionOption,
+    ConversationQuestionReviewAnswer, ConversationQuestionTab, ConversationStatusLine, ConversationTableCell,
+    ConversationTableRow, ConversationTokenClass, ConversationToolCall, ProtocolValidationError,
 };
 
 use ProtocolValidationError as VErr;
@@ -28,20 +21,39 @@ pub fn conversation_status_from_model(status: Option<&StatusLine>) -> Option<Con
 /// Convert a wire [`ConversationStatusLine`] into a [`StatusLine`].
 ///
 /// # Errors
-/// Returns [`ProtocolValidationError::FieldTooLong`] if the status exceeds [`horizon_conversation::DocumentLimits::MAX_STATUS_BYTES`].
+/// Returns [`ProtocolValidationError::FieldTooLong`] if the status exceeds [`DocumentLimits::MAX_STATUS_BYTES`].
 pub fn conversation_status_to_model(
     status: Option<&ConversationStatusLine>,
 ) -> Result<Option<StatusLine>, ProtocolValidationError> {
     let Some(s) = status else {
         return Ok(None);
     };
-    if s.text.len() > horizon_conversation::DocumentLimits::MAX_STATUS_BYTES {
+    if s.text.len() > DocumentLimits::MAX_STATUS_BYTES {
         return Err(VErr::FieldTooLong(
             "conversation.status",
-            horizon_conversation::DocumentLimits::MAX_STATUS_BYTES,
+            DocumentLimits::MAX_STATUS_BYTES,
         ));
     }
     Ok(Some(StatusLine { text: s.text.clone() }))
+}
+
+/// Convert an owned wire [`ConversationStatusLine`] into a [`StatusLine`] without cloning its text.
+///
+/// # Errors
+/// Returns [`ProtocolValidationError::FieldTooLong`] if the status exceeds [`DocumentLimits::MAX_STATUS_BYTES`].
+pub fn conversation_status_into_model(
+    status: Option<ConversationStatusLine>,
+) -> Result<Option<StatusLine>, ProtocolValidationError> {
+    let Some(s) = status else {
+        return Ok(None);
+    };
+    if s.text.len() > DocumentLimits::MAX_STATUS_BYTES {
+        return Err(VErr::FieldTooLong(
+            "conversation.status",
+            DocumentLimits::MAX_STATUS_BYTES,
+        ));
+    }
+    Ok(Some(StatusLine { text: s.text }))
 }
 
 /// Convert a model [`Block`] into its protobuf wire representation.
@@ -89,16 +101,22 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
 /// Convert a validated protobuf [`ConversationBlock`] into a model [`Block`].
 ///
 /// # Errors
-/// Returns [`ProtocolValidationError`] if any enum discriminant or required submessage is invalid.
+/// Returns [`ProtocolValidationError`] if any enum discriminant, nesting depth, or required submessage is invalid.
 pub fn conversation_block_to_model(pb: &ConversationBlock) -> Result<Block, ProtocolValidationError> {
     let kind = ConversationBlockKind::try_from(pb.kind).unwrap_or(ConversationBlockKind::Unspecified);
     let body = match kind {
-        ConversationBlockKind::Person => {
-            BlockBody::Person(pb.nodes.iter().map(node_to_model).collect::<Result<Vec<_>, _>>()?)
-        }
-        ConversationBlockKind::Agent => {
-            BlockBody::Agent(pb.nodes.iter().map(node_to_model).collect::<Result<Vec<_>, _>>()?)
-        }
+        ConversationBlockKind::Person => BlockBody::Person(
+            pb.nodes
+                .iter()
+                .map(|node| node_to_model(node, 0))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        ConversationBlockKind::Agent => BlockBody::Agent(
+            pb.nodes
+                .iter()
+                .map(|node| node_to_model(node, 0))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
         ConversationBlockKind::ToolRun => BlockBody::ToolRun(
             pb.tool_calls
                 .iter()
@@ -124,130 +142,45 @@ pub fn conversation_block_to_model(pb: &ConversationBlock) -> Result<Block, Prot
     })
 }
 
-/// Encode a validated [`ConversationDocument`] into one or more ordered [`ConversationFull`]
-/// chunks, each bounded by [`MAX_CONVERSATION_MESSAGE_BYTES`].
+/// Convert an owned validated protobuf [`ConversationBlock`] into a model [`Block`] without cloning strings.
 ///
 /// # Errors
-/// Returns [`ProtocolValidationError`] if identifiers are invalid, the document has `revision == 0`,
-/// a single block exceeds [`MAX_CONVERSATION_MESSAGE_BYTES`], or more than
-/// [`MAX_CONVERSATION_FULL_CHUNKS`] chunks are required.
-pub fn conversation_full_chunks_from_document(
-    node_id: &str,
-    panel_id: &str,
-    subscriber_id: u64,
-    doc: &ConversationDocument,
-) -> Result<Vec<ConversationFull>, ProtocolValidationError> {
-    let pb_blocks: Vec<ConversationBlock> = doc.blocks.iter().map(conversation_block_from_model).collect();
-    let status = conversation_status_from_model(doc.status.as_ref());
-
-    let mut chunk_blocks: Vec<Vec<ConversationBlock>> = Vec::new();
-    let mut current: Vec<ConversationBlock> = Vec::new();
-
-    for block in pb_blocks {
-        let mut candidate = ConversationFull {
-            node_id: node_id.to_owned(),
-            panel_id: panel_id.to_owned(),
-            subscriber_id,
-            revision: doc.revision,
-            chunk_index: u32::try_from(chunk_blocks.len()).unwrap_or(u32::MAX),
-            chunk_count: MAX_CONVERSATION_FULL_CHUNKS,
-            has_conversation_form: doc.has_conversation_form,
-            blocks: current.clone(),
-            status: status.clone(),
-        };
-        candidate.blocks.push(block.clone());
-        if candidate.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES {
-            current.push(block);
-            continue;
+/// Returns [`ProtocolValidationError`] if any enum discriminant, nesting depth, or required submessage is invalid.
+pub fn conversation_block_into_model(pb: ConversationBlock) -> Result<Block, ProtocolValidationError> {
+    let kind = ConversationBlockKind::try_from(pb.kind).unwrap_or(ConversationBlockKind::Unspecified);
+    let body = match kind {
+        ConversationBlockKind::Person => BlockBody::Person(
+            pb.nodes
+                .into_iter()
+                .map(|node| node_into_model(node, 0))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        ConversationBlockKind::Agent => BlockBody::Agent(
+            pb.nodes
+                .into_iter()
+                .map(|node| node_into_model(node, 0))
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        ConversationBlockKind::ToolRun => BlockBody::ToolRun(
+            pb.tool_calls
+                .into_iter()
+                .map(|c| ToolCall {
+                    name: c.name,
+                    argument: c.argument,
+                    preview: c.preview,
+                })
+                .collect(),
+        ),
+        ConversationBlockKind::Question => {
+            let q = pb.question.ok_or(VErr::InvalidPayload("conversation_block.question"))?;
+            BlockBody::Question(question_into_model(q))
         }
-        if !current.is_empty() {
-            chunk_blocks.push(std::mem::take(&mut current));
-            if chunk_blocks.len() >= MAX_CONVERSATION_FULL_CHUNKS as usize {
-                return Err(VErr::CountExceeded(
-                    "conversation_full.chunks",
-                    chunk_blocks.len() + 1,
-                    MAX_CONVERSATION_FULL_CHUNKS as usize,
-                ));
-            }
-        }
-        let solo = ConversationFull {
-            node_id: node_id.to_owned(),
-            panel_id: panel_id.to_owned(),
-            subscriber_id,
-            revision: doc.revision,
-            chunk_index: u32::try_from(chunk_blocks.len()).unwrap_or(u32::MAX),
-            chunk_count: MAX_CONVERSATION_FULL_CHUNKS,
-            has_conversation_form: doc.has_conversation_form,
-            blocks: vec![block.clone()],
-            status: status.clone(),
-        };
-        if solo.encoded_len() > MAX_CONVERSATION_MESSAGE_BYTES {
-            return Err(VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES));
-        }
-        current.push(block);
-    }
-
-    if !current.is_empty() || chunk_blocks.is_empty() {
-        chunk_blocks.push(current);
-    }
-    let total = u32::try_from(chunk_blocks.len()).unwrap_or(u32::MAX);
-    if total > MAX_CONVERSATION_FULL_CHUNKS {
-        return Err(VErr::CountExceeded(
-            "conversation_full.chunks",
-            chunk_blocks.len(),
-            MAX_CONVERSATION_FULL_CHUNKS as usize,
-        ));
-    }
-
-    let mut out = Vec::with_capacity(chunk_blocks.len());
-    for (idx, blocks) in chunk_blocks.into_iter().enumerate() {
-        let chunk_index = u32::try_from(idx).unwrap_or(u32::MAX);
-        let is_last = chunk_index + 1 == total;
-        let msg = ConversationFull {
-            node_id: node_id.to_owned(),
-            panel_id: panel_id.to_owned(),
-            subscriber_id,
-            revision: doc.revision,
-            chunk_index,
-            chunk_count: total,
-            has_conversation_form: doc.has_conversation_form,
-            blocks,
-            status: if is_last { status.clone() } else { None },
-        };
-        out.push(sanitize_conversation_full(msg)?);
-    }
-    Ok(out)
-}
-
-/// Build a [`ConversationDelta`] from a [`BlockDelta`] and target document.
-///
-/// Returns `Ok(None)` when the encoded delta exceeds [`MAX_CONVERSATION_MESSAGE_BYTES`],
-/// signaling the caller to fall back to [`conversation_full_chunks_from_document`].
-///
-/// # Errors
-/// Returns [`ProtocolValidationError`] when identifiers, revisions, or block contents are invalid.
-pub fn conversation_delta_from_diff(
-    node_id: &str,
-    panel_id: &str,
-    subscriber_id: u64,
-    base_revision: u64,
-    new_doc: &ConversationDocument,
-    delta: &BlockDelta,
-) -> Result<Option<ConversationDelta>, ProtocolValidationError> {
-    let msg = ConversationDelta {
-        node_id: node_id.to_owned(),
-        panel_id: panel_id.to_owned(),
-        subscriber_id,
-        base_revision,
-        revision: new_doc.revision,
-        removed_block_ids: delta.remove.iter().map(|id| id.line()).collect(),
-        upsert_blocks: delta.upsert.iter().map(conversation_block_from_model).collect(),
-        status: conversation_status_from_model(new_doc.status.as_ref()),
+        ConversationBlockKind::Unspecified => return Err(VErr::InvalidPayload("conversation_block.kind")),
     };
-    if msg.encoded_len() > MAX_CONVERSATION_MESSAGE_BYTES {
-        return Ok(None);
-    }
-    sanitize_conversation_delta(msg).map(Some)
+    Ok(Block {
+        id: BlockId::new(pb.id),
+        body,
+    })
 }
 
 fn node_from_model(node: &Node) -> ConversationNode {
@@ -324,7 +257,14 @@ fn node_from_model(node: &Node) -> ConversationNode {
     }
 }
 
-fn node_to_model(pb: &ConversationNode) -> Result<Node, ProtocolValidationError> {
+fn node_to_model(pb: &ConversationNode, depth: usize) -> Result<Node, ProtocolValidationError> {
+    if depth > DocumentLimits::MAX_NESTING_DEPTH {
+        return Err(VErr::CountExceeded(
+            "conversation.nesting_depth",
+            depth,
+            DocumentLimits::MAX_NESTING_DEPTH,
+        ));
+    }
     let kind = ConversationNodeKind::try_from(pb.kind).unwrap_or(ConversationNodeKind::Unspecified);
     match kind {
         ConversationNodeKind::Paragraph => Ok(Node::Paragraph(pb.inlines.iter().map(inline_to_model).collect())),
@@ -345,7 +285,11 @@ fn node_to_model(pb: &ConversationNode) -> Result<Node, ProtocolValidationError>
                 .map(|item| {
                     Ok(ListItem {
                         task: item.task,
-                        nodes: item.nodes.iter().map(node_to_model).collect::<Result<Vec<_>, _>>()?,
+                        nodes: item
+                            .nodes
+                            .iter()
+                            .map(|node| node_to_model(node, depth + 1))
+                            .collect::<Result<Vec<_>, _>>()?,
                     })
                 })
                 .collect::<Result<Vec<_>, _>>()?,
@@ -353,7 +297,7 @@ fn node_to_model(pb: &ConversationNode) -> Result<Node, ProtocolValidationError>
         ConversationNodeKind::Quote => Ok(Node::Quote(
             pb.quote_children
                 .iter()
-                .map(node_to_model)
+                .map(|node| node_to_model(node, depth + 1))
                 .collect::<Result<Vec<_>, _>>()?,
         )),
         ConversationNodeKind::Code => Ok(Node::Code {
@@ -398,6 +342,88 @@ fn node_to_model(pb: &ConversationNode) -> Result<Node, ProtocolValidationError>
     }
 }
 
+fn node_into_model(pb: ConversationNode, depth: usize) -> Result<Node, ProtocolValidationError> {
+    if depth > DocumentLimits::MAX_NESTING_DEPTH {
+        return Err(VErr::CountExceeded(
+            "conversation.nesting_depth",
+            depth,
+            DocumentLimits::MAX_NESTING_DEPTH,
+        ));
+    }
+    let kind = ConversationNodeKind::try_from(pb.kind).unwrap_or(ConversationNodeKind::Unspecified);
+    match kind {
+        ConversationNodeKind::Paragraph => Ok(Node::Paragraph(pb.inlines.into_iter().map(inline_into_model).collect())),
+        ConversationNodeKind::Heading => {
+            let level =
+                u8::try_from(pb.heading_level).map_err(|_| VErr::InvalidPayload("conversation_node.heading_level"))?;
+            Ok(Node::Heading {
+                level,
+                text: pb.inlines.into_iter().map(inline_into_model).collect(),
+            })
+        }
+        ConversationNodeKind::List => Ok(Node::List {
+            ordered: pb.list_ordered,
+            start: pb.list_start,
+            items: pb
+                .list_items
+                .into_iter()
+                .map(|item| {
+                    Ok(ListItem {
+                        task: item.task,
+                        nodes: item
+                            .nodes
+                            .into_iter()
+                            .map(|node| node_into_model(node, depth + 1))
+                            .collect::<Result<Vec<_>, _>>()?,
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        }),
+        ConversationNodeKind::Quote => Ok(Node::Quote(
+            pb.quote_children
+                .into_iter()
+                .map(|node| node_into_model(node, depth + 1))
+                .collect::<Result<Vec<_>, _>>()?,
+        )),
+        ConversationNodeKind::Code => Ok(Node::Code {
+            language: pb.code_language,
+            text: pb.code_text,
+            tokens: pb
+                .code_tokens
+                .into_iter()
+                .map(|t| {
+                    Ok(CodeToken {
+                        range: t.start..t.end,
+                        class: token_class_to_model(t.token_class)?,
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        }),
+        ConversationNodeKind::Table => Ok(Node::Table {
+            head: pb
+                .table_head
+                .into_iter()
+                .map(|c| c.inlines.into_iter().map(inline_into_model).collect())
+                .collect(),
+            rows: pb
+                .table_rows
+                .into_iter()
+                .map(|r| {
+                    r.cells
+                        .into_iter()
+                        .map(|c| c.inlines.into_iter().map(inline_into_model).collect())
+                        .collect()
+                })
+                .collect(),
+        }),
+        ConversationNodeKind::Embed => {
+            let embed = pb.embed.ok_or(VErr::InvalidPayload("conversation_node.embed"))?;
+            Ok(Node::Embed(embed_into_model(embed)))
+        }
+        ConversationNodeKind::Unspecified => Err(VErr::InvalidPayload("conversation_node.kind")),
+    }
+}
+
 fn inline_from_model(inline: &Inline) -> ConversationInline {
     ConversationInline {
         text: inline.text.clone(),
@@ -412,6 +438,15 @@ fn inline_to_model(pb: &ConversationInline) -> Inline {
         text: pb.text.clone(),
         style: InlineStyle::from_bits_truncate(raw_bits),
         link: pb.link.clone(),
+    }
+}
+
+fn inline_into_model(pb: ConversationInline) -> Inline {
+    let raw_bits = u8::try_from(pb.style_bits & 0xFF).unwrap_or(0);
+    Inline {
+        text: pb.text,
+        style: InlineStyle::from_bits_truncate(raw_bits),
+        link: pb.link,
     }
 }
 
@@ -473,6 +508,21 @@ fn embed_to_model(pb: &ConversationEmbed) -> Embed {
         width: pb.width,
         height: pb.height,
         fallback: pb.fallback.clone(),
+    }
+}
+
+fn embed_into_model(pb: ConversationEmbed) -> Embed {
+    let kind = if pb.is_image {
+        EmbedKind::Image
+    } else {
+        EmbedKind::Other(pb.other_kind)
+    };
+    Embed {
+        kind,
+        asset: AssetRef::new(pb.asset),
+        width: pb.width,
+        height: pb.height,
+        fallback: pb.fallback,
     }
 }
 
@@ -538,6 +588,40 @@ fn question_to_model(pb: &ConversationQuestion) -> Question {
             .map(|r| QuestionReviewAnswer {
                 question: r.question.clone(),
                 answer: r.answer.clone(),
+            })
+            .collect(),
+        allow_free_text: pb.allow_free_text,
+    }
+}
+
+fn question_into_model(pb: ConversationQuestion) -> Question {
+    Question {
+        title: pb.title,
+        prompt: pb.prompt,
+        options: pb
+            .options
+            .into_iter()
+            .map(|o| QuestionOption {
+                label: o.label,
+                description: o.description,
+                selected: o.selected,
+            })
+            .collect(),
+        multi_select: pb.multi_select,
+        tabs: pb
+            .tabs
+            .into_iter()
+            .map(|t| QuestionTab {
+                title: t.title,
+                answered: t.answered,
+            })
+            .collect(),
+        review: pb
+            .review
+            .into_iter()
+            .map(|r| QuestionReviewAnswer {
+                question: r.question,
+                answer: r.answer,
             })
             .collect(),
         allow_free_text: pb.allow_free_text,

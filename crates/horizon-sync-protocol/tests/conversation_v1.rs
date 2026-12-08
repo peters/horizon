@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use horizon_conversation::{
     AssetRef, Block, BlockBody, BlockDelta, BlockId, CodeToken, ConversationDocument, DocumentLimits, Embed, EmbedKind,
     Inline, InlineStyle, ListItem, Node, Question, QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine,
@@ -5,15 +7,17 @@ use horizon_conversation::{
 };
 use horizon_sync_protocol::{
     CAPABILITY_CONVERSATION_V1, ConversationBlock, ConversationBlockKind, ConversationCodeToken, ConversationDelta,
-    ConversationEmbed, ConversationFallback, ConversationFallbackReason, ConversationFull, ConversationInline,
-    ConversationListItem, ConversationNode, ConversationNodeKind, ConversationQuestion, ConversationQuestionOption,
-    ConversationQuestionReviewAnswer, ConversationQuestionTab, ConversationResync, ConversationStatusLine,
-    ConversationSubscribe, ConversationTableCell, ConversationTableRow, ConversationTokenClass, ConversationToolCall,
-    ConversationUnsubscribe, DeviceRole, EnvelopePayload, Hello, MAX_CONVERSATION_FULL_CHUNKS,
-    MAX_CONVERSATION_MESSAGE_BYTES, MAX_FRAME_BYTES, PROTOCOL_VERSION, ProtocolValidationError, SyncEnvelope, Welcome,
-    WireCodecError, conversation_block_from_model, conversation_block_to_model, conversation_delta_from_diff,
-    conversation_full_chunks_from_document, decode_and_sanitize_envelope, decode_envelope, encode_envelope,
+    ConversationEmbed, ConversationFallback, ConversationFallbackReason, ConversationFull, ConversationFullReassembler,
+    ConversationInline, ConversationListItem, ConversationNode, ConversationNodeKind, ConversationQuestion,
+    ConversationQuestionOption, ConversationQuestionReviewAnswer, ConversationQuestionTab, ConversationResync,
+    ConversationStatusLine, ConversationSubscribe, ConversationTableCell, ConversationTableRow, ConversationTokenClass,
+    ConversationToolCall, ConversationUnsubscribe, DeviceRole, EnvelopePayload, Hello, MAX_CONVERSATION_FULL_BYTES,
+    MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    ProtocolValidationError, SyncEnvelope, Welcome, WireCodecError, conversation_block_from_model,
+    conversation_block_to_model, conversation_delta_from_diff, conversation_full_chunks_from_document,
+    decode_and_sanitize_envelope, decode_envelope, encode_envelope,
 };
+use prost::Message as _;
 
 fn roundtrip(payload: EnvelopePayload) -> SyncEnvelope {
     let env = SyncEnvelope { payload: Some(payload) };
@@ -904,4 +908,364 @@ fn capability_negotiation_and_old_peer_unknown_field_behavior() {
     // decodes to EmptyEnvelope rather than panicking or silently succeeding.
     let unknown_field_199 = [0xba, 0x0c, 0x02, 0x08, 0x01];
     assert_eq!(decode_envelope(&unknown_field_199), Err(WireCodecError::EmptyEnvelope));
+}
+
+fn small_paragraph_doc(block_count: usize) -> ConversationDocument {
+    let text = "a".repeat(80);
+    let blocks = (1..=block_count as u64)
+        .map(|id| Block {
+            id: BlockId::new(id),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain_inline(&text)])]),
+        })
+        .collect();
+    ConversationDocument {
+        has_conversation_form: true,
+        blocks,
+        status: Some(StatusLine { text: "Ready".into() }),
+        revision: 11,
+    }
+}
+
+fn best_pack_duration(doc: &ConversationDocument, samples: usize) -> (Duration, Vec<ConversationFull>) {
+    let mut best = Duration::MAX;
+    let mut last_chunks = Vec::new();
+    for _ in 0..samples {
+        let start = Instant::now();
+        let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 7, doc).expect("pack");
+        let elapsed = start.elapsed();
+        if elapsed < best {
+            best = elapsed;
+        }
+        last_chunks = chunks;
+    }
+    (best, last_chunks)
+}
+
+#[test]
+fn conversation_full_packs_max_blocks_in_linear_time() {
+    let quarter_count = DocumentLimits::MAX_BLOCKS / 4;
+    let full_count = DocumentLimits::MAX_BLOCKS;
+    let quarter_doc = small_paragraph_doc(quarter_count);
+    let full_doc = small_paragraph_doc(full_count);
+
+    let (quarter_best, _) = best_pack_duration(&quarter_doc, 5);
+    let (full_best, full_chunks) = best_pack_duration(&full_doc, 5);
+
+    assert_eq!(full_chunks.len(), 1, "4096 small blocks fit in one 512 KiB chunk");
+    assert!(full_chunks[0].encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES);
+
+    let mut reassembler = ConversationFullReassembler::new();
+    let mut rebuilt = None;
+    for chunk in full_chunks {
+        rebuilt = reassembler.push(chunk).expect("reassemble MAX_BLOCKS");
+    }
+    assert_eq!(rebuilt, Some(full_doc));
+    assert!(reassembler.is_empty());
+
+    // O(n) gives ~4x for 4n vs n; O(n^2) gives ~16x (and takes seconds at MAX_BLOCKS).
+    let quarter_ns = quarter_best.as_nanos().max(1);
+    let full_ns = full_best.as_nanos();
+    assert!(
+        full_ns < quarter_ns * 9,
+        "expected linear packing ratio < 9x for 4n/n ({full_count}/{quarter_count}), got quarter={quarter_best:?}, full={full_best:?}"
+    );
+}
+
+#[test]
+fn conversation_full_chunk_boundaries_exact_at_size_limit() {
+    // 1) Two blocks where block 2 lands on the exact MAX_CONVERSATION_MESSAGE_BYTES boundary.
+    // Keep every inline text <= DocumentLimits::MAX_TEXT_BYTES (262_144) by using two paragraphs in block 1.
+    let block1 = Block {
+        id: BlockId::new(1),
+        body: BlockBody::Agent(vec![
+            Node::Paragraph(vec![plain_inline(&"a".repeat(200_000))]),
+            Node::Paragraph(vec![plain_inline(&"c".repeat(120_000))]),
+        ]),
+    };
+    let make_two_block_doc = |b2_len: usize| ConversationDocument {
+        has_conversation_form: true,
+        blocks: vec![
+            block1.clone(),
+            Block {
+                id: BlockId::new(2),
+                body: BlockBody::Agent(vec![Node::Paragraph(vec![plain_inline(&"b".repeat(b2_len))])]),
+            },
+        ],
+        status: Some(StatusLine {
+            text: "Boundary".into(),
+        }),
+        revision: 5,
+    };
+
+    // Base length >= 16_384 keeps protobuf length varints at a fixed 3 bytes when adjusting.
+    let probe_len = 150_000usize;
+    let probe_doc = make_two_block_doc(probe_len);
+    let probe_chunks = conversation_full_chunks_from_document("n1", "p1", 1, &probe_doc).expect("probe fits");
+    assert_eq!(probe_chunks.len(), 1);
+    let slack = MAX_CONVERSATION_MESSAGE_BYTES - probe_chunks[0].encoded_len();
+    let exact_len = probe_len + slack;
+
+    let exact_doc = make_two_block_doc(exact_len);
+    let exact_chunks = conversation_full_chunks_from_document("n1", "p1", 1, &exact_doc).expect("exact fit");
+    assert_eq!(exact_chunks.len(), 1, "exact-fit document must stay in 1 chunk");
+    assert_eq!(exact_chunks[0].encoded_len(), MAX_CONVERSATION_MESSAGE_BYTES);
+
+    // 2) One byte over splits cleanly into 2 chunks and round-trips to the same document.
+    let over_doc = make_two_block_doc(exact_len + 1);
+    let over_chunks = conversation_full_chunks_from_document("n1", "p1", 1, &over_doc).expect("one byte over splits");
+    assert_eq!(over_chunks.len(), 2, "one byte over must split into 2 chunks");
+    assert_eq!(over_chunks[0].blocks.len(), 1);
+    assert_eq!(over_chunks[1].blocks.len(), 1);
+    for chunk in &over_chunks {
+        assert!(chunk.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES);
+    }
+    let mut reassembler = ConversationFullReassembler::new();
+    assert!(reassembler.push(over_chunks[0].clone()).expect("chunk 0").is_none());
+    let rebuilt = reassembler.push(over_chunks[1].clone()).expect("chunk 1");
+    assert_eq!(rebuilt, Some(over_doc));
+
+    // 3) Single block that exactly fits vs 1 byte larger than a chunk.
+    let make_solo_block_doc = |p3_len: usize| ConversationDocument {
+        has_conversation_form: true,
+        blocks: vec![Block {
+            id: BlockId::new(1),
+            body: BlockBody::Agent(vec![
+                Node::Paragraph(vec![plain_inline(&"x".repeat(200_000))]),
+                Node::Paragraph(vec![plain_inline(&"z".repeat(200_000))]),
+                Node::Paragraph(vec![plain_inline(&"y".repeat(p3_len))]),
+            ]),
+        }],
+        status: None,
+        revision: 6,
+    };
+    let solo_probe =
+        conversation_full_chunks_from_document("n1", "p1", 1, &make_solo_block_doc(100_000)).expect("solo probe");
+    assert_eq!(solo_probe.len(), 1);
+    let solo_exact_len = 100_000 + (MAX_CONVERSATION_MESSAGE_BYTES - solo_probe[0].encoded_len());
+    let solo_exact = conversation_full_chunks_from_document("n1", "p1", 1, &make_solo_block_doc(solo_exact_len))
+        .expect("solo exact fit");
+    assert_eq!(solo_exact.len(), 1);
+    assert_eq!(solo_exact[0].encoded_len(), MAX_CONVERSATION_MESSAGE_BYTES);
+
+    let solo_too_big = conversation_full_chunks_from_document("n1", "p1", 1, &make_solo_block_doc(solo_exact_len + 1));
+    assert_eq!(
+        solo_too_big,
+        Err(ProtocolValidationError::FieldTooLong(
+            "conversation_full",
+            MAX_CONVERSATION_MESSAGE_BYTES
+        ))
+    );
+
+    // 4) Document needing MAX_CONVERSATION_FULL_CHUNKS + 1 chunks is rejected.
+    let large_blocks: Vec<Block> = (1..=(u64::from(MAX_CONVERSATION_FULL_CHUNKS) * 2 + 1))
+        .map(|id| Block {
+            id: BlockId::new(id),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain_inline(&"m".repeat(260_000))])]),
+        })
+        .collect();
+    let too_many_chunks_doc = ConversationDocument {
+        has_conversation_form: true,
+        blocks: large_blocks,
+        status: None,
+        revision: 7,
+    };
+    assert!(matches!(
+        conversation_full_chunks_from_document("n1", "p1", 1, &too_many_chunks_doc),
+        Err(ProtocolValidationError::CountExceeded("conversation_full.chunks", _, max))
+            if max == MAX_CONVERSATION_FULL_CHUNKS as usize
+    ));
+}
+
+#[test]
+fn conversation_full_chunked_roundtrip_via_reassembler() {
+    let mut doc = rich_document();
+    let pad = "p".repeat(180_000);
+    for id in 100..108u64 {
+        doc.blocks.push(Block {
+            id: BlockId::new(id),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain_inline(&pad)])]),
+        });
+    }
+
+    let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 42, &doc).expect("pack");
+    assert!(chunks.len() >= 3, "expected at least 3 chunks, got {}", chunks.len());
+
+    let mut reassembler = ConversationFullReassembler::new();
+    let mut result = None;
+    for (idx, chunk) in chunks.iter().enumerate() {
+        let wire = encode_envelope(&SyncEnvelope {
+            payload: Some(EnvelopePayload::ConversationFull(chunk.clone())),
+        })
+        .expect("encode chunk");
+        let decoded = decode_and_sanitize_envelope(&wire).expect("decode chunk");
+        let Some(EnvelopePayload::ConversationFull(rt_chunk)) = decoded.payload else {
+            panic!("expected ConversationFull");
+        };
+        result = reassembler.push(rt_chunk).expect("push chunk");
+        if idx + 1 < chunks.len() {
+            assert!(result.is_none());
+            assert_eq!(reassembler.buffered_chunks(), u32::try_from(idx + 1).expect("idx"));
+            assert!(reassembler.buffered_bytes() > 0);
+        }
+    }
+    assert_eq!(result, Some(doc));
+    assert!(reassembler.is_empty());
+    assert_eq!(reassembler.buffered_bytes(), 0);
+    assert_eq!(reassembler.buffered_blocks(), 0);
+}
+
+fn three_chunk_doc_and_chunks() -> (ConversationDocument, Vec<ConversationFull>) {
+    let pad = "q".repeat(180_000);
+    let doc = ConversationDocument {
+        has_conversation_form: true,
+        blocks: (1..=6u64)
+            .map(|id| Block {
+                id: BlockId::new(id),
+                body: BlockBody::Agent(vec![Node::Paragraph(vec![plain_inline(&pad)])]),
+            })
+            .collect(),
+        status: Some(StatusLine { text: "Done".into() }),
+        revision: 9,
+    };
+    let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 3, &doc).expect("pack");
+    assert_eq!(chunks.len(), 3);
+    (doc, chunks)
+}
+
+#[test]
+fn conversation_full_reassembler_rejects_bad_order_and_headers_without_growing_memory() {
+    let (doc, chunks) = three_chunk_doc_and_chunks();
+
+    // Out-of-order first chunk is refused without allocating state.
+    let mut r = ConversationFullReassembler::new();
+    assert_eq!(
+        r.push(chunks[1].clone()),
+        Err(ProtocolValidationError::InvalidPayload("conversation_full.chunk_order"))
+    );
+    assert!(r.is_empty());
+    assert_eq!(r.buffered_bytes(), 0);
+
+    // Accept chunk 0, snapshot buffered metrics.
+    assert!(r.push(chunks[0].clone()).expect("chunk 0").is_none());
+    let snap = (r.buffered_chunks(), r.buffered_bytes(), r.buffered_blocks());
+    assert_eq!(snap.0, 1);
+    assert!(snap.1 > 0);
+
+    // Duplicate chunk 0 and skipped chunk 2 refused without growing memory.
+    for bad in [chunks[0].clone(), chunks[2].clone()] {
+        assert_eq!(
+            r.push(bad),
+            Err(ProtocolValidationError::InvalidPayload("conversation_full.chunk_order"))
+        );
+        assert_eq!((r.buffered_chunks(), r.buffered_bytes(), r.buffered_blocks()), snap);
+    }
+
+    // Mismatched revision refused without growing memory.
+    let mut bad_rev = chunks[1].clone();
+    bad_rev.revision += 1;
+    assert_eq!(
+        r.push(bad_rev),
+        Err(ProtocolValidationError::IdentityConflict(
+            "conversation_full.chunk_header"
+        ))
+    );
+    assert_eq!((r.buffered_chunks(), r.buffered_bytes(), r.buffered_blocks()), snap);
+
+    // Status on a non-final chunk refused without growing memory.
+    let mut bad_status = chunks[1].clone();
+    bad_status.status = Some(ConversationStatusLine { text: "early".into() });
+    assert_eq!(
+        r.push(bad_status),
+        Err(ProtocolValidationError::InvalidPayload("conversation_full.status"))
+    );
+    assert_eq!((r.buffered_chunks(), r.buffered_bytes(), r.buffered_blocks()), snap);
+
+    // Cross-chunk duplicate block ID refused without growing memory.
+    let mut dup_block = chunks[1].clone();
+    dup_block.blocks[0].id = chunks[0].blocks[0].id;
+    assert_eq!(
+        r.push(dup_block),
+        Err(ProtocolValidationError::IdentityConflict("conversation_full.blocks"))
+    );
+    assert_eq!((r.buffered_chunks(), r.buffered_bytes(), r.buffered_blocks()), snap);
+
+    // Valid remaining chunks still succeed cleanly after all rejections.
+    assert!(r.push(chunks[1].clone()).expect("chunk 1").is_none());
+    assert_eq!(r.push(chunks[2].clone()).expect("chunk 2"), Some(doc));
+    assert!(r.is_empty());
+}
+
+#[test]
+fn conversation_full_reassembler_enforces_chunk_byte_and_block_limits() {
+    let (_, chunks) = three_chunk_doc_and_chunks();
+
+    // Chunk-count cap enforced before accepting chunk 0.
+    let mut tight_chunks = ConversationFullReassembler::with_limits(2, MAX_CONVERSATION_FULL_BYTES);
+    assert_eq!(
+        tight_chunks.push(chunks[0].clone()),
+        Err(ProtocolValidationError::InvalidPayload("conversation_full.chunk_count"))
+    );
+    assert!(tight_chunks.is_empty());
+
+    // Cumulative byte cap enforced without growing memory.
+    let tight_cap = chunks[0].encoded_len() + 10;
+    let mut tight_bytes = ConversationFullReassembler::with_limits(MAX_CONVERSATION_FULL_CHUNKS, tight_cap);
+    assert!(tight_bytes.push(chunks[0].clone()).expect("chunk 0 fits cap").is_none());
+    let before = tight_bytes.buffered_bytes();
+    assert_eq!(
+        tight_bytes.push(chunks[1].clone()),
+        Err(ProtocolValidationError::FieldTooLong(
+            "conversation_full.total_bytes",
+            tight_cap
+        ))
+    );
+    assert_eq!(tight_bytes.buffered_bytes(), before);
+    assert_eq!(tight_bytes.buffered_chunks(), 1);
+
+    // Cross-chunk cumulative block count > DocumentLimits::MAX_BLOCKS refused without growing memory.
+    let mut block_limit = ConversationFullReassembler::new();
+    let c0_blocks: Vec<ConversationBlock> = (1..=DocumentLimits::MAX_BLOCKS as u64)
+        .map(|id| ConversationBlock {
+            id,
+            kind: ConversationBlockKind::Agent as i32,
+            ..Default::default()
+        })
+        .collect();
+    let c0 = ConversationFull {
+        node_id: "n1".into(),
+        panel_id: "p1".into(),
+        subscriber_id: 0,
+        revision: 1,
+        chunk_index: 0,
+        chunk_count: 2,
+        has_conversation_form: true,
+        blocks: c0_blocks,
+        status: None,
+    };
+    let c1 = ConversationFull {
+        node_id: "n1".into(),
+        panel_id: "p1".into(),
+        subscriber_id: 0,
+        revision: 1,
+        chunk_index: 1,
+        chunk_count: 2,
+        has_conversation_form: true,
+        blocks: vec![ConversationBlock {
+            id: DocumentLimits::MAX_BLOCKS as u64 + 1,
+            kind: ConversationBlockKind::Agent as i32,
+            ..Default::default()
+        }],
+        status: None,
+    };
+    assert!(block_limit.push(c0).expect("chunk 0").is_none());
+    let blocks_before = block_limit.buffered_blocks();
+    assert_eq!(
+        block_limit.push(c1),
+        Err(ProtocolValidationError::CountExceeded(
+            "conversation_full.blocks",
+            DocumentLimits::MAX_BLOCKS + 1,
+            DocumentLimits::MAX_BLOCKS,
+        ))
+    );
+    assert_eq!(block_limit.buffered_blocks(), blocks_before);
 }
