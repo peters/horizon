@@ -20,7 +20,9 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use horizon_core::restart_drain::{NoticeStore, RestartDrain, RestartNotice};
-use horizon_core::sync::{HomeBrowserPicture, HomePairedDevice, HomePairingCode, SyncDeviceRole, SyncHomeService};
+use horizon_core::sync::{
+    HomeBrowserPicture, HomeDevicePicture, HomePairedDevice, HomePairingCode, SyncDeviceRole, SyncHomeService,
+};
 use horizon_core::{HorizonHome, HorizonHomeError, current_effective_uid, current_unix_millis};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -65,6 +67,7 @@ pub(crate) enum ControlResponse {
         home_name: String,
         devices: Vec<HomePairedDevice>,
         browser_pictures: Vec<HomeBrowserPicture>,
+        device_pictures: Vec<HomeDevicePicture>,
         now_ms: u64,
     },
     Revoked {
@@ -93,12 +96,14 @@ impl std::fmt::Debug for ControlResponse {
                 home_name,
                 devices,
                 browser_pictures,
+                device_pictures,
                 now_ms,
             } => formatter
                 .debug_struct("Devices")
                 .field("home_name", home_name)
                 .field("devices", devices)
                 .field("browser_pictures", browser_pictures)
+                .field("device_pictures", device_pictures)
                 .field("now_ms", now_ms)
                 .finish(),
             Self::Revoked {
@@ -408,10 +413,12 @@ fn dispatch_request(
             let svc = service.lock().unwrap_or_else(PoisonError::into_inner);
             let status = HomeStatusView::from_service(&svc)?;
             let browser_pictures = svc.browser_pictures();
+            let device_pictures = svc.device_pictures();
             Ok(ControlResponse::Devices {
                 home_name: status.home_name,
                 devices: status.devices,
                 browser_pictures,
+                device_pictures,
                 now_ms: status.now_ms,
             })
         }

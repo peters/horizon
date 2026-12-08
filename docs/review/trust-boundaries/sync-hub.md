@@ -356,16 +356,17 @@ code candidate on the home listeners is untrusted input.
   removes `ctl.sock` only when `(dev, ino)` matches. Each accepted socket clears
   `O_NONBLOCK`, reads one line up to `MAX_IPC_FRAME_BYTES` (`16_384` bytes)
   within `5 s`, and checks the JSON schema. `ControlResponse::Devices` carries
-  an optional `browser_pictures` array (omitted when empty, ignored by older
-  CLIs, defaulted to empty when absent from an older home) bounded to `256`
-  entries (`SYNC-128`). Entries with an unknown format or reason, a missing
-  field, or a wrong type are skipped so a newer home never prevents an older CLI
-  from printing the device table. Page titles in `browser_pictures` come from
-  web pages and are untrusted text; both `decode_browser_pictures` in
+  optional `browser_pictures` and `device_pictures` arrays (omitted when empty,
+  ignored by older CLIs, defaulted to empty when absent from an older home)
+  each bounded to `256` entries (`SYNC-128`, `SYNC-132`). Entries with an
+  unknown format or reason, a missing field, or a wrong type are skipped so a
+  newer home never prevents an older CLI from printing the device table. Page
+  titles in `browser_pictures` and panel titles in `device_pictures` are
+  untrusted text; `decode_pictures` in
   `crates/horizon-ui/src/home_cli/ipc/codec.rs` and
-  `format_devices_output_with_browser_pictures` in
+  `format_devices_output_with_pictures` in
   `crates/horizon-ui/src/home_cli/format.rs` strip control characters (including
-  ANSI escape sequences) and cap length to `MAX_LABEL_CHARS` via
+  ANSI escape sequences) and cap length to `MAX_LABEL_CHARS` through
   `sanitize_label` before printing. In
   `crates/horizon-ui/src/home_cli/service.rs` and
   `crates/horizon-ui/src/home_cli/service/render.rs`, a non-default

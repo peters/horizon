@@ -22,7 +22,8 @@ use crate::config::BrowserHostConfig;
 pub use self::exporter::browser_video_codec_allows_h264;
 pub(crate) use self::exporter::{BROWSER_VIDEO_ADVERTISED, BrowserFrameExporter, can_advertise_browser_video};
 pub use self::picture_status::{
-    AwayBrowserPicture, AwayJpegReason, BrowserPictureFormat, HomeBrowserPicture, HomeJpegReason,
+    AwayBrowserPicture, AwayJpegReason, BrowserPictureFormat, HomeBrowserPicture, HomeDevicePicture, HomeJpegReason,
+    HomePanelPicture,
 };
 pub(crate) use self::picture_status::{
     AwayPictureInputs, LibraryJpegReason, library_state_jpeg_reason, resolve_away_picture,

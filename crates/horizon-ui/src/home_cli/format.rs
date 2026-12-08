@@ -5,8 +5,9 @@ use std::net::{IpAddr, SocketAddr};
 
 use horizon_core::current_unix_millis;
 use horizon_core::sync::{
-    DEFAULT_HUB_PORT, HomeBrowserPicture, HomePairedDevice, HomePairingCode, HomeTailscaleStatus, MAX_LABEL_CHARS,
-    PairingLink, PairingQrMatrix, SyncDeviceRole, SyncHomeService, format_pairing_link, sanitize_label,
+    DEFAULT_HUB_PORT, HomeBrowserPicture, HomeDevicePicture, HomePairedDevice, HomePairingCode, HomePanelPicture,
+    HomeTailscaleStatus, MAX_LABEL_CHARS, PairingLink, PairingQrMatrix, SyncDeviceRole, SyncHomeService,
+    format_pairing_link, sanitize_label,
 };
 
 /// Snapshot of a running home service used to render `H4` CLI summaries and pairing links.
@@ -219,16 +220,17 @@ pub(crate) fn format_code_output_with_style(
 #[must_use]
 #[cfg(test)]
 pub(crate) fn format_devices_output(home_name: &str, devices: &[HomePairedDevice], now_ms: u64) -> String {
-    format_devices_output_with_browser_pictures(home_name, devices, &[], now_ms)
+    format_devices_output_with_pictures(home_name, devices, &[], &[], now_ms)
 }
 
-/// Formats the output of `horizon home devices`, appending watched browser panel picture status
-/// only when `browser_pictures` is non-empty.
+/// Formats the output of `horizon home devices`, appending watched browser and device panel
+/// picture status sections only when their respective lists are non-empty.
 #[must_use]
-pub(crate) fn format_devices_output_with_browser_pictures(
+pub(crate) fn format_devices_output_with_pictures(
     home_name: &str,
     devices: &[HomePairedDevice],
     browser_pictures: &[HomeBrowserPicture],
+    device_pictures: &[HomeDevicePicture],
     now_ms: u64,
 ) -> String {
     let mut out = String::new();
@@ -264,22 +266,23 @@ pub(crate) fn format_devices_output_with_browser_pictures(
             );
         }
     }
-    write_browser_pictures_section(&mut out, browser_pictures);
+    write_pictures_section(&mut out, "Browser panels watched now:", "browser", browser_pictures);
+    write_pictures_section(&mut out, "Device panels watched now:", "device", device_pictures);
     out
 }
 
-fn write_browser_pictures_section(out: &mut String, browser_pictures: &[HomeBrowserPicture]) {
-    if browser_pictures.is_empty() {
+fn write_pictures_section(out: &mut String, heading: &str, fallback_label: &str, pictures: &[HomePanelPicture]) {
+    if pictures.is_empty() {
         return;
     }
     out.push('\n');
-    let _ = writeln!(out, "Browser panels watched now:");
-    for pic in browser_pictures {
+    let _ = writeln!(out, "{heading}");
+    for pic in pictures {
         let clean_title = sanitize_label(pic.title(), MAX_LABEL_CHARS);
         let label = if clean_title.is_empty() {
             let clean_id = sanitize_label(pic.panel_id(), MAX_LABEL_CHARS);
             if clean_id.is_empty() {
-                "browser".to_owned()
+                fallback_label.to_owned()
             } else {
                 clean_id
             }
@@ -289,7 +292,7 @@ fn write_browser_pictures_section(out: &mut String, browser_pictures: &[HomeBrow
         let watchers = pic.watchers();
         let unit = if watchers == 1 { "device" } else { "devices" };
         let format = pic.format().label();
-        // `HomeBrowserPicture` has a reason exactly when its format is JPEG.
+        // Watched picture statuses carry a reason exactly when their format is JPEG.
         match pic.jpeg_reason() {
             Some(reason) => {
                 let _ = writeln!(
@@ -378,26 +381,28 @@ mod tests {
     fn devices_output_with_zero_one_and_two_browser_panels() {
         let devices = [sample_device()];
         let baseline = format_devices_output("cloud-node", &devices, 1_000_000);
-        let with_zero = format_devices_output_with_browser_pictures("cloud-node", &devices, &[], 1_000_000);
+        let with_zero = format_devices_output_with_pictures("cloud-node", &devices, &[], &[], 1_000_000);
         assert_eq!(with_zero, baseline);
         assert!(!with_zero.contains("Browser panels watched now:"));
 
-        let one = format_devices_output_with_browser_pictures(
+        let one = format_devices_output_with_pictures(
             "cloud-node",
             &devices,
             &[HomeBrowserPicture::h264("br-1", "Horizon Docs", 1)],
+            &[],
             1_000_000,
         );
         assert!(one.starts_with(&baseline));
         assert!(one.contains("\nBrowser panels watched now:\n  Horizon Docs · 1 device · H.264\n"));
 
-        let two = format_devices_output_with_browser_pictures(
+        let two = format_devices_output_with_pictures(
             "cloud-node",
             &devices,
             &[
                 HomeBrowserPicture::h264("br-1", "Horizon Docs", 1),
                 HomeBrowserPicture::jpeg("br-2", "", 2, HomeJpegReason::NotAllWatchersAsked),
             ],
+            &[],
             1_000_000,
         );
         assert!(two.contains("  Horizon Docs · 1 device · H.264\n"));
@@ -408,10 +413,11 @@ mod tests {
     fn devices_output_sanitizes_hostile_browser_panel_titles() {
         let devices = [sample_device()];
         let hostile = format!("\x1b[31mEvil\x1b]0;pwn\x07\n\t{}", "A".repeat(MAX_LABEL_CHARS + 40));
-        let rendered = format_devices_output_with_browser_pictures(
+        let rendered = format_devices_output_with_pictures(
             "cloud-node",
             &devices,
             &[HomeBrowserPicture::h264("br-1", hostile, 1)],
+            &[],
             1_000_000,
         );
         assert!(!rendered.contains('\x1b'));
@@ -422,5 +428,74 @@ mod tests {
             .expect("browser panel line");
         let label = line.trim().split(" · ").next().expect("label");
         assert!(label.chars().count() <= MAX_LABEL_CHARS);
+    }
+
+    #[test]
+    fn devices_output_with_device_pictures_only_and_with_both_blocks() {
+        let devices = [sample_device()];
+        let baseline = format_devices_output("cloud-node", &devices, 1_000_000);
+        let with_empty = format_devices_output_with_pictures("cloud-node", &devices, &[], &[], 1_000_000);
+        assert_eq!(with_empty, baseline);
+        assert!(!with_empty.contains("Browser panels watched now:"));
+        assert!(!with_empty.contains("Device panels watched now:"));
+
+        let device_only = format_devices_output_with_pictures(
+            "cloud-node",
+            &devices,
+            &[],
+            &[
+                HomeDevicePicture::h264("dev-1", "Lab PC", 1),
+                HomeDevicePicture::jpeg("dev-2", "", 2, HomeJpegReason::CodecSetting),
+            ],
+            1_000_000,
+        );
+        assert!(device_only.starts_with(&baseline));
+        assert!(!device_only.contains("Browser panels watched now:"));
+        assert!(device_only.contains(
+            "\nDevice panels watched now:\n  Lab PC · 1 device · H.264\n  dev-2 · 2 devices · JPEG (This home is set to JPEG)\n"
+        ));
+
+        let both = format_devices_output_with_pictures(
+            "cloud-node",
+            &devices,
+            &[HomeBrowserPicture::h264("br-1", "Horizon Docs", 1)],
+            &[HomeDevicePicture::jpeg(
+                "dev-1",
+                "Lab PC",
+                1,
+                HomeJpegReason::NotAllWatchersAsked,
+            )],
+            1_000_000,
+        );
+        let browser_pos = both.find("Browser panels watched now:").expect("browser block");
+        let device_pos = both.find("Device panels watched now:").expect("device block");
+        assert!(browser_pos < device_pos);
+        assert!(both.contains("  Horizon Docs · 1 device · H.264\n"));
+        assert!(both.contains("  Lab PC · 1 device · JPEG (Not every watching device asked for H.264)\n"));
+    }
+
+    #[test]
+    fn devices_output_sanitizes_hostile_device_panel_titles_and_falls_back_to_device() {
+        let devices = [sample_device()];
+        let hostile = format!("\x1b[31mEvil\x1b]0;pwn\x07\n\t{}", "A".repeat(MAX_LABEL_CHARS + 40));
+        let rendered = format_devices_output_with_pictures(
+            "cloud-node",
+            &devices,
+            &[],
+            &[
+                HomeDevicePicture::h264("dev-1", hostile, 1),
+                HomeDevicePicture::h264("", "", 1),
+            ],
+            1_000_000,
+        );
+        assert!(!rendered.contains('\x1b'));
+        assert!(!rendered.contains('\x07'));
+        let line = rendered
+            .lines()
+            .find(|line| line.contains("Evil") && line.contains("· 1 device · H.264"))
+            .expect("sanitized device panel line");
+        let label = line.trim().split(" · ").next().expect("label");
+        assert!(label.chars().count() <= MAX_LABEL_CHARS);
+        assert!(rendered.contains("  device · 1 device · H.264\n"));
     }
 }

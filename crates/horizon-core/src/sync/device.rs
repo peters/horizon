@@ -1,3 +1,5 @@
+mod picture_status;
+
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
@@ -15,6 +17,7 @@ use horizon_sync_protocol::{
 use image::{ImageFormat, ImageReader};
 use thiserror::Error;
 
+pub use super::browser::HomeDevicePicture;
 use super::device_video::budget::EncodeBudgetController;
 use super::device_video::encoder::{H264FrameRequest, H264PanelStream, H264PixelLayout, OpenH264EncoderFactory};
 use super::device_video::{DeviceH264EncoderFactory, DeviceVideoLibraryManager, quality_to_bitrate_bps};
@@ -172,9 +175,18 @@ impl DeviceFrameExporter {
         config: DeviceMirrorConfig,
         factory: Option<Arc<dyn DeviceH264EncoderFactory>>,
     ) -> Self {
+        Self::with_test_config(config, Arc::new(DeviceVideoLibraryManager::default()), factory)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_test_config(
+        config: DeviceMirrorConfig,
+        library: Arc<DeviceVideoLibraryManager>,
+        factory: Option<Arc<dyn DeviceH264EncoderFactory>>,
+    ) -> Self {
         Self {
             config,
-            library: Arc::new(DeviceVideoLibraryManager::default()),
+            library,
             factory_override: factory,
             next_stream_id: 0,
             panels: HashMap::new(),
@@ -200,7 +212,11 @@ impl DeviceFrameExporter {
     }
 
     pub(crate) fn apply_demand(&mut self, demand: DeviceWatchDemand, budget: &mut EncodeBudgetController) {
-        let asked_fps = self.asked_fps_for_demand(&demand);
+        let h264_failures = self.panels.get(&demand.panel_id).map_or(0, |st| st.h264_failures);
+        let use_h264 = self
+            .panel_encode_decision(&demand, h264_failures, self.library_reason())
+            .is_h264();
+        let asked_fps = self.asked_fps_for_decision(&demand, use_h264);
         let panel_id = demand.panel_id.clone();
         let entry = self.panels.entry(panel_id.clone()).or_default();
         if demand.active_watchers == 0 {
@@ -292,17 +308,8 @@ impl DeviceFrameExporter {
             .map(|path| Arc::new(OpenH264EncoderFactory::new(path)) as Arc<dyn DeviceH264EncoderFactory>)
     }
 
-    fn can_encode_h264(&self) -> bool {
-        self.config.video_codec.allows_h264() && (self.factory_override.is_some() || self.library.is_ready())
-    }
-
-    fn asked_fps_for_demand(&self, demand: &DeviceWatchDemand) -> u32 {
-        self.asked_fps_for_demand_with_h264(demand, self.can_encode_h264())
-    }
-
-    fn asked_fps_for_demand_with_h264(&self, demand: &DeviceWatchDemand, has_h264: bool) -> u32 {
-        let is_h264 = demand.format == DeviceFrameFormat::H264 as i32 && has_h264;
-        let cap = if is_h264 {
+    fn asked_fps_for_decision(&self, demand: &DeviceWatchDemand, use_h264: bool) -> u32 {
+        let cap = if use_h264 {
             self.config.max_fps.clamp(MIN_DEVICE_FPS, MAX_DEVICE_H264_FPS)
         } else {
             self.config.max_fps.clamp(MIN_DEVICE_FPS, MAX_DEVICE_FPS)
@@ -311,7 +318,7 @@ impl DeviceFrameExporter {
     }
 
     fn publish_demanded_fps(&self, budget: &EncodeBudgetController) {
-        let has_h264 = self.can_encode_h264();
+        let library_reason = self.library_reason();
         for st in self.panels.values() {
             let Some(bridge) = st.bridge.as_ref().and_then(Weak::upgrade) else {
                 continue;
@@ -321,7 +328,10 @@ impl DeviceFrameExporter {
                 .as_ref()
                 .filter(|d| d.active_watchers > 0)
                 .map_or(0, |demand| {
-                    let asked = self.asked_fps_for_demand_with_h264(demand, has_h264);
+                    let use_h264 = self
+                        .panel_encode_decision(demand, st.h264_failures, library_reason)
+                        .is_h264();
+                    let asked = self.asked_fps_for_decision(demand, use_h264);
                     budget.effective_fps(asked)
                 });
             bridge.set_sync_demanded_fps(fps);
@@ -337,14 +347,18 @@ impl DeviceFrameExporter {
         budget: &mut EncodeBudgetController,
     ) -> Option<WireDeviceFrame> {
         let h264_factory = self.active_h264_factory();
-        let (demand, force_key_frame) = {
+        let library_reason = self.library_reason();
+        let (demand, force_key_frame, h264_failures) = {
             let st = self.panels.get_mut(panel_id)?;
             let demand = st.demand.as_ref().filter(|d| d.active_watchers > 0)?.clone();
             st.bridge = Some(Arc::downgrade(device.bridge()));
-            (demand, st.force_key_frame)
+            (demand, st.force_key_frame, st.h264_failures)
         };
-        let use_h264 = demand.format == DeviceFrameFormat::H264 as i32 && h264_factory.is_some();
-        let asked_fps = self.asked_fps_for_demand_with_h264(&demand, h264_factory.is_some());
+        let use_h264 = self
+            .panel_encode_decision(&demand, h264_failures, library_reason)
+            .is_h264()
+            && h264_factory.is_some();
+        let asked_fps = self.asked_fps_for_decision(&demand, use_h264);
         budget.set_panel_asked_fps(panel_id, asked_fps);
         let effective_fps = budget.effective_fps(asked_fps);
         device.bridge().set_sync_demanded_fps(effective_fps);
@@ -817,6 +831,8 @@ pub(crate) fn collect_device_meta_updates(
 
 #[cfg(test)]
 mod tests {
+    mod picture_status;
+
     use super::super::device_video;
     use super::*;
 
@@ -910,8 +926,8 @@ mod tests {
         assert_eq!(clamped[1].preferred_format, DeviceFrameFormat::Jpeg as i32);
     }
 
-    struct FakeH264Factory {
-        oversized_until_width: u32,
+    pub(super) struct FakeH264Factory {
+        pub(super) oversized_until_width: u32,
     }
 
     struct FakeH264Encoder {
@@ -956,7 +972,7 @@ mod tests {
         }
     }
 
-    fn push_synthetic_frame(bridge: &DeviceSessionBridge, width: u32, height: u32, seed: u8) {
+    pub(super) fn push_synthetic_frame(bridge: &DeviceSessionBridge, width: u32, height: u32, seed: u8) {
         let len = (width as usize) * (height as usize) * 4;
         let mut rgba = vec![seed; len];
         for (idx, px) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
@@ -966,7 +982,13 @@ mod tests {
         assert!(bridge.frame_slot().store_rgba(width, height, rgba));
     }
 
-    fn h264_demand(panel_id: &str, max_width: u32, max_height: u32, max_fps: u32, epoch: u64) -> DeviceWatchDemand {
+    pub(super) fn h264_demand(
+        panel_id: &str,
+        max_width: u32,
+        max_height: u32,
+        max_fps: u32,
+        epoch: u64,
+    ) -> DeviceWatchDemand {
         DeviceWatchDemand {
             node_id: "node-a".into(),
             panel_id: panel_id.into(),
@@ -1119,8 +1141,8 @@ mod tests {
         );
     }
 
-    struct FailingFirstFactory {
-        failures_left: std::sync::atomic::AtomicUsize,
+    pub(super) struct FailingFirstFactory {
+        pub(super) failures_left: std::sync::atomic::AtomicUsize,
     }
 
     impl DeviceH264EncoderFactory for FailingFirstFactory {

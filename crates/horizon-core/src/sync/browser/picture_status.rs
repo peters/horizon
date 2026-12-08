@@ -110,11 +110,11 @@ impl AwayBrowserPicture {
     }
 }
 
-/// Picture format status observed on a home for one currently watched browser panel.
+/// Picture format status observed on a home for one currently watched browser or device panel.
 ///
 /// Invariant enforced by construction: `H264` has no `jpeg_reason`, and `Jpeg` always has one.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HomeBrowserPicture {
+pub struct HomePanelPicture {
     panel_id: String,
     title: String,
     watchers: u32,
@@ -122,7 +122,13 @@ pub struct HomeBrowserPicture {
     jpeg_reason: Option<HomeJpegReason>,
 }
 
-impl HomeBrowserPicture {
+/// Picture status entry used by the home's `browser_pictures` list.
+pub type HomeBrowserPicture = HomePanelPicture;
+
+/// Picture status entry used by the home's `device_pictures` list.
+pub type HomeDevicePicture = HomePanelPicture;
+
+impl HomePanelPicture {
     #[must_use]
     pub fn h264(panel_id: impl Into<String>, title: impl Into<String>, watchers: u32) -> Self {
         Self {
