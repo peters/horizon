@@ -406,6 +406,59 @@ fn slash_popup_and_model_control_write_nothing_during_permission() {
     );
 }
 
+#[test]
+fn idle_permission_card_matches_baseline() {
+    const PERMISSION_CLAUDE_TRANSCRIPT: &[u8] = concat!(
+        "\x1b[?2004h\r\n",
+        "\u{276f} Clean build_dir.\r\n\r\n",
+        "\u{25cf} Checking.\r\n\r\n",
+        "────────────────────────────────────────────────────\r\n",
+        "Bash command\r\n\r\n",
+        "  rm -rf build_dir\r\n",
+        "\x1b[2m  Remove stale build output\x1b[0m\r\n\r\n",
+        "Do you want to proceed?\r\n",
+        "\u{276f} 1. Yes\r\n",
+        "  2. No\r\n\r\n",
+        "Esc to cancel\r\n",
+    )
+    .as_bytes();
+
+    let (baseline_frames, baseline_imm) = measure_idle_case(false, IDLE_CLAUDE_TRANSCRIPT, |_, _, _, _| {});
+    let (focused_prompt_frames, focused_prompt_imm) =
+        measure_idle_case(true, PERMISSION_CLAUDE_TRANSCRIPT, |_, _, _, _| {});
+    let (unfocused_prompt_frames, unfocused_prompt_imm) =
+        measure_idle_case(true, PERMISSION_CLAUDE_TRANSCRIPT, |_, ctx, app, panel_id| {
+            if let Some(composer) = app.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                composer.release_focus(ctx);
+            }
+        });
+    eprintln!(
+        "10s idle permission card: baseline={baseline_frames} (imm={baseline_imm}), \
+         focused={focused_prompt_frames} (imm={focused_prompt_imm}), \
+         unfocused={unfocused_prompt_frames} (imm={unfocused_prompt_imm})"
+    );
+
+    assert!(
+        focused_prompt_imm <= baseline_imm.saturating_add(2),
+        "focused permission card spun immediate repaints: {focused_prompt_imm} > {} (baseline={baseline_imm})",
+        baseline_imm.saturating_add(2)
+    );
+    assert!(
+        unfocused_prompt_imm <= baseline_imm.saturating_add(2),
+        "unfocused permission card spun immediate repaints: {unfocused_prompt_imm} > {} (baseline={baseline_imm})",
+        baseline_imm.saturating_add(2)
+    );
+    assert!(
+        unfocused_prompt_frames <= baseline_frames + 4,
+        "unfocused permission card idle frames ({unfocused_prompt_frames}) must match baseline ({baseline_frames})"
+    );
+    let max_focused = baseline_frames + 22;
+    assert!(
+        focused_prompt_frames <= max_focused,
+        "focused permission card idle frames ({focused_prompt_frames}) must match baseline + caret blink ({max_focused})"
+    );
+}
+
 fn long_claude_transcript() -> String {
     let mut out = String::from("\x1b[?2004h");
     for idx in 1..=12 {

@@ -93,6 +93,7 @@ impl DeviceUiState {
             connection,
             connection_error,
             connection_failure: failure,
+            mirror: None,
         }
     }
 }

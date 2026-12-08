@@ -549,3 +549,73 @@ fn published_device_panel_schema_has_flat_root_properties_and_typed_nested_objec
         );
     }
 }
+
+#[test]
+fn panel_state_mirror_is_additive_and_omits_absent_fields() {
+    let legacy = r#"{"panel_id":"viewer","endpoint":"127.0.0.1:5900","visible":true,"owned_by_caller":true,"connection":"connected","connection_error":null,"image_received":true,"image_displayed":true,"frame_sequence":1}"#;
+    let mut panel: PanelState = serde_json::from_str(legacy).expect("legacy panel state");
+    assert!(panel.mirror.is_none());
+    let without_mirror = serde_json::to_value(&panel).expect("serialize without mirror");
+    assert!(
+        !without_mirror.as_object().expect("object").contains_key("mirror"),
+        "absent mirror must be omitted"
+    );
+
+    panel.mirror = Some(DeviceMirror {
+        watchers: 1,
+        picture_format: "H.264".into(),
+        reason: None,
+    });
+    let h264_json = serde_json::to_value(&panel).expect("serialize h264 mirror");
+    let h264_mirror = h264_json["mirror"].as_object().expect("mirror object");
+    assert_eq!(h264_mirror["watchers"], 1);
+    assert_eq!(h264_mirror["picture_format"], "H.264");
+    assert!(!h264_mirror.contains_key("reason"), "H.264 mirror must omit reason");
+    let decoded_h264: PanelState = serde_json::from_value(h264_json).expect("round-trip h264");
+    assert_eq!(decoded_h264.mirror, panel.mirror);
+
+    panel.mirror = Some(DeviceMirror {
+        watchers: 2,
+        picture_format: "JPEG".into(),
+        reason: Some("This home is set to JPEG".into()),
+    });
+    let jpeg_json = serde_json::to_value(&panel).expect("serialize jpeg mirror");
+    let jpeg_mirror = jpeg_json["mirror"].as_object().expect("mirror object");
+    assert_eq!(jpeg_mirror["watchers"], 2);
+    assert_eq!(jpeg_mirror["picture_format"], "JPEG");
+    assert_eq!(jpeg_mirror["reason"], "This home is set to JPEG");
+    let decoded_jpeg: PanelState = serde_json::from_value(jpeg_json).expect("round-trip jpeg");
+    assert_eq!(decoded_jpeg.mirror, panel.mirror);
+
+    let schema = serde_json::to_value(schemars::schema_for!(PanelState)).expect("PanelState schema");
+    let props = schema["properties"].as_object().expect("PanelState properties");
+    assert!(props.contains_key("mirror"), "PanelState schema must include mirror");
+}
+
+#[test]
+fn device_mirror_from_home_picture_matches_manifest_mirror() {
+    use crate::sync::{HomeJpegReason, HomePanelPicture};
+
+    let h264_pic = HomePanelPicture::h264("dev-1", "Lab PC", 1);
+    let h264_manifest = h264_pic.manifest_mirror().expect("manifest mirror h264");
+    let h264_device = DeviceMirror::from_home_picture(&h264_pic);
+    assert_eq!(h264_device.watchers, h264_manifest.watchers);
+    assert_eq!(h264_device.picture_format, h264_manifest.picture_format);
+    assert_eq!(h264_device.reason, h264_manifest.reason);
+
+    for reason in [
+        HomeJpegReason::NotAllWatchersAsked,
+        HomeJpegReason::CodecSetting,
+        HomeJpegReason::LibraryLoading,
+        HomeJpegReason::LibraryFailed,
+        HomeJpegReason::LibraryUnsupported,
+        HomeJpegReason::EncoderFailed,
+    ] {
+        let pic = HomePanelPicture::jpeg("dev-2", "Build Box", 2, reason);
+        let manifest_mirror = pic.manifest_mirror().expect("manifest mirror jpeg");
+        let device_mirror = DeviceMirror::from_home_picture(&pic);
+        assert_eq!(device_mirror.watchers, manifest_mirror.watchers);
+        assert_eq!(device_mirror.picture_format, manifest_mirror.picture_format);
+        assert_eq!(device_mirror.reason, manifest_mirror.reason);
+    }
+}

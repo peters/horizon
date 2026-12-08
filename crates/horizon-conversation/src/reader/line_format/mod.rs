@@ -11,7 +11,7 @@ use crate::reader::common::{
     ActiveBlock, PrefixKind, cut_line_prefix, hide_model_command_echoes, is_border, parse_tool_call,
     skip_leading_banner, strip_embedded_banners, strip_left, trim_right, trim_spaces,
 };
-use crate::reader::input::{ReaderLimits, TerminalColor, TerminalLine, TerminalLines};
+use crate::reader::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine, TerminalLines, is_zero_width};
 use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layout};
 use crate::reader::permission::{
     extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus,
@@ -158,7 +158,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         if self.builder.latest_status.is_some() && plain.starts_with(' ') {
             return;
         }
-        if is_line_format_chrome(plain, trimmed, self.kind) {
+        if is_line_format_chrome(plain, trimmed, terminal_line, plain_slice, idx, body_end, self.kind) {
             if self.kind != AgentKind::Codex {
                 self.builder.flush();
                 self.tool_has_rail = false;
@@ -344,7 +344,15 @@ fn parse_line_format(
     state.builder.finish()
 }
 
-fn is_line_format_chrome(plain: &str, trimmed: &str, kind: AgentKind) -> bool {
+fn is_line_format_chrome(
+    plain: &str,
+    trimmed: &str,
+    terminal_line: &TerminalLine,
+    plain_slice: &[String],
+    idx: usize,
+    body_end: usize,
+    kind: AgentKind,
+) -> bool {
     if is_border(plain) || is_agent_empty_prompt(plain) {
         return true;
     }
@@ -368,7 +376,76 @@ fn is_line_format_chrome(plain: &str, trimmed: &str, kind: AgentKind) -> bool {
             return true;
         }
     }
+    if kind == AgentKind::Codex && is_codex_worked_timing_line(trimmed, terminal_line, plain_slice, idx, body_end) {
+        return true;
+    }
     kind == AgentKind::Grok && (trimmed.starts_with("╶╶ ") || trimmed.starts_with("▾ "))
+}
+
+fn is_codex_worked_timing_line(
+    trimmed: &str,
+    terminal_line: &TerminalLine,
+    plain_slice: &[String],
+    idx: usize,
+    body_end: usize,
+) -> bool {
+    let isolated =
+        (idx == 0 || plain_slice[idx - 1].is_empty()) && (idx + 1 == body_end || plain_slice[idx + 1].is_empty());
+    if !isolated || !is_all_dim(terminal_line) {
+        return false;
+    }
+    let Some(rest) = trimmed.strip_prefix("Worked for ") else {
+        return false;
+    };
+    let Some((duration, time_part)) = rest.split_once(" • ").or_else(|| rest.split_once(" · ")) else {
+        return false;
+    };
+    is_duration_token(trim_spaces(duration)) && is_clock_time_token(trim_spaces(time_part))
+}
+
+fn is_all_dim(line: &TerminalLine) -> bool {
+    if !line.has_ansi() {
+        return false;
+    }
+    let mut saw_visible = false;
+    for run in &line.runs {
+        let Some(slice) = line.text.get(run.start..run.end) else {
+            continue;
+        };
+        if slice.chars().any(|ch| !ch.is_whitespace() && !is_zero_width(ch)) {
+            if !run.attributes.contains(CellAttributes::DIM) && run.fg != TerminalColor::Ansi(8) {
+                return false;
+            }
+            saw_visible = true;
+        }
+    }
+    saw_visible
+}
+
+fn is_duration_token(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_digit)
+        && bytes.last().is_some_and(u8::is_ascii_alphabetic)
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'.' || *b == b' ')
+}
+
+fn is_clock_time_token(s: &str) -> bool {
+    let Some((hour, rest)) = s.split_once(':') else {
+        return false;
+    };
+    if !(1..=2).contains(&hour.len()) || !hour.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let Some(minute) = rest.get(..2) else {
+        return false;
+    };
+    if !minute.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let suffix = &rest[2..];
+    suffix.is_empty() || suffix.eq_ignore_ascii_case(" am") || suffix.eq_ignore_ascii_case(" pm")
 }
 
 fn parse_line_person(

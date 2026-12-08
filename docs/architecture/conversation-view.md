@@ -73,6 +73,31 @@ It has no dependency on the UI and does no I/O.
 4. **One step adds syntax token classes** to code, so each surface colors code
    from the same tokens.
 
+Each reader removes agent chrome so UI hints do not appear as blocks:
+
+- **Tail trim.** A complete input box bounds the trim for Claude Code, so the
+  reader stops at the upper border and keeps answer text above it. For Codex,
+  Agy, Grok, and Pi, paired composer borders bound the trim; for `OpenCode` and
+  Kilo Code, the `╹▀▀▀▀` bottom edge bounds it. Without a complete box, the
+  reader trims only borders, empty prompts, dim placeholders, and footer hints
+  at the tail.
+- **Line-format body (Codex, Agy, Grok).** Outside fenced code and quotes, the
+  reader drops borders, empty prompts, and timed progress markers. A progress
+  marker starts with `▸`, `▾`, `○`, or `●` and then `thought for` or
+  `worked for` with a digit. It also drops Agy heavy-rail blocks with
+  `esc to dismiss` and Grok `╶╶ ` or `▾ ` lines. In Codex, it drops
+  `Worked for <duration> • <clock>` (or `·`) only when the line is all dim
+  (`DIM` or `Ansi(8)`) and alone. The line must sit between blank lines or
+  window edges and have at most 2 spaces at the start.
+- **Claude Code and boxed-format body.** Claude Code drops borders, empty
+  prompts, `●` or `⏺` background notices, and footer hint lines when no block
+  is active. `OpenCode` and Kilo Code drop `▣` turn footers and `+ Thought`
+  lines outside fenced code blocks when indented at most 5 spaces.
+- **Shared chrome.** All families skip startup banners at the top and remove
+  embedded boxed banners outside fenced code blocks, model command echoes, and
+  embedded prompt menus. The same hint or time text inside an answer stays as
+  content.
+
 The first source is the terminal, because it works for each agent kind. A
 later source can be the transcript file of an agent, which is Markdown
 already. A new source feeds step 3 and changes no surface.
@@ -156,7 +181,13 @@ The conversation view has a text field below the conversation.
   interrupt key of the agent.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
 - A prompt that waits for permission shows as a card above the field, with the
-  full command and the keys `1`, `2` and `3`.
+  full command or diff (with control and bidi characters escaped), any agent
+  description outside the command block in prose style, the option buttons and
+  their keys (`1`, `2`, `3`), and an **Open terminal view** button when the
+  content is cut or the prompt form is unknown. Monospace text in the prompt
+  card, code blocks, inline code, tool output, and embed labels uses one shared
+  painter (`mono_text`) that keeps thin `-` and `_` glyphs visible below zoom
+  1.0.
 
 #### Composer PTY write table
 
@@ -186,6 +217,48 @@ changed, the agent started working or exited, or an alternate screen started).
 | `Fallback` | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`QuestionRequiresChoice`) |
 | `Exited` | Refused (`AgentExited`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AgentExited`) |
 | `AlternateScreen` | Refused (`AlternateScreenActive`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AlternateScreenActive`) |
+
+#### Composer key consumption and draft-change rules
+
+While a permission prompt or a choice-only question is open, a person can type
+a draft (for example to prepare a later message or to keep text that was
+already in the field). To prevent an accidental key from silently changing what
+`1` or `2` does:
+
+- Whitespace-only input (`Space`, `Tab`, `Shift+Enter`, or a whitespace-only
+  paste) on an empty or whitespace-only draft is consumed and never makes the
+  draft non-empty in any `PermissionOpen` or `QuestionOpen` state.
+- Option keys answer the open prompt or question whenever the draft is empty or
+  whitespace-only (with no attachments).
+- When the draft holds non-whitespace text or an attachment, option keys are
+  off so typing continues normally. The active card shows a single notice that
+  option keys are off until the draft is cleared (while clicking an option
+  button still answers), without repeating it in the composer action row; a
+  refused `Enter` replaces that notice with the inline refusal reason until
+  the draft changes or is cleared. Clearing the draft (for example with
+  `Backspace`) turns option keys back on.
+
+One total function (`plan_composer_key_rule`) states all three outcomes for
+each `(PanelAgentState, ComposerKeyClass)` cell as `write / consume / draft`
+(`W` = write PTY bytes, `R` = refuse with inline reason, `-` = no write;
+`C` = consume event before text field, `P` = pass to text field;
+`D` = may change draft, `N` = draft unchanged). Both `plan_forwarded_key` and
+the composer widget derive their behavior from this table.
+
+| Panel state / card form | `SubmitText` | `ShiftEnterEmpty` | `OptionKey` | `Esc` / `CtrlC` | `ShiftTab` | `Tab` / `Left` / `Right` | `EnterEmpty` | `SpaceEmpty` | `ArrowUpDown` | `WhitespaceOnlyInput` | `DraftEdit` |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `WaitingForInput` | `W/C/D` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
+| `Working` | `R/C/N` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
+| `PermissionOpen(Parsed)` | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
+| `PermissionOpen(Unknown)` | `R/C/N` | `-/C/N` | `-/P/D` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
+| `SingleSelect` (`free_text` `1`..`9`) | `W/C/D` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `-/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
+| `SingleSelect` (no free text or `> 9`) | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `-/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
+| `MultiSelect` (`free_text` `1`..`9`) | `W/C/D` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
+| `MultiSelect` (no free text or `> 9`) | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
+| `Review` | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `-/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
+| `Fallback` | `R/C/N` | `-/C/N` | `-/P/D` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
+| `Exited` | `R/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` |
+| `AlternateScreen` | `R/C/N` | `-/C/D` | `-/P/D` | `-/C/N` | `-/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
 
 ### 7. Embeds are the extension point
 

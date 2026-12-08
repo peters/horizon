@@ -17,6 +17,7 @@ use horizon_conversation::{
     plan_submit_bytes,
 };
 
+pub use super::composer_keys::{ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite, plan_composer_key_rule};
 pub use super::write_machine::{
     CheckedWriteSequence, CheckedWriteStep, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite,
     ExpectedPanelStates, StepAdvanceOutcome, validate_delayed_submit_write, validate_step,
@@ -95,6 +96,23 @@ impl PanelAgentState {
         }
     }
 
+    /// Whether the composer model control may emit a model-picker command in
+    /// this state.
+    ///
+    /// Exhaustive over every [`PanelAgentState`]: the model control is active
+    /// only while the agent is waiting for a new prompt and is disabled while
+    /// working, showing a question or permission prompt, on the alternate
+    /// screen, or exited.
+    #[must_use]
+    pub const fn allows_model_control(self) -> bool {
+        match self {
+            Self::WaitingForInput => true,
+            Self::Working | Self::QuestionOpen(_) | Self::PermissionOpen(_) | Self::Exited | Self::AlternateScreen => {
+                false
+            }
+        }
+    }
+
     /// Typed refusal error when free-text submission is blocked in this state.
     #[must_use]
     pub const fn send_blocked_error(self) -> Option<ComposerError> {
@@ -130,6 +148,227 @@ impl PanelAgentState {
             Self::Working => Some("Working…"),
             Self::WaitingForInput | Self::AlternateScreen => None,
         }
+    }
+
+    /// Whether this state accepts single-key option selection when the draft is
+    /// empty or whitespace-only.
+    #[must_use]
+    pub const fn has_option_keys(self) -> bool {
+        match self {
+            Self::PermissionOpen(PermissionPromptForm::Parsed { .. })
+            | Self::QuestionOpen(
+                QuestionCardForm::SingleSelect { .. }
+                | QuestionCardForm::MultiSelect { .. }
+                | QuestionCardForm::Review { .. },
+            ) => true,
+            Self::PermissionOpen(PermissionPromptForm::Unknown)
+            | Self::QuestionOpen(QuestionCardForm::Fallback)
+            | Self::WaitingForInput
+            | Self::Working
+            | Self::Exited
+            | Self::AlternateScreen => false,
+        }
+    }
+
+    /// Default composer input placeholder for this state.
+    ///
+    /// Distinct from every card notice and action-row hint produced by
+    /// [`plan_composer_messages`] so no two visible strings repeat the same
+    /// instruction.
+    #[must_use]
+    pub const fn composer_placeholder(self) -> &'static str {
+        match self {
+            Self::WaitingForInput => "Message the agent",
+            Self::Working => "Draft next message",
+            Self::PermissionOpen(form) => match form {
+                PermissionPromptForm::Parsed { .. } => "Waiting for permission",
+                PermissionPromptForm::Unknown => "Prompt not recognized",
+            },
+            Self::QuestionOpen(form) => match form {
+                QuestionCardForm::SingleSelect { .. } | QuestionCardForm::MultiSelect { .. } => {
+                    if form.accepts_free_text() {
+                        "Or write your own answer"
+                    } else {
+                        "Waiting for your answer"
+                    }
+                }
+                QuestionCardForm::Review { .. } | QuestionCardForm::Fallback => "Waiting for your answer",
+            },
+            Self::Exited => "This agent ended.",
+            Self::AlternateScreen => "Full-screen program active",
+        }
+    }
+}
+
+/// Visual tone for a guidance line rendered inside a permission or question card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardNoticeTone {
+    /// Subtle dim helper line.
+    Subtle,
+    /// Soft body copy for read-only instructions.
+    Body,
+    /// Warning accent (for example, option keys paused while draft has text).
+    Warning,
+}
+
+/// Complete set of visible guidance and status messages across the active card,
+/// inline refusal slot, action-row hint, and input placeholder for one state.
+///
+/// Produced by [`plan_composer_messages`] so at most one guidance or refusal
+/// message is visible at once and no two visible strings repeat each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ComposerVisibleMessages {
+    /// Guidance or warning line rendered inside the active permission or question card.
+    pub card_notice: Option<(&'static str, CardNoticeTone)>,
+    /// Whether the red inline refusal/error line in the composer is shown.
+    /// When `true`, it replaces any card notice and action-row hint.
+    pub show_inline_refusal: bool,
+    /// Keyboard hint rendered in the composer's bottom action row.
+    pub action_row_hint: Option<&'static str>,
+    /// Input field placeholder (visible only when the draft is empty).
+    pub placeholder: &'static str,
+}
+
+/// Decide every visible guidance, refusal, hint, and placeholder string for
+/// `(state, has_non_whitespace_draft, refusal_active)` in one exhaustive match.
+///
+/// Invariants:
+/// - At most one of `card_notice`, `show_inline_refusal`, and `action_row_hint`
+///   is active in any state.
+/// - When `refusal_active` is `true` (right after a refused Enter/Send or
+///   validation error), the red inline refusal replaces both `card_notice` and
+///   `action_row_hint`.
+/// - When a permission or question card is open with non-whitespace draft text
+///   and no active refusal, the single notice lives on the card next to the
+///   option keys it explains, and the composer action row shows no duplicate.
+#[must_use]
+pub const fn plan_composer_messages(
+    state: PanelAgentState,
+    has_non_whitespace_draft: bool,
+    refusal_active: bool,
+) -> ComposerVisibleMessages {
+    let placeholder = state.composer_placeholder();
+    if refusal_active {
+        return ComposerVisibleMessages {
+            card_notice: None,
+            show_inline_refusal: !matches!(state, PanelAgentState::Exited),
+            action_row_hint: None,
+            placeholder,
+        };
+    }
+
+    let (card_notice, action_row_hint) = match state {
+        PanelAgentState::WaitingForInput => (None, Some("Enter sends · Shift+Enter for a new line")),
+        PanelAgentState::Working => (None, Some("Agent is working · Esc interrupts")),
+        PanelAgentState::PermissionOpen(form) => match form {
+            PermissionPromptForm::Parsed { .. } => {
+                if has_non_whitespace_draft {
+                    (
+                        Some((
+                            "Option keys off while draft has text · clear draft to use keys or click an option",
+                            CardNoticeTone::Warning,
+                        )),
+                        None,
+                    )
+                } else {
+                    (None, Some("Choose an option above · Esc cancels"))
+                }
+            }
+            PermissionPromptForm::Unknown => (
+                Some(("Open Terminal view to respond to this prompt.", CardNoticeTone::Body)),
+                None,
+            ),
+        },
+        PanelAgentState::QuestionOpen(form) => question_card_messages(form, has_non_whitespace_draft),
+        PanelAgentState::Exited => (None, None),
+        PanelAgentState::AlternateScreen => (None, Some("Open Terminal view to interact")),
+    };
+
+    ComposerVisibleMessages {
+        card_notice,
+        show_inline_refusal: false,
+        action_row_hint,
+        placeholder,
+    }
+}
+
+const fn question_card_messages(
+    form: QuestionCardForm,
+    has_non_whitespace_draft: bool,
+) -> (Option<(&'static str, CardNoticeTone)>, Option<&'static str>) {
+    match form {
+        QuestionCardForm::SingleSelect { .. } => {
+            if has_non_whitespace_draft {
+                let msg = if form.accepts_free_text() {
+                    "Option keys off while draft has text · Enter sends · clear draft to use keys"
+                } else {
+                    "Option keys off while draft has text · clear draft to use keys or click an option"
+                };
+                (Some((msg, CardNoticeTone::Warning)), None)
+            } else if form.accepts_free_text() {
+                (
+                    Some((
+                        "Enter to select · ↑/↓ to navigate · Type to answer · Esc to cancel",
+                        CardNoticeTone::Subtle,
+                    )),
+                    None,
+                )
+            } else {
+                (
+                    Some((
+                        "Enter to select · ↑/↓ to navigate · Esc to cancel",
+                        CardNoticeTone::Subtle,
+                    )),
+                    None,
+                )
+            }
+        }
+        QuestionCardForm::MultiSelect { .. } => {
+            if has_non_whitespace_draft {
+                let msg = if form.accepts_free_text() {
+                    "Option keys off while draft has text · Enter sends · clear draft to use keys"
+                } else {
+                    "Option keys off while draft has text · clear draft to use keys or click an option"
+                };
+                (Some((msg, CardNoticeTone::Warning)), None)
+            } else if form.accepts_free_text() {
+                (
+                    Some((
+                        "Space to toggle · Enter to submit · ↑/↓ to navigate · Type to answer · Esc to cancel",
+                        CardNoticeTone::Subtle,
+                    )),
+                    None,
+                )
+            } else {
+                (
+                    Some((
+                        "Space to toggle · Enter to submit · ↑/↓ to navigate · Esc to cancel",
+                        CardNoticeTone::Subtle,
+                    )),
+                    None,
+                )
+            }
+        }
+        QuestionCardForm::Review { .. } => {
+            if has_non_whitespace_draft {
+                (
+                    Some((
+                        "Option keys off while draft has text · clear draft to use keys or click an option",
+                        CardNoticeTone::Warning,
+                    )),
+                    None,
+                )
+            } else {
+                (
+                    Some((
+                        "Enter to select · ↑/↓ to navigate · Esc to cancel",
+                        CardNoticeTone::Subtle,
+                    )),
+                    None,
+                )
+            }
+        }
+        QuestionCardForm::Fallback => (None, Some("Open Terminal view to respond · Esc cancels")),
     }
 }
 
@@ -349,87 +588,17 @@ pub fn plan_question_skip_bytes(form: QuestionCardForm) -> Option<TerminalWriteP
 }
 
 /// Plan the terminal bytes for forwarding an empty-field control key in `state`.
+///
+/// Derived directly from [`plan_composer_key_rule`] so terminal writes, event
+/// consumption, and draft-change rules share one source of truth.
 #[must_use]
 pub fn plan_forwarded_key(key: ForwardedKey, state: PanelAgentState) -> ComposerWriteOutcome {
-    let allow = match state {
-        PanelAgentState::Exited | PanelAgentState::AlternateScreen => false,
-        PanelAgentState::WaitingForInput | PanelAgentState::Working => match key {
-            ForwardedKey::Esc | ForwardedKey::CtrlC | ForwardedKey::ShiftTab => true,
-            ForwardedKey::Tab
-            | ForwardedKey::Enter
-            | ForwardedKey::Space
-            | ForwardedKey::ArrowUp
-            | ForwardedKey::ArrowDown
-            | ForwardedKey::ArrowLeft
-            | ForwardedKey::ArrowRight => false,
-        },
-        PanelAgentState::QuestionOpen(form) => match form {
-            QuestionCardForm::SingleSelect { tab_count, .. } | QuestionCardForm::Review { tab_count, .. } => {
-                match key {
-                    ForwardedKey::Esc
-                    | ForwardedKey::CtrlC
-                    | ForwardedKey::ShiftTab
-                    | ForwardedKey::Enter
-                    | ForwardedKey::ArrowUp
-                    | ForwardedKey::ArrowDown => true,
-                    ForwardedKey::Tab | ForwardedKey::ArrowLeft | ForwardedKey::ArrowRight => tab_count > 1,
-                    ForwardedKey::Space => false,
-                }
-            }
-            QuestionCardForm::MultiSelect { tab_count, .. } => match key {
-                ForwardedKey::Esc
-                | ForwardedKey::CtrlC
-                | ForwardedKey::ShiftTab
-                | ForwardedKey::Enter
-                | ForwardedKey::Space
-                | ForwardedKey::ArrowUp
-                | ForwardedKey::ArrowDown => true,
-                ForwardedKey::Tab | ForwardedKey::ArrowLeft | ForwardedKey::ArrowRight => tab_count > 1,
-            },
-            QuestionCardForm::Fallback => match key {
-                ForwardedKey::Esc | ForwardedKey::CtrlC => true,
-                ForwardedKey::ShiftTab
-                | ForwardedKey::Tab
-                | ForwardedKey::Enter
-                | ForwardedKey::Space
-                | ForwardedKey::ArrowUp
-                | ForwardedKey::ArrowDown
-                | ForwardedKey::ArrowLeft
-                | ForwardedKey::ArrowRight => false,
-            },
-        },
-        PanelAgentState::PermissionOpen(form) => match form {
-            PermissionPromptForm::Parsed { .. } => match key {
-                ForwardedKey::Esc | ForwardedKey::CtrlC => true,
-                ForwardedKey::ShiftTab
-                | ForwardedKey::Tab
-                | ForwardedKey::Enter
-                | ForwardedKey::Space
-                | ForwardedKey::ArrowUp
-                | ForwardedKey::ArrowDown
-                | ForwardedKey::ArrowLeft
-                | ForwardedKey::ArrowRight => false,
-            },
-            PermissionPromptForm::Unknown => match key {
-                ForwardedKey::Esc | ForwardedKey::CtrlC => true,
-                ForwardedKey::ShiftTab
-                | ForwardedKey::Tab
-                | ForwardedKey::Enter
-                | ForwardedKey::Space
-                | ForwardedKey::ArrowUp
-                | ForwardedKey::ArrowDown
-                | ForwardedKey::ArrowLeft
-                | ForwardedKey::ArrowRight => false,
-            },
-        },
-    };
-    if allow {
-        ComposerWriteOutcome::Write(TerminalWritePlan {
+    match plan_composer_key_rule(ComposerKeyClass::from_forwarded(key), state).terminal_write {
+        ComposerKeyWrite::Write => ComposerWriteOutcome::Write(TerminalWritePlan {
             initial: key.terminal_bytes().to_vec(),
             follow_up: None,
-        })
-    } else {
-        ComposerWriteOutcome::NoWrite
+        }),
+        ComposerKeyWrite::Refuse | ComposerKeyWrite::NoWrite => ComposerWriteOutcome::NoWrite,
     }
 }
 

@@ -445,6 +445,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   - `browser_cleanup`: closes ended browser panels on the host polling cadence,
     after pending creates report their failure; uses the core board's ended-session
     query and existing close path so remote holds and teardown remain tracked
+  - `device_mirror_status`: shared home snapshot of watched device panel picture
+    statuses refreshed on the 500 ms host tick without blocking, read by
+    `device_panel` observations and the home UI `Watched by` row
   - `browser_remote_create`: planning for a create that names a remote target
     from configuration and from the values the workbench read, so no frame
     takes a credential-store lock: provider, capabilities and credentials

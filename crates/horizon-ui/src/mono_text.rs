@@ -1,14 +1,17 @@
-//! Shared monospace text painter for the conversation composer and view.
+//! Shared monospace text painter for the conversation composer, view, and prompt cards.
 //!
 //! At canvas zoom levels below ~0.85 on a 1x display, thin horizontal glyphs
 //! (`'-'` and `'_'`) in `JetBrains` Mono can rasterize to a sub-pixel-tall quad
-//! that misses pixel centers and vanishes into a blank gap. Monospace labels
-//! route through this module so thin glyphs stay readable at zoom 0.8 and 0.6.
+//! that misses pixel centers and vanishes into a blank gap. Every monospace
+//! surface in the conversation view and composer (permission prompt commands/diffs,
+//! slash popup and model labels, code blocks, inline code, tool output, and embed
+//! labels) routes through this module so thin glyphs stay readable at zoom 0.8
+//! and 0.6.
 
 use std::sync::Arc;
 
 use egui::epaint::text::ByteIndex;
-use egui::{Color32, CornerRadius, Galley, Pos2, Rect, Ui, pos2};
+use egui::{Color32, CornerRadius, FontId, Galley, Pos2, Rect, Sense, Ui, pos2};
 
 /// Reinforce any sub-pixel-tall glyph quads in `galley` painted at `origin` on
 /// `painter` so thin horizontal glyphs (`'-'`, `'_'`) never disappear under
@@ -40,7 +43,7 @@ pub fn reinforce_thin_mono_glyphs_on_painter(
     for row in &galley.rows {
         let row_origin = origin + row.pos.to_vec2();
         for glyph in &row.glyphs {
-            let byte_offset = chars.next().map_or(text.len(), |(idx, _)| idx);
+            let (byte_offset, ch) = chars.next().unwrap_or((text.len(), '\0'));
             while let Some(sec) = galley.job.sections.get(section_idx) {
                 if ByteIndex(byte_offset) >= sec.byte_range.end && section_idx + 1 < galley.job.sections.len() {
                     section_idx += 1;
@@ -49,7 +52,11 @@ pub fn reinforce_thin_mono_glyphs_on_painter(
                 }
             }
             let uv = glyph.uv_rect;
-            if uv.size.x > 0.0 && uv.size.y > 0.0 && uv.size.y * effective_scale < 1.0 {
+            let scaled_h = uv.size.y * effective_scale;
+            let needs_reinforcement = uv.size.x > 0.0
+                && uv.size.y > 0.0
+                && (scaled_h < 1.0 || (matches!(ch, '-' | '_') && effective_scale <= 0.85 && scaled_h < 2.0));
+            if needs_reinforcement {
                 let color = galley
                     .job
                     .sections
@@ -91,9 +98,17 @@ pub fn paint_mono_galley(ui: &Ui, origin: Pos2, galley: Arc<Galley>, fallback_co
     reinforced
 }
 
+/// Layout and paint a single-line monospace label with thin-glyph reinforcement.
+pub fn paint_mono_label(ui: &mut Ui, text: String, font: FontId, color: Color32) -> Rect {
+    let galley = ui.painter().layout_no_wrap(text, font, color);
+    let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
+    let _ = paint_mono_galley(ui, rect.min, galley, color);
+    rect
+}
+
 #[cfg(test)]
 mod tests {
-    use egui::{Color32, FontId, RawInput, Rect, Sense, pos2, vec2};
+    use egui::{Color32, FontId, RawInput, Rect, pos2, vec2};
 
     use super::*;
 
@@ -138,15 +153,25 @@ mod tests {
     #[test]
     fn reinforces_thin_hyphens_and_underscores_at_zoom_08_and_06() {
         assert_eq!(
-            run_zoom_reinforcement(1.0, "sample-model /model_name"),
+            run_zoom_reinforcement(1.0, "rm -rf build_dir"),
             0,
             "zoom 1.0 must not emit reinforcement bars"
         );
         for zoom in [0.8_f32, 0.6_f32] {
-            let quads = run_zoom_reinforcement(zoom, "sample-model /model_name");
+            let model_quads = run_zoom_reinforcement(zoom, "sample-model /model_name");
             assert!(
-                quads >= 2,
-                "expected reinforced quads for '-' and '_' at zoom {zoom}, got {quads}"
+                model_quads >= 2,
+                "expected reinforced quads for '-' and '_' at zoom {zoom}, got {model_quads}"
+            );
+            let cmd_quads = run_zoom_reinforcement(zoom, "rm -rf build_dir");
+            assert!(
+                cmd_quads >= 2,
+                "expected reinforced quads for '-' and '_' in 'rm -rf build_dir' at zoom {zoom}, got {cmd_quads}"
+            );
+            let snake_quads = run_zoom_reinforcement(zoom, "snake_case_name");
+            assert!(
+                snake_quads >= 2,
+                "expected reinforced quads for '_' in 'snake_case_name' at zoom {zoom}, got {snake_quads}"
             );
         }
     }

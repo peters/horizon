@@ -14,8 +14,8 @@ use horizon_conversation::{
 };
 use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
-    ComposerWriteOutcome, PanelAgentState, PanelId, PanelView, StepAdvanceOutcome, derive_agent_state,
-    plan_composer_action, user_home_dir,
+    ComposerWriteOutcome, PanelAgentState, PanelId, PanelView, StepAdvanceOutcome, active_permission,
+    derive_agent_state, plan_composer_action_with_prompt, user_home_dir,
 };
 
 use crate::conversation_composer::{ComposerWidgetState, DroppedFileOffer};
@@ -270,14 +270,21 @@ impl HorizonApp {
                 ComposerAction::AttachImage(data) => {
                     self.handle_composer_attach_action(ctx, panel_id, data);
                 }
+                ComposerAction::SwitchToTerminal => {
+                    if let Some(panel) = self.board.panel_mut(panel_id) {
+                        panel.set_view(PanelView::Terminal);
+                    }
+                    self.sync_composer_focus_for_view(ctx, panel_id, PanelView::Terminal);
+                    ctx.request_repaint();
+                }
                 ComposerAction::InsertNewline | ComposerAction::HistoryPrev | ComposerAction::HistoryNext => {}
                 other => {
-                    let Some((kind, bracketed_paste)) = self.board.panel(panel_id).and_then(|panel| {
+                    let Some((kind, bracketed_paste, current_doc)) = self.board.panel(panel_id).and_then(|panel| {
                         let kind = panel.kind.conversation_agent_kind()?;
                         let bp = panel
                             .terminal()
                             .is_some_and(|t| t.mode().contains(TermMode::BRACKETED_PASTE));
-                        Some((kind, bp))
+                        Some((kind, bp, panel.conversation().current()))
                     }) else {
                         continue;
                     };
@@ -291,7 +298,8 @@ impl HorizonApp {
                         None
                     };
 
-                    match plan_composer_action(&other, kind, agent_state, bracketed_paste) {
+                    let active_prompt = active_permission(current_doc.as_deref());
+                    match plan_composer_action_with_prompt(&other, kind, agent_state, active_prompt, bracketed_paste) {
                         ComposerWriteOutcome::Write(plan) => {
                             if let Some(panel) = self.board.panel_mut(panel_id) {
                                 if let ComposerAction::Submit { attachments, .. } = &other {

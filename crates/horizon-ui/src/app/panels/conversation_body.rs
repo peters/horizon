@@ -20,7 +20,8 @@ use egui::{Align, Layout, PointerButton, Rect, Ui, UiBuilder, pos2};
 use horizon_conversation::{ComposerAction, ConversationDocument, ModelInfo};
 use horizon_core::conversation_assets::{ConversationImageWorker, panel_conversation_asset_roots};
 use horizon_core::{
-    ConversationWorker, Panel, PanelAgentState, PanelId, PanelView, RepaintHook, active_question, derive_agent_state,
+    ConversationWorker, Panel, PanelAgentState, PanelId, PanelView, RepaintHook, active_permission, active_question,
+    derive_agent_state,
 };
 
 use super::super::HorizonApp;
@@ -236,6 +237,7 @@ pub(super) fn show_conversation_body(
         panel.conversation().is_alternate_screen(),
     );
     let question = active_question(Some(&doc)).cloned();
+    let permission_prompt = active_permission(Some(&doc)).cloned();
 
     if (!is_focused || !interactive) && composer.has_focus(ui.ctx()) {
         composer.release_focus(ui.ctx());
@@ -308,10 +310,12 @@ pub(super) fn show_conversation_body(
         agent_state: agent_state.composer_agent_state(),
         slash_popup_allowed: agent_state.allows_slash_popup(),
         live_agent: agent_state.is_live(),
+        alternate_screen: agent_state == PanelAgentState::AlternateScreen,
         active: is_focused && interactive,
         placeholder: None,
         model_label: model_label.as_deref(),
         question: question.as_ref(),
+        permission_prompt: permission_prompt.as_ref(),
         pasted_image: None,
         file_drop_hovered,
     };
@@ -365,7 +369,7 @@ pub(super) fn show_conversation_body(
         || composer_output.focus_released
         || clicked_composer
         || (is_focused && interactive && agent_state.is_live() && composer_wanted_focus);
-    let terminal_active = is_focused && !composer_claims_focus;
+    let terminal_active = is_focused && !composer_claims_focus && permission_prompt.is_none();
     let terminal_interactive = interactive && terminal_active;
     TerminalView::new(panel, None, terminal_scrollbar_bottom_clearance)
         .with_resize_locked(terminal_resize_locked)

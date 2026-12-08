@@ -84,11 +84,33 @@ workstation. The receiver examines the block again.
 - **Composer bytes.** A message of more than one line is sent as a bracketed
   paste. The end marker of a bracketed paste and other control characters,
   except the line feed and the tab, are removed from the text first.
+- **Bounded chrome removal.** Tail trim stops at a complete composer box
+  (Claude Code, Codex, Agy, Grok, Pi) or at the `╹▀▀▀▀` bottom edge (`OpenCode`,
+  Kilo Code). Answer text above that box stays in the conversation. Inside the
+  body, fenced code blocks and quoted lines keep literal chrome text in
+  line-format and boxed-format readers. In Claude Code, footer hint lines drop
+  only when no block is active, not inside an active answer, quote, or code
+  block. In Codex, an agent cannot hide arbitrary answer text with a dim style
+  alone. A dropped Codex dim line must have `DIM` or `Ansi(8)` on every visible
+  character and match `Worked for <duration> • <clock>` (or `·`). It must also
+  sit outside fenced code and quotes, stand alone between blank lines or window
+  edges, with at most 2 spaces before it.
 
 ## What the crate does not guarantee
 
 - It does not prove that a block says what the agent meant. A reader guesses
   the structure from the screen. The Terminal view is the source of truth.
+- It does not prevent content loss when a hostile screen mimics dropped chrome
+  in form and position. At the tail, a fake composer box or footer-hint lines
+  can hide text below them. Outside fenced code blocks, a hostile screen can
+  also drop lines that match an in-body chrome rule:
+  - A lone dim Codex `Worked for <duration> • <clock>` (or `·`) line, a border,
+    or an empty prompt.
+  - A line-format timed progress marker, an Agy `esc to dismiss` rail block, or
+    a Grok `╶╶ ` or `▾ ` line.
+  - A Claude Code `●` or `⏺` background notice, an `OpenCode` or Kilo Code `▣`
+    or `+ Thought` line, or a boxed startup banner.
+  The Terminal view stays the source of truth.
 - It does not hide secrets that an agent prints. The conversation shows what
   the terminal shows.
 - It does not protect the files that the panel file path serves. That is the
@@ -335,23 +357,28 @@ until validated.
   lost silently. Stop, forwarded keys, question-card actions, and
   permission-card answers emit only the fixed bytes permitted by that state and
   card form.
-- **Permission prompt parsing and unknown-prompt safety net.** Terminal text
+- **Permission prompt display and unknown-prompt safety net.** Terminal text
   inside a permission prompt (command, agent description, diff, path, title,
   option labels) is untrusted input. `PermissionPrompt` enforces fixed limits
   (`MAX_TEXT_BYTES`, `MAX_PERMISSION_CODE_LINES`, `MAX_PERMISSION_OPTIONS`,
   `MAX_PERMISSION_KEY_BYTES`, `MAX_PERMISSION_SEND_BYTES`) and never silently
   elides the middle of a command or diff: when content exceeds a limit,
-  `truncated` is set to `true`. Command text is separated into
-  `PermissionPrompt::code` with all line breaks intact, while any agent-supplied
-  description is separated into `PermissionPrompt::description`.
-  `escape_untrusted_display_text` renders C0, DEL, C1, bidi override/isolate,
-  and invisible format characters as visible escapes (`\xNN` or `\u{NNNN}`).
-  Option lists and key hints of a prompt or question never become a user turn
-  or agent prose while open or in scrollback after an answer. Any prompt-like
-  screen whose exact form is not recognized maps to
+  `truncated` is set to `true` and the UI displays a truncation warning with an
+  **Open terminal view** button. The command code block shows only the exact
+  command with all line breaks intact; any agent-supplied description is
+  separated into `PermissionPrompt::description` and rendered outside the code
+  block in proportional prose style labelled as `Agent description:` so a
+  command-like description can never read as part of the command. Before
+  painting any permission prompt text, `escape_untrusted_display_text` renders
+  C0, DEL, C1, bidi override/isolate, and invisible format characters as visible
+  escapes (`\xNN` or `\u{NNNN}`) so hidden characters cannot disguise a command
+  or path. Option lists and key hints of a prompt or question never become a
+  user turn or agent prose while open or in scrollback after an answer. Any
+  prompt-like screen whose exact form is not recognized maps to
   `PermissionPromptKind::Unknown`
   (`PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown)`), which
-  refuses free text, digits, and Enter.
+  refuses free text, digits, and Enter and offers **Open terminal view** as the
+  only card action.
 - **Static command list and model control.** Slash command suggestions come
   only from a static per-agent table of recorded commands in
   `horizon_conversation::composer::commands` with no filesystem or network I/O.

@@ -1,5 +1,6 @@
 mod bounded_lock;
 mod composer;
+mod composer_key_rules;
 mod composer_replay;
 mod composer_table;
 mod transitions;

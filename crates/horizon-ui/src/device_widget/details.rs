@@ -3,6 +3,7 @@ use egui::{Align, Label, Layout, RichText, Stroke, Ui, vec2};
 use horizon_core::{
     DevicePanelState,
     browser::manifest::device::{DeviceServerDetails, NativeSessionMetadata},
+    sync::{BrowserPictureFormat, HomeDevicePicture, HomeJpegReason},
 };
 
 use super::session::Status;
@@ -43,7 +44,42 @@ impl NativeLabels {
     }
 }
 
-pub(super) fn show(ui: &mut Ui, device: &DevicePanelState, server: &DeviceServerDetails, connected: bool) {
+/// Rebuild the home-side `Watched by` row text only when this panel's mirror
+/// picture status changes, not on every frame.
+#[derive(Default)]
+pub(super) struct WatchedByLabel {
+    last: Option<(u32, BrowserPictureFormat, Option<HomeJpegReason>)>,
+    text: Option<String>,
+}
+
+impl WatchedByLabel {
+    pub(super) fn update(&mut self, picture: Option<&HomeDevicePicture>) {
+        let next = picture.map(|pic| (pic.watchers(), pic.format(), pic.jpeg_reason()));
+        if self.last == next {
+            return;
+        }
+        self.last = next;
+        self.text = next.map(|(watchers, format, reason)| {
+            let unit = if watchers == 1 { "device" } else { "devices" };
+            match reason {
+                Some(reason) => format!("{watchers} {unit} · {} ({})", format.label(), reason.description()),
+                None => format!("{watchers} {unit} · {}", format.label()),
+            }
+        });
+    }
+
+    pub(super) fn text(&self) -> Option<&str> {
+        self.text.as_deref()
+    }
+}
+
+pub(super) fn show(
+    ui: &mut Ui,
+    device: &DevicePanelState,
+    server: &DeviceServerDetails,
+    connected: bool,
+    watched_by: Option<&str>,
+) {
     ui.collapsing("Connection details", |ui| {
         let height = (ui.available_height() * 0.6).clamp(96.0, 300.0);
         egui::ScrollArea::vertical()
@@ -60,7 +96,7 @@ pub(super) fn show(ui: &mut Ui, device: &DevicePanelState, server: &DeviceServer
                         if device.identity.is_some() && ui.available_width() >= 620.0 {
                             ui.columns(2, |columns| {
                                 machine(&mut columns[0], device);
-                                connection(&mut columns[1], device, server, connected);
+                                connection(&mut columns[1], device, server, connected, watched_by);
                             });
                         } else {
                             if device.identity.is_some() {
@@ -69,7 +105,7 @@ pub(super) fn show(ui: &mut Ui, device: &DevicePanelState, server: &DeviceServer
                                 ui.separator();
                                 ui.add_space(8.0);
                             }
-                            connection(ui, device, server, connected);
+                            connection(ui, device, server, connected, watched_by);
                         }
                     });
             });
@@ -107,7 +143,13 @@ fn machine(ui: &mut Ui, device: &DevicePanelState) {
     }
 }
 
-fn connection(ui: &mut Ui, device: &DevicePanelState, server: &DeviceServerDetails, connected: bool) {
+fn connection(
+    ui: &mut Ui,
+    device: &DevicePanelState,
+    server: &DeviceServerDetails,
+    connected: bool,
+    watched_by: Option<&str>,
+) {
     section(ui, "Connection");
     match &device.ssh_tunnel {
         Some(tunnel) => {
@@ -118,6 +160,9 @@ fn connection(ui: &mut Ui, device: &DevicePanelState, server: &DeviceServerDetai
             row(ui, "Remote endpoint", &device.target.address().to_string());
         }
         None => row(ui, "Local endpoint", &device.target.address().to_string()),
+    }
+    if let Some(watched_by) = watched_by {
+        row(ui, "Watched by", watched_by);
     }
     if server.name.is_some() || server.desktop_size.is_some() {
         ui.add_space(6.0);

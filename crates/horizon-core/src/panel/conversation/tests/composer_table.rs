@@ -11,7 +11,7 @@ use crate::panel::conversation::composer::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SubmitRule {
+pub(super) enum SubmitRule {
     PasteDelayedEnter,
     DigitPasteDelayedEnter,
     RefusedAgentBusy,
@@ -36,7 +36,7 @@ impl SubmitRule {
         }
     }
 
-    const fn accepts_free_text(self) -> bool {
+    pub(super) const fn accepts_free_text(self) -> bool {
         matches!(self, Self::PasteDelayedEnter | Self::DigitPasteDelayedEnter)
     }
 
@@ -86,7 +86,7 @@ impl StopRule {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DigitRule {
+pub(super) enum DigitRule {
     NoWrite,
     PermissionSendBytes,
     QuestionOptionDigit,
@@ -103,7 +103,7 @@ impl DigitRule {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TabNavRule {
+pub(super) enum TabNavRule {
     NoWrite,
     IfTabsGtOne,
 }
@@ -194,15 +194,15 @@ impl ModelControlRule {
     }
 }
 
-struct DocTableRow {
-    doc_label: &'static str,
-    states: &'static [PanelAgentState],
-    submit: SubmitRule,
+pub(super) struct DocTableRow {
+    pub(super) doc_label: &'static str,
+    pub(super) states: &'static [PanelAgentState],
+    pub(super) submit: SubmitRule,
     stop: StopRule,
-    digits: DigitRule,
-    esc_ctrl_c: bool,
+    pub(super) digits: DigitRule,
+    pub(super) esc_ctrl_c: bool,
     shift_tab: bool,
-    tab_left_right: TabNavRule,
+    pub(super) tab_left_right: TabNavRule,
     enter_empty: bool,
     space_empty: bool,
     up_down: UpDownRule,
@@ -236,7 +236,7 @@ impl DocTableRow {
 
 /// Single source of truth mirrored by the Markdown table under
 /// `#### Composer PTY write table` in `docs/architecture/conversation-view.md`.
-const DECISION_TABLE: &[DocTableRow] = &[
+pub(super) const DECISION_TABLE: &[DocTableRow] = &[
     DocTableRow {
         doc_label: "`WaitingForInput`",
         states: &[PanelAgentState::WaitingForInput],
@@ -834,6 +834,11 @@ fn assert_model_control_rule(
     active_prompt: Option<&PermissionPrompt>,
     label: &str,
 ) {
+    assert_eq!(
+        state.allows_model_control(),
+        matches!(row.model_control, ModelControlRule::PasteDelayedEnter),
+        "allows_model_control mismatch in {label}"
+    );
     for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy] {
         for bp in [true, false] {
             let outcome =

@@ -534,6 +534,17 @@ codec setting check.
   Horizon on a desktop asks for JPEG for each mirrored device panel, so a device
   panel that only a desktop away device watches reports `JPEG` with
   `NotAllWatchersAsked`.
+  On a desktop home and on `horizon home`, `HorizonApp` refreshes one shared
+  `DeviceMirrorSnapshot` of `HomeDevicePicture` entries on the 500 ms host tick
+  without a blocking lock and asks for a repaint only when the snapshot changes
+  (the redraw surface is a change in the picture status snapshot only).
+  `device_panel` (`list`, `inspect`, and each other operation that returns a
+  `PanelState`) includes read-only `mirror` (`watchers`, `picture_format`, and
+  optional `reason`) from that snapshot (`SYNC-133`), and omits it when no away
+  device watches the panel. On a desktop home, `Connection details` of a watched
+  device panel shows one selectable `Watched by` row (`<n> device(s) · H.264` or
+  `<n> device(s) · JPEG (<reason>)`) built only when that panel's status changes
+  and absent when no away device watches the panel (`SYNC-134`).
   The home does **not** know which away device watches which panel, only the
   aggregated watcher count and demanded format from the hub.
 - **Away desktop view menu (`SYNC-129`):** While the view menu of a mirrored

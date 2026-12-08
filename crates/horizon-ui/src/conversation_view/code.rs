@@ -11,6 +11,7 @@ use crate::typeface::{self, Weight};
 use super::inline::GalleyPool;
 use super::style::ConversationMetrics;
 use super::{ConversationAction, exact_clicked, exact_hovered};
+use crate::mono_text::reinforce_thin_mono_glyphs;
 
 /// Render a fenced or indented code block with header, copy button, and horizontal scroll.
 #[allow(clippy::too_many_arguments)]
@@ -95,7 +96,10 @@ pub fn render_code_block(
                     .id_salt(("conv_code_scroll", block_id.line(), node_index))
                     .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL)
                     .show(ui, |ui| {
-                        ui.add(Label::new(WidgetText::Galley(std::sync::Arc::clone(&cached.galley))).selectable(true));
+                        let response = ui.add(
+                            Label::new(WidgetText::Galley(std::sync::Arc::clone(&cached.galley))).selectable(true),
+                        );
+                        let _ = reinforce_thin_mono_glyphs(ui, response.rect.min, &cached.galley, theme::FG());
                     });
             });
     });

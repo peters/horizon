@@ -119,6 +119,10 @@ impl HorizonApp {
             changed |= self.close_ended_browser_panels();
             changed |= self.poll_host_requests(ctx);
             self.stamp_browser_mirror_status();
+            if self.refresh_device_mirror_status() {
+                ctx.request_repaint();
+                changed = true;
+            }
             self.browser_create_host.forget_stamped_placement();
         }
         changed

@@ -12,6 +12,7 @@ use crate::typeface::{self, Weight};
 use super::blocks::BlockRenderCtx;
 use super::inline::paint_selectable_galley;
 use super::{ConversationAction, exact_clicked, exact_hovered};
+use crate::mono_text::reinforce_thin_mono_glyphs_on_painter;
 
 /// Render a tool run as a collapsed `"N tool calls"` summary pill, expanding into
 /// a bordered list of calls with arguments and preview lines when toggled open.
@@ -90,11 +91,17 @@ pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx
                 pos2((pill_rect.max.x - pad_right).max(names_x), pill_rect.max.y),
             );
             if clip.width() > 4.0 {
-                ui.painter().with_clip_rect(ui.clip_rect().intersect(clip)).galley(
-                    pos2(names_x, pill_rect.center().y - names_g.size().y * 0.5),
-                    names_g,
+                let origin = pos2(names_x, pill_rect.center().y - names_g.size().y * 0.5);
+                let clipped_painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(clip));
+                let _ = reinforce_thin_mono_glyphs_on_painter(
+                    ui.ctx(),
+                    ui.layer_id(),
+                    &clipped_painter,
+                    origin,
+                    &names_g,
                     theme::FG_DIM(),
                 );
+                clipped_painter.galley(origin, names_g, theme::FG_DIM());
             }
         }
 

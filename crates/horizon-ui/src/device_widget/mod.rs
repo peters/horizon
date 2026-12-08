@@ -70,6 +70,7 @@ pub(crate) struct DeviceUiState {
     status: Status,
     server: DeviceServerDetails,
     native_labels: details::NativeLabels,
+    watched_by: details::WatchedByLabel,
     desktop: Option<[usize; 2]>,
     /// What is shown is one flat colour: nothing is open on the desktop yet.
     empty_desktop: bool,
@@ -189,6 +190,10 @@ impl DeviceUiState {
 
     pub(crate) fn sync_connected(&self) -> bool {
         matches!(self.status, Status::Connected)
+    }
+
+    pub(crate) fn set_home_mirror_picture(&mut self, picture: Option<&horizon_core::sync::HomeDevicePicture>) {
+        self.watched_by.update(picture);
     }
 
     pub(crate) fn sync_desktop_name(&self) -> Option<&str> {
@@ -428,7 +433,13 @@ impl DeviceUiState {
             self.reconnect(ui.ctx(), device);
         }
         ui.add_enabled_ui(interactive, |ui| {
-            details::show(ui, device, &self.server, matches!(self.status, Status::Connected));
+            details::show(
+                ui,
+                device,
+                &self.server,
+                matches!(self.status, Status::Connected),
+                self.watched_by.text(),
+            );
         });
         let previous = self.controls.options;
         let changed = ui
