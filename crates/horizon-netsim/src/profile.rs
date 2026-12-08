@@ -85,6 +85,8 @@ impl GapSchedule {
 pub enum ProfileName {
     /// No impairment.
     Clean,
+    /// 50 ms +- 10 ms each way, 0.5% loss.
+    MidHaul,
     /// 150 ms +- 20 ms each way, 0.5% loss.
     LongHaul,
     /// 25 ms +- 15 ms each way, 1% loss, 1 s gap every 15 s.
@@ -97,8 +99,9 @@ pub enum ProfileName {
 
 impl ProfileName {
     /// All canonical profile names in table order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Clean,
+        Self::MidHaul,
         Self::LongHaul,
         Self::Satellite,
         Self::LossyMobile,
@@ -110,6 +113,7 @@ impl ProfileName {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Clean => "clean",
+            Self::MidHaul => "mid-haul",
             Self::LongHaul => "long-haul",
             Self::Satellite => "satellite",
             Self::LossyMobile => "lossy-mobile",
@@ -126,6 +130,15 @@ impl ProfileName {
                 delay_ms: 0,
                 jitter_ms: 0,
                 loss_permille: 0,
+                rate_down_kbit: None,
+                rate_up_kbit: None,
+                gap: None,
+            },
+            Self::MidHaul => NetworkProfile {
+                name: Self::MidHaul,
+                delay_ms: 50,
+                jitter_ms: 10,
+                loss_permille: 5,
                 rate_down_kbit: None,
                 rate_up_kbit: None,
                 gap: None,
@@ -182,6 +195,7 @@ impl FromStr for ProfileName {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "clean" => Ok(Self::Clean),
+            "mid-haul" => Ok(Self::MidHaul),
             "long-haul" => Ok(Self::LongHaul),
             "satellite" => Ok(Self::Satellite),
             "lossy-mobile" => Ok(Self::LossyMobile),
@@ -217,9 +231,10 @@ pub const MIN_RTO_STALL_MS: u64 = 200;
 impl NetworkProfile {
     /// Returns all canonical profiles in table order.
     #[must_use]
-    pub const fn all() -> [Self; 5] {
+    pub const fn all() -> [Self; 6] {
         [
             ProfileName::Clean.profile(),
+            ProfileName::MidHaul.profile(),
             ProfileName::LongHaul.profile(),
             ProfileName::Satellite.profile(),
             ProfileName::LossyMobile.profile(),
@@ -385,6 +400,15 @@ mod tests {
         assert_eq!(clean.rto_stall_ms(), 0);
         assert_eq!(clean.tc_netem_args(Direction::Up), "delay 0ms");
 
+        let mh = ProfileName::MidHaul.profile();
+        assert_eq!((mh.delay_ms, mh.jitter_ms, mh.loss_permille), (50, 10, 5));
+        assert_eq!(mh.tc_netem_args(Direction::Up), "delay 50ms 10ms loss 0.5%");
+        assert_eq!(mh.tc_netem_args(Direction::Down), "delay 50ms 10ms loss 0.5%");
+        assert_eq!(mh.rto_stall_ms(), 200);
+        assert!(mh.rate_down_kbit.is_none());
+        assert!(mh.rate_up_kbit.is_none());
+        assert!(mh.gap.is_none());
+
         let lh = ProfileName::LongHaul.profile();
         assert_eq!((lh.delay_ms, lh.jitter_ms, lh.loss_permille), (150, 20, 5));
         assert_eq!(lh.tc_netem_args(Direction::Up), "delay 150ms 20ms loss 0.5%");
@@ -437,11 +461,20 @@ mod tests {
             .expect("missing END FALLBACK TABLE marker");
         let table = &content[start..end];
 
+        let mut prev_start: Option<usize> = None;
         for p in NetworkProfile::all() {
             let header = format!("{})", p.name.as_str());
             let block_start = table
                 .find(&header)
                 .unwrap_or_else(|| panic!("missing shell fallback entry for {}", p.name.as_str()));
+            if let Some(prev) = prev_start {
+                assert!(
+                    block_start > prev,
+                    "shell fallback table order mismatch at {}",
+                    p.name.as_str()
+                );
+            }
+            prev_start = Some(block_start);
             let rest = &table[block_start..];
             let block_end = rest.find(";;").expect("case arm terminator");
             let block = &rest[..block_end];

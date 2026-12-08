@@ -37,7 +37,7 @@ Usage:
 Options:
   --listen <addr:port>   Local bind address (default: 127.0.0.1:18787)
   --target <host:port>   Target host:port to forward connections to
-  --profile <name>       Profile: clean, long-haul, satellite, lossy-mobile, blackout
+  --profile <name>       Profile: clean, mid-haul, long-haul, satellite, lossy-mobile, blackout
   --seed <N>             Deterministic PRNG seed (default: 1)
   --stats-secs <N>       Stats reporting interval in seconds, 0 = on exit only (default: 10)
   -h, --help             Show this help"
@@ -159,6 +159,7 @@ fn run_proxy(args: &[String]) -> Result<(), NetSimError> {
         seed,
         gap: profile.gap,
         max_connections: horizon_netsim::proxy::DEFAULT_MAX_CONNECTIONS,
+        single_connection: false,
     };
     let proxy = LinkProxy::start(config)?;
     let bound = proxy.local_addr();
