@@ -104,3 +104,26 @@ UI thread.
   while a clone is still running may leave the clone child running until it
   finishes or fails, and a partial folder may remain on disk. The next
   `check_destination` reports that partial folder as `Occupied`.
+
+## Picker flow model
+
+`horizon_core::repo_clone::flow` models the GitHub section and the clone step
+of the New workspace picker as pure functions and a state machine. It runs no
+file system, process or network I/O.
+
+The flow model decides these items from inputs that the caller gives it:
+
+- Up to 8 GitHub rows from `match_repos`, with local checkouts of the same
+  repository on the same host left out.
+- One pasted clone row when the query parses as a clone source, with
+  `owner/repo` shorthand permitted only when no local checkout matched.
+- The status line of the GitHub section from `GhStatus` and the list result.
+- The default clone root from the last clone folder in this run, or else
+  `suggest_clone_root`.
+- The state transitions and display texts of the clone step (`Confirm`,
+  `Cloning`, `Done`, `Failed`, `Cancelled`).
+
+Each state transition returns an optional `CloneEffect` value
+(`CheckDestination`, `StartClone`, `CancelClone` or `OpenWorkspace`). The
+window executes those effects on worker threads and feeds each result back as a
+`CloneStepEvent`.
