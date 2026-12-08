@@ -9,4 +9,5 @@ mod mcp_input;
 pub mod profile;
 mod queue;
 pub mod route;
+pub mod sync_sim;
 pub use browserctl_control::manifest::*;

@@ -102,7 +102,7 @@ pub use crate::config::{
 };
 pub use crate::device::{SyncDeviceActionSink, SyncDeviceMirrorHandle};
 pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
-pub use horizon_netsim::ProfileName;
+pub use horizon_netsim::{NetworkProfile, ProfileName};
 pub use horizon_sync_protocol::{
     AgentModelCatalog as SyncAgentModelCatalog, AgentModelOption as SyncAgentModelOption,
     ArrangeWorkspaceAction as SyncArrangeWorkspaceAction, Attention as SyncAttention, BROWSER_ACTION_MAX_TTL_MS,
