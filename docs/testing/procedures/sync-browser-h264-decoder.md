@@ -148,10 +148,14 @@ requests, keeps `browser-video-v1` off while `BROWSER_VIDEO_ADVERTISED` is
    flips, byte overwrites, truncations at every NAL boundary and at random points, NAL
    reordering, duplicated and dropped NAL units, spliced SPS/PPS from the other size,
    random bytes behind an Annex B start code, and oversized SPS NAL units) to the
-   decoder. All of the inputs reach the native library directly through
-   `OpenH264DeviceDecoder`, and at least 90 percent of the inputs reach the native
-   library through `H264PanelDecodeStream` (with a small separate share exercising
-   wrong `stream_id` and `frame_rev` gap refusals). Every decoded picture has
+   decoder. Inputs that are empty or have no Annex B start code are refused by
+   `OpenH264DeviceDecoder::decode` with `DeviceVideoError::InvalidBitstream` before
+   the native library and are counted separately. All other inputs reach the native
+   library directly through `OpenH264DeviceDecoder`. The test requires at least
+   90 percent of all inputs to reach the native library directly and at least
+   85 percent of all inputs to reach the native library through
+   `H264PanelDecodeStream` (with a separate share exercising wrong `stream_id` and
+   `frame_rev` gap refusals). Every decoded picture has
    dimensions inside `1..=MAX_BROWSER_VIEWPORT_WIDTH` by
    `1..=MAX_BROWSER_VIEWPORT_HEIGHT` and `rgb.len() == width * height * 3`. After the
    hostile inputs, a clean key frame decodes within tolerance on both the direct decoder

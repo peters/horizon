@@ -420,13 +420,21 @@ fn encode_real_stream(
 
 #[derive(Default)]
 struct HostileCounts {
+    inputs_with_start_code: usize,
     direct_frame: usize,
     direct_none: usize,
-    direct_err: usize,
+    direct_library_err: usize,
+    direct_refused_before_library: usize,
     stream_frame: usize,
     stream_none: usize,
     stream_needs_key: usize,
-    stream_err: usize,
+    stream_library_err: usize,
+    stream_refused_before_library: usize,
+}
+
+struct ReachedLibraryCounts {
+    direct: usize,
+    stream: usize,
 }
 
 fn assert_decoded_bounds(frame: &DecodedRgbFrame) {
@@ -445,13 +453,35 @@ fn feed_hostile_input(
 ) {
     const STREAM_ID: u64 = 1;
 
+    let has_start_code = data.starts_with(&[0, 0, 1]) || data.starts_with(&[0, 0, 0, 1]);
+    if has_start_code {
+        counts.inputs_with_start_code += 1;
+    }
+
     match decoder.decode(data) {
         Ok(Some(pic)) => {
+            assert!(has_start_code, "input without Annex B start code decoded to a picture");
             assert_decoded_bounds(&pic);
             counts.direct_frame += 1;
         }
-        Ok(None) => counts.direct_none += 1,
-        Err(_) => counts.direct_err += 1,
+        Ok(None) => {
+            assert!(has_start_code, "input without Annex B start code reached OpenH264");
+            counts.direct_none += 1;
+        }
+        Err(DeviceVideoError::InvalidBitstream) => {
+            assert!(
+                !has_start_code,
+                "non-empty input with Annex B start code was refused before OpenH264"
+            );
+            counts.direct_refused_before_library += 1;
+        }
+        Err(_) => {
+            assert!(
+                has_start_code,
+                "input without Annex B start code should be refused with InvalidBitstream"
+            );
+            counts.direct_library_err += 1;
+        }
     }
     let next_rev = stream.last_frame_rev().map_or(1, |r| r.saturating_add(1));
     let au = if step_idx > 0 && step_idx.is_multiple_of(50) {
@@ -485,7 +515,10 @@ fn feed_hostile_input(
         }
         H264DecodeOutcome::NoPictureYet => counts.stream_none += 1,
         H264DecodeOutcome::NeedsKeyFrame => counts.stream_needs_key += 1,
-        H264DecodeOutcome::DecodeError(_) => counts.stream_err += 1,
+        H264DecodeOutcome::DecodeError(DeviceVideoError::InvalidBitstream) => {
+            counts.stream_refused_before_library += 1;
+        }
+        H264DecodeOutcome::DecodeError(_) => counts.stream_library_err += 1,
     }
 }
 
@@ -576,20 +609,48 @@ fn assert_recovery_mad(expected: &[u8], decoded: &DecodedRgbFrame, dims: (u32, u
     mad
 }
 
-fn assert_hostile_counts(counts: &HostileCounts, total_inputs: usize) -> usize {
-    let direct_reached_library = counts.direct_frame + counts.direct_none + counts.direct_err;
-    assert_eq!(direct_reached_library, total_inputs);
-    let stream_reached_library = counts.stream_frame + counts.stream_none + counts.stream_err;
-    assert_eq!(stream_reached_library + counts.stream_needs_key, total_inputs);
+const DIRECT_MIN_REACHED_PERCENT: usize = 90;
+const STREAM_MIN_REACHED_PERCENT: usize = 85;
+
+fn assert_hostile_counts(counts: &HostileCounts, total_inputs: usize) -> ReachedLibraryCounts {
+    let direct_reached_library = counts.direct_frame + counts.direct_none + counts.direct_library_err;
+    assert_eq!(
+        counts.direct_refused_before_library + direct_reached_library,
+        total_inputs
+    );
+    assert_eq!(
+        direct_reached_library, counts.inputs_with_start_code,
+        "every non-empty input with an Annex B start code must reach OpenH264 directly"
+    );
     assert!(
-        stream_reached_library * 10 >= total_inputs * 9,
-        "expected at least 90% of hostile inputs to reach OpenH264 through H264PanelDecodeStream, got {stream_reached_library}/{total_inputs}"
+        counts.direct_refused_before_library > 0,
+        "expected pre-library refusal path in OpenH264DeviceDecoder to be exercised"
+    );
+    assert!(
+        direct_reached_library * 100 >= total_inputs * DIRECT_MIN_REACHED_PERCENT,
+        "expected at least {DIRECT_MIN_REACHED_PERCENT}% of all hostile inputs to reach OpenH264 directly, got {direct_reached_library}/{total_inputs}"
+    );
+    let stream_reached_library = counts.stream_frame + counts.stream_none + counts.stream_library_err;
+    assert_eq!(
+        counts.stream_refused_before_library + stream_reached_library + counts.stream_needs_key,
+        total_inputs
+    );
+    assert!(
+        stream_reached_library * 100 >= total_inputs * STREAM_MIN_REACHED_PERCENT,
+        "expected at least {STREAM_MIN_REACHED_PERCENT}% of all hostile inputs to reach OpenH264 through H264PanelDecodeStream, got {stream_reached_library}/{total_inputs}"
     );
     assert!(
         counts.stream_needs_key > 0,
         "expected refusal path in H264PanelDecodeStream to be exercised"
     );
-    stream_reached_library
+    assert!(
+        counts.stream_refused_before_library > 0,
+        "expected pre-library refusal path through H264PanelDecodeStream to be exercised"
+    );
+    ReachedLibraryCounts {
+        direct: direct_reached_library,
+        stream: stream_reached_library,
+    }
 }
 
 fn verify_clean_recovery(
@@ -689,17 +750,21 @@ fn real_openh264_library_survives_20000_hostile_inputs_and_recovers() {
         (&large_rgb, &large_frames[0].data),
         (&small_rgb, &small_frames[0].data),
     );
-    let stream_reached_library = assert_hostile_counts(&counts, total_inputs);
+    let reached = assert_hostile_counts(&counts, total_inputs);
 
     eprintln!(
-        "openh264 hostile-input summary: seed={seed:#018x}, inputs={total_inputs}, direct(frame={}, none={}, err={}), stream(frame={}, none={}, needs_key={}, err={}, reached_library={stream_reached_library}), recovery_mad_720p=[{:.2}, {:.2}, {:.2}], recovery_mad_170x98=[{:.2}, {:.2}, {:.2}]",
+        "openh264 hostile-input summary: seed={seed:#018x}, inputs={total_inputs}, direct(frame={}, none={}, library_err={}, refused_before_library={}, reached_library={}), stream(frame={}, none={}, needs_key={}, library_err={}, refused_before_library={}, reached_library={}), recovery_mad_720p=[{:.2}, {:.2}, {:.2}], recovery_mad_170x98=[{:.2}, {:.2}, {:.2}]",
         counts.direct_frame,
         counts.direct_none,
-        counts.direct_err,
+        counts.direct_library_err,
+        counts.direct_refused_before_library,
+        reached.direct,
         counts.stream_frame,
         counts.stream_none,
         counts.stream_needs_key,
-        counts.stream_err,
+        counts.stream_library_err,
+        counts.stream_refused_before_library,
+        reached.stream,
         large_mad[0],
         large_mad[1],
         large_mad[2],
