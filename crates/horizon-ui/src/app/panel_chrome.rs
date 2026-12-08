@@ -5,20 +5,31 @@ use crate::theme;
 
 mod badges;
 pub(super) mod head;
+pub(super) mod mirror;
 mod status;
 mod titlebar;
+pub(super) mod tool;
 pub(super) mod view_toggle;
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 pub(super) use head::StaticLabelWidths;
 #[cfg(target_os = "linux")]
-pub(super) use head::{CAST_GLYPH_SIZE, CAST_ICON_LABEL_GAP, CAST_PAD_X, CastButtonSlot, cast_slot_to_screen};
+pub(super) use head::{CastButtonSlot, cast_slot_to_screen};
 pub(super) use head::{
     HeadLabelWidths, HeadLayout, HeadLayoutInput, PANEL_CORNER_RADIUS, PanelHead, panel_shows_view_tabs,
 };
 #[cfg(test)]
 pub(super) use head::{ROW1_HEIGHT, ROW2_HEIGHT};
+pub(super) use mirror::{
+    LINKED_MAX_TEXT_WIDTH, MirrorHeadInput, MirrorHeadLayout, MirrorItemSlot, ORIGIN_MAX_TEXT_WIDTH,
+    UPLOAD_MAX_TEXT_WIDTH,
+};
 pub(super) use titlebar::{TITLE_FONT_SIZE, panel_title_content_rect, show_inline_rename_editor};
+pub(super) use tool::{
+    HeadToolStyle, TOOL_FONT_SIZE, TOOL_PAD_X, TOOL_PASSIVE_PAD_X, head_tool_word_color, paint_device_glyph,
+    paint_fit_glyph, paint_head_tool, paint_head_tool_galley, paint_head_tool_truncated, paint_link_glyph,
+    paint_upload_glyph,
+};
 #[cfg(test)]
 pub(super) use view_toggle::segment_tooltip;
 pub(super) use view_toggle::{ViewToggleGalleyCache, ViewToggleRects, layout_view_toggle, show_view_toggle};
@@ -46,6 +57,8 @@ pub(super) struct PanelChrome<'a> {
     pub session_id: Option<&'a str>,
     /// Right edge of the row-2 view tabs (or `0.0` when there is no row 2).
     pub row2_tabs_right: f32,
+    /// Mirrored panel head items (`None` for local panels).
+    pub mirror: Option<MirrorHeadInput>,
 }
 
 pub(super) fn panel_chrome_accent(kind: PanelKind, workspace_accent: Option<Color32>) -> Color32 {
@@ -172,6 +185,7 @@ pub(super) fn paint_panel_chrome(
             history_width,
             show_cast: cfg!(target_os = "linux"),
             row2_tabs_right: chrome.row2_tabs_right,
+            mirror: chrome.mirror,
             static_widths,
         },
     );
@@ -292,6 +306,7 @@ mod tests {
                                 ssh_status_attempt,
                                 session_id: None,
                                 row2_tabs_right: 0.0,
+                                mirror: None,
                             };
                             painted_layout = Some(paint_panel_chrome(ui, &chrome, &mut label_widths));
                         })

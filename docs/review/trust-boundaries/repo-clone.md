@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/repo_clone.rs,crates/horizon-core/src/repo_clone/**"
+applyTo: "crates/horizon-core/src/repo_clone.rs,crates/horizon-core/src/repo_clone/**,crates/horizon-ui/src/dir_picker/github.rs,crates/horizon-ui/src/dir_picker/clone_step.rs"
 ---
 
 # Repository clone engine boundary
@@ -32,5 +32,11 @@ Read `docs/architecture/repo-clone.md` for the guarantees and limits.
   still resolves to that created path. Never remove a pre-existing folder.
 - Strip control characters and terminal escape sequences from error text and
   repository metadata before returning them.
+- In the **New workspace** picker (`crates/horizon-ui/src/dir_picker/`), run
+  `suggested_clone_root`, `gh` probes, repository lists, `check_destination`,
+  and `CloneJob` on worker threads only. Cancel any active `CloneJob`
+  non-blockingly when the person presses `Escape`, clicks **Cancel**, or closes
+  the picker. When Horizon exits, cancel the job and wait for its cleanup with
+  a time limit (`CloneJob::cancel_and_wait_for`), on each exit path.
 - Update `docs/architecture/repo-clone.md` and this file in the same change
   when a guarantee or limit changes.

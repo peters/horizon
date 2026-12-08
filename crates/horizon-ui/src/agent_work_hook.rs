@@ -4,8 +4,10 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use horizon_core::PanelKind;
-use horizon_core::agent_work::{HookInput, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_ROOT_ENV, WorkStore};
-use horizon_core::restart_drain::NoticeStore;
+use horizon_core::agent_work::{
+    HookInput, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_RESTORED_SESSION_ENV, WORK_ROOT_ENV, WorkStore,
+};
+use horizon_core::restart_drain::{NoticeStore, RESTART_CONTEXT};
 
 mod agy;
 
@@ -92,6 +94,7 @@ struct HookContext {
     panel: String,
     owner: String,
     kind: PanelKind,
+    restored_session: Option<String>,
 }
 
 impl HookContext {
@@ -107,12 +110,16 @@ impl HookContext {
         if !root.is_absolute() {
             return None;
         }
+        let restored_session = std::env::var(WORK_RESTORED_SESSION_ENV)
+            .ok()
+            .filter(|value| !value.is_empty());
         Some(Self {
             store: WorkStore::new(&root),
             root,
             panel: std::env::var(WORK_PANEL_ENV).ok()?,
             owner: std::env::var(WORK_OWNER_ENV).ok()?,
             kind,
+            restored_session,
         })
     }
 
@@ -149,12 +156,37 @@ impl HookContext {
             Applied::Subagent => return Ok(None),
         };
         let resume = self.resume_context(&input, now).map_err(|error| self.fail(error))?;
-        Ok(resume
+        let session_context = match (resume, self.restart_context(&input)) {
+            (Some(brief), Some(restart)) => Some(format!("{brief}\n\n{restart}")),
+            (Some(context), None) | (None, Some(context)) => Some(context),
+            (None, None) => None,
+        };
+        Ok(session_context
             .map(|context| HookOutput {
                 event: "SessionStart".to_owned(),
                 context,
             })
             .or_else(|| self.restart_notice(&input, now)))
+    }
+
+    /// Gives [`RESTART_CONTEXT`] one time when a restored Claude Code or Codex
+    /// launch resumes its saved session. A claim that fails gives `None` and
+    /// never changes the work evidence.
+    fn restart_context(&self, input: &HookInput) -> Option<String> {
+        if !matches!(self.kind, PanelKind::Claude | PanelKind::Codex) {
+            return None;
+        }
+        if input.event.hook_event_name != "SessionStart" || input.event.source.as_deref() != Some("resume") {
+            return None;
+        }
+        let expected_session = self.restored_session.as_deref()?;
+        if input.event.session_id != expected_session {
+            return None;
+        }
+        self.store
+            .claim_restart_context(&self.panel, &self.owner)
+            .ok()?
+            .then(|| RESTART_CONTEXT.to_owned())
     }
 
     /// Gives the pending restart notice of the home to each agent session one
@@ -293,6 +325,7 @@ mod tests {
             panel: "panel".into(),
             owner: "owner".into(),
             kind: PanelKind::Claude,
+            restored_session: None,
         };
         context
             .store
@@ -331,6 +364,7 @@ mod tests {
                 panel: "panel".into(),
                 owner: "owner".into(),
                 kind: PanelKind::Claude,
+                restored_session: None,
             }
         };
         assert!(wrong_owner.process(wrong_session.as_slice(), 3).is_err());
@@ -349,6 +383,7 @@ mod tests {
             panel: "panel".into(),
             owner: "owner".into(),
             kind: PanelKind::Claude,
+            restored_session: None,
         };
         context
             .store
@@ -419,6 +454,7 @@ mod tests {
             panel: "panel".into(),
             owner: "old".into(),
             kind: PanelKind::Claude,
+            restored_session: None,
         };
         context
             .store
@@ -501,6 +537,7 @@ mod tests {
             panel: "panel".into(),
             owner: "owner".into(),
             kind: PanelKind::Claude,
+            restored_session: None,
         };
         context
             .store
@@ -568,6 +605,7 @@ mod tests {
             panel: "panel".into(),
             owner: "owner".into(),
             kind: PanelKind::Pi,
+            restored_session: None,
         };
         context
             .store
@@ -631,6 +669,7 @@ mod tests {
             panel: "panel".into(),
             owner: "owner".into(),
             kind: PanelKind::Codex,
+            restored_session: None,
         };
         context
             .store
@@ -693,6 +732,7 @@ mod tests {
             panel: "panel".into(),
             owner: "owner".into(),
             kind: PanelKind::Agy,
+            restored_session: None,
         };
         context
             .store
@@ -735,5 +775,249 @@ mod tests {
         );
         assert_eq!(run("Stop", "c1", 1_400), None);
         assert_eq!(state().0, TurnState::Finished);
+    }
+
+    #[test]
+    fn restart_context_reaches_a_restored_claude_session_once_and_skips_other_events() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let transcript = temp.path().join("s1.jsonl");
+        std::fs::write(&transcript, "{}\n").expect("transcript");
+        let session_start = |session: &str, source: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "session_id": session,
+                "hook_event_name": "SessionStart",
+                "source": source,
+                "cwd": temp.path(),
+                "transcript_path": transcript,
+            }))
+            .expect("event")
+        };
+
+        let restored = HookContext {
+            root: temp.path().to_path_buf(),
+            store: WorkStore::new(temp.path()),
+            panel: "panel".into(),
+            owner: "owner-1".into(),
+            kind: PanelKind::Claude,
+            restored_session: Some("s1".into()),
+        };
+        restored
+            .store
+            .register_owner("panel", PanelKind::Claude, "owner-1", Some("s1"), temp.path())
+            .expect("register");
+
+        assert_eq!(
+            restored
+                .process(session_start("s1", "startup").as_slice(), 10)
+                .expect("startup"),
+            None,
+            "startup does not get restart context"
+        );
+        assert_eq!(
+            restored
+                .process(session_start("s1", "clear").as_slice(), 11)
+                .expect("clear"),
+            None,
+            "clear does not get restart context"
+        );
+        assert_eq!(
+            restored
+                .process(session_start("other-session", "resume").as_slice(), 12)
+                .expect("other session"),
+            None,
+            "another session ID does not get restart context"
+        );
+
+        let delivered = restored
+            .process(session_start("s1", "resume").as_slice(), 13)
+            .expect("resume")
+            .expect("restart context delivered");
+        assert_eq!(delivered.event, "SessionStart");
+        assert_eq!(delivered.context, RESTART_CONTEXT);
+        assert_eq!(
+            restored
+                .process(session_start("s1", "resume").as_slice(), 14)
+                .expect("repeat"),
+            None,
+            "a later resume in the same launch gets no output"
+        );
+        assert!(
+            restored.store.read("panel").expect("health stays valid").is_some(),
+            "the claim marker does not invalidate launch health"
+        );
+
+        let not_restored = HookContext {
+            root: temp.path().to_path_buf(),
+            store: WorkStore::new(temp.path()),
+            panel: "panel-2".into(),
+            owner: "owner-2".into(),
+            kind: PanelKind::Claude,
+            restored_session: None,
+        };
+        not_restored
+            .store
+            .register_owner("panel-2", PanelKind::Claude, "owner-2", Some("s2"), temp.path())
+            .expect("register");
+        assert_eq!(
+            not_restored
+                .process(session_start("s2", "resume").as_slice(), 15)
+                .expect("not restored"),
+            None,
+            "a launch without the restored mark gets no output"
+        );
+
+        let pi = HookContext {
+            root: temp.path().to_path_buf(),
+            store: WorkStore::new(temp.path()),
+            panel: "panel-pi".into(),
+            owner: "owner-pi".into(),
+            kind: PanelKind::Pi,
+            restored_session: Some("s-pi".into()),
+        };
+        pi.store
+            .register_owner("panel-pi", PanelKind::Pi, "owner-pi", Some("s-pi"), temp.path())
+            .expect("register");
+        assert_eq!(
+            pi.process(session_start("s-pi", "resume").as_slice(), 16).expect("pi"),
+            None,
+            "Pi is out of scope for restart context"
+        );
+    }
+
+    #[test]
+    fn restart_context_combines_with_resume_brief_when_both_apply() {
+        use horizon_core::agent_work::{SuspendRecord, TranscriptSnapshot, TurnState};
+
+        let temp = tempfile::tempdir().expect("fixture");
+        let store = WorkStore::new(temp.path());
+        let old = HookContext {
+            root: temp.path().to_path_buf(),
+            store: store.clone(),
+            panel: "panel".into(),
+            owner: "old".into(),
+            kind: PanelKind::Claude,
+            restored_session: None,
+        };
+        store
+            .register_owner("panel", PanelKind::Claude, "old", Some("session"), temp.path())
+            .expect("old owner");
+        let path = temp.path().join("transcript.jsonl");
+        std::fs::write(&path, "{}\n").expect("transcript");
+        let event = |name: &str, source: &str| {
+            serde_json::to_vec(&serde_json::json!({
+                "session_id": "session",
+                "prompt_id": "prompt",
+                "hook_event_name": name,
+                "source": source,
+                "cwd": temp.path(),
+                "transcript_path": path,
+            }))
+            .expect("event")
+        };
+        old.process(event("UserPromptSubmit", "").as_slice(), 10)
+            .expect("prompt");
+        store
+            .save_handoff(
+                "old",
+                SuspendRecord {
+                    kind: PanelKind::Claude,
+                    before_cancel: Some(TranscriptSnapshot {
+                        bytes: 1,
+                        tail_sha256: [0; 32],
+                        state: TurnState::Working,
+                    }),
+                    panel_local_id: "panel".into(),
+                    session_id: "session".into(),
+                    prompt_id: "prompt".into(),
+                    generation: 1,
+                    suspended_at_millis: 11,
+                    cwd: temp.path().to_str().expect("cwd").into(),
+                    repo_fingerprint: None,
+                    final_transcript: None,
+                    cancelled_by_horizon: true,
+                },
+            )
+            .expect("handoff");
+
+        store
+            .register_owner("panel", PanelKind::Claude, "new", Some("session"), temp.path())
+            .expect("new owner");
+        let restored = HookContext {
+            root: temp.path().to_path_buf(),
+            store,
+            panel: "panel".into(),
+            owner: "new".into(),
+            kind: PanelKind::Claude,
+            restored_session: Some("session".into()),
+        };
+        let output = restored
+            .process(event("SessionStart", "resume").as_slice(), 20)
+            .expect("resume")
+            .expect("combined context");
+        assert_eq!(output.event, "SessionStart");
+        let (brief, restart) = output
+            .context
+            .split_once("\n\n")
+            .expect("brief and restart text separated by a blank line");
+        assert!(brief.contains("Unix time 11 ms"));
+        assert_eq!(restart, RESTART_CONTEXT);
+        assert_eq!(
+            restored
+                .process(event("SessionStart", "resume").as_slice(), 21)
+                .expect("repeat"),
+            None
+        );
+    }
+
+    #[test]
+    fn restart_context_works_for_codex_session_start_resume_once() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let context = HookContext {
+            root: temp.path().to_path_buf(),
+            store: WorkStore::new(temp.path()),
+            panel: "panel".into(),
+            owner: "owner".into(),
+            kind: PanelKind::Codex,
+            restored_session: Some("019a-thread".into()),
+        };
+        context
+            .store
+            .register_owner("panel", PanelKind::Codex, "owner", Some("019a-thread"), temp.path())
+            .expect("register");
+        let run = |extra: serde_json::Value, at: i64| {
+            let mut event = serde_json::json!({
+                "session_id": "019a-thread",
+                "hook_event_name": "SessionStart",
+                "cwd": temp.path(),
+                "transcript_path": null,
+                "model": "gpt-5",
+                "permission_mode": "default",
+            });
+            if let (Some(event), Some(extra)) = (event.as_object_mut(), extra.as_object()) {
+                event.extend(extra.clone());
+            }
+            context
+                .process(serde_json::to_vec(&event).expect("event").as_slice(), at)
+                .expect("hook succeeds")
+        };
+
+        assert_eq!(
+            run(serde_json::json!({"source": "resume", "agent_id": "a1"}), 10),
+            None,
+            "a Codex subagent does not claim or receive restart context"
+        );
+        assert_eq!(
+            run(serde_json::json!({"source": "startup"}), 11),
+            None,
+            "startup does not get restart context"
+        );
+        let delivered = run(serde_json::json!({"source": "resume"}), 12).expect("Codex restart context");
+        assert_eq!(delivered.event, "SessionStart");
+        assert_eq!(delivered.context, RESTART_CONTEXT);
+        assert_eq!(
+            run(serde_json::json!({"source": "resume"}), 13),
+            None,
+            "one time per launch"
+        );
     }
 }

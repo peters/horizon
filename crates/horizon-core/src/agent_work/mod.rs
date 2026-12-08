@@ -48,16 +48,18 @@ pub const WORK_PANEL_ENV: &str = "HORIZON_WORK_PANEL";
 pub const WORK_OWNER_ENV: &str = "HORIZON_WORK_OWNER";
 pub const WORK_KIND_ENV: &str = "HORIZON_WORK_KIND";
 pub const WORK_EXECUTABLE_ENV: &str = "HORIZON_WORK_EXECUTABLE";
+pub const WORK_RESTORED_SESSION_ENV: &str = "HORIZON_WORK_RESTORED_SESSION";
 pub const HOOK_COMMAND: &str = "\"${HORIZON_WORK_EXECUTABLE}\" --agent-work-hook";
 pub const HOOK_SHELL: &str = "bash";
 /// The Pi extension of the work plugin, relative to the plugin folder.
 pub const PI_EXTENSION_FILE: &str = "pi/horizon-work.ts";
-pub(crate) const WORK_ENV_KEYS: [&str; 5] = [
+pub(crate) const WORK_ENV_KEYS: [&str; 6] = [
     WORK_ROOT_ENV,
     WORK_PANEL_ENV,
     WORK_OWNER_ENV,
     WORK_KIND_ENV,
     WORK_EXECUTABLE_ENV,
+    WORK_RESTORED_SESSION_ENV,
 ];
 
 #[cfg(all(test, unix))]

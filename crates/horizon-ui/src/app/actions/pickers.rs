@@ -12,6 +12,8 @@ use super::PresetPickerAction;
 use super::support::{preset_panel_options, preset_picker_heading, render_grouped_preset_rows};
 
 const CHECKOUT_CACHE_TTL: Duration = Duration::from_secs(60);
+/// Longest wait at exit for a running clone to stop `git` and remove its folder.
+const CLONE_EXIT_WAIT: Duration = Duration::from_secs(2);
 
 impl HorizonApp {
     pub(in crate::app) fn flush_recent_folder_events(&mut self) {
@@ -37,6 +39,17 @@ impl HorizonApp {
         }
     }
 
+    /// Closes the picker before the process exits. A running clone is
+    /// cancelled and waited for within a bound, because the exit ends the
+    /// worker thread that would stop `git` and remove the partial folder.
+    pub(in crate::app) fn close_dir_picker_for_exit(&mut self) {
+        if let Some(mut picker) = self.dir_picker.take()
+            && !picker.cancel_clone_and_wait(CLONE_EXIT_WAIT)
+        {
+            tracing::warn!("clone cleanup did not finish before exit; a partial folder can remain");
+        }
+    }
+
     pub(in crate::app) fn preset_picker_rect(&self, ctx: &Context) -> Option<Rect> {
         self.pending_preset_pick?;
         ctx.memory(|memory| memory.area_rect(Id::unique("canvas_preset_picker")))
@@ -50,6 +63,16 @@ impl HorizonApp {
         let action = picker.show(ctx);
         if let Some(result) = picker.take_completed_checkout_search() {
             self.checkout_cache.update(result);
+        }
+        let github_updates = picker.take_github_updates();
+        if let Some(status) = github_updates.status {
+            self.github_repo_cache.record_status(status);
+        }
+        if let Some(list_result) = github_updates.list_result {
+            self.github_repo_cache.record_list(list_result);
+        }
+        if let Some(destination) = github_updates.completed_clone_destination {
+            self.github_repo_cache.record_clone_completed(&destination);
         }
 
         match action {
@@ -91,6 +114,7 @@ impl HorizonApp {
             open_dirs,
             cached_checkouts,
             checkout_search,
+            self.github_repo_cache.snapshot(),
             Some(ctx.clone()),
         ));
     }

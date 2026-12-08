@@ -301,6 +301,12 @@ Notes:
   Claude Code panel with **Continue work after restart** on then gets the
   same prompt as the seed of its resumed session (Linux only, default
   command).
+- Whenever Horizon restarts and starts an observed Claude Code or Codex panel
+  again during a restore (not kept in a holder), its `SessionStart` work hook
+  adds one context message telling the session that background subagents,
+  background shell commands, monitors and workflows of the old process stopped.
+  It adds context only and starts no turn, so idle sessions stay idle. This
+  does not require **Continue work after restart**.
 - Away devices that show the board of the home see the pending restart:
   `Restarts in N min` in the Device Sync chip, and the deadline and reason in
   the Device Sync window. It clears when the home restarts or the request is

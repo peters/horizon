@@ -158,8 +158,9 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
 
    Result: A card in the lower right corner of the panel shows
    `Sending to the home` and a row for `photo.png` with a percentage that
-   increases and a bar. The title bar of the panel shows a chip with
-   `Sending 1 of 1` and a percentage, and a line below the title bar grows.
+   increases and a bar. The title bar of the panel shows a plain upload glyph
+   with `Sending 1 of 1` and a percentage, and a 2 px progress line below the
+   head grows.
    Then the card shows `1 file is on the home` and the size, the panel shows
    a second path on the home, and the card closes in approximately 4
    seconds.
@@ -171,8 +172,8 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
 
    Result: The card shows one row for each file: `Waiting`, then a
    percentage, then the size and a green mark. The card counts the files that
-   are on the home, for example `1 of 3`, and the chip in the title bar
-   shows, for example, `Sending 2 of 3`. Then the card shows
+   are on the home, for example `1 of 3`, and the upload indicator in the title
+   bar shows, for example, `Sending 2 of 3`. Then the card shows
    `3 files are on the home` and the panel shows three paths on the
    home with one space between them and one space at the end. One path ends
    with `.pdf`.

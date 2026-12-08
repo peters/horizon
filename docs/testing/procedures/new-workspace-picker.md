@@ -13,17 +13,17 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves that the **New workspace** picker shows recent folders
-first, finds local Git repositories by folder name and remote name in the
-**ON THIS COMPUTER** section, filters recent and local folders, keeps path
-completion, opens an empty workspace, persists recent folders across restarts,
-handles deleted folders, and renders cleanly in dark and light themes.
+first, finds local Git repositories in **ON THIS COMPUTER**, lists GitHub
+repositories in **GITHUB**, clones a GitHub repository or a pasted Git URL,
+keeps path completion, opens an empty workspace, persists recent folders across
+restarts, handles deleted folders, and renders cleanly in dark and light themes.
 
 ## 2. Applicability
 
 - Candidate: desktop `horizon` builds from this change.
 - Platforms: Linux and macOS.
-- This procedure does not test: GitHub repository search, Git clone, or remote
-  home workspaces.
+- This procedure does not test: remote home workspaces or live network access
+  to GitHub.
 
 ## 4. Equipment and preconditions
 
@@ -211,9 +211,129 @@ handles deleted folders, and renders cleanly in dark and light themes.
    Result: `pw-site` now appears under **RECENT** and does not appear a second
    time under **ON THIS COMPUTER** or **FOLDERS**.
 
+### 6.10 NWP-10 - GITHUB section and status lines
+
+1. Start Horizon with `PATH` that has no `gh` program.
+
+   Result: Horizon opens in the isolated home.
+
+2. Open **New workspace** and type `billing`.
+
+   Result: The **GITHUB** section appears last, after **FOLDERS**. It shows the
+   dim line
+   `Install GitHub CLI (gh) to list your repositories, or paste a Git URL.`.
+
+3. Quit Horizon. Put a fake `gh` script on `PATH` in `$DEMO/bin/gh` whose
+   `auth status` command exits with code `1` and writes
+   `You are not logged into any GitHub hosts.`. Start Horizon and open
+   **New workspace**. Type `billing`.
+
+   Result: The **GITHUB** section shows the dim line
+   `Sign in with \`gh auth login\` to list your repositories, or paste a Git URL.`.
+
+4. Quit Horizon. Replace `$DEMO/bin/gh` with a script that succeeds for
+   `auth status`, prints `https` for `config get git_protocol`, and prints JSON
+   with two repositories (`acme/parking-web` and `acme/billing-api`) for
+   `api`. Start Horizon, open **New workspace**, and leave the field empty.
+
+   Result: No **GITHUB** section appears on an empty field.
+
+5. Type `billing`.
+
+   Result: The **GITHUB** section appears after **FOLDERS** and shows
+   `acme/billing-api` with its description and flags. `acme/parking-web` is not
+   in **GITHUB** because `~/code/clients/pw-site` already has a checkout of it.
+
+### 6.11 NWP-11 - Clone a GitHub repository and open it
+
+1. Create a local bare repository in `$DEMO/remotes/billing-api.git` with one
+   commit on `main`. Add this section to `$DEMO/.gitconfig`:
+
+   ```ini
+   [url "/tmp/wsp-recents-demo/remotes/"]
+   	insteadOf = https://github.com/acme/
+   ```
+
+   Result: `git clone https://github.com/acme/billing-api.git` reads from the
+   local bare repository with no network access.
+
+2. Open **New workspace**, type `billing`, move to `acme/billing-api`, and push
+   `Enter`.
+
+   Result: The same modal card switches to the clone confirm view. It shows the
+   title `Clone acme/billing-api`, the editable destination path
+   `$DEMO/github/billing-api`, and the enabled **Clone** button.
+
+3. Push `Enter`.
+
+   Result: The card shows clone progress, then opens a new workspace in
+   `$DEMO/github/billing-api` and closes the picker.
+
+4. Open **New workspace** again and type `billing`.
+
+   Result: `billing-api` appears under **RECENT** and is no longer in
+   **GITHUB**.
+
+### 6.12 NWP-12 - Destination that already exists
+
+1. Open **New workspace**, type `https://github.com/acme/billing-api`, and push
+   `Enter`.
+
+   Result: The clone confirm view opens with destination
+   `$DEMO/github/billing-api`. The reason line tells you that this repository is
+   already cloned there, and the primary button says **Open existing folder**.
+
+2. Change the destination path to `$DEMO/Documents/design-notes` (or another
+   non-empty folder that is not a checkout of `acme/billing-api`).
+
+   Result: The reason line tells you that the folder exists and is not empty.
+   The primary button stays disabled.
+
+3. Push `Escape`.
+
+   Result: The picker returns to the list with the query kept.
+
+### 6.13 NWP-13 - Cancel during a clone
+
+1. Put a `git` wrapper on `PATH` before the real `git` that sleeps for 4
+   seconds and then runs the real `git`. Start Horizon, open **New workspace**,
+   type `https://github.com/acme/billing-api`, and push `Enter`.
+
+   Result: The clone confirm view opens.
+
+2. Edit the destination path to `$DEMO/github/billing-cancel-test` and push
+   `Enter`.
+
+   Result: The card shows `Cloning acme/billing-api` and the **Cancel** button.
+
+3. Push `Escape` while the clone runs.
+
+   Result: The clone stops at once and the picker returns to the list.
+   `$DEMO/github/billing-cancel-test` does not remain on disk.
+
+4. Push `Enter` on the clone row again, edit the destination path to
+   `$DEMO/github/billing-exit-test` and push `Enter`. While the clone runs,
+   close the Horizon window.
+
+   Result: Horizon closes in less than 5 seconds.
+   `$DEMO/github/billing-exit-test` does not remain on disk, and no process of
+   the `git` wrapper continues.
+
+### 6.14 NWP-14 - Pasted Git URL without gh
+
+1. Start Horizon with `PATH` that has no `gh` program. Open **New workspace**
+   and paste `https://github.com/acme/billing-api`.
+
+   Result: The row `Clone acme/billing-api` appears first in the list even
+   without `gh`.
+
+2. Push `Enter`.
+
+   Result: The clone confirm view opens for `acme/billing-api`.
+
 ## 7. Pass criteria
 
-- Tasks `NWP-1` through `NWP-9` produce their expected results.
+- Tasks `NWP-1` through `NWP-14` produce their expected results.
 - **Select terminal directory** (`AddPanel`) and **New workspace on home**
   (`HomeWorkspace`) keep their previous headings and behavior.
 - No errors or panics appear in the Horizon log.

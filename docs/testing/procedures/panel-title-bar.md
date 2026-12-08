@@ -18,7 +18,7 @@ This procedure proves that the panel head renders and behaves as specified in bo
 
 - Candidate: desktop builds of Horizon on Linux and macOS.
 - Platforms: Linux (includes Cast control) and macOS (omits Cast control).
-- This procedure does not test: Details drawer, project labels, local Fit button, or mirror chip restyling.
+- This procedure does not test: Details drawer, project labels, or local Fit button.
 
 ## 3. Equipment and preconditions
 
@@ -98,7 +98,7 @@ This procedure proves that the panel head renders and behaves as specified in bo
 
 1. Connect to a synced home and view a mirrored agent panel in `Needs you` and `Working` states.
 
-   Result: The mirrored panel shows one unified status element in row 1 (never two). The origin chip, Fit chip, upload chip, and linked pill sit in row 1 left of the status and never overlap it. An active upload paints its 2 px progress line along the bottom edge of the head.
+   Result: The mirrored panel shows one unified status element in row 1 (never two). The origin device glyph and name, the Fit tool, the upload indicator, and the linked tool sit in row 1 left of the status as plain frameless tools separated by the tools gap and never overlap the status, tools, title, or close button. When space runs out, words drop before glyphs in the order: upload word, Fit word, origin name, then linked word. An active upload paints its 2 px progress line along the bottom edge of the head.
 
 ## 6. Pass criteria
 

@@ -14,7 +14,10 @@ use horizon_core::PanelId;
 
 use super::{FileRow, MAX_FILES_PER_DROP, RowState, Tone};
 use crate::app::HorizonApp;
-use crate::app::panel_chrome::PanelHead;
+use crate::app::panel_chrome::{
+    HeadToolStyle, MirrorItemSlot, PanelHead, TOOL_PASSIVE_PAD_X, head_tool_word_color, paint_head_tool_truncated,
+    paint_upload_glyph,
+};
 use crate::theme;
 
 const CARD_WIDTH: f32 = 380.0;
@@ -90,33 +93,38 @@ impl HorizonApp {
         }
     }
 
-    /// Paint the chip of a drop in row 1 of its panel head, left of `right_edge`, and the progress line below
-    /// the panel head. Returns the right edge for the next chip.
+    /// Returns the short upload progress text and active percentage (if sending)
+    /// for a mirrored panel head.
+    pub(in crate::app) fn mirror_upload_head_status(&self, id: PanelId) -> Option<(String, Option<u64>)> {
+        let uploads = &self.sync.file_uploads;
+        if let Some(job) = uploads.jobs.front().filter(|job| job.panel_id == id) {
+            let (_, percent) = job.progress();
+            let (count, current) = (job.rows.len(), job.saved.len() + 1);
+            Some((
+                format!("Sending {} of {count} · {percent} %", current.min(count)),
+                Some(percent),
+            ))
+        } else {
+            uploads
+                .ended
+                .as_ref()
+                .filter(|ended| ended.panel_id == id && ended.tone == Tone::Done)
+                .map(|ended| (ended.title.clone(), None))
+        }
+    }
+
+    /// Paints the upload progress line along the bottom of the head and the
+    /// plain upload glyph + text inside `slot`.
     pub(in crate::app) fn paint_mirror_upload_chip(
         &self,
         ui: &Ui,
         id: PanelId,
         head: PanelHead,
-        right_edge: f32,
-    ) -> f32 {
-        let uploads = &self.sync.file_uploads;
-        let (text, percent) = if let Some(job) = uploads.jobs.front().filter(|job| job.panel_id == id) {
-            let (_, percent) = job.progress();
-            let (count, current) = (job.rows.len(), job.saved.len() + 1);
-            (
-                format!("Sending {} of {count} · {percent} %", current.min(count)),
-                Some(percent),
-            )
-        } else if let Some(ended) = uploads
-            .ended
-            .as_ref()
-            .filter(|ended| ended.panel_id == id && ended.tone == Tone::Done)
-        {
-            (ended.title.clone(), None)
-        } else {
-            return right_edge;
+        slot: Option<MirrorItemSlot>,
+    ) {
+        let Some((text, percent)) = self.mirror_upload_head_status(id) else {
+            return;
         };
-        let row1 = head.row1;
         let painter = ui.painter_at(head.head_rect.expand2(Vec2::new(0.0, 2.0)));
         if let Some(percent) = percent {
             let line = Rect::from_min_size(
@@ -125,41 +133,43 @@ impl HorizonApp {
             );
             painter.rect_filled(line, 0.0, theme::ACCENT());
         }
-        let tint = if percent.is_some() {
-            theme::ACCENT()
-        } else {
-            theme::PALETTE_GREEN()
+        let Some(slot) = slot else {
+            return;
         };
-        let color = theme::blend(theme::FG(), tint, 0.35);
-        let galley = painter.layout_no_wrap(text.clone(), FontId::proportional(10.0), color);
-        let width = galley.size().x + if percent.is_some() { 26.0 } else { 14.0 };
-        let left = right_edge - width;
-        if left < row1.min.x + 64.0 {
-            return right_edge;
+        let resp = ui.interact(
+            slot.rect,
+            ui.make_persistent_id(("sync_upload_chip", id.0)),
+            Sense::hover(),
+        );
+        resp.widget_info(|| WidgetInfo::labeled(Role::Status, true, text.as_str()));
+        if resp.hovered() {
+            resp.on_hover_text(text.as_str());
         }
-        let chip = Rect::from_min_size(Pos2::new(left, row1.center().y - 9.0), Vec2::new(width, 18.0));
-        ui.interact(chip, ui.make_persistent_id(("sync_upload_chip", id.0)), Sense::hover())
-            .widget_info(|| WidgetInfo::labeled(Role::Status, true, text.as_str()));
-        let mut text_left = chip.min.x + 7.0;
-        if percent.is_some() {
-            painter.rect_filled(chip, 5, theme::blend(theme::PANEL_BG_ALT(), tint, 0.18));
-            painter.rect_stroke(chip, 5, Stroke::new(1.0, theme::alpha(tint, 150)), StrokeKind::Inside);
-            // One pulse in each second.
+        let done = percent.is_none();
+        let semantic = if done { theme::PALETTE_GREEN() } else { theme::ACCENT() };
+        let glyph_color = if done {
+            semantic
+        } else {
+            // One gentle pulse in each second while sending.
             let phase = second_phase(ui);
             let strength = 0.775 - 0.225 * (phase * TAU).cos();
-            painter.circle_filled(
-                Pos2::new(chip.min.x + 9.0, chip.center().y),
-                3.0,
-                tint.gamma_multiply(strength),
-            );
-            text_left = chip.min.x + 19.0;
-        }
-        painter.galley(
-            Pos2::new(text_left, chip.center().y - galley.size().y * 0.5),
-            galley,
-            color,
+            semantic.gamma_multiply(strength)
+        };
+        let word_color = head_tool_word_color(semantic);
+        paint_head_tool_truncated(
+            &ui.painter_at(head.row1),
+            slot.rect,
+            HeadToolStyle {
+                scale: 1.0,
+                pad_x: TOOL_PASSIVE_PAD_X,
+                show_word: slot.show_word,
+                bg_fill: None,
+                glyph_color,
+                word_color,
+            },
+            Some(text.as_str()),
+            |p, rect, color| paint_upload_glyph(p, rect, done, color),
         );
-        chip.min.x - 6.0
     }
 
     /// The panel takes dropped files for its home, so the drop highlight shows the hint.

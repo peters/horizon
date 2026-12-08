@@ -405,6 +405,9 @@ impl HorizonApp {
                     interactive,
                 );
 
+                // Compute mirror head inputs before borrowing the board (zero work for local panels).
+                let mirror_input = self.prepare_mirror_head_input(ui, panel_id);
+
                 // Compute display_title and the session badge from the board on demand.
                 let panel = self.board.panel(panel_id);
                 let display_title = if snapshot.is_renaming {
@@ -436,6 +439,7 @@ impl HorizonApp {
                     ssh_status_attempt: snapshot.ssh_status_attempt,
                     session_id,
                     row2_tabs_right: view_toggle_rects.map_or(0.0, ViewToggleRects::right_edge),
+                    mirror: mirror_input,
                 };
                 let head_layout = paint_panel_chrome(ui, &chrome, &mut self.panel_render_caches.head_label_widths);
                 #[cfg(target_os = "linux")]
@@ -484,13 +488,7 @@ impl HorizonApp {
                     outcome.request_focus();
                 }
 
-                self.paint_sync_panel_overlays(
-                    ui,
-                    panel_id,
-                    rects.panel,
-                    rects.head,
-                    head_layout.mirror_chips_right_edge,
-                );
+                self.paint_sync_panel_overlays(ui, panel_id, rects.panel, rects.head, head_layout.mirror);
                 if snapshot.is_local_waiting {
                     brief_chrome::paint_waiting_panel_outline(ui, rects.panel);
                 }

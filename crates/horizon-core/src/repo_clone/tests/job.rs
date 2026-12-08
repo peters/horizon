@@ -264,6 +264,66 @@ fn cancel_and_wait_kills_process_group_removes_folder_and_sends_cancelled() {
 
 #[cfg(unix)]
 #[test]
+fn bounded_cancel_reports_a_timeout_then_finishes_cleanup_within_a_longer_bound() {
+    use crate::process::is_alive;
+
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dest = temp.path().join("exit-dest");
+    let pid_file = temp.path().join("exit.pid");
+    // The script ignores SIGTERM, so cleanup needs the grace period and then SIGKILL.
+    let fake_git = write_executable_script(
+        temp.path(),
+        "fake-git-exit",
+        &format!(
+            "#!/bin/sh\ntrap '' TERM\nmkdir -p \"{}\"\nsleep 30 &\necho $! > \"{}\"\nwait\n",
+            dest.display(),
+            pid_file.display()
+        ),
+    );
+
+    let source = CloneSource::from_parts("github.com", "acme", "parking-web", CloneTransport::Https).expect("source");
+    let mut job = CloneJob::start_with_options(
+        source,
+        dest.clone(),
+        CloneJobOptions {
+            git_program: Some(fake_git),
+            ..CloneJobOptions::default()
+        },
+    );
+    wait_for_file(&pid_file, Duration::from_secs(2));
+    assert!(dest.exists(), "fake git should have created destination");
+
+    let start = Instant::now();
+    assert!(
+        !job.cancel_and_wait_for(Duration::from_millis(20)),
+        "a wait shorter than the grace period must report a timeout"
+    );
+    assert!(
+        start.elapsed() < Duration::from_millis(150),
+        "the short wait must stay bounded"
+    );
+
+    assert!(
+        job.cancel_and_wait_for(Duration::from_secs(5)),
+        "the worker must finish cleanup within the longer bound"
+    );
+    assert!(
+        !dest.exists(),
+        "bounded cancel must remove the folder that the job created"
+    );
+    if let Ok(content) = fs::read_to_string(&pid_file)
+        && let Ok(pid) = content.trim().parse::<u32>()
+    {
+        assert!(!is_alive(pid), "child pid {pid} must be dead after the bounded cancel");
+    }
+    assert!(
+        job.cancel_and_wait_for(Duration::ZERO),
+        "a finished job reports success at once"
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn drop_and_cancel_do_not_block_caller_while_worker_cleans_up() {
     use crate::process::is_alive;
 
