@@ -8,9 +8,13 @@ use crate::board::{Board, MAX_PENDING_RECENT_FOLDER_EVENTS, RecentFolderEvent};
 use crate::horizon_home::HorizonHome;
 
 use super::git_head::MAX_GIT_HEAD_BYTES;
+use super::sections::{
+    FolderCandidate, MAX_RECENT_EMPTY_QUERY, PickerRow, build_workspace_picker_sections, format_recent_meta,
+    format_relative_time,
+};
 use super::{
-    MAX_RECENT_FOLDERS, MAX_RECENT_FOLDERS_BYTES, RecentFoldersError, RecentFoldersStore, RecentFoldersWorker,
-    read_git_branch, recent_folders_path_for,
+    MAX_RECENT_FOLDERS, MAX_RECENT_FOLDERS_BYTES, RecentFolder, RecentFolderSnapshot, RecentFoldersError,
+    RecentFoldersStore, RecentFoldersWorker, read_git_branch, recent_folders_path_for,
 };
 
 #[test]
@@ -287,4 +291,94 @@ fn board_recent_folder_event_queue_is_bounded_and_merges_duplicates() {
         merged,
         vec![RecentFolderEvent::Used(dir_b), RecentFolderEvent::Closed(dir_a)]
     );
+}
+
+#[test]
+fn sections_cover_empty_name_path_dedupe_and_open_now() {
+    let now = 10_000_000_u64;
+    let mut recents = Vec::new();
+    for index in 0..10_u64 {
+        recents.push(RecentFolderSnapshot {
+            entry: RecentFolder {
+                path: PathBuf::from(format!("/work/repo-{index}")),
+                name: format!("repo-{index}"),
+                last_used_secs: now - index * 3_600,
+            },
+            branch: (index == 0).then(|| "main".to_string()),
+        });
+    }
+    let folders = vec![
+        FolderCandidate {
+            path: PathBuf::from("/work/repo-0"),
+            is_project: true,
+        },
+        FolderCandidate {
+            path: PathBuf::from("/work/extra-dir"),
+            is_project: false,
+        },
+    ];
+    let open = vec![PathBuf::from("/work/repo-0")];
+
+    // Empty query: RECENT capped at 8, FOLDERS deduped against shown recents.
+    let empty_sections = build_workspace_picker_sections("", &recents, &folders, &open, now);
+    assert_eq!(empty_sections.len(), 2);
+    assert_eq!(empty_sections[0].label, Some("RECENT"));
+    assert_eq!(empty_sections[0].rows.len(), MAX_RECENT_EMPTY_QUERY);
+    assert_eq!(empty_sections[1].label, Some("FOLDERS"));
+    assert_eq!(empty_sections[1].rows.len(), 1);
+    assert_eq!(empty_sections[1].rows[0].path(), Path::new("/work/extra-dir"));
+
+    match &empty_sections[0].rows[0] {
+        PickerRow::Recent { meta, is_open, .. } => {
+            assert!(*is_open);
+            assert_eq!(meta, "main · open now");
+        }
+        PickerRow::Folder { .. } => panic!("expected recent row"),
+    }
+
+    // Name query: matches all words across name/path and dedupes FOLDERS.
+    let name_sections = build_workspace_picker_sections("work repo-0", &recents, &folders, &open, now);
+    assert_eq!(name_sections.len(), 2);
+    assert_eq!(name_sections[0].label, Some("RECENT"));
+    assert_eq!(name_sections[0].rows.len(), 1);
+    assert_eq!(name_sections[0].rows[0].path(), Path::new("/work/repo-0"));
+    assert_eq!(name_sections[1].label, Some("FOLDERS"));
+    assert_eq!(name_sections[1].rows.len(), 1);
+    assert_eq!(name_sections[1].rows[0].path(), Path::new("/work/extra-dir"));
+
+    // Path query: single untitled section with folder results only.
+    let path_sections = build_workspace_picker_sections("/work/", &recents, &folders, &open, now);
+    assert_eq!(path_sections.len(), 1);
+    assert_eq!(path_sections[0].label, None);
+    assert_eq!(path_sections[0].rows.len(), 2);
+}
+
+#[test]
+fn relative_time_and_meta_cover_all_boundaries() {
+    let now = 100_000_000_u64;
+    assert_eq!(format_relative_time(now, now + 30), "just now");
+    assert_eq!(format_relative_time(now, now), "just now");
+    assert_eq!(format_relative_time(now, now - 59), "just now");
+    assert_eq!(format_relative_time(now, now - 60), "1 min ago");
+    assert_eq!(format_relative_time(now, now - 59 * 60), "59 min ago");
+    assert_eq!(format_relative_time(now, now - 3_600), "1 h ago");
+    assert_eq!(format_relative_time(now, now - 23 * 3_600), "23 h ago");
+    assert_eq!(format_relative_time(now, now - 86_400), "1 d ago");
+    assert_eq!(format_relative_time(now, now - 2 * 86_400), "2 d ago");
+    assert_eq!(format_relative_time(now, now - 6 * 86_400), "6 d ago");
+    assert_eq!(format_relative_time(now, now - 7 * 86_400), "1 week ago");
+    assert_eq!(format_relative_time(now, now - 21 * 86_400), "3 weeks ago");
+    assert_eq!(format_relative_time(now, now - 30 * 86_400), "1 month ago");
+    assert_eq!(format_relative_time(now, now - 75 * 86_400), "2 months ago");
+
+    assert_eq!(
+        format_recent_meta(Some("main"), true, now - 500, now),
+        "main · open now"
+    );
+    assert_eq!(format_recent_meta(None, true, now - 500, now), "open now");
+    assert_eq!(
+        format_recent_meta(Some("fix/invoice-dates"), false, now - 2 * 86_400, now),
+        "fix/invoice-dates · 2 d ago"
+    );
+    assert_eq!(format_recent_meta(None, false, now - 21 * 86_400, now), "3 weeks ago");
 }

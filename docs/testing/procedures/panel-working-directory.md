@@ -112,7 +112,7 @@ panel cannot start and asks for a directory instead.
 
 2. Select **Pi cwd demo**.
 
-   Result: The **Select workspace directory** picker opens.
+   Result: The **New workspace** picker opens.
 
 3. Select `~/youpark.no`.
 

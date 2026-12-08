@@ -1,0 +1,199 @@
+---
+procedure: new-workspace-picker
+feature: New workspace picker with recent folders
+platforms: [linux, macos]
+cost: none
+destructive: no
+secrets: none
+owner: peters
+---
+
+# New workspace picker test procedure
+
+## 1. Purpose
+
+This procedure proves that the **New workspace** picker shows recent folders
+first, filters recent and local folders, keeps path completion, opens an empty
+workspace, persists recent folders across restarts, handles deleted folders,
+and renders cleanly in dark and light themes.
+
+## 2. Applicability
+
+- Candidate: desktop `horizon` builds from this change.
+- Platforms: Linux and macOS.
+- This procedure does not test: GitHub repository search, Git clone, or remote
+  home workspaces.
+
+## 4. Equipment and preconditions
+
+- A built `horizon` binary.
+- An isolated test home folder, for example `/tmp/wsp-recents-demo`, with
+  `HOME=/tmp/wsp-recents-demo` and `HORIZON_HOME=/tmp/wsp-recents-demo/.horizon`.
+- Three synthetic folders inside `$HOME`:
+  - `$HOME/github/parking-web` with a `.git/HEAD` file containing `ref: refs/heads/main`.
+  - `$HOME/work/billing-service` with a `.git/HEAD` file containing `ref: refs/heads/fix/invoice-dates`.
+  - `$HOME/Documents/design-notes` without `.git`.
+
+## 5. Setup
+
+1. Create the isolated home and synthetic folders.
+
+   ```sh
+   DEMO=/tmp/wsp-recents-demo
+   rm -rf "$DEMO"
+   mkdir -p "$DEMO/.horizon" "$DEMO/github/parking-web/.git" "$DEMO/work/billing-service/.git" "$DEMO/Documents/design-notes"
+   printf 'ref: refs/heads/main\n' > "$DEMO/github/parking-web/.git/HEAD"
+   printf 'ref: refs/heads/fix/invoice-dates\n' > "$DEMO/work/billing-service/.git/HEAD"
+   ```
+
+   Result: The isolated home and the three folders exist on disk.
+
+2. Start Horizon with the isolated `HOME` and `HORIZON_HOME`.
+
+   ```sh
+   HOME="$DEMO" HORIZON_HOME="$DEMO/.horizon" horizon
+   ```
+
+   Result: The Horizon window opens with an empty board and no saved recent folders.
+
+## 6. Tasks
+
+### 6.1 NWP-1 - Baseline empty recent list and path open
+
+1. Click **Open a project folder** on the Welcome page (or `Ctrl+double-click`
+   empty canvas and select a preset).
+
+   Result: The **New workspace** picker opens with the hint
+   `Search folders, or type a path` and the footer button **Empty workspace**.
+   Because no folder is recorded yet, only the **FOLDERS** section shows.
+
+2. Type `~/github/parking-web` and push `Enter`.
+
+   Result: Horizon creates a workspace named `parking-web` in
+   `~/github/parking-web`.
+
+3. Open **New workspace** again, type `~/work/billing-service`, and push `Enter`.
+
+   Result: Horizon creates a workspace named `billing-service`.
+
+4. Open **New workspace** again, type `~/Documents/design-notes`, and push `Enter`.
+
+   Result: Horizon creates a workspace named `design-notes`.
+
+### 6.2 NWP-2 - Recent list, branch text, and open now state
+
+1. Close the `billing-service` and `design-notes` workspaces.
+
+   Result: Only `parking-web` stays open on the board.
+
+2. `Ctrl+double-click` empty canvas and select a preset to open **New workspace**.
+
+   Result: The picker shows the **RECENT** section first, then **FOLDERS**.
+   Each recent row shows a clock icon, the folder name, the abbreviated path,
+   and right-aligned metadata:
+   - `parking-web` shows `main · open now`.
+   - `billing-service` shows `fix/invoice-dates · just now` (or relative time).
+   - `design-notes` shows `just now` (or relative time) without a branch.
+   The first row is selected.
+
+3. Push `Down` one time.
+
+   Result: The selection moves to the second row. The `RECENT` label and the
+   first row stay in view.
+
+4. Push `Down` across the **RECENT** rows into **FOLDERS**, then push `Up`.
+
+   Result: The selection moves smoothly across both sections and skips the
+   `RECENT` and `FOLDERS` section labels.
+
+### 6.3 NWP-3 - Bare-name search and deduplication
+
+1. With **New workspace** open, type `billing`.
+
+   Result: `billing-service` appears under **RECENT** and does not appear a
+   second time under **FOLDERS**.
+
+2. Push `Enter`.
+
+   Result: Horizon opens a workspace for `~/work/billing-service`.
+
+### 6.4 NWP-4 - Path completion mode
+
+1. Open **New workspace** and type `~/github/`.
+
+   Result: The picker switches to path completion mode with a single unlabeled
+   list showing `parking-web`.
+
+2. Push `Escape`.
+
+   Result: The picker closes without creating a workspace.
+
+### 6.5 NWP-5 - Empty workspace by keyboard and click
+
+1. Open **New workspace** with an empty field and push `Ctrl+Enter`.
+
+   Result: Horizon creates a new workspace without a folder.
+
+2. Open **New workspace** and click **Empty workspace** in the footer.
+
+   Result: Horizon creates a new workspace without a folder.
+
+### 6.6 NWP-6 - Persistence over a restart
+
+1. Quit Horizon completely.
+
+   Result: `$DEMO/.horizon/recent-folders.json` exists with mode `0600`.
+
+2. Start Horizon again with the same `HOME` and `HORIZON_HOME`, and open
+   **New workspace**.
+
+   Result: The **RECENT** section still shows `parking-web`, `billing-service`,
+   and `design-notes` in newest-first order.
+
+### 6.7 NWP-7 - Deleted folder handling
+
+1. Remove `$DEMO/Documents/design-notes` on disk.
+
+   ```sh
+   rm -rf "$DEMO/Documents/design-notes"
+   ```
+
+   Result: The folder no longer exists on disk.
+
+2. Open **New workspace**.
+
+   Result: `design-notes` is omitted from **RECENT**. `recent-folders.json`
+   still holds the entry until the 50-entry cap removes it.
+
+### 6.8 NWP-8 - Dark and light themes
+
+1. Switch the theme to **Light** in Settings and open **New workspace**.
+
+   Result: The card, section headers, icons, folder names, paths, metadata, and
+   selected row remain readable with clear contrast in light theme.
+
+2. Switch the theme back to **Dark** and open **New workspace**.
+
+   Result: All elements remain readable in dark theme.
+
+## 7. Pass criteria
+
+- Tasks `NWP-1` through `NWP-8` produce their expected results.
+- **Select terminal directory** (`AddPanel`) and **New workspace on home**
+  (`HomeWorkspace`) keep their previous headings and behavior.
+- No errors or panics appear in the Horizon log.
+
+## 8. Cleanup
+
+1. Close Horizon and delete the isolated demo folder.
+
+   ```sh
+   rm -rf /tmp/wsp-recents-demo
+   ```
+
+   Result: No test files remain.
+
+## 9. Record of results
+
+Put the pass/fail summary and screenshots in the pull request. Keep private
+evidence out of the repository.
