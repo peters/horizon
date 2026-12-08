@@ -136,10 +136,15 @@ The conversation view has a text field below the conversation.
   it into the draft and `Enter` sends it by the normal write rule. Kinds
   without recorded commands show no popup and keep `/` as plain text.
 - A model control shows the current model (and effort level where the agent
-  shows one) read from the agent's status bar or banner. Clicking it sends the
-  agent's recorded model command through the same total write rule and checked
-  multi-step write; kinds without a recorded model command show the label as
-  read-only.
+  shows one) read only from each agent's real recorded banner or status line.
+  When no model name is on screen (for example after Claude Code's startup
+  banner scrolls out of the parsed window), the reader returns `None` and the
+  chip shows the neutral `Model` control for kinds with a model command
+  (`Claude`, `Codex`, `Agy`) and hides for read-only kinds. Clicking it sends
+  `/model` through the same total write rule and checked multi-step write;
+  because no real recording of an interactive `/model` menu exists yet,
+  selection stays in the agent's own UI. Kinds without a recorded model command
+  show a read-only label when a model name is visible.
 - While the agent works, the send button is a stop button. It sends the
   interrupt key of the agent.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.

@@ -1,8 +1,32 @@
-//! Static per-agent slash command tables and model command mapping derived
-//! strictly from recorded fixtures and documented commands in this repository.
+//! Static per-agent slash command tables and model command mapping.
 //!
 //! No network access and no reading of agent configuration files. Agent kinds
-//! without recorded slash commands return an empty slice so `/` stays plain text.
+//! without supported slash commands return an empty slice so `/` stays plain text.
+//!
+//! Evidence per agent kind:
+//! - `Claude`:
+//!   - `/help`, `/status`: Claude Code public documentation (`https://code.claude.com/docs/en/slash-commands`).
+//!   - `/model`, `/effort`: Claude Code public documentation and `horizon-core::sync::agent_model_switch`.
+//!   - `/rc`: recorded in real Claude Code fixtures `c17-input-draft.txt` and `c17-notices.txt`.
+//! - `Codex`:
+//!   - `/model`: `OpenAI` Codex CLI public documentation (`https://developers.openai.com/codex/cli/slash-commands`)
+//!     and `horizon-core::sync::agent_model_switch`.
+//! - `Agy`:
+//!   - `/plan`: recorded in real Agy fixtures `c18-agy.txt` and `c18-agy-draft.txt`.
+//!   - `/config`: recorded in real Agy fixture `c22-agy-tip-interrupted.txt`.
+//!   - `/model`: verified in `horizon-core::sync::agent_model_switch`.
+//! - `OpenCode`:
+//!   - `/connect`: recorded in real `OpenCode` fixture `c18-opencode-wide.txt` (`Connect provider /connect`).
+//!   - No `/model` command is recorded (`OpenCode` exposes `ctrl+p commands` in `c18-opencode*.txt` and
+//!     `c20-opencode-layout.txt`).
+//! - `KiloCode`, `Pi`, `Grok`:
+//!   - No slash commands are recorded in the repository fixtures (`c18-kilo*.txt` uses `ctrl+p commands`;
+//!     `c18-pi*.txt` and `c18-grok*.txt` show no slash commands).
+//!
+//! Limitation on the interactive `/model` menu:
+//! - No real recording of an interactive `/model` picker menu exists in the repository fixtures yet.
+//!   Clicking the model control sends `/model` (for `Claude`, `Codex`, and `Agy`) through the checked
+//!   delayed-write path and leaves menu selection to the agent's own UI.
 
 use crate::AgentKind;
 

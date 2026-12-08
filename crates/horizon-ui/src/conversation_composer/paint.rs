@@ -485,9 +485,12 @@ pub(super) fn show_action_row(
             *insert_slash = true;
         }
 
-        if let Some(model) = props.model_label
-            && !model.is_empty()
-        {
+        let chip_label = match props.model_label.filter(|label| !label.is_empty()) {
+            Some(label) => Some(label),
+            None if props.model_clickable => Some("Model"),
+            None => None,
+        };
+        if let Some(model) = chip_label {
             let (clicked, rect) = paint_model_chip(ui, model, props.model_clickable, props.enabled);
             model_chip_rect = Some(rect);
             if clicked {

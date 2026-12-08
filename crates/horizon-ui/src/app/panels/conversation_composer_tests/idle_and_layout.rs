@@ -181,12 +181,15 @@ fn slash_command_and_model_control_emit_exact_pty_bytes() {
 
     const CLAUDE_WITH_MODEL: &[u8] = concat!(
         "\x1b[?2004h\r\n",
+        " ▐▛███▛█   Claude Code v2.1.337\r\n",
+        "▝▜██████▀  Opus 5.5 with medium effort · Claude Ultra\r\n",
+        " ▝▝   ▝▝   /home/demo/claude\r\n\r\n",
         "\u{276f} Check harbour status.\r\n\r\n",
         "\u{23fa} All clear.\r\n\r\n",
         "────────────────────────────────────────────────────\r\n",
         "❯ \r\n",
         "────────────────────────────────────────────────────\r\n",
-        "  ? for shortcuts · Opus 4 · 18% context\r\n",
+        "  ⏵⏵ auto mode on (shift+tab to cycle)\r\n",
     )
     .as_bytes();
 
@@ -209,7 +212,7 @@ fn slash_command_and_model_control_emit_exact_pty_bytes() {
             .conversation()
             .model_info()
             .map(ModelInfo::display_label),
-        Some("Opus 4".to_owned())
+        Some("Opus 5.5 · medium".to_owned())
     );
 
     // Type "/st" -> popup filters to "/status", first Enter picks, second Enter submits.

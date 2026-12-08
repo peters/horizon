@@ -202,7 +202,7 @@ fn model_chip_click_emits_open_model_picker_only_for_supported_kinds() {
         let mut state = ComposerWidgetState::new();
         let mut props = ComposerProps::new("model_click_ok");
         props.agent_kind = Some(kind);
-        props.model_label = Some("Opus 4");
+        props.model_label = Some("Opus 5.5 · medium");
 
         let first = run_frame(&ctx, RawInput::default(), &mut state, &props);
         let chip_rect = first.model_chip_rect.expect("model chip rect");
@@ -220,6 +220,29 @@ fn model_chip_click_emits_open_model_picker_only_for_supported_kinds() {
             clicked.actions,
             vec![ComposerAction::OpenModelPicker],
             "{kind:?} model chip click must emit OpenModelPicker"
+        );
+
+        // When no model name is on screen, clickable kinds show the neutral control.
+        let mut neutral_props = ComposerProps::new("model_neutral");
+        neutral_props.agent_kind = Some(kind);
+        neutral_props.model_label = None;
+        let neutral = run_frame(&ctx, RawInput::default(), &mut state, &neutral_props);
+        let neutral_rect = neutral
+            .model_chip_rect
+            .expect("clickable kind without a visible model must show the neutral control");
+        let neutral_clicked = run_frame(
+            &ctx,
+            RawInput {
+                events: click_events(neutral_rect.center()),
+                ..Default::default()
+            },
+            &mut state,
+            &neutral_props,
+        );
+        assert_eq!(
+            neutral_clicked.actions,
+            vec![ComposerAction::OpenModelPicker],
+            "{kind:?} neutral model control click must emit OpenModelPicker"
         );
     }
 
@@ -245,6 +268,16 @@ fn model_chip_click_emits_open_model_picker_only_for_supported_kinds() {
         assert!(
             clicked.actions.is_empty(),
             "{kind:?} read-only model chip must emit no action"
+        );
+
+        // Read-only kinds hide the chip when no model name is on screen.
+        let mut empty_props = ComposerProps::new("model_empty_ro");
+        empty_props.agent_kind = Some(kind);
+        empty_props.model_label = None;
+        let empty = run_frame(&ctx, RawInput::default(), &mut state, &empty_props);
+        assert!(
+            empty.model_chip_rect.is_none(),
+            "{kind:?} read-only kind without visible model must hide chip"
         );
     }
 }
@@ -301,7 +334,7 @@ fn idle_slash_popup_does_not_rebuild_list_or_request_extra_repaints() {
     let mut props = ComposerProps::new("slash_idle_cache");
     props.agent_kind = Some(AgentKind::Claude);
     props.active = false;
-    props.model_label = Some("Opus 4");
+    props.model_label = Some("Opus 5.5 · medium");
 
     // Settle initial frames.
     for step in 0..4 {
