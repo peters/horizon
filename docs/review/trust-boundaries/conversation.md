@@ -94,7 +94,7 @@ workstation. The receiver examines the block again.
   alone. A dropped Codex dim line must have `DIM` or `Ansi(8)` on every visible
   character and match `Worked for <duration> • <clock>` (or `·`). It must also
   sit outside fenced code and quotes, stand alone between blank lines or window
-  edges, with at most 4 spaces before it.
+  edges, with at most 2 spaces before it.
 
 ## What the crate does not guarantee
 

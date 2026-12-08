@@ -88,7 +88,7 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   `esc to dismiss` and Grok `╶╶ ` or `▾ ` lines. In Codex, it drops
   `Worked for <duration> • <clock>` (or `·`) only when the line is all dim
   (`DIM` or `Ansi(8)`) and alone. The line must sit between blank lines or
-  window edges and have at most 4 spaces at the start.
+  window edges and have at most 2 spaces at the start.
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
   prompts, `●` or `⏺` background notices, and footer hint lines when no block
   is active. `OpenCode` and Kilo Code drop `▣` turn footers and `+ Thought`
