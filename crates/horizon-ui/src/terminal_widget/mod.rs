@@ -16,7 +16,9 @@ use horizon_core::{Panel, Terminal};
 use self::ime::{clear_terminal_ime_state, publish_terminal_ime_output};
 pub(crate) use self::input::SSH_RECONNECT_SHORTCUT;
 pub(crate) use self::input::TerminalSelectionDragState;
-use self::input::{PointerSupport, handle_terminal_keyboard_input, handle_terminal_pointer_input};
+use self::input::{
+    PointerSupport, handle_terminal_keyboard_input, handle_terminal_pointer_input, terminal_may_claim_tab,
+};
 pub(crate) use self::layout::terminal_viewport_size;
 use self::layout::{
     GridMetrics, mirror_body_size, quantize_mirror_font_size, scaled_grid_metrics, terminal_interaction,
@@ -53,6 +55,9 @@ pub struct TerminalView<'a> {
     resize_locked: bool,
     /// Active predictive echo parameters for a mirrored terminal panel.
     predictive_echo: Option<PredictiveEchoFrame>,
+    /// Blocks pointer input (clicks, drags, selection, wheel, hover links) while
+    /// keeping keyboard, IME, and focus handling active.
+    pointer_blocked: bool,
 }
 
 pub struct TerminalKeyboardContext<'a> {
@@ -82,6 +87,7 @@ impl<'a> TerminalView<'a> {
             scrollbar_bottom_clearance,
             resize_locked: false,
             predictive_echo: None,
+            pointer_blocked: false,
         }
     }
 
@@ -92,6 +98,11 @@ impl<'a> TerminalView<'a> {
 
     pub const fn with_predictive_echo(mut self, predictive_echo: Option<PredictiveEchoFrame>) -> Self {
         self.predictive_echo = predictive_echo;
+        self
+    }
+
+    pub const fn with_pointer_blocked(mut self, blocked: bool) -> Self {
+        self.pointer_blocked = blocked;
         self
     }
 
@@ -115,13 +126,16 @@ impl<'a> TerminalView<'a> {
             self.scrollbar_bottom_clearance,
         );
 
-        let interaction = terminal_interaction(ui, layout, self.panel.id.0, interactive);
-        if interactive {
+        let pointer_interactive = interactive && !self.pointer_blocked;
+        let interaction = terminal_interaction(ui, layout, self.panel.id.0, pointer_interactive);
+        if interactive && terminal_may_claim_tab(ui, &interaction, is_active_panel) {
+            interaction.body.request_focus();
+        }
+        if pointer_interactive {
             handle_terminal_pointer_input(
                 ui,
                 self.panel,
                 &interaction,
-                is_active_panel,
                 PointerSupport {
                     metrics: &metrics,
                     visible_rows,

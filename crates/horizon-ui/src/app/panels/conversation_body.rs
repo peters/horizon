@@ -198,6 +198,7 @@ pub(super) fn show_conversation_body(
     panel: &mut Panel,
     is_focused: bool,
     interactive: bool,
+    pointer_interactive: bool,
     conversation_view: &mut ConversationView,
     composer: &mut ComposerWidgetState,
     file_drop_hovered: bool,
@@ -227,7 +228,7 @@ pub(super) fn show_conversation_body(
     };
 
     let body_rect = ui.available_rect_before_wrap();
-    let clicked = interactive && primary_press_inside(ui, body_rect);
+    let clicked = pointer_interactive && primary_press_inside(ui, body_rect);
 
     let agent_state = derive_agent_state(
         Some(&doc),
@@ -249,13 +250,14 @@ pub(super) fn show_conversation_body(
 
     let conv_rect = Rect::from_min_max(body_rect.min, pos2(body_rect.max.x, split_y));
     let composer_outer_rect = Rect::from_min_max(pos2(body_rect.min.x, split_y), body_rect.max);
-    let clicked_composer = is_focused && interactive && primary_press_inside(ui, composer_outer_rect);
+    let clicked_composer = is_focused && pointer_interactive && primary_press_inside(ui, composer_outer_rect);
     if clicked_composer {
         composer.request_focus();
     }
 
     let conv_options = ConversationViewOptions {
         hide_trailing_question: question.is_some(),
+        pointer_interactive,
         ..ConversationViewOptions::default()
     };
     let conv_output = ui
@@ -279,18 +281,20 @@ pub(super) fn show_conversation_body(
         )
         .inner;
 
-    for action in conv_output.actions {
-        match action {
-            ConversationAction::LinkClicked(url) => open_terminal_target(ui.ctx(), panel, &url),
-            ConversationAction::CopyCode { text, .. } => ui.ctx().copy_text(text),
-            ConversationAction::EmbedOpenRequested { asset, .. } => {
-                let roots = image_caches.get(&panel.id).map_or_else(
-                    || panel_conversation_asset_roots(panel, &doc),
-                    |s| s.cache.roots().clone(),
-                );
-                let _ = image_worker.open_asset(asset, roots, Arc::clone(embed_opener));
+    if pointer_interactive {
+        for action in conv_output.actions {
+            match action {
+                ConversationAction::LinkClicked(url) => open_terminal_target(ui.ctx(), panel, &url),
+                ConversationAction::CopyCode { text, .. } => ui.ctx().copy_text(text),
+                ConversationAction::EmbedOpenRequested { asset, .. } => {
+                    let roots = image_caches.get(&panel.id).map_or_else(
+                        || panel_conversation_asset_roots(panel, &doc),
+                        |s| s.cache.roots().clone(),
+                    );
+                    let _ = image_worker.open_asset(asset, roots, Arc::clone(embed_opener));
+                }
+                ConversationAction::ToolRunToggled { .. } | ConversationAction::QuestionOptionChosen { .. } => {}
             }
-            ConversationAction::ToolRunToggled { .. } | ConversationAction::QuestionOptionChosen { .. } => {}
         }
     }
 

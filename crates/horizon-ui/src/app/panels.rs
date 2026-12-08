@@ -472,7 +472,6 @@ impl HorizonApp {
                     },
                     &mut outcome,
                 );
-                let body_interactive = interactive && !pointer_in_drawer;
 
                 if snapshot.attention == Attention::NeedsYou
                     && let Some(chip_rect) = head_layout.attention_rect
@@ -526,14 +525,8 @@ impl HorizonApp {
                 if let Some(prompt_rect) = rects.prompt_bar {
                     let right_clearance =
                         resize::grip_canvas_span(rects.panel, self.canvas_view.zoom, rects.head.height) + 4.0;
-                    let prompt_bar = self.render_panel_prompt_bar(
-                        ui,
-                        panel_id,
-                        prompt_rect,
-                        body_interactive,
-                        right_clearance,
-                        false,
-                    );
+                    let prompt_bar =
+                        self.render_panel_prompt_bar(ui, panel_id, prompt_rect, interactive, right_clearance, false);
                     if prompt_bar.interacted {
                         outcome.request_focus();
                     }
@@ -617,8 +610,9 @@ impl HorizonApp {
                                 ui,
                                 panel,
                                 snapshot.is_focused,
-                                body_interactive,
+                                interactive,
                                 PanelBodyContext {
+                                    pointer_blocked: pointer_in_drawer,
                                     keyboard_events: &self.terminal_keyboard_events,
                                     browser_events,
                                     local_ssh_reconnect_enabled,

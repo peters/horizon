@@ -1,9 +1,14 @@
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use egui::{Event, FullOutput, Key, Modifiers, OutputCommand, PointerButton, Pos2, Rect};
+use egui::{
+    Event, FullOutput, Key, Modifiers, MouseWheelSource, MouseWheelUnit, OutputCommand, PointerButton, Pos2, Rect,
+    TouchPhase, Vec2,
+};
 use horizon_core::{
-    AgentSessionBinding, Panel, PanelContent, PanelId, PanelKind, RuntimeState, SshConnection, StartupDecision,
-    Terminal,
+    AgentSessionBinding, Panel, PanelContent, PanelId, PanelKind, PanelView, RuntimeState, SshConnection,
+    StartupDecision, Terminal,
 };
 
 use super::super::test_support::{
@@ -372,5 +377,272 @@ fn details_drawer_copies_session_id_and_reports_accesskit() {
     assert!(
         copy_node.is_some(),
         "Copy session id button must exist in AccessKit tree"
+    );
+}
+
+type CapturedWrites = Arc<Mutex<Vec<Vec<u8>>>>;
+
+const IDLE_CLAUDE_TRANSCRIPT: &[u8] = b"\
+\x1b[?2004h\
+\xe2\x9d\xaf Check the harbour tide table.\r\n\
+\r\n\
+\xe2\x8f\xba The Oslo tide table shifts by one hour on 25 October.\r\n\
+\r\n\
+\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\r\n\
+\xe2\x9d\xaf \r\n\
+\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\xe2\x94\x80\r\n";
+
+fn add_capturing_panel(
+    app: &mut HorizonApp,
+    ws: horizon_core::WorkspaceId,
+    id_num: u64,
+    kind: PanelKind,
+    title: &str,
+    replay: &[u8],
+    size: [f32; 2],
+) -> (PanelId, CapturedWrites) {
+    let panel_id = PanelId(id_num);
+    let (term, handle) = Terminal::spawn_synced_mirror(24, 80, 2_000);
+    let writes: CapturedWrites = Arc::new(Mutex::new(Vec::new()));
+    let sink_writes = Arc::clone(&writes);
+    handle.set_input_sink(Some(Arc::new(move |bytes: &[u8]| {
+        sink_writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(bytes.to_vec());
+    })));
+    term.feed_static_bytes(replay);
+    let mut panel = Panel::from_content(panel_id, ws, kind, PanelContent::Terminal(term));
+    panel.title = title.to_owned();
+    panel.layout.position = [40.0, 40.0];
+    panel.layout.size = size;
+    app.board.panels.push(panel);
+    if let Some(workspace) = app.board.workspace_mut(ws) {
+        workspace.panels.push(panel_id);
+    }
+    app.board.focus(panel_id);
+    (panel_id, writes)
+}
+
+fn drag_between(ctx: &egui::Context, app: &mut HorizonApp, start: Pos2, end: Pos2) {
+    let _ = frame(
+        ctx,
+        app,
+        vec![
+            Event::PointerMoved(start),
+            Event::PointerButton {
+                pos: start,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    let _ = frame(ctx, app, vec![Event::PointerMoved(end)]);
+    let _ = frame(
+        ctx,
+        app,
+        vec![Event::PointerButton {
+            pos: end,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }],
+    );
+}
+
+fn take_writes(writes: &CapturedWrites) -> Vec<u8> {
+    std::mem::take(&mut *writes.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+fn wheel_up_event() -> Event {
+    Event::MouseWheel {
+        source: MouseWheelSource::Wheel,
+        unit: MouseWheelUnit::Line,
+        delta: Vec2::new(0.0, 5.0),
+        phase: TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+#[test]
+fn details_drawer_keeps_shell_keyboard_and_blocks_pointer_and_wheel() {
+    let (_tmp, mut app, ctx) = make_headless_app();
+    let ws = app.board.create_workspace("Keys");
+
+    let mut replay = Vec::new();
+    for line in 0..80 {
+        replay.extend_from_slice(format!("scrollback line {line:02}\r\n").as_bytes());
+    }
+    let (shell_id, writes) = add_capturing_panel(
+        &mut app,
+        ws,
+        30,
+        PanelKind::Shell,
+        "Interactive Shell",
+        &replay,
+        [560.0, 340.0],
+    );
+
+    let _ = frame(&ctx, &mut app, Vec::new());
+    let initial = frame(&ctx, &mut app, Vec::new());
+    let panel_rect = *app.panel_screen_rects.get(&shell_id).expect("shell screen rect");
+    let details_rect = find_text_rect_in(&initial, "Details", panel_rect).expect("Details button");
+
+    // Open the drawer and settle it on screen.
+    let _ = click_at(&ctx, &mut app, details_rect.center());
+    let after_open = frame(&ctx, &mut app, Vec::new());
+    assert_eq!(app.details_drawer.panel, Some(shell_id));
+    let drawer_pos = find_text_rect_in(&after_open, "This device", panel_rect)
+        .expect("drawer value inside panel")
+        .center();
+
+    // Rest the pointer inside the open drawer.
+    let _ = frame(&ctx, &mut app, vec![Event::PointerMoved(drawer_pos)]);
+    let _ = take_writes(&writes);
+
+    // (1) Typed keys still reach the focused terminal while the pointer rests in the drawer.
+    let _ = frame(&ctx, &mut app, vec![Event::Text("x".to_owned())]);
+    assert_eq!(
+        take_writes(&writes),
+        b"x",
+        "typed key must reach the terminal while the pointer is inside the Details drawer"
+    );
+
+    // (2) Click and drag inside the drawer do not start a terminal selection.
+    let _ = click_at(&ctx, &mut app, drawer_pos);
+    assert!(
+        !app.board
+            .panel(shell_id)
+            .and_then(Panel::terminal)
+            .is_some_and(Terminal::has_selection),
+        "click inside drawer must not start terminal selection"
+    );
+    let drag_end = Pos2::new(drawer_pos.x + 120.0, drawer_pos.y + 12.0);
+    drag_between(&ctx, &mut app, drawer_pos, drag_end);
+    assert!(
+        !app.board
+            .panel(shell_id)
+            .and_then(Panel::terminal)
+            .is_some_and(Terminal::has_selection),
+        "drag inside drawer must not start terminal selection"
+    );
+
+    // (3) A wheel event inside the drawer does not scroll the terminal.
+    let scroll_before = app
+        .board
+        .panel(shell_id)
+        .and_then(Panel::terminal)
+        .map_or(0, Terminal::scrollback);
+    assert_eq!(scroll_before, 0);
+    let _ = frame(&ctx, &mut app, vec![Event::PointerMoved(drawer_pos), wheel_up_event()]);
+    let scroll_after_drawer_wheel = app
+        .board
+        .panel(shell_id)
+        .and_then(Panel::terminal)
+        .map_or(0, Terminal::scrollback);
+    assert_eq!(
+        scroll_after_drawer_wheel, 0,
+        "wheel event inside drawer must not scroll the terminal"
+    );
+
+    // Sanity check: the same wheel event below the drawer scrolls the terminal.
+    let body_pos = Pos2::new(panel_rect.center().x, panel_rect.max.y - 40.0);
+    let _ = frame(&ctx, &mut app, vec![Event::PointerMoved(body_pos)]);
+    let _ = frame(&ctx, &mut app, vec![wheel_up_event()]);
+    let scroll_after_body_wheel = app
+        .board
+        .panel(shell_id)
+        .and_then(Panel::terminal)
+        .map_or(0, Terminal::scrollback);
+    assert!(
+        scroll_after_body_wheel > 0,
+        "wheel event in body below drawer should scroll the terminal"
+    );
+}
+
+#[test]
+fn details_drawer_keeps_conversation_view_keyboard_while_pointer_is_in_drawer() {
+    let mut config = fixture_config();
+    config.features.conversation_view = true;
+    let (_tmp, ctx, mut app) = test_app_with_config_and_startup(
+        &config,
+        StartupDecision::Ephemeral {
+            runtime_state: Box::new(RuntimeState::default()),
+        },
+    );
+    app.sidebar_visible = false;
+    app.canvas_view = horizon_core::CanvasViewState::default();
+    let ws = app.board.create_workspace("Conv");
+
+    let (agent_id, writes) = add_capturing_panel(
+        &mut app,
+        ws,
+        31,
+        PanelKind::Claude,
+        "Conversation Agent",
+        IDLE_CLAUDE_TRANSCRIPT,
+        [620.0, 520.0],
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let ready = loop {
+        let out = frame(&ctx, &mut app, Vec::new());
+        if app
+            .board
+            .panel(agent_id)
+            .is_some_and(|panel| panel.conversation().current().is_some())
+        {
+            let _ = frame(&ctx, &mut app, Vec::new());
+            break out;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for conversation document");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(
+        app.board.panel(agent_id).map(|panel| panel.effective_view(true)),
+        Some(PanelView::Conversation)
+    );
+
+    let panel_rect = *app.panel_screen_rects.get(&agent_id).expect("agent screen rect");
+    let details_rect = find_text_rect_in(&ready, "Details", panel_rect).expect("Details button");
+    let _ = click_at(&ctx, &mut app, details_rect.center());
+    let after_open = frame(&ctx, &mut app, Vec::new());
+    assert_eq!(app.details_drawer.panel, Some(agent_id));
+    let drawer_pos = find_text_rect_in(&after_open, "This device", panel_rect)
+        .expect("drawer value inside conversation panel")
+        .center();
+
+    // Opening via the Details button blurs the composer TextEdit, so typing while
+    // the pointer rests inside the drawer reaches the conversation panel's terminal
+    // via sync_for_conversation_view.
+    let _ = frame(&ctx, &mut app, vec![Event::PointerMoved(drawer_pos)]);
+    let _ = take_writes(&writes);
+    let _ = frame(&ctx, &mut app, vec![Event::Text("z".to_owned())]);
+    assert_eq!(
+        take_writes(&writes),
+        b"z",
+        "typed key must reach the conversation panel terminal while the pointer is inside the Details drawer"
+    );
+
+    // When the composer has focus and the pointer rests inside the open drawer,
+    // typed text reaches the composer without losing focus.
+    if let Some(composer) = app.panel_render_caches.conversation_composers.get_mut(&agent_id) {
+        composer.request_focus();
+    }
+    let _ = frame(&ctx, &mut app, vec![Event::PointerMoved(drawer_pos)]);
+    let _ = frame(&ctx, &mut app, vec![Event::Text("hi".to_owned())]);
+    let draft_text = app
+        .panel_render_caches
+        .conversation_composers
+        .get(&agent_id)
+        .map(|composer| composer.draft.text.clone())
+        .unwrap_or_default();
+    assert_eq!(
+        draft_text, "hi",
+        "typed text must reach the conversation composer while the pointer is inside the Details drawer"
     );
 }

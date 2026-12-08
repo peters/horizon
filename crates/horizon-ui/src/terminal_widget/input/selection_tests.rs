@@ -103,7 +103,6 @@ impl PointerHarness {
                     ui,
                     &mut self.panel,
                     &interaction,
-                    true,
                     PointerSupport {
                         metrics: &metrics,
                         visible_rows: VISIBLE_ROWS,

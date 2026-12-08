@@ -359,10 +359,21 @@ impl DeviceUiState {
         self.previous_rendered = self.rendered;
     }
 
+    #[cfg(test)]
     pub(crate) fn show(&mut self, ui: &mut Ui, device: &DevicePanelState, interactive: bool) {
+        self.show_with_pointer_interactive(ui, device, interactive, interactive);
+    }
+
+    pub(crate) fn show_with_pointer_interactive(
+        &mut self,
+        ui: &mut Ui,
+        device: &DevicePanelState,
+        interactive: bool,
+        pointer_interactive: bool,
+    ) {
         self.rendered = true;
         if let Some(mirror) = device.sync_mirror() {
-            self.show_sync_mirror(ui, device, mirror, interactive);
+            self.show_sync_mirror(ui, device, mirror, interactive, pointer_interactive);
             return;
         }
         let zoom_layer = (ui.ctx().viewport_id(), ui.layer_id().id);
@@ -437,15 +448,15 @@ impl DeviceUiState {
             ui.label("The device desktop appears here after connection.");
         }
         let interact = self.interact && interactive;
-        let view = self.show_image(ui, interact);
-        if interactive {
+        let view = self.show_image(ui, interact, pointer_interactive);
+        if pointer_interactive {
             self.handle_zoom_gesture(ui, view);
         }
     }
 
     /// Paint the presented desktop at the selected scale. Returns what was
     /// painted, which a pointer-anchored zoom needs.
-    fn show_image(&mut self, ui: &mut Ui, interact: bool) -> Option<ImageView> {
+    fn show_image(&mut self, ui: &mut Ui, interact: bool, pointer_interactive: bool) -> Option<ImageView> {
         let body = ui.available_rect_before_wrap();
         if self.image_body.is_some_and(|previous| previous != body) {
             self.pending_scroll = None;
@@ -466,20 +477,22 @@ impl DeviceUiState {
                 .id_salt(IMAGE_SCROLL_ID)
                 .auto_shrink([false, false])
                 .scroll_source(egui::scroll_area::ScrollSource {
-                    scroll_bar: true,
+                    scroll_bar: pointer_interactive,
                     drag: egui::scroll_area::DragScroll::Never,
-                    mouse_wheel: !interact,
+                    mouse_wheel: pointer_interactive && !interact,
                 });
             if let Some(offset) = self.pending_scroll.take() {
                 area = area.scroll_offset(offset);
             }
-            let output = area.show(ui, |ui| centered_image(ui, texture, size * scale, interact));
+            let output = area.show(ui, |ui| {
+                centered_image(ui, texture, size * scale, interact && pointer_interactive)
+            });
             let (visible, response) = output.inner;
             let clipped = response.rect.intersect(output.inner_rect).intersect(ui.clip_rect());
             (visible, response, clipped)
         } else {
             self.pending_scroll = None;
-            let (visible, response) = visible_image(ui, texture, size * scale, interact);
+            let (visible, response) = visible_image(ui, texture, size * scale, interact && pointer_interactive);
             let clipped = response.rect.intersect(ui.clip_rect());
             (visible, response, clipped)
         };
@@ -493,7 +506,7 @@ impl DeviceUiState {
         // Only a visible image takes input: a clipped or off-canvas one
         // releases everything, as a hidden viewer does.
         if interact && image_visible && matches!(self.status, Status::Connected) {
-            self.forward_input(ui, &response, visible_rect);
+            self.forward_input(ui, &response, visible_rect, pointer_interactive);
         } else {
             self.release_input();
         }

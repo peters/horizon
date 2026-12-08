@@ -61,7 +61,6 @@ pub(super) fn handle_terminal_pointer_input(
     ui: &mut egui::Ui,
     panel: &mut Panel,
     interaction: &TerminalInteraction,
-    is_active_panel: bool,
     support: PointerSupport<'_>,
 ) {
     let panel_id = panel.id;
@@ -75,9 +74,6 @@ pub(super) fn handle_terminal_pointer_input(
         input_blocked_triggered,
     } = support;
     if interaction.body.clicked() {
-        interaction.body.request_focus();
-    }
-    if terminal_may_claim_tab(ui, interaction, is_active_panel) {
         interaction.body.request_focus();
     }
 
@@ -180,7 +176,7 @@ fn update_hyperlink_hover_cursor(ui: &egui::Ui, panel: &Panel, pointer: &Pointer
     }
 }
 
-fn terminal_may_claim_tab(ui: &egui::Ui, interaction: &TerminalInteraction, is_active_panel: bool) -> bool {
+pub(super) fn terminal_may_claim_tab(ui: &egui::Ui, interaction: &TerminalInteraction, is_active_panel: bool) -> bool {
     is_active_panel
         && ui.input(|input| input.key_pressed(Key::Tab))
         && ui

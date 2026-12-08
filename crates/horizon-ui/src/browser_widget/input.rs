@@ -16,6 +16,7 @@ pub(super) use pointer::cancel_pointer_capture;
 pub(crate) struct InputFlags<'a> {
     pub(crate) events: &'a [Event],
     pub(crate) interactive: bool,
+    pub(crate) pointer_interactive: bool,
     pub(crate) panel_focused: bool,
     pub(crate) keyboard_target: KeyboardTarget,
     pub(crate) pointer_viewport: PointerViewportState,
@@ -82,7 +83,8 @@ pub fn handle(
     if !flags.panel_focused || matches!(flags.keyboard_target, KeyboardTarget::Url) {
         dismiss_native_select_once(browser, state);
     }
-    if matches!(flags.pointer_viewport, PointerViewportState::Ready)
+    if flags.pointer_interactive
+        && matches!(flags.pointer_viewport, PointerViewportState::Ready)
         && let (Some(rect), Some(frame_size)) = (body, frame_size)
     {
         pointer::events(

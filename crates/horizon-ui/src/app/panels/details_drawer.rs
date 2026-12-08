@@ -1,4 +1,4 @@
-use egui::{Context, Rect};
+use egui::{Context, Pos2, Rect};
 use horizon_core::{PanelId, PanelKind};
 
 use super::super::HorizonApp;
@@ -113,7 +113,7 @@ impl HorizonApp {
             .flatten();
         let pointer_in_drawer = prepared_drawer
             .as_ref()
-            .is_some_and(|drawer| ui.rect_contains_pointer(drawer.rect));
+            .is_some_and(|drawer| pointer_targets_drawer(ui, drawer.rect));
         (prepared_drawer, pointer_in_drawer)
     }
 
@@ -217,4 +217,25 @@ impl HorizonApp {
             pairs,
         ))
     }
+}
+
+fn pointer_targets_drawer(ui: &egui::Ui, drawer_rect: Rect) -> bool {
+    let panel_layer = ui.layer_id();
+    let ctx = ui.ctx();
+    let from_global = ctx.layer_transform_from_global(panel_layer);
+    let to_local = |pos: Pos2| from_global.map_or(pos, |transform| transform * pos);
+    let (pointer_pos, pointer_active, press_origin) = ctx.input(|input| {
+        (
+            input.pointer.interact_pos().or_else(|| input.pointer.hover_pos()),
+            input.pointer.any_down() || input.pointer.any_released(),
+            input.pointer.press_origin(),
+        )
+    });
+    let in_drawer_at =
+        |global: Pos2| ctx.layer_id_at(global) == Some(panel_layer) && drawer_rect.contains(to_local(global));
+    let currently_in_drawer = pointer_pos.is_some_and(in_drawer_at);
+    let drag_from_drawer = pointer_active && press_origin.is_some_and(in_drawer_at);
+    let drag_from_outside =
+        pointer_active && press_origin.is_some_and(|origin| !drawer_rect.contains(to_local(origin)));
+    (currently_in_drawer && !drag_from_outside) || drag_from_drawer
 }
