@@ -226,6 +226,7 @@ impl HorizonApp {
                 || self.machine_claim.outstanding()
                 || self.browser_profile_claim.outstanding()
                 || self.browser_route_claim.outstanding()
+                || self.sync_sim_claim.outstanding()
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -233,6 +234,7 @@ impl HorizonApp {
                 || self.machine_claim.outstanding()
                 || self.browser_profile_claim.outstanding()
                 || self.browser_route_claim.outstanding()
+                || self.sync_sim_claim.outstanding()
         }
     }
 }

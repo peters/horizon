@@ -18,7 +18,9 @@ use horizon_core::{Config, PanelId, SyncConfig};
 use zeroize::Zeroizing;
 
 pub(super) use self::popover::{PairingQrCache, SyncPopoverView};
-pub(in crate::app) use self::toolbar::{ToolbarSyncSlots, reserve_toolbar_sync_slots_with_width};
+pub(in crate::app) use self::toolbar::{
+    SIMULATED_LINK_REDRAW, ToolbarSyncSlots, format_simulated_link_remaining, reserve_toolbar_sync_slots_with_sim,
+};
 use super::{CtrlOp, NOTICE_TTL, SUMMARY_POLL, SyncController};
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};
 use crate::theme;

@@ -171,7 +171,7 @@ impl HorizonApp {
             workspace_colors: Vec::new(),
             panel_render_caches: PanelRenderCaches::default(),
             device_claim: super::device_requests::claim::DeviceClaimState::default(),
-            machine_claim: super::machine_requests::MachineClaimState::default(), browser_profile_claim: super::browser_profile_requests::BrowserProfileClaimState::default(), browser_route_claim: super::browser_route_requests::BrowserRouteClaimState::default(),
+            machine_claim: super::machine_requests::MachineClaimState::default(), browser_profile_claim: super::browser_profile_requests::BrowserProfileClaimState::default(), browser_route_claim: super::browser_route_requests::BrowserRouteClaimState::default(), sync_sim_claim: super::sync_sim_requests::SyncSimClaimState::default(),
             canvas_grid_cache: CanvasGridCache::default(),
             canvas_backdrop_cache: super::canvas_backdrop::BackdropCache::default(),
             frame_stats: FrameStats::default(),

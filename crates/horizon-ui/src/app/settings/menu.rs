@@ -19,6 +19,7 @@ pub(super) enum SettingsTab {
     Secrets,
     RemoteBrowsers,
     RemoteDevices,
+    Developer,
     Advanced,
 }
 
@@ -98,8 +99,15 @@ pub(super) const SECTIONS: &[SectionMeta] = &[
         keywords: "remote devices paired devices apple tv cast pairing forget pairing refresh saved pairing",
     },
     SectionMeta {
-        tab: SettingsTab::Advanced,
+        tab: SettingsTab::Developer,
         group: Some("MORE"),
+        label: "Developer",
+        lead: "Simulate slow or unstable network links without changing saved settings.",
+        keywords: "developer simulate network link latency jitter loss satellite mobile blackout away sync",
+    },
+    SectionMeta {
+        tab: SettingsTab::Advanced,
+        group: None,
         label: "Advanced",
         lead: "The config as text, and reset.",
         keywords: "yaml config file text reset all settings to defaults",
@@ -133,6 +141,7 @@ impl SettingsTab {
         Self::Secrets,
         Self::RemoteBrowsers,
         Self::RemoteDevices,
+        Self::Developer,
         Self::Advanced,
     ];
 }
@@ -508,6 +517,20 @@ fn paint_section_icon(painter: &Painter, rect: Rect, tab: SettingsTab, color: Co
             painter.line_segment([pt(8.0, 15.5), pt(10.0, 17.5)], stroke);
             painter.line_segment([pt(5.5, 18.0), pt(7.5, 20.0)], stroke);
         }
+        SettingsTab::RemoteBrowsers | SettingsTab::RemoteDevices | SettingsTab::Developer | SettingsTab::Advanced => {
+            paint_remote_or_more_icon(painter, tab, color, stroke, pt);
+        }
+    }
+}
+
+fn paint_remote_or_more_icon(
+    painter: &Painter,
+    tab: SettingsTab,
+    color: Color32,
+    stroke: Stroke,
+    pt: impl Fn(f32, f32) -> Pos2,
+) {
+    match tab {
         SettingsTab::RemoteBrowsers => {
             painter.rect_stroke(
                 Rect::from_min_max(pt(3.0, 5.0), pt(21.0, 19.0)),
@@ -528,6 +551,19 @@ fn paint_section_icon(painter: &Painter, rect: Rect, tab: SettingsTab, color: Co
             painter.line_segment([pt(12.0, 16.0), pt(12.0, 20.0)], stroke);
             painter.line_segment([pt(8.0, 20.0), pt(16.0, 20.0)], stroke);
         }
+        SettingsTab::Developer => {
+            painter.add(egui::Shape::line(
+                vec![
+                    pt(3.0, 12.0),
+                    pt(7.5, 12.0),
+                    pt(10.0, 5.5),
+                    pt(14.0, 18.5),
+                    pt(16.5, 12.0),
+                    pt(21.0, 12.0),
+                ],
+                stroke,
+            ));
+        }
         SettingsTab::Advanced => {
             painter.add(egui::Shape::line(
                 vec![pt(8.0, 6.0), pt(3.0, 12.0), pt(8.0, 18.0)],
@@ -539,5 +575,6 @@ fn paint_section_icon(painter: &Painter, rect: Rect, tab: SettingsTab, color: Co
             ));
             painter.line_segment([pt(13.0, 5.0), pt(11.0, 19.0)], stroke);
         }
+        _ => {}
     }
 }

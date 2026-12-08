@@ -9,7 +9,9 @@ use horizon_core::{Config, SyncConfig};
 use zeroize::Zeroizing;
 
 use super::{GUIDED_POPOVER_WIDTH, POPOVER_WIDTH, SyncPopoverView};
-use crate::app::sync::ui::banners::{SyncBannerAction, render_status_pill, render_sync_banner};
+use crate::app::sync::ui::banners::{
+    SyncBannerAction, render_simulated_link_banner, render_status_pill, render_sync_banner,
+};
 use crate::app::sync::ui::state::SyncControlState;
 use crate::app::sync::ui::{DismissedMirrorRow, SyncDraft, latency, scroll_popover_body};
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};
@@ -24,10 +26,11 @@ pub(super) fn show_advanced_sync_popover(app: &mut HorizonApp, ctx: &Context) {
     let rows = Config::sync_node_rows(app.sync.cached_summary.as_ref(), &local_nid);
     let dismissed_rows = app.sync.dismissed_mirror_rows();
     let (control_state, banner) = app.sync_control_state();
-    let (mut do_connect, mut do_unpair, mut do_retry) = (false, false, false);
-    let mut reopen_one: Option<(String, String)> = None;
-    let mut reopen_all = false;
-    let mut chosen_board = None;
+    let simulated_link = app.away_simulated_link();
+    if simulated_link.is_some() {
+        ctx.request_repaint_after(crate::app::sync::ui::toolbar::SIMULATED_LINK_REDRAW);
+    }
+    let mut actions = AdvancedPopoverActions::default();
 
     egui::Area::new(Id::unique("sync_popover_area"))
         .order(Order::Tooltip)
@@ -57,22 +60,32 @@ pub(super) fn show_advanced_sync_popover(app: &mut HorizonApp, ctx: &Context) {
                         .filter(|_| !app.sync.is_home_mode_active(&app.template_config))
                         .map(|sub| (sub.hub_latency(), sub.input_latency()));
                     let mut details = |ui: &mut Ui| {
+                        if let Some(status) = simulated_link
+                            && render_simulated_link_banner(ui, status)
+                        {
+                            actions.stop_sim = true;
+                        }
                         if let Some(ref b) = banner
                             && render_sync_banner(ui, b) == SyncBannerAction::Retry
                         {
-                            do_retry = true;
+                            actions.retry = true;
                         }
                         if let Some((history, input_latency)) = &latency_data {
                             latency::show(ui, history, input_latency);
                         }
-                        chosen_board = super::board_rows::node_board_rows(app, ui);
+                        actions.chosen_board = super::board_rows::node_board_rows(app, ui);
                         render_node_list(ui, &rows);
                         if !dismissed_rows.is_empty() {
                             ui.separator();
-                            render_dismissed_mirrors_section(ui, &dismissed_rows, &mut reopen_one, &mut reopen_all);
+                            render_dismissed_mirrors_section(
+                                ui,
+                                &dismissed_rows,
+                                &mut actions.reopen_one,
+                                &mut actions.reopen_all,
+                            );
                         }
                         ui.separator();
-                        app.render_pairing_form(ui, &mut do_connect, &mut do_unpair);
+                        app.render_pairing_form(ui, &mut actions.connect, &mut actions.unpair);
                     };
                     if latency_data.is_some() {
                         scroll_popover_body(ui, details);
@@ -90,20 +103,39 @@ pub(super) fn show_advanced_sync_popover(app: &mut HorizonApp, ctx: &Context) {
             }
         });
 
-    if do_retry {
+    apply_advanced_popover_actions(app, ctx, actions);
+}
+
+#[derive(Default)]
+struct AdvancedPopoverActions {
+    connect: bool,
+    unpair: bool,
+    retry: bool,
+    stop_sim: bool,
+    reopen_one: Option<(String, String)>,
+    reopen_all: bool,
+    chosen_board: Option<crate::app::sync::board_mode::BoardViewMode>,
+}
+
+fn apply_advanced_popover_actions(app: &mut HorizonApp, ctx: &Context, actions: AdvancedPopoverActions) {
+    if actions.stop_sim {
+        let _ = app.stop_simulated_link();
+        ctx.request_repaint();
+    }
+    if actions.retry {
         app.retry_sync_connection(ctx);
     }
-    if let Some(mode) = chosen_board {
+    if let Some(mode) = actions.chosen_board {
         app.switch_board_view_mode(ctx, mode);
     }
-    if reopen_all {
+    if actions.reopen_all {
         app.reopen_all_dismissed_mirrors(ctx);
-    } else if let Some((nid, pid)) = reopen_one {
+    } else if let Some((nid, pid)) = actions.reopen_one {
         app.reopen_dismissed_mirror(&nid, &pid, ctx);
     }
-    if do_connect {
+    if actions.connect {
         app.apply_sync_draft_and_connect(ctx);
-    } else if do_unpair {
+    } else if actions.unpair {
         app.sync.dispatch_unpair(&mut app.board, ctx);
     }
 }

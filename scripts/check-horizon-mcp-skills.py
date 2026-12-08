@@ -16,6 +16,7 @@ OPERATIONS = [
     ('crates/horizon-core/src/browser/manifest/machine.rs', 'MachineOperation', 'horizon-machines', set(), 'machine'),
     ('crates/horizon-core/src/browser/manifest/profile.rs', 'BrowserProfileOperation', 'horizon-browser', set(), 'browser_profile'),
     ('crates/horizon-core/src/browser/manifest/route.rs', 'RouteOperation', 'horizon-browser', set(), 'browser_route'),
+    ('crates/horizon-core/src/browser/manifest/sync_sim.rs', 'SimulatedLinkOperation', 'horizon-sync', set(), 'sync_simulated_link'),
 ]
 
 
@@ -117,6 +118,8 @@ def check():
                 skill = 'horizon-machines'
             elif name in ('browser_profile', 'browser_route'):
                 skill = 'horizon-browser'
+            elif name == 'sync_simulated_link':
+                skill = 'horizon-sync'
             if name not in documents.get(skill, ''):
                 errors.append(f'{relative}: {name} missing from {skill}')
             count += 1

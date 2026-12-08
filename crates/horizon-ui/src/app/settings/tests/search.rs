@@ -28,7 +28,11 @@ fn search_filter_matches_labels_and_keywords_case_insensitively() {
         vec![SettingsTab::Workspaces, SettingsTab::Shortcuts]
     );
     // The names of the rows find their section.
-    assert_eq!(matching("network"), vec![SettingsTab::RemoteBrowsers]);
+    assert_eq!(
+        matching("network"),
+        vec![SettingsTab::RemoteBrowsers, SettingsTab::Developer]
+    );
+    assert_eq!(matching("Simulate network"), vec![SettingsTab::Developer]);
     assert_eq!(matching("Browser network routes"), vec![SettingsTab::RemoteBrowsers]);
     assert_eq!(matching("Desktop notifications"), vec![SettingsTab::General]);
     assert_eq!(matching("When the window is closed"), vec![SettingsTab::General]);
