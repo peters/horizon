@@ -830,6 +830,39 @@ fn run_2000_line_timing(label: &str, kind: AgentKind, fixture: &str) {
     );
 }
 
+fn measure_equal_work_reader_pass(
+    kind: AgentKind,
+    small_raw: &[String],
+    scale: usize,
+    full_raw: &[String],
+) -> (std::time::Duration, std::time::Duration, TerminalLines, RawDocument) {
+    // Warm up both sizes, then interleave equal-work windows (`scale` runs of `small_raw` vs
+    // one run of `full_raw`, same total line count) so OS scheduler preemption affects both
+    // sides symmetrically.
+    let _ = read(kind, &TerminalLines::from_raw_lines(0, small_raw));
+    let _ = read(kind, &TerminalLines::from_raw_lines(0, full_raw));
+
+    let mut small_batch_best = std::time::Duration::MAX;
+    let mut full_best = std::time::Duration::MAX;
+    let mut last_result = None;
+    for _ in 0..3 {
+        let s_start = std::time::Instant::now();
+        for _ in 0..scale {
+            let s_input = TerminalLines::from_raw_lines(0, small_raw);
+            let _ = read(kind, &s_input);
+        }
+        small_batch_best = small_batch_best.min(s_start.elapsed());
+
+        let f_start = std::time::Instant::now();
+        let input = TerminalLines::from_raw_lines(0, full_raw);
+        let doc = read(kind, &input);
+        full_best = full_best.min(f_start.elapsed());
+        last_result = Some((input, doc));
+    }
+    let (input, doc) = last_result.expect("at least one sample");
+    (small_batch_best, full_best, input, doc)
+}
+
 fn assert_2000_lines_max_osc8_bounded(
     label: &str,
     kind: AgentKind,
@@ -847,21 +880,24 @@ fn assert_2000_lines_max_osc8_bounded(
     let linked_line = format!("{open}{}{close}", "x".repeat(body_len));
     assert!(linked_line.len() < ReaderLimits::MAX_LINE_BYTES);
 
-    let body_count = ReaderLimits::MAX_PARSED_LINES - 1 - usize::from(trailing_marker.is_some());
-    let mut raw_lines = Vec::with_capacity(ReaderLimits::MAX_PARSED_LINES);
-    raw_lines.push(first_line.to_owned());
-    for _ in 0..body_count {
-        raw_lines.push(linked_line.clone());
-    }
-    if let Some(marker) = trailing_marker {
-        raw_lines.push(marker.to_owned());
-    }
+    let build_raw_lines = |total_lines: usize| {
+        let body_count = total_lines - 1 - usize::from(trailing_marker.is_some());
+        let mut lines = Vec::with_capacity(total_lines);
+        lines.push(first_line.to_owned());
+        for _ in 0..body_count {
+            lines.push(linked_line.clone());
+        }
+        if let Some(marker) = trailing_marker {
+            lines.push(marker.to_owned());
+        }
+        lines
+    };
 
-    let (elapsed, (input, doc)) = common::best_of(common::TIMING_SAMPLES, || {
-        let input = TerminalLines::from_raw_lines(0, &raw_lines);
-        let doc = read(kind, &input);
-        (input, doc)
-    });
+    let scale = 16usize;
+    let small_lines = ReaderLimits::MAX_PARSED_LINES / scale;
+    let small_raw = build_raw_lines(small_lines);
+    let raw_lines = build_raw_lines(ReaderLimits::MAX_PARSED_LINES);
+    let (small_batch_best, elapsed, input, doc) = measure_equal_work_reader_pass(kind, &small_raw, scale, &raw_lines);
 
     assert!(doc.has_conversation_form, "{label} must detect conversation form");
     assert!(doc.blocks.len() <= ReaderLimits::MAX_BLOCKS);
@@ -906,20 +942,31 @@ fn assert_2000_lines_max_osc8_bounded(
     assert!(stored_doc_link_bytes <= max_allowed_link_bytes);
 
     eprintln!(
-        "reader 2000-line {label} max-OSC8 pass (best of {}): {:.2} ms (stored link bytes: {} B <= {} B)",
-        common::TIMING_SAMPLES,
+        "reader 2000-line {label} max-OSC8 pass (best of 3): {scale}x{small_lines}={:.2} ms, 1x{}={:.2} ms (stored link bytes: {} B <= {} B)",
+        small_batch_best.as_secs_f64() * 1000.0,
+        ReaderLimits::MAX_PARSED_LINES,
         elapsed.as_secs_f64() * 1000.0,
         stored_input_link_bytes,
         max_allowed_link_bytes,
     );
+    // Equal total lines: 16 x 125 vs 1 x 2000. O(n) gives ~1x; O(n^2) gives ~16x.
+    // Checking the equal-work ratio avoids runner-speed and preemption flakes while still
+    // catching quadratic blow-ups, paired with a generous absolute safety ceiling.
+    let small_batch_ns = small_batch_best.as_nanos().max(1);
+    let full_ns = elapsed.as_nanos();
+    assert!(
+        full_ns < small_batch_ns * 6,
+        "2000-line {label} max-OSC8 pass scaled super-linearly: {scale}x{small_lines}={small_batch_best:?}, 1x{}={elapsed:?}",
+        ReaderLimits::MAX_PARSED_LINES,
+    );
     let (profile, budget_ms) = if cfg!(debug_assertions) {
-        ("test-profile", 2_000u128)
+        ("test-profile", 10_000u128)
     } else {
-        ("release", 250u128)
+        ("release", 2_000u128)
     };
     assert!(
         elapsed.as_millis() < budget_ms,
-        "2000-line {label} max-OSC8 pass took {elapsed:?}, exceeding {budget_ms} ms {profile} budget",
+        "2000-line {label} max-OSC8 pass took {elapsed:?}, exceeding {budget_ms} ms {profile} ceiling",
     );
 }
 

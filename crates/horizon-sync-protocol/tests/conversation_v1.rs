@@ -1065,30 +1065,51 @@ fn small_paragraph_doc(block_count: usize) -> ConversationDocument {
     }
 }
 
-fn best_pack_duration(doc: &ConversationDocument, samples: usize) -> (Duration, Vec<ConversationFull>) {
-    let mut best = Duration::MAX;
-    let mut last_chunks = Vec::new();
+fn best_interleaved_pack_durations(
+    small_doc: &ConversationDocument,
+    small_repeats: usize,
+    full_doc: &ConversationDocument,
+    full_repeats: usize,
+    samples: usize,
+) -> (Duration, Duration, Vec<ConversationFull>) {
+    // Warm up allocator and caches before sampling.
+    let _ = conversation_full_chunks_from_document("node-home", "panel-1", 7, 42, small_doc).expect("warm small");
+    let mut last_chunks =
+        conversation_full_chunks_from_document("node-home", "panel-1", 7, 42, full_doc).expect("warm full");
+
+    // Time equal-work windows large enough (~15ms+ CPU time) that a single OS scheduler
+    // preemption quantum cannot dominate either measurement.
+    let mut small_batch_best = Duration::MAX;
+    let mut full_batch_best = Duration::MAX;
     for _ in 0..samples {
-        let start = Instant::now();
-        let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 7, 42, doc).expect("pack");
-        let elapsed = start.elapsed();
-        if elapsed < best {
-            best = elapsed;
+        let s_start = Instant::now();
+        for _ in 0..(small_repeats * full_repeats) {
+            let _ =
+                conversation_full_chunks_from_document("node-home", "panel-1", 7, 42, small_doc).expect("pack small");
         }
-        last_chunks = chunks;
+        small_batch_best = small_batch_best.min(s_start.elapsed());
+
+        let f_start = Instant::now();
+        for _ in 0..full_repeats {
+            last_chunks =
+                conversation_full_chunks_from_document("node-home", "panel-1", 7, 42, full_doc).expect("pack full");
+        }
+        full_batch_best = full_batch_best.min(f_start.elapsed());
     }
-    (best, last_chunks)
+    (small_batch_best, full_batch_best, last_chunks)
 }
 
 #[test]
 fn conversation_full_packs_max_blocks_in_linear_time() {
-    let quarter_count = DocumentLimits::MAX_BLOCKS / 4;
+    let scale = 32usize;
+    let full_repeats = 16usize;
+    let small_count = DocumentLimits::MAX_BLOCKS / scale;
     let full_count = DocumentLimits::MAX_BLOCKS;
-    let quarter_doc = small_paragraph_doc(quarter_count);
+    let small_doc = small_paragraph_doc(small_count);
     let full_doc = small_paragraph_doc(full_count);
 
-    let (quarter_best, _) = best_pack_duration(&quarter_doc, 5);
-    let (full_best, full_chunks) = best_pack_duration(&full_doc, 5);
+    let (small_batch_best, full_batch_best, full_chunks) =
+        best_interleaved_pack_durations(&small_doc, scale, &full_doc, full_repeats, 5);
 
     assert_eq!(full_chunks.len(), 1, "4096 small blocks fit in one 512 KiB chunk");
     assert!(full_chunks[0].encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES);
@@ -1101,12 +1122,15 @@ fn conversation_full_packs_max_blocks_in_linear_time() {
     assert_eq!(rebuilt, Some(full_doc));
     assert!(reassembler.is_empty());
 
-    // O(n) gives ~4x for 4n vs n; O(n^2) gives ~16x (and takes seconds at MAX_BLOCKS).
-    let quarter_ns = quarter_best.as_nanos().max(1);
-    let full_ns = full_best.as_nanos();
+    // Equal total blocks: (16 * 32) x pack(128) vs 16 x pack(4096).
+    // O(n) gives ~1x; O(n^2) gives ~32x. A 10x ceiling gives 10x headroom over linear while
+    // catching quadratic blow-ups with >3x margin even under heavy CPU contention.
+    let small_batch_ns = small_batch_best.as_nanos().max(1);
+    let full_ns = full_batch_best.as_nanos();
     assert!(
-        full_ns < quarter_ns * 9,
-        "expected linear packing ratio < 9x for 4n/n ({full_count}/{quarter_count}), got quarter={quarter_best:?}, full={full_best:?}"
+        full_ns < small_batch_ns * 10,
+        "expected linear packing ratio < 10x for {full_repeats}x{full_count} vs {}x{small_count}, got batch={small_batch_best:?}, full={full_batch_best:?}",
+        full_repeats * scale
     );
 }
 

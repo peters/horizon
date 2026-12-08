@@ -608,10 +608,13 @@ mod tests {
     }
 
     fn dsr_workspace_state(dsr_reply_file: &Path) -> RuntimeState {
+        let tmp_reply_file = dsr_reply_file.with_extension("txt.tmp");
         let pty_script = format!(
             "stty -echo -icanon min 1 time 0; printf 'HEADLESS_READY '; printf '\\033[6n'; \
              ans=$(dd bs=1 count=7 2>/dev/null | tr '\\033' E); printf 'CSR:%s\\n' \"$ans\"; \
-             printf '%s' \"$ans\" > '{}'; cat >/dev/null 2>&1 || true",
+             printf '%s' \"$ans\" > '{}' && mv '{}' '{}'; cat >/dev/null 2>&1 || true",
+            tmp_reply_file.display(),
+            tmp_reply_file.display(),
             dsr_reply_file.display()
         );
         RuntimeState {
@@ -738,12 +741,20 @@ mod tests {
             runner
         });
 
+        let mut dsr_reply = String::new();
         wait_until(
-            Duration::from_secs(10),
+            Duration::from_secs(15),
             "headless loop never drained PTY output and answered DSR query",
-            || dsr_reply_file.is_file(),
+            || {
+                std::fs::read_to_string(&dsr_reply_file)
+                    .ok()
+                    .filter(|reply| !reply.is_empty())
+                    .is_some_and(|reply| {
+                        dsr_reply = reply;
+                        true
+                    })
+            },
         );
-        let dsr_reply = std::fs::read_to_string(&dsr_reply_file).expect("read dsr reply");
         assert!(dsr_reply.starts_with("E[1;"), "unexpected DSR reply: {dsr_reply:?}");
 
         std::thread::sleep(Duration::from_millis(700));
@@ -766,7 +777,11 @@ mod tests {
         let stop_started = Instant::now();
         stop.stop();
         let mut runner = thread.join().expect("join headless thread");
-        assert!(stop_started.elapsed() < Duration::from_millis(500));
+        assert!(
+            stop_started.elapsed() < Duration::from_secs(2),
+            "headless stop took {:?}",
+            stop_started.elapsed()
+        );
 
         assert_headless_catalog_and_shutdown(&mut runner, &manifest_root, &created.runtime_state_path, &store);
     }

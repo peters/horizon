@@ -21,7 +21,7 @@ use horizon_core::sync::{DEFAULT_HUB_PORT, SyncDeviceRole};
 use horizon_core::{HorizonHome, SessionStore, StartupChooser, StartupDecision, StartupPromptReason};
 
 use self::daemon::{HomeDaemonExit, HomeDaemonOptions, run_home_daemon};
-use self::format::{format_code_output_with_style, format_devices_output_with_browser_pictures, format_home_summary};
+use self::format::{format_code_output_with_style, format_devices_output_with_pictures, format_home_summary};
 use self::ipc::{
     ControlIpcError, ControlRequest, ControlResponse, send_control_request, socket_exists_live_or_present,
 };
@@ -366,9 +366,11 @@ fn execute_devices(horizon_home: &HorizonHome) -> Result<(), String> {
             home_name,
             devices,
             browser_pictures,
+            device_pictures,
             now_ms,
         }) => {
-            let rendered = format_devices_output_with_browser_pictures(&home_name, &devices, &browser_pictures, now_ms);
+            let rendered =
+                format_devices_output_with_pictures(&home_name, &devices, &browser_pictures, &device_pictures, now_ms);
             print!("{rendered}");
             Ok(())
         }

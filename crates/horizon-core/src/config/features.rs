@@ -14,7 +14,7 @@ pub enum SidebarView {
     Threads,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct FeaturesConfig {
     #[serde(alias = "organize_workspaces_on_startup")]

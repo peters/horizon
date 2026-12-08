@@ -594,7 +594,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    #[ignore = "helper process of the SIGTERM regression test"]
+    #[ignore = "helper process of the SIGTERM and SIGKILL regression tests"]
     fn signal_cleanup_child_process() {
         use std::path::PathBuf;
         use std::sync::Arc;
@@ -651,8 +651,16 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn sigterm_triggers_desktop_exit_cleanup_and_reaps_browser_process_tree() {
+    struct SignalTestHarness {
+        child_guard: SignalChildGuard,
+        unrelated: UnrelatedProcessGuard,
+        _temp: tempfile::TempDir,
+        child_pid: u32,
+        tree_pids: Vec<u32>,
+    }
+
+    #[cfg(unix)]
+    fn spawn_signal_test_harness() -> SignalTestHarness {
         use std::os::unix::process::CommandExt as _;
         use std::process::{Command, Stdio};
         use std::time::{Duration, Instant};
@@ -717,14 +725,25 @@ mod tests {
             assert!(pid_is_alive(pid), "stand-in browser tree PID {pid} should be alive");
         }
 
-        let kill_status = Command::new("/bin/kill")
-            .args(["-TERM", &child_pid.to_string()])
-            .status()
-            .expect("send SIGTERM to signal child process");
-        assert!(kill_status.success(), "kill -TERM should succeed");
+        SignalTestHarness {
+            child_guard,
+            unrelated,
+            _temp: temp,
+            child_pid,
+            tree_pids,
+        }
+    }
+
+    #[cfg(unix)]
+    fn wait_for_signal_child_exit(
+        child_guard: &mut SignalChildGuard,
+        child_pid: u32,
+        signal_name: &str,
+    ) -> std::process::ExitStatus {
+        use std::time::{Duration, Instant};
 
         let exit_deadline = Instant::now() + Duration::from_secs(20);
-        let exit_status = loop {
+        loop {
             if let Some(status) = child_guard
                 .child
                 .as_mut()
@@ -733,27 +752,85 @@ mod tests {
                 .expect("poll signal child exit")
             {
                 child_guard.child = None;
-                break status;
+                return status;
             }
             assert!(
                 Instant::now() < exit_deadline,
-                "timed out waiting for signal child process {child_pid} to exit after SIGTERM"
+                "timed out waiting for signal child process {child_pid} to exit after {signal_name}"
             );
             std::thread::sleep(Duration::from_millis(20));
-        };
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sigterm_triggers_desktop_exit_cleanup_and_reaps_browser_process_tree() {
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+
+        let mut harness = spawn_signal_test_harness();
+        let unrelated_pid = harness.unrelated.0.id();
+
+        let kill_status = Command::new("/bin/kill")
+            .args(["-TERM", &harness.child_pid.to_string()])
+            .status()
+            .expect("send SIGTERM to signal child process");
+        assert!(kill_status.success(), "kill -TERM should succeed");
+
+        let exit_status = wait_for_signal_child_exit(&mut harness.child_guard, harness.child_pid, "SIGTERM");
         assert!(
             exit_status.success(),
             "signal child process should exit cleanly after SIGTERM, got {exit_status}"
         );
 
         let reap_deadline = Instant::now() + Duration::from_secs(5);
-        while tree_pids.iter().any(|&pid| pid_is_alive(pid)) && Instant::now() < reap_deadline {
+        while harness.tree_pids.iter().any(|&pid| pid_is_alive(pid)) && Instant::now() < reap_deadline {
             std::thread::sleep(Duration::from_millis(25));
         }
-        for &pid in &tree_pids {
+        for &pid in &harness.tree_pids {
             assert!(
                 !pid_is_alive(pid),
                 "stand-in browser tree PID {pid} survived desktop SIGTERM exit cleanup"
+            );
+        }
+        assert!(
+            pid_is_alive(unrelated_pid),
+            "unrelated process {unrelated_pid} must not be terminated by browser cleanup"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sigkill_of_the_process_leaves_no_browser_process_tree() {
+        use std::os::unix::process::ExitStatusExt as _;
+        use std::process::Command;
+        use std::time::{Duration, Instant};
+
+        let mut harness = spawn_signal_test_harness();
+        let unrelated_pid = harness.unrelated.0.id();
+
+        let kill_status = Command::new("/bin/kill")
+            .args(["-KILL", &harness.child_pid.to_string()])
+            .status()
+            .expect("send SIGKILL to signal child process");
+        assert!(kill_status.success(), "kill -KILL should succeed");
+
+        let exit_status = wait_for_signal_child_exit(&mut harness.child_guard, harness.child_pid, "SIGKILL");
+        // The child ran no exit cleanup: only the watchdog of the browser process group can stop the tree.
+        assert_eq!(
+            exit_status.signal(),
+            Some(9),
+            "signal child process should end by SIGKILL, got {exit_status}"
+        );
+
+        let reap_deadline = Instant::now() + Duration::from_secs(5);
+        while harness.tree_pids.iter().any(|&pid| pid_is_alive(pid)) && Instant::now() < reap_deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        for &pid in &harness.tree_pids {
+            assert!(
+                !pid_is_alive(pid),
+                "stand-in browser tree PID {pid} survived desktop SIGKILL"
             );
         }
         assert!(

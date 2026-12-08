@@ -861,7 +861,6 @@ pub(super) fn press_named(ctx: &mut Context, app: &mut crate::app::HorizonApp, l
     let _ = frame(app, vec![egui::Event::PointerMoved(position)]);
     let _ = frame(app, vec![button(true)]);
     let _ = frame(app, vec![button(false)]);
-    run_app_frame(ctx, app);
     true
 }
 

@@ -610,7 +610,7 @@ dependencies = [
 [[package]]
 name = "browserctl-control"
 version = "0.1.0"
-source = "git+https://github.com/peters/browserctl.git?rev=cf8804f4923aa3f2769511a2f6892136013031f9#cf8804f4923aa3f2769511a2f6892136013031f9"
+source = "git+https://github.com/peters/browserctl.git?rev=714fe346e0c525d0af46e007c6dde3e79ce2e381#714fe346e0c525d0af46e007c6dde3e79ce2e381"
 dependencies = [
  "atomicwrites",
  "base64 0.23.1",
@@ -630,7 +630,7 @@ dependencies = [
 [[package]]
 name = "browserctl-core"
 version = "0.1.0"
-source = "git+https://github.com/peters/browserctl.git?rev=cf8804f4923aa3f2769511a2f6892136013031f9#cf8804f4923aa3f2769511a2f6892136013031f9"
+source = "git+https://github.com/peters/browserctl.git?rev=714fe346e0c525d0af46e007c6dde3e79ce2e381#714fe346e0c525d0af46e007c6dde3e79ce2e381"
 dependencies = [
  "base64 0.23.1",
  "browserctl-protocol",
@@ -653,7 +653,7 @@ dependencies = [
 [[package]]
 name = "browserctl-mcp"
 version = "0.1.0"
-source = "git+https://github.com/peters/browserctl.git?rev=cf8804f4923aa3f2769511a2f6892136013031f9#cf8804f4923aa3f2769511a2f6892136013031f9"
+source = "git+https://github.com/peters/browserctl.git?rev=714fe346e0c525d0af46e007c6dde3e79ce2e381#714fe346e0c525d0af46e007c6dde3e79ce2e381"
 dependencies = [
  "base64 0.23.1",
  "browserctl-control",
@@ -671,7 +671,7 @@ dependencies = [
 [[package]]
 name = "browserctl-protocol"
 version = "0.1.0"
-source = "git+https://github.com/peters/browserctl.git?rev=cf8804f4923aa3f2769511a2f6892136013031f9#cf8804f4923aa3f2769511a2f6892136013031f9"
+source = "git+https://github.com/peters/browserctl.git?rev=714fe346e0c525d0af46e007c6dde3e79ce2e381#714fe346e0c525d0af46e007c6dde3e79ce2e381"
 dependencies = [
  "serde",
  "serde_json",

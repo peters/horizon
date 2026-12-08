@@ -518,13 +518,22 @@ codec setting check.
 - **What a home knows:** `BrowserFrameExporter` computes the format and
   `HomeJpegReason` (`NotAllWatchersAsked`, `CodecSetting`, `LibraryLoading`,
   `LibraryFailed`, `LibraryUnsupported`, or `EncoderFailed`) in one helper for
-  every panel with `active_watchers > 0`. The publisher writes a sorted
-  `Vec<HomeBrowserPicture>` snapshot (panel ID, title, watcher count, format,
-  optional reason) to shared state only when it changes, exposes it via
-  `SyncPublisher::browser_pictures` and `SyncHomeService::browser_pictures`,
-  and clears it on disconnect or stop. `horizon home devices` prints the list
-  after the device table when it is not empty (`SYNC-128`). The command talks
-  to a home that runs as `horizon home`; a desktop home has no control socket.
+  every browser panel with `active_watchers > 0`. `DeviceFrameExporter` uses the
+  same format enum, reason enum, and `DeviceVideoLibraryState` map in one
+  decision helper for every watched device panel (`SYNC-131`). The publisher
+  writes sorted `Vec<HomeBrowserPicture>` and `Vec<HomeDevicePicture>` snapshots
+  (both aliases of `HomePanelPicture`, with panel ID, title, watcher count,
+  format, and optional reason) to shared `PictureSlot`s only when a snapshot
+  changes, exposes them through `SyncPublisher::browser_pictures`,
+  `SyncPublisher::device_pictures`, `SyncHomeService::browser_pictures`, and
+  `SyncHomeService::device_pictures`, and clears them on disconnect or stop.
+  `horizon home devices` prints `Browser panels watched now:` and
+  `Device panels watched now:` after the device table when each list is not
+  empty (`SYNC-128`, `SYNC-132`). The command talks to a home that runs as
+  `horizon home`; a desktop home has no control socket.
+  Horizon on a desktop asks for JPEG for each mirrored device panel, so a device
+  panel that only a desktop away device watches reports `JPEG` with
+  `NotAllWatchersAsked`.
   The home does **not** know which away device watches which panel, only the
   aggregated watcher count and demanded format from the hub.
 - **Away desktop view menu (`SYNC-129`):** While the view menu of a mirrored

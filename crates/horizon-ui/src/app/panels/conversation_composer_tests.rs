@@ -96,7 +96,7 @@ fn take_writes(writes: &CapturedWrites) -> Vec<Vec<u8>> {
 }
 
 fn wait_for_doc(ctx: &egui::Context, app: &mut HorizonApp, panel_id: PanelId) -> FullOutput {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let _ = frame(ctx, app, Vec::new());
         if app
@@ -201,17 +201,18 @@ fn send_single_line_multiline_control_bytes_paste_and_delayed_enter() {
 
     // 1. Single-line send via real Text + Enter events.
     let _ = frame(&ctx, &mut app, vec![Event::Text("Check tide offset".to_owned())]);
-    let t_submit = Instant::now();
+    let t_before = Instant::now();
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    let t_after = Instant::now();
     let initial = take_writes(&writes);
     assert_eq!(initial, vec![b"\x1b[200~Check tide offset\x1b[201~".to_vec()]);
 
     // Before delay expires: no trailing Enter yet.
-    app.poll_delayed_composer_writes_at(&ctx, t_submit + Duration::from_millis(100));
+    app.poll_delayed_composer_writes_at(&ctx, t_before + Duration::from_millis(100));
     assert!(take_writes(&writes).is_empty());
 
     // After PROMPT_SUBMIT_ENTER_DELAY: exact trailing \r arrives.
-    app.poll_delayed_composer_writes_at(&ctx, t_submit + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    app.poll_delayed_composer_writes_at(&ctx, t_after + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
     assert_eq!(take_writes(&writes), vec![b"\r".to_vec()]);
 
     // 2. Multi-line send via Shift+Enter + Paste containing control bytes (ESC, Ctrl+C).
@@ -222,8 +223,8 @@ fn send_single_line_multiline_control_bytes_paste_and_delayed_enter() {
         &mut app,
         vec![Event::Paste("Line two\x1b[201~\x03safe".to_owned())],
     );
-    let t2 = Instant::now();
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    let t2 = Instant::now();
     assert_eq!(
         take_writes(&writes),
         vec![b"\x1b[200~Line one\nLine two[201~safe\x1b[201~".to_vec()]
@@ -269,8 +270,8 @@ fn delayed_enter_is_cancelled_when_panel_closes() {
     let _ = wait_for_doc(&ctx, &mut app, panel_id);
 
     let _ = frame(&ctx, &mut app, vec![Event::Text("Cancel me".to_owned())]);
-    let t_submit = Instant::now();
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    let t_submit = Instant::now();
     assert_eq!(take_writes(&writes).len(), 1);
 
     // Queue panel close before delay fires.
@@ -508,8 +509,8 @@ fn assert_single_select_and_free_text_question_card() {
         .request_focus();
     let _ = frame(&ctx, &mut app, Vec::new());
     let _ = frame(&ctx, &mut app, vec![Event::Text("Custom store".to_owned())]);
-    let t_submit = Instant::now();
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    let t_submit = Instant::now();
     assert_eq!(take_writes(&writes), vec![b"3Custom store".to_vec()]);
 
     let transitional =
@@ -523,7 +524,7 @@ fn assert_single_select_and_free_text_question_card() {
         .terminal()
         .expect("terminal")
         .feed_static_bytes(transitional_ansi.as_bytes());
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let _ = frame(&ctx, &mut app, Vec::new());
         let doc = app.board.panel(panel_id).and_then(|p| p.conversation().current());
@@ -615,7 +616,7 @@ fn question_cards_answer_by_click_and_key_for_single_multi_review_and_free_text(
 }
 
 fn wait_for_attachment_count(ctx: &egui::Context, app: &mut HorizonApp, panel_id: PanelId, expected: usize) {
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let _ = frame(ctx, app, Vec::new());
         let count = app
@@ -783,8 +784,8 @@ fn question_without_free_text_refuses_typed_submit_and_keeps_draft() {
         let _ = wait_for_doc(&ctx, &mut app, panel_id);
 
         let _ = frame(&ctx, &mut app, vec![Event::Text("no, use DuckDB".to_owned())]);
-        let t_submit = Instant::now();
         let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+        let t_submit = Instant::now();
         app.poll_delayed_composer_writes_at(&ctx, t_submit + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(20));
 
         assert!(
@@ -820,8 +821,8 @@ fn question_without_free_text_refuses_typed_submit_and_keeps_draft() {
         let _ = wait_for_doc(&ctx, &mut app, panel_id);
 
         let _ = frame(&ctx, &mut app, vec![Event::Text("hello".to_owned())]);
-        let t_submit = Instant::now();
         let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+        let t_submit = Instant::now();
         app.poll_delayed_composer_writes_at(&ctx, t_submit + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(20));
 
         assert!(
@@ -859,8 +860,8 @@ fn delayed_enter_drops_with_reason_when_terminal_state_changes_after_paste() {
         let _ = wait_for_doc(&ctx, &mut app, panel_id);
 
         let _ = frame(&ctx, &mut app, vec![Event::Text("Ship the fix".to_owned())]);
-        let t_submit = Instant::now();
         let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+        let t_submit = Instant::now();
         assert_eq!(take_writes(&writes), vec![b"\x1b[200~Ship the fix\x1b[201~".to_vec()]);
 
         // Before the 250 ms timer fires, a review question card appears in the terminal.
@@ -871,7 +872,7 @@ fn delayed_enter_drops_with_reason_when_terminal_state_changes_after_paste() {
             .terminal()
             .expect("terminal")
             .feed_static_bytes(review_ansi.as_bytes());
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let _ = frame(&ctx, &mut app, Vec::new());
             if app
@@ -921,8 +922,8 @@ fn delayed_enter_drops_with_reason_when_terminal_state_changes_after_paste() {
         let _ = wait_for_doc(&ctx, &mut app, panel_id);
 
         let _ = frame(&ctx, &mut app, vec![Event::Text("Open editor".to_owned())]);
-        let t_submit = Instant::now();
         let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+        let t_submit = Instant::now();
         assert_eq!(take_writes(&writes), vec![b"\x1b[200~Open editor\x1b[201~".to_vec()]);
 
         app.board

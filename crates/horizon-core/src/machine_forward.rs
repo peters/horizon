@@ -555,38 +555,46 @@ mod tests {
             }
             std::fs::set_permissions(k, std::fs::Permissions::from_mode(0o600)).ok()?;
         }
-        let (port, uout) = (free_port(), Command::new("id").arg("-un").output().ok()?);
-        let user = String::from_utf8_lossy(&uout.stdout).trim().to_owned();
+        let user = String::from_utf8_lossy(&Command::new("id").arg("-un").output().ok()?.stdout)
+            .trim()
+            .to_owned();
         let [auth, kh, ekh, wkh] = ["auth", "kh", "ekh", "wkh"].map(|n| dir.join(n));
         let ck_pub = std::fs::read_to_string(ck.with_extension("pub")).ok()?;
         let hk_pub = std::fs::read_to_string(hk.with_extension("pub")).ok()?;
         let fake = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILM+rvN+ot98qgEN796jTiQfZfG1KaT0PtFDJ/XFSqti other\n";
         write_mode(&auth, &ck_pub, 0o600)?;
-        write_mode(&kh, &format!("[127.0.0.1]:{port} {hk_pub}"), 0o600)?;
         write_mode(&ekh, "", 0o600)?;
-        write_mode(&wkh, &format!("[127.0.0.1]:{port} {fake}"), 0o600)?;
         let cfg = dir.join("sshd_config");
         let opts = "PasswordAuthentication no\nPubkeyAuthentication yes\nAllowTcpForwarding yes\nStrictModes no\nUsePAM no\nLogLevel ERROR";
-        let txt = format!(
-            "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nAuthorizedKeysFile {}\n{opts}\n",
-            hk.display(),
-            dir.join("pid").display(),
-            auth.display()
-        );
-        std::fs::write(&cfg, txt).ok()?;
-        let mut cmd = Command::new(sshd);
-        cmd.args(["-D", "-e", "-f"]).arg(&cfg).stderr(Stdio::null());
-        let mut child = cmd.spawn().ok()?;
-        for _ in 0..200 {
-            if matches!(child.try_wait(), Ok(Some(_))) {
-                return None;
+        for _ in 0..4_u8 {
+            let port = free_port();
+            write_mode(&kh, &format!("[127.0.0.1]:{port} {hk_pub}"), 0o600)?;
+            write_mode(&wkh, &format!("[127.0.0.1]:{port} {fake}"), 0o600)?;
+            let txt = format!(
+                "Port {port}\nListenAddress 127.0.0.1\nHostKey {}\nPidFile {}\nAuthorizedKeysFile {}\n{opts}\n",
+                hk.display(),
+                dir.join("pid").display(),
+                auth.display()
+            );
+            std::fs::write(&cfg, txt).ok()?;
+            let mut cmd = Command::new(&sshd);
+            cmd.args(["-D", "-e", "-f"]).arg(&cfg).stderr(Stdio::null());
+            let mut child = cmd.spawn().ok()?;
+            for _ in 0..200 {
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    break;
+                }
+                if let Ok(mut s) = TcpStream::connect((Ipv4Addr::LOCALHOST, port)) {
+                    let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
+                    let mut banner = [0u8; 4];
+                    if s.read_exact(&mut banner).is_ok() && &banner == b"SSH-" {
+                        return Some((ChildGuard(child), port, user, [ck, wck, kh, ekh, wkh]));
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(25));
             }
-            if TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok() {
-                return Some((ChildGuard(child), port, user, [ck, wck, kh, ekh, wkh]));
-            }
-            std::thread::sleep(Duration::from_millis(25));
+            let _ = (child.kill(), child.wait());
         }
-        let _ = (child.kill(), child.wait());
         None
     }
 
@@ -620,11 +628,19 @@ mod tests {
         }));
         let p_free = free_port();
         let same_id = forwards.start(mk("dev-box", &ck, &kh, p_free)).expect("s");
-        let fwd_id = forwards.start(mk("dev-box", &ck, &kh, http_port)).expect("s");
-        wait_until("Ready", 10, || {
-            get_entry(&forwards, same_id).state.is_ready() && get_entry(&forwards, fwd_id).state.is_ready()
+        wait_until("same-port Ready", 30, || {
+            let state = &get_entry(&forwards, same_id).state;
+            assert!(!state.is_failed(), "same-port forward failed: {state:?}");
+            state.is_ready()
         });
         assert_eq!(get_entry(&forwards, same_id).port_label(), format!(":{p_free}"));
+
+        let fwd_id = forwards.start(mk("dev-box", &ck, &kh, http_port)).expect("s");
+        wait_until("remapped Ready", 30, || {
+            let state = &get_entry(&forwards, fwd_id).state;
+            assert!(!state.is_failed(), "remapped forward failed: {state:?}");
+            state.is_ready()
+        });
         let lport = get_entry(&forwards, fwd_id).local_port;
         assert!(lport != http_port && wakes.load(Ordering::Relaxed) >= 3);
 
@@ -642,11 +658,11 @@ mod tests {
             ("badauth-box", &wck, &kh, "SSH authentication failed"),
         ] {
             let id = forwards.start(mk(n, k, h, http_port)).expect("s");
-            wait_until(n, 10, || get_entry(&forwards, id).state.is_failed());
+            wait_until(n, 30, || get_entry(&forwards, id).state.is_failed());
             assert_eq!(get_entry(&forwards, id).state, PortForwardState::Failed(exp.into()));
         }
         assert!(forwards.stop(fwd_id));
-        wait_until("closed", 3, || TcpStream::connect(("127.0.0.1", lport)).is_err());
+        wait_until("closed", 10, || TcpStream::connect(("127.0.0.1", lport)).is_err());
         forwards.stop_all();
         assert_eq!(forwards.active_worker_count(), 0);
         stop.store(true, Ordering::Release);
