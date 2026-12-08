@@ -290,7 +290,7 @@ impl SyncController {
             .unwrap_or("Panel")
     }
 
-    fn reuse_link_galley(&self, pid: PanelId, label: &str) -> Option<(u32, Color32, Arc<egui::Galley>)> {
+    fn reuse_link_galley(&self, pid: PanelId, label: &str) -> Option<(u64, u32, Color32, Arc<egui::Galley>)> {
         self.owner_links
             .get(&pid)
             .filter(|prev| prev.label == label)
@@ -412,17 +412,20 @@ impl HorizonApp {
             return;
         }
         let tint = theme::PALETTE_CYAN();
+        let atlas_epoch = crate::typeface::font_atlas_epoch(ui.ctx());
         let ppp_bits = ui.ctx().pixels_per_point().to_bits();
         let (galley, pill_width) = {
             let Some(entry) = self.sync.owner_links.get_mut(&id) else {
                 return;
             };
             let galley = match &entry.cached_galley {
-                Some((bits, color, galley)) if *bits == ppp_bits && *color == tint => Arc::clone(galley),
+                Some((epoch, bits, color, galley)) if *epoch == atlas_epoch && *bits == ppp_bits && *color == tint => {
+                    Arc::clone(galley)
+                }
                 _ => {
                     let font = FontId::proportional(10.0);
                     let laid = ui.painter_at(bar).layout_no_wrap(entry.label.clone(), font, tint);
-                    entry.cached_galley = Some((ppp_bits, tint, Arc::clone(&laid)));
+                    entry.cached_galley = Some((atlas_epoch, ppp_bits, tint, Arc::clone(&laid)));
                     laid
                 }
             };
@@ -559,7 +562,7 @@ pub(super) struct CachedSyncLink {
     pub(super) targets: SyncLinkTargets,
     pub(super) label: String,
     pub(super) tooltip: String,
-    pub(super) cached_galley: Option<(u32, Color32, Arc<egui::Galley>)>,
+    pub(super) cached_galley: Option<(u64, u32, Color32, Arc<egui::Galley>)>,
 }
 
 pub(super) enum SyncLinkTargets {
