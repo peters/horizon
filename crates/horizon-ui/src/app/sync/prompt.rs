@@ -616,9 +616,9 @@ pub(super) struct CachedSyncLink {
 }
 
 impl CachedSyncLink {
-    /// The laid-out word of the link, kept until the font atlas, the display
-    /// scale or the colour changes.
-    fn word_galley(&mut self, painter: &egui::Painter, word_color: Color32) -> Arc<egui::Galley> {
+    /// The laid-out word of the link, not wider than its slot in the head. It
+    /// is kept until the font atlas, the display scale or the colour changes.
+    pub(super) fn word_galley(&mut self, painter: &egui::Painter, word_color: Color32) -> Arc<egui::Galley> {
         let atlas_epoch = crate::typeface::font_atlas_epoch(painter.ctx());
         let ppp_bits = painter.ctx().pixels_per_point().to_bits();
         match &self.cached_galley {
@@ -628,8 +628,12 @@ impl CachedSyncLink {
                 Arc::clone(galley)
             }
             _ => {
+                // The head layout gives the word at most `LINKED_MAX_TEXT_WIDTH`,
+                // so a longer word ends with an ellipsis and stays in its slot.
+                let mut job = crate::text::single_line_job(LINKED_MAX_TEXT_WIDTH);
                 let font = FontId::proportional(TOOL_FONT_SIZE);
-                let laid = painter.layout_no_wrap(self.word.clone(), font, word_color);
+                job.append(&self.word, 0.0, egui::TextFormat::simple(font, word_color));
+                let laid = painter.layout_job(job);
                 self.cached_galley = Some((atlas_epoch, ppp_bits, word_color, Arc::clone(&laid)));
                 laid
             }

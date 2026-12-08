@@ -869,3 +869,33 @@ fn headless_away_mirror_panel_renders_goal_line_and_prompt_bar() {
     assert!(texts.iter().any(|t| t == "Deny"));
     assert!(texts.iter().any(|t| t == "Allow"));
 }
+
+#[test]
+fn a_wide_link_word_ends_with_an_ellipsis_inside_its_head_slot() {
+    use super::{CachedSyncLink, SyncLinkTargets};
+    use crate::app::panel_chrome::LINKED_MAX_TEXT_WIDTH;
+
+    let ctx = egui::Context::default();
+    ctx.set_fonts(crate::app::bootstrap::configure_fonts());
+    for word in [
+        "DOCUMENTATION MAIN BRANCH PREVIEW",
+        "\u{6587}\u{6863}\u{9884}\u{89c8}\u{4e3b}\u{5206}\u{652f}\u{6587}\u{6863}\u{9884}\u{89c8}\u{4e3b}\u{5206}\u{652f}",
+    ] {
+        let mut link = CachedSyncLink {
+            targets: SyncLinkTargets::Owner(PanelId(1)),
+            word: word.to_owned(),
+            label: format!("\u{2190} {word}"),
+            tooltip: String::new(),
+            cached_galley: None,
+        };
+        let mut galley = None;
+        let _ = ctx
+            .run_ui(egui::RawInput::default(), |ui| {
+                galley = Some(link.word_galley(ui.painter(), egui::Color32::WHITE));
+            })
+            .discard_textures();
+        let galley = galley.expect("one frame");
+        assert!(galley.size().x <= LINKED_MAX_TEXT_WIDTH, "{word}: {}", galley.size().x);
+        assert!(galley.elided, "{word} must be shortened");
+    }
+}
