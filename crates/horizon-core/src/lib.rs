@@ -10,6 +10,7 @@ pub mod browser;
 mod config;
 mod config_migration;
 pub mod config_store;
+pub mod conversation_assets;
 mod device;
 pub mod dir_search;
 mod error;
