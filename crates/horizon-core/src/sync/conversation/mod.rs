@@ -5,11 +5,11 @@ mod receiver;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use self::publisher::ConversationPublisher;
 pub use self::publisher::{
     CONVERSATION_MIN_UPDATE_INTERVAL, MAX_CONVERSATION_REVISION_HISTORY, MAX_CONVERSATION_SUBSCRIBERS_PER_PANEL,
     MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER,
 };
+pub(crate) use self::publisher::{ConversationPublisher, agent_kind_from_sync_panel};
 pub use self::receiver::{
     DeltaApplyOutcome, RemoteConversationSnapshot, RemoteConversationState, RemoteConversationStatus,
 };

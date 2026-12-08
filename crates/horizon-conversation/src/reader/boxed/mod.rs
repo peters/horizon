@@ -3,19 +3,20 @@
 
 use std::collections::HashMap;
 
-use crate::AgentKind;
+use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::{
     AGENT_TOOL_VERBS, MARKER_SEARCH_WINDOW, SidebarCounts, TranscriptBuilder, drop_agent_tail, full_row_band_bg,
     is_heavy_rail, open_code_composer_bottom_edge, parse_agent_status, split_verb_arg, strip_heavy_border,
 };
 use crate::reader::common::{
-    ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, hide_model_command_echoes, is_border, trim_right, trim_spaces,
-    update_fence,
+    ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, hide_model_command_echoes, is_border, strip_embedded_banners,
+    trim_right, trim_spaces, update_fence,
 };
 use crate::reader::input::{
     CellAttributes, ReaderLimits, TerminalColor, TerminalLine, TerminalLines, display_width, is_zero_width,
 };
 use crate::reader::layout::{AnswerLine, LayoutColors, mark_layout};
+use crate::reader::permission::{extract_trailing_permission, strip_embedded_prompt_menus};
 use crate::reader::raw::RawDocument;
 
 /// Maximum leading spaces before an `OpenCode`/Kilo Code inline tool or footer marker.
@@ -76,16 +77,29 @@ pub(crate) fn read(kind: AgentKind, input: &TerminalLines) -> RawDocument {
     let terminal_slice: &[TerminalLine] = cropped_storage.as_deref().unwrap_or(borrowed_slice);
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
 
+    let trailing_permission = extract_trailing_permission(kind, terminal_slice, &plain_slice);
     let body_end = drop_agent_tail(terminal_slice, &plain_slice, kind);
     if body_end == 0 {
         return RawDocument::no_conversation_form();
     }
 
     hide_model_command_echoes(&mut plain_slice, body_end);
+    strip_embedded_banners(&mut plain_slice, body_end);
+    strip_embedded_prompt_menus(&mut plain_slice, body_end);
 
-    mark_layout(plain_slice, terminal_slice, body_end, |lines, colors, on_answer| {
+    let mut doc = mark_layout(plain_slice, terminal_slice, body_end, |lines, colors, on_answer| {
         parse_boxed_format(terminal_slice, lines, body_end, window_base, kind, colors, on_answer)
-    })
+    });
+    if let Some((_, prompt)) = trailing_permission {
+        let recognized = prompt.kind != PermissionPromptKind::Unknown;
+        if recognized || doc.has_conversation_form {
+            if recognized {
+                doc.has_conversation_form = true;
+            }
+            doc.permission_prompt = Some(prompt);
+        }
+    }
+    doc
 }
 
 fn detect_sidebar_column(terminal_slice: &[TerminalLine]) -> Option<usize> {

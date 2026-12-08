@@ -18,8 +18,9 @@ pub mod reader;
 pub use composer::{
     AgentState, BRACKETED_PASTE_END, BRACKETED_PASTE_START, ComposerAction, ComposerAttachment, ComposerDraft,
     ComposerError, ComposerKey, ComposerLimits, DelayedWrite, ForwardedKey, ImageAttachmentData, KeyInput,
-    PROMPT_SUBMIT_ENTER_DELAY, PromptHistory, QuestionCardForm, SUBMIT_ENTER_BYTES, TerminalWritePlan,
-    format_attachment_ref, plan_submit_bytes, resolve_key_action, sanitize_for_paste, truncate_str_to_byte_limit,
+    PROMPT_SUBMIT_ENTER_DELAY, PermissionPromptForm, PromptHistory, QuestionCardForm, SUBMIT_ENTER_BYTES,
+    TerminalWritePlan, format_attachment_ref, plan_submit_bytes, resolve_key_action, sanitize_for_paste,
+    truncate_str_to_byte_limit,
 };
 pub use diff::{BlockDelta, changed_blocks};
 pub use embeds::{
@@ -30,6 +31,7 @@ pub use embeds::{
 pub use links::is_allowed_link_target;
 pub use model::{
     AgentKind, AssetRef, Block, BlockBody, BlockId, CodeToken, ConversationDocument, ConversationDocumentBuilder,
-    DocumentError, DocumentLimits, Embed, EmbedKind, Inline, InlineStyle, ListItem, Node, Question, QuestionOption,
-    QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall,
+    DocumentError, DocumentLimits, Embed, EmbedKind, Inline, InlineStyle, ListItem, Node, PermissionPrompt,
+    PermissionPromptCode, PermissionPromptKind, PermissionPromptOption, Question, QuestionOption, QuestionReviewAnswer,
+    QuestionTab, StatusLine, TokenClass, ToolCall, escape_untrusted_display_text, is_deceptive_display_char,
 };

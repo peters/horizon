@@ -39,7 +39,7 @@ pub const MAX_CONVERSATION_SUBSCRIBERS_PER_PANEL: usize = 64;
 /// Maximum concurrent subscribed panels tracked for one away subscriber session on the home workstation.
 pub const MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER: usize = MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE;
 
-fn agent_kind_from_sync_panel(kind: i32) -> Option<AgentKind> {
+pub(crate) fn agent_kind_from_sync_panel(kind: i32) -> Option<AgentKind> {
     match SyncPanelKind::try_from(kind).ok()? {
         SyncPanelKind::Claude => Some(AgentKind::Claude),
         SyncPanelKind::Codex => Some(AgentKind::Codex),
@@ -558,20 +558,34 @@ fn step_panel(
     let Some(doc) = state.current_doc.clone() else {
         return;
     };
-    if !doc.has_conversation_form {
-        emit_fallback_to_all(
-            node_id,
-            pid,
-            state,
-            ConversationFallbackReason::NoConversationForm,
-            now,
-            fallbacks_out,
-            next_wake,
-        );
+    emit_panel_document(node_id, pid, state, &doc, now, fallbacks_out, data_out, next_wake);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_panel_document(
+    node_id: &str,
+    pid: &str,
+    state: &mut PanelConversationState,
+    doc: &ConversationDocument,
+    now: Instant,
+    fallbacks_out: &mut Vec<EnvelopePayload>,
+    data_out: &mut Vec<EnvelopePayload>,
+    next_wake: &mut Option<Instant>,
+) {
+    let fallback = if !doc.has_conversation_form {
+        Some(ConversationFallbackReason::NoConversationForm)
+    } else if doc.permission_prompt.is_some() {
+        // `conversation-v1` does not carry `permission_prompt` yet (a later protocol addition).
+        // Fall back to the terminal mirror while a prompt is open; resume with full on close.
+        Some(ConversationFallbackReason::Unavailable)
+    } else {
+        None
+    };
+    if let Some(reason) = fallback {
+        emit_fallback_to_all(node_id, pid, state, reason, now, fallbacks_out, next_wake);
         return;
     }
-
-    emit_document_updates(node_id, pid, state, &doc, now, fallbacks_out, data_out, next_wake);
+    emit_document_updates(node_id, pid, state, doc, now, fallbacks_out, data_out, next_wake);
 }
 
 fn submit_panel_build_if_due(

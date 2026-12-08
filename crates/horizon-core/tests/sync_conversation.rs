@@ -8,14 +8,15 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use horizon_conversation::composer::{
-    BRACKETED_PASTE_END, PROMPT_SUBMIT_ENTER_DELAY, SUBMIT_ENTER_BYTES, plan_submit_bytes,
+    BRACKETED_PASTE_END, BRACKETED_PASTE_START, PROMPT_SUBMIT_ENTER_DELAY, SUBMIT_ENTER_BYTES, plan_submit_bytes,
 };
 use horizon_conversation::{AgentKind, AssetRef, ConversationDocument, changed_blocks, document};
 use horizon_core::sync::{
-    ProfileName, RemoteConversationStatus, SimulatedLinkRequest, SyncBoardAction, SyncBoardActionKind,
-    SyncConversationFallbackReason, SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncInputOutcome, SyncNodeCatalog,
-    SyncPanelKind, SyncPanelRef, SyncPanelRegistration, SyncPublisher, SyncPublisherConfig, SyncSetAgentModelAction,
-    SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
+    ProfileName, RemoteConversationStatus, SimulatedLinkRequest, SyncActivePrompt, SyncBoardAction,
+    SyncBoardActionKind, SyncConversationFallbackReason, SyncDeviceRole, SyncHomeConfig, SyncHomeService,
+    SyncInputOutcome, SyncNodeCatalog, SyncPanelKind, SyncPanelRef, SyncPanelRegistration, SyncPromptAction,
+    SyncPromptDecision, SyncPublisher, SyncPublisherConfig, SyncSetAgentModelAction, SyncSubscriber,
+    SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
 };
 use horizon_core::{ConversationScrollTracker, Terminal, TerminalSpawnOptions, extract_grid_snapshot};
 use horizon_hub::{HubConfig, HubHandle, start_hub, unix_now_ms};
@@ -1697,5 +1698,431 @@ fn sync_conversation_disconnected_and_revoked_while_deferred_do_not_subscribe_at
 
     assert!(sub_b.shutdown(ms(1_500)));
     assert!(pub2.shutdown(ms(1_500)));
+    assert!(term.shutdown_with_timeout(ms(1_500)));
+}
+
+const CLAUDE_PERMISSION_PROMPT_SCREEN: &str = concat!(
+    "\r\n",
+    "\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\r\n",
+    "Bash command\r\n",
+    "\r\n",
+    "  rm -rf build_dir\r\n",
+    "  Remove stale build output\r\n",
+    "\r\n",
+    "Do you want to proceed?\r\n",
+    "\u{276f} 1. Yes\r\n",
+    "  2. Yes, and don't ask again for rm commands in /home/demo/tide-pool\r\n",
+    "  3. No\r\n",
+    "\r\n",
+    "Esc to cancel \u{00b7} Tab to amend\r\n",
+);
+
+fn spawn_screen_driven_terminal(dir: &Path) -> (Terminal, std::path::PathBuf) {
+    let screen_path = dir.join("screen.out");
+    std::fs::write(&screen_path, b"__READY__\r\n").expect("init screen file");
+    let script = format!(
+        "stty -echo raw; tail -f -n +1 '{}' & tail_pid=$!; trap 'kill $tail_pid 2>/dev/null' EXIT; exec cat >/dev/null",
+        screen_path.to_string_lossy()
+    );
+    let mut term = spawn_shell_terminal(dir, script);
+    let handle = term.sync_handle();
+    let deadline = Instant::now() + ms(4_000);
+    while Instant::now() < deadline {
+        let _ = term.process_events();
+        if handle.contains_output_text("__READY__") {
+            let _ = term.process_events();
+            return (term, screen_path);
+        }
+        sleep(ms(5));
+    }
+    panic!("screen-driven terminal never became ready");
+}
+
+fn append_screen_and_wait(term: &mut Terminal, screen_path: &Path, bytes: &[u8], needle: &str) {
+    use std::io::Write as _;
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(screen_path)
+        .expect("open screen file");
+    file.write_all(bytes).expect("append screen bytes");
+    file.flush().expect("flush screen bytes");
+    let handle = term.sync_handle();
+    let deadline = Instant::now() + ms(4_000);
+    while Instant::now() < deadline {
+        let _ = term.process_events();
+        if handle.contains_output_text(needle) {
+            sleep(ms(15));
+            let _ = term.process_events();
+            return;
+        }
+        sleep(ms(5));
+    }
+    panic!("screen-driven terminal never showed expected text {needle:?}");
+}
+
+fn wait_input_outcome(sub: &SyncSubscriber, seq: u64) -> horizon_core::sync::SyncInputRecord {
+    wait_until(Duration::from_secs(4), || {
+        sub.input_records()
+            .into_iter()
+            .find(|r| r.input_seq == seq && r.outcome.is_some())
+    })
+}
+
+fn send_and_assert_refused(sub: &SyncSubscriber, label: &str, payload: ClientInputPayload) {
+    let seq = sub
+        .enqueue_input("node-home", "pa-1", payload, DEFAULT_INPUT_TTL_MS)
+        .expect("enqueue refused input");
+    let rec = wait_input_outcome(sub, seq);
+    assert_eq!(
+        rec.outcome,
+        Some(SyncInputOutcome::Refused),
+        "{label} must be refused while permission prompt is open"
+    );
+    assert!(
+        !rec.detail.is_empty(),
+        "{label} refusal must carry a human-readable detail"
+    );
+}
+
+fn send_and_assert_delivered_bytes(
+    sub: &SyncSubscriber,
+    write_log: &WriteLog,
+    label: &str,
+    payload: ClientInputPayload,
+    expected_bytes: &[u8],
+) {
+    write_log.lock().expect("write log").clear();
+    let seq = sub
+        .enqueue_input("node-home", "pa-1", payload, DEFAULT_INPUT_TTL_MS)
+        .expect("enqueue delivered input");
+    let rec = wait_input_outcome(sub, seq);
+    assert_eq!(
+        rec.outcome,
+        Some(SyncInputOutcome::Delivered),
+        "{label} must be delivered"
+    );
+    let writes = write_log.lock().expect("write log").clone();
+    assert_eq!(writes.len(), 1, "{label} must produce exactly one PTY write");
+    assert_eq!(
+        writes[0].1.as_slice(),
+        expected_bytes,
+        "{label} must deliver exact PTY bytes"
+    );
+}
+
+fn assert_refused_composer_submits(sub: &SyncSubscriber, write_log: &WriteLog, single_paste: &[u8]) {
+    write_log.lock().expect("write log").clear();
+    send_and_assert_refused(
+        sub,
+        "single-chunk paste",
+        ClientInputPayload::RawBytes(single_paste.to_vec()),
+    );
+    send_and_assert_refused(
+        sub,
+        "paired follow-up Enter of refused paste",
+        ClientInputPayload::RawBytes(SUBMIT_ENTER_BYTES.to_vec()),
+    );
+    assert!(
+        write_log.lock().expect("write log").is_empty(),
+        "zero PTY bytes for refused single-chunk paste and paired Enter"
+    );
+
+    let mut chunk1 = BRACKETED_PASTE_START.to_vec();
+    chunk1.extend_from_slice(b"chunk one ");
+    let chunk2 = b"chunk two ".to_vec();
+    let mut chunk3 = b"chunk three".to_vec();
+    chunk3.extend_from_slice(BRACKETED_PASTE_END);
+    send_and_assert_refused(sub, "chunked paste start", ClientInputPayload::RawBytes(chunk1));
+    send_and_assert_refused(sub, "chunked paste middle", ClientInputPayload::RawBytes(chunk2));
+    send_and_assert_refused(sub, "chunked paste end", ClientInputPayload::RawBytes(chunk3));
+    send_and_assert_refused(
+        sub,
+        "chunked paste paired Enter",
+        ClientInputPayload::RawBytes(SUBMIT_ENTER_BYTES.to_vec()),
+    );
+    assert!(
+        write_log.lock().expect("write log").is_empty(),
+        "zero PTY bytes for refused chunked paste and paired Enter"
+    );
+
+    send_and_assert_refused(
+        sub,
+        "prompt reply text",
+        ClientInputPayload::PromptAction(SyncPromptAction {
+            prompt_id: "prompt-bash-1".into(),
+            decision: SyncPromptDecision::ReplyText as i32,
+            reply_text: "free text reply".into(),
+        }),
+    );
+    assert!(
+        write_log.lock().expect("write log").is_empty(),
+        "zero PTY bytes for refused ReplyText"
+    );
+}
+
+fn assert_passing_direct_terminal_inputs(sub: &SyncSubscriber, write_log: &WriteLog) {
+    let cases: [(&str, ClientInputPayload, &[u8]); 12] = [
+        (
+            "single digit option key",
+            ClientInputPayload::RawBytes(b"2".to_vec()),
+            b"2",
+        ),
+        ("bare Enter alone", ClientInputPayload::RawBytes(b"\r".to_vec()), b"\r"),
+        ("Escape key", ClientInputPayload::RawBytes(b"\x1b".to_vec()), b"\x1b"),
+        ("arrow up", ClientInputPayload::RawBytes(b"\x1b[A".to_vec()), b"\x1b[A"),
+        (
+            "arrow down",
+            ClientInputPayload::RawBytes(b"\x1b[B".to_vec()),
+            b"\x1b[B",
+        ),
+        (
+            "arrow right",
+            ClientInputPayload::RawBytes(b"\x1b[C".to_vec()),
+            b"\x1b[C",
+        ),
+        (
+            "arrow left",
+            ClientInputPayload::RawBytes(b"\x1b[D".to_vec()),
+            b"\x1b[D",
+        ),
+        ("typed char h", ClientInputPayload::RawBytes(b"h".to_vec()), b"h"),
+        ("typed char e", ClientInputPayload::RawBytes(b"e".to_vec()), b"e"),
+        ("typed char l", ClientInputPayload::RawBytes(b"l".to_vec()), b"l"),
+        ("typed char p", ClientInputPayload::RawBytes(b"p".to_vec()), b"p"),
+        (
+            "explicit PromptAction::Approve",
+            ClientInputPayload::PromptAction(SyncPromptAction {
+                prompt_id: "prompt-bash-1".into(),
+                decision: SyncPromptDecision::Approve as i32,
+                reply_text: String::new(),
+            }),
+            b"1",
+        ),
+    ];
+    for (label, payload, expected) in cases {
+        send_and_assert_delivered_bytes(sub, write_log, label, payload, expected);
+    }
+}
+
+fn assert_enter_passes_after_grace_expiry(sub: &SyncSubscriber, write_log: &WriteLog, paste: Vec<u8>) {
+    write_log.lock().expect("write log").clear();
+    send_and_assert_refused(sub, "paste before grace expiry", ClientInputPayload::RawBytes(paste));
+    assert!(write_log.lock().expect("write log").is_empty());
+    sleep(ms(1_100));
+    send_and_assert_delivered_bytes(
+        sub,
+        write_log,
+        "Enter after PASTE_ENTER_GRACE expired",
+        ClientInputPayload::RawBytes(SUBMIT_ENTER_BYTES.to_vec()),
+        SUBMIT_ENTER_BYTES,
+    );
+}
+
+fn assert_valid_paste_and_enter_delivered(sub: &SyncSubscriber, write_log: &WriteLog, body: &[u8]) {
+    let mut valid_paste = BRACKETED_PASTE_START.to_vec();
+    valid_paste.extend_from_slice(body);
+    valid_paste.extend_from_slice(BRACKETED_PASTE_END);
+    send_and_assert_delivered_bytes(
+        sub,
+        write_log,
+        "new valid paste after prompt closes",
+        ClientInputPayload::RawBytes(valid_paste.clone()),
+        &valid_paste,
+    );
+    send_and_assert_delivered_bytes(
+        sub,
+        write_log,
+        "new valid paste Enter after prompt closes",
+        ClientInputPayload::RawBytes(SUBMIT_ENTER_BYTES.to_vec()),
+        SUBMIT_ENTER_BYTES,
+    );
+}
+
+#[test]
+fn sync_conversation_permission_prompt_falls_back_and_refuses_only_composer_submit() {
+    let dir = tempdir().expect("tempdir");
+    let (mut term, screen_path) = spawn_screen_driven_terminal(dir.path());
+    append_screen_and_wait(
+        &mut term,
+        &screen_path,
+        "\r\n\u{276f} Clean the stale build directory.\r\n\u{25cf} I will remove build_dir first.\r\n".as_bytes(),
+        "I will remove build_dir first.",
+    );
+
+    let hub = start_hub(&test_hub_config(dir.path().join("hub.sqlite"))).expect("hub");
+    let url = format!("ws://{}/sync", hub.local_addr());
+    let tok_home = issue_tok(&hub, "dev-home", SyncDeviceRole::Full, "node-home");
+    let tok_away = issue_tok(&hub, "dev-away", SyncDeviceRole::Full, "");
+
+    let mut publisher = SyncPublisher::start(fast_pub_cfg(&url, &tok_home, true)).expect("pub");
+    let (mut catalog, write_log) = observed_catalog_for("pa-1", SyncPanelKind::Claude, &term);
+    catalog.panels[0].active_prompt = Some(SyncActivePrompt {
+        prompt_id: "prompt-bash-1".into(),
+        label: "Approve agent action?".into(),
+        approve_bytes: b"1".to_vec(),
+        reject_bytes: b"3".to_vec(),
+    });
+    publisher.set_catalog(catalog.clone());
+
+    let mut sub = SyncSubscriber::start(fast_sub_cfg(
+        &url,
+        &tok_away,
+        dir.path().join("sub.sqlite"),
+        "dev-away",
+        SyncDeviceRole::Full,
+        true,
+    ))
+    .expect("sub");
+    wait_board_panel(&sub, "pa-1");
+    sub.set_conversation_subscriptions(vec![panel_ref("pa-1")]);
+
+    let initial_doc = wait_doc(&sub, "pa-1", |d| doc_contains_text(d, "remove build_dir"));
+    let epoch_before = sub
+        .remote_conversation("node-home", "pa-1")
+        .expect("initial snapshot")
+        .stream_epoch;
+    assert_ne!(epoch_before, 0);
+
+    // 1. A real Claude permission prompt opens in the home terminal: conversation stream falls back to terminal mirror.
+    append_screen_and_wait(
+        &mut term,
+        &screen_path,
+        CLAUDE_PERMISSION_PROMPT_SCREEN.as_bytes(),
+        "Esc to cancel",
+    );
+    publisher.notify_output();
+    wait_fallback(&sub, "pa-1", SyncConversationFallbackReason::Unavailable);
+
+    // 2. Refused composer submits (single paste + Enter, chunked paste + Enter, ReplyText) write ZERO PTY bytes.
+    let mut single_paste = BRACKETED_PASTE_START.to_vec();
+    single_paste.extend_from_slice(b"rm -rf /");
+    single_paste.extend_from_slice(BRACKETED_PASTE_END);
+    assert_refused_composer_submits(&sub, &write_log, &single_paste);
+
+    // 3. Direct terminal input (digits, bare Enter, Escape, arrows, typed chars) and PromptAction::Approve pass.
+    assert_passing_direct_terminal_inputs(&sub, &write_log);
+
+    // 4. After PASTE_ENTER_GRACE (1 s) expires following a refused paste, a later Enter is treated as a normal Enter.
+    assert_enter_passes_after_grace_expiry(&sub, &write_log, single_paste);
+
+    // 5. When the prompt closes on the home terminal, conversation resumes on the same epoch and a new valid
+    //    composer paste + Enter passes with exact PTY bytes.
+    catalog.panels[0].active_prompt = None;
+    publisher.set_catalog(catalog);
+    append_screen_and_wait(
+        &mut term,
+        &screen_path,
+        "\x1b[2J\x1b[H\u{276f} Clean the stale build directory.\r\n\u{25cf} Removed build_dir.\r\n".as_bytes(),
+        "Removed build_dir.",
+    );
+    publisher.notify_output();
+    let resumed_doc = wait_doc(&sub, "pa-1", |d| {
+        d.revision > initial_doc.revision && doc_contains_text(d, "Removed build_dir.")
+    });
+    assert!(resumed_doc.permission_prompt.is_none());
+    let epoch_after = sub
+        .remote_conversation("node-home", "pa-1")
+        .expect("resumed snapshot")
+        .stream_epoch;
+    assert_eq!(
+        epoch_after, epoch_before,
+        "resume after prompt closes keeps stream_epoch"
+    );
+
+    assert_valid_paste_and_enter_delivered(&sub, &write_log, b"next prompt");
+
+    assert!(sub.shutdown(ms(1_500)));
+    assert!(publisher.shutdown(ms(1_500)));
+    assert!(term.shutdown_with_timeout(ms(1_500)));
+}
+
+#[test]
+fn sync_permission_prompt_device_without_conversation_capability_matches_main_for_non_paste_input() {
+    let dir = tempdir().expect("tempdir");
+    let (mut term, screen_path) = spawn_screen_driven_terminal(dir.path());
+    append_screen_and_wait(
+        &mut term,
+        &screen_path,
+        CLAUDE_PERMISSION_PROMPT_SCREEN.as_bytes(),
+        "Esc to cancel",
+    );
+
+    let hub = start_hub(&test_hub_config(dir.path().join("hub.sqlite"))).expect("hub");
+    let url = format!("ws://{}/sync", hub.local_addr());
+    let tok_home = issue_tok(&hub, "dev-home", SyncDeviceRole::Full, "node-home");
+    let tok_old = issue_tok(&hub, "dev-old", SyncDeviceRole::Full, "");
+
+    let mut publisher = SyncPublisher::start(fast_pub_cfg(&url, &tok_home, true)).expect("pub");
+    let (mut catalog, write_log) = observed_catalog_for("pa-1", SyncPanelKind::Claude, &term);
+    catalog.panels[0].active_prompt = Some(SyncActivePrompt {
+        prompt_id: "prompt-bash-1".into(),
+        label: "Approve agent action?".into(),
+        approve_bytes: b"1".to_vec(),
+        reject_bytes: b"3".to_vec(),
+    });
+    publisher.set_catalog(catalog);
+
+    // Away device WITHOUT conversation capability (`enable_conversation_sync = false`).
+    let mut old_sub = SyncSubscriber::start(fast_sub_cfg(
+        &url,
+        &tok_old,
+        dir.path().join("old.sqlite"),
+        "dev-old",
+        SyncDeviceRole::Full,
+        false,
+    ))
+    .expect("old sub");
+    wait_board_panel(&old_sub, "pa-1");
+    old_sub.set_visible_panels(vec![panel_ref("pa-1")]);
+    wait_until(Duration::from_secs(4), || {
+        let m = old_sub.panel_mirror("node-home", "pa-1")?;
+        m.screen()
+            .into_iter()
+            .flat_map(|s| &s.lines)
+            .any(|l| l.contains("Do you want to proceed?"))
+            .then_some(())
+    });
+
+    // Every non-paste input arrives byte-identically to origin/main while the permission prompt is open.
+    let cases: [(&str, ClientInputPayload, &[u8]); 11] = [
+        ("option digit 1", ClientInputPayload::RawBytes(b"1".to_vec()), b"1"),
+        ("option digit 3", ClientInputPayload::RawBytes(b"3".to_vec()), b"3"),
+        ("non-option digit", ClientInputPayload::RawBytes(b"9".to_vec()), b"9"),
+        ("bare CR", ClientInputPayload::RawBytes(b"\r".to_vec()), b"\r"),
+        ("bare LF", ClientInputPayload::RawBytes(b"\n".to_vec()), b"\n"),
+        ("Escape", ClientInputPayload::RawBytes(b"\x1b".to_vec()), b"\x1b"),
+        ("arrow up", ClientInputPayload::RawBytes(b"\x1b[A".to_vec()), b"\x1b[A"),
+        (
+            "arrow down",
+            ClientInputPayload::RawBytes(b"\x1b[B".to_vec()),
+            b"\x1b[B",
+        ),
+        ("typed char y", ClientInputPayload::RawBytes(b"y".to_vec()), b"y"),
+        (
+            "PromptAction::Approve",
+            ClientInputPayload::PromptAction(SyncPromptAction {
+                prompt_id: "prompt-bash-1".into(),
+                decision: SyncPromptDecision::Approve as i32,
+                reply_text: String::new(),
+            }),
+            b"1",
+        ),
+        (
+            "PromptAction::Reject",
+            ClientInputPayload::PromptAction(SyncPromptAction {
+                prompt_id: "prompt-bash-1".into(),
+                decision: SyncPromptDecision::Reject as i32,
+                reply_text: String::new(),
+            }),
+            b"3",
+        ),
+    ];
+
+    for (label, payload, expected) in cases {
+        send_and_assert_delivered_bytes(&old_sub, &write_log, label, payload, expected);
+    }
+
+    assert!(old_sub.shutdown(ms(1_500)));
+    assert!(publisher.shutdown(ms(1_500)));
     assert!(term.shutdown_with_timeout(ms(1_500)));
 }

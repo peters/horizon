@@ -79,6 +79,7 @@ mod tests {
             status: None,
             revision,
             agent_sent_files: Vec::new(),
+            permission_prompt: None,
         }
     }
 

@@ -598,3 +598,24 @@ home`) only when `features.conversation_view` is enabled.
   capacity frees or the catalog arrives. A subscribe for a panel that never
   appears returns `ConversationFallback::PanelClosed` only after the first
   catalog arrives.
+- **Permission prompt fallback and home-side composer-submit guard.** Carrying
+  `permission_prompt` on `conversation-v1` is a later change. While
+  `doc.permission_prompt.is_some()`, `ConversationPublisher` emits
+  `ConversationFallbackReason::Unavailable` (without looping on repeated ticks)
+  so the away device shows the terminal mirror where the prompt is visible, and
+  resumes with a `ConversationFull` on the same `stream_epoch` once the prompt
+  closes. Independent of the wire state, while a permission prompt is open on a
+  home agent panel, `evaluate_panel_input` checks inbound away composer
+  submissions (`RemoteTerminalInputKind::ComposerSubmit`) via
+  `validate_remote_raw_bytes`: it refuses bracketed pastes (`ESC[200~`),
+  continuation chunks of refused or in-flight pastes, their paired follow-up
+  Enter (`\r`) from the same `(panel_id, device_id)` within `PASTE_ENTER_GRACE`
+  (`1 s`, because `ClientInputPayload::RawBytes` carries no wire pairing marker;
+  after grace expires a later Enter is treated as a normal bare Enter), and
+  `PromptDecision::ReplyText` (refused by the total rule for `PermissionOpen`),
+  returning `InputOutcome::Refused` with zero PTY bytes. Direct terminal input
+  (option digits, bare Enter not paired with a paste, Escape, arrow keys, and
+  typed characters in the terminal mirror) and explicit `prompt_id`-bound
+  `PromptAction::Approve` and `PromptAction::Reject` pass unchanged.
+  `refused_pastes` is bounded at `MAX_REFUSED_PASTES = 256` entries and purged
+  on expiry.

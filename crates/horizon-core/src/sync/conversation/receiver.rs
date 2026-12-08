@@ -303,34 +303,15 @@ impl RemoteConversationState {
                 self.needs_resync = true;
             })?;
 
-        if let Some(doc) = Arc::get_mut(doc_arc) {
-            // Exhaustive destructuring: adding a field to `ConversationDocument`
-            // breaks compilation here so the wire protocol, delta semantics, and
-            // away-side trust boundary are decided explicitly for the new field.
-            let ConversationDocument {
-                has_conversation_form: _,
-                blocks,
-                status: doc_status,
-                revision: doc_revision,
-                agent_sent_files: doc_agent_sent_files,
-            } = doc;
-            apply_blocks_in_place(blocks, &removed, upserts, next_count);
-            *doc_status = status;
-            *doc_revision = next_revision;
-            if let Some(files) = next_agent_sent_files {
-                *doc_agent_sent_files = files;
-            }
-        } else {
-            let merged = merge_blocks_cloned(&doc_arc.blocks, &removed, upserts, next_count);
-            let agent_sent_files = next_agent_sent_files.unwrap_or_else(|| doc_arc.agent_sent_files.clone());
-            *doc_arc = Arc::new(ConversationDocument::from_parts(
-                doc_arc.has_conversation_form,
-                merged,
-                status,
-                next_revision,
-                agent_sent_files,
-            ));
-        }
+        apply_delta_to_doc(
+            doc_arc,
+            &removed,
+            upserts,
+            next_count,
+            status,
+            next_revision,
+            next_agent_sent_files,
+        );
 
         self.total_embeds = next_embeds;
         self.clear_partial_full();
@@ -345,6 +326,52 @@ impl RemoteConversationState {
         self.total_embeds = 0;
         self.needs_resync = false;
         self.status = RemoteConversationStatus::Fallback(reason);
+    }
+}
+
+fn apply_delta_to_doc(
+    doc_arc: &mut Arc<ConversationDocument>,
+    removed: &HashSet<BlockId>,
+    upserts: Vec<Block>,
+    next_count: usize,
+    status: Option<horizon_conversation::StatusLine>,
+    next_revision: u64,
+    next_agent_sent_files: Option<Vec<AssetRef>>,
+) {
+    if let Some(doc) = Arc::get_mut(doc_arc) {
+        // Exhaustive destructuring: adding a field to `ConversationDocument`
+        // breaks compilation here so the wire protocol, delta semantics, and
+        // away-side trust boundary are decided explicitly for the new field.
+        let ConversationDocument {
+            has_conversation_form: _,
+            blocks,
+            status: doc_status,
+            revision: doc_revision,
+            agent_sent_files: doc_agent_sent_files,
+            permission_prompt,
+        } = doc;
+        // `conversation-v1` does not carry `permission_prompt` on the wire yet
+        // (a later protocol addition); the home sends
+        // `ConversationFallbackReason::Unavailable` while a prompt is open, so
+        // a synchronized document always keeps `permission_prompt = None`.
+        debug_assert!(permission_prompt.is_none());
+        *permission_prompt = None;
+        apply_blocks_in_place(blocks, removed, upserts, next_count);
+        *doc_status = status;
+        *doc_revision = next_revision;
+        if let Some(files) = next_agent_sent_files {
+            *doc_agent_sent_files = files;
+        }
+    } else {
+        let merged = merge_blocks_cloned(&doc_arc.blocks, removed, upserts, next_count);
+        let agent_sent_files = next_agent_sent_files.unwrap_or_else(|| doc_arc.agent_sent_files.clone());
+        *doc_arc = Arc::new(ConversationDocument::from_parts(
+            doc_arc.has_conversation_form,
+            merged,
+            status,
+            next_revision,
+            agent_sent_files,
+        ));
     }
 }
 
@@ -585,6 +612,7 @@ mod tests {
             status: Some(StatusLine { text: "Working".into() }),
             revision: 1,
             agent_sent_files: vec![AssetRef::new("/home/demo/out/chart.png")],
+            permission_prompt: None,
         };
         let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc1).expect("chunks");
         assert!(rx.apply_full(chunks[0].clone()).expect("apply full"));
@@ -600,6 +628,7 @@ mod tests {
                 AssetRef::new("/home/demo/out/chart.png"),
                 AssetRef::new("~/work/out/summary.webp"),
             ],
+            permission_prompt: None,
         };
         let diff = horizon_conversation::changed_blocks(&doc1, &doc2);
         let wire_delta = conversation_delta_from_diff("n1", "p1", 0, 100, &doc1, &doc2, &diff)
@@ -671,6 +700,7 @@ mod tests {
             status: None,
             revision: 1,
             agent_sent_files: Vec::new(),
+            permission_prompt: None,
         };
         let new_chunks = conversation_full_chunks_from_document("n1", "p1", 0, 200, &new_epoch_doc).expect("chunks");
         assert!(rx.apply_full(new_chunks[0].clone()).expect("new epoch full accepted"));
@@ -695,6 +725,7 @@ mod tests {
             status: Some(StatusLine { text: "Ready".into() }),
             revision: 4,
             agent_sent_files: vec![AssetRef::new("/home/demo/out/multi-chunk.png")],
+            permission_prompt: None,
         };
         let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc).expect("chunks");
         assert!(chunks.len() >= 2);
@@ -869,6 +900,7 @@ mod tests {
             status: None,
             revision: 5,
             agent_sent_files: Vec::new(),
+            permission_prompt: None,
         };
         let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc).expect("chunks");
         assert!(rx.apply_full(chunks[0].clone()).expect("commit rev 5"));
@@ -915,6 +947,7 @@ mod tests {
             status: None,
             revision: 10,
             agent_sent_files: Vec::new(),
+            permission_prompt: None,
         };
         let limit_chunks = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc_at_limit).expect("chunks");
         for chunk in limit_chunks {
@@ -934,6 +967,7 @@ mod tests {
                 status: None,
                 revision: 11,
                 agent_sent_files: Vec::new(),
+                permission_prompt: None,
             },
             &BlockDelta {
                 upsert: vec![embed_block(999, 1)],
@@ -960,6 +994,7 @@ mod tests {
             status: None,
             revision: 1,
             agent_sent_files: Vec::new(),
+            permission_prompt: None,
         };
         let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc1).expect("chunks");
         for chunk in chunks {
@@ -982,6 +1017,7 @@ mod tests {
                 status: None,
                 revision: rev - 1,
                 agent_sent_files: Vec::new(),
+                permission_prompt: None,
             };
             let delta = conversation_delta_from_diff(
                 "n1",
@@ -995,6 +1031,7 @@ mod tests {
                     status: None,
                     revision: rev,
                     agent_sent_files: Vec::new(),
+                    permission_prompt: None,
                 },
                 &BlockDelta {
                     upsert: vec![updated_tail],
@@ -1032,6 +1069,7 @@ mod tests {
             status: None,
             revision: 1,
             agent_sent_files: vec![AssetRef::new("/home/demo/out/a.png")],
+            permission_prompt: None,
         };
         let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 55, &doc1).expect("chunks");
         assert!(rx.apply_full(chunks[0].clone()).expect("full"));
@@ -1135,6 +1173,7 @@ mod tests {
             status: None,
             revision: 1,
             agent_sent_files: vec![AssetRef::new(local_path_str.clone())],
+            permission_prompt: None,
         };
 
         let mut rx = RemoteConversationState::new();

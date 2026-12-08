@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::reader::RawQuestionState;
-use crate::{AssetRef, DocumentLimits, Question};
+use crate::{AssetRef, DocumentLimits, PermissionPrompt, PermissionPromptKind, Question};
 
 pub use bytes::{
     BRACKETED_PASTE_END, BRACKETED_PASTE_START, DelayedWrite, PROMPT_SUBMIT_ENTER_DELAY, SUBMIT_ENTER_BYTES,
@@ -58,8 +58,52 @@ pub enum ComposerError {
     AlternateScreenActive,
     #[error("this question card does not accept typed text; choose an option or switch to Terminal")]
     QuestionRequiresChoice,
+    #[error("choose a permission option above or press Esc to cancel")]
+    PermissionRequiresChoice,
+    #[error("unrecognized prompt; switch to Terminal view to respond")]
+    UnknownPromptRequiresTerminal,
     #[error("terminal state changed before Enter was sent; check the terminal before retrying")]
     SubmitStateChanged,
+}
+
+/// Exact parsed form of an active permission or approval prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PermissionPromptForm {
+    /// Recognized permission prompt with `option_count` selectable options.
+    Parsed { option_count: usize, has_default: bool },
+    /// Unrecognized prompt-like tail; refuses free-text and option keys.
+    Unknown,
+}
+
+impl PermissionPromptForm {
+    /// Classify a [`PermissionPrompt`] into its exact form.
+    #[must_use]
+    pub fn from_prompt(prompt: &PermissionPrompt) -> Self {
+        if prompt.kind == PermissionPromptKind::Unknown || prompt.options.is_empty() {
+            Self::Unknown
+        } else {
+            Self::Parsed {
+                option_count: prompt.options.len(),
+                has_default: prompt.default_option.is_some(),
+            }
+        }
+    }
+
+    /// ASCII digit byte (`b'1'..=b'9'`) for zero-based `option`, or `None` when
+    /// the prompt is unknown or `option` is out of range.
+    #[must_use]
+    pub const fn option_digit(self, option: usize) -> Option<u8> {
+        match self {
+            Self::Parsed { option_count, .. } => {
+                if option < option_count {
+                    digit_byte_for_one_based(option.saturating_add(1))
+                } else {
+                    None
+                }
+            }
+            Self::Unknown => None,
+        }
+    }
 }
 
 /// Exact parsed form of an active interactive question card, proving which key
@@ -490,6 +534,10 @@ pub enum ComposerAction {
     HistoryNext,
     /// Select or toggle a zero-based option on an active question or permission card.
     AnswerQuestion { option: usize },
+    /// Choose a zero-based option on an active permission prompt card.
+    AnswerPermission { option: usize },
+    /// Switch the panel to Terminal view (for example from an unrecognized prompt).
+    SwitchToTerminal,
     /// Submit the current multi-select question card selections.
     SubmitQuestion,
     /// Skip or cancel the current multi-select question card.

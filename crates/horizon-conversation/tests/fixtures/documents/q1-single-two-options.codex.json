@@ -96,5 +96,12 @@
     }
   ],
   "status": null,
-  "revision": 1
+  "revision": 1,
+  "permission_prompt": {
+    "kind": "Unknown",
+    "title": "Unrecognized prompt",
+    "code": {
+      "text": "❯ Add local caching for the panel mirror so reconnects stay fast.\n\n● I checked the storage layer and found two clean ways to keep cached mirror snapshots on disk before I write the code.\n\n┌──────────────────────────────────────────────────────────────────────────┐\n│ Which storage backend should we use for the local mirror cache?          │\n└──────────────────────────────────────────────────────────────────────────┘\n❯ 1. SQLite (Recommended)\n     Embedded database with fast indexed reads and atomic writes.\n  2. JSON file store\n     Plain files on disk, easy to inspect by hand during debugging.\n  3. Type something.\n\nEnter to select · ↑/↓ to navigate · Esc to cancel"
+    }
+  }
 }

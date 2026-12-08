@@ -94,11 +94,12 @@ pub use panel::conversation::{
     CONVERSATION_MIN_BUILD_INTERVAL, CONVERSATION_PARSE_WINDOW, CONVERSATION_WORKER_QUEUE_LIMIT, CheckedWriteSequence,
     CheckedWriteStep, ComposerWriteOutcome, ConversationFallback, ConversationScrollTracker, ConversationSource,
     ConversationWorker, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite, ExpectedPanelStates,
-    GridSnapshot, PanelAgentState, RepaintHook, StepAdvanceOutcome, active_question, agent_kind_for_panel,
-    conversation_lock_row_budget, derive_agent_state, extract_grid_snapshot, extract_grid_snapshot_from_term,
-    extract_terminal_lines, interrupt_bytes_for_agent, plan_composer_action, plan_forwarded_key, plan_panel_submit,
+    GridSnapshot, PanelAgentState, RemoteTerminalInputKind, RepaintHook, StepAdvanceOutcome, active_permission,
+    active_question, agent_kind_for_panel, conversation_lock_row_budget, derive_agent_state, extract_grid_snapshot,
+    extract_grid_snapshot_from_term, extract_terminal_lines, interrupt_bytes_for_agent, plan_composer_action,
+    plan_composer_action_with_prompt, plan_forwarded_key, plan_panel_submit, plan_permission_option_bytes,
     plan_question_option_bytes, plan_question_skip_bytes, plan_question_submit_bytes, validate_delayed_submit_write,
-    validate_step,
+    validate_remote_raw_bytes, validate_step,
 };
 pub use panel::{
     CloudWait, DEFAULT_PANEL_SIZE, NAMED_SECRETS_LATE_LINE, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId,

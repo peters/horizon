@@ -868,3 +868,9 @@ enabled.
   `horizon_conversation::is_valid_embed_path_syntax` (rejecting empty values,
   control, bidi, line-separator, and invisible characters, URL schemes, and UNC
   paths).
+- **Permission prompts are not carried on `conversation-v1` yet.** Carrying
+  `permission_prompt` over Device Sync is a later change. While a permission
+  prompt is open at the home, the receiver receives
+  `ConversationFallbackReason::Unavailable` and shows the terminal mirror; any
+  synchronized `ConversationDocument` held by `RemoteConversationState` always
+  has `permission_prompt = None`.

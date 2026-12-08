@@ -576,6 +576,7 @@ fn make_sent_files_raw_doc(
             },
         ],
         status: None,
+        permission_prompt: None,
     }
 }
 

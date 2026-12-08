@@ -492,6 +492,7 @@ impl PropertyHarness {
                 status: None,
                 revision: rev,
                 agent_sent_files: Vec::new(),
+                permission_prompt: None,
             })),
             3 => {
                 // `agent_sent_files`-only update when current state is already a Document:
@@ -514,6 +515,7 @@ impl PropertyHarness {
                     status: rev.is_multiple_of(2).then(|| StatusLine { text: "Working".into() }),
                     revision: rev,
                     agent_sent_files,
+                    permission_prompt: None,
                 }))
             }
             _ => {
@@ -536,6 +538,7 @@ impl PropertyHarness {
                     status: rev.is_multiple_of(2).then(|| StatusLine { text: "Working".into() }),
                     revision: rev,
                     agent_sent_files,
+                    permission_prompt: None,
                 }))
             }
         };

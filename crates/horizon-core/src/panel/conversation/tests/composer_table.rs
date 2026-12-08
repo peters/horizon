@@ -1,5 +1,5 @@
 use horizon_conversation::{
-    AgentKind, ComposerAction, ComposerError, ForwardedKey, QuestionCardForm, TerminalWritePlan,
+    AgentKind, ComposerAction, ComposerError, ForwardedKey, PermissionPromptForm, QuestionCardForm, TerminalWritePlan,
 };
 
 use crate::panel::conversation::composer::{
@@ -290,6 +290,69 @@ const DECISION_TABLE: &[TableRow] = &[
         left_right: false,
     },
     TableRow {
+        name: "PermissionOpen(Parsed, default)",
+        state: PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed {
+            option_count: 3,
+            has_default: true,
+        }),
+        submit_allowed: false,
+        expected_submit_err: Some(ComposerError::PermissionRequiresChoice),
+        stop_claude: b"\x1b",
+        stop_grok: b"\x03",
+        digit_1: Some(b"1"),
+        submit_q: None,
+        skip_q: None,
+        esc: true,
+        ctrl_c: true,
+        shift_tab: false,
+        tab: false,
+        enter_empty: true,
+        space: false,
+        up_down: true,
+        left_right: false,
+    },
+    TableRow {
+        name: "PermissionOpen(Parsed, no default)",
+        state: PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed {
+            option_count: 2,
+            has_default: false,
+        }),
+        submit_allowed: false,
+        expected_submit_err: Some(ComposerError::PermissionRequiresChoice),
+        stop_claude: b"\x1b",
+        stop_grok: b"\x03",
+        digit_1: Some(b"1"),
+        submit_q: None,
+        skip_q: None,
+        esc: true,
+        ctrl_c: true,
+        shift_tab: false,
+        tab: false,
+        enter_empty: false,
+        space: false,
+        up_down: true,
+        left_right: false,
+    },
+    TableRow {
+        name: "PermissionOpen(Unknown)",
+        state: PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown),
+        submit_allowed: false,
+        expected_submit_err: Some(ComposerError::UnknownPromptRequiresTerminal),
+        stop_claude: b"\x1b",
+        stop_grok: b"\x03",
+        digit_1: None,
+        submit_q: None,
+        skip_q: None,
+        esc: true,
+        ctrl_c: true,
+        shift_tab: false,
+        tab: false,
+        enter_empty: false,
+        space: false,
+        up_down: false,
+        left_right: false,
+    },
+    TableRow {
         name: "Exited",
         state: PanelAgentState::Exited,
         submit_allowed: false,
@@ -453,5 +516,31 @@ fn decision_table_covers_every_state_and_key_cell() {
                 row.name
             );
         }
+    }
+}
+
+#[test]
+fn remote_raw_bytes_validation_matches_decision_table() {
+    for row in DECISION_TABLE {
+        assert_eq!(
+            crate::validate_remote_raw_bytes(row.state, crate::RemoteTerminalInputKind::DirectTerminalInput),
+            Ok(()),
+            "DirectTerminalInput must pass in {}",
+            row.name
+        );
+        let expected_remote_submit = match row.state {
+            PanelAgentState::PermissionOpen(_) => Err(row.expected_submit_err.clone().expect("permission error")),
+            PanelAgentState::WaitingForInput
+            | PanelAgentState::Working
+            | PanelAgentState::QuestionOpen(_)
+            | PanelAgentState::Exited
+            | PanelAgentState::AlternateScreen => Ok(()),
+        };
+        assert_eq!(
+            crate::validate_remote_raw_bytes(row.state, crate::RemoteTerminalInputKind::ComposerSubmit),
+            expected_remote_submit,
+            "ComposerSubmit remote validation in {}",
+            row.name
+        );
     }
 }

@@ -160,6 +160,7 @@ fn rich_document() -> ConversationDocument {
             sample_question_block(),
         ],
         agent_sent_files: Vec::new(),
+        permission_prompt: None,
     }
 }
 
@@ -475,6 +476,7 @@ fn conversation_full_splits_across_chunks_and_oversized_delta_falls_back() {
         }),
         revision: 3,
         agent_sent_files: Vec::new(),
+        permission_prompt: None,
     };
 
     let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 4, 42, &doc).expect("chunked full");
@@ -1059,6 +1061,7 @@ fn small_paragraph_doc(block_count: usize) -> ConversationDocument {
         status: Some(StatusLine { text: "Ready".into() }),
         revision: 11,
         agent_sent_files: Vec::new(),
+        permission_prompt: None,
     }
 }
 
@@ -1132,6 +1135,7 @@ fn conversation_full_chunk_boundaries_exact_at_size_limit() {
         }),
         revision: 5,
         agent_sent_files: Vec::new(),
+        permission_prompt: None,
     };
 
     // Base length >= 16_384 keeps protobuf length varints at a fixed 3 bytes when adjusting.
@@ -1176,6 +1180,7 @@ fn conversation_full_chunk_boundaries_exact_at_size_limit() {
         status: None,
         revision: 6,
         agent_sent_files: Vec::new(),
+        permission_prompt: None,
     };
     let solo_probe =
         conversation_full_chunks_from_document("n1", "p1", 1, 7, &make_solo_block_doc(100_000)).expect("solo probe");
@@ -1209,6 +1214,7 @@ fn conversation_full_chunk_boundaries_exact_at_size_limit() {
         status: None,
         revision: 7,
         agent_sent_files: Vec::new(),
+        permission_prompt: None,
     };
     assert!(matches!(
         conversation_full_chunks_from_document("n1", "p1", 1, 7, &too_many_chunks_doc),
@@ -1268,6 +1274,7 @@ fn three_chunk_doc_and_chunks() -> (ConversationDocument, Vec<ConversationFull>)
         status: Some(StatusLine { text: "Done".into() }),
         revision: 9,
         agent_sent_files: Vec::new(),
+        permission_prompt: None,
     };
     let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 3, 7, &doc).expect("pack");
     assert_eq!(chunks.len(), 3);
@@ -1445,6 +1452,7 @@ fn conversation_agent_sent_files_roundtrip_and_chunk_spill() {
             AssetRef::new("/home/demo/out/chart.png"),
             AssetRef::new("~/work/out/report.webp"),
         ],
+        permission_prompt: None,
     };
     let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 9, &doc).expect("pack");
     assert!(chunks.len() >= 2);
@@ -1482,6 +1490,7 @@ fn conversation_agent_sent_files_roundtrip_and_chunk_spill() {
         status: Some(StatusLine { text: "Ready".into() }),
         revision: 8,
         agent_sent_files: max_sent,
+        permission_prompt: None,
     };
     let spill_chunks = conversation_full_chunks_from_document("n1", "p1", 0, 9, &spill_doc).expect("spill pack");
     assert!(spill_chunks.len() >= 2);
@@ -1566,4 +1575,54 @@ fn conversation_agent_sent_files_limits_and_sanitization() {
             &format!("delta bad agent_sent_file {bad:?}"),
         );
     }
+}
+
+#[test]
+fn conversation_wire_refuses_document_with_active_permission_prompt() {
+    use horizon_conversation::{PermissionPrompt, PermissionPromptKind, PermissionPromptOption, changed_blocks};
+
+    let prompt = PermissionPrompt {
+        kind: PermissionPromptKind::Command,
+        title: "Do you want to proceed?".into(),
+        target: Some("Bash command".into()),
+        description: None,
+        code: None,
+        options: vec![PermissionPromptOption {
+            key: "1".into(),
+            label: "Yes".into(),
+            send_bytes: b"1".to_vec(),
+            is_default: true,
+        }],
+        default_option: Some(0),
+    };
+
+    let clean_doc = rich_document();
+    let mut prompt_doc = clean_doc.clone();
+    prompt_doc.revision = clean_doc.revision + 1;
+    prompt_doc.permission_prompt = Some(prompt);
+
+    assert_eq!(
+        conversation_full_chunks_from_document("node-home", "panel-1", 0, 42, &prompt_doc),
+        Err(ProtocolValidationError::InvalidPayload(
+            "conversation_full.permission_prompt"
+        ))
+    );
+
+    let diff = changed_blocks(&clean_doc, &prompt_doc);
+    assert_eq!(
+        conversation_delta_from_diff("node-home", "panel-1", 0, 42, &clean_doc, &prompt_doc, &diff),
+        Err(ProtocolValidationError::InvalidPayload(
+            "conversation_delta.permission_prompt"
+        ))
+    );
+
+    let mut resumed_doc = clean_doc;
+    resumed_doc.revision = prompt_doc.revision + 1;
+    let close_diff = changed_blocks(&prompt_doc, &resumed_doc);
+    assert_eq!(
+        conversation_delta_from_diff("node-home", "panel-1", 0, 42, &prompt_doc, &resumed_doc, &close_diff),
+        Err(ProtocolValidationError::InvalidPayload(
+            "conversation_delta.permission_prompt"
+        ))
+    );
 }

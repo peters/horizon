@@ -9,14 +9,16 @@ use std::time::{Duration, Instant};
 use horizon_conversation::reader::TerminalLines;
 use horizon_conversation::{
     AgentKind, AssetRef, ComposerAction, ComposerAttachment, ComposerDraft, ComposerError, ConversationDocument,
-    ForwardedKey, PROMPT_SUBMIT_ENTER_DELAY, QuestionCardForm, document,
+    ForwardedKey, PROMPT_SUBMIT_ENTER_DELAY, PermissionPromptForm, PermissionPromptKind, QuestionCardForm,
+    TerminalWritePlan, document,
 };
 
 use super::conversation_fixtures_root;
 use crate::panel::PanelId;
 use crate::panel::conversation::composer::{
     CheckedWriteSequence, CheckedWriteStep, ComposerWriteOutcome, DelayedTerminalWrites, ExpectedPanelStates,
-    PanelAgentState, StepAdvanceOutcome, derive_agent_state, plan_composer_action,
+    PanelAgentState, StepAdvanceOutcome, active_permission, derive_agent_state, plan_composer_action,
+    plan_composer_action_with_prompt,
 };
 
 fn read_fixture_text(name: &str) -> String {
@@ -520,4 +522,162 @@ fn plain_prompt_negative_state_change_drops_enter_and_restores_draft() {
         );
         assert_eq!(err, Some(expected_err), "{label}: visible reason must match");
     }
+}
+
+#[test]
+fn permission_prompt_replays_claude_and_codex_answers_and_refuses_typed_text() {
+    let claude_cmd = "\
+❯ Remove stale build_dir.
+● I will remove build_dir now.
+──────────────────────────────────────────────────────────
+Bash command
+
+  rm -rf build_dir
+
+Do you want to proceed?
+❯ 1. Yes
+  2. Yes, and don't ask again for rm commands
+  3. No
+
+Esc to cancel · Tab to amend";
+    let claude_doc = parse_screen(AgentKind::Claude, claude_cmd);
+    let claude_state = derive_agent_state(Some(&claude_doc), true, false);
+    assert_eq!(
+        claude_state,
+        PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed {
+            option_count: 3,
+            has_default: true,
+        })
+    );
+    assert!(!claude_state.accepts_free_text());
+    let prompt = active_permission(Some(&claude_doc)).expect("active permission prompt");
+    assert_eq!(prompt.kind, PermissionPromptKind::Command);
+
+    // Click option 0 ("1. Yes") -> exact bytes b"1".
+    let allow = plan_composer_action_with_prompt(
+        &ComposerAction::AnswerPermission { option: 0 },
+        AgentKind::Claude,
+        claude_state,
+        Some(prompt),
+        true,
+    );
+    assert_eq!(
+        allow,
+        ComposerWriteOutcome::Write(TerminalWritePlan {
+            initial: b"1".to_vec(),
+            follow_up: None,
+        })
+    );
+
+    // Press key '3' ("3. No") -> exact bytes b"3".
+    let deny = plan_composer_action_with_prompt(
+        &ComposerAction::AnswerQuestion { option: 2 },
+        AgentKind::Claude,
+        claude_state,
+        Some(prompt),
+        true,
+    );
+    assert_eq!(
+        deny,
+        ComposerWriteOutcome::Write(TerminalWritePlan {
+            initial: b"3".to_vec(),
+            follow_up: None,
+        })
+    );
+
+    // Typed text is refused and draft is kept intact.
+    let original = sample_draft("do not send this into permission prompt", false);
+    let (written, draft, err) = replay_submit(AgentKind::Claude, claude_state, claude_state, original.clone(), true);
+    assert!(written.is_empty());
+    assert_eq!(draft, original);
+    assert_eq!(err, Some(ComposerError::PermissionRequiresChoice));
+
+    // Codex command prompt replay.
+    let codex_cmd = "\
+› Run the web tests.
+• I want to run the web tests before I continue.
+
+  Would you like to run the following command?
+
+  $ pnpm --filter web test -- --run
+
+› 1. Yes, proceed
+  2. Yes, and don't ask again for commands that start with `pnpm --filter web test`
+  3. No, and tell Codex what to do differently
+
+  Press enter to confirm or esc to cancel";
+    let codex_doc = parse_screen(AgentKind::Codex, codex_cmd);
+    let codex_state = derive_agent_state(Some(&codex_doc), true, false);
+    let codex_prompt = active_permission(Some(&codex_doc)).expect("codex permission prompt");
+    assert_eq!(codex_prompt.kind, PermissionPromptKind::Command);
+    assert!(!codex_state.accepts_free_text());
+    let codex_allow = plan_composer_action_with_prompt(
+        &ComposerAction::AnswerPermission { option: 1 },
+        AgentKind::Codex,
+        codex_state,
+        Some(codex_prompt),
+        true,
+    );
+    assert_eq!(
+        codex_allow,
+        ComposerWriteOutcome::Write(TerminalWritePlan {
+            initial: b"2".to_vec(),
+            follow_up: None,
+        })
+    );
+
+    // Delayed Enter from a plain prompt is dropped and draft restored if a
+    // permission prompt opens before Enter fires.
+    let idle = state_from_screen(AgentKind::Claude, &read_fixture_text("c20-claude-layout.txt"));
+    let draft_before = sample_draft("next prompt", true);
+    let (written_race, restored, race_err) =
+        replay_submit(AgentKind::Claude, idle, claude_state, draft_before.clone(), true);
+    assert_eq!(
+        written_race,
+        vec![b"\x1b[200~/home/demo/report.png next prompt\x1b[201~".to_vec()]
+    );
+    assert_eq!(restored, draft_before);
+    assert_eq!(race_err, Some(ComposerError::SubmitStateChanged));
+}
+
+#[test]
+fn unknown_prompt_never_accepts_free_text_or_enter() {
+    let screen = "\
+❯ Deploy release.
+● Ready to deploy.
+Proceed with deployment? [y/N]";
+    let doc = parse_screen(AgentKind::Claude, screen);
+    let state = derive_agent_state(Some(&doc), true, false);
+    assert_eq!(state, PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown));
+    assert!(!state.accepts_free_text());
+    assert_eq!(
+        plan_composer_action(
+            &ComposerAction::ForwardKey(ForwardedKey::Enter),
+            AgentKind::Claude,
+            state,
+            true
+        ),
+        ComposerWriteOutcome::NoWrite
+    );
+    assert_eq!(
+        plan_composer_action(
+            &ComposerAction::AnswerPermission { option: 0 },
+            AgentKind::Claude,
+            state,
+            true
+        ),
+        ComposerWriteOutcome::NoWrite
+    );
+    assert_eq!(
+        plan_composer_action(
+            &ComposerAction::Submit {
+                text: "yes".to_owned(),
+                attachments: Vec::new(),
+            },
+            AgentKind::Claude,
+            state,
+            true,
+        ),
+        ComposerWriteOutcome::Refused(ComposerError::UnknownPromptRequiresTerminal)
+    );
 }
