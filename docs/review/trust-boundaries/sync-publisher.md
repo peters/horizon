@@ -93,12 +93,15 @@ input.
   runtime library on the first watched browser panel and advertises
   `browser-video-v1` once ready; setting `video_codec: jpeg` prevents the
   download and keeps the home on JPEG. Picture format status (`SYNC-127`,
-  `crates/horizon-core/src/sync/browser/picture_status.rs`) is read-only
+  `SYNC-131`, `HomePanelPicture` with aliases `HomeBrowserPicture` and
+  `HomeDevicePicture` in `crates/horizon-core/src/sync/browser/picture_status.rs`,
+  plus `crates/horizon-core/src/sync/device/picture_status.rs`) is read-only
   observation derived from local settings, local library state, local failure
-  counters, and already-validated `BrowserWatchDemand`; reason texts are fixed
-  static strings, the snapshot is written only on change and cleared on
-  disconnect or stop, and the list stays empty if `BROWSER_VIDEO_ADVERTISED`
-  is set to `false`. On a home, `HorizonApp::stamp_browser_mirror_status`
+  counters, and already-validated `BrowserWatchDemand` or `DeviceWatchDemand`;
+  reason texts are fixed static strings, each snapshot is written to its shared
+  `PictureSlot` only on change and cleared on disconnect or stop, and the
+  browser list stays empty if `BROWSER_VIDEO_ADVERTISED` is set to `false`. On a
+  home, `HorizonApp::stamp_browser_mirror_status`
   (`crates/horizon-ui/src/app/browser_mirror_stamp.rs`, `SYNC-130`) stamps each
   watched panel's status onto that panel's browser manifest through
   `manifest::sync_host_mirror_in` on the coordination worker thread. The texts
