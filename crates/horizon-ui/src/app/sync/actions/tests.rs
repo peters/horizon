@@ -25,6 +25,7 @@ mod fit_insets;
 mod machine_activity;
 mod mirror_engine;
 mod model_switch;
+mod panel_restart;
 mod panel_width;
 
 fn sample_registered_host(name: &str) -> RemoteHost {

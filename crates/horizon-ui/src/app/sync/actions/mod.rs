@@ -119,6 +119,7 @@ impl HorizonApp {
                 "a model change runs from the home action queue".into(),
             ),
             SyncBoardActionKind::SetBrowserEngine(a) => self.exec_set_browser_engine(&a),
+            SyncBoardActionKind::RestartPanel(a) => self.exec_restart_panel(&a),
         }
     }
 

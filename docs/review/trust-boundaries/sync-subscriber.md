@@ -590,7 +590,14 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   mirror can still be closed, and each subscriber start on a `Full` device
   reopens every local dismiss; a view-only
   device still dismisses locally, and **Close on home** / **Close Workspace on
-  Home** are shown only on `DeviceRole::Full` devices), and local
+  Home** are shown only on `DeviceRole::Full` devices; **Restart** and
+  **Reconnect** of a mirror panel go through `restart_mirror_panel_on_home`
+  from `queue_panel_restart`, which sends `RestartPanel` on a `Full` device with
+  an online home through a hub that lists `panel-restart-v1` in `Welcome`
+  (`mirror_restart_refusal`; an older hub closes the session on the unknown
+  action) and otherwise only shows a notice, so this device never tears
+  down a mirror terminal or starts a local program in a mirror panel
+  (`SYNC-124`)), and local
   or hub input rejections (`Expired`, `PromptStale`, `RoleDenied`,
   `TargetMissing`, outbox full) surface as explicit dismissible notices.
 

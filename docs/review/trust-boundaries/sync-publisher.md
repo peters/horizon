@@ -299,6 +299,16 @@ input.
   creates the workspace, it returns `Delivered` with a fixed reason in
   `InputStatus.detail`. The reason contains no path. An empty path uses the
   default folder with an empty detail.
+- **A remote panel restart runs only the restart of the home on a local agent or SSH panel.**
+  `RestartPanelAction` carries one untrusted `panel_id` and no command, argument
+  or path. The home resolves `panel_id` to a local panel that is not transient,
+  returns `TargetMissing` for an unknown id and for a panel that it mirrors from
+  another home (a mirror is transient), and refuses a panel that is not an agent
+  or SSH panel. For an
+  accepted panel it calls `queue_panel_restart`, the same entry as **Restart**
+  and **Reconnect** on the home, so the program, its arguments, its folder and
+  the resumed conversation come from the stored panel of the home only. The home
+  advertises `panel-restart-v1` in its `Hello`.
 - **Remote browser engine switches accept only live local browser panels and available engines.**
   `SetBrowserEngineAction` carries an untrusted `panel_id` and `engine`.
   The home requires a concrete engine (`Chromium` or `Firefox`) whose backend

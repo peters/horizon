@@ -244,7 +244,13 @@ impl HorizonApp {
         self.settings_io.reload(self.config_path.clone());
     }
 
+    /// Queues a restart of the program of a panel. The program of a mirror
+    /// panel runs on its home, so the request goes to that home instead.
     pub(super) fn queue_panel_restart(&mut self, panel_id: PanelId) {
+        if self.sync.is_mirror_panel(panel_id) {
+            self.restart_mirror_panel_on_home(panel_id);
+            return;
+        }
         self.reconnects.cancel(panel_id);
         if !self.panels_to_restart.contains(&panel_id)
             && !self.attention.has_pending_restart(panel_id)

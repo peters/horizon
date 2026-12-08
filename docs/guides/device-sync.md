@@ -247,6 +247,24 @@ depend on the screen resolution of the device.
 > WANT TO STOP THAT PANEL ON THE HOME. The close stops the source terminal or
 > agent session on the home for every device.
 
+### Restart a mirror panel
+
+The program of a mirror panel runs on the home. **Restart** of an agent panel
+and **Reconnect** of an SSH panel thus run on the home, not on this device.
+
+- On a **Full access** device, open the menu of the mirror panel and select
+  **Restart** (or **Reconnect**). The home stops the program and starts it
+  again in the same panel. An agent resumes its saved conversation. The mirror
+  panel shows the new program on every device.
+- On a **View & approve** device, the command changes nothing. A notice tells
+  you that the device can only view.
+- When the home is offline, the command changes nothing. A notice tells you to
+  restart the panel when the home is connected again.
+- A home with an older Horizon version refuses the command. Update Horizon on
+  the home.
+- When the hub has an older Horizon version, the command changes nothing. A
+  notice tells you to update Horizon on the hub.
+
 ### Answer prompts with View & approve
 
 An away device with the **View & approve** role cannot send terminal keystrokes

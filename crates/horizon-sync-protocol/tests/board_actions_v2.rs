@@ -7,9 +7,10 @@ use horizon_sync_protocol::{
     MAX_BOARD_ACTION_COMMAND_BYTES, MAX_COORDINATE_MAGNITUDE, MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS,
     MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MachineSessionSummary,
     MachineSummary, MovePanelAction, MoveWorkspaceAction, NodePublish, OpenMachinePanelAction, PanelKind,
-    ProtocolValidationError, RenamePanelAction, RenameWorkspaceAction, SetAgentModelAction, SetBrowserEngineAction,
-    SyncEnvelope, WireCodecError, WorkspaceLayoutPreset, WorkspaceSummary, authorize_input_for_role,
-    clamp_machine_timestamp_ms, decode_and_sanitize_envelope, encode_envelope, evaluate_node_input,
+    ProtocolValidationError, RenamePanelAction, RenameWorkspaceAction, RestartPanelAction, SetAgentModelAction,
+    SetBrowserEngineAction, SyncEnvelope, WireCodecError, WorkspaceLayoutPreset, WorkspaceSummary,
+    authorize_input_for_role, clamp_machine_timestamp_ms, decode_and_sanitize_envelope, encode_envelope,
+    evaluate_node_input,
 };
 use prost::Message as _;
 
@@ -278,7 +279,39 @@ fn sample_board_actions() -> Vec<BoardActionKind> {
             panel_id: "br-1".into(),
             engine: BrowserEngine::Firefox as i32,
         }),
+        BoardActionKind::RestartPanel(RestartPanelAction { panel_id: "p-1".into() }),
     ]
+}
+
+#[test]
+fn restart_panel_action_keeps_its_panel_and_rejects_an_invalid_panel_id() {
+    let inp = board_action_input(BoardActionKind::RestartPanel(RestartPanelAction {
+        panel_id: "p-1".into(),
+    }));
+    let EnvelopePayload::ClientInput(clean) = roundtrip(EnvelopePayload::ClientInput(inp)).expect("valid restart")
+    else {
+        panic!("expected ClientInput");
+    };
+    let Some(ClientInputPayload::BoardAction(BoardAction {
+        action: Some(BoardActionKind::RestartPanel(action)),
+    })) = clean.payload
+    else {
+        panic!("expected RestartPanel");
+    };
+    assert_eq!(action.panel_id, "p-1");
+
+    for bad_panel in ["", "-bad", "has space"] {
+        let bad = board_action_input(BoardActionKind::RestartPanel(RestartPanelAction {
+            panel_id: bad_panel.into(),
+        }));
+        let err = roundtrip(EnvelopePayload::ClientInput(bad)).expect_err("invalid panel id");
+        assert!(matches!(
+            err,
+            WireCodecError::Validation(ProtocolValidationError::InvalidId(
+                "board_action.restart_panel.panel_id"
+            ))
+        ));
+    }
 }
 
 #[test]

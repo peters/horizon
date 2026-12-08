@@ -10,7 +10,8 @@ use crate::{
     MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS, MAX_PATH_BYTES, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
     MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MachineSessionSummary, MachineSummary, MovePanelAction, MoveWorkspaceAction,
     OpenMachinePanelAction, PanelKind, ProtocolValidationError, RenamePanelAction, RenameWorkspaceAction,
-    SetBrowserEngineAction, WorkspaceLayoutPreset, sanitize_label, sanitize_path_display, validate_sync_id,
+    RestartPanelAction, SetBrowserEngineAction, WorkspaceLayoutPreset, sanitize_label, sanitize_path_display,
+    validate_sync_id,
 };
 
 type VResult<T = ()> = Result<T, ProtocolValidationError>;
@@ -155,6 +156,7 @@ pub(crate) fn sanitize_board_action(mut action: BoardAction) -> VResult<BoardAct
         Some(BoardActionKind::SetBrowserEngine(a)) => {
             BoardActionKind::SetBrowserEngine(validate_set_browser_engine(a)?)
         }
+        Some(BoardActionKind::RestartPanel(a)) => BoardActionKind::RestartPanel(validate_restart_panel(a)?),
         None => return Err(VErr::InvalidPayload("board_action")),
     });
     Ok(action)
@@ -186,6 +188,11 @@ fn sanitize_create_workspace(mut a: CreateWorkspaceAction) -> VResult<CreateWork
 
 fn validate_close_panel(a: ClosePanelAction) -> VResult<ClosePanelAction> {
     validate_sync_id(&a.panel_id, "board_action.close_panel.panel_id")?;
+    Ok(a)
+}
+
+fn validate_restart_panel(a: RestartPanelAction) -> VResult<RestartPanelAction> {
+    validate_sync_id(&a.panel_id, "board_action.restart_panel.panel_id")?;
     Ok(a)
 }
 
