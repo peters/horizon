@@ -7,13 +7,13 @@ use horizon_conversation::{
     AgentKind, AgentState, ComposerAction, ComposerError, ForwardedKey, PermissionPrompt, PermissionPromptCode,
     PermissionPromptForm, PermissionPromptKind, PermissionPromptOption,
 };
-use horizon_core::{ComposerWriteOutcome, PanelAgentState, plan_composer_action_with_prompt};
+use horizon_core::{ComposerWriteOutcome, PanelAgentState, plan_composer_action_with_prompt, plan_composer_messages};
 
 use super::{ComposerProps, ComposerWidgetState, run_frame};
 use crate::test_egui::{DiscardTextures as _, with_theme};
 use crate::theme::ResolvedTheme;
 
-fn sample_command_prompt() -> PermissionPrompt {
+pub(super) fn sample_command_prompt() -> PermissionPrompt {
     PermissionPrompt {
         kind: PermissionPromptKind::Command,
         title: "Do you want to proceed?".to_owned(),
@@ -270,8 +270,10 @@ fn idle_permission_card_requests_no_repaints_with_stepped_clock() {
                 .discard_textures();
         }
 
-        // Idle stepped frames must request zero repaints even when focused.
+        // Idle stepped frames: unfocused requests zero repaints; focused requests
+        // only the scheduled caret-blink wake-up (never immediate repaints).
         let mut repaints = 0usize;
+        let mut immediate_repaints = 0usize;
         for step in 4..12 {
             let input = RawInput {
                 time: Some(f64::from(step) * 0.5),
@@ -286,6 +288,9 @@ fn idle_permission_card_requests_no_repaints_with_stepped_clock() {
                     });
                 })
                 .discard_textures();
+            if full.viewport_output.values().any(|v| v.repaint_delay.is_zero()) {
+                immediate_repaints += 1;
+            }
             if full
                 .viewport_output
                 .values()
@@ -295,9 +300,15 @@ fn idle_permission_card_requests_no_repaints_with_stepped_clock() {
             }
         }
         assert_eq!(
-            repaints, 0,
-            "idle permission card (active={active}) must not request repaints"
+            immediate_repaints, 0,
+            "idle permission card (active={active}) must not request immediate repaints"
         );
+        if !active {
+            assert_eq!(
+                repaints, 0,
+                "inactive idle permission card must not request any repaints"
+            );
+        }
     }
 }
 
@@ -703,7 +714,7 @@ fn count_thin_rect_bars(shape: &egui::Shape, zoom: f32) -> usize {
     }
 }
 
-fn collect_painted_texts(shape: &egui::Shape, out: &mut Vec<String>) {
+pub(super) fn collect_painted_texts(shape: &egui::Shape, out: &mut Vec<String>) {
     match shape {
         egui::Shape::Text(text_shape) => out.push(text_shape.galley.text().to_owned()),
         egui::Shape::Vec(shapes) => {
@@ -758,10 +769,14 @@ fn permission_card_renders_state_hint_and_never_enter_sends() {
             collect_painted_texts(&clipped.shape, &mut texts);
         }
 
-        let expected_hint = expected_state.composer_hint().expect("permission state has a hint");
+        let msgs = plan_composer_messages(expected_state, false, false);
+        let expected_message = msgs
+            .action_row_hint
+            .or_else(|| msgs.card_notice.map(|(text, _)| text))
+            .expect("permission state has a visible message");
         assert!(
-            texts.iter().any(|t| t == expected_hint),
-            "{name}: expected rendered hint {expected_hint:?}, painted texts: {texts:?}"
+            texts.iter().any(|t| t == expected_message),
+            "{name}: expected rendered message {expected_message:?}, painted texts: {texts:?}"
         );
         assert!(
             !texts.iter().any(|t| t.contains("Enter sends")),

@@ -278,6 +278,9 @@ fn apply_resolved_key_action(
                 }
             }
             if rule.terminal_write == ComposerKeyWrite::Write {
+                if matches!(forwarded, ForwardedKey::Esc | ForwardedKey::CtrlC) {
+                    state.clear_submit_error();
+                }
                 actions.push(ComposerAction::ForwardKey(forwarded));
             }
         }

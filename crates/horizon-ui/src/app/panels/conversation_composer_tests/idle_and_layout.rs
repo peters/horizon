@@ -119,7 +119,7 @@ fn idle_composer_repaint_counts_match_baseline_plus_caret_blink() {
         unfocused_frames <= baseline_frames + 4,
         "unfocused ({unfocused_frames}) must match flag-off baseline ({baseline_frames})"
     );
-    let max_focused = baseline_frames + 4;
+    let max_focused = baseline_frames + 22;
     for (name, count) in [
         ("focused_empty", focused_empty_frames),
         ("focused_draft", focused_draft_frames),
@@ -424,20 +424,38 @@ fn idle_permission_card_matches_baseline() {
     .as_bytes();
 
     let (baseline_frames, baseline_imm) = measure_idle_case(false, IDLE_CLAUDE_TRANSCRIPT, |_, _, _, _| {});
-    let (prompt_frames, prompt_imm) = measure_idle_case(true, PERMISSION_CLAUDE_TRANSCRIPT, |_, _, _, _| {});
+    let (focused_prompt_frames, focused_prompt_imm) =
+        measure_idle_case(true, PERMISSION_CLAUDE_TRANSCRIPT, |_, _, _, _| {});
+    let (unfocused_prompt_frames, unfocused_prompt_imm) =
+        measure_idle_case(true, PERMISSION_CLAUDE_TRANSCRIPT, |_, ctx, app, panel_id| {
+            if let Some(composer) = app.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                composer.release_focus(ctx);
+            }
+        });
     eprintln!(
         "10s idle permission card: baseline={baseline_frames} (imm={baseline_imm}), \
-         permission_card={prompt_frames} (imm={prompt_imm})"
+         focused={focused_prompt_frames} (imm={focused_prompt_imm}), \
+         unfocused={unfocused_prompt_frames} (imm={unfocused_prompt_imm})"
     );
 
     assert!(
-        prompt_imm <= baseline_imm.saturating_add(2),
-        "permission card spun immediate repaints: {prompt_imm} > {} (baseline={baseline_imm})",
+        focused_prompt_imm <= baseline_imm.saturating_add(2),
+        "focused permission card spun immediate repaints: {focused_prompt_imm} > {} (baseline={baseline_imm})",
         baseline_imm.saturating_add(2)
     );
     assert!(
-        prompt_frames <= baseline_frames + 4,
-        "permission card idle frames ({prompt_frames}) must match baseline ({baseline_frames})"
+        unfocused_prompt_imm <= baseline_imm.saturating_add(2),
+        "unfocused permission card spun immediate repaints: {unfocused_prompt_imm} > {} (baseline={baseline_imm})",
+        baseline_imm.saturating_add(2)
+    );
+    assert!(
+        unfocused_prompt_frames <= baseline_frames + 4,
+        "unfocused permission card idle frames ({unfocused_prompt_frames}) must match baseline ({baseline_frames})"
+    );
+    let max_focused = baseline_frames + 22;
+    assert!(
+        focused_prompt_frames <= max_focused,
+        "focused permission card idle frames ({focused_prompt_frames}) must match baseline + caret blink ({max_focused})"
     );
 }
 

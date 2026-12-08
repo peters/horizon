@@ -14,7 +14,7 @@ use horizon_conversation::{
     ComposerAction, PermissionPrompt, PermissionPromptCode, PermissionPromptForm, PermissionPromptKind,
     escape_untrusted_display_text,
 };
-use horizon_core::plan_permission_option_bytes;
+use horizon_core::{CardNoticeTone, plan_permission_option_bytes};
 
 use crate::mono_text::paint_mono_galley;
 use crate::theme;
@@ -33,6 +33,7 @@ pub(super) fn show_permission_card(
     prompt: &PermissionPrompt,
     enabled: bool,
     option_keys_disabled: bool,
+    card_notice: Option<(&str, CardNoticeTone)>,
     actions: &mut Vec<ComposerAction>,
 ) {
     let yellow = theme::PALETTE_YELLOW();
@@ -58,11 +59,9 @@ pub(super) fn show_permission_card(
 
         let form = PermissionPromptForm::from_prompt(prompt);
         if form == PermissionPromptForm::Unknown {
-            ui.label(
-                RichText::new("This prompt format is not recognized. Open Terminal view to respond.")
-                    .size(12.0)
-                    .color(theme::FG_SOFT()),
-            );
+            if let Some((notice_text, tone)) = card_notice {
+                paint_card_notice(ui, notice_text, tone);
+            }
             if show_prompt_button(ui, "Open terminal view", None, true, true) {
                 actions.push(ComposerAction::SwitchToTerminal);
             }
@@ -82,14 +81,19 @@ pub(super) fn show_permission_card(
             }
         });
 
-        if option_keys_disabled {
-            ui.label(
-                RichText::new("Option keys off while draft has text · clear draft to use keys or click an option")
-                    .size(11.5)
-                    .color(theme::PALETTE_YELLOW()),
-            );
+        if let Some((notice_text, tone)) = card_notice {
+            paint_card_notice(ui, notice_text, tone);
         }
     });
+}
+
+fn paint_card_notice(ui: &mut Ui, text: &str, tone: CardNoticeTone) {
+    let (size, color) = match tone {
+        CardNoticeTone::Subtle => (11.5, theme::FG_DIM()),
+        CardNoticeTone::Body => (12.0, theme::FG_SOFT()),
+        CardNoticeTone::Warning => (11.5, theme::PALETTE_YELLOW()),
+    };
+    ui.label(RichText::new(text).size(size).color(color));
 }
 
 /// Match a pressed key against the active permission prompt's own option keys

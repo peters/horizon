@@ -1,12 +1,12 @@
 use std::fs;
 use std::path::PathBuf;
 
-use horizon_conversation::ForwardedKey;
+use horizon_conversation::{ForwardedKey, PermissionPromptForm};
 
-use super::composer_table::{DECISION_TABLE, TabNavRule};
+use super::composer_table::{DECISION_TABLE, DigitRule, TabNavRule};
 use crate::panel::conversation::composer::{
-    ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite, ComposerWriteOutcome, plan_composer_key_rule,
-    plan_forwarded_key,
+    CardNoticeTone, ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite, ComposerWriteOutcome, PanelAgentState,
+    plan_composer_key_rule, plan_composer_messages, plan_forwarded_key,
 };
 
 fn format_key_rule_cell(rule: ComposerKeyRule) -> &'static str {
@@ -145,22 +145,213 @@ fn three_column_key_rule_table_matches_doc_and_write_rules() {
                 );
             }
 
-            // Whenever option keys are active, a non-whitespace draft must visibly say they are off.
+            // Whenever option keys are active, a non-whitespace draft must visibly say they are off
+            // on the card without repeating it in the action-row hint.
+            let empty_msgs = plan_composer_messages(state, false, false);
+            let draft_msgs = plan_composer_messages(state, true, false);
             if state.has_option_keys() {
-                let draft_hint = state
-                    .composer_hint_for_draft(true)
-                    .unwrap_or_else(|| panic!("expected draft hint in {label}"));
+                let (card_text, _) = draft_msgs
+                    .card_notice
+                    .unwrap_or_else(|| panic!("expected card notice when draft has text in {label}"));
                 assert!(
-                    draft_hint.contains("Option keys off"),
-                    "draft hint must explicitly say option keys are off in {label}, got {draft_hint:?}"
+                    card_text.contains("Option keys off"),
+                    "card notice must explicitly say option keys are off in {label}, got {card_text:?}"
+                );
+                assert_eq!(
+                    draft_msgs.action_row_hint, None,
+                    "action-row hint must not repeat card notice in {label}"
                 );
             } else {
                 assert_eq!(
-                    state.composer_hint_for_draft(true),
-                    state.composer_hint(),
-                    "states without option keys must keep their normal hint in {label}"
+                    draft_msgs, empty_msgs,
+                    "states without option keys must keep their normal visible messages in {label}"
                 );
             }
         }
     }
+}
+
+/// Phrases that represent distinct user instructions; no two simultaneously
+/// visible strings in any state may both contain the same instruction phrase.
+const SHARED_INSTRUCTION_CONCEPTS: &[&str] = &[
+    "option keys off",
+    "open terminal view",
+    "choose an option",
+    "choose options",
+    "not recognized",
+    "enter sends",
+    "esc cancels",
+    "clear draft",
+    "click an option",
+    "waiting for",
+];
+
+fn assert_no_two_visible_strings_say_the_same_thing(visible: &[(&str, String)], label: &str) {
+    for (i, (slot_a, text_a)) in visible.iter().enumerate() {
+        let lower_a = text_a.to_ascii_lowercase();
+        for (slot_b, text_b) in &visible[i + 1..] {
+            let lower_b = text_b.to_ascii_lowercase();
+            assert!(
+                !lower_a.contains(&lower_b) && !lower_b.contains(&lower_a),
+                "visible slots {slot_a}={text_a:?} and {slot_b}={text_b:?} duplicate each other in {label}"
+            );
+            for concept in SHARED_INSTRUCTION_CONCEPTS {
+                assert!(
+                    !(lower_a.contains(concept) && lower_b.contains(concept)),
+                    "visible slots {slot_a}={text_a:?} and {slot_b}={text_b:?} both repeat {concept:?} in {label}"
+                );
+            }
+        }
+    }
+}
+
+fn assert_visible_messages_for_cell(
+    row: &super::composer_table::DocTableRow,
+    state: PanelAgentState,
+    has_draft: bool,
+    refusal_active: bool,
+) {
+    let label = format!(
+        "{} [{state:?}] draft={has_draft} refusal={refusal_active}",
+        row.doc_label
+    );
+    let msgs = plan_composer_messages(state, has_draft, refusal_active);
+
+    assert!(!msgs.placeholder.is_empty(), "placeholder must be non-empty in {label}");
+
+    let active_guidance_count = usize::from(msgs.card_notice.is_some())
+        + usize::from(msgs.show_inline_refusal)
+        + usize::from(msgs.action_row_hint.is_some());
+    assert!(
+        active_guidance_count <= 1,
+        "expected at most 1 guidance/refusal message in {label}, got {msgs:?}"
+    );
+
+    if refusal_active {
+        assert_eq!(
+            msgs.show_inline_refusal,
+            !matches!(state, PanelAgentState::Exited),
+            "active refusal must show inline refusal in live states (and stay suppressed on Exited to avoid duplicating placeholder) in {label}"
+        );
+        assert_eq!(
+            msgs.card_notice, None,
+            "active refusal must replace card_notice in {label}"
+        );
+        assert_eq!(
+            msgs.action_row_hint, None,
+            "active refusal must replace action_row_hint in {label}"
+        );
+    } else {
+        assert!(
+            !msgs.show_inline_refusal,
+            "inactive refusal must not show inline refusal in {label}"
+        );
+    }
+
+    let mut visible: Vec<(&str, String)> = Vec::new();
+    if !has_draft {
+        visible.push(("placeholder", msgs.placeholder.to_owned()));
+    }
+    if let Some((card_text, _)) = msgs.card_notice {
+        assert!(!card_text.is_empty(), "card_notice must be non-empty in {label}");
+        visible.push(("card_notice", card_text.to_owned()));
+    }
+    if let Some(hint_text) = msgs.action_row_hint {
+        assert!(!hint_text.is_empty(), "action_row_hint must be non-empty in {label}");
+        visible.push(("action_row_hint", hint_text.to_owned()));
+    }
+    if msgs.show_inline_refusal
+        && let Some(err) = state.send_blocked_error()
+    {
+        visible.push(("inline_refusal", err.to_string()));
+    }
+
+    assert_no_two_visible_strings_say_the_same_thing(&visible, &label);
+
+    for (slot, text) in &visible {
+        if *slot == "inline_refusal" {
+            continue;
+        }
+        let lower = text.to_ascii_lowercase();
+        if text.contains("Enter sends") {
+            assert!(
+                state.can_send() && row.submit.accepts_free_text(),
+                "{slot} promises Enter sends when submit is refused in {label}: {text:?}"
+            );
+        }
+        if text.contains("Esc") {
+            assert!(
+                row.esc_ctrl_c
+                    && matches!(
+                        plan_forwarded_key(ForwardedKey::Esc, state),
+                        ComposerWriteOutcome::Write(_)
+                    ),
+                "{slot} promises Esc when Esc writes nothing in {label}: {text:?}"
+            );
+        }
+        if lower.contains("option") && !lower.contains("option keys off") {
+            assert_ne!(
+                row.digits,
+                DigitRule::NoWrite,
+                "{slot} tells user to choose an option when options write nothing in {label}: {text:?}"
+            );
+        }
+    }
+}
+
+/// Exhaustive table test verifying that `plan_composer_messages` covers every
+/// state in `DECISION_TABLE` across all `(has_non_whitespace_draft,
+/// refusal_active)` combinations, shows at most one guidance/refusal message
+/// at a time, lets a refused Enter replace (not add to) the card/hint notice,
+/// agrees with the write rule, and never shows two visible strings that say
+/// the same thing.
+#[test]
+fn visible_messages_table_matches_write_rule_and_never_duplicates() {
+    for row in DECISION_TABLE {
+        for &state in row.states {
+            for has_draft in [false, true] {
+                for refusal_active in [false, true] {
+                    assert_visible_messages_for_cell(row, state, has_draft, refusal_active);
+                }
+            }
+        }
+    }
+
+    // Spot-check the exact permission-card transitions:
+    let parsed = PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed {
+        option_count: 3,
+        has_default: true,
+    });
+    let empty_parsed = plan_composer_messages(parsed, false, false);
+    assert_eq!(empty_parsed.card_notice, None);
+    assert_eq!(
+        empty_parsed.action_row_hint,
+        Some("Choose an option above · Esc cancels")
+    );
+    assert!(!empty_parsed.show_inline_refusal);
+
+    let draft_parsed = plan_composer_messages(parsed, true, false);
+    assert_eq!(
+        draft_parsed.card_notice,
+        Some((
+            "Option keys off while draft has text · clear draft to use keys or click an option",
+            CardNoticeTone::Warning
+        ))
+    );
+    assert_eq!(draft_parsed.action_row_hint, None);
+    assert!(!draft_parsed.show_inline_refusal);
+
+    let refused_parsed = plan_composer_messages(parsed, true, true);
+    assert_eq!(refused_parsed.card_notice, None);
+    assert_eq!(refused_parsed.action_row_hint, None);
+    assert!(refused_parsed.show_inline_refusal);
+
+    let unknown = PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown);
+    let empty_unknown = plan_composer_messages(unknown, false, false);
+    assert_eq!(
+        empty_unknown.card_notice,
+        Some(("Open Terminal view to respond to this prompt.", CardNoticeTone::Body))
+    );
+    assert_eq!(empty_unknown.action_row_hint, None);
+    assert_eq!(empty_unknown.placeholder, "Prompt not recognized");
 }

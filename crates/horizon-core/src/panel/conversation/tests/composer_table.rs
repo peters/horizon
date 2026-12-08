@@ -11,7 +11,7 @@ use crate::panel::conversation::composer::{
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SubmitRule {
+pub(super) enum SubmitRule {
     PasteDelayedEnter,
     DigitPasteDelayedEnter,
     RefusedAgentBusy,
@@ -36,7 +36,7 @@ impl SubmitRule {
         }
     }
 
-    const fn accepts_free_text(self) -> bool {
+    pub(super) const fn accepts_free_text(self) -> bool {
         matches!(self, Self::PasteDelayedEnter | Self::DigitPasteDelayedEnter)
     }
 
@@ -86,7 +86,7 @@ impl StopRule {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DigitRule {
+pub(super) enum DigitRule {
     NoWrite,
     PermissionSendBytes,
     QuestionOptionDigit,
@@ -197,10 +197,10 @@ impl ModelControlRule {
 pub(super) struct DocTableRow {
     pub(super) doc_label: &'static str,
     pub(super) states: &'static [PanelAgentState],
-    submit: SubmitRule,
+    pub(super) submit: SubmitRule,
     stop: StopRule,
-    digits: DigitRule,
-    esc_ctrl_c: bool,
+    pub(super) digits: DigitRule,
+    pub(super) esc_ctrl_c: bool,
     shift_tab: bool,
     pub(super) tab_left_right: TabNavRule,
     enter_empty: bool,
@@ -834,6 +834,11 @@ fn assert_model_control_rule(
     active_prompt: Option<&PermissionPrompt>,
     label: &str,
 ) {
+    assert_eq!(
+        state.allows_model_control(),
+        matches!(row.model_control, ModelControlRule::PasteDelayedEnter),
+        "allows_model_control mismatch in {label}"
+    );
     for kind in [AgentKind::Claude, AgentKind::Codex, AgentKind::Agy] {
         for bp in [true, false] {
             let outcome =
@@ -865,130 +870,6 @@ fn assert_model_control_rule(
             ComposerWriteOutcome::NoWrite,
             "OpenModelPicker({kind:?}) without recorded command must emit NoWrite in {label}"
         );
-    }
-}
-
-const HINT_AND_PLACEHOLDER_TABLE: &[(&str, Option<&str>, &str)] = &[
-    (
-        "`WaitingForInput`",
-        Some("Enter sends · Shift+Enter for a new line"),
-        "Message the agent",
-    ),
-    (
-        "`Working`",
-        Some("Agent is working · Esc interrupts"),
-        "Draft next message",
-    ),
-    (
-        "`PermissionOpen(Parsed)`",
-        Some("Choose an option above · Esc cancels"),
-        "Waiting for permission",
-    ),
-    (
-        "`PermissionOpen(Unknown)`",
-        Some("Open Terminal view to respond"),
-        "Prompt not recognized",
-    ),
-    (
-        "`SingleSelect` (`free_text` `1`..`9`)",
-        Some("Enter sends · Shift+Enter for a new line · Esc cancels"),
-        "Or write your own answer",
-    ),
-    (
-        "`SingleSelect` (no free text or `> 9`)",
-        Some("Choose an option above · Esc cancels"),
-        "Waiting for your answer",
-    ),
-    (
-        "`MultiSelect` (`free_text` `1`..`9`)",
-        Some("Enter sends · Shift+Enter for a new line · Esc cancels"),
-        "Or write your own answer",
-    ),
-    (
-        "`MultiSelect` (no free text or `> 9`)",
-        Some("Choose options above · Esc cancels"),
-        "Waiting for your answer",
-    ),
-    (
-        "`Review`",
-        Some("Choose an option above · Esc cancels"),
-        "Waiting for your answer",
-    ),
-    (
-        "`Fallback`",
-        Some("Open Terminal view to respond · Esc cancels"),
-        "Waiting for your answer",
-    ),
-    ("`Exited`", None, "This agent ended."),
-    (
-        "`AlternateScreen`",
-        Some("Open Terminal view to interact"),
-        "Full-screen program active",
-    ),
-];
-
-/// Exhaustive table test verifying that `PanelAgentState::composer_hint` and
-/// `PanelAgentState::composer_placeholder` agree with the write rule for every
-/// state in `DECISION_TABLE` and never repeat the same instruction twice.
-#[test]
-fn composer_hint_and_placeholder_table_matches_write_rule() {
-    assert_eq!(
-        HINT_AND_PLACEHOLDER_TABLE.len(),
-        DECISION_TABLE.len(),
-        "hint/placeholder expectation table must cover every DECISION_TABLE row"
-    );
-
-    for (row, &(expected_label, expected_hint, expected_placeholder)) in
-        DECISION_TABLE.iter().zip(HINT_AND_PLACEHOLDER_TABLE.iter())
-    {
-        assert_eq!(row.doc_label, expected_label, "table row ordering drift");
-        for &state in row.states {
-            let label = format!("{} [{state:?}]", row.doc_label);
-            let hint = state.composer_hint();
-            let placeholder = state.composer_placeholder();
-
-            assert_eq!(hint, expected_hint, "composer_hint mismatch in {label}");
-            assert_eq!(
-                placeholder, expected_placeholder,
-                "composer_placeholder mismatch in {label}"
-            );
-            assert!(!placeholder.is_empty(), "placeholder must be non-empty in {label}");
-
-            if let Some(hint_text) = hint {
-                assert!(!hint_text.is_empty(), "Some(hint) must be non-empty in {label}");
-
-                let hint_lower = hint_text.to_ascii_lowercase();
-                let placeholder_lower = placeholder.to_ascii_lowercase();
-                assert!(
-                    !hint_lower.contains(&placeholder_lower) && !placeholder_lower.contains(&hint_lower),
-                    "placeholder {placeholder:?} and hint {hint_text:?} must not duplicate each other in {label}"
-                );
-
-                if hint_text.contains("Enter sends") {
-                    assert!(
-                        state.can_send() && row.submit.accepts_free_text(),
-                        "hint promises Enter sends when submit is refused in {label}: {hint_text:?}"
-                    );
-                }
-                if hint_text.contains("Esc") {
-                    assert!(
-                        row.esc_ctrl_c
-                            && matches!(
-                                plan_forwarded_key(ForwardedKey::Esc, state),
-                                ComposerWriteOutcome::Write(_)
-                            ),
-                        "hint promises Esc when Esc writes nothing in {label}: {hint_text:?}"
-                    );
-                }
-                if hint_lower.contains("option") {
-                    assert_ne!(
-                        row.digits,
-                        DigitRule::NoWrite,
-                        "hint tells user to choose an option when options write nothing in {label}: {hint_text:?}"
-                    );
-                }
-            }
-        }
     }
 }
 

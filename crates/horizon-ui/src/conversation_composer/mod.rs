@@ -44,7 +44,7 @@ use horizon_conversation::{
     AgentKind, AgentState, ComposerAction, ComposerDraft, ComposerError, ComposerLimits, ImageAttachmentData,
     PermissionPrompt, PermissionPromptForm, PromptHistory, Question, QuestionCardForm, model_command_for_agent,
 };
-use horizon_core::PanelAgentState;
+use horizon_core::{PanelAgentState, plan_composer_messages};
 
 use self::drops::validate_dropped_files;
 pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
@@ -312,6 +312,9 @@ pub struct ComposerOutput {
     /// Screen rectangle of the model control chip, used in UI tests.
     #[cfg(test)]
     pub(crate) model_chip_rect: Option<Rect>,
+    /// Screen rectangle of the `/` commands button, used in UI tests.
+    #[cfg(test)]
+    pub(crate) slash_button_rect: Option<Rect>,
     /// Vertical scroll offset of the multiline text field, used in UI tests.
     #[cfg(test)]
     pub(crate) scroll_offset_y: f32,
@@ -358,37 +361,25 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
         .slash
         .sync_commands(props.agent_kind, &state.draft.text, slash_blocked);
     let question_open = props.agent_state == AgentState::Asking && props.question.is_some();
-    let placeholder = resolve_placeholder(props, panel_state);
-    let option_keys_disabled = panel_state.has_option_keys() && !state.draft.is_empty_or_whitespace();
+    let has_non_whitespace_draft = !state.draft.is_empty_or_whitespace();
+    let messages = plan_composer_messages(panel_state, has_non_whitespace_draft, state.submit_error.is_some());
+    let placeholder = resolve_placeholder(props, messages.placeholder);
+    let option_keys_disabled = panel_state.has_option_keys() && has_non_whitespace_draft;
     let vertical_resp = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = SECTION_GAP;
-
-        if let Some(prompt) = props.permission_prompt {
-            show_permission_card(
-                ui,
-                props.id_salt,
-                prompt,
-                enabled,
-                option_keys_disabled,
-                &mut output.actions,
-            );
-        } else if props.agent_state == AgentState::Asking
-            && let Some(question) = props.question
-        {
-            show_question_card(
-                ui,
-                question,
-                &mut state.selected_question_option,
-                enabled,
-                option_keys_disabled,
-                &mut output.actions,
-            );
-        }
-
+        show_active_card(
+            ui,
+            state,
+            props,
+            enabled,
+            option_keys_disabled,
+            messages.card_notice,
+            &mut output.actions,
+        );
         show_composer_frame(ui, state, props, text_edit_id, placeholder, enabled, &mut output);
     });
     let composer_rect = vertical_resp.response.rect;
-    if !question_open && !state.slash.commands().is_empty() {
+    if !question_open && props.permission_prompt.is_none() && !state.slash.commands().is_empty() {
         let mut selected_index = state.slash.selected_index;
         let chosen = show_floating_slash_popup(
             ui,
@@ -423,6 +414,43 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     }
     output.submit_error.clone_from(&state.submit_error);
     output
+}
+
+fn show_active_card(
+    ui: &mut Ui,
+    state: &mut ComposerWidgetState,
+    props: &ComposerProps<'_>,
+    enabled: bool,
+    option_keys_disabled: bool,
+    card_notice: Option<(&str, horizon_core::CardNoticeTone)>,
+    actions: &mut Vec<ComposerAction>,
+) {
+    if let Some(prompt) = props.permission_prompt {
+        let before = actions.len();
+        show_permission_card(
+            ui,
+            props.id_salt,
+            prompt,
+            enabled,
+            option_keys_disabled,
+            card_notice,
+            actions,
+        );
+        if actions.len() > before {
+            state.clear_submit_error();
+        }
+    } else if props.agent_state == AgentState::Asking
+        && let Some(question) = props.question
+    {
+        show_question_card(
+            ui,
+            question,
+            &mut state.selected_question_option,
+            enabled,
+            card_notice,
+            actions,
+        );
+    }
 }
 
 fn lock_composer_focus(ui: &Ui, text_edit_id: Id) {
@@ -463,23 +491,34 @@ fn show_composer_frame(
         }
         let _ = scroll_offset_y;
 
-        if let Some(error_text) = state.submit_error.as_deref() {
+        let panel_state = panel_agent_state(props);
+        let frame_messages = plan_composer_messages(
+            panel_state,
+            !state.draft.is_empty_or_whitespace(),
+            state.submit_error.is_some(),
+        );
+        if frame_messages.show_inline_refusal
+            && let Some(error_text) = state.submit_error.as_deref()
+        {
             ui.label(egui::RichText::new(error_text).size(11.5).color(theme::PALETTE_RED()));
         }
 
         let mut insert_slash = false;
-        let panel_state = panel_agent_state(props);
         let send_allowed = panel_state.can_send();
-        let model_clickable = props
+        let slash_enabled = enabled && props.slash_popup_allowed && panel_state.allows_slash_popup();
+        let model_supported = props
             .agent_kind
             .is_some_and(|kind| model_command_for_agent(kind).is_some());
+        let model_enabled = enabled && panel_state.allows_model_control();
         let row_props = ActionRowProps {
             agent_state: props.agent_state,
             can_submit: state.draft.can_submit() && send_allowed,
             enabled,
+            slash_enabled,
             model_label: props.model_label,
-            model_clickable,
-            hint: panel_state.composer_hint_for_draft(!state.draft.is_empty_or_whitespace()),
+            model_supported,
+            model_enabled,
+            hint: frame_messages.action_row_hint,
         };
         let row_result = show_action_row(ui, &row_props, &mut output.actions, &mut insert_slash);
         output.stop_button_visible = row_result.stop_visible;
@@ -487,51 +526,80 @@ fn show_composer_frame(
         {
             output.primary_button_rect = row_result.primary_button_rect;
             output.model_chip_rect = row_result.model_chip_rect;
+            output.slash_button_rect = row_result.slash_button_rect;
         }
-        let _ = (row_result.primary_button_rect, row_result.model_chip_rect);
+        let _ = (
+            row_result.primary_button_rect,
+            row_result.model_chip_rect,
+            row_result.slash_button_rect,
+        );
 
-        if row_result.attach_clicked && enabled {
-            if state.draft.attachments.len() < ComposerLimits::MAX_ATTACHMENTS {
-                output
-                    .actions
-                    .push(ComposerAction::AttachImage(ImageAttachmentData::PickFile));
-            } else {
-                state.submit_error = Some(
-                    ComposerError::TooManyAttachments {
-                        count: state.draft.attachments.len() + 1,
-                        max: ComposerLimits::MAX_ATTACHMENTS,
-                    }
-                    .to_string(),
-                );
-            }
-        }
-        if row_result.send_clicked && enabled {
-            if let Some(err) = panel_state.send_blocked_error() {
-                state.submit_error = Some(err.to_string());
-            } else {
-                commit_submit(state, &mut output.actions);
-            }
-        }
-        if row_result.model_clicked && enabled {
-            output.actions.push(ComposerAction::OpenModelPicker);
-        }
-        if insert_slash && enabled {
-            state.slash.reopen();
-            let result = if state.draft.text.is_empty() {
-                state.draft.set_text("/")
-            } else if !state.draft.text.starts_with('/') {
-                let next = format!("/{}", state.draft.text);
-                state.draft.set_text(next)
-            } else {
-                Ok(())
-            };
-            match result {
-                Ok(()) => clear_error_if_valid(state),
-                Err(err) => state.submit_error = Some(err.to_string()),
-            }
-            ui.memory_mut(|mem| mem.request_focus(text_edit_id));
-        }
+        handle_action_row_clicks(
+            ui,
+            state,
+            panel_state,
+            text_edit_id,
+            &row_props,
+            &row_result,
+            insert_slash,
+            &mut output.actions,
+        );
     });
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "click handler takes action-row props, result, and widget state"
+)]
+fn handle_action_row_clicks(
+    ui: &Ui,
+    state: &mut ComposerWidgetState,
+    panel_state: PanelAgentState,
+    text_edit_id: Id,
+    row_props: &ActionRowProps<'_>,
+    row_result: &paint::ActionRowResult,
+    insert_slash: bool,
+    actions: &mut Vec<ComposerAction>,
+) {
+    if row_result.attach_clicked && row_props.enabled {
+        if state.draft.attachments.len() < ComposerLimits::MAX_ATTACHMENTS {
+            actions.push(ComposerAction::AttachImage(ImageAttachmentData::PickFile));
+        } else {
+            state.submit_error = Some(
+                ComposerError::TooManyAttachments {
+                    count: state.draft.attachments.len() + 1,
+                    max: ComposerLimits::MAX_ATTACHMENTS,
+                }
+                .to_string(),
+            );
+        }
+    }
+    if row_result.send_clicked && row_props.enabled {
+        if let Some(err) = panel_state.send_blocked_error() {
+            state.submit_error = Some(err.to_string());
+        } else {
+            commit_submit(state, actions);
+        }
+    }
+    if row_result.model_clicked && row_props.model_enabled {
+        actions.push(ComposerAction::OpenModelPicker);
+    }
+    if insert_slash && row_props.slash_enabled {
+        state.slash.reopen();
+        let result = if state.draft.text.is_empty() {
+            state.draft.set_text("/")
+        } else if !state.draft.text.starts_with('/') {
+            let next = format!("/{}", state.draft.text);
+            state.draft.set_text(next)
+        } else {
+            Ok(())
+        };
+        match result {
+            Ok(()) => clear_error_if_valid(state),
+            Err(err) => state.submit_error = Some(err.to_string()),
+        }
+        ui.memory_mut(|mem| mem.request_focus(text_edit_id));
+    }
 }
 
 fn panel_agent_state(props: &ComposerProps<'_>) -> PanelAgentState {
@@ -554,11 +622,11 @@ fn panel_agent_state(props: &ComposerProps<'_>) -> PanelAgentState {
     }
 }
 
-fn resolve_placeholder<'a>(props: &'a ComposerProps<'a>, panel_state: PanelAgentState) -> &'a str {
+fn resolve_placeholder<'a>(props: &'a ComposerProps<'a>, default_placeholder: &'a str) -> &'a str {
     if !props.live_agent {
-        return panel_state.composer_placeholder();
+        return default_placeholder;
     }
-    props.placeholder.unwrap_or_else(|| panel_state.composer_placeholder())
+    props.placeholder.unwrap_or(default_placeholder)
 }
 
 fn update_ime_state(ctx: &egui::Context, ime_composing: &mut bool) {
@@ -630,8 +698,20 @@ fn show_multiline_field(
         .id_salt((text_edit_id, "scroll"))
         .max_height(cap_height)
         .show(ui, |ui| {
-            // Static caret: never schedule periodic blink repaints while idle.
+            let has_focus = ui.memory(|mem| mem.has_focus(text_edit_id));
+            let viewport_focused = ui.input(|i| i.focused);
+            let now = ui.input(|i| i.time);
             ui.visuals_mut().text_cursor.blink = false;
+            if enabled && has_focus && viewport_focused {
+                let last_interaction = *state.last_caret_activity.get_or_insert(now);
+                let (caret_visible, wake_in) = caret_blink_schedule(now, last_interaction);
+                if !caret_visible {
+                    ui.visuals_mut().text_cursor.stroke.width = 0.0;
+                }
+                ui.ctx().request_repaint_after(wake_in);
+            } else {
+                state.last_caret_activity = None;
+            }
 
             let mut buffer = ByteLimitedBuffer::new(&mut state.draft.text, ComposerLimits::MAX_DRAFT_BYTES);
             let edit = TextEdit::multiline(&mut buffer)
@@ -654,6 +734,9 @@ fn show_multiline_field(
             let response = ui.add(edit);
             truncated = buffer.was_truncated();
             changed = response.changed();
+            if changed || response.gained_focus() {
+                state.last_caret_activity = Some(now);
+            }
         });
 
     if changed && state.draft.text.len() != previous_len {
@@ -707,6 +790,19 @@ fn collect_clipboard_image_pastes(
             );
         }
     }
+}
+
+fn caret_blink_schedule(now: f64, last_interaction: f64) -> (bool, Duration) {
+    let elapsed = (now - last_interaction).max(0.0);
+    let full_cycle = 2.0 * CARET_BLINK_HALF_CYCLE_SECS;
+    let phase = (elapsed + CARET_BLINK_LEAD_SECS) % full_cycle;
+    let visible = phase < CARET_BLINK_HALF_CYCLE_SECS;
+    let remaining = if visible {
+        CARET_BLINK_HALF_CYCLE_SECS - phase
+    } else {
+        full_cycle - phase
+    };
+    (visible, Duration::from_secs_f64(remaining + CARET_BLINK_LEAD_SECS))
 }
 
 /// Expose the maximum composer text-field height (8 lines) for callers and layout.

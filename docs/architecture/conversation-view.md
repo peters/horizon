@@ -206,10 +206,12 @@ already in the field). To prevent an accidental key from silently changing what
 - Option keys answer the open prompt or question whenever the draft is empty or
   whitespace-only (with no attachments).
 - When the draft holds non-whitespace text or an attachment, option keys are
-  off so typing continues normally. The permission card, question card, and
-  composer action-row hint state explicitly that option keys are off until the
-  draft is cleared, while clicking an option button still answers. Clearing the
-  draft (for example with `Backspace`) turns option keys back on.
+  off so typing continues normally. The active card shows a single notice that
+  option keys are off until the draft is cleared (while clicking an option
+  button still answers), without repeating it in the composer action row; a
+  refused `Enter` replaces that notice with the inline refusal reason until
+  the draft changes or is cleared. Clearing the draft (for example with
+  `Backspace`) turns option keys back on.
 
 One total function (`plan_composer_key_rule`) states all three outcomes for
 each `(PanelAgentState, ComposerKeyClass)` cell as `write / consume / draft`

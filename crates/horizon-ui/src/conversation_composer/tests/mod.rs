@@ -1,6 +1,7 @@
 mod drops;
 mod key_sequences;
 mod prompt_card;
+mod prompt_messages_and_combo;
 mod shortcuts;
 mod slash_and_model;
 

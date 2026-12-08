@@ -96,6 +96,23 @@ impl PanelAgentState {
         }
     }
 
+    /// Whether the composer model control may emit a model-picker command in
+    /// this state.
+    ///
+    /// Exhaustive over every [`PanelAgentState`]: the model control is active
+    /// only while the agent is waiting for a new prompt and is disabled while
+    /// working, showing a question or permission prompt, on the alternate
+    /// screen, or exited.
+    #[must_use]
+    pub const fn allows_model_control(self) -> bool {
+        match self {
+            Self::WaitingForInput => true,
+            Self::Working | Self::QuestionOpen(_) | Self::PermissionOpen(_) | Self::Exited | Self::AlternateScreen => {
+                false
+            }
+        }
+    }
+
     /// Typed refusal error when free-text submission is blocked in this state.
     #[must_use]
     pub const fn send_blocked_error(self) -> Option<ComposerError> {
@@ -133,78 +150,6 @@ impl PanelAgentState {
         }
     }
 
-    /// Action-row keyboard hint matching the composer write rules for this state.
-    ///
-    /// Never advertises a key that the write rule refuses or ignores in `self`,
-    /// and never duplicates [`Self::composer_placeholder`].
-    #[must_use]
-    pub const fn composer_hint(self) -> Option<&'static str> {
-        match self {
-            Self::WaitingForInput => Some("Enter sends · Shift+Enter for a new line"),
-            Self::Working => Some("Agent is working · Esc interrupts"),
-            Self::PermissionOpen(form) => match form {
-                PermissionPromptForm::Parsed { .. } => Some("Choose an option above · Esc cancels"),
-                PermissionPromptForm::Unknown => Some("Open Terminal view to respond"),
-            },
-            Self::QuestionOpen(form) => match form {
-                QuestionCardForm::SingleSelect { .. } => {
-                    if form.accepts_free_text() {
-                        Some("Enter sends · Shift+Enter for a new line · Esc cancels")
-                    } else {
-                        Some("Choose an option above · Esc cancels")
-                    }
-                }
-                QuestionCardForm::MultiSelect { .. } => {
-                    if form.accepts_free_text() {
-                        Some("Enter sends · Shift+Enter for a new line · Esc cancels")
-                    } else {
-                        Some("Choose options above · Esc cancels")
-                    }
-                }
-                QuestionCardForm::Review { .. } => Some("Choose an option above · Esc cancels"),
-                QuestionCardForm::Fallback => Some("Open Terminal view to respond · Esc cancels"),
-            },
-            Self::Exited => None,
-            Self::AlternateScreen => Some("Open Terminal view to interact"),
-        }
-    }
-
-    /// Action-row keyboard hint matching the composer write rules for this state
-    /// and whether the draft currently holds non-whitespace text or attachments.
-    ///
-    /// When option keys are active on an empty draft and a non-whitespace draft
-    /// temporarily disables them, the hint explicitly says that option keys are
-    /// off so the change in what `1`/`2` do is never silent.
-    #[must_use]
-    pub const fn composer_hint_for_draft(self, has_non_whitespace_draft: bool) -> Option<&'static str> {
-        if !has_non_whitespace_draft {
-            return self.composer_hint();
-        }
-        match self {
-            Self::PermissionOpen(PermissionPromptForm::Parsed { .. }) => {
-                Some("Option keys off while draft has text · clear draft or click an option")
-            }
-            Self::QuestionOpen(form) => match form {
-                QuestionCardForm::SingleSelect { .. } | QuestionCardForm::MultiSelect { .. } => {
-                    if form.accepts_free_text() {
-                        Some("Option keys off while draft has text · Enter sends · Shift+Enter for a new line")
-                    } else {
-                        Some("Option keys off while draft has text · clear draft or click an option")
-                    }
-                }
-                QuestionCardForm::Review { .. } => {
-                    Some("Option keys off while draft has text · clear draft or click an option")
-                }
-                QuestionCardForm::Fallback => self.composer_hint(),
-            },
-            Self::PermissionOpen(PermissionPromptForm::Unknown)
-            | Self::WaitingForInput
-            | Self::Working
-            | Self::Exited
-            | Self::AlternateScreen => self.composer_hint(),
-        }
-    }
-
     /// Whether this state accepts single-key option selection when the draft is
     /// empty or whitespace-only.
     #[must_use]
@@ -227,8 +172,9 @@ impl PanelAgentState {
 
     /// Default composer input placeholder for this state.
     ///
-    /// Distinct from [`Self::composer_hint`] in every state so the field and
-    /// action row do not repeat the same instruction.
+    /// Distinct from every card notice and action-row hint produced by
+    /// [`plan_composer_messages`] so no two visible strings repeat the same
+    /// instruction.
     #[must_use]
     pub const fn composer_placeholder(self) -> &'static str {
         match self {
@@ -251,6 +197,178 @@ impl PanelAgentState {
             Self::Exited => "This agent ended.",
             Self::AlternateScreen => "Full-screen program active",
         }
+    }
+}
+
+/// Visual tone for a guidance line rendered inside a permission or question card.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CardNoticeTone {
+    /// Subtle dim helper line.
+    Subtle,
+    /// Soft body copy for read-only instructions.
+    Body,
+    /// Warning accent (for example, option keys paused while draft has text).
+    Warning,
+}
+
+/// Complete set of visible guidance and status messages across the active card,
+/// inline refusal slot, action-row hint, and input placeholder for one state.
+///
+/// Produced by [`plan_composer_messages`] so at most one guidance or refusal
+/// message is visible at once and no two visible strings repeat each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ComposerVisibleMessages {
+    /// Guidance or warning line rendered inside the active permission or question card.
+    pub card_notice: Option<(&'static str, CardNoticeTone)>,
+    /// Whether the red inline refusal/error line in the composer is shown.
+    /// When `true`, it replaces any card notice and action-row hint.
+    pub show_inline_refusal: bool,
+    /// Keyboard hint rendered in the composer's bottom action row.
+    pub action_row_hint: Option<&'static str>,
+    /// Input field placeholder (visible only when the draft is empty).
+    pub placeholder: &'static str,
+}
+
+/// Decide every visible guidance, refusal, hint, and placeholder string for
+/// `(state, has_non_whitespace_draft, refusal_active)` in one exhaustive match.
+///
+/// Invariants:
+/// - At most one of `card_notice`, `show_inline_refusal`, and `action_row_hint`
+///   is active in any state.
+/// - When `refusal_active` is `true` (right after a refused Enter/Send or
+///   validation error), the red inline refusal replaces both `card_notice` and
+///   `action_row_hint`.
+/// - When a permission or question card is open with non-whitespace draft text
+///   and no active refusal, the single notice lives on the card next to the
+///   option keys it explains, and the composer action row shows no duplicate.
+#[must_use]
+pub const fn plan_composer_messages(
+    state: PanelAgentState,
+    has_non_whitespace_draft: bool,
+    refusal_active: bool,
+) -> ComposerVisibleMessages {
+    let placeholder = state.composer_placeholder();
+    if refusal_active {
+        return ComposerVisibleMessages {
+            card_notice: None,
+            show_inline_refusal: !matches!(state, PanelAgentState::Exited),
+            action_row_hint: None,
+            placeholder,
+        };
+    }
+
+    let (card_notice, action_row_hint) = match state {
+        PanelAgentState::WaitingForInput => (None, Some("Enter sends · Shift+Enter for a new line")),
+        PanelAgentState::Working => (None, Some("Agent is working · Esc interrupts")),
+        PanelAgentState::PermissionOpen(form) => match form {
+            PermissionPromptForm::Parsed { .. } => {
+                if has_non_whitespace_draft {
+                    (
+                        Some((
+                            "Option keys off while draft has text · clear draft to use keys or click an option",
+                            CardNoticeTone::Warning,
+                        )),
+                        None,
+                    )
+                } else {
+                    (None, Some("Choose an option above · Esc cancels"))
+                }
+            }
+            PermissionPromptForm::Unknown => (
+                Some(("Open Terminal view to respond to this prompt.", CardNoticeTone::Body)),
+                None,
+            ),
+        },
+        PanelAgentState::QuestionOpen(form) => question_card_messages(form, has_non_whitespace_draft),
+        PanelAgentState::Exited => (None, None),
+        PanelAgentState::AlternateScreen => (None, Some("Open Terminal view to interact")),
+    };
+
+    ComposerVisibleMessages {
+        card_notice,
+        show_inline_refusal: false,
+        action_row_hint,
+        placeholder,
+    }
+}
+
+const fn question_card_messages(
+    form: QuestionCardForm,
+    has_non_whitespace_draft: bool,
+) -> (Option<(&'static str, CardNoticeTone)>, Option<&'static str>) {
+    match form {
+        QuestionCardForm::SingleSelect { .. } => {
+            if has_non_whitespace_draft {
+                let msg = if form.accepts_free_text() {
+                    "Option keys off while draft has text · Enter sends · clear draft to use keys"
+                } else {
+                    "Option keys off while draft has text · clear draft to use keys or click an option"
+                };
+                (Some((msg, CardNoticeTone::Warning)), None)
+            } else if form.accepts_free_text() {
+                (
+                    Some((
+                        "Enter to select · ↑/↓ to navigate · Type to answer · Esc to cancel",
+                        CardNoticeTone::Subtle,
+                    )),
+                    None,
+                )
+            } else {
+                (
+                    Some((
+                        "Enter to select · ↑/↓ to navigate · Esc to cancel",
+                        CardNoticeTone::Subtle,
+                    )),
+                    None,
+                )
+            }
+        }
+        QuestionCardForm::MultiSelect { .. } => {
+            if has_non_whitespace_draft {
+                let msg = if form.accepts_free_text() {
+                    "Option keys off while draft has text · Enter sends · clear draft to use keys"
+                } else {
+                    "Option keys off while draft has text · clear draft to use keys or click an option"
+                };
+                (Some((msg, CardNoticeTone::Warning)), None)
+            } else if form.accepts_free_text() {
+                (
+                    Some((
+                        "Space to toggle · Enter to submit · ↑/↓ to navigate · Type to answer · Esc to cancel",
+                        CardNoticeTone::Subtle,
+                    )),
+                    None,
+                )
+            } else {
+                (
+                    Some((
+                        "Space to toggle · Enter to submit · ↑/↓ to navigate · Esc to cancel",
+                        CardNoticeTone::Subtle,
+                    )),
+                    None,
+                )
+            }
+        }
+        QuestionCardForm::Review { .. } => {
+            if has_non_whitespace_draft {
+                (
+                    Some((
+                        "Option keys off while draft has text · clear draft to use keys or click an option",
+                        CardNoticeTone::Warning,
+                    )),
+                    None,
+                )
+            } else {
+                (
+                    Some((
+                        "Enter to select · ↑/↓ to navigate · Esc to cancel",
+                        CardNoticeTone::Subtle,
+                    )),
+                    None,
+                )
+            }
+        }
+        QuestionCardForm::Fallback => (None, Some("Open Terminal view to respond · Esc cancels")),
     }
 }
 

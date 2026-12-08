@@ -1,0 +1,221 @@
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+use horizon_conversation::{AgentKind, AgentState, ComposerAction, ComposerError};
+
+use super::prompt_card::{collect_painted_texts, sample_command_prompt};
+use super::{ComposerOutput, ComposerProps, ComposerWidgetState, show};
+use crate::test_egui::DiscardTextures as _;
+
+fn render_texts_and_output(
+    ctx: &egui::Context,
+    state: &mut ComposerWidgetState,
+    props: &ComposerProps<'_>,
+    events: Vec<Event>,
+) -> (Vec<String>, ComposerOutput) {
+    let mut output = ComposerOutput::default();
+    let full = ctx
+        .run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(760.0, 420.0))),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    output = show(ui, state, props);
+                });
+            },
+        )
+        .discard_textures();
+    let mut texts = Vec::new();
+    for clipped in &full.shapes {
+        collect_painted_texts(&clipped.shape, &mut texts);
+    }
+    (texts, output)
+}
+
+#[test]
+fn permission_card_shows_one_message_per_state_and_refusal_replaces_notice() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let prompt = sample_command_prompt();
+    let mut props = ComposerProps::new("perm-single-message");
+    props.agent_kind = Some(AgentKind::Claude);
+    props.agent_state = AgentState::Asking;
+    props.permission_prompt = Some(&prompt);
+
+    let card_notice = "Option keys off while draft has text · clear draft to use keys or click an option";
+    let empty_hint = "Choose an option above · Esc cancels";
+    let refusal_text = ComposerError::PermissionRequiresChoice.to_string();
+
+    // 1. Empty draft: action-row hint only, no card notice, no refusal.
+    let (texts_empty, _) = render_texts_and_output(&ctx, &mut state, &props, Vec::new());
+    assert_eq!(texts_empty.iter().filter(|t| *t == empty_hint).count(), 1);
+    assert!(texts_empty.iter().all(|t| !t.contains("Option keys off")));
+    assert!(texts_empty.iter().all(|t| t != &refusal_text));
+
+    // 2. Typed draft (no Enter yet): card notice ONLY (count = 1), no action-row hint, no refusal.
+    let _ = render_texts_and_output(&ctx, &mut state, &props, vec![Event::Text("hold on".to_owned())]);
+    let (texts_draft, _) = render_texts_and_output(&ctx, &mut state, &props, Vec::new());
+    assert_eq!(
+        texts_draft.iter().filter(|t| *t == card_notice).count(),
+        1,
+        "expected exactly one card notice while draft has text, got: {texts_draft:?}"
+    );
+    assert_eq!(
+        texts_draft.iter().filter(|t| t.contains("Option keys off")).count(),
+        1,
+        "hint must not repeat the card notice, got: {texts_draft:?}"
+    );
+    assert!(texts_draft.iter().all(|t| *t != empty_hint));
+    assert!(texts_draft.iter().all(|t| t != &refusal_text));
+
+    // 3. Refused Enter: red refusal line REPLACES card notice and action-row hint.
+    let enter = Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let (texts_refused, refused_out) = render_texts_and_output(&ctx, &mut state, &props, vec![enter]);
+    assert!(refused_out.actions.is_empty());
+    assert_eq!(
+        texts_refused.iter().filter(|t| *t == &refusal_text).count(),
+        1,
+        "expected red refusal line after refused Enter, got: {texts_refused:?}"
+    );
+    assert!(
+        texts_refused.iter().all(|t| !t.contains("Option keys off")),
+        "refusal line must replace card notice, not add to it: {texts_refused:?}"
+    );
+    assert!(texts_refused.iter().all(|t| *t != empty_hint));
+
+    // 4. Editing the draft clears the refusal and restores the single card notice.
+    let _ = render_texts_and_output(&ctx, &mut state, &props, vec![Event::Text("!".to_owned())]);
+    let (texts_edited, _) = render_texts_and_output(&ctx, &mut state, &props, Vec::new());
+    assert!(texts_edited.iter().all(|t| t != &refusal_text));
+    assert_eq!(texts_edited.iter().filter(|t| t.contains("Option keys off")).count(), 1);
+}
+
+fn primary_click_events(pos: Pos2) -> Vec<Event> {
+    vec![
+        Event::PointerMoved(pos),
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        },
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        },
+    ]
+}
+
+fn key_event(key: Key) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+#[test]
+fn permission_prompt_disables_slash_and_model_controls_closes_open_popup_and_preserves_key_sequences() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let prompt = sample_command_prompt();
+
+    // 1. Start idle with Claude + model label and open the slash popup.
+    let mut idle_props = ComposerProps::new("perm-combo");
+    idle_props.agent_kind = Some(AgentKind::Claude);
+    idle_props.agent_state = AgentState::Idle;
+    idle_props.model_label = Some("Opus 5.5 · medium");
+    let _ = render_texts_and_output(&ctx, &mut state, &idle_props, Vec::new());
+    let _ = render_texts_and_output(&ctx, &mut state, &idle_props, vec![Event::Text("/".to_owned())]);
+    let _ = render_texts_and_output(&ctx, &mut state, &idle_props, Vec::new());
+    assert!(
+        state.slash_popup_open(),
+        "precondition: slash popup must be open while WaitingForInput"
+    );
+
+    // 2. Permission prompt arrives -> previously open slash popup immediately closes.
+    let mut perm_props = ComposerProps::new("perm-combo");
+    perm_props.agent_kind = Some(AgentKind::Claude);
+    perm_props.agent_state = AgentState::Asking;
+    perm_props.model_label = Some("Opus 5.5 · medium");
+    perm_props.permission_prompt = Some(&prompt);
+    let (_, _) = render_texts_and_output(&ctx, &mut state, &perm_props, Vec::new());
+    assert!(
+        !state.slash_popup_open(),
+        "open slash popup must close immediately when a permission prompt arrives"
+    );
+
+    // Clear draft to empty so we can verify `/`, slash button, model chip, Space, Tab, and option key.
+    state.draft.text.clear();
+    let (_, layout_out) = render_texts_and_output(&ctx, &mut state, &perm_props, Vec::new());
+    let slash_rect = layout_out.slash_button_rect.expect("slash button rect");
+    let model_rect = layout_out.model_chip_rect.expect("model chip rect");
+
+    // 3. Clicking the disabled `/` button writes nothing, opens nothing, and leaves draft empty.
+    let (_, slash_click_out) =
+        render_texts_and_output(&ctx, &mut state, &perm_props, primary_click_events(slash_rect.center()));
+    assert!(
+        slash_click_out.actions.is_empty(),
+        "disabled `/` button must write nothing"
+    );
+    assert!(!state.slash_popup_open(), "disabled `/` button must open nothing");
+    assert!(state.draft.text.is_empty(), "disabled `/` button must not mutate draft");
+
+    // 4. Clicking the disabled model chip writes nothing and opens nothing.
+    let (_, model_click_out) =
+        render_texts_and_output(&ctx, &mut state, &perm_props, primary_click_events(model_rect.center()));
+    assert!(
+        model_click_out.actions.is_empty(),
+        "disabled model chip must emit no OpenModelPicker while permission prompt is open"
+    );
+
+    // 5. Pressing Space and Tab on empty draft with popup code present still leaves draft empty and writes nothing,
+    //    followed by option key `1` answering option 0.
+    state.request_focus();
+    let _ = render_texts_and_output(&ctx, &mut state, &perm_props, Vec::new());
+    for (key, text) in [(Key::Space, Some(" ")), (Key::Tab, None)] {
+        let mut evs = vec![key_event(key)];
+        if let Some(ch) = text {
+            evs.push(Event::Text(ch.to_owned()));
+        }
+        let (_, out) = render_texts_and_output(&ctx, &mut state, &perm_props, evs);
+        assert!(out.actions.is_empty(), "{key:?} must write nothing");
+        assert!(state.draft.text.is_empty(), "{key:?} must leave draft empty");
+    }
+
+    let (_, opt_out) = render_texts_and_output(
+        &ctx,
+        &mut state,
+        &perm_props,
+        vec![key_event(Key::Num1), Event::Text("1".to_owned())],
+    );
+    assert_eq!(
+        opt_out.actions,
+        vec![ComposerAction::AnswerPermission { option: 0 }],
+        "option key 1 must still answer after Space/Tab with popup code present"
+    );
+
+    // 6. Typing `/` key while permission prompt is open opens no popup and writes nothing.
+    let (_, slash_key_out) = render_texts_and_output(
+        &ctx,
+        &mut state,
+        &perm_props,
+        vec![key_event(Key::Slash), Event::Text("/".to_owned())],
+    );
+    assert!(slash_key_out.actions.is_empty(), "`/` key must write nothing");
+    assert!(
+        !state.slash_popup_open(),
+        "`/` key must open no popup while permission prompt is open"
+    );
+}
