@@ -485,11 +485,16 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     source of truth for one-row (40 px) and two-row (76 px) panel head
     geometry, non-overlapping row-1 and row-2 layout, and the Linux Cast slot;
     `panel_chrome/head/tools.rs` places the right-aligned tools cluster
-    (History and Linux Cast), with geometry unit tests in
-    `panel_chrome/head/tests.rs`.
+    (History, Linux Cast, and Details) and defines the fallback order when
+    horizontal space runs out (History drops first, then Cast, then Details
+    last, while status and close stay visible), with geometry and fallback unit
+    tests in `panel_chrome/head/tests.rs`.
     `panel_chrome/tool.rs` is the one painter of a head tool (a 14 px glyph and
     a word, with no frame), its glyphs, and the contrast rule for a coloured
-    word; Cast and the tools of a mirrored panel use it.
+    word; Cast, Details, and the tools of a mirrored panel use it.
+    `panel_chrome/details.rs` owns the `Details` head tool, panel metadata pair
+    collection, wrapped drawer layout and contrast-checked overlay painting,
+    session id copy feedback, and AccessKit metadata.
     `panel_chrome/mirror.rs` places the origin, Fit, upload and linked tools of
     a mirrored panel in row 1 and sets the order in which their words give way
     when the panel is narrow. `panel_chrome/status.rs` paints unified
@@ -503,6 +508,11 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     readout.
   - `panels`: `panels.rs` orchestrates panel areas and snapshots.
     `panels/body.rs` selects and draws the panel body and fullscreen view.
+    `panels/details_drawer.rs` owns the presentational `DetailsDrawerState`,
+    `Escape` and `Details` tool keyboard handling, drawer preparation and
+    pointer-hit checking before body rendering, overlay painting over the body,
+    and outcome application (with headless `HorizonApp` tests in
+    `panels/details_tests.rs`).
     `panels/conversation_body.rs` feeds the shared conversation worker for
     visible agent panels in Conversation view, renders `ConversationView`,
     lazily attaches a per-panel `PanelConversationImageCache` backed by the

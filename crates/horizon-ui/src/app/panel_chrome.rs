@@ -4,6 +4,7 @@ use horizon_core::{Attention, PanelKind, SshConnectionStatus, agent_definition};
 use crate::theme;
 
 mod badges;
+pub(super) mod details;
 pub(super) mod head;
 pub(super) mod mirror;
 mod status;
@@ -11,6 +12,10 @@ mod titlebar;
 pub(super) mod tool;
 pub(super) mod view_toggle;
 
+pub(super) use details::{
+    COPIED_FEEDBACK_SECS, DetailsCollectInput, collect_panel_details, paint_details_drawer, prepare_details_drawer,
+    show_details_tool,
+};
 #[cfg(test)]
 pub(super) use head::StaticLabelWidths;
 #[cfg(target_os = "linux")]

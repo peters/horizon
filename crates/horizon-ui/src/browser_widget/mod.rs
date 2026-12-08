@@ -256,6 +256,7 @@ pub struct BrowserView<'a> {
     shortcut_bindings: &'a [horizon_core::ShortcutBinding],
     frame_has_pointer_button: bool,
     routes: &'a horizon_core::browser::route::BrowserRoutes,
+    pointer_blocked: bool,
 }
 
 impl<'a> BrowserView<'a> {
@@ -277,7 +278,14 @@ impl<'a> BrowserView<'a> {
             shortcut_bindings,
             frame_has_pointer_button,
             routes,
+            pointer_blocked: false,
         }
+    }
+
+    #[must_use]
+    pub(crate) const fn with_pointer_blocked(mut self, blocked: bool) -> Self {
+        self.pointer_blocked = blocked;
+        self
     }
 
     pub fn show(&mut self, ui: &mut Ui, events: &[Event], is_focused: bool, interactive: bool) -> bool {
@@ -311,7 +319,8 @@ impl<'a> BrowserView<'a> {
             .is_some_and(|browser| browser.frame_slot.file_chooser().request().is_some());
         let chooser_open = chooser_open || ui.memory(|memory| memory.top_modal_layer().is_some());
         let interactive = interactive && !chooser_open;
-        if interactive && let Some(browser) = self.panel.browser() {
+        let pointer_interactive = interactive && !self.pointer_blocked;
+        if pointer_interactive && let Some(browser) = self.panel.browser() {
             render::route_zoom(ui, browser, state, &body, self.fullscreen_active);
         }
         let window_focused = !chooser_open && ui.input(|input| input.viewport().focused.unwrap_or(true));
@@ -347,17 +356,18 @@ impl<'a> BrowserView<'a> {
                 synchronize_viewport(ui, browser, state, &body, explicit_viewport);
             }
             synchronize_zoom(browser, state, &body);
-            state.update_drop_geometry(ui, &body, interactive, fixed_viewport, explicit_viewport);
+            state.update_drop_geometry(ui, &body, pointer_interactive, fixed_viewport, explicit_viewport);
             input::handle(
                 ui,
                 browser,
                 state,
                 body.image_rect,
                 body.frame_size,
-                body.pointer_target,
+                body.pointer_target && pointer_interactive,
                 input::InputFlags {
                     events,
                     interactive,
+                    pointer_interactive,
                     panel_focused: is_focused,
                     keyboard_target,
                     pointer_viewport: pointer_viewport_state(
@@ -381,7 +391,7 @@ impl<'a> BrowserView<'a> {
         // Request panel focus only on an actual click in this panel (same
         // convention as the terminal body); an unconditional request would
         // steal focus from other panels every frame.
-        chrome_clicked || body.body_clicked
+        pointer_interactive && (chrome_clicked || body.body_clicked)
     }
 }
 

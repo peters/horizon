@@ -817,6 +817,7 @@ impl GalleryApp {
                 expand_tool_runs_by_default: cfg.expand_tools,
                 show_status_line: true,
                 hide_trailing_question: false,
+                pointer_interactive: true,
             },
             preview_width: None,
             last_action: "None".to_owned(),

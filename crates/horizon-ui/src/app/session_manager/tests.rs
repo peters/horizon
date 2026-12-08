@@ -232,6 +232,37 @@ fn session_switch_cancels_native_input_before_panel_ids_are_reused() {
     assert!(input.take_native_pastes().is_empty());
 }
 
+#[test]
+fn session_switch_closes_the_details_drawer_before_panel_ids_are_reused() {
+    let config = crate::app::test_support::fixture_config();
+    let (_temp, ctx, mut app) = test_app_with_config_and_startup(
+        &config,
+        StartupDecision::Ephemeral {
+            runtime_state: Box::new(runtime_with_staggered_workspaces("old")),
+        },
+    );
+    app.root_viewport_stabilizer = None;
+    let target = app
+        .session_store
+        .create_session_from_runtime(runtime_with_staggered_workspaces("target"))
+        .expect("target session");
+    app.details_drawer.panel = Some(horizon_core::PanelId(1));
+    app.details_drawer.copied_until = Some(f64::MAX);
+
+    app.begin_session_switch(&target);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while app.details_drawer.panel.is_some() && std::time::Instant::now() < deadline {
+        let _ = app.poll_session_switch(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    assert!(
+        app.details_drawer.panel.is_none(),
+        "the drawer of the old session stayed open for a reused panel id"
+    );
+    assert!(app.details_drawer.copied_until.is_none());
+}
+
 fn click_events(pos: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
     vec![
         egui::Event::PointerMoved(pos),

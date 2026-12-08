@@ -27,6 +27,9 @@ use super::layout::panel_content_layout;
 use super::session_rebind::session_picker_panel;
 
 pub(super) struct PanelBodyContext<'a> {
+    /// Suppresses body pointer input (for example while the pointer is over an
+    /// open Details drawer) without affecting keyboard, IME, or focus handling.
+    pub(super) pointer_blocked: bool,
     pub(super) keyboard_events: &'a [TerminalInputEvent],
     pub(super) browser_events: &'a [egui::Event],
     pub(super) local_ssh_reconnect_enabled: bool,
@@ -105,10 +108,11 @@ pub(super) fn show_panel_body_contents(
         show_sync_placeholder_body(ui, &panel.title, placeholder);
         return false;
     }
+    let pointer_interactive = interactive && !body_context.pointer_blocked;
     match panel.kind {
         PanelKind::Device if panel.device().is_some() => {
             if let (Some(state), Some(device)) = (body_context.device_ui_state, panel.device()) {
-                state.show(ui, device, interactive);
+                state.show_with_pointer_interactive(ui, device, interactive, pointer_interactive);
             }
             false
         }
@@ -126,6 +130,7 @@ pub(super) fn show_panel_body_contents(
                 body_context.browser_frame_has_pointer_button,
                 body_context.browser_routes,
             )
+            .with_pointer_blocked(body_context.pointer_blocked)
             .show(ui, body_context.browser_events, is_focused, interactive)
         }
         _ => {
@@ -140,6 +145,7 @@ pub(super) fn show_panel_body_contents(
                     panel,
                     is_focused,
                     interactive,
+                    pointer_interactive,
                     conv.view,
                     conv.composer,
                     conv.file_drop_hovered,
@@ -178,6 +184,7 @@ pub(super) fn show_panel_body_contents(
             )
             .with_resize_locked(body_context.terminal_resize_locked)
             .with_predictive_echo(body_context.predictive_echo)
+            .with_pointer_blocked(body_context.pointer_blocked)
             .show(
                 ui,
                 is_focused,
@@ -349,6 +356,7 @@ impl HorizonApp {
                                 true,
                                 interactive,
                                 PanelBodyContext {
+                                    pointer_blocked: false,
                                     keyboard_events: &self.terminal_keyboard_events,
                                     browser_events: &browser_events,
                                     local_ssh_reconnect_enabled,

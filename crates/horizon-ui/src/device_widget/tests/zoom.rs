@@ -267,7 +267,7 @@ fn changing_image_body_discards_pending_scroll_and_anchor_before_painting() {
                         if state.texture.is_none() {
                             state.update_texture(ui.ctx(), ColorImage::filled([1600, 1000], egui::Color32::WHITE));
                         }
-                        let view = state.show_image(ui, false).expect("image");
+                        let view = state.show_image(ui, false, true).expect("image");
                         if index == 2 {
                             assert!(state.zoom_anchor.is_none(), "anchor outlived body geometry");
                             let offset = view.body.min - view.image_rect.min;

@@ -210,6 +210,16 @@ pub(in crate::app) fn paint_link_glyph(painter: &Painter, rect: Rect, points_lef
     painter.add(Shape::line(head, stroke));
 }
 
+/// Paints three horizontal dots (matching `#i-more` in the design source) inside a 14 px glyph rect.
+pub(in crate::app) fn paint_more_glyph(painter: &Painter, rect: Rect, color: Color32) {
+    let scale = rect.width() / TOOL_GLYPH_SIZE;
+    let pt = |x: f32, y: f32| rect.min + Vec2::new(x, y) * scale;
+    let radius = 1.2 * scale;
+    for x in [2.9_f32, 7.0, 11.1] {
+        painter.circle_filled(pt(x, 7.0), radius, color);
+    }
+}
+
 /// Paints an upload arrow-in-tray glyph while sending, or a checkmark when done.
 pub(in crate::app) fn paint_upload_glyph(painter: &Painter, rect: Rect, done: bool, color: Color32) {
     let scale = rect.width() / TOOL_GLYPH_SIZE;

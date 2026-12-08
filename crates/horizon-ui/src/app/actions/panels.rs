@@ -159,6 +159,7 @@ impl HorizonApp {
         self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
         self.panel_render_caches.browser_ui_state.remove(&panel_id);
         self.panel_render_caches.device_ui_state.remove(&panel_id);
+        self.clear_details_drawer_if_open(panel_id);
         if let Some((local_id, transcript)) = transcript {
             self.delete_closed_transcript(&local_id, transcript);
         }
@@ -226,6 +227,13 @@ impl HorizonApp {
             .is_some_and(|panel_id| closed_panel_ids.contains(&panel_id))
         {
             self.clear_panel_rename();
+        }
+        if self
+            .details_drawer
+            .panel
+            .is_some_and(|panel_id| closed_panel_ids.contains(&panel_id))
+        {
+            self.clear_details_drawer();
         }
 
         for (local_id, transcript) in panels_to_close {

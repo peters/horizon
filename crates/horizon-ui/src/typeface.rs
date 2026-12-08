@@ -20,6 +20,8 @@ use egui::{Color32, FontId};
 pub(crate) enum Weight {
     /// Body text and secondary lines.
     Regular,
+    /// Detail values and medium-emphasis controls.
+    Medium,
     /// A row title, a primary button label and a focused title bar.
     Semibold,
     /// The heading of a card and the title of a tile.
@@ -33,6 +35,7 @@ impl Weight {
     pub(crate) const fn wght(self) -> f32 {
         match self {
             Self::Regular => 400.0,
+            Self::Medium => 500.0,
             Self::Semibold => 600.0,
             Self::Bold => 650.0,
             Self::Black => 700.0,
@@ -126,11 +129,17 @@ mod tests {
 
     #[test]
     fn every_weight_has_its_own_wght_coordinate() {
-        let wghts: Vec<f32> = [Weight::Regular, Weight::Semibold, Weight::Bold, Weight::Black]
-            .iter()
-            .map(|weight| weight.wght())
-            .collect();
-        assert_eq!(wghts, vec![400.0, 600.0, 650.0, 700.0]);
+        let wghts: Vec<f32> = [
+            Weight::Regular,
+            Weight::Medium,
+            Weight::Semibold,
+            Weight::Bold,
+            Weight::Black,
+        ]
+        .iter()
+        .map(|weight| weight.wght())
+        .collect();
+        assert_eq!(wghts, vec![400.0, 500.0, 600.0, 650.0, 700.0]);
         let coords = Weight::Semibold.coords();
         let axes = coords.as_ref();
         assert_eq!(axes.len(), 1);

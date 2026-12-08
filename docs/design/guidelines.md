@@ -496,7 +496,7 @@ Rules of thumb:
 | 11 | `Needs you` status chip in a panel head |
 | 10 | Terminal panel body and head (top corners only on the head), buttons (primary, chrome, danger, 40 px dialog buttons), section cards, selector cards, workspace labels, sidebar workspace rows, pills, toolbar search input shell |
 | 8 | Tabs, chips, toggle buttons, status frames, palette rows, preset cards |
-| 6 | Search result rows, panel head close and Cast button hover fills |
+| 6 | Search result rows, panel head close and head tool hover fills |
 | 4 | Key-hint chips, checkbox box |
 | 1-2 | Thin indicator bars, cursor |
 
@@ -861,10 +861,11 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   `FG_SOFT` inactive) with a 2 px accent segment on the hairline matching the
   active word width and a 15 px vertex-colored glow mesh beneath it (44 px
   wider than the word, 20 percent alpha at top center falling to 0). The tools
-  cluster (plain JetBrains Mono 10.5 `FG_DIM` history readout and, on Linux,
-  the Cast glyph plus word `Cast` at width 420 or more, glyph-only below 420)
-  sits right-aligned in row 2, or in row 1 left of the status when there is no
-  row 2.
+  cluster (plain JetBrains Mono 10.5 `FG_DIM` history readout, on Linux the
+  Cast glyph plus word `Cast` at width 420 or more and glyph-only below 420,
+  and the Details three-dot glyph plus word `Details` at width 420 or more and
+  glyph-only below 420) sits right-aligned in row 2, or in row 1 left of the
+  status when there is no row 2.
 - Attention status in row 1 uses `Attention::word()` for both local and
   mirrored panels: `Working` shows a 9 px ring (1.5 px stroke, quarter arc in
   the panel accent over `alpha(accent, 70)`) and `Working` in `FG_SOFT`; `Done`
@@ -885,6 +886,20 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   is below 4.5:1 on `PANEL_BG_ALT`). When row-1 space runs out, words drop
   before glyphs in the order: upload word, Fit word, origin name, then linked
   word, while the status stays visible.
+- Panel Details tool and drawer: every panel head includes a plain `Details`
+  tool (14 px three-dot glyph plus Inter 12.5 `Details` at width 420 or more,
+  glyph-only below 420) to the right of History and (on Linux) Cast. When space
+  runs out, History drops first, Cast drops next, and the Details glyph drops
+  last while status and close stay visible. While the drawer is open, the tool
+  uses `ACCENT`. At most one drawer is open on the board; opening it focuses
+  the panel and `Escape` closes it. The drawer sits directly below the head over
+  the panel body without changing the body rectangle or PTY size. It uses a
+  subtly accented `PANEL_BG_ALT` fill, a 1 px `BORDER_SUBTLE` bottom rule,
+  padding matching the head horizontally (16, or 12 below 360) and 10
+  vertically, and swallows pointer input. Pairs wrap with 28 px horizontal and
+  8 px vertical gaps, using Inter 11.5 muted labels (at least 4.5:1 contrast in
+  both themes) and Inter 12.5 Medium `FG` values (JetBrains Mono for the
+  clickable `Session` id, which copies on click and shows `Copied` for 1.5 s).
 - Panel Goal line: when an agent panel (local or away mirror) has a non-empty
   brief `Goal`, a 26 px strip sits directly under the titlebar with a 1 px
   `BORDER_SUBTLE` bottom rule. The strip shows the `Goal` label in `FG_DIM`
@@ -1078,8 +1093,9 @@ Focus behavior:
 - A dialog with a title field focuses it once when it opens, unless a pointer
   press is in flight. Focus returns to the launching field when a child picker
   closes.
-- Escape closes the top-most overlay or dialog and is consumed so it does not
-  also reach a panel beneath. The New cloud form has no Escape action: the setup
+- Escape closes the top-most overlay, dialog, or open panel Details drawer on
+  the focused panel and is consumed so it does not also reach a panel beneath
+  or the terminal. The New cloud form has no Escape action: the setup
   view's **Close** parks its draft, and that draft's card is the way back. Enter in
   a dialog's title field submits a valid form.
 - Keep every action reachable with the keyboard as well as the pointer:
