@@ -33,7 +33,7 @@ pub use sync::{
     SYNC_PROMPT_LABEL_QUESTION, SavedHome, SyncConfig, SyncMode, SyncRole, normalize_home_ws_url,
 };
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Config {
     #[serde(default = "default_version")]
     pub version: u32,
@@ -103,7 +103,7 @@ pub enum AppearanceTheme {
     Light,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct AppearanceConfig {
     pub theme: AppearanceTheme,
@@ -117,7 +117,7 @@ impl Default for AppearanceConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct WindowConfig {
     pub width: f32,
@@ -137,7 +137,7 @@ impl Default for WindowConfig {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ShortcutsConfig {
     #[serde(alias = "quick_nav")]
@@ -258,7 +258,7 @@ impl ShortcutsConfig {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct OverlaysConfig {
     pub minimap_height: f32,
@@ -274,7 +274,7 @@ impl Default for OverlaysConfig {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct WorkspaceConfig {
     pub name: String,
     #[serde(default)]
@@ -287,7 +287,7 @@ pub struct WorkspaceConfig {
     pub terminals: Vec<TerminalConfig>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct TerminalConfig {
     pub name: String,
     #[serde(default)]

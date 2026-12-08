@@ -5,6 +5,7 @@ use crate::app::test_support::test_app_with_startup;
 
 mod cards;
 mod remote;
+mod replies;
 mod search;
 
 fn ephemeral() -> StartupDecision {
