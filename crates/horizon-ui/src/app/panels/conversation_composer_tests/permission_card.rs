@@ -231,3 +231,59 @@ fn unknown_permission_card_is_read_only_and_switches_to_terminal_on_click() {
         "clicking Open terminal view must switch the panel to Terminal view"
     );
 }
+
+#[test]
+fn permission_card_space_and_tab_do_not_break_option_key() {
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    let (panel_id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        CLAUDE_CMD_PERMISSION,
+        [40.0, 40.0],
+        [760.0, 560.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, panel_id);
+    assert!(take_writes(&writes).is_empty());
+
+    // Press Space (with its paired Text(" ") event) and Tab without clearing anything.
+    let _ = frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::Key {
+                key: Key::Space,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            },
+            Event::Text(" ".to_owned()),
+        ],
+    );
+    send_key(&ctx, &mut app, Key::Tab, Modifiers::NONE);
+    assert!(
+        take_writes(&writes).is_empty(),
+        "Space and Tab must write zero bytes while permission prompt is open"
+    );
+
+    // Pressing '1' immediately afterwards must still answer option 1 (exact byte b"1").
+    let _ = frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::Key {
+                key: Key::Num1,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            },
+            Event::Text("1".to_owned()),
+        ],
+    );
+    assert_eq!(
+        take_writes(&writes),
+        vec![b"1".to_vec()],
+        "option key 1 after Space and Tab must write exact option bytes"
+    );
+}

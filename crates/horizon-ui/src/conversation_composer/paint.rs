@@ -43,6 +43,7 @@ pub(super) fn show_question_card(
     question: &Question,
     selected: &mut Option<usize>,
     enabled: bool,
+    option_keys_disabled: bool,
     actions: &mut Vec<ComposerAction>,
 ) {
     let frame = egui::Frame::new()
@@ -125,13 +126,26 @@ pub(super) fn show_question_card(
             });
         }
 
-        let hint = match (question.multi_select, question.allow_free_text) {
-            (true, true) => "Space to toggle · Enter to submit · ↑/↓ to navigate · Type to answer · Esc to cancel",
-            (true, false) => "Space to toggle · Enter to submit · ↑/↓ to navigate · Esc to cancel",
-            (false, true) => "Enter to select · ↑/↓ to navigate · Type to answer · Esc to cancel",
-            (false, false) => "Enter to select · ↑/↓ to navigate · Esc to cancel",
+        let hint = if option_keys_disabled {
+            if question.allow_free_text {
+                "Option keys off while draft has text · Enter to send your answer · clear draft to use keys"
+            } else {
+                "Option keys off while draft has text · clear draft to use keys or click an option"
+            }
+        } else {
+            match (question.multi_select, question.allow_free_text) {
+                (true, true) => "Space to toggle · Enter to submit · ↑/↓ to navigate · Type to answer · Esc to cancel",
+                (true, false) => "Space to toggle · Enter to submit · ↑/↓ to navigate · Esc to cancel",
+                (false, true) => "Enter to select · ↑/↓ to navigate · Type to answer · Esc to cancel",
+                (false, false) => "Enter to select · ↑/↓ to navigate · Esc to cancel",
+            }
         };
-        ui.label(RichText::new(hint).size(11.5).color(theme::FG_DIM()));
+        let hint_color = if option_keys_disabled {
+            theme::PALETTE_YELLOW()
+        } else {
+            theme::FG_DIM()
+        };
+        ui.label(RichText::new(hint).size(11.5).color(hint_color));
     });
 }
 

@@ -390,6 +390,12 @@ impl ComposerDraft {
         self.text.is_empty() && self.attachments.is_empty()
     }
 
+    /// Whether the draft has no attachments and either empty or whitespace-only text.
+    #[must_use]
+    pub fn is_empty_or_whitespace(&self) -> bool {
+        self.attachments.is_empty() && self.text.trim().is_empty()
+    }
+
     /// Whether any staged attachment is still uploading.
     #[must_use]
     pub fn has_pending_upload(&self) -> bool {
@@ -622,26 +628,30 @@ pub fn resolve_key_action(input: KeyInput, draft: &ComposerDraft, agent_state: A
         return None;
     }
 
+    let asking_empty = agent_state == AgentState::Asking && draft.is_empty_or_whitespace();
+    let empty_for_ctrl = draft.is_empty() || asking_empty;
+
     match input.key {
         ComposerKey::Enter => resolve_enter_key(input, draft, agent_state),
         ComposerKey::Escape => {
-            (input.no_modifiers() && draft.is_empty()).then_some(ComposerAction::ForwardKey(ForwardedKey::Esc))
+            (input.no_modifiers() && empty_for_ctrl).then_some(ComposerAction::ForwardKey(ForwardedKey::Esc))
         }
         ComposerKey::Tab => {
-            if input.shift && !input.ctrl && !input.alt && !input.command && draft.is_empty() {
+            if input.shift && !input.ctrl && !input.alt && !input.command && empty_for_ctrl {
                 Some(ComposerAction::ForwardKey(ForwardedKey::ShiftTab))
-            } else if input.no_modifiers() && draft.is_empty() && agent_state == AgentState::Asking {
+            } else if input.no_modifiers() && asking_empty {
                 Some(ComposerAction::ForwardKey(ForwardedKey::Tab))
             } else {
                 None
             }
         }
-        ComposerKey::Char('c' | 'C') => (input.ctrl && !input.alt && !input.shift && draft.is_empty())
+        ComposerKey::Char('c' | 'C') => (input.ctrl && !input.alt && !input.shift && empty_for_ctrl)
             .then_some(ComposerAction::ForwardKey(ForwardedKey::CtrlC)),
-        ComposerKey::Char(' ') => (agent_state == AgentState::Asking && input.no_modifiers() && draft.is_empty())
-            .then_some(ComposerAction::ForwardKey(ForwardedKey::Space)),
+        ComposerKey::Char(' ') => {
+            (asking_empty && input.no_modifiers()).then_some(ComposerAction::ForwardKey(ForwardedKey::Space))
+        }
         ComposerKey::Char(ch @ '1'..='9') => {
-            if agent_state == AgentState::Asking && input.no_modifiers() && draft.is_empty() {
+            if asking_empty && input.no_modifiers() {
                 let option = usize::from(u8::try_from(ch).ok()?.saturating_sub(b'1'));
                 Some(ComposerAction::AnswerQuestion { option })
             } else {
@@ -650,10 +660,12 @@ pub fn resolve_key_action(input: KeyInput, draft: &ComposerDraft, agent_state: A
         }
         ComposerKey::Up => resolve_vertical_arrow(input, draft, agent_state, true),
         ComposerKey::Down => resolve_vertical_arrow(input, draft, agent_state, false),
-        ComposerKey::Left => (agent_state == AgentState::Asking && input.no_modifiers() && draft.is_empty())
-            .then_some(ComposerAction::ForwardKey(ForwardedKey::ArrowLeft)),
-        ComposerKey::Right => (agent_state == AgentState::Asking && input.no_modifiers() && draft.is_empty())
-            .then_some(ComposerAction::ForwardKey(ForwardedKey::ArrowRight)),
+        ComposerKey::Left => {
+            (asking_empty && input.no_modifiers()).then_some(ComposerAction::ForwardKey(ForwardedKey::ArrowLeft))
+        }
+        ComposerKey::Right => {
+            (asking_empty && input.no_modifiers()).then_some(ComposerAction::ForwardKey(ForwardedKey::ArrowRight))
+        }
         ComposerKey::Char(_) => None,
     }
 }
@@ -670,7 +682,7 @@ fn resolve_enter_key(input: KeyInput, draft: &ComposerDraft, agent_state: AgentS
             text: draft.text.clone(),
             attachments: draft.asset_refs(),
         })
-    } else if agent_state == AgentState::Asking && draft.is_empty() {
+    } else if agent_state == AgentState::Asking && draft.is_empty_or_whitespace() {
         Some(ComposerAction::ForwardKey(ForwardedKey::Enter))
     } else {
         None
@@ -686,7 +698,7 @@ fn resolve_vertical_arrow(
     if !input.no_modifiers() {
         return None;
     }
-    if agent_state == AgentState::Asking && draft.is_empty() {
+    if agent_state == AgentState::Asking && draft.is_empty_or_whitespace() {
         return Some(ComposerAction::ForwardKey(if up {
             ForwardedKey::ArrowUp
         } else {

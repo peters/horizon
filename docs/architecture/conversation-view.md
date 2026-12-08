@@ -193,6 +193,46 @@ changed, the agent started working or exited, or an alternate screen started).
 | `Exited` | Refused (`AgentExited`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AgentExited`) |
 | `AlternateScreen` | Refused (`AlternateScreenActive`) | No write | No write | No write | No write | No write | No write | No write | No write | Blocked | Refused (`AlternateScreenActive`) |
 
+#### Composer key consumption and draft-change rules
+
+While a permission prompt or a choice-only question is open, a person can type
+a draft (for example to prepare a later message or to keep text that was
+already in the field). To prevent an accidental key from silently changing what
+`1` or `2` does:
+
+- Whitespace-only input (`Space`, `Tab`, `Shift+Enter`, or a whitespace-only
+  paste) on an empty or whitespace-only draft is consumed and never makes the
+  draft non-empty in any `PermissionOpen` or `QuestionOpen` state.
+- Option keys answer the open prompt or question whenever the draft is empty or
+  whitespace-only (with no attachments).
+- When the draft holds non-whitespace text or an attachment, option keys are
+  off so typing continues normally. The permission card, question card, and
+  composer action-row hint state explicitly that option keys are off until the
+  draft is cleared, while clicking an option button still answers. Clearing the
+  draft (for example with `Backspace`) turns option keys back on.
+
+One total function (`plan_composer_key_rule`) states all three outcomes for
+each `(PanelAgentState, ComposerKeyClass)` cell as `write / consume / draft`
+(`W` = write PTY bytes, `R` = refuse with inline reason, `-` = no write;
+`C` = consume event before text field, `P` = pass to text field;
+`D` = may change draft, `N` = draft unchanged). Both `plan_forwarded_key` and
+the composer widget derive their behavior from this table.
+
+| Panel state / card form | `SubmitText` | `ShiftEnterEmpty` | `OptionKey` | `Esc` / `CtrlC` | `ShiftTab` | `Tab` / `Left` / `Right` | `EnterEmpty` | `SpaceEmpty` | `ArrowUpDown` | `WhitespaceOnlyInput` | `DraftEdit` |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `WaitingForInput` | `W/C/D` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
+| `Working` | `R/C/N` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
+| `PermissionOpen(Parsed)` | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
+| `PermissionOpen(Unknown)` | `R/C/N` | `-/C/N` | `-/P/D` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
+| `SingleSelect` (`free_text` `1`..`9`) | `W/C/D` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `-/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
+| `SingleSelect` (no free text or `> 9`) | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `-/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
+| `MultiSelect` (`free_text` `1`..`9`) | `W/C/D` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
+| `MultiSelect` (no free text or `> 9`) | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
+| `Review` | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `-/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
+| `Fallback` | `R/C/N` | `-/C/N` | `-/P/D` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
+| `Exited` | `R/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` |
+| `AlternateScreen` | `R/C/N` | `-/C/D` | `-/P/D` | `-/C/N` | `-/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
+
 ### 7. Embeds are the extension point
 
 An embed is a block with a kind, an asset reference, a size and a fallback

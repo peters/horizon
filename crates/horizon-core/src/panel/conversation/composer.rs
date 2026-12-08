@@ -17,6 +17,7 @@ use horizon_conversation::{
     plan_submit_bytes,
 };
 
+pub use super::composer_keys::{ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite, plan_composer_key_rule};
 pub use super::write_machine::{
     CheckedWriteSequence, CheckedWriteStep, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite,
     ExpectedPanelStates, StepAdvanceOutcome, validate_delayed_submit_write, validate_step,
@@ -165,6 +166,62 @@ impl PanelAgentState {
             },
             Self::Exited => None,
             Self::AlternateScreen => Some("Open Terminal view to interact"),
+        }
+    }
+
+    /// Action-row keyboard hint matching the composer write rules for this state
+    /// and whether the draft currently holds non-whitespace text or attachments.
+    ///
+    /// When option keys are active on an empty draft and a non-whitespace draft
+    /// temporarily disables them, the hint explicitly says that option keys are
+    /// off so the change in what `1`/`2` do is never silent.
+    #[must_use]
+    pub const fn composer_hint_for_draft(self, has_non_whitespace_draft: bool) -> Option<&'static str> {
+        if !has_non_whitespace_draft {
+            return self.composer_hint();
+        }
+        match self {
+            Self::PermissionOpen(PermissionPromptForm::Parsed { .. }) => {
+                Some("Option keys off while draft has text · clear draft or click an option")
+            }
+            Self::QuestionOpen(form) => match form {
+                QuestionCardForm::SingleSelect { .. } | QuestionCardForm::MultiSelect { .. } => {
+                    if form.accepts_free_text() {
+                        Some("Option keys off while draft has text · Enter sends · Shift+Enter for a new line")
+                    } else {
+                        Some("Option keys off while draft has text · clear draft or click an option")
+                    }
+                }
+                QuestionCardForm::Review { .. } => {
+                    Some("Option keys off while draft has text · clear draft or click an option")
+                }
+                QuestionCardForm::Fallback => self.composer_hint(),
+            },
+            Self::PermissionOpen(PermissionPromptForm::Unknown)
+            | Self::WaitingForInput
+            | Self::Working
+            | Self::Exited
+            | Self::AlternateScreen => self.composer_hint(),
+        }
+    }
+
+    /// Whether this state accepts single-key option selection when the draft is
+    /// empty or whitespace-only.
+    #[must_use]
+    pub const fn has_option_keys(self) -> bool {
+        match self {
+            Self::PermissionOpen(PermissionPromptForm::Parsed { .. })
+            | Self::QuestionOpen(
+                QuestionCardForm::SingleSelect { .. }
+                | QuestionCardForm::MultiSelect { .. }
+                | QuestionCardForm::Review { .. },
+            ) => true,
+            Self::PermissionOpen(PermissionPromptForm::Unknown)
+            | Self::QuestionOpen(QuestionCardForm::Fallback)
+            | Self::WaitingForInput
+            | Self::Working
+            | Self::Exited
+            | Self::AlternateScreen => false,
         }
     }
 
@@ -413,87 +470,17 @@ pub fn plan_question_skip_bytes(form: QuestionCardForm) -> Option<TerminalWriteP
 }
 
 /// Plan the terminal bytes for forwarding an empty-field control key in `state`.
+///
+/// Derived directly from [`plan_composer_key_rule`] so terminal writes, event
+/// consumption, and draft-change rules share one source of truth.
 #[must_use]
 pub fn plan_forwarded_key(key: ForwardedKey, state: PanelAgentState) -> ComposerWriteOutcome {
-    let allow = match state {
-        PanelAgentState::Exited | PanelAgentState::AlternateScreen => false,
-        PanelAgentState::WaitingForInput | PanelAgentState::Working => match key {
-            ForwardedKey::Esc | ForwardedKey::CtrlC | ForwardedKey::ShiftTab => true,
-            ForwardedKey::Tab
-            | ForwardedKey::Enter
-            | ForwardedKey::Space
-            | ForwardedKey::ArrowUp
-            | ForwardedKey::ArrowDown
-            | ForwardedKey::ArrowLeft
-            | ForwardedKey::ArrowRight => false,
-        },
-        PanelAgentState::QuestionOpen(form) => match form {
-            QuestionCardForm::SingleSelect { tab_count, .. } | QuestionCardForm::Review { tab_count, .. } => {
-                match key {
-                    ForwardedKey::Esc
-                    | ForwardedKey::CtrlC
-                    | ForwardedKey::ShiftTab
-                    | ForwardedKey::Enter
-                    | ForwardedKey::ArrowUp
-                    | ForwardedKey::ArrowDown => true,
-                    ForwardedKey::Tab | ForwardedKey::ArrowLeft | ForwardedKey::ArrowRight => tab_count > 1,
-                    ForwardedKey::Space => false,
-                }
-            }
-            QuestionCardForm::MultiSelect { tab_count, .. } => match key {
-                ForwardedKey::Esc
-                | ForwardedKey::CtrlC
-                | ForwardedKey::ShiftTab
-                | ForwardedKey::Enter
-                | ForwardedKey::Space
-                | ForwardedKey::ArrowUp
-                | ForwardedKey::ArrowDown => true,
-                ForwardedKey::Tab | ForwardedKey::ArrowLeft | ForwardedKey::ArrowRight => tab_count > 1,
-            },
-            QuestionCardForm::Fallback => match key {
-                ForwardedKey::Esc | ForwardedKey::CtrlC => true,
-                ForwardedKey::ShiftTab
-                | ForwardedKey::Tab
-                | ForwardedKey::Enter
-                | ForwardedKey::Space
-                | ForwardedKey::ArrowUp
-                | ForwardedKey::ArrowDown
-                | ForwardedKey::ArrowLeft
-                | ForwardedKey::ArrowRight => false,
-            },
-        },
-        PanelAgentState::PermissionOpen(form) => match form {
-            PermissionPromptForm::Parsed { .. } => match key {
-                ForwardedKey::Esc | ForwardedKey::CtrlC => true,
-                ForwardedKey::ShiftTab
-                | ForwardedKey::Tab
-                | ForwardedKey::Enter
-                | ForwardedKey::Space
-                | ForwardedKey::ArrowUp
-                | ForwardedKey::ArrowDown
-                | ForwardedKey::ArrowLeft
-                | ForwardedKey::ArrowRight => false,
-            },
-            PermissionPromptForm::Unknown => match key {
-                ForwardedKey::Esc | ForwardedKey::CtrlC => true,
-                ForwardedKey::ShiftTab
-                | ForwardedKey::Tab
-                | ForwardedKey::Enter
-                | ForwardedKey::Space
-                | ForwardedKey::ArrowUp
-                | ForwardedKey::ArrowDown
-                | ForwardedKey::ArrowLeft
-                | ForwardedKey::ArrowRight => false,
-            },
-        },
-    };
-    if allow {
-        ComposerWriteOutcome::Write(TerminalWritePlan {
+    match plan_composer_key_rule(ComposerKeyClass::from_forwarded(key), state).terminal_write {
+        ComposerKeyWrite::Write => ComposerWriteOutcome::Write(TerminalWritePlan {
             initial: key.terminal_bytes().to_vec(),
             follow_up: None,
-        })
-    } else {
-        ComposerWriteOutcome::NoWrite
+        }),
+        ComposerKeyWrite::Refuse | ComposerKeyWrite::NoWrite => ComposerWriteOutcome::NoWrite,
     }
 }
 

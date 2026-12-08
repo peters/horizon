@@ -32,6 +32,7 @@ pub(super) fn show_permission_card(
     id_salt: &str,
     prompt: &PermissionPrompt,
     enabled: bool,
+    option_keys_disabled: bool,
     actions: &mut Vec<ComposerAction>,
 ) {
     let yellow = theme::PALETTE_YELLOW();
@@ -72,7 +73,7 @@ pub(super) fn show_permission_card(
             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
             for (index, opt) in prompt.options.iter().enumerate() {
                 let label = escape_untrusted_display_text(&opt.label);
-                let key = (!opt.key.is_empty()).then_some(opt.key.as_str());
+                let key = (!option_keys_disabled && !opt.key.is_empty()).then_some(opt.key.as_str());
                 let is_default = opt.is_default || prompt.default_option == Some(index);
                 let option_enabled = enabled && plan_permission_option_bytes(form, Some(prompt), index).is_some();
                 if show_prompt_button(ui, &label, key, is_default, option_enabled) {
@@ -80,6 +81,14 @@ pub(super) fn show_permission_card(
                 }
             }
         });
+
+        if option_keys_disabled {
+            ui.label(
+                RichText::new("Option keys off while draft has text · clear draft to use keys or click an option")
+                    .size(11.5)
+                    .color(theme::PALETTE_YELLOW()),
+            );
+        }
     });
 }
 

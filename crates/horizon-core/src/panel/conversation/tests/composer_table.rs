@@ -103,7 +103,7 @@ impl DigitRule {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TabNavRule {
+pub(super) enum TabNavRule {
     NoWrite,
     IfTabsGtOne,
 }
@@ -194,15 +194,15 @@ impl ModelControlRule {
     }
 }
 
-struct DocTableRow {
-    doc_label: &'static str,
-    states: &'static [PanelAgentState],
+pub(super) struct DocTableRow {
+    pub(super) doc_label: &'static str,
+    pub(super) states: &'static [PanelAgentState],
     submit: SubmitRule,
     stop: StopRule,
     digits: DigitRule,
     esc_ctrl_c: bool,
     shift_tab: bool,
-    tab_left_right: TabNavRule,
+    pub(super) tab_left_right: TabNavRule,
     enter_empty: bool,
     space_empty: bool,
     up_down: UpDownRule,
@@ -236,7 +236,7 @@ impl DocTableRow {
 
 /// Single source of truth mirrored by the Markdown table under
 /// `#### Composer PTY write table` in `docs/architecture/conversation-view.md`.
-const DECISION_TABLE: &[DocTableRow] = &[
+pub(super) const DECISION_TABLE: &[DocTableRow] = &[
     DocTableRow {
         doc_label: "`WaitingForInput`",
         states: &[PanelAgentState::WaitingForInput],
