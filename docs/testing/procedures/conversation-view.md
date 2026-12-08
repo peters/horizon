@@ -205,6 +205,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Record the network of the candidate (`ss -tnp` before and after, or the
   fixture network namespace with no route). Result: no request to that
   address.
+- **CV-45** Run the automated checks of the file rule and the picture decode:
+  `cargo nextest run -p horizon-core -- conversation_assets picture`.
+  Result: all tests pass. A file inside an allowed source resolves. A path
+  with `..`, a symbolic link out of its source, a named pipe, a network
+  address and a file above the size limit are refused. A refused path gives
+  the same text when the file is there and when it is not.
 
 ### 6.6 Performance
 
