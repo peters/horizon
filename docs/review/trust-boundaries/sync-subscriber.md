@@ -720,6 +720,11 @@ and the panel ID are untrusted.
   overlap. A missing confirmation gives `Refused` with a detail, and a closed
   panel gives `TargetMissing`. In both cases the home first puts the saved
   settings back.
+- **Other input to the panel waits.** Text, keys and prompt answers that an
+  away device sends to the panel after the model change action wait in the
+  publisher until the change has an outcome, and then arrive in their order.
+  Without this rule, a message typed during the change went into the middle of
+  the model command (`SYNC-123`).
 - **The default for new sessions does not change.** Claude Code and Agy save a
   model change in their settings file. The home reads the file on a worker
   thread before the first key and puts back the model keys after the agent
