@@ -12,7 +12,7 @@ Run the protocol test suite:
 cargo nextest run --locked -p horizon-sync-protocol --test conversation_v1
 ```
 
-Confirm all 15 tests pass:
+Confirm all 18 tests pass:
 
 - Round-trip and lossless model conversion for every block, node, inline, code
   token, embed, and question type.
@@ -37,8 +37,8 @@ cargo nextest run --locked -p horizon-hub --test conversation_relay
 cargo nextest run --locked -p horizon-hub --lib conversation
 ```
 
-Confirm all 8 tests pass (5 integration tests in `tests/conversation_relay.rs`
-and 3 unit/property tests in `src/conversation/outbound.rs`):
+Confirm all 11 tests pass (7 integration tests in `tests/conversation_relay.rs`
+and 4 unit/property tests in `src/conversation/outbound.rs`):
 
 - Full, delta, and resync relay between a home node and an away device
   (including `View & approve` role), with immediate `ConversationUnsubscribe`
@@ -98,9 +98,9 @@ names, tailnet names, IP addresses, or local paths in any report.
    that the away subscription drives the reader independently.
 3. On the away device, set `features.conversation_view = true`, pair with the
    home workstation using an eight-character pairing code, and connect.
-4. Confirm that `Welcome.capabilities` includes `conversation-v1` and that the
-   away device receives `ConversationFull` with the same blocks and order as the
-   home workstation.
+4. Make sure `Welcome.capabilities` includes both `conversation-v1` and
+   `conversation-epoch-v1` and that the away device receives `ConversationFull`
+   with the same blocks and order as the home workstation.
 5. Send a follow-up prompt to the agent so it streams an answer. Confirm that
    subsequent updates arrive as `ConversationDelta` frames and converge to the
    exact document on the home workstation.
