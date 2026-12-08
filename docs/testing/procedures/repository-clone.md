@@ -1,6 +1,6 @@
 ---
 procedure: repository-clone
-feature: Clone source, clone destination, and GitHub repository list
+feature: Repository clone engine
 platforms: [linux, macos]
 cost: none
 destructive: no
@@ -13,17 +13,17 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves that `horizon_core::repo_clone` accepts only safe clone
-sources, gives the correct state of a clone destination, and lists and filters
-the person's GitHub repositories through `gh`.
+sources, gives the correct state of a clone destination, lists and filters
+the person's GitHub repositories through `gh`, and clones a repository on a
+worker thread.
 
 ## 2. Applicability
 
 - Candidate: each build that changes `crates/horizon-core/src/repo_clone.rs` or
   a file in `crates/horizon-core/src/repo_clone/`.
 - Platforms: Linux and macOS.
-- This procedure does not test: a clone or a window. This build starts no clone
-  and shows nothing. Add those tasks to this procedure in the change that adds
-  them.
+- This procedure does not test: a window. No window uses the engine yet. Add
+  window tasks to this procedure in the change that adds them.
 
 ## 3. Equipment and preconditions
 
@@ -71,6 +71,15 @@ the person's GitHub repositories through `gh`.
    `Ready`, `NotSignedIn` and `Unknown`), three pages and a short page that
    stops early, the row cap, hostile rows dropped, a slow page stopped with its
    child process group, and the local match in `match_repos`.
+
+### 5.4 RC-04: the clone job
+
+1. Run `cargo nextest run -p horizon-core repo_clone::tests::job`.
+
+   Result: all tests pass. The tests show a clone of a local repository made by
+   the test, progress lines, that cancel stops the process group and removes
+   only the folder that the job made while a folder that was there before stays,
+   and that error texts are cleaned.
 
 ## 6. Pass criteria
 

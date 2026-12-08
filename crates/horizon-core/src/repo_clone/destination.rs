@@ -128,7 +128,7 @@ pub fn check_destination(path: &Path) -> Result<DestinationState, DestinationErr
 }
 
 /// Validates structural and parent-existence requirements on a destination path.
-fn validate_destination_path(path: &Path) -> Result<(), DestinationError> {
+pub(crate) fn validate_destination_path(path: &Path) -> Result<(), DestinationError> {
     if !path.is_absolute() {
         return Err(DestinationError::NotAbsolute);
     }

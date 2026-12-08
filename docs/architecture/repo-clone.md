@@ -1,9 +1,9 @@
-# Repository clone source, destination, and GitHub list boundary
+# Repository clone engine boundary
 
 `horizon_core::repo_clone` parses clone sources, checks clone destinations,
-lists the person's GitHub repositories through `gh`, and filters them locally.
-Callers run `check_destination` off the UI thread because it reads directory
-metadata and `.git/config`. `gh` calls run on a worker thread.
+lists the person's GitHub repositories through `gh`, filters them locally, and
+clones a repository on a worker thread. The module runs no blocking work on the
+UI thread.
 
 ## Untrusted input
 
@@ -12,12 +12,14 @@ metadata and `.git/config`. `gh` calls run on a worker thread.
   disallowed transports.
 - Standard output and standard error from `gh`. A repository name, description,
   timestamp, or URL field can be malformed, overlong, or hostile.
+- Standard error from `git`. It can contain terminal escape sequences, control
+  characters, overlong lines, or a URL with credentials.
 - The destination path and existing entries at that path. A destination can be
   a link, a file, a folder inside `.git`, or an existing repository.
 - Git configuration in an existing destination (`.git/config`). It can be a
   link, a pipe, a device, huge, or malformed.
 
-## What this module guarantees
+## What the engine guarantees
 
 - **Allowed transports only.** Source parsing accepts only `https` and `ssh`
   transports (`https://host/owner/repo`, `ssh://git@host/owner/repo`,
@@ -52,14 +54,33 @@ metadata and `.git/config`. `gh` calls run on a worker thread.
   `full_name` passes the same owner and repository validation as source
   parsing. Rows that fail drop. Descriptions and timestamps have control
   characters stripped and lengths capped.
+- **Non-interactive clones and non-blocking drop.** `CloneJob` runs on a worker
+  thread in its own process group with null standard input and prompt-disabling
+  environment variables (`GIT_TERMINAL_PROMPT=0`, `GIT_ASKPASS=""`,
+  `SSH_ASKPASS=""`, `SSH_ASKPASS_REQUIRE=never`, `GCM_INTERACTIVE=never`). When
+  `GIT_SSH_COMMAND` is unset, it sets `GIT_SSH_COMMAND="ssh -o BatchMode=yes"`.
+  `cancel()` and `Drop` only set the cancellation flag and detach so the UI
+  thread never blocks; the worker thread kills the process group, waits for it,
+  removes any destination folder created by this job, and sends
+  `CloneEvent::Failed(CloneError::Cancelled)` as its last event.
+  `cancel_and_wait()` is for tests and worker threads only, never the UI thread.
+- **Sanitized errors and safe cleanup.** Clone error text has escape sequences
+  and control characters stripped, credentialed URLs redacted, and length
+  capped. Cancel, drop, and mid-clone failure remove the destination folder
+  only when this job created it. A folder that existed before the job is never
+  removed.
+- **Stall reporting without an overall clone timeout.** Clones have no total
+  time limit. If no output arrives for the stall window (120 s by default), the
+  job emits `CloneEvent::Stalled` and keeps running.
 
 ## What is not guaranteed
 
-- **No clone execution yet.** This build starts no clone.
-- **Time-of-check to time-of-use changes on disk.** A folder or `.git/config`
-  file can change on disk after `check_destination` returns.
-- **Truth of an existing origin URL.** An existing checkout can record any
-  valid `https` or `ssh` origin URL in its `.git/config` file.
+- **Safety of cloned repository files.** Horizon does not inspect the files in a
+  cloned repository. Git hooks do not run during clone, but the checked-out
+  files are untrusted for any tool or person that opens them later.
+- **Isolation from the user's own Git and SSH configuration.** The person's
+  `~/.gitconfig`, `~/.ssh/config`, credential helpers, and `gh` sign-in apply
+  during clone.
 - **Truth of `gh` metadata.** A compromised `gh` binary or remote service can
   return false repository names, descriptions, or visibility flags within the
   validation bounds.
@@ -67,3 +88,8 @@ metadata and `.git/config`. `gh` calls run on a worker thread.
   pushed repositories where the signed-in account is an owner, collaborator, or
   organization member. A repository that the person can read only through a
   public page is not listed; the person can still paste its URL.
+- **Cleanup on abrupt application exit.** Because the clone child runs in its
+  own process group and `Drop` detaches the worker thread, exiting Horizon
+  while a clone is still running may leave the clone child running until it
+  finishes or fails, and a partial folder may remain on disk. The next
+  `check_destination` reports that partial folder as `Occupied`.
