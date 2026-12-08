@@ -2,9 +2,10 @@ use std::path::PathBuf;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{Color32, Event, Id, RawInput};
-use horizon_core::recent_folders::{PickerRow, PickerSection};
+use horizon_core::recent_folders::PickerRow;
 
 use super::super::chrome::{ROW_HEIGHT, SECTION_HEADER_HEIGHT, sectioned_scroll_offset, snap_sectioned_scroll_height};
+use super::super::github::{WorkspaceRow, WorkspaceSection};
 use super::super::modal::{PickerEmptyState, PickerModalConfig, PickerModalState};
 use crate::test_egui::DiscardTextures;
 
@@ -111,13 +112,23 @@ fn sectioned_scroll_height_snaps_to_whole_rows_without_clipping() {
         is_project: false,
     };
     let sections = vec![
-        PickerSection {
+        WorkspaceSection {
             label: Some("RECENT"),
-            rows: vec![folder_row("a"), folder_row("b"), folder_row("c")],
+            status_line: None,
+            rows: vec![
+                WorkspaceRow::Local(folder_row("a")),
+                WorkspaceRow::Local(folder_row("b")),
+                WorkspaceRow::Local(folder_row("c")),
+            ],
         },
-        PickerSection {
+        WorkspaceSection {
             label: Some("FOLDERS"),
-            rows: vec![folder_row("d"), folder_row("e"), folder_row("f")],
+            status_line: None,
+            rows: vec![
+                WorkspaceRow::Local(folder_row("d")),
+                WorkspaceRow::Local(folder_row("e")),
+                WorkspaceRow::Local(folder_row("f")),
+            ],
         },
     ];
     let spacing = 4.0;
@@ -135,24 +146,26 @@ fn sectioned_scroll_height_snaps_to_whole_rows_without_clipping() {
     );
 }
 
-fn sample_folder_row(name: &str) -> PickerRow {
-    PickerRow::Folder {
+fn sample_folder_row(name: &str) -> WorkspaceRow {
+    WorkspaceRow::Local(PickerRow::Folder {
         path: PathBuf::from(format!("/work/{name}")),
         name: name.to_string(),
         display_path: format!("~/{name}"),
         is_project: false,
-    }
+    })
 }
 
 #[test]
 fn sectioned_scroll_offset_stays_zero_when_all_rows_fit() {
     let sections = vec![
-        PickerSection {
+        WorkspaceSection {
             label: Some("RECENT"),
+            status_line: None,
             rows: vec![sample_folder_row("a"), sample_folder_row("b"), sample_folder_row("c")],
         },
-        PickerSection {
+        WorkspaceSection {
             label: Some("FOLDERS"),
+            status_line: None,
             rows: vec![sample_folder_row("d"), sample_folder_row("e")],
         },
     ];
@@ -174,12 +187,14 @@ fn sectioned_scroll_offset_stays_zero_when_all_rows_fit() {
 #[test]
 fn sectioned_scroll_offset_scrolls_minimally_for_above_below_in_view_and_zero() {
     let sections = vec![
-        PickerSection {
+        WorkspaceSection {
             label: Some("RECENT"),
+            status_line: None,
             rows: vec![sample_folder_row("a"), sample_folder_row("b"), sample_folder_row("c")],
         },
-        PickerSection {
+        WorkspaceSection {
             label: Some("FOLDERS"),
+            status_line: None,
             rows: vec![
                 sample_folder_row("d"),
                 sample_folder_row("e"),

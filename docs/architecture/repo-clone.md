@@ -127,5 +127,20 @@ The flow model decides these items from inputs that the caller gives it:
 
 Each state transition returns an optional `CloneEffect` value
 (`CheckDestination`, `StartClone`, `CancelClone` or `OpenWorkspace`). The
-window executes those effects on worker threads and feeds each result back as a
-`CloneStepEvent`.
+**New workspace** picker in `crates/horizon-ui/src/dir_picker/` now uses the
+engine and the flow model for `WorkspaceFolder` and `NewWorkspace` pickers:
+
+- `suggested_clone_root`, the `gh` status probe, and `RepoList` run on worker
+  threads when the picker receives its first name query. The app caches the
+  list for 5 minutes and refreshes it on reopen after a clone.
+- `CheckDestination` runs on a worker thread (debounced when the person edits
+  the destination field).
+- `StartClone` starts `CloneJob::start` on a worker thread, polled with
+  `try_recv` while the step is in `Cloning`.
+- `CancelClone` calls `CloneJob::cancel` without blocking the UI thread.
+- During a clone, the person can press `Escape`, click **Cancel**, click the
+  backdrop, or close Horizon. Each action cancels the job non-blockingly and
+  removes only a folder that the job created.
+- `OpenWorkspace` opens the cloned or existing folder as a workspace at once,
+  records it in recent folders, and remembers its parent folder as the clone
+  root for the run.

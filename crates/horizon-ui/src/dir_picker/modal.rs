@@ -4,7 +4,6 @@ use egui::text::{CCursor, CCursorRange};
 use egui::{
     Align, Color32, Context, CornerRadius, Id, Layout, Margin, Order, Rect, Sense, Stroke, StrokeKind, UiBuilder, Vec2,
 };
-use horizon_core::recent_folders::{PickerRow, PickerSection};
 
 use crate::theme;
 
@@ -12,6 +11,8 @@ use super::chrome::{
     INPUT_HEIGHT, MAX_VISIBLE_ROWS, PICKER_WIDTH, PickerLayout, ROW_HEIGHT, paint_picker_card, picker_layout,
     render_empty_state, render_footer, sectioned_scroll_offset, snap_sectioned_scroll_height, usize_to_f32,
 };
+use super::github::{WorkspaceRow, WorkspaceSection};
+use super::rows::render_section_status_line;
 
 pub struct PickerModalState {
     query: String,
@@ -90,6 +91,11 @@ impl PickerModalState {
         }
     }
 
+    pub(super) fn request_focus_on_query(&mut self) {
+        self.focus_on_open = true;
+        self.caret_to_end = true;
+    }
+
     pub fn show<Item>(
         &mut self,
         ctx: &Context,
@@ -138,11 +144,11 @@ impl PickerModalState {
         &mut self,
         ctx: &Context,
         config: &PickerModalConfig<'_>,
-        sections: &[PickerSection],
+        sections: &[WorkspaceSection],
         width: f32,
         ctrl_enter_footer: bool,
         mut render_header: impl FnMut(&mut egui::Ui, f32, &str),
-        mut render_row: impl FnMut(&mut egui::Ui, f32, usize, &PickerRow, bool) -> bool,
+        mut render_row: impl FnMut(&mut egui::Ui, f32, usize, &WorkspaceRow, bool) -> bool,
         mut footer: impl FnMut(&mut egui::Ui) -> PickerModalAction,
         footer_height: f32,
     ) -> PickerModalAction {
@@ -179,7 +185,7 @@ impl PickerModalState {
         action
     }
 
-    fn show_backdrop(&self, ctx: &Context, screen_rect: Rect, id_source: &str) -> bool {
+    pub(super) fn show_backdrop(&self, ctx: &Context, screen_rect: Rect, id_source: &str) -> bool {
         let mut cancelled = false;
         egui::Area::new(Id::unique((id_source, "backdrop")))
             .fixed_pos(screen_rect.min)
@@ -278,10 +284,10 @@ impl PickerModalState {
         ui: &mut egui::Ui,
         layout: &PickerLayout,
         config: &PickerModalConfig<'_>,
-        sections: &[PickerSection],
+        sections: &[WorkspaceSection],
         ctrl_enter_footer: bool,
         render_header: &mut impl FnMut(&mut egui::Ui, f32, &str),
-        render_row: &mut impl FnMut(&mut egui::Ui, f32, usize, &PickerRow, bool) -> bool,
+        render_row: &mut impl FnMut(&mut egui::Ui, f32, usize, &WorkspaceRow, bool) -> bool,
         footer: &mut impl FnMut(&mut egui::Ui) -> PickerModalAction,
     ) -> PickerModalAction {
         ui.label(
@@ -294,6 +300,7 @@ impl PickerModalState {
 
         let query_id = self.render_query_input(ui, layout.inner, config);
         let row_count: usize = sections.iter().map(|section| section.rows.len()).sum();
+        let has_section_status = sections.iter().any(|section| section.status_line.is_some());
         let keyboard_action = self.handle_keyboard(ui.ctx(), query_id, row_count, ctrl_enter_footer);
 
         ui.allocate_space(Vec2::new(layout.inner.width(), INPUT_HEIGHT));
@@ -308,7 +315,7 @@ impl PickerModalState {
         if let Some(index) = clicked {
             self.selected = index;
         }
-        render_empty_state(ui, &config.empty_state, row_count == 0);
+        render_empty_state(ui, &config.empty_state, row_count == 0 && !has_section_status);
         let footer_action = footer(ui);
         if !matches!(footer_action, PickerModalAction::None) {
             return footer_action;
@@ -440,12 +447,14 @@ impl PickerModalState {
         &mut self,
         ui: &mut egui::Ui,
         layout: &PickerLayout,
-        sections: &[PickerSection],
+        sections: &[WorkspaceSection],
         render_header: &mut impl FnMut(&mut egui::Ui, f32, &str),
-        render_row: &mut impl FnMut(&mut egui::Ui, f32, usize, &PickerRow, bool) -> bool,
+        render_row: &mut impl FnMut(&mut egui::Ui, f32, usize, &WorkspaceRow, bool) -> bool,
     ) -> Option<usize> {
-        let row_count: usize = sections.iter().map(|section| section.rows.len()).sum();
-        if row_count == 0 {
+        let has_content = sections
+            .iter()
+            .any(|section| !section.rows.is_empty() || section.status_line.is_some());
+        if !has_content {
             return None;
         }
 
@@ -476,6 +485,9 @@ impl PickerModalState {
             for section in sections {
                 if let Some(label) = section.label {
                     render_header(ui, layout.inner.width(), label);
+                }
+                if let Some(status_line) = section.status_line.as_deref() {
+                    render_section_status_line(ui, layout.inner.width(), status_line);
                 }
                 for row in &section.rows {
                     if render_row(ui, layout.inner.width(), flat_index, row, self.selected == flat_index) {

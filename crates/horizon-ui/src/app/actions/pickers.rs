@@ -51,6 +51,16 @@ impl HorizonApp {
         if let Some(result) = picker.take_completed_checkout_search() {
             self.checkout_cache.update(result);
         }
+        let github_updates = picker.take_github_updates();
+        if let Some(status) = github_updates.status {
+            self.github_repo_cache.record_status(status);
+        }
+        if let Some(list_result) = github_updates.list_result {
+            self.github_repo_cache.record_list(list_result);
+        }
+        if let Some(destination) = github_updates.completed_clone_destination {
+            self.github_repo_cache.record_clone_completed(&destination);
+        }
 
         match action {
             DirPickerAction::None => {}
@@ -91,6 +101,7 @@ impl HorizonApp {
             open_dirs,
             cached_checkouts,
             checkout_search,
+            self.github_repo_cache.snapshot(),
             Some(ctx.clone()),
         ));
     }

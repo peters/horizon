@@ -5,12 +5,18 @@ use std::time::Instant;
 use egui::{Context, CornerRadius, Pos2, Sense, Vec2};
 use horizon_core::dir_search::{self, Checkout, CheckoutSearch, CheckoutSearchEvent, CheckoutSearchResult};
 use horizon_core::recent_folders::{
-    FolderCandidate, PickerRow, PickerSection, RecentFolderSnapshot, build_workspace_picker_sections, current_unix_secs,
+    FolderCandidate, RecentFolderSnapshot, build_workspace_picker_sections, current_unix_secs, is_workspace_path_query,
 };
+use horizon_core::repo_clone::CloneSource;
 use horizon_core::{PresetConfig, WorkspaceId, lexical_folder_identity};
 
 use super::chrome::WORKSPACE_PICKER_WIDTH;
-use super::rows::{render_picker_row, render_section_header, render_workspace_footer};
+use super::clone_step::{CloneStepController, CloneStepOutcome};
+use super::github::{
+    GitHubCacheSnapshot, GitHubCacheUpdates, GitHubPickerState, WorkspaceRow, WorkspaceSection,
+    build_workspace_sections,
+};
+use super::rows::{render_section_header, render_workspace_footer, render_workspace_row};
 use super::{PickerEmptyState, PickerModalAction, PickerModalConfig, PickerModalState, split_path_display};
 use crate::theme;
 
@@ -51,9 +57,15 @@ pub struct DirPicker {
     pub(super) folder_candidates: Vec<FolderCandidate>,
     pub(super) candidate_rx: Option<mpsc::Receiver<Vec<FolderCandidate>>>,
     open_directories: Vec<PathBuf>,
-    sections: Vec<PickerSection>,
+    pub(super) sections: Vec<WorkspaceSection>,
     last_section_query: String,
+    pub(super) github: GitHubPickerState,
+    pub(super) clone_step: Option<CloneStepController>,
     repaint_ctx: Option<Context>,
+    #[cfg(test)]
+    pub(super) suppress_clone_effects_for_test: bool,
+    #[cfg(test)]
+    pub(super) clone_git_program_for_test: Option<PathBuf>,
 }
 
 pub enum DirPickerAction {
@@ -73,6 +85,7 @@ impl DirPicker {
         open_directories: Vec<PathBuf>,
         cached_checkouts: Vec<Checkout>,
         checkout_search: Option<CheckoutSearch>,
+        github_cache: GitHubCacheSnapshot,
         repaint_ctx: Option<Context>,
     ) -> Self {
         let candidate_rx = Some(spawn_folder_candidates(String::new(), repaint_ctx.clone()));
@@ -96,12 +109,22 @@ impl DirPicker {
             open_directories,
             sections: Vec::new(),
             last_section_query: String::new(),
+            github: GitHubPickerState::new(github_cache),
+            clone_step: None,
             repaint_ctx,
+            #[cfg(test)]
+            suppress_clone_effects_for_test: false,
+            #[cfg(test)]
+            clone_git_program_for_test: None,
         }
     }
 
     pub fn take_completed_checkout_search(&mut self) -> Option<CheckoutSearchResult> {
         self.completed_checkout_search.take()
+    }
+
+    pub fn take_github_updates(&mut self) -> GitHubCacheUpdates {
+        self.github.take_updates()
     }
 
     pub fn with_seed(purpose: DirPickerPurpose, path: Option<&Path>) -> Self {
@@ -140,7 +163,13 @@ impl DirPicker {
             open_directories: Vec::new(),
             sections: Vec::new(),
             last_section_query: query,
+            github: GitHubPickerState::new(GitHubCacheSnapshot::default()),
+            clone_step: None,
             repaint_ctx: None,
+            #[cfg(test)]
+            suppress_clone_effects_for_test: false,
+            #[cfg(test)]
+            clone_git_program_for_test: None,
         }
     }
 
@@ -197,7 +226,33 @@ impl DirPicker {
     }
 
     fn show_workspace_picker(&mut self, ctx: &Context) -> DirPickerAction {
-        self.update_workspace_search(ctx);
+        let (github_changed, arrived_root) = self.github.poll();
+        if let Some(root) = arrived_root
+            && let Some(controller) = self.clone_step.as_mut()
+        {
+            controller.update_suggested_root_if_unedited(self.github.last_clone_root(), &root);
+        }
+
+        if let Some(mut controller) = self.clone_step.take() {
+            let outcome = controller.show(ctx, &self.modal);
+            return match outcome {
+                CloneStepOutcome::Stay => {
+                    self.clone_step = Some(controller);
+                    DirPickerAction::None
+                }
+                CloneStepOutcome::BackToList => {
+                    self.modal.request_focus_on_query();
+                    DirPickerAction::None
+                }
+                CloneStepOutcome::ClosePicker => DirPickerAction::Cancelled,
+                CloneStepOutcome::OpenWorkspace(path) => {
+                    self.github.record_completed_clone(&path);
+                    self.select(Some(path))
+                }
+            };
+        }
+
+        self.update_workspace_search(ctx, github_changed);
         let message = if self.initial_results_loaded || self.recents_loaded {
             "No folders found"
         } else {
@@ -221,7 +276,7 @@ impl DirPicker {
             WORKSPACE_PICKER_WIDTH,
             true,
             render_section_header,
-            render_picker_row,
+            render_workspace_row,
             |ui| {
                 if render_workspace_footer(ui, has_results) {
                     PickerModalAction::FooterAction
@@ -235,20 +290,48 @@ impl DirPicker {
         match action {
             PickerModalAction::None => DirPickerAction::None,
             PickerModalAction::Cancelled => DirPickerAction::Cancelled,
-            PickerModalAction::Submit => self.confirm_selection(),
+            PickerModalAction::Submit => self.confirm_selection_with_ctx(Some(ctx)),
             PickerModalAction::CompleteSelection => {
                 self.complete_selection();
                 DirPickerAction::None
             }
-            PickerModalAction::ClickedRow(index) => {
-                let path = self.section_row(index).map(|row| row.path().to_path_buf());
-                match path {
-                    Some(selected) => self.select(Some(selected)),
-                    None => DirPickerAction::None,
-                }
-            }
+            PickerModalAction::ClickedRow(index) => self.activate_workspace_row(index, Some(ctx)),
             PickerModalAction::FooterAction => self.select(None),
         }
+    }
+
+    fn activate_workspace_row(&mut self, index: usize, ctx: Option<&Context>) -> DirPickerAction {
+        match self.section_row(index).cloned() {
+            Some(WorkspaceRow::Local(row)) => self.select(Some(row.path().to_path_buf())),
+            Some(WorkspaceRow::GitHub(repo)) => {
+                self.enter_clone_step(repo.source, ctx);
+                DirPickerAction::None
+            }
+            Some(WorkspaceRow::PastedClone(pasted)) => {
+                self.enter_clone_step(pasted.source, ctx);
+                DirPickerAction::None
+            }
+            None => DirPickerAction::None,
+        }
+    }
+
+    fn enter_clone_step(&mut self, source: CloneSource, ctx: Option<&Context>) {
+        let repaint = self.repaint_ctx.clone().or_else(|| ctx.cloned());
+        if !self.github.has_suggested_root() {
+            self.github
+                .ensure_suggested_root_started(&self.checkouts, repaint.clone());
+        }
+        let suggested = self.github.suggested_root_or_fallback();
+        self.clone_step = Some(CloneStepController::start(
+            source,
+            self.github.last_clone_root(),
+            &suggested,
+            repaint,
+            #[cfg(test)]
+            self.suppress_clone_effects_for_test,
+            #[cfg(test)]
+            self.clone_git_program_for_test.clone(),
+        ));
     }
 
     #[cfg(test)]
@@ -302,8 +385,8 @@ impl DirPicker {
         }
     }
 
-    fn update_workspace_search(&mut self, ctx: &Context) {
-        let mut needs_rebuild = false;
+    fn update_workspace_search(&mut self, ctx: &Context, github_changed: bool) {
+        let mut needs_rebuild = github_changed;
 
         if let Some(rx) = &self.recents_rx {
             match rx.try_recv() {
@@ -357,6 +440,12 @@ impl DirPicker {
             needs_rebuild = true;
         }
 
+        let trimmed = self.modal.query().trim();
+        if !trimmed.is_empty() && !is_workspace_path_query(trimmed, &self.checkouts, None) {
+            let repaint = self.repaint_ctx.clone().unwrap_or_else(|| ctx.clone());
+            self.github.ensure_github_started(&self.checkouts, Some(repaint));
+        }
+
         if self.modal.query() != self.last_query_sent
             && self.last_query_time.elapsed().as_millis() >= u128::from(DEBOUNCE_MS)
         {
@@ -400,11 +489,11 @@ impl DirPicker {
     }
 
     pub(super) fn rebuild_sections_preserving_selection(&mut self, preserve_selected: bool) {
-        let selected_id = preserve_selected
+        let selected_key = preserve_selected
             .then(|| self.section_row(self.modal.selected_index()))
             .flatten()
-            .map(|row| lexical_folder_identity(row.path()));
-        self.sections = build_workspace_picker_sections(
+            .map(selected_row_key);
+        let local_sections = build_workspace_picker_sections(
             self.modal.query(),
             &self.recents,
             &self.checkouts,
@@ -412,8 +501,19 @@ impl DirPicker {
             &self.open_directories,
             current_unix_secs(),
         );
-        if let Some(target_id) = selected_id
-            && let Some(new_index) = self.find_section_row_index(&target_id)
+        let home = dir_search::expand_tilde("~");
+        let github_status = self.github.section_status();
+        self.sections = build_workspace_sections(
+            self.modal.query(),
+            local_sections,
+            &self.recents,
+            &self.checkouts,
+            self.github.repos(),
+            &github_status,
+            Some(home.as_path()),
+        );
+        if let Some(target_key) = selected_key
+            && let Some(new_index) = self.find_section_row_index(&target_key)
         {
             self.modal.set_selected_index(new_index);
             return;
@@ -425,11 +525,11 @@ impl DirPicker {
         }
     }
 
-    fn find_section_row_index(&self, target_id: &Path) -> Option<usize> {
+    fn find_section_row_index(&self, target_key: &SelectedRowKey) -> Option<usize> {
         let mut flat_index = 0;
         for section in &self.sections {
             for row in &section.rows {
-                if lexical_folder_identity(row.path()) == target_id {
+                if selected_row_key(row) == *target_key {
                     return Some(flat_index);
                 }
                 flat_index += 1;
@@ -442,7 +542,7 @@ impl DirPicker {
         self.sections.iter().map(|section| section.rows.len()).sum()
     }
 
-    fn section_row(&self, flat_index: usize) -> Option<&PickerRow> {
+    fn section_row(&self, flat_index: usize) -> Option<&WorkspaceRow> {
         let mut remaining = flat_index;
         for section in &self.sections {
             if remaining < section.rows.len() {
@@ -455,8 +555,10 @@ impl DirPicker {
 
     fn complete_selection(&mut self) {
         let selected_path = if self.workspace_mode {
-            self.section_row(self.modal.selected_index())
-                .map(|row| row.path().to_path_buf())
+            match self.section_row(self.modal.selected_index()) {
+                Some(WorkspaceRow::Local(row)) => Some(row.path().to_path_buf()),
+                Some(WorkspaceRow::GitHub(_) | WorkspaceRow::PastedClone(_)) | None => None,
+            }
         } else {
             self.results.get(self.modal.selected_index()).cloned()
         };
@@ -469,10 +571,31 @@ impl DirPicker {
     }
 
     pub(super) fn confirm_selection(&mut self) -> DirPickerAction {
+        self.confirm_selection_with_ctx(None)
+    }
+
+    fn confirm_selection_with_ctx(&mut self, ctx: Option<&Context>) -> DirPickerAction {
         if self.is_home_workspace() {
             let query = self.modal.query().trim();
             return self.select((!query.is_empty()).then(|| PathBuf::from(query)));
         }
+
+        if self.workspace_mode
+            && let Some(row) = self.section_row(self.modal.selected_index()).cloned()
+        {
+            match row {
+                WorkspaceRow::GitHub(repo) => {
+                    self.enter_clone_step(repo.source, ctx);
+                    return DirPickerAction::None;
+                }
+                WorkspaceRow::PastedClone(pasted) => {
+                    self.enter_clone_step(pasted.source, ctx);
+                    return DirPickerAction::None;
+                }
+                WorkspaceRow::Local(_) => {}
+            }
+        }
+
         let is_path_mode = !self.workspace_mode
             || self.sections.first().is_some_and(|section| section.label.is_none())
             || self.sections.is_empty();
@@ -483,7 +606,7 @@ impl DirPicker {
         }
 
         if self.workspace_mode {
-            if let Some(row) = self.section_row(self.modal.selected_index()) {
+            if let Some(WorkspaceRow::Local(row)) = self.section_row(self.modal.selected_index()) {
                 let path = row.path().to_path_buf();
                 return self.select(Some(path));
             }
@@ -598,6 +721,21 @@ fn render_result_row(ui: &mut egui::Ui, width: f32, index: usize, path: &Path, i
     }
 
     clicked
+}
+
+#[derive(PartialEq, Eq)]
+enum SelectedRowKey {
+    Local(PathBuf),
+    GitHub(String),
+    PastedClone(String),
+}
+
+fn selected_row_key(row: &WorkspaceRow) -> SelectedRowKey {
+    match row {
+        WorkspaceRow::Local(local) => SelectedRowKey::Local(lexical_folder_identity(local.path())),
+        WorkspaceRow::GitHub(repo) => SelectedRowKey::GitHub(repo.owner_repo.clone()),
+        WorkspaceRow::PastedClone(pasted) => SelectedRowKey::PastedClone(pasted.owner_repo.clone()),
+    }
 }
 
 pub(super) fn seed_query(path: Option<&Path>) -> String {

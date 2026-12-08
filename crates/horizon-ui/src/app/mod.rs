@@ -111,7 +111,7 @@ pub(crate) use self::device_request_pump::{SIGNAL_SHUTDOWN_WAKE_PASS, wake_event
 pub(crate) use self::sync::AWAY_SUBSCRIBER_TIMING;
 use super::command_palette::CommandPalette;
 use super::command_registry::CommandEntry;
-use super::dir_picker::DirPicker;
+use super::dir_picker::{DirPicker, GitHubRepoCache};
 use super::input;
 use super::primary_selection::PrimarySelection;
 use super::remote_hosts_overlay::RemoteHostsOverlay;
@@ -362,6 +362,7 @@ pub struct HorizonApp {
     dir_picker: Option<DirPicker>,
     recent_folders: horizon_core::recent_folders::RecentFoldersWorker,
     checkout_cache: horizon_core::dir_search::CheckoutCache,
+    github_repo_cache: GitHubRepoCache,
     command_palette: Option<CommandPalette>,
     search_overlay: Option<SearchOverlay>,
     action_commands_cache: Vec<CommandEntry>,
@@ -638,6 +639,7 @@ impl eframe::App for HorizonApp {
     }
 
     fn on_exit(&mut self) {
+        self.dir_picker = None;
         crate::desktop_profile::finish();
         self.abandon_device_reveals("Horizon is exiting");
         self.sync

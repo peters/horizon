@@ -5,9 +5,11 @@ use std::sync::mpsc;
 use egui::{Event, Key, Modifiers, RawInput};
 use horizon_core::dir_search::{Checkout, CheckoutSearchEvent, RemoteName};
 use horizon_core::recent_folders::{FolderCandidate, RecentFolder, RecentFolderSnapshot};
+use horizon_core::repo_clone::GhStatus;
 use horizon_core::{PanelKind, PanelResume, PresetConfig, WorkspaceId};
 use tempfile::TempDir;
 
+use super::super::github::GitHubCacheSnapshot;
 use super::super::local::{DirPicker, DirPickerAction, DirPickerPurpose, seed_query};
 use crate::test_egui::DiscardTextures;
 
@@ -46,13 +48,26 @@ fn workspace_picker_with_checkouts(
     folders: Vec<FolderCandidate>,
 ) -> DirPicker {
     let (_tx, rx) = mpsc::channel();
-    let mut picker = DirPicker::new_workspace(DirPickerPurpose::WorkspaceFolder, rx, Vec::new(), checkouts, None, None);
+    let mut picker = DirPicker::new_workspace(
+        DirPickerPurpose::WorkspaceFolder,
+        rx,
+        Vec::new(),
+        checkouts,
+        None,
+        GitHubCacheSnapshot::default(),
+        None,
+    );
     picker.recents_rx = None;
     picker.candidate_rx = None;
     picker.recents_loaded = true;
     picker.initial_results_loaded = true;
     picker.recents = recents;
     picker.folder_candidates = folders;
+    picker.github.inject_for_test(
+        Some(GhStatus::Ready),
+        Some(Ok(Vec::new())),
+        PathBuf::from("/tmp/github"),
+    );
     picker.rebuild_sections();
     picker
 }

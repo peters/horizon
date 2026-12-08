@@ -22,8 +22,9 @@ worker thread.
 - Candidate: each build that changes `crates/horizon-core/src/repo_clone.rs` or
   a file in `crates/horizon-core/src/repo_clone/`.
 - Platforms: Linux and macOS.
-- This procedure does not test: a window. No window uses the engine yet. Add
-  window tasks to this procedure in the change that adds them.
+- This procedure does not test: the **New workspace** picker window. Run
+  [the New workspace picker procedure](new-workspace-picker.md) for the window
+  tasks.
 
 ## 3. Equipment and preconditions
 
@@ -82,8 +83,6 @@ worker thread.
    and that error texts are cleaned.
 
 ### 5.5 RC-05: the picker clone flow model
-
-No window uses the flow model in this build.
 
 1. Run `cargo nextest run -p horizon-core repo_clone::tests::flow`.
 

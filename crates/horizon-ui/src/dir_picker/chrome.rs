@@ -1,9 +1,10 @@
 use egui::{Align, Button, CornerRadius, Layout, Margin, Rect, Stroke, StrokeKind, Vec2};
-use horizon_core::recent_folders::PickerSection;
 
 use crate::theme;
 
+use super::github::WorkspaceSection;
 use super::modal::PickerEmptyState;
+use super::rows::SECTION_STATUS_HEIGHT;
 
 pub(super) const PICKER_WIDTH: f32 = 520.0;
 pub(super) const WORKSPACE_PICKER_WIDTH: f32 = 620.0;
@@ -125,7 +126,7 @@ pub fn split_path_display(display: &str) -> (String, String) {
 }
 
 pub(super) fn sectioned_scroll_offset(
-    sections: &[PickerSection],
+    sections: &[WorkspaceSection],
     target_index: usize,
     spacing: f32,
     current_offset: f32,
@@ -147,6 +148,12 @@ pub(super) fn sectioned_scroll_offset(
         } else {
             None
         };
+        if section.status_line.is_some() {
+            if y > 0.0 {
+                y += spacing;
+            }
+            y += SECTION_STATUS_HEIGHT;
+        }
         for (row_in_section, _) in section.rows.iter().enumerate() {
             if y > 0.0 {
                 y += spacing;
@@ -176,7 +183,7 @@ pub(super) fn sectioned_scroll_offset(
 /// Snap the visible scroll viewport height to the bottom of the last complete
 /// row that fits within `max_available`, so no row is cut in half by the
 /// footer and no dangling section header appears alone at the bottom.
-pub(super) fn snap_sectioned_scroll_height(sections: &[PickerSection], max_available: f32, spacing: f32) -> f32 {
+pub(super) fn snap_sectioned_scroll_height(sections: &[WorkspaceSection], max_available: f32, spacing: f32) -> f32 {
     let mut y = 0.0_f32;
     let mut snapped = 0.0_f32;
     for section in sections {
@@ -185,6 +192,22 @@ pub(super) fn snap_sectioned_scroll_height(sections: &[PickerSection], max_avail
                 y += spacing;
             }
             y += SECTION_HEADER_HEIGHT;
+        }
+        if section.status_line.is_some() {
+            if y > 0.0 {
+                y += spacing;
+            }
+            let status_bottom = y + SECTION_STATUS_HEIGHT;
+            if status_bottom <= max_available {
+                y = status_bottom;
+                snapped = status_bottom;
+            } else {
+                return if snapped > 0.0 {
+                    snapped
+                } else {
+                    max_available.max(ROW_HEIGHT)
+                };
+            }
         }
         for _ in &section.rows {
             if y > 0.0 {
