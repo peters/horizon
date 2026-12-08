@@ -480,6 +480,24 @@ fn owner_repo_query_rule_distinguishes_remote_matches_from_paths() {
     assert_eq!(no_match.len(), 1);
     assert_eq!(no_match[0].label, None);
 
+    // A match in the path of a checkout, and not in its remote, stays a path query: the typed
+    // folder `work/billing` is not replaced by the checkout `~/work/billing-service`.
+    let by_path = vec![
+        sample_checkout(
+            "/home/dev/work/billing-service",
+            "billing-service",
+            Some(("acme", "invoices")),
+            Some("main"),
+        ),
+        sample_checkout("/home/dev/work/billing-tools", "billing-tools", None, None),
+    ];
+    assert!(is_workspace_path_query("work/billing", &by_path, Some(home)));
+    let typed = build_workspace_picker_sections_for_home("work/billing", &[], &by_path, &folders, &[], Some(home), now);
+    assert_eq!(typed.len(), 1);
+    assert_eq!(typed[0].label, None);
+    // The remote of the same checkout still makes a name query, in any letter case.
+    assert!(!is_workspace_path_query("Acme/Inv", &by_path, Some(home)));
+
     // Trailing slash (e.g. `github/`), leading `~`, `/`, `.`, or multiple slashes remain path queries.
     for path_query in ["github/", "~/acme/park", "/acme/park", "./acme/park", "a/b/c"] {
         assert!(

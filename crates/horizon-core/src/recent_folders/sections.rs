@@ -232,7 +232,18 @@ fn resolve_query_mode<'a>(trimmed: &str, checkouts: &'a [Checkout], home: Option
     }
     if dir_search::resolve_query_path(trimmed).is_some() {
         if is_owner_repo_query(trimmed) {
-            let matched = dir_search::match_checkouts_for_home(trimmed, checkouts, home);
+            // Only the `owner/repo` of the remote makes this text a name query. A match in the
+            // path of a checkout does not: `work/billing` stays the typed folder.
+            let wanted = trimmed.to_lowercase();
+            let matched: Vec<&Checkout> = dir_search::match_checkouts_for_home(trimmed, checkouts, home)
+                .into_iter()
+                .filter(|checkout| {
+                    checkout
+                        .remote
+                        .as_ref()
+                        .is_some_and(|remote| remote.owner_repo().to_lowercase().contains(&wanted))
+                })
+                .collect();
             if !matched.is_empty() {
                 return Some(matched);
             }

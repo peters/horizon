@@ -192,7 +192,7 @@ handles deleted folders, and renders cleanly in dark and light themes.
 
 2. Clear the field and type `acme/park`.
 
-   Result: The picker treats `acme/park` as a name query because a checkout
+   Result: The picker treats `acme/park` as a name query because the remote of a checkout
    matches it. **ON THIS COMPUTER** shows `pw-site` with
    `acme/parking-web · main`.
 
