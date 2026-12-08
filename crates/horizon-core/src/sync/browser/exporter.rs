@@ -597,7 +597,7 @@ mod tests {
 
     use browserctl_core::FrameSlot;
     use horizon_sync_protocol::{
-        BrowserFrameFormat, BrowserPanelMeta, BrowserWatchDemand, DeviceFrameFormat, DevicePanelMeta,
+        BrowserFrame, BrowserFrameFormat, BrowserPanelMeta, BrowserWatchDemand, DeviceFrameFormat, DevicePanelMeta,
         DeviceWatchDemand, MAX_BROWSER_FRAME_BYTES,
     };
 
@@ -983,6 +983,19 @@ mod tests {
         assert_eq!(frames[0].format, BrowserFrameFormat::Jpeg as i32);
     }
 
+    /// Exports with an encode budget that holds no measured cost. The budget measures real
+    /// encode time, so a slow machine can lower the frame rate below the steps of a test
+    /// that drives the frame clock itself. The budget has its own tests.
+    fn export_with_empty_budget(
+        exporter: &mut BrowserFrameExporter,
+        panels: &[&SyncPanelRegistration],
+        now: Instant,
+        budget: &mut EncodeBudgetController,
+    ) -> Vec<BrowserFrame> {
+        budget.reset();
+        exporter.export_due_frames("node-a", panels, now, budget)
+    }
+
     #[test]
     fn browser_exporter_h264_key_frame_delta_epoch_periodic_90_resize_odd_dims_and_jpeg_switch() {
         let slot = Arc::new(FrameSlot::new());
@@ -1003,7 +1016,7 @@ mod tests {
         let t0 = Instant::now();
         // Odd source dimensions (321x181) produce even encoded dimensions not above source (320x180).
         let _ = slot.store_rgb(321, 181, solid_rgb(321, 181, [10, 20, 30]));
-        let f1 = exporter.export_due_frames("node-a", &panels, t0, &mut budget);
+        let f1 = export_with_empty_budget(&mut exporter, &panels, t0, &mut budget);
         assert_eq!(f1.len(), 1);
         assert_eq!(f1[0].format, BrowserFrameFormat::H264 as i32);
         assert!(f1[0].key_frame);
@@ -1014,21 +1027,19 @@ mod tests {
 
         // Unchanged page sends nothing.
         assert!(
-            exporter
-                .export_due_frames("node-a", &panels, t0 + Duration::from_millis(60), &mut budget)
-                .is_empty()
+            export_with_empty_budget(&mut exporter, &panels, t0 + Duration::from_millis(60), &mut budget).is_empty()
         );
 
         // Changed page produces a delta on the same stream.
         let _ = slot.store_rgb(321, 181, solid_rgb(321, 181, [20, 30, 40]));
-        let f2 = exporter.export_due_frames("node-a", &panels, t0 + Duration::from_millis(60), &mut budget);
+        let f2 = export_with_empty_budget(&mut exporter, &panels, t0 + Duration::from_millis(60), &mut budget);
         assert_eq!(f2.len(), 1);
         assert!(!f2[0].key_frame);
         assert_eq!(f2[0].stream_id, stream_1);
 
         // Rising key_frame_epoch forces a key frame even when the page is unchanged.
         exporter.apply_demand(h264_demand("br-1", 640, 360, 20, 1), &mut budget);
-        let f3 = exporter.export_due_frames("node-a", &panels, t0 + Duration::from_millis(65), &mut budget);
+        let f3 = export_with_empty_budget(&mut exporter, &panels, t0 + Duration::from_millis(65), &mut budget);
         assert_eq!(f3.len(), 1);
         assert!(f3[0].key_frame);
         assert_eq!(f3[0].stream_id, stream_1);
@@ -1039,20 +1050,20 @@ mod tests {
             let c = u8::try_from((step + 50) % 250).unwrap_or(1);
             let _ = slot.store_rgb(321, 181, solid_rgb(321, 181, [c, c.wrapping_add(1), c.wrapping_add(2)]));
             t += Duration::from_millis(55);
-            let out = exporter.export_due_frames("node-a", &panels, t, &mut budget);
+            let out = export_with_empty_budget(&mut exporter, &panels, t, &mut budget);
             assert_eq!(out.len(), 1);
             assert!(!out[0].key_frame, "unexpected early key frame at step {step}");
         }
         let _ = slot.store_rgb(321, 181, solid_rgb(321, 181, [240, 10, 10]));
         t += Duration::from_millis(55);
-        let periodic = exporter.export_due_frames("node-a", &panels, t, &mut budget);
+        let periodic = export_with_empty_budget(&mut exporter, &panels, t, &mut budget);
         assert_eq!(periodic.len(), 1);
         assert!(periodic[0].key_frame, "expected periodic key frame at interval 90");
 
         // Size change bumps stream_id and emits a key frame.
         let _ = slot.store_rgb(480, 270, solid_rgb(480, 270, [5, 100, 200]));
         t += Duration::from_millis(55);
-        let resized = exporter.export_due_frames("node-a", &panels, t, &mut budget);
+        let resized = export_with_empty_budget(&mut exporter, &panels, t, &mut budget);
         assert_eq!(resized.len(), 1);
         assert!(resized[0].key_frame);
         assert_ne!(resized[0].stream_id, stream_1);
@@ -1062,7 +1073,7 @@ mod tests {
         // Switching demand back to JPEG drops the stream and emits JPEG.
         exporter.apply_demand(watch_demand(1, 20), &mut budget);
         t += Duration::from_millis(55);
-        let jpeg = exporter.export_due_frames("node-a", &panels, t, &mut budget);
+        let jpeg = export_with_empty_budget(&mut exporter, &panels, t, &mut budget);
         assert_eq!(jpeg.len(), 1);
         assert_eq!(jpeg[0].format, BrowserFrameFormat::Jpeg as i32);
         assert!(!jpeg[0].key_frame);
@@ -1071,7 +1082,7 @@ mod tests {
         // Switching back to H.264 starts a fresh stream with a key frame.
         exporter.apply_demand(h264_demand("br-1", 640, 360, 20, 1), &mut budget);
         t += Duration::from_millis(55);
-        let back = exporter.export_due_frames("node-a", &panels, t, &mut budget);
+        let back = export_with_empty_budget(&mut exporter, &panels, t, &mut budget);
         assert_eq!(back.len(), 1);
         assert_eq!(back[0].format, BrowserFrameFormat::H264 as i32);
         assert!(back[0].key_frame);
