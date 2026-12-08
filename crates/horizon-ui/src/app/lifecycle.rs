@@ -603,27 +603,13 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn wait_for_pid_file(pid_file: &std::path::Path) -> u32 {
-        use std::time::{Duration, Instant};
-
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !pid_file.is_file() {
-            assert!(Instant::now() < deadline, "fake claude did not write pid file");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        std::fs::read_to_string(pid_file)
-            .expect("pid")
-            .trim()
-            .parse()
-            .expect("u32")
-    }
-
-    #[cfg(unix)]
     #[test]
     fn queued_panel_restart_reconciles_live_claude_session_off_ui_thread_and_preserves_explicit_rebind() {
         use std::time::{Duration, Instant};
 
         use horizon_core::{AgentSessionBinding, PanelKind, PanelOptions, PanelResume};
+
+        use crate::app::test_support::wait_for_pid_file;
 
         let ctx = Context::default();
         let (temp, mut app) = test_app();
