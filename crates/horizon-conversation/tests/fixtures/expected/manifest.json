@@ -1259,6 +1259,78 @@
     ]
   },
   {
+    "file": "claude-question-ask-open.txt",
+    "expected": "claude-question-ask-open.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-31"
+    ]
+  },
+  {
+    "file": "claude-question-ask-after.txt",
+    "expected": "claude-question-ask-after.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-31"
+    ]
+  },
+  {
+    "file": "claude-status-overlay.txt",
+    "expected": "claude-status-overlay.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-30",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-model-picker-open.txt",
+    "expected": "claude-model-picker-open.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-27",
+      "CONV-30",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-model-picker-expanded.txt",
+    "expected": "claude-model-picker-expanded.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-27",
+      "CONV-30",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-overlays-dismissed.txt",
+    "expected": "claude-overlays-dismissed.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
     "file": "status-and-premarker.txt",
     "expected": "status-and-premarker.json",
     "agent_kind": "claude",

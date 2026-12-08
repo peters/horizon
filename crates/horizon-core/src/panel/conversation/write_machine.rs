@@ -61,6 +61,7 @@ impl ExpectedPanelStates {
             Self::FreeTextQuestionEdit { initial_form } => match current {
                 PanelAgentState::QuestionOpen(form) => form == initial_form || form == QuestionCardForm::Fallback,
                 PanelAgentState::PermissionOpen(_)
+                | PanelAgentState::OverlayOpen
                 | PanelAgentState::WaitingForInput
                 | PanelAgentState::Working
                 | PanelAgentState::Exited
@@ -82,6 +83,7 @@ impl ExpectedPanelStates {
                     | QuestionCardForm::Fallback,
                 )
                 | PanelAgentState::PermissionOpen(_)
+                | PanelAgentState::OverlayOpen
                 | PanelAgentState::WaitingForInput
                 | PanelAgentState::Working
                 | PanelAgentState::Exited
@@ -99,6 +101,7 @@ impl ExpectedPanelStates {
             PanelAgentState::WaitingForInput => Self::WaitingForInput,
             PanelAgentState::QuestionOpen(form) => Self::FreeTextQuestionEdit { initial_form: form },
             PanelAgentState::PermissionOpen(_)
+            | PanelAgentState::OverlayOpen
             | PanelAgentState::Working
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => Self::Exact(initial_state),
@@ -259,9 +262,10 @@ pub fn validate_step(
         PanelAgentState::Exited => ComposerError::AgentExited,
         PanelAgentState::Working => ComposerError::AgentBusy,
         PanelAgentState::AlternateScreen => ComposerError::AlternateScreenActive,
-        PanelAgentState::PermissionOpen(_) | PanelAgentState::QuestionOpen(_) | PanelAgentState::WaitingForInput => {
-            ComposerError::SubmitStateChanged
-        }
+        PanelAgentState::PermissionOpen(_)
+        | PanelAgentState::OverlayOpen
+        | PanelAgentState::QuestionOpen(_)
+        | PanelAgentState::WaitingForInput => ComposerError::SubmitStateChanged,
     };
     DelayedWriteDecision::Dropped { reason }
 }

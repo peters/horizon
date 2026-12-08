@@ -47,6 +47,9 @@ pub(crate) fn extract_trailing_permission(
 
     match kind {
         AgentKind::Claude => {
+            if let Some((rel_start, overlay)) = parse_claude_agent_overlay(tail) {
+                return Some((tail_start + rel_start, overlay));
+            }
             if let Some((rel_start, prompt)) = parse_claude_permission(tail, term_tail) {
                 return Some((tail_start + rel_start, prompt));
             }
@@ -62,38 +65,60 @@ pub(crate) fn extract_trailing_permission(
     detect_unknown_prompt_tail(tail).map(|(rel_start, prompt)| (tail_start + rel_start, prompt))
 }
 
-/// Whether `lines[idx]` is a cursor-prefixed numbered option belonging to an
-/// interactive prompt or question menu (never a user turn).
+/// Whether `lines[idx]` is a cursor-prefixed numbered option or expandable menu
+/// row belonging to an interactive prompt or question menu (never a user turn).
 #[must_use]
 pub(crate) fn is_prompt_option_line_in_list(lines: &[String], idx: usize, body_end: usize, cursors: &[char]) -> bool {
-    let Some(opt) = parse_numbered_option(&lines[idx], cursors) else {
-        return false;
-    };
-    if !opt.cursor {
-        return false;
-    }
-    let look_ahead_end = body_end.min(idx.saturating_add(7));
-    for line in &lines[(idx + 1)..look_ahead_end] {
-        if let Some(next) = parse_numbered_option(line, cursors)
-            && next.number == opt.number + 1
-        {
-            return true;
+    if let Some(opt) = parse_numbered_option(&lines[idx], cursors) {
+        if !opt.cursor {
+            return false;
         }
-        if is_prompt_key_hint_line(line) {
-            return true;
-        }
-    }
-    if opt.number > 1 {
-        let look_back_start = idx.saturating_sub(6);
-        for line in &lines[look_back_start..idx] {
-            if let Some(prev) = parse_numbered_option(line, cursors)
-                && prev.number + 1 == opt.number
+        let look_ahead_end = body_end.min(idx.saturating_add(7));
+        for line in &lines[(idx + 1)..look_ahead_end] {
+            if let Some(next) = parse_numbered_option(line, cursors)
+                && next.number == opt.number + 1
             {
                 return true;
             }
+            if is_prompt_key_hint_line(line) {
+                return true;
+            }
         }
+        if opt.number > 1 {
+            let look_back_start = idx.saturating_sub(6);
+            for line in &lines[look_back_start..idx] {
+                if let Some(prev) = parse_numbered_option(line, cursors)
+                    && prev.number + 1 == opt.number
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
-    false
+
+    // Cursor on an expandable/collapsible menu row (e.g. `❯ ▾ More models`)
+    // embedded inside a numbered picker list.
+    let trimmed = trim_spaces(&lines[idx]);
+    let Some(first) = trimmed.chars().next() else {
+        return false;
+    };
+    if !cursors.contains(&first) {
+        return false;
+    }
+    let after_cursor = trim_spaces(&trimmed[first.len_utf8()..]);
+    if !after_cursor.starts_with('▸') && !after_cursor.starts_with('▾') {
+        return false;
+    }
+    let look_back_start = idx.saturating_sub(4);
+    let has_prev_opt = lines[look_back_start..idx]
+        .iter()
+        .any(|line| parse_numbered_option(line, cursors).is_some());
+    let look_ahead_end = body_end.min(idx.saturating_add(5));
+    let has_next_opt_or_hint = lines[(idx + 1)..look_ahead_end]
+        .iter()
+        .any(|line| parse_numbered_option(line, cursors).is_some() || is_prompt_key_hint_line(line));
+    has_prev_opt || has_next_opt_or_hint
 }
 
 /// Strip embedded (historical/answered) prompt option lists and key-hint
@@ -236,6 +261,74 @@ fn permission_tail_start(kind: AgentKind, lines: &[String], last_idx: usize) -> 
         .map_or(win, |i| i + 1)
 }
 
+fn parse_claude_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPrompt)> {
+    let last_idx = tail.iter().rposition(|l| !l.trim().is_empty() && !is_border(l))?;
+    let last_lower = trim_spaces(&tail[last_idx]).to_lowercase();
+
+    let is_close_overlay_footer = last_lower.contains("esc to close");
+    let is_picker_overlay_footer = last_lower.contains("esc to cancel")
+        && (last_lower.contains("enter to save")
+            || last_lower.contains("enter to collapse")
+            || last_lower.contains("enter to expand")
+            || last_lower.contains("to use this session only")
+            || last_lower.contains("←/→ to adjust")
+            || last_lower.contains("←/→ to switch"));
+
+    if !is_close_overlay_footer && !is_picker_overlay_footer {
+        return None;
+    }
+    if last_lower.contains("enter to select") {
+        return None;
+    }
+
+    let border_idx = tail[..last_idx].iter().rposition(|l| is_border(l));
+    if is_close_overlay_footer && border_idx.is_none() {
+        return None;
+    }
+    let content_start_search = border_idx.map_or(0, |b| b + 1);
+    let title_idx = (content_start_search..last_idx).find(|&i| !tail[i].trim().is_empty() && !is_border(&tail[i]))?;
+    let raw_title = trim_spaces(&tail[title_idx]);
+    let title_lower = raw_title.to_lowercase();
+
+    // Never treat an AskUserQuestion or a permission approval prompt as an agent overlay.
+    if title_lower.ends_with('?')
+        || raw_title.starts_with("Ask · ")
+        || title_lower.contains("do you want to")
+        || title_lower.contains("would you like to")
+        || title_lower.contains("do you trust")
+        || title_lower.contains("ready to code")
+        || title_lower.contains("allow ")
+        || title_lower.starts_with("bash command")
+        || title_lower.starts_with("edit file")
+        || title_lower.starts_with("create file")
+        || title_lower.starts_with("write file")
+    {
+        return None;
+    }
+
+    let title = format_overlay_title(raw_title);
+    Some((
+        title_idx,
+        PermissionPrompt {
+            kind: PermissionPromptKind::AgentOverlay,
+            title: clamp_text(&title),
+            target: None,
+            description: None,
+            code: None,
+            options: Vec::new(),
+            default_option: None,
+        },
+    ))
+}
+
+fn format_overlay_title(raw: &str) -> String {
+    let words: Vec<&str> = raw.split_whitespace().collect();
+    if words.len() >= 3 && words[0].eq_ignore_ascii_case("settings") {
+        return "Settings".to_owned();
+    }
+    words.join(" ")
+}
+
 fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Option<(usize, PermissionPrompt)> {
     let options = collect_numbered_options(tail, &['❯']);
     if options.len() < 2 {
@@ -287,14 +380,18 @@ fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Optio
         || title_lower.contains("allow ")
         || title_lower.ends_with('?');
 
-    if !has_footer && !is_known_heading {
+    if !is_known_heading {
         return None;
     }
+    let _ = has_footer;
 
     // Do not intercept Claude AskUserQuestion forms (which carry "Type something.").
     if options.iter().any(|o| {
         let lower = o.label.to_lowercase();
-        lower == "type something." || lower == "type something"
+        matches!(
+            lower.as_str(),
+            "type something." | "type something" | "type something else." | "type something else"
+        )
     }) {
         return None;
     }

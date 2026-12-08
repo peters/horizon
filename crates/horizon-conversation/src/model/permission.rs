@@ -22,6 +22,10 @@ pub enum PermissionPromptKind {
     TrustFolder,
     /// General tool or confirmation prompt (for example a model-switch check).
     Tool,
+    /// Interactive menu, picker, or dialog of the agent's own UI that the
+    /// conversation view does not model (for example `/model` or `/status`).
+    /// Not a permission prompt; blocks free-text submission and offers Terminal view.
+    AgentOverlay,
     /// A prompt-like tail was detected, but its exact format is unrecognized.
     /// The composer refuses free-text submission and offers Terminal view.
     Unknown,

@@ -130,6 +130,7 @@ pub const fn plan_composer_key_rule(key: ComposerKeyClass, state: PanelAgentStat
         PanelAgentState::WaitingForInput => rule_waiting_for_input(key),
         PanelAgentState::Working => rule_working(key),
         PanelAgentState::PermissionOpen(form) => rule_permission_open(key, form),
+        PanelAgentState::OverlayOpen => rule_overlay_open(key),
         PanelAgentState::QuestionOpen(form) => rule_question_open(key, form),
         PanelAgentState::Exited => rule_exited(key),
         PanelAgentState::AlternateScreen => rule_alternate_screen(key),
@@ -208,6 +209,24 @@ const fn rule_permission_open(key: ComposerKeyClass, form: PermissionPromptForm)
                 ComposerKeyRule::new(ComposerKeyWrite::NoWrite, false, true)
             }
         },
+    }
+}
+
+const fn rule_overlay_open(key: ComposerKeyClass) -> ComposerKeyRule {
+    match key {
+        ComposerKeyClass::SubmitText => ComposerKeyRule::new(ComposerKeyWrite::Refuse, true, false),
+        ComposerKeyClass::Esc | ComposerKeyClass::CtrlC => ComposerKeyRule::new(ComposerKeyWrite::Write, true, false),
+        ComposerKeyClass::ShiftEnterEmpty
+        | ComposerKeyClass::ShiftTab
+        | ComposerKeyClass::Tab
+        | ComposerKeyClass::ArrowLeftRight
+        | ComposerKeyClass::EnterEmpty
+        | ComposerKeyClass::SpaceEmpty
+        | ComposerKeyClass::ArrowUpDown
+        | ComposerKeyClass::WhitespaceOnlyInput => ComposerKeyRule::new(ComposerKeyWrite::NoWrite, true, false),
+        ComposerKeyClass::OptionKey | ComposerKeyClass::DraftEdit => {
+            ComposerKeyRule::new(ComposerKeyWrite::NoWrite, false, true)
+        }
     }
 }
 

@@ -484,9 +484,21 @@ pub(crate) fn strip_raw_prefix_matching(raw: &str, visible_prefix: &str) -> Stri
     trim_right(&out)
 }
 
-/// Blank `/model` and `/effort` command echoes and their immediate agent replies in `plain[..end]`.
+/// Blank `/model`, `/effort`, and dismissed overlay command echoes along with
+/// their immediate confirmation or dismissal result lines in `plain[..end]`.
 pub(crate) fn hide_model_command_echoes(plain: &mut [String], end: usize) {
-    const COMMANDS: &[&str] = &["/model ", "/effort "];
+    const ARG_COMMANDS: &[&str] = &["/model ", "/effort "];
+    const BARE_OVERLAY_COMMANDS: &[&str] = &[
+        "/model",
+        "/effort",
+        "/status",
+        "/config",
+        "/usage",
+        "/stats",
+        "/permissions",
+        "/mcp",
+        "/help",
+    ];
     const ANSWERS: &[&str] = &[
         "Set model to ",
         "Kept model as ",
@@ -504,35 +516,58 @@ pub(crate) fn hide_model_command_echoes(plain: &mut [String], end: usize) {
     fn starts_with_echo_marker(line: &str) -> bool {
         trim_spaces(line).chars().next().is_some_and(is_echo_marker)
     }
-    let is_command = |line: &str| -> bool {
+    fn is_overlay_result_line(line: &str) -> bool {
+        let trimmed = trim_spaces(line);
+        let body = echo_body(trimmed);
+        if ANSWERS.iter().any(|&a| body.starts_with(a)) {
+            return true;
+        }
+        trimmed.starts_with('⎿') && body.to_lowercase().ends_with("dialog dismissed")
+    }
+    enum EchoCmd {
+        WithArgs,
+        BareOverlay,
+    }
+    let classify_command = |line: &str| -> Option<EchoCmd> {
         let trimmed = trim_spaces(line);
         if !trimmed.chars().next().is_some_and(|ch| matches!(ch, '❯' | '›' | '>')) {
-            return false;
+            return None;
         }
         let text = echo_body(trimmed);
-        let Some(&cmd) = COMMANDS.iter().find(|&&c| text.starts_with(c)) else {
-            return false;
-        };
+        if BARE_OVERLAY_COMMANDS.contains(&text) {
+            return Some(EchoCmd::BareOverlay);
+        }
+        let &cmd = ARG_COMMANDS.iter().find(|&&c| text.starts_with(c))?;
         let words: Vec<&str> = text[cmd.len()..].split(' ').filter(|w| !w.is_empty()).collect();
-        words.len() == 1 || (words.len() == 2 && cmd == "/model " && words[1].starts_with("--reasoning="))
+        if words.len() == 1 || (words.len() == 2 && cmd == "/model " && words[1].starts_with("--reasoning=")) {
+            Some(EchoCmd::WithArgs)
+        } else {
+            None
+        }
     };
 
     let mut row = 0;
     while row < end {
-        if !is_command(&plain[row]) {
+        let Some(cmd_kind) = classify_command(&plain[row]) else {
+            row += 1;
+            continue;
+        };
+        let search_start = row + 1;
+        let search_end = end.min(search_start + 2);
+        let answer_row = (search_start..search_end)
+            .find(|&i| !plain[i].is_empty())
+            .filter(|&i| is_overlay_result_line(&plain[i]));
+
+        if matches!(cmd_kind, EchoCmd::BareOverlay) && answer_row.is_none() {
             row += 1;
             continue;
         }
+
         plain[row].clear();
-        row += 1;
-        let search_end = end.min(row + 2);
-        let Some(answer_row) = (row..search_end).find(|&i| !plain[i].is_empty()) else {
+        row = search_start;
+        let Some(answer_row) = answer_row else {
             continue;
         };
-        let answer_body = echo_body(&plain[answer_row]);
-        if !ANSWERS.iter().any(|&a| answer_body.starts_with(a)) {
-            continue;
-        }
         let indent = plain[answer_row].bytes().take_while(|&b| b == b' ').count();
         plain[answer_row].clear();
         row = answer_row + 1;

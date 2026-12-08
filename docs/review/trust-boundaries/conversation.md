@@ -373,8 +373,14 @@ until validated.
   C0, DEL, C1, bidi override/isolate, and invisible format characters as visible
   escapes (`\xNN` or `\u{NNNN}`) so hidden characters cannot disguise a command
   or path. Option lists and key hints of a prompt or question never become a
-  user turn or agent prose while open or in scrollback after an answer. Any
-  prompt-like screen whose exact form is not recognized maps to
+  user turn or agent prose while open or in scrollback after an answer. Interactive
+  agent overlays and pickers (such as `/model`, expanded `More models`, and `/status`)
+  map to `PermissionPromptKind::AgentOverlay` (`PanelAgentState::OverlayOpen`), which
+  trims the overlay lines out of the conversation body, refuses free text, digits,
+  Enter, slash popup, model control, and away composer submits, allows `Esc` and
+  `Ctrl+C` (empty draft), and offers **Open terminal view** on a neutral card.
+  State-blocking composer refusals clear automatically when the panel leaves that
+  state. Any other prompt-like screen whose exact form is not recognized maps to
   `PermissionPromptKind::Unknown`
   (`PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown)`), which
   refuses free text, digits, and Enter and offers **Open terminal view** as the

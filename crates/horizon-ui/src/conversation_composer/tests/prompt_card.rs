@@ -784,3 +784,59 @@ fn permission_card_renders_state_hint_and_never_enter_sends() {
         );
     }
 }
+
+#[test]
+fn agent_overlay_card_is_neutral_and_clears_refusal_when_overlay_closes() {
+    let overlay = PermissionPrompt {
+        kind: PermissionPromptKind::AgentOverlay,
+        title: "Select model".to_owned(),
+        target: None,
+        description: None,
+        code: None,
+        options: Vec::new(),
+        default_option: None,
+    };
+
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let mut open_props = ComposerProps::new("overlay_seq");
+    open_props.agent_state = AgentState::Asking;
+    open_props.permission_prompt = Some(&overlay);
+
+    // Frame 1: overlay open, user types `/effort` and presses Enter -> refused.
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &open_props);
+    state.draft.set_text("/effort").expect("draft text");
+    let refused = run_frame(
+        &ctx,
+        key_raw_input(Key::Enter, Modifiers::NONE, None),
+        &mut state,
+        &open_props,
+    );
+    assert!(refused.actions.is_empty(), "Enter must not write while overlay is open");
+    assert_eq!(
+        refused.submit_error.as_deref(),
+        Some("menu open in terminal; open Terminal view to interact")
+    );
+
+    // Frame 2: overlay closes -> panel returns to WaitingForInput -> refusal clears immediately.
+    let idle_props = ComposerProps::new("overlay_seq");
+    let cleared = run_frame(&ctx, RawInput::default(), &mut state, &idle_props);
+    assert_eq!(
+        cleared.submit_error, None,
+        "stale overlay refusal must clear automatically once the overlay closes"
+    );
+
+    // Frame 3: delayed-Enter host-recorded refusal on transition into overlay stays visible
+    // while overlay is open, then clears when returning to idle.
+    state.set_submit_error("terminal state changed before Enter was sent; check the terminal before retrying");
+    let while_open = run_frame(&ctx, RawInput::default(), &mut state, &open_props);
+    assert!(
+        while_open.submit_error.is_some(),
+        "delayed-Enter refusal must stay visible while the blocking overlay is open"
+    );
+    let after_close = run_frame(&ctx, RawInput::default(), &mut state, &idle_props);
+    assert_eq!(
+        after_close.submit_error, None,
+        "delayed-Enter refusal must clear once the panel returns to WaitingForInput"
+    );
+}

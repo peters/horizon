@@ -91,12 +91,27 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   window edges and have at most 2 spaces at the start.
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
   prompts, `●` or `⏺` background notices, and footer hint lines when no block
-  is active. `OpenCode` and Kilo Code drop `▣` turn footers and `+ Thought`
-  lines outside fenced code blocks when indented at most 5 spaces.
+  is active. It parses both multi-question tab bars and single-question
+  `Ask · <topic>` headers (including `Type something else`) into typed question
+  cards without leaking the topic into the person bubble. `OpenCode` and Kilo
+  Code drop `▣` turn footers and `+ Thought` lines outside fenced code blocks
+  when indented at most 5 spaces.
 - **Shared chrome.** All families skip startup banners at the top and remove
-  embedded boxed banners outside fenced code blocks, model command echoes, and
-  embedded prompt menus. The same hint or time text inside an answer stays as
-  content.
+  embedded boxed banners outside fenced code blocks, model/effort and dismissed
+  overlay command echoes with their `⎿` result lines, and embedded prompt menus.
+  The same hint or time text inside an answer stays as content.
+- **Interactive agent overlays.** Interactive menus and dialogs of the agent's
+  own UI (such as Claude Code `/model`, expanded `More models`, and `/status`)
+  are not permission prompts, not person text, and not tool calls. Any
+  unmodeled interactive overlay maps to `PermissionPromptKind::AgentOverlay`
+  (`PanelAgentState::OverlayOpen`), trims its terminal lines out of the
+  conversation body, and shows a neutral **Agent menu** card with the menu
+  title and an **Open terminal view** button. Free-text submit, the slash
+  command popup, and the model control stay refused while the overlay is open,
+  while `Esc` and `Ctrl+C` (empty draft) close it. When the panel leaves a
+  blocking state and returns to `WaitingForInput`, any state-blocking composer
+  refusal clears automatically. While the Conversation view is active, Horizon
+  hides the legacy terminal bottom prompt bar so no second reply bar shows.
 
 The first source is the terminal, because it works for each agent kind. A
 later source can be the transcript file of an agent, which is Markdown
@@ -209,6 +224,7 @@ changed, the agent started working or exited, or an alternate screen started).
 | `Working` | Refused (`AgentBusy`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) | Blocked | Refused (`AgentBusy`) |
 | `PermissionOpen(Parsed)` | Refused (`PermissionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option bytes (`send_bytes`) | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`PermissionRequiresChoice`) |
 | `PermissionOpen(Unknown)` | Refused (`UnknownPromptRequiresTerminal`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`UnknownPromptRequiresTerminal`) |
+| `OverlayOpen` | Refused (`OverlayRequiresTerminal`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | No write | No write | No write | No write | No write | Blocked | Refused (`OverlayRequiresTerminal`) |
 | `SingleSelect` (`free_text` `1`..`9`) | Digit + paste + delayed `\r` | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | No write | `\x1b[A` / `\x1b[B` | Blocked | Refused (`QuestionRequiresChoice`) |
 | `SingleSelect` (no free text or `> 9`) | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | No write | `\x1b[A` / `\x1b[B` | Blocked | Refused (`QuestionRequiresChoice`) |
 | `MultiSelect` (`free_text` `1`..`9`) | Digit + paste + delayed `\r` | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | Space | `\x1b[A` / `\x1b[B` | Blocked | Refused (`QuestionRequiresChoice`) |
@@ -251,6 +267,7 @@ the composer widget derive their behavior from this table.
 | `Working` | `R/C/N` | `-/C/D` | `-/P/D` | `W/C/N` | `W/C/N` | `-/P/D` (`Tab`), `-/P/N` (arrows) | `-/P/N` | `-/P/D` | `-/P/D` | `-/P/D` | `-/P/D` |
 | `PermissionOpen(Parsed)` | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
 | `PermissionOpen(Unknown)` | `R/C/N` | `-/C/N` | `-/P/D` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
+| `OverlayOpen` | `R/C/N` | `-/C/N` | `-/P/D` | `W/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/C/N` | `-/P/D` |
 | `SingleSelect` (`free_text` `1`..`9`) | `W/C/D` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `-/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
 | `SingleSelect` (no free text or `> 9`) | `R/C/N` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `-/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |
 | `MultiSelect` (`free_text` `1`..`9`) | `W/C/D` | `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `W/C/N` if `tabs > 1`, else `-/C/N` | `W/C/N` | `W/C/N` | `W/C/N` | `-/C/N` | `-/P/D` |

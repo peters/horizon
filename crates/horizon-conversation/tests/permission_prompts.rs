@@ -556,3 +556,145 @@ fn collect_nodes_text(nodes: &[horizon_conversation::Node]) -> String {
     }
     out
 }
+
+fn load_recorded_fixture(name: &str) -> horizon_conversation::ConversationDocument {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("terminal")
+        .join(name);
+    let raw_text = fs::read_to_string(&path).expect("fixture readable");
+    let unescaped = raw_text.replace("\\x1b", "\x1b").replace("\\x20", " ");
+    let raw_lines: Vec<&str> = unescaped.split('\n').collect();
+    let input = TerminalLines::from_raw_lines(0, raw_lines);
+    let doc = build(AgentKind::Claude, &input, None);
+    assert_eq!(doc.validate(), Ok(()), "built document for {name} must validate");
+    doc
+}
+
+#[test]
+fn real_claude_single_question_ask_header_parses_options_and_keeps_topic_out_of_person_bubble() {
+    let doc = load_recorded_fixture("claude-question-ask-open.txt");
+    assert!(doc.has_conversation_form);
+    assert!(doc.permission_prompt.is_none());
+
+    for block in &doc.blocks {
+        if let BlockBody::Person(nodes) = &block.body {
+            let text = collect_nodes_text(nodes);
+            assert!(
+                !text.contains("Ask · Tide zone"),
+                "question topic header must not leak into person bubble: {text:?}"
+            );
+        }
+    }
+
+    let Some(BlockBody::Question(question)) = doc.blocks.last().map(|b| &b.body) else {
+        panic!("expected trailing Question block");
+    };
+    assert_eq!(question.title, "Which tide zone should we survey first?");
+    assert!(!question.multi_select);
+    assert!(question.allow_free_text);
+    assert_eq!(question.options.len(), 3);
+    assert_eq!(question.options[0].label, "High");
+    assert!(question.options[0].selected);
+    assert_eq!(question.options[1].label, "Mid");
+    assert_eq!(question.options[2].label, "Low");
+}
+
+#[test]
+fn real_claude_model_and_status_overlays_classify_as_agent_overlay_and_stay_out_of_bubbles() {
+    for (fixture, expected_title, forbidden_in_bubbles) in [
+        (
+            "claude-status-overlay.txt",
+            "Settings",
+            ["Settings", "System diagnostics", "Esc to close"].as_slice(),
+        ),
+        (
+            "claude-model-picker-open.txt",
+            "Select model",
+            ["Select model", "More models", "Enter to save"].as_slice(),
+        ),
+        (
+            "claude-model-picker-expanded.txt",
+            "Select model",
+            ["Select model", "More models", "Fable 5.1", "Enter to collapse"].as_slice(),
+        ),
+    ] {
+        let doc = load_recorded_fixture(fixture);
+        assert!(doc.has_conversation_form, "{fixture} keeps conversation form");
+        let overlay = doc
+            .permission_prompt
+            .as_ref()
+            .unwrap_or_else(|| panic!("{fixture} must emit an AgentOverlay card"));
+        assert_eq!(
+            overlay.kind,
+            PermissionPromptKind::AgentOverlay,
+            "{fixture} must not be classified as permission confirmation or unknown"
+        );
+        assert_eq!(overlay.title, expected_title, "{fixture} overlay title");
+        assert!(
+            overlay.options.is_empty(),
+            "{fixture} overlay exposes no guessed options"
+        );
+
+        for block in &doc.blocks {
+            let text = collect_block_text(&block.body);
+            for needle in forbidden_in_bubbles {
+                assert!(
+                    !text.contains(needle),
+                    "{fixture}: overlay text {needle:?} leaked into block: {text:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn real_claude_dismissed_overlays_leave_no_unnamed_tool_call_rows() {
+    let doc = load_recorded_fixture("claude-overlays-dismissed.txt");
+    assert!(doc.permission_prompt.is_none());
+    for block in &doc.blocks {
+        if let BlockBody::ToolRun(calls) = &block.body {
+            for call in calls {
+                assert!(
+                    !call.name.trim().is_empty(),
+                    "dismissed overlay result must not create an unnamed tool call row: {call:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn overlay_and_question_negative_cases_stay_safe() {
+    // Prose mentioning "Esc to close" without an overlay border must not trigger AgentOverlay.
+    let prose_screen = "\
+❯ How do I exit the settings dialog?
+● Press Esc to close the dialog when you are done.";
+    let prose_doc = build_from_screen(AgentKind::Claude, prose_screen);
+    assert!(
+        prose_doc.permission_prompt.is_none(),
+        "ordinary agent prose mentioning Esc to close must not open an overlay card"
+    );
+
+    // Unrecorded Ask · <topic> form without a "Type something" row stays read-only fallback.
+    let unrecorded_q = "\
+❯ Ask me a question.
+────────────────────────────────────────────
+  Ask · Zone
+
+  Which zone?
+  ❯ 1. North
+    2. South
+
+  ↑/↓ to navigate · Enter to select · Esc to cancel";
+    let q_doc = build_from_screen(AgentKind::Claude, unrecorded_q);
+    assert!(q_doc.permission_prompt.is_none());
+    let Some(BlockBody::Question(q)) = q_doc.blocks.last().map(|b| &b.body) else {
+        panic!("expected fallback Question block");
+    };
+    assert!(
+        q.options.is_empty(),
+        "unrecorded question form without Type something must stay read-only fallback"
+    );
+}
