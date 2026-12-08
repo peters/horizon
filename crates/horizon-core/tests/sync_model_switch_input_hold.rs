@@ -203,3 +203,40 @@ fn a_refused_model_change_also_releases_the_held_input() {
     term.write_input(b"exit\n");
     assert!(term.shutdown_with_timeout(ms(2_000)));
 }
+
+#[test]
+fn a_held_input_that_expires_during_the_model_change_never_reaches_the_panel() {
+    let tmp = TempDir::new().expect("tmp");
+    let (_hub, mut publisher, mut sub) = start_cluster(&tmp);
+    let mut term = spawn_shell();
+    wait_until(ms(4_000), || screen(&mut term).contains("READY"));
+    publisher.set_catalog(catalog_for(&term));
+    wait_until(ms(4_000), || {
+        sub.board_summary()
+            .is_some_and(|b| b.panels.iter().any(|p| p.panel_id == PANEL))
+    });
+
+    let change = sub.send_board_action("node-home", model_change()).expect("send change");
+    let payload = ClientInputPayload::RawBytes(b"printf 'TOO-LATE\\n'\n".to_vec());
+    let late = sub.enqueue_input("node-home", PANEL, payload, 300).expect("send line");
+    wait_until(ms(4_000), || !publisher.take_board_actions().is_empty());
+    std::thread::sleep(ms(800));
+    publisher.complete_board_action("dev-away", change, SyncInputOutcome::Delivered, "");
+    wait_until(ms(4_000), || {
+        outcome(&sub, change) == Some(SyncInputOutcome::Delivered)
+            && outcome(&sub, late) == Some(SyncInputOutcome::Expired)
+    });
+    let after = send_line(&sub, "printf 'AFTER-EXPIRY\\n'");
+    wait_until(ms(4_000), || outcome(&sub, after) == Some(SyncInputOutcome::Delivered));
+    wait_until(ms(4_000), || screen(&mut term).contains("AFTER-EXPIRY"));
+    let text = screen(&mut term);
+    assert!(
+        !text.contains("TOO-LATE"),
+        "an expired held input reached the panel:\n{text}"
+    );
+
+    assert!(sub.shutdown(ms(2_000)));
+    assert!(publisher.shutdown(ms(2_000)));
+    term.write_input(b"exit\n");
+    assert!(term.shutdown_with_timeout(ms(2_000)));
+}

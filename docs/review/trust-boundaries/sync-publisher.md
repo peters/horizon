@@ -164,7 +164,8 @@ input.
   input for the panel that the action names, until the outcome of that action
   comes back or `MAX_HOLD` (`60` s) passes. Then the publisher delivers the held
   inputs in their order of arrival and sends their `InputStatus`. A held input is
-  checked for expiry at its arrival time, because the wait comes from the home.
+  checked for expiry when it is delivered, with the deadline that the hub uses,
+  so an input that the hub reported as `Expired` never reaches the panel later.
   A second copy of a held `(device_id, input_seq)` is dropped, and more than
   `MAX_HELD_PER_PANEL` (`64`) held inputs for one panel give
   `InputOutcome::Refused` with a detail. Other panels, browser and device

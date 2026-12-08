@@ -26,11 +26,10 @@ pub(super) const MAX_HOLD: Duration = Duration::from_secs(60);
 pub(super) const MAX_HELD_PER_PANEL: usize = 64;
 pub(super) const HOLD_FULL_DETAIL: &str = "the home is changing the model of this agent; send again in a moment";
 
-/// An input that waits, and the home time at which it arrived. It is checked for expiry at that time: the wait comes
-/// from the home, not from the sender.
+/// An input that waits. It is checked for expiry when it is delivered, with the same deadline as the hub, so the home
+/// never types an input that the hub already reported as expired to its sender.
 pub(super) struct HeldInput {
     pub(super) input: ClientInput,
-    pub(super) received_at_ms: u64,
 }
 
 /// What the publisher does with one input.
@@ -58,7 +57,7 @@ impl HeldPanelInputs {
     }
 
     /// Hold `input` when a model change runs for its panel. A second copy of a held input is dropped.
-    pub(super) fn try_hold(&mut self, input: ClientInput, received_at_ms: u64) -> Hold {
+    pub(super) fn try_hold(&mut self, input: ClientInput) -> Hold {
         let is_terminal_input = matches!(
             input.payload,
             Some(ClientInputPayload::RawBytes(_) | ClientInputPayload::PromptAction(_))
@@ -76,7 +75,7 @@ impl HeldPanelInputs {
         if queue.len() >= MAX_HELD_PER_PANEL {
             return Hold::Full(input);
         }
-        queue.push_back(HeldInput { input, received_at_ms });
+        queue.push_back(HeldInput { input });
         Hold::Held
     }
 

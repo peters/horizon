@@ -584,7 +584,7 @@ impl SessionCtx<'_> {
 
     fn deliver_held_inputs(&mut self, held: Vec<panel_input::HeldInput>) -> bool {
         held.into_iter()
-            .all(|held| self.deliver_panel_input(held.input, held.received_at_ms))
+            .all(|held| self.deliver_panel_input(held.input, now_ms()))
     }
 
     fn record_recent_input(&mut self, device_id: String, input_seq: u64, status: InputStatus) {
@@ -647,7 +647,7 @@ impl SessionCtx<'_> {
             self.rt.in_flight_board_actions.insert(key, folder_notice);
             return true;
         }
-        match self.rt.held_inputs.try_hold(inp, now_ms()) {
+        match self.rt.held_inputs.try_hold(inp) {
             Hold::Deliver(inp) => self.deliver_panel_input(inp, now_ms()),
             Hold::Held => true,
             Hold::Full(inp) => {
