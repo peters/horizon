@@ -84,6 +84,29 @@ pub(crate) fn guarded_below(root: &Path) -> Vec<PathBuf> {
     }
 }
 
+/// The folders to guard for a search that starts at `root`: the guarded folders of the real
+/// home folder, and those below `root` when it is another folder. A search below the home
+/// folder (`~/github`) must not follow a link into `~/Documents`.
+pub(crate) fn guarded_for_search(root: &Path) -> Vec<PathBuf> {
+    if cfg!(target_os = "macos") {
+        guarded_union(root, own_home().as_deref())
+    } else {
+        Vec::new()
+    }
+}
+
+/// The path rule of [`guarded_for_search`], independent of the current OS and of the
+/// environment so it can be unit-tested on every platform.
+pub(crate) fn guarded_union(root: &Path, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut guarded = macos_guarded_below(root);
+    for folder in home.map(macos_guarded_below).unwrap_or_default() {
+        if !guarded.contains(&folder) {
+            guarded.push(folder);
+        }
+    }
+    guarded
+}
+
 /// The macOS guarded folder paths below `root`, independent of the current OS
 /// so the path rule can be unit-tested on every platform.
 pub(crate) fn macos_guarded_below(root: &Path) -> Vec<PathBuf> {

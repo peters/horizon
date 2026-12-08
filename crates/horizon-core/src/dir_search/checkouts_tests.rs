@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use super::super::guard::{macos_guarded_below, resolved};
+use super::super::guard::{guarded_union, macos_guarded_below, resolved};
 use super::{
     BoundHit, Checkout, CheckoutCache, CheckoutSearchCancel, CheckoutSearchEvent, CheckoutSearchResult, SEARCHES,
     SEARCHING, WalkLimits, checkout_outside, checkouts, checkouts_with_limits, read_checkout, spawn_checkout_search_in,
@@ -268,6 +268,30 @@ fn macos_guarded_folders_are_skipped_in_walk_and_checkout_read() {
     fs::create_dir_all(documents.join(".git")).unwrap();
     assert_eq!(checkout_outside(&documents, &guarded), None);
     assert_eq!(checkout_outside(&home.path().join("documents"), &guarded), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn search_below_the_home_folder_still_guards_the_home_folders() {
+    let home = tempfile::tempdir().unwrap();
+    make_repo(home.path(), "Documents/secret-repo", "ref: refs/heads/main\n", None);
+    make_repo(home.path(), "github/public-repo", "ref: refs/heads/main\n", None);
+    let root = home.path().join("github");
+    std::os::unix::fs::symlink(home.path().join("Documents"), root.join("docs-link")).unwrap();
+
+    let guarded = guarded_union(&root, Some(home.path()));
+    assert!(guarded.contains(&home.path().join("Documents")));
+    assert!(guarded.contains(&root.join("Documents")));
+
+    let cancel = CheckoutSearchCancel::new();
+    let result = walk_checkouts(&root, &guarded, WalkLimits::default(), &cancel, &mut |_| true);
+    let names: Vec<&str> = result.checkouts.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, vec!["public-repo"]);
+
+    // Without the home folder in the guard, the link leads the walk into the guarded folder.
+    let root_only = macos_guarded_below(&root);
+    let unguarded = walk_checkouts(&root, &root_only, WalkLimits::default(), &cancel, &mut |_| true);
+    assert_eq!(unguarded.checkouts.len(), 2);
 }
 
 #[cfg(unix)]

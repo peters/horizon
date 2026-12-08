@@ -12,7 +12,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use super::SKIP_NAMES;
-use super::guard::{GUARDED, guarded_below, outside_guarded, own_home, resolved, small_file};
+use super::guard::{GUARDED, guarded_below, guarded_for_search, outside_guarded, own_home, resolved, small_file};
 use super::remote::{RemoteName, origin_url, parse_remote_url};
 
 /// How deep below the home folder a checkout is looked for:
@@ -286,7 +286,7 @@ fn spawn_checkout_search_root(root: Option<PathBuf>, limits: WalkLimits) -> Opti
 
         let mut pending: Vec<Checkout> = Vec::new();
         let mut last_flush = Instant::now();
-        let guarded = guarded_below(&home);
+        let guarded = guarded_for_search(&home);
         let result = walk_checkouts(&home, &guarded, limits, &worker_cancel, &mut |checkout| {
             pending.push(checkout.clone());
             if pending.len() >= BATCH_SIZE || last_flush.elapsed() >= BATCH_INTERVAL {
@@ -321,7 +321,7 @@ pub fn checkouts(root: &Path) -> CheckoutSearchResult {
 /// cancellation handle.
 #[must_use]
 pub fn checkouts_with_limits(root: &Path, limits: WalkLimits, cancel: &CheckoutSearchCancel) -> CheckoutSearchResult {
-    let guarded = guarded_below(root);
+    let guarded = guarded_for_search(root);
     walk_checkouts(root, &guarded, limits, cancel, &mut |_| true)
 }
 

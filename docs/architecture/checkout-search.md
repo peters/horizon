@@ -41,6 +41,8 @@ empty, on every platform. Without one, nothing is searched.
   prompt (`GUARDED`) is opened, also through links: each link is followed one
   step at a time and refused when a step enters a guarded folder. A checkout
   whose repository lies there is listed with nothing read.
+  The guarded folders are those of the real home folder, also when a search
+  starts in a folder below it.
 - At most two searches run at the same time. If a caller drops the search handle
   or sets the cancel flag, the walk stops at the next folder or entry check.
 - Incremental batches go out while the walk runs, and a final `Done` event
