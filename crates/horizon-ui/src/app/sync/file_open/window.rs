@@ -3,6 +3,8 @@
 //!
 //! The window repaints on its own only while the fetch runs. An open preview at rest costs no frame.
 
+mod size;
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -11,14 +13,19 @@ use egui::{
     Pos2, Rect, Response, RichText, Role, Sense, Stroke, StrokeKind, TextureOptions, Ui, UiBuilder, Vec2, WidgetInfo,
 };
 
+use self::size::{BODY_PADDING, WindowSize};
 use super::{Failure, FileKind, Preview, PreviewState, ReadyFile};
 use crate::theme::{self, ResolvedTheme};
 
-const WINDOW_WIDTH: f32 = 760.0;
-const WINDOW_MARGIN: f32 = 24.0;
-const BODY_HEIGHT: f32 = 340.0;
-const BODY_PADDING: f32 = 20.0;
+/// The source of the id of the window.
+pub(super) const WINDOW_ID: &str = "sync_home_file_preview";
 const BUTTON_HEIGHT: f32 = 44.0;
+/// The space above and below the content of the header and of the button row.
+const EDGE: i8 = 12;
+const NOTE_HEIGHT: f32 = 16.0;
+/// The height of the window without its body: the header, the button row, the note, the two rules and the
+/// border.
+pub(super) const CHROME_HEIGHT: f32 = (2.0 * EDGE as f32 + BUTTON_HEIGHT) * 2.0 + NOTE_HEIGHT + EDGE as f32 + 4.0;
 const TAG_SIDE: f32 = 34.0;
 const LOADING_WIDTH: f32 = 360.0;
 const LOADING_HEIGHT: f32 = 200.0;
@@ -79,9 +86,7 @@ pub(super) fn show(ctx: &Context, preview: &mut Preview) -> Option<Action> {
         reason = "the product is in 0..=158"
     )]
     let backdrop = Color32::from_black_alpha((backdrop * fade) as u8);
-    let width = WINDOW_WIDTH
-        .min(ctx.content_rect().width() - 2.0 * WINDOW_MARGIN)
-        .max(320.0);
+    let WindowSize { width, body_height } = window_size(ctx, preview);
     let frame = Frame::new()
         .fill(theme::BG_ELEVATED())
         .stroke(Stroke::new(1.0, theme::BORDER_STRONG()))
@@ -89,7 +94,8 @@ pub(super) fn show(ctx: &Context, preview: &mut Preview) -> Option<Action> {
         .shadow(ctx.global_style().visuals.window_shadow);
     let mut action = None;
     // The workspace toolbars and the sidebar menus draw in the tooltip order, so the window goes above them.
-    let id = Id::unique("sync_home_file_preview");
+    let id = Id::unique(WINDOW_ID);
+    let shown_size = ctx.memory(|memory| memory.area_rect(id)).map(|rect| rect.size());
     let modal = Modal::new(id)
         .area(Modal::default_area(id).order(Order::Debug))
         .backdrop_color(backdrop)
@@ -99,14 +105,35 @@ pub(super) fn show(ctx: &Context, preview: &mut Preview) -> Option<Action> {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             header(ui, preview, &mut action);
             rule(ui);
-            body(ui, preview);
+            body(ui, preview, body_height);
             rule(ui);
             footer(ui, preview, &mut action);
         });
+    // The window keeps its place from the size of the last frame, so a new size draws it off the centre once.
+    let size = modal.response.rect.size();
+    if shown_size.is_some_and(|shown| (shown - size).length() > 0.5) {
+        ctx.request_discard("the preview window changed its size");
+        ctx.request_repaint();
+    }
     if modal.should_close() {
         action = Some(Action::Close);
     }
     action
+}
+
+/// The size of the window for the picture of the preview, or for its other states.
+fn window_size(ctx: &Context, preview: &Preview) -> WindowSize {
+    let picture = match &preview.state {
+        PreviewState::Ready(ready) => ready.picture_size.map(picture_points),
+        _ => None,
+    };
+    let max_fit = size::max_fit(ctx.pixels_per_point());
+    size::window_size(ctx.content_rect().size(), CHROME_HEIGHT, picture, max_fit)
+}
+
+#[expect(clippy::cast_precision_loss, reason = "a picture side is at most 16384 pixels")]
+fn picture_points([width, height]: [u32; 2]) -> Vec2 {
+    Vec2::new(width as f32, height as f32)
 }
 
 fn rule(ui: &mut Ui) {
@@ -123,8 +150,8 @@ fn header(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
     let margin = Margin {
         left: 16,
         right: 12,
-        top: 12,
-        bottom: 12,
+        top: EDGE,
+        bottom: EDGE,
     };
     Frame::new().inner_margin(margin).show(ui, |ui| {
         ui.horizontal(|ui| {
@@ -232,8 +259,8 @@ fn megabytes(bytes: usize) -> String {
     }
 }
 
-fn body(ui: &mut Ui, preview: &mut Preview) {
-    let size = Vec2::new(ui.available_width(), BODY_HEIGHT);
+fn body(ui: &mut Ui, preview: &mut Preview, height: f32) {
+    let size = Vec2::new(ui.available_width(), height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     ui.painter().rect_filled(rect, 0.0, theme::BG());
     match &mut preview.state {
@@ -295,14 +322,11 @@ fn loading(ui: &Ui, body: Rect, part: f32) {
 
 /// The picture, fitted in the body. The wheel or a pinch zooms, a drag pans and a double click fits it again.
 fn picture(ui: &Ui, body: Rect, response: &Response, ready: &mut ReadyFile) {
-    let (Some(texture), Some([file_width, file_height])) = (&ready.texture, ready.picture_size) else {
+    let (Some(texture), Some(file)) = (&ready.texture, ready.picture_size.map(picture_points)) else {
         return;
     };
     response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "The picture from the home"));
-    #[expect(clippy::cast_precision_loss, reason = "a picture side is at most 16384 pixels")]
-    let file = Vec2::new(file_width as f32, file_height as f32);
-    let room = body.size() - Vec2::splat(2.0 * BODY_PADDING);
-    let fit = (room.x / file.x).min(room.y / file.y).min(1.0);
+    let fit = size::fit(body.size(), file, size::max_fit(ui.ctx().pixels_per_point()));
     let max_zoom = (MAX_SCALE / fit).max(1.0);
     let view = &mut ready.view;
     if response.double_clicked() {
@@ -436,7 +460,7 @@ fn footer(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
         PreviewState::Ready(ready) => Some(ready),
         _ => None,
     };
-    Frame::new().inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+    Frame::new().inner_margin(Margin::symmetric(16, EDGE)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             ui.set_min_height(BUTTON_HEIGHT);
@@ -472,10 +496,10 @@ fn footer(ui: &mut Ui, preview: &Preview, action: &mut Option<Action>) {
         left: 16,
         right: 16,
         top: 0,
-        bottom: 12,
+        bottom: EDGE,
     };
     Frame::new().inner_margin(margin).show(ui, |ui| {
-        ui.set_min_height(16.0);
+        ui.set_min_height(NOTE_HEIGHT);
         ui.add(Label::new(RichText::new(note).size(12.0).color(color)).truncate());
     });
 }
