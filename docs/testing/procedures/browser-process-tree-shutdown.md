@@ -13,19 +13,26 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves that a stopped Horizon process stops every local browser
-process tree that it started. It tests `SIGTERM`, `SIGINT`, and normal window
-close on the desktop app, and `SIGTERM` and `horizon home stop` on the headless
-home.
+process tree that it started. It tests `SIGTERM`, `SIGINT`, `SIGKILL`, and
+normal window close on the desktop app. It also tests `SIGTERM`, `SIGKILL`, and
+`horizon home stop` on the headless home.
 
 ## 2. Applicability
 
 - Candidate: Any build of the `horizon` binary on Linux or macOS.
 - Platforms: Linux (with Xvfb and openbox, or a desktop session) and macOS.
-- This procedure does not test: `SIGKILL` of the Horizon process, or a second
-  `SIGTERM` or `SIGINT` during desktop shutdown. The operating system stops a
-  process immediately on `SIGKILL` without running signal handlers or exit
-  cleanup, and a second `SIGTERM` or `SIGINT` during desktop shutdown exits the
-  process immediately with status `128 + signal number`.
+- Watchdog: On `SIGKILL`, the operating system stops the Horizon process
+  immediately, without signal handlers or exit cleanup. Each local browser
+  process group holds one watchdog process (`/bin/sh`) that reads a pipe from
+  the Horizon process. When the Horizon process stops, the pipe closes and the
+  watchdog stops the browser process group.
+- This procedure does not test: a second `SIGTERM` or `SIGINT` during desktop
+  shutdown. The second signal makes the Horizon process exit immediately with
+  status `128 + signal number`. That exit also closes the pipe to the
+  watchdog.
+- Limits: The watchdog is available on Linux and macOS only. The Safari
+  application is not a child process of its driver, so the watchdog stops the
+  driver and not the application.
 
 ## 3. Equipment and preconditions
 
@@ -79,11 +86,14 @@ home.
    `--user-data-dir=<work>/profiles/...`.
 
 2. List the Horizon process and its Chromium process tree with
-   `ps -o pid,ppid,pgid,sid,args`. Confirm that Chromium runs in its own
-   process group (`PGID == chrome_pid`).
+   `ps -o pid,ppid,pgid,sid,args`. Make sure that Chromium runs in its own
+   process group (`PGID == chrome_pid`) and record `<browser_pgid>`.
 
-   Result: The process table shows Horizon and the Chromium parent and helper
-   processes.
+   Result: The process table shows Horizon, the Chromium parent and helper
+   processes, and one `/bin/sh` watchdog process in `<browser_pgid>`.
+
+   Note: The watchdog is a child process of Horizon, not of Chromium. It
+   stops together with the browser.
 
 3. Send `SIGTERM` to the Horizon PID (`kill -TERM <horizon_pid>`). Wait up to
    15 s for Horizon to exit, then wait 2 s.
@@ -146,10 +156,53 @@ home.
    Result: `horizon home stop` exits with status 0, the headless home exits
    with status 0, and zero Chromium processes remain alive.
 
+### 5.6 S06: Desktop app on SIGKILL
+
+1. Repeat steps 1 and 2 of S01 in a fresh `<work>` directory.
+
+   Result: Horizon and the browser process group `<browser_pgid>` are running.
+
+2. Send `SIGKILL` to the exact Horizon PID (`kill -KILL <horizon_pid>`). Wait
+   5 s.
+
+   Result: The Horizon process stops with signal status 9.
+
+3. List the processes of the browser process group with
+   `ps -eo pid,pgid,args | awk '$2 == <browser_pgid>'`.
+
+   Result: The list is empty: zero Chromium processes and no watchdog process
+   remain in `<browser_pgid>`.
+
+4. Search for `<work>/profiles` in `ps -eo pid,ppid,pgid,sid,args`.
+
+   Result: Zero Chromium processes remain alive.
+
+### 5.7 S07: Headless home on SIGKILL
+
+1. Repeat step 1 of S04 in a fresh `<work>` directory on an unused port. List
+   the headless home and its Chromium process tree with
+   `ps -o pid,ppid,pgid,sid,args` and record `<browser_pgid>`.
+
+   Result: The headless home, the Chromium processes and one `/bin/sh`
+   watchdog process in `<browser_pgid>` are running.
+
+2. Send `SIGKILL` to the exact headless home PID (`kill -KILL <home_pid>`).
+   Wait 5 s.
+
+   Result: The headless home stops with signal status 9.
+
+3. List the processes of the browser process group with
+   `ps -eo pid,pgid,args | awk '$2 == <browser_pgid>'`, then search for
+   `<work>/profiles` in `ps -eo pid,ppid,pgid,sid,args`.
+
+   Result: The list is empty, and zero Chromium processes remain alive.
+
 ## 6. Pass criteria
 
 - Tasks S01 through S05 each end with Horizon exit status 0 and zero surviving
   browser processes.
+- Tasks S06 and S07 each end with Horizon stopped by `SIGKILL` and, 5 s later,
+  no process in the browser process group.
 - Unrelated processes on the machine stay running.
 
 ## 7. Cleanup
