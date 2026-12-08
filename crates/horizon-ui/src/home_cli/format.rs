@@ -5,8 +5,8 @@ use std::net::{IpAddr, SocketAddr};
 
 use horizon_core::current_unix_millis;
 use horizon_core::sync::{
-    DEFAULT_HUB_PORT, HomePairedDevice, HomePairingCode, HomeTailscaleStatus, PairingLink, PairingQrMatrix,
-    SyncDeviceRole, SyncHomeService, format_pairing_link,
+    DEFAULT_HUB_PORT, HomeBrowserPicture, HomePairedDevice, HomePairingCode, HomeTailscaleStatus, MAX_LABEL_CHARS,
+    PairingLink, PairingQrMatrix, SyncDeviceRole, SyncHomeService, format_pairing_link, sanitize_label,
 };
 
 /// Snapshot of a running home service used to render `H4` CLI summaries and pairing links.
@@ -217,41 +217,92 @@ pub(crate) fn format_code_output_with_style(
 
 /// Formats the output of `horizon home devices`.
 #[must_use]
+#[cfg(test)]
 pub(crate) fn format_devices_output(home_name: &str, devices: &[HomePairedDevice], now_ms: u64) -> String {
+    format_devices_output_with_browser_pictures(home_name, devices, &[], now_ms)
+}
+
+/// Formats the output of `horizon home devices`, appending watched browser panel picture status
+/// only when `browser_pictures` is non-empty.
+#[must_use]
+pub(crate) fn format_devices_output_with_browser_pictures(
+    home_name: &str,
+    devices: &[HomePairedDevice],
+    browser_pictures: &[HomeBrowserPicture],
+    now_ms: u64,
+) -> String {
     let mut out = String::new();
     if devices.is_empty() {
         let _ = writeln!(out, "Devices on {home_name}: none yet");
-        return out;
-    }
-    let online_count = devices.iter().filter(|device| device.online).count();
-    let _ = writeln!(
-        out,
-        "Devices on {home_name} ({} paired · {online_count} online):",
-        devices.len()
-    );
-    out.push('\n');
-    let name_width = devices
-        .iter()
-        .map(|device| device.display_name.chars().count())
-        .max()
-        .unwrap_or(6)
-        .max(6);
-    let id_width = devices
-        .iter()
-        .map(|device| device.device_id.chars().count())
-        .max()
-        .unwrap_or(9)
-        .max(9);
-    for device in devices {
-        let presence = device_presence_label(device, now_ms);
-        let role = role_label(device.role);
+    } else {
+        let online_count = devices.iter().filter(|device| device.online).count();
         let _ = writeln!(
             out,
-            "  {:<name_width$}  {:<id_width$}  {:<14}  {presence}",
-            device.display_name, device.device_id, role
+            "Devices on {home_name} ({} paired · {online_count} online):",
+            devices.len()
         );
+        out.push('\n');
+        let name_width = devices
+            .iter()
+            .map(|device| device.display_name.chars().count())
+            .max()
+            .unwrap_or(6)
+            .max(6);
+        let id_width = devices
+            .iter()
+            .map(|device| device.device_id.chars().count())
+            .max()
+            .unwrap_or(9)
+            .max(9);
+        for device in devices {
+            let presence = device_presence_label(device, now_ms);
+            let role = role_label(device.role);
+            let _ = writeln!(
+                out,
+                "  {:<name_width$}  {:<id_width$}  {:<14}  {presence}",
+                device.display_name, device.device_id, role
+            );
+        }
     }
+    write_browser_pictures_section(&mut out, browser_pictures);
     out
+}
+
+fn write_browser_pictures_section(out: &mut String, browser_pictures: &[HomeBrowserPicture]) {
+    if browser_pictures.is_empty() {
+        return;
+    }
+    out.push('\n');
+    let _ = writeln!(out, "Browser panels watched now:");
+    for pic in browser_pictures {
+        let clean_title = sanitize_label(pic.title(), MAX_LABEL_CHARS);
+        let label = if clean_title.is_empty() {
+            let clean_id = sanitize_label(pic.panel_id(), MAX_LABEL_CHARS);
+            if clean_id.is_empty() {
+                "browser".to_owned()
+            } else {
+                clean_id
+            }
+        } else {
+            clean_title
+        };
+        let watchers = pic.watchers();
+        let unit = if watchers == 1 { "device" } else { "devices" };
+        let format = pic.format().label();
+        // `HomeBrowserPicture` has a reason exactly when its format is JPEG.
+        match pic.jpeg_reason() {
+            Some(reason) => {
+                let _ = writeln!(
+                    out,
+                    "  {label} · {watchers} {unit} · {format} ({})",
+                    reason.description()
+                );
+            }
+            None => {
+                let _ = writeln!(out, "  {label} · {watchers} {unit} · {format}");
+            }
+        }
+    }
 }
 
 #[must_use]
@@ -303,5 +354,73 @@ pub(crate) fn resolve_revoke_target<'a>(
             query: trimmed.to_owned(),
             device_ids: many.iter().map(|device| device.device_id.clone()).collect(),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use horizon_core::sync::HomeJpegReason;
+
+    use super::*;
+
+    fn sample_device() -> HomePairedDevice {
+        HomePairedDevice {
+            device_id: "dev-away-1".into(),
+            display_name: "Laptop".into(),
+            role: SyncDeviceRole::Full,
+            online: true,
+            created_at_ms: 100,
+            last_seen_ms: 999_000,
+        }
+    }
+
+    #[test]
+    fn devices_output_with_zero_one_and_two_browser_panels() {
+        let devices = [sample_device()];
+        let baseline = format_devices_output("cloud-node", &devices, 1_000_000);
+        let with_zero = format_devices_output_with_browser_pictures("cloud-node", &devices, &[], 1_000_000);
+        assert_eq!(with_zero, baseline);
+        assert!(!with_zero.contains("Browser panels watched now:"));
+
+        let one = format_devices_output_with_browser_pictures(
+            "cloud-node",
+            &devices,
+            &[HomeBrowserPicture::h264("br-1", "Horizon Docs", 1)],
+            1_000_000,
+        );
+        assert!(one.starts_with(&baseline));
+        assert!(one.contains("\nBrowser panels watched now:\n  Horizon Docs · 1 device · H.264\n"));
+
+        let two = format_devices_output_with_browser_pictures(
+            "cloud-node",
+            &devices,
+            &[
+                HomeBrowserPicture::h264("br-1", "Horizon Docs", 1),
+                HomeBrowserPicture::jpeg("br-2", "", 2, HomeJpegReason::NotAllWatchersAsked),
+            ],
+            1_000_000,
+        );
+        assert!(two.contains("  Horizon Docs · 1 device · H.264\n"));
+        assert!(two.contains("  br-2 · 2 devices · JPEG (Not every watching device asked for H.264)\n"));
+    }
+
+    #[test]
+    fn devices_output_sanitizes_hostile_browser_panel_titles() {
+        let devices = [sample_device()];
+        let hostile = format!("\x1b[31mEvil\x1b]0;pwn\x07\n\t{}", "A".repeat(MAX_LABEL_CHARS + 40));
+        let rendered = format_devices_output_with_browser_pictures(
+            "cloud-node",
+            &devices,
+            &[HomeBrowserPicture::h264("br-1", hostile, 1)],
+            1_000_000,
+        );
+        assert!(!rendered.contains('\x1b'));
+        assert!(!rendered.contains('\x07'));
+        let line = rendered
+            .lines()
+            .find(|line| line.contains("· 1 device · H.264"))
+            .expect("browser panel line");
+        let label = line.trim().split(" · ").next().expect("label");
+        assert!(label.chars().count() <= MAX_LABEL_CHARS);
     }
 }

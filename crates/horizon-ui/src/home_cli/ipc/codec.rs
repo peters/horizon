@@ -4,7 +4,8 @@ use std::net::{IpAddr, SocketAddr};
 
 use horizon_core::restart_drain::{MAX_DRAIN, MAX_REASON_CHARS, RestartNotice};
 use horizon_core::sync::{
-    HomePairedDevice, HomePairingCode, HomeTailscaleStatus, NetworkProxyStatus, NetworkShareStatus, SyncDeviceRole,
+    BrowserPictureFormat, HomeBrowserPicture, HomeJpegReason, HomePairedDevice, HomePairingCode, HomeTailscaleStatus,
+    MAX_LABEL_CHARS, NetworkProxyStatus, NetworkShareStatus, SyncDeviceRole, sanitize_label,
     sanitize_tailscale_auth_url,
 };
 use serde_json::{Value, json};
@@ -118,14 +119,26 @@ pub(super) fn encode_response(response: &ControlResponse) -> Zeroizing<String> {
         ControlResponse::Devices {
             home_name,
             devices,
+            browser_pictures,
             now_ms,
-        } => json!({
-            "ok": true,
-            "kind": "devices",
-            "home_name": home_name,
-            "devices": devices.iter().map(encode_device).collect::<Vec<_>>(),
-            "now_ms": now_ms,
-        }),
+        } => {
+            let mut map = serde_json::Map::new();
+            map.insert("ok".into(), Value::Bool(true));
+            map.insert("kind".into(), Value::String("devices".into()));
+            map.insert("home_name".into(), Value::String(home_name.clone()));
+            map.insert(
+                "devices".into(),
+                Value::Array(devices.iter().map(encode_device).collect()),
+            );
+            map.insert("now_ms".into(), json!(now_ms));
+            if !browser_pictures.is_empty() {
+                map.insert(
+                    "browser_pictures".into(),
+                    Value::Array(browser_pictures.iter().map(encode_browser_picture).collect()),
+                );
+            }
+            Value::Object(map)
+        }
         ControlResponse::Revoked {
             device_id,
             display_name,
@@ -214,9 +227,11 @@ pub(super) fn decode_response(raw_line: &str) -> Result<ControlResponse, Control
             let home_name = req_str(obj, "home_name")?;
             let now_ms = req_u64(obj, "now_ms")?;
             let devices = decode_devices(obj.get("devices"))?;
+            let browser_pictures = decode_browser_pictures(obj.get("browser_pictures"));
             Ok(ControlResponse::Devices {
                 home_name,
                 devices,
+                browser_pictures,
                 now_ms,
             })
         }
@@ -511,4 +526,244 @@ fn req_u64(obj: &serde_json::Map<String, Value>, key: &str) -> Result<u64, Contr
     obj.get(key)
         .and_then(Value::as_u64)
         .ok_or_else(|| ControlIpcError::Transport(format!("missing integer field '{key}'")))
+}
+
+const MAX_IPC_BROWSER_PICTURES: usize = 256;
+
+fn encode_browser_picture(pic: &HomeBrowserPicture) -> Value {
+    let mut map = serde_json::Map::new();
+    map.insert("panel_id".into(), Value::String(pic.panel_id().to_owned()));
+    if !pic.title().is_empty() {
+        map.insert("title".into(), Value::String(pic.title().to_owned()));
+    }
+    map.insert("watchers".into(), json!(pic.watchers()));
+    map.insert(
+        "format".into(),
+        Value::String(encode_picture_format(pic.format()).into()),
+    );
+    if let Some(reason) = pic.jpeg_reason() {
+        map.insert(
+            "jpeg_reason".into(),
+            Value::String(encode_home_jpeg_reason(reason).into()),
+        );
+    }
+    Value::Object(map)
+}
+
+fn decode_browser_pictures(value: Option<&Value>) -> Vec<HomeBrowserPicture> {
+    let Some(arr) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(arr.len().min(MAX_IPC_BROWSER_PICTURES));
+    for entry in arr.iter().take(MAX_IPC_BROWSER_PICTURES) {
+        if let Some(pic) = decode_browser_picture(entry) {
+            out.push(pic);
+        }
+    }
+    out
+}
+
+fn decode_browser_picture(entry: &Value) -> Option<HomeBrowserPicture> {
+    let obj = entry.as_object()?;
+    let panel_id = sanitize_label(obj.get("panel_id")?.as_str()?, MAX_LABEL_CHARS);
+    let title = match obj.get("title") {
+        None | Some(Value::Null) => String::new(),
+        Some(raw) => sanitize_label(raw.as_str()?, MAX_LABEL_CHARS),
+    };
+    let watchers = u32::try_from(obj.get("watchers")?.as_u64()?).ok()?;
+    match obj.get("format")?.as_str()? {
+        "h264" => Some(HomeBrowserPicture::h264(panel_id, title, watchers)),
+        "jpeg" => {
+            let reason = decode_home_jpeg_reason(obj.get("jpeg_reason")?.as_str()?)?;
+            Some(HomeBrowserPicture::jpeg(panel_id, title, watchers, reason))
+        }
+        _ => None,
+    }
+}
+
+const fn encode_picture_format(format: BrowserPictureFormat) -> &'static str {
+    match format {
+        BrowserPictureFormat::Jpeg => "jpeg",
+        BrowserPictureFormat::H264 => "h264",
+    }
+}
+
+const fn encode_home_jpeg_reason(reason: HomeJpegReason) -> &'static str {
+    match reason {
+        HomeJpegReason::NotAllWatchersAsked => "not_all_watchers_asked",
+        HomeJpegReason::CodecSetting => "codec_setting",
+        HomeJpegReason::LibraryLoading => "library_loading",
+        HomeJpegReason::LibraryFailed => "library_failed",
+        HomeJpegReason::LibraryUnsupported => "library_unsupported",
+        HomeJpegReason::EncoderFailed => "encoder_failed",
+    }
+}
+
+fn decode_home_jpeg_reason(raw: &str) -> Option<HomeJpegReason> {
+    match raw {
+        "not_all_watchers_asked" => Some(HomeJpegReason::NotAllWatchersAsked),
+        "codec_setting" => Some(HomeJpegReason::CodecSetting),
+        "library_loading" => Some(HomeJpegReason::LibraryLoading),
+        "library_failed" => Some(HomeJpegReason::LibraryFailed),
+        "library_unsupported" => Some(HomeJpegReason::LibraryUnsupported),
+        "encoder_failed" => Some(HomeJpegReason::EncoderFailed),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn devices_response_round_trips_browser_pictures_and_omits_when_empty() {
+        let empty = ControlResponse::Devices {
+            home_name: "home-a".into(),
+            devices: Vec::new(),
+            browser_pictures: Vec::new(),
+            now_ms: 42,
+        };
+        let empty_json = encode_response(&empty);
+        let parsed_empty: Value = serde_json::from_str(&empty_json).expect("valid json");
+        assert!(parsed_empty.get("browser_pictures").is_none());
+
+        let populated = ControlResponse::Devices {
+            home_name: "home-a".into(),
+            devices: Vec::new(),
+            browser_pictures: vec![
+                HomeBrowserPicture::h264("br-1", "Docs", 1),
+                HomeBrowserPicture::jpeg("br-2", "App", 2, HomeJpegReason::NotAllWatchersAsked),
+                HomeBrowserPicture::jpeg("br-3", "", 1, HomeJpegReason::CodecSetting),
+                HomeBrowserPicture::jpeg("br-4", "Load", 1, HomeJpegReason::LibraryLoading),
+                HomeBrowserPicture::jpeg("br-5", "Fail", 1, HomeJpegReason::LibraryFailed),
+                HomeBrowserPicture::jpeg("br-6", "Unsup", 1, HomeJpegReason::LibraryUnsupported),
+                HomeBrowserPicture::jpeg("br-7", "Enc", 1, HomeJpegReason::EncoderFailed),
+            ],
+            now_ms: 99,
+        };
+        let raw = encode_response(&populated);
+        let decoded = decode_response(&raw).expect("decode populated");
+        match decoded {
+            ControlResponse::Devices {
+                home_name,
+                devices,
+                browser_pictures,
+                now_ms,
+            } => {
+                assert_eq!(home_name, "home-a");
+                assert!(devices.is_empty());
+                assert_eq!(now_ms, 99);
+                assert_eq!(browser_pictures.len(), 7);
+                assert_eq!(browser_pictures[0], HomeBrowserPicture::h264("br-1", "Docs", 1));
+                assert_eq!(
+                    browser_pictures[1],
+                    HomeBrowserPicture::jpeg("br-2", "App", 2, HomeJpegReason::NotAllWatchersAsked)
+                );
+                assert_eq!(
+                    browser_pictures[6],
+                    HomeBrowserPicture::jpeg("br-7", "Enc", 1, HomeJpegReason::EncoderFailed)
+                );
+            }
+            other => panic!("expected Devices response, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn devices_response_is_compatible_with_older_home_and_older_cli() {
+        // Old home sends no browser_pictures field: new CLI decodes empty list.
+        let legacy_home_wire = r#"{"ok":true,"kind":"devices","home_name":"legacy","devices":[],"now_ms":123}"#;
+        let decoded = decode_response(legacy_home_wire).expect("decode legacy home");
+        match decoded {
+            ControlResponse::Devices {
+                home_name,
+                devices,
+                browser_pictures,
+                now_ms,
+            } => {
+                assert_eq!(home_name, "legacy");
+                assert!(devices.is_empty());
+                assert!(browser_pictures.is_empty());
+                assert_eq!(now_ms, 123);
+            }
+            other => panic!("expected Devices response, got {other:?}"),
+        }
+
+        // New home sends browser_pictures: old CLI (which only reads ok/kind/home_name/devices/now_ms)
+        // still sees every required field unchanged.
+        let new_home_wire = encode_response(&ControlResponse::Devices {
+            home_name: "modern".into(),
+            devices: Vec::new(),
+            browser_pictures: vec![HomeBrowserPicture::h264("br-1", "Docs", 1)],
+            now_ms: 456,
+        });
+        let obj: Value = serde_json::from_str(&new_home_wire).expect("valid json");
+        assert_eq!(obj.get("ok").and_then(Value::as_bool), Some(true));
+        assert_eq!(obj.get("kind").and_then(Value::as_str), Some("devices"));
+        assert_eq!(obj.get("home_name").and_then(Value::as_str), Some("modern"));
+        assert_eq!(obj.get("devices").and_then(Value::as_array).map(Vec::len), Some(0));
+        assert_eq!(obj.get("now_ms").and_then(Value::as_u64), Some(456));
+        assert_eq!(
+            obj.get("browser_pictures").and_then(Value::as_array).map(Vec::len),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn devices_response_skips_unreadable_browser_picture_entries() {
+        let wire = json!({
+            "ok": true,
+            "kind": "devices",
+            "home_name": "newer-home",
+            "devices": [],
+            "browser_pictures": [
+                {
+                    "panel_id": "br-good",
+                    "title": "Docs",
+                    "watchers": 1,
+                    "format": "h264"
+                },
+                {
+                    "panel_id": "br-future-reason",
+                    "title": "App",
+                    "watchers": 2,
+                    "format": "jpeg",
+                    "jpeg_reason": "future_reason"
+                },
+                {
+                    "panel_id": "br-future-format",
+                    "title": "Video",
+                    "watchers": 1,
+                    "format": "av1"
+                },
+                {
+                    "panel_id": "br-missing-watchers",
+                    "format": "h264"
+                },
+                {
+                    "panel_id": "br-wrong-type",
+                    "watchers": "two",
+                    "format": "h264"
+                },
+                123
+            ],
+            "now_ms": 789
+        })
+        .to_string();
+
+        let decoded = decode_response(&wire).expect("newer home entries must not fail devices response");
+        match decoded {
+            ControlResponse::Devices {
+                home_name,
+                devices,
+                browser_pictures,
+                now_ms,
+            } => {
+                assert_eq!(home_name, "newer-home");
+                assert!(devices.is_empty());
+                assert_eq!(now_ms, 789);
+                assert_eq!(browser_pictures, vec![HomeBrowserPicture::h264("br-good", "Docs", 1)]);
+            }
+            other => panic!("expected Devices response, got {other:?}"),
+        }
+    }
 }

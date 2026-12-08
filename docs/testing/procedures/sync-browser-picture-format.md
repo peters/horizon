@@ -14,16 +14,18 @@ owner: peters
 
 This procedure makes sure that `horizon-core` reports the picture format
 (`H.264`, or `JPEG` with a reason in plain English) of mirrored browser panels
-on the away side and on the home side, and that it reports nothing while
+on the away side and on the home side, that `horizon home devices` prints the
+status of the home, and that nothing is reported while
 `BROWSER_VIDEO_ADVERTISED` is `false`.
 
 ## 2. Applicability
 
-- Candidate: commits that include `SYNC-126` and `SYNC-127`.
+- Candidate: commits that include `SYNC-126`, `SYNC-127` and `SYNC-128`.
 - Platforms: Linux and macOS (automated unit and loopback integration tests, no
   network access, no real `OpenH264` download).
 - Note on the compile-time switch: while `BROWSER_VIDEO_ADVERTISED` is `false`,
-  every public status getter returns `None` or an empty list. The tests below
+  every public status getter returns `None` or an empty list and the output of
+  `horizon home devices` does not change. The tests below
   use the internal test seams to turn the status on. A later pull request turns
   the switch on and adds the steps for the user interface and for two machines.
 - This procedure does not test: the status in a user interface, a real
@@ -83,9 +85,24 @@ on the away side and on the home side, and that it reports nothing while
    arrive with unchanged status, and clearing on unwatch, publisher stop, and
    hub disconnect.
 
+### 5.4 BRPIC-04 - Home CLI output and compatibility
+
+1. Run:
+
+   ```bash
+   cargo nextest run -p horizon-ui -- home_cli::ipc::codec::tests home_cli::format::tests
+   ```
+
+   Result: All tests pass. They show that the answer to `horizon home devices`
+   keeps its `browser_pictures` list through encode and decode, that a home
+   without the list and a CLI that does not know the list still work together,
+   that the CLI skips an entry that it cannot read and keeps the others, that
+   the output is correct for zero, one and two panels, and that the CLI removes
+   escape sequences from a page title and limits its length.
+
 ## 6. Pass criteria
 
-- `BRPIC-01` through `BRPIC-03` all pass with zero failures.
+- `BRPIC-01` through `BRPIC-04` all pass with zero failures.
 - `./scripts/check-maintainability.sh` passes.
 
 ## 7. Cleanup
