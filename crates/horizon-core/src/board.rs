@@ -10,8 +10,9 @@ pub use arrangement::{
 };
 use shutdown::FORCED_BROWSER_SHUTDOWN_WAIT;
 pub use shutdown::{ForcedBrowserShutdownStatus, OrphanedRemoteHold, ShutdownProgress};
+pub use workspaces::{MAX_PENDING_RECENT_FOLDER_EVENTS, RecentFolderEvent};
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
@@ -105,6 +106,7 @@ pub struct Board {
     /// OSC 52 copies terminal panels made, collected every output pass so a
     /// copy is never tied to the pass that observed activity.
     pending_clipboard_writes: Vec<crate::terminal::ClipboardWrite>,
+    pending_recent_folder_events: VecDeque<RecentFolderEvent>,
     /// Providers of remote sessions whose teardown finished without the
     /// driver establishing the release. Each entry keeps counting against
     /// that provider's `max_sessions` for the rest of this run, independent
@@ -152,6 +154,7 @@ impl Board {
             thread_marks: crate::thread_list::ThreadMarks::default(),
             retired_browser_shutdown_signals: Vec::new(),
             pending_clipboard_writes: Vec::new(),
+            pending_recent_folder_events: VecDeque::new(),
             unreleased_remote_holds: Vec::new(),
             retained_empty_workspaces: HashSet::new(),
             hidden_for_disposal: HashSet::new(),
@@ -352,6 +355,7 @@ impl Board {
         if let Some(workspace) = self.workspace_mut(workspace_id) {
             workspace.cwd = Some(directory.to_path_buf());
         }
+        self.push_recent_folder_event(RecentFolderEvent::Used(directory.to_path_buf()));
         for panel in &mut self.panels {
             if panel.workspace_id == workspace_id {
                 panel.follow_workspace_directory(previous.as_deref(), directory);

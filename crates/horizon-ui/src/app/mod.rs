@@ -357,6 +357,7 @@ pub struct HorizonApp {
     press_frame: press_frame::PressFrame,
     pending_preset_pick: Option<(Option<WorkspaceId>, [f32; 2], std::time::Instant)>,
     dir_picker: Option<DirPicker>,
+    recent_folders: horizon_core::recent_folders::RecentFoldersWorker,
     command_palette: Option<CommandPalette>,
     search_overlay: Option<SearchOverlay>,
     action_commands_cache: Vec<CommandEntry>,

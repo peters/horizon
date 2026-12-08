@@ -11,6 +11,29 @@ use super::PresetPickerAction;
 use super::support::{preset_panel_options, preset_picker_heading, render_grouped_preset_rows};
 
 impl HorizonApp {
+    pub(in crate::app) fn flush_recent_folder_events(&mut self) {
+        let events = self.board.take_recent_folder_events();
+        if events.is_empty() {
+            return;
+        }
+        let persistent = self.active_session.as_ref().is_some_and(|session| session.persistent);
+        if !persistent {
+            return;
+        }
+        let now_secs = horizon_core::recent_folders::current_unix_secs();
+        for event in events {
+            match event {
+                horizon_core::RecentFolderEvent::Used(path) => {
+                    let name = horizon_core::recent_folders::folder_display_name(&path);
+                    self.recent_folders.record(path, name, now_secs);
+                }
+                horizon_core::RecentFolderEvent::Closed(path) => {
+                    self.recent_folders.refresh(path, now_secs);
+                }
+            }
+        }
+    }
+
     pub(in crate::app) fn preset_picker_rect(&self, ctx: &Context) -> Option<Rect> {
         self.pending_preset_pick?;
         ctx.memory(|memory| memory.area_rect(Id::unique("canvas_preset_picker")))
@@ -94,6 +117,7 @@ impl HorizonApp {
                 }
             }
         }
+        self.flush_recent_folder_events();
         self.mark_runtime_dirty();
     }
 

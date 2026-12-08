@@ -548,6 +548,10 @@ guarantee that the code gives, and what the code does not guarantee.
   - Does not guarantee: built-in `wss://` TLS without an external tunnel,
     isolation against another local process of the same OS user, or authenticity
     beyond what the configured hub publishes.
+- [`recent-folders`](trust-boundaries/recent-folders.md)
+  - Untrusted: `recent-folders.json` in the active Horizon data folder and every `.git` or `.git/HEAD` file inside a recent folder.
+  - Guarantees: all reads, writes, canonicalizations, existence checks, and `HEAD` reads run on `RecentFoldersWorker` off the UI thread; `recent-folders.json` uses `O_NOFOLLOW | O_NONBLOCK`, owner-only `0600` checks, `deny_unknown_fields`, atomic `0600` writes, a `256` KiB read cap (`MAX_RECENT_FOLDERS_BYTES`), and a `50`-entry cap (`MAX_RECENT_FOLDERS`); `--ephemeral` runs never read or write disk; `Board` buffers at most `64` pending events (`MAX_PENDING_RECENT_FOLDER_EVENTS`) with duplicate merging; `.git` and `HEAD` reads refuse symlinks, pipes, and devices, allow one `gitdir:` step, cap reads at `4` KiB (`MAX_GIT_HEAD_BYTES`), and never start `git`.
+  - Does not guarantee: protection against another local process of the same OS user, non-Unix path-swap TOCTOU, or a hanging network mount behind a worktree `gitdir:`.
 - [`window-wake`](trust-boundaries/window-wake.md)
   - Untrusted: every file and JSON field in `<home>/runtime/window-wake/`.
   - Guarantees: only `version = 1`, `verb = "show"`, and `requested_at_millis`
