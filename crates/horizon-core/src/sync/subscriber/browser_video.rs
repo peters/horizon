@@ -204,6 +204,7 @@ impl LastStatusLibrary {
 pub(super) struct SessionBrowserVideo {
     advertised: bool,
     hub_supported: bool,
+    watched_panels: HashSet<PanelKey>,
     panels: HashMap<PanelKey, PanelVideoState>,
     key_frames: HashMap<PanelKey, KeyFrameEpochState>,
     last_decoded_format: HashMap<PanelKey, BrowserPictureFormat>,
@@ -216,6 +217,7 @@ impl SessionBrowserVideo {
         Self {
             advertised,
             hub_supported,
+            watched_panels: HashSet::new(),
             panels: HashMap::new(),
             key_frames: HashMap::new(),
             last_decoded_format: HashMap::new(),
@@ -266,16 +268,13 @@ impl SessionBrowserVideo {
         raw_targets: &[BrowserWatchTarget],
     ) -> BrowserWatch {
         runtime.request_library_if_needed(!raw_targets.is_empty());
-        let watched: HashSet<(&str, &str)> = raw_targets
-            .iter()
-            .map(|t| (t.node_id.as_str(), t.panel_id.as_str()))
-            .collect();
-        self.panels
-            .retain(|k, _| watched.contains(&(k.0.as_str(), k.1.as_str())));
-        self.last_decoded_format
-            .retain(|k, _| watched.contains(&(k.0.as_str(), k.1.as_str())));
+        self.watched_panels.clear();
+        self.watched_panels
+            .extend(raw_targets.iter().map(|t| (t.node_id.clone(), t.panel_id.clone())));
+        self.panels.retain(|k, _| self.watched_panels.contains(k));
+        self.last_decoded_format.retain(|k, _| self.watched_panels.contains(k));
         for (k, kf) in &mut self.key_frames {
-            if !watched.contains(&(k.0.as_str(), k.1.as_str())) {
+            if !self.watched_panels.contains(k) {
                 kf.on_unwatched();
             }
         }
@@ -370,6 +369,7 @@ impl SessionBrowserVideo {
         now: Instant,
     ) {
         let key = (frame.node_id.clone(), frame.panel_id.clone());
+        let watched = self.watched_panels.contains(&key);
         match BrowserFrameFormat::try_from(frame.format).ok() {
             Some(BrowserFrameFormat::Jpeg) => {
                 self.panels.remove(&key);
@@ -384,8 +384,10 @@ impl SessionBrowserVideo {
                 let existing = existing_arc.as_deref().map(|f| (f.width, f.height, f.rgb.as_slice()));
                 if let Some((w, h, rgb)) = decode_browser_frame_rgb(frame, existing) {
                     apply_decoded_rgb_to_handles(handles, w, h, rgb);
-                    self.last_decoded_format.insert(key.clone(), BrowserPictureFormat::Jpeg);
-                    apply_picture_to_handles(handles, self.panel_picture(runtime, &key));
+                    if watched {
+                        self.last_decoded_format.insert(key.clone(), BrowserPictureFormat::Jpeg);
+                        apply_picture_to_handles(handles, self.panel_picture(runtime, &key));
+                    }
                 }
             }
             Some(BrowserFrameFormat::H264) => {
@@ -412,8 +414,10 @@ impl SessionBrowserVideo {
                             kf.on_key_frame_decoded();
                         }
                         apply_decoded_rgb_to_handles(handles, decoded.width, decoded.height, decoded.rgb);
-                        self.last_decoded_format.insert(key.clone(), BrowserPictureFormat::H264);
-                        apply_picture_to_handles(handles, self.panel_picture(runtime, &key));
+                        if watched {
+                            self.last_decoded_format.insert(key.clone(), BrowserPictureFormat::H264);
+                            apply_picture_to_handles(handles, self.panel_picture(runtime, &key));
+                        }
                     }
                     H264DecodeOutcome::NoPictureYet => {
                         if frame.key_frame
@@ -439,7 +443,9 @@ impl SessionBrowserVideo {
                             runtime.library.mark_failed(&err.to_string());
                             self.panels.clear();
                             self.last_decoded_format.clear();
-                            apply_picture_to_handles(handles, self.panel_picture(runtime, &key));
+                            if watched {
+                                apply_picture_to_handles(handles, self.panel_picture(runtime, &key));
+                            }
                         } else if self.key_frames.entry(key).or_default().request(now) {
                             self.watch_dirty = true;
                         }
@@ -1740,5 +1746,142 @@ mod tests {
             live_handle.picture() == Some(AwayBrowserPicture::jpeg(AwayJpegReason::LibraryFailed))
         }));
         assert!(sub.shutdown(Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn late_frames_after_unwatch_do_not_write_status_or_pollute_rewatch() {
+        use crate::sync::browser::AwayBrowserPicture;
+
+        let key = ("node-a".to_string(), "br-1".to_string());
+        let targets = [watch_target("br-1")];
+        let handle = test_handle();
+        let mirrors = [(key, vec![handle.clone()])];
+        let now = Instant::now();
+
+        let ready_lib = Arc::new(DeviceVideoLibraryManager::ready_for_test(None));
+        let factory = FakeDecoderFactory::new([
+            FakeReply::Frame([10, 20, 30]),
+            FakeReply::Frame([40, 50, 60]),
+            FakeReply::Error,
+            FakeReply::Error,
+            FakeReply::Error,
+        ]);
+        let rt = BrowserVideoRuntime::with_test_factory(true, true, Arc::clone(&ready_lib), Some(factory));
+        let mut session = SessionBrowserVideo::new(true, true);
+
+        // Watch and decode an H.264 frame.
+        let _ = session.prepare_browser_watch(&rt, &targets);
+        session.sync_watch_pictures(&rt, &targets, &mirrors);
+        session.decode_browser_frame(&rt, &h264_frame("br-1", 1, 1, true), std::slice::from_ref(&handle), now);
+        assert_eq!(handle.picture(), Some(AwayBrowserPicture::h264()));
+        let seq_after_watched = handle.frame_slot().latest().expect("watched h264").seq;
+
+        // Unwatch clears the status.
+        let _ = session.prepare_browser_watch(&rt, &[]);
+        session.sync_watch_pictures(&rt, &[], &mirrors);
+        assert_eq!(handle.picture(), None);
+
+        // Late H.264 frame still decodes into the slot but leaves status None.
+        session.decode_browser_frame(&rt, &h264_frame("br-1", 2, 2, true), std::slice::from_ref(&handle), now);
+        assert_eq!(handle.picture(), None);
+        let seq_after_late_h264 = handle.frame_slot().latest().expect("late h264").seq;
+        assert!(seq_after_late_h264 > seq_after_watched);
+
+        // Late JPEG frame still decodes into the slot but leaves status None and does not record Jpeg.
+        session.decode_browser_frame(
+            &rt,
+            &jpeg_frame("br-1", 3, [20, 40, 60]),
+            std::slice::from_ref(&handle),
+            now,
+        );
+        assert_eq!(handle.picture(), None);
+        assert!(handle.frame_slot().latest().expect("late jpeg").seq > seq_after_late_h264);
+
+        // Re-watching before any new picture must show the asked format (H.264), not HomeSendsJpeg.
+        let _ = session.prepare_browser_watch(&rt, &targets);
+        session.sync_watch_pictures(&rt, &targets, &mirrors);
+        assert_eq!(handle.picture(), Some(AwayBrowserPicture::h264()));
+
+        // Unwatch again; three decode failures mark the library failed without writing status to the unwatched panel.
+        let _ = session.prepare_browser_watch(&rt, &[]);
+        session.sync_watch_pictures(&rt, &[], &mirrors);
+        assert_eq!(handle.picture(), None);
+        for rev in 4..7 {
+            session.decode_browser_frame(
+                &rt,
+                &h264_frame("br-1", rev, 3, true),
+                std::slice::from_ref(&handle),
+                now,
+            );
+        }
+        assert!(matches!(ready_lib.state(), DeviceVideoLibraryState::Failed(_)));
+        assert_eq!(handle.picture(), None);
+    }
+
+    #[test]
+    fn frame_for_unwatched_panel_leaves_watched_and_unwatched_statuses_unchanged() {
+        use crate::sync::browser::{AwayBrowserPicture, AwayJpegReason};
+
+        let key1 = ("node-a".to_string(), "br-1".to_string());
+        let key2 = ("node-a".to_string(), "br-2".to_string());
+        let targets = [watch_target("br-1")];
+        let handle1 = test_handle();
+        let handle2 = test_handle();
+        let mirrors = [(key1, vec![handle1.clone()]), (key2, vec![handle2.clone()])];
+        let now = Instant::now();
+
+        let ready_lib = Arc::new(DeviceVideoLibraryManager::ready_for_test(None));
+        let factory = FakeDecoderFactory::new([FakeReply::Frame([10, 20, 30]), FakeReply::Frame([40, 50, 60])]);
+        let rt = BrowserVideoRuntime::with_test_factory(true, true, ready_lib, Some(factory));
+        let mut session = SessionBrowserVideo::new(true, true);
+
+        let _ = session.prepare_browser_watch(&rt, &targets);
+        session.sync_watch_pictures(&rt, &targets, &mirrors);
+        assert_eq!(handle1.picture(), Some(AwayBrowserPicture::h264()));
+        assert_eq!(handle2.picture(), None);
+
+        // Late H.264 and JPEG frames for unwatched br-2 leave both handles unchanged.
+        session.decode_browser_frame(
+            &rt,
+            &h264_frame("br-2", 1, 1, true),
+            std::slice::from_ref(&handle2),
+            now,
+        );
+        assert_eq!(handle1.picture(), Some(AwayBrowserPicture::h264()));
+        assert_eq!(handle2.picture(), None);
+
+        session.decode_browser_frame(
+            &rt,
+            &jpeg_frame("br-2", 2, [20, 40, 60]),
+            std::slice::from_ref(&handle2),
+            now,
+        );
+        assert_eq!(handle1.picture(), Some(AwayBrowserPicture::h264()));
+        assert_eq!(handle2.picture(), None);
+
+        // Watched br-1 updates to HomeSendsJpeg, and another frame for unwatched br-2 leaves both unchanged.
+        session.decode_browser_frame(
+            &rt,
+            &jpeg_frame("br-1", 3, [50, 60, 70]),
+            std::slice::from_ref(&handle1),
+            now,
+        );
+        assert_eq!(
+            handle1.picture(),
+            Some(AwayBrowserPicture::jpeg(AwayJpegReason::HomeSendsJpeg))
+        );
+        assert_eq!(handle2.picture(), None);
+
+        session.decode_browser_frame(
+            &rt,
+            &h264_frame("br-2", 4, 2, true),
+            std::slice::from_ref(&handle2),
+            now,
+        );
+        assert_eq!(
+            handle1.picture(),
+            Some(AwayBrowserPicture::jpeg(AwayJpegReason::HomeSendsJpeg))
+        );
+        assert_eq!(handle2.picture(), None);
     }
 }

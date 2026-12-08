@@ -510,6 +510,8 @@ codec setting check.
   `HomeSendsJpeg`). Before the first frame of a connection it reflects the
   format asked in `prepare_browser_watch`; after a decoded frame it reflects
   that frame's format. Unwatching, disconnect, or capability change clears it.
+  A frame for a panel that is not watched does not set a status or record a
+  decoded format.
   The away device does **not** know why the home did not offer `browser-video-v1`
   or why the home sent JPEG while the away device asked for H.264 (for example,
   another watcher asking for JPEG, or a home encoder failure).

@@ -59,13 +59,15 @@ on the away side and on the home side, and that it reports nothing while
 1. Run:
 
    ```bash
-   cargo nextest run -p horizon-core -- away_picture_status_covers_every_reason_and_switch_off away_picture_status_tracks_format_transitions_unwatch_and_decode_failures
+   cargo nextest run -p horizon-core -- away_picture_status_covers_every_reason_and_switch_off away_picture_status_tracks_format_transitions_unwatch_and_decode_failures away_picture_status_updates_when_library_fails_without_frame_or_watch_change late_frames_after_unwatch_do_not_write_status_or_pollute_rewatch frame_for_unwatched_panel_leaves_watched_and_unwatched_statuses_unchanged
    ```
 
-   Result: The test passes, proving every `AwayJpegReason`, `H.264 -> JPEG -> H.264`
-   transitions, clearing on unwatch, `LibraryFailed` and `capabilities_are_stale`
-   after three decode errors, and `None` when `BROWSER_VIDEO_ADVERTISED` is
-   `false`.
+   Result: All five tests pass, proving every `AwayJpegReason`,
+   `H.264 -> JPEG -> H.264` transitions, clearing on unwatch, `LibraryFailed`
+   and `capabilities_are_stale` after three decode errors, status refresh on a
+   library state change without a watch change or inbound frame, no status write
+   or recorded format when a late frame arrives for an unwatched panel, and
+   `None` when `BROWSER_VIDEO_ADVERTISED` is `false`.
 
 ### 5.3 BRPIC-03 - Home-side exporter and publisher snapshot status
 
