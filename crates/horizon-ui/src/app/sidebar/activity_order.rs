@@ -472,7 +472,7 @@ fn paint_chevron(painter: &Painter, center: Pos2, open: bool, color: Color32) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use egui::epaint::Shape;
     use horizon_core::{
@@ -529,18 +529,6 @@ mod tests {
             },
         ];
         run_sidebar(ctx, app, events);
-    }
-
-    fn wait_for_settings_save(app: &HorizonApp) {
-        let store_path = ConfigStore::resolve(&app.config_path).path().to_path_buf();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            if store_path.is_file() {
-                std::thread::sleep(Duration::from_millis(50));
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
     }
 
     fn add_panel_at(app: &mut HorizonApp, ws: horizon_core::WorkspaceId, name: &str, launched_at_millis: i64) {
@@ -649,7 +637,7 @@ mod tests {
             app.template_config.features.sidebar_workspace_order,
             SidebarWorkspaceOrder::Manual
         );
-        wait_for_settings_save(&app);
+        app.wait_for_settings_io();
 
         let manual = run_sidebar(&ctx, &mut app, Vec::new());
         let manual_texts = drawn_texts(&manual);

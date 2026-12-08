@@ -12,11 +12,16 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
 
 use crate::config::Config;
 use crate::error::{Error, Result};
+
+/// How long a connection waits for a lock held by the other settings
+/// connection before it reports `SQLITE_BUSY`.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 mod schema;
 mod sections;
@@ -161,9 +166,13 @@ impl ConfigStore {
     pub fn save(&self, config: &Config, mirror_sha256: Option<&str>) -> Result<()> {
         let rows = sections::encode(config)?;
         let mut connection = self.open_for_write()?;
+        // Exclusive + transactional schema creation prevents a concurrent
+        // reader from seeing newly created empty tables without a schema
+        // version row before the first save commits.
         let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .transaction_with_behavior(TransactionBehavior::Exclusive)
             .map_err(|error| state_error(&error))?;
+        schema::create(&transaction)?;
         let now = unix_millis();
         {
             let mut upsert = transaction
@@ -199,6 +208,7 @@ impl ConfigStore {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
         .map_err(reason)?;
+        connection.busy_timeout(BUSY_TIMEOUT).map_err(reason)?;
         let version = meta(&connection, META_SCHEMA_VERSION)?;
         match version {
             Some(version) if version == SETTINGS_SCHEMA_VERSION.to_string() => {}
@@ -234,12 +244,14 @@ impl ConfigStore {
             std::fs::create_dir_all(parent)?;
         }
         let connection = Connection::open(&self.path).map_err(|error| state_error(&error))?;
+        connection
+            .busy_timeout(BUSY_TIMEOUT)
+            .map_err(|error| state_error(&error))?;
         // One file at rest: the default rollback journal is removed at each
         // commit, so a copy of the store while Horizon does not run is whole.
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(|error| state_error(&error))?;
-        schema::create(&connection)?;
         Ok(connection)
     }
 }

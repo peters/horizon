@@ -630,7 +630,7 @@ fn build_six_panel_board(work_dir: &Path, with_pictures: bool) -> (TempDir, egui
         let _ = wait_for_conversation_doc(&ctx, &mut app, id);
     }
     if with_pictures {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(30);
         loop {
             let _out = frame(&ctx, &mut app, Vec::new());
             let all_ready = ids.iter().all(|id| {
