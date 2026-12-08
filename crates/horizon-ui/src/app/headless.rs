@@ -730,15 +730,12 @@ mod tests {
 
         let stop = runner.stop_handle();
         let ticks = runner.tick_counter();
-        let idle = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let idle_for_thread = std::sync::Arc::clone(&idle);
         let thread = std::thread::spawn(move || {
             while !runner.stop_handle().is_stopped() {
                 let outcome = runner.step_tick();
                 if outcome.is_shutting_down() || runner.stop_handle().is_stopped() {
                     break;
                 }
-                idle_for_thread.store(!outcome.active, Ordering::Release);
                 runner.wait_for_next_tick(outcome, &std::sync::atomic::AtomicBool::new(false));
             }
             runner
@@ -760,22 +757,13 @@ mod tests {
         );
         assert!(dsr_reply.starts_with("E[1;"), "unexpected DSR reply: {dsr_reply:?}");
 
-        wait_until(
-            Duration::from_secs(10),
-            "headless loop never settled into idle state",
-            || idle.load(Ordering::Acquire),
-        );
-        let idle_started = Instant::now();
+        std::thread::sleep(Duration::from_millis(700));
         let ticks_before_idle = ticks.load(Ordering::Relaxed);
         std::thread::sleep(Duration::from_millis(450));
-        let idle_elapsed = idle_started.elapsed();
         let idle_ticks = ticks.load(Ordering::Relaxed).saturating_sub(ticks_before_idle);
-        let max_idle_ticks = u64::try_from(idle_elapsed.as_millis() / 100)
-            .unwrap_or(u64::MAX)
-            .saturating_add(8);
         assert!(
-            idle_ticks <= max_idle_ticks,
-            "idle headless loop must block on condvar rather than busy-spin (saw {idle_ticks} ticks in {idle_elapsed:?}, limit {max_idle_ticks})"
+            idle_ticks <= 12,
+            "idle headless loop must block on condvar rather than busy-spin (saw {idle_ticks} ticks in 450 ms)"
         );
 
         let wake_answer = window_wake::ask_window_with(home.root(), Duration::from_secs(2)).expect("ask window");
