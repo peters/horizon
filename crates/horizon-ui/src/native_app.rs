@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::{AppCreator, EframeWinitApplication, NativeOptions, UserEvent};
 use winit::application::ApplicationHandler;
@@ -10,6 +11,8 @@ use super::input::{ExtraModifiers, ObservedKeyboardInputs};
 
 #[cfg(target_os = "linux")]
 mod pinch;
+#[cfg(unix)]
+pub(crate) mod signal;
 #[cfg(target_os = "linux")]
 mod transfer;
 
@@ -22,10 +25,29 @@ pub(crate) fn run_native_with_keyboard_observer(
 ) -> eframe::Result {
     let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
     event_loop.set_control_flow(ControlFlow::Poll);
+    let signal_shutdown_requested = Arc::new(AtomicBool::new(false));
+    #[cfg(unix)]
+    let _signal_watcher = {
+        let signal_proxy = event_loop.create_proxy();
+        match signal::TerminationSignalWatcher::start(Arc::clone(&signal_shutdown_requested), move || {
+            let _ = signal_proxy.send_event(crate::app::wake_event(crate::app::SIGNAL_SHUTDOWN_WAKE_PASS));
+        }) {
+            Ok(watcher) => Some(watcher),
+            Err(error) => {
+                tracing::warn!(%error, "desktop termination signal watcher unavailable");
+                None
+            }
+        }
+    };
     device_requests.start_watcher(event_loop.create_proxy());
 
     let eframe_app = eframe::create_native(app_name, native_options, app_creator, &event_loop);
-    let mut app = KeyboardAwareApp::new(eframe_app, observed_keyboard_inputs, device_requests);
+    let mut app = KeyboardAwareApp::new(
+        eframe_app,
+        observed_keyboard_inputs,
+        device_requests,
+        signal_shutdown_requested,
+    );
     #[cfg(target_os = "linux")]
     {
         use winit::platform::wayland::EventLoopExtWayland as _;
@@ -72,6 +94,8 @@ struct KeyboardAwareApp<'app> {
     transfer_worker: Option<transfer::TransferWorker>,
 
     native_window_liveness: NativeWindowLiveness,
+    signal_shutdown_requested: Arc<AtomicBool>,
+    signal_exit_issued: bool,
     input_latency: crate::desktop_profile::InputLatency,
     // `pinch` borrows the platform display through raw FFI, so it must be
     // declared before `display_handle`: fields drop in declaration order, and
@@ -88,6 +112,7 @@ impl<'app> KeyboardAwareApp<'app> {
         inner: EframeWinitApplication<'app>,
         observed_keyboard_inputs: ObservedKeyboardInputs,
         device_requests: Arc<DeviceRequestBridge>,
+        signal_shutdown_requested: Arc<AtomicBool>,
     ) -> Self {
         Self {
             inner,
@@ -103,12 +128,26 @@ impl<'app> KeyboardAwareApp<'app> {
             #[cfg(target_os = "linux")]
             transfer_worker: None,
             native_window_liveness: NativeWindowLiveness::default(),
+            signal_shutdown_requested,
+            signal_exit_issued: false,
             input_latency: crate::desktop_profile::InputLatency::default(),
             #[cfg(target_os = "linux")]
             pinch: None,
             #[cfg(target_os = "linux")]
             display_handle: None,
         }
+    }
+
+    fn maybe_exit_for_signal(&mut self, event_loop: &ActiveEventLoop) -> bool {
+        if !self.signal_shutdown_requested.load(Ordering::Acquire) {
+            return false;
+        }
+        if !self.signal_exit_issued {
+            self.signal_exit_issued = true;
+            tracing::info!("termination signal received; exiting desktop event loop");
+            event_loop.exit();
+        }
+        true
     }
 }
 
@@ -242,7 +281,7 @@ impl KeyboardAwareApp<'_> {
 
 impl ApplicationHandler<UserEvent> for KeyboardAwareApp<'_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.native_window_liveness.is_root_destroyed() {
+        if self.maybe_exit_for_signal(event_loop) || self.native_window_liveness.is_root_destroyed() {
             return;
         }
         self.inner.resumed(event_loop);
@@ -356,7 +395,7 @@ impl ApplicationHandler<UserEvent> for KeyboardAwareApp<'_> {
     }
 
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: winit::event::StartCause) {
-        if self.native_window_liveness.is_root_destroyed() {
+        if self.maybe_exit_for_signal(event_loop) || self.native_window_liveness.is_root_destroyed() {
             return;
         }
         self.inner.new_events(event_loop, cause);
@@ -364,7 +403,12 @@ impl ApplicationHandler<UserEvent> for KeyboardAwareApp<'_> {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         let _timing = crate::desktop_profile::operation("native_user_event");
-        if self.native_window_liveness.is_root_destroyed() {
+        #[cfg(unix)]
+        if crate::app::is_wake(&event, crate::app::SIGNAL_SHUTDOWN_WAKE_PASS) {
+            let _ = self.maybe_exit_for_signal(event_loop);
+            return;
+        }
+        if self.maybe_exit_for_signal(event_loop) || self.native_window_liveness.is_root_destroyed() {
             return;
         }
         #[cfg(target_os = "linux")]
@@ -396,7 +440,7 @@ impl ApplicationHandler<UserEvent> for KeyboardAwareApp<'_> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if self.native_window_liveness.is_root_destroyed() {
+        if self.maybe_exit_for_signal(event_loop) || self.native_window_liveness.is_root_destroyed() {
             return;
         }
         #[cfg(target_os = "linux")]

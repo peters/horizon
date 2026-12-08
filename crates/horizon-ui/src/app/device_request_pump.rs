@@ -30,6 +30,11 @@ pub(crate) const DEVICE_QUEUE_WAKE_PASS: u64 = u64::MAX;
 /// eframe's 250 ms repaint fallback.
 pub(crate) const TERMINAL_WAKE_PASS: u64 = u64::MAX - 1;
 
+/// Pass number for a Unix termination signal (`SIGTERM` or `SIGINT`) that asks
+/// the desktop event loop to exit through `exiting` / `on_exit`.
+#[cfg(unix)]
+pub(crate) const SIGNAL_SHUTDOWN_WAKE_PASS: u64 = u64::MAX - 2;
+
 const IDLE_WAIT: Duration = Duration::from_millis(100);
 const PENDING_WAIT: Duration = Duration::from_millis(50);
 const PERSIST_WAIT_MIN: Duration = Duration::from_millis(200);
@@ -336,7 +341,7 @@ impl eframe::App for BridgeApp {
     }
 }
 
-fn wake_event(pass: u64) -> UserEvent {
+pub(crate) fn wake_event(pass: u64) -> UserEvent {
     UserEvent::RequestRepaint {
         viewport_id: ViewportId::ROOT,
         when: Instant::now(),
