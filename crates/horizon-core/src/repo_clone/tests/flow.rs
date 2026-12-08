@@ -7,7 +7,7 @@ use crate::repo_clone::flow::{
     CloneEffect, CloneStep, CloneStepEvent, ConfirmAction, DestinationCheckState, GitHubSectionStatus, MAX_GITHUB_ROWS,
     can_retry_clone_error, choose_clone_root, clone_error_line, clone_root_from_destination, confirm_action_label,
     default_clone_destination, destination_reason, github_section_rows, github_section_status, pasted_clone_row,
-    progress_label, same_clone_source, same_remote_repo, source_matches_remote, step_title,
+    progress_label, same_clone_source, same_remote_repo, source_matches_remote, step_title, suggested_clone_root,
 };
 use crate::repo_clone::{
     CloneError, CloneEvent, ClonePhase, CloneProgress, CloneSource, CloneTransport, DestinationError, DestinationState,
@@ -807,33 +807,36 @@ fn clone_root_choice_prefers_last_clone_root_else_suggest_clone_root() {
         },
     ];
 
+    // The suggestion reads the file system, so it is a separate call for a worker thread.
+    let suggested = suggested_clone_root(&checkouts, home);
+    assert_eq!(suggested, home.join("code"));
+    // Without local checkouts, the suggestion is an existing standard folder below home.
+    assert_eq!(suggested_clone_root(&[], home), github_dir);
+
     // (a) When a previous clone happened in this run, its parent folder wins.
     let last_root = home.join("custom-clones");
-    assert_eq!(choose_clone_root(Some(&last_root), &checkouts, home), last_root);
+    assert_eq!(choose_clone_root(Some(&last_root), &suggested), last_root);
 
     // Relative or empty last_clone_root is ignored.
     assert_eq!(
-        choose_clone_root(Some(Path::new("relative/dir")), &checkouts, home),
-        home.join("code")
+        choose_clone_root(Some(Path::new("relative/dir")), &suggested),
+        suggested
     );
-    assert_eq!(
-        choose_clone_root(Some(Path::new("")), &checkouts, home),
-        home.join("code")
-    );
+    assert_eq!(choose_clone_root(Some(Path::new("")), &suggested), suggested);
 
-    // (b) Without last_clone_root, falls back to suggest_clone_root from local checkouts.
-    assert_eq!(choose_clone_root(None, &checkouts, home), home.join("code"));
-
-    // Without local checkouts, falls back to existing candidate directory under home.
-    assert_eq!(choose_clone_root(None, &[], home), github_dir);
+    // (b) Without last_clone_root, the result is the suggestion. The choice reads no folder:
+    // a suggestion that does not exist on disk is given back as it is.
+    assert_eq!(choose_clone_root(None, &suggested), suggested);
+    let absent = home.join("not-on-disk");
+    assert_eq!(choose_clone_root(None, &absent), absent);
 
     let source = sample_source("github.com", "acme", "parking-web", CloneTransport::Https);
     assert_eq!(
-        default_clone_destination(&source, Some(&last_root), &checkouts, home),
+        default_clone_destination(&source, Some(&last_root), &suggested),
         last_root.join("parking-web")
     );
 
-    let (step, effect) = CloneStep::start_confirm_for_root(source.clone(), Some(&last_root), &checkouts, home);
+    let (step, effect) = CloneStep::start_confirm_for_root(source.clone(), Some(&last_root), &suggested);
     assert_eq!(effect, CloneEffect::CheckDestination(last_root.join("parking-web")));
     assert_eq!(
         step,

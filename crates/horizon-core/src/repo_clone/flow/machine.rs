@@ -3,8 +3,6 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::dir_search::Checkout;
-
 use super::super::child::sanitize_untrusted_text;
 use super::super::destination::{DestinationError, DestinationState};
 use super::super::job::{CloneError, CloneEvent, ClonePhase, CloneProgress};
@@ -119,10 +117,9 @@ impl CloneStep {
     pub fn start_confirm_for_root(
         source: CloneSource,
         last_clone_root: Option<&Path>,
-        local_checkouts: &[Checkout],
-        home: &Path,
+        suggested_root: &Path,
     ) -> (Self, CloneEffect) {
-        let destination = default_clone_destination(&source, last_clone_root, local_checkouts, home);
+        let destination = default_clone_destination(&source, last_clone_root, suggested_root);
         Self::start_confirm(source, destination)
     }
 

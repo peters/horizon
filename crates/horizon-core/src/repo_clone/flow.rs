@@ -3,7 +3,8 @@
 //!
 //! This module computes GitHub rows, pasted clone rows, section status text,
 //! default clone roots, and clone-step state transitions. It performs no
-//! filesystem, process, or network I/O; the caller executes emitted
+//! filesystem, process, or network I/O, with one exception that is named so:
+//! [`suggested_clone_root`] examines folders and runs on a worker. The caller executes emitted
 //! [`CloneEffect`] values on worker threads and feeds results back as
 //! [`CloneStepEvent`] values.
 
@@ -69,19 +70,30 @@ pub fn same_clone_source(a: &CloneSource, b: &CloneSource) -> bool {
     same_remote_repo(&a.host, &a.owner, &a.repo, &b.host, &b.owner, &b.repo)
 }
 
-/// Chooses the default parent folder for a new clone.
+/// Chooses the default parent folder for a new clone, with no file system access.
 ///
 /// Prefers `last_clone_root` from an earlier clone in this run when it is a
-/// non-empty absolute path; otherwise falls back to [`suggest_clone_root`]
-/// from the local checkouts and `home`.
+/// non-empty absolute path; otherwise the result is `suggested_root`, which the
+/// caller gets from [`suggested_clone_root`] on a worker thread.
 #[must_use]
-pub fn choose_clone_root(last_clone_root: Option<&Path>, local_checkouts: &[Checkout], home: &Path) -> PathBuf {
+pub fn choose_clone_root(last_clone_root: Option<&Path>, suggested_root: &Path) -> PathBuf {
     if let Some(root) = last_clone_root
         && !root.as_os_str().is_empty()
         && root.is_absolute()
     {
         return root.to_path_buf();
     }
+    suggested_root.to_path_buf()
+}
+
+/// Suggests a clone root from the local checkouts and the home folder.
+///
+/// This is the one function of the flow that reads the file system: it examines
+/// a small set of folders below `home` through [`suggest_clone_root`]. Call it
+/// on a worker thread, never on the UI thread, and give its result to
+/// [`choose_clone_root`].
+#[must_use]
+pub fn suggested_clone_root(local_checkouts: &[Checkout], home: &Path) -> PathBuf {
     suggest_clone_root(
         local_checkouts.iter().filter_map(|checkout| checkout.path.parent()),
         home,
@@ -89,15 +101,14 @@ pub fn choose_clone_root(last_clone_root: Option<&Path>, local_checkouts: &[Chec
 }
 
 /// Computes the default clone destination `<clone_root>/<repo>` using
-/// [`choose_clone_root`].
+/// [`choose_clone_root`], with no file system access.
 #[must_use]
 pub fn default_clone_destination(
     source: &CloneSource,
     last_clone_root: Option<&Path>,
-    local_checkouts: &[Checkout],
-    home: &Path,
+    suggested_root: &Path,
 ) -> PathBuf {
-    let root = choose_clone_root(last_clone_root, local_checkouts, home);
+    let root = choose_clone_root(last_clone_root, suggested_root);
     default_destination(source, &root)
 }
 

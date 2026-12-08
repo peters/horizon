@@ -109,7 +109,9 @@ UI thread.
 
 `horizon_core::repo_clone::flow` models the GitHub section and the clone step
 of the New workspace picker as pure functions and a state machine. It runs no
-file system, process or network I/O.
+file system, process or network I/O, with one exception: `suggested_clone_root`
+examines a small set of folders below the home folder. The caller runs that
+function on a worker thread and gives its result to the model.
 
 The flow model decides these items from inputs that the caller gives it:
 
@@ -118,8 +120,8 @@ The flow model decides these items from inputs that the caller gives it:
 - One pasted clone row when the query parses as a clone source, with
   `owner/repo` shorthand permitted only when no local checkout matched.
 - The status line of the GitHub section from `GhStatus` and the list result.
-- The default clone root from the last clone folder in this run, or else
-  `suggest_clone_root`.
+- The default clone root from the last clone folder in this run, or else the
+  suggested root that the caller got from `suggested_clone_root`.
 - The state transitions and display texts of the clone step (`Confirm`,
   `Cloning`, `Done`, `Failed`, `Cancelled`).
 
