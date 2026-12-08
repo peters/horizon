@@ -73,6 +73,31 @@ It has no dependency on the UI and does no I/O.
 4. **One step adds syntax token classes** to code, so each surface colors code
    from the same tokens.
 
+Each reader removes agent chrome so UI hints do not appear as blocks:
+
+- **Tail trim.** A complete input box bounds the trim for Claude Code, so the
+  reader stops at the upper border and keeps answer text above it. For Codex,
+  Agy, Grok, and Pi, paired composer borders bound the trim; for `OpenCode` and
+  Kilo Code, the `╹▀▀▀▀` bottom edge bounds it. Without a complete box, the
+  reader trims only borders, empty prompts, dim placeholders, and footer hints
+  at the tail.
+- **Line-format body (Codex, Agy, Grok).** Outside fenced code and quotes, the
+  reader drops borders, empty prompts, and timed progress markers. A progress
+  marker starts with `▸`, `▾`, `○`, or `●` and then `thought for` or
+  `worked for` with a digit. It also drops Agy heavy-rail blocks with
+  `esc to dismiss` and Grok `╶╶ ` or `▾ ` lines. In Codex, it drops
+  `Worked for <duration> • <clock>` (or `·`) only when the line is all dim
+  (`DIM` or `Ansi(8)`) and alone. The line must sit between blank lines or
+  window edges and have at most 2 spaces at the start.
+- **Claude Code and boxed-format body.** Claude Code drops borders, empty
+  prompts, `●` or `⏺` background notices, and footer hint lines when no block
+  is active. `OpenCode` and Kilo Code drop `▣` turn footers and `+ Thought`
+  lines outside fenced code blocks when indented at most 5 spaces.
+- **Shared chrome.** All families skip startup banners at the top and remove
+  embedded boxed banners outside fenced code blocks, model command echoes, and
+  embedded prompt menus. The same hint or time text inside an answer stays as
+  content.
+
 The first source is the terminal, because it works for each agent kind. A
 later source can be the transcript file of an agent, which is Markdown
 already. A new source feeds step 3 and changes no surface.

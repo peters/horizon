@@ -115,11 +115,12 @@ that names the design.
   lines.` Result: each of the six parts shows as its own block type.
 
 - **CV-17** In the checkout, run
-  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial`.
-  Result: the run passes. The output of `--no-capture` shows that all 108
-  recorded terminal captures match the recorded result with zero skipped, and
-  that the adversarial marker and plain-versus-raw checks pass for every reader
-  family.
+  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome`.
+  Result: the run passes. The `--no-capture` output shows all 108 recorded
+  captures match with zero skipped, and adversarial marker and plain-versus-raw
+  checks pass for every family. Every fixture file is in the `footer_chrome`
+  table, and real captures keep agent chrome out of blocks. The same footer or
+  time text stays inside code, quotes, and prose.
 - **CV-18** In the checkout, run
   `cargo nextest run -p horizon-conversation --test document`. Result:
   the run passes. All 108 fixtures match their snapshots under
