@@ -231,6 +231,42 @@ new request, a cancel and the restart each make a new publish. An away device
 shows the value only for an online home, so a home that went down for the
 restart shows as offline, not as a restart in the past.
 
+### 6. Restored sessions get a restart text
+
+When Horizon restarts and starts a Claude Code or Codex panel again during a
+restore, the old process is gone. Background subagents, background shell
+commands, monitors and workflows of that old process stopped. The resumed
+session does not know this on its own.
+
+- During a restore (`WorkLaunch::start` or `WorkLaunch::start_after_restart`
+  with `is_restore`), Horizon checks whether the panel is Claude Code or Codex,
+  has a session ID to resume, and has an attached work owner. If all three hold,
+  Horizon sets `HORIZON_WORK_RESTORED_SESSION` to that session ID in the panel
+  environment.
+- This mark does not depend on **Continue work after restart**. On Unix,
+  `WorkLaunch::is_observed` and `WorkLaunch::attach` attach hooks for every
+  Claude Code and Codex panel while agent integrations are on, unless
+  `continues_work` is on and the launch has no owned executable.
+- On `SessionStart` with `source == "resume"` and a `session_id` equal to
+  `HORIZON_WORK_RESTORED_SESSION`, the work hook atomically claims
+  `<horizon_root>/agent-work/health/<panel>/<owner>.restored` with `create_new`
+  and gives `RESTART_CONTEXT` in `hookSpecificOutput.additionalContext`.
+- `additionalContext` adds the text to the session context and starts no turn.
+  An idle session gets the context and stays idle until a new request arrives.
+- If a resume brief also applies to that `SessionStart`, the hook gives both in
+  one `additionalContext`: the resume brief first, then a blank line, then
+  `RESTART_CONTEXT`.
+- A failure to read or claim gives no output and never changes the work
+  evidence. Each launch claims the text at most one time, so a later `/resume`
+  in the same process gets nothing.
+- These panels and events get no restart text: a panel whose program ran on in
+  its holder (`features.keep_agents_through_restart`), a new panel, a user
+  restart of a panel, the per-panel restart of an updated idle agent
+  (`features.restart_updated_agents`), a `startup` or `clear` event, and another
+  session ID.
+- Pi and Agy panels are out of scope for this mechanism, and their paths do not
+  change.
+
 ## Consequences
 
 - `horizon home restart` writes and removes the notice through the control

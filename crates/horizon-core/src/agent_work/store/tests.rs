@@ -745,3 +745,50 @@ fn split_panel_path_writes_hooks_and_forgets_cleanly() {
     // Idempotent second forget when files are already gone.
     fixture.store.forget(&long_panel_id).expect("idempotent forget");
 }
+
+#[test]
+fn restart_context_claim_is_once_per_owner_keeps_health_and_prunes_on_relaunch() {
+    let fixture = Fixture::new();
+    assert!(
+        fixture
+            .store
+            .claim_restart_context("panel", "host")
+            .expect("first claim")
+    );
+    assert!(
+        !fixture
+            .store
+            .claim_restart_context("panel", "host")
+            .expect("second claim")
+    );
+    assert!(
+        fixture.store.read("panel").expect("health remains valid").is_some(),
+        "claim marker must not look like a pending hook"
+    );
+    let old_marker = fixture
+        .store
+        .restart_context_path("panel", "host")
+        .expect("marker path");
+    assert!(old_marker.is_file());
+
+    fixture
+        .store
+        .register_owner(
+            "panel",
+            PanelKind::Claude,
+            "host-2",
+            Some("session"),
+            fixture.directory.path(),
+        )
+        .expect("relaunch");
+    assert!(
+        !old_marker.exists(),
+        "registering a new owner prunes the previous launch's restart context marker"
+    );
+    assert!(
+        fixture
+            .store
+            .claim_restart_context("panel", "host-2")
+            .expect("new launch can claim")
+    );
+}

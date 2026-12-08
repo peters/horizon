@@ -231,6 +231,27 @@ impl WorkStore {
             .with_file_name(format!("{owner}.pending.{token}")))
     }
 
+    /// Claim the one-time restart context delivery for this launch. Gives
+    /// `true` at most once per owner token, even when two hooks run at once.
+    /// Never modifies the work record or launch health marker.
+    ///
+    /// # Errors
+    /// Returns an error for invalid identity or marker creation failure.
+    pub fn claim_restart_context(&self, panel: &str, owner: &str) -> io::Result<bool> {
+        let path = self.restart_context_path(panel, owner)?;
+        match private_options().write(true).create_new(true).open(&path) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn restart_context_path(&self, panel: &str, owner: &str) -> io::Result<PathBuf> {
+        Ok(self
+            .health_path(panel, owner)?
+            .with_file_name(format!("{owner}.restored")))
+    }
+
     /// Persist a lifecycle event from a panel whose launch was registered.
     ///
     /// # Errors

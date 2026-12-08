@@ -27,6 +27,8 @@ Prove these results:
    starts with the wake prompt as its seed.
 7. An away device shows the pending restart of its home, and clears it after
    a cancel and after the restart.
+8. Restored Claude Code sessions get the restart context text one time, and an
+   idle panel starts no turn.
 
 ## 2. Applicability
 
@@ -378,6 +380,53 @@ Use generic names only, because this task gives the PR GIF.
    restarts. The chip shows the home as offline for a short time, then the
    latency again, without `Restarts`.
 
+### 6.8 DRAIN-08 — Restored Claude Code sessions get the restart context without a new turn
+
+This task needs Linux and a signed-in `claude` command, as DRAIN-03.
+
+1. Start the home with two Claude Code panels in its saved session, with
+   `features.keep_agents_through_restart` off and `work_resume.enabled` off on
+   both panels. Use a small model.
+
+   Result: Both panels start and show as idle.
+
+2. In the first panel, ask for a short reply so the session has a transcript.
+   Wait until the turn ends and the panel is idle.
+
+   Result: The first panel shows as idle. Write down the message count of its
+   transcript.
+
+3. In the second panel, ask for a task that runs five short shell commands with
+   a pause of 10 seconds between them.
+
+   Result: The second panel shows as working.
+
+4. While the second panel works, ask for a restart:
+
+   ```bash
+   horizon home restart --drain 3m --reason "context test"
+   ```
+
+   Result: The second panel gets the notice and stops its turn. About 5 seconds
+   later, the home restarts and starts both panels again.
+
+5. Wait 15 seconds after the restart, then examine both panels and the
+   transcript of the first panel.
+
+   Result: The first panel stays idle and its transcript has no new assistant
+   turn.
+
+6. In the second panel, ask the agent what Horizon told it at session start.
+
+   Result: The agent reports the `RESTART_CONTEXT` text: `Horizon restarted and
+   started this conversation again in a new process.`
+
+7. In the second panel, run `/resume` on the same session ID, then examine the
+   panel.
+
+   Result: The second `/resume` in the same process does not add
+   `RESTART_CONTEXT` again.
+
 ## 7. Pass criteria
 
 - DRAIN-01, DRAIN-02 and DRAIN-04 give the results above for `SYNC-72`.
@@ -385,10 +434,12 @@ Use generic names only, because this task gives the PR GIF.
 - DRAIN-05 gives the results above for `SYNC-79`.
 - DRAIN-06 gives the results above for `SYNC-80`.
 - DRAIN-07 gives the results above for `SYNC-81`.
-- The automated tests of `SYNC-72`, `SYNC-76`, `SYNC-79`, `SYNC-80` and `SYNC-81` pass:
+- DRAIN-08 gives the results above for restored session restart context.
+- The automated tests of `SYNC-72`, `SYNC-76`, `SYNC-79`, `SYNC-80`, `SYNC-81`
+  and restored session restart context pass:
 
   ```bash
-  cargo nextest run -p horizon-core restart_drain startup
+  cargo nextest run -p horizon-core restart_drain agent_work
   cargo nextest run -p horizon-ui -- restart_drain restart_wake seed_wake home_cli agent_work_hook pending_restart
   cargo nextest run -p horizon-sync-protocol -p horizon-hub -- pending_restart
   cargo test --locked -p horizon-ui --test home_cli

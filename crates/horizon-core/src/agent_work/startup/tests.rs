@@ -113,6 +113,55 @@ fn only_a_restored_claude_session_under_the_opt_in_wakes() {
 }
 
 #[test]
+fn only_a_restored_claude_or_codex_launch_with_session_and_owner_sets_the_mark() {
+    use std::collections::HashMap;
+
+    let disabled = super::super::ResumePolicy::default();
+    let check = |kind, session_id, is_restore, attached| {
+        let launch = WorkLaunch {
+            panel: "panel",
+            kind,
+            policy: &disabled,
+            cwd: None,
+            session_id,
+            default_command: true,
+        };
+        let mut env = HashMap::new();
+        mark_restored_session(&launch, is_restore, attached, &mut env);
+        env.remove(super::super::WORK_RESTORED_SESSION_ENV)
+    };
+
+    assert_eq!(
+        check(PanelKind::Claude, Some("s1"), true, true).as_deref(),
+        Some("s1"),
+        "restored Claude launch gets the mark even without work continuation"
+    );
+    assert_eq!(
+        check(PanelKind::Codex, Some("019a-thread"), true, true).as_deref(),
+        Some("019a-thread"),
+        "restored Codex launch gets the mark"
+    );
+    assert_eq!(check(PanelKind::Claude, Some("s1"), false, true), None, "not a restore");
+    assert_eq!(check(PanelKind::Claude, None, true, true), None, "no session ID");
+    assert_eq!(check(PanelKind::Claude, Some(""), true, true), None, "empty session ID");
+    assert_eq!(
+        check(PanelKind::Claude, Some("s1"), true, false),
+        None,
+        "no attached owner"
+    );
+    assert_eq!(
+        check(PanelKind::Pi, Some("pi-1"), true, true),
+        None,
+        "Pi is out of scope"
+    );
+    assert_eq!(
+        check(PanelKind::Agy, Some("agy-1"), true, true),
+        None,
+        "Agy is out of scope"
+    );
+}
+
+#[test]
 fn user_input_dismisses_stale_resume_offer() {
     let state = WorkContinuation::ask(AskReason::Downtime);
     state.note_input(&[]);
