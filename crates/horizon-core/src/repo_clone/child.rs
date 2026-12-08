@@ -276,22 +276,25 @@ fn strip_ansi_sequences(input: &str) -> String {
 
 fn redact_url_credentials(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    for (idx, token) in input.split(' ').enumerate() {
-        if idx > 0 {
-            out.push(' ');
-        }
-        if let Some(scheme_pos) = token.find("://") {
-            let after_scheme = &token[scheme_pos + 3..];
-            let authority_end = after_scheme.find('/').unwrap_or(after_scheme.len());
-            let authority = &after_scheme[..authority_end];
-            if let Some(at_pos) = authority.rfind('@') {
-                out.push_str(&token[..scheme_pos + 3]);
+    let mut rest = input;
+    while let Some(scheme_end) = rest.find("://") {
+        let after_scheme = &rest[scheme_end + 3..];
+        // The authority ends at the path or at any whitespace: a line break or a tab starts
+        // other text, which can hold the next address.
+        let authority_end = after_scheme
+            .find(|ch: char| ch == '/' || ch.is_whitespace())
+            .unwrap_or(after_scheme.len());
+        let authority = &after_scheme[..authority_end];
+        out.push_str(&rest[..scheme_end + 3]);
+        match authority.rfind('@') {
+            Some(at) => {
                 out.push_str("***@");
-                out.push_str(&after_scheme[at_pos + 1..]);
-                continue;
+                out.push_str(&authority[at + 1..]);
             }
+            None => out.push_str(authority),
         }
-        out.push_str(token);
+        rest = &after_scheme[authority_end..];
     }
+    out.push_str(rest);
     out
 }

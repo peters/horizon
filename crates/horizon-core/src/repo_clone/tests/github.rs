@@ -126,6 +126,62 @@ esac
 }
 
 #[test]
+fn repo_list_keeps_no_more_rows_than_the_cap() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let args_log = dir.path().join("args.log");
+    let script = write_executable_script(
+        dir.path(),
+        "gh-many-rows",
+        &format!(
+            r#"#!/bin/sh
+if [ "$1" = "config" ]; then
+  printf 'https\n'
+  exit 0
+fi
+printf '%s\n' "$*" >> "{}"
+case "$*" in
+  *"-f page=1"*)
+    echo '[{{"full_name":"acme/one"}},{{"full_name":"acme/two"}}]'
+    ;;
+  *"-f page=2"*)
+    echo '[{{"full_name":"acme/three"}},{{"full_name":"acme/four"}}]'
+    ;;
+  *)
+    echo '[{{"full_name":"acme/five"}},{{"full_name":"acme/six"}}]'
+    ;;
+esac
+"#,
+            args_log.display()
+        ),
+    );
+
+    let client = GhClient::with_program(script).with_page_size(2).with_max_repos(3);
+    let repos = client
+        .spawn_list()
+        .recv_timeout(Duration::from_secs(5))
+        .expect("recv")
+        .expect("list result");
+
+    let names: Vec<String> = repos.iter().map(|repo| repo.source.owner_repo()).collect();
+    assert_eq!(names, ["acme/one", "acme/two", "acme/three"]);
+    let pages = fs::read_to_string(&args_log).expect("args log");
+    assert_eq!(pages.lines().count(), 2, "no page is asked for after the cap: {pages}");
+}
+
+#[test]
+fn error_text_hides_credentials_after_a_line_break_or_a_tab() {
+    use crate::repo_clone::child::sanitize_untrusted_text;
+
+    let text = "fatal: https://github.com\nhttps://user:token@github.com/acme/app\thttps://other:secret@example.org";
+    let clean = sanitize_untrusted_text(text, 400);
+    assert!(!clean.contains("token"), "got: {clean}");
+    assert!(!clean.contains("secret"), "got: {clean}");
+    assert!(clean.contains("https://***@github.com/acme/app"), "got: {clean}");
+    assert!(clean.contains("https://***@example.org"), "got: {clean}");
+    assert!(clean.contains("fatal: https://github.com "), "got: {clean}");
+}
+
+#[test]
 fn repo_list_stops_early_on_short_page() {
     let dir = tempfile::tempdir().expect("tempdir");
     let pages_log = dir.path().join("pages.log");
