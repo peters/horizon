@@ -6,8 +6,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 mod route_dispatch;
+mod sync_sim_dispatch;
 
 use horizon_core::browser::manifest::route::{RouteOperation, RouteOutcome};
+use horizon_core::browser::manifest::sync_sim::{SimulatedLinkOperation, SimulatedLinkOutcome};
 use horizon_core::browser::manifest::{
     self, AgentIdentity, HOST_INSTANCE_ENV,
     cast::{self, CastInput, CastOperation, CastOutcome},
@@ -179,6 +181,25 @@ impl HorizonMcpServer {
     )]
     async fn machine(&self, Parameters(input): Parameters<MachineOperation>) -> Result<Json<MachineOutcome>, String> {
         dispatch_machine_for(&self.caller, input).await.map(Json)
+    }
+
+    #[tool(
+        name = "sync_simulated_link",
+        description = "Control the in-process simulated network link on the active away Device Sync connection in memory (never persisted; away side only; loopback proxy; auto-off on timer expiry or restart). Operations: start(profile, duration_secs?), stop, status. Profiles are clean, mid-haul, long-haul, satellite, lossy-mobile, and blackout. duration_secs defaults to 3600 (1 h) and must be within 60..=28800 seconds (1 min to 8 h). Returns away_connected, active, profile, and remaining_secs. Typed error codes: unknown_profile, duration_out_of_bounds, no_away_connection, host_unavailable, ambiguous_host, host_timeout."
+    )]
+    async fn sync_simulated_link(
+        &self,
+        Parameters(input): Parameters<SimulatedLinkOperation>,
+    ) -> Result<Json<SimulatedLinkOutcome>, String> {
+        sync_sim_dispatch::dispatch_sync_simulated_link_for_at(
+            None,
+            &self.caller,
+            input,
+            HOST_REQUEST_TIMEOUT,
+            HOST_RESPONSE_HEADROOM,
+        )
+        .await
+        .map(Json)
     }
 
     #[tool(
@@ -709,6 +730,7 @@ mod tests {
         "cast",
         "device_panel",
         "machine",
+        "sync_simulated_link",
     ];
 
     #[test]
@@ -731,12 +753,17 @@ mod tests {
             env!("OUT_DIR"),
             "/assets/plugins/codex/skills/horizon-machines/SKILL.md"
         ));
+        let sync_skill = include_str!(concat!(
+            env!("OUT_DIR"),
+            "/assets/plugins/codex/skills/horizon-sync/SKILL.md"
+        ));
         for name in EXPECTED_TOOLS {
             assert!(server.get_tool(name).is_some(), "missing MCP tool {name}");
             let skill = match *name {
                 "device_panel" => device_skill,
                 "cast" => cast_skill,
                 "machine" => machines_skill,
+                "sync_simulated_link" => sync_skill,
                 _ => browser_skill,
             };
             assert!(skill.contains(name), "bundled skill missing MCP tool {name}");
@@ -752,7 +779,14 @@ mod tests {
         horizon_tools.sort();
         assert_eq!(
             horizon_tools,
-            vec!["browser_profile", "browser_route", "cast", "device_panel", "machine"]
+            vec![
+                "browser_profile",
+                "browser_route",
+                "cast",
+                "device_panel",
+                "machine",
+                "sync_simulated_link"
+            ]
         );
         let schemas = serde_json::to_string(&server.horizon_router.list_all()).unwrap_or_default();
         assert!(!schemas.contains("browser_ws"));

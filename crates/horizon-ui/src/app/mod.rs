@@ -74,6 +74,7 @@ mod sidebar;
 mod ssh_upload;
 mod startup_session;
 mod sync;
+mod sync_sim_requests;
 #[cfg(test)]
 mod test_support;
 mod transcript_deletes;
@@ -279,6 +280,7 @@ pub struct HorizonApp {
     /// Claimed `browser_profile` MCP requests, background profile jobs, and pending answers.
     pub(in crate::app) browser_profile_claim: browser_profile_requests::BrowserProfileClaimState,
     pub(in crate::app) browser_route_claim: browser_route_requests::BrowserRouteClaimState,
+    pub(in crate::app) sync_sim_claim: sync_sim_requests::SyncSimClaimState,
     canvas_grid_cache: CanvasGridCache,
     canvas_backdrop_cache: canvas_backdrop::BackdropCache,
     frame_stats: FrameStats,
