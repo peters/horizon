@@ -10,15 +10,16 @@
 //! [`QuestionCardForm`], [`AgentKind`], and [`ComposerAction`] with no wildcard
 //! fallthrough arms.
 
-use std::time::{Duration, Instant};
-
 use horizon_conversation::{
     AgentKind, AgentState, AssetRef, BRACKETED_PASTE_END, BRACKETED_PASTE_START, BlockBody, ComposerAction,
-    ComposerError, ConversationDocument, DelayedWrite, ForwardedKey, Question, QuestionCardForm, TerminalWritePlan,
+    ComposerError, ConversationDocument, ForwardedKey, Question, QuestionCardForm, StatusLine, TerminalWritePlan,
     plan_submit_bytes,
 };
 
-use crate::panel::PanelId;
+pub use super::write_machine::{
+    CheckedWriteSequence, CheckedWriteStep, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite,
+    ExpectedPanelStates, StepAdvanceOutcome, validate_delayed_submit_write, validate_step,
+};
 
 /// Derived runtime state of an agent panel for composer rules and chrome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -134,7 +135,10 @@ pub fn derive_agent_state(
     if let Some(question) = active_question(doc) {
         return PanelAgentState::QuestionOpen(QuestionCardForm::from_question(question));
     }
-    if doc.is_some_and(|d| d.status.is_some()) {
+    if doc
+        .and_then(|d| d.status.as_ref())
+        .is_some_and(StatusLine::is_active_work)
+    {
         return PanelAgentState::Working;
     }
     PanelAgentState::WaitingForInput
@@ -400,137 +404,5 @@ pub fn plan_composer_action(
         | ComposerAction::RemoveAttachment { .. }
         | ComposerAction::HistoryPrev
         | ComposerAction::HistoryNext => ComposerWriteOutcome::NoWrite,
-    }
-}
-
-/// One due delayed write returned by [`DelayedTerminalWrites::poll_due`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DueDelayedWrite {
-    /// Target panel for the write.
-    pub panel_id: PanelId,
-    /// Panel state that was active when the write was scheduled.
-    pub expected_state: PanelAgentState,
-    /// Raw bytes to write if re-validation succeeds.
-    pub bytes: Vec<u8>,
-}
-
-/// Result of re-validating a due delayed submit write against the panel's
-/// current [`PanelAgentState`] at fire time.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DelayedWriteDecision {
-    /// The state still permits the delayed write; send `bytes` to the PTY.
-    Write(Vec<u8>),
-    /// The terminal state changed before the write fired; drop the bytes and
-    /// display `reason` to the person.
-    Dropped { reason: ComposerError },
-}
-
-/// Re-validate a delayed submit write (such as the trailing `\r`) at fire time.
-///
-/// Writes `bytes` only when `current_state` still accepts free text and matches
-/// `expected_state`. If a question card appeared, the card form changed, the
-/// agent started working or exited, or an alternate screen started between the
-/// paste and the Enter, the pending write is dropped with a visible reason.
-#[must_use]
-pub fn validate_delayed_submit_write(
-    expected_state: PanelAgentState,
-    current_state: PanelAgentState,
-    bytes: Vec<u8>,
-) -> DelayedWriteDecision {
-    if current_state == expected_state && current_state.accepts_free_text() {
-        return DelayedWriteDecision::Write(bytes);
-    }
-    let reason = match current_state {
-        PanelAgentState::Exited => ComposerError::AgentExited,
-        PanelAgentState::Working => ComposerError::AgentBusy,
-        PanelAgentState::AlternateScreen => ComposerError::AlternateScreenActive,
-        PanelAgentState::QuestionOpen(_) | PanelAgentState::WaitingForInput => ComposerError::SubmitStateChanged,
-    };
-    DelayedWriteDecision::Dropped { reason }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct ScheduledWrite {
-    panel_id: PanelId,
-    due_at: Instant,
-    expected_state: PanelAgentState,
-    bytes: Vec<u8>,
-}
-
-/// Non-blocking, cancellable queue of delayed terminal writes (such as the
-/// trailing Enter after `PROMPT_SUBMIT_ENTER_DELAY`).
-///
-/// Uses an injected [`Instant`] clock so tests verify exact byte order,
-/// timing, re-validation, and cancellation on panel close without sleeping.
-#[derive(Clone, Debug, Default)]
-pub struct DelayedTerminalWrites {
-    entries: Vec<ScheduledWrite>,
-}
-
-impl DelayedTerminalWrites {
-    /// Create an empty delayed-write queue.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self { entries: Vec::new() }
-    }
-
-    /// Whether there are no pending delayed writes.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    /// Schedule `write` for `panel_id` relative to `now`, recording the
-    /// `expected_state` that must still hold when it fires.
-    pub fn schedule(&mut self, panel_id: PanelId, expected_state: PanelAgentState, now: Instant, write: DelayedWrite) {
-        if write.bytes.is_empty() {
-            return;
-        }
-        self.entries.push(ScheduledWrite {
-            panel_id,
-            due_at: now + write.delay,
-            expected_state,
-            bytes: write.bytes,
-        });
-    }
-
-    /// Cancel all pending delayed writes belonging to `panel_id` (for example
-    /// when the panel closes or restarts).
-    pub fn cancel_panel(&mut self, panel_id: PanelId) {
-        self.entries.retain(|entry| entry.panel_id != panel_id);
-    }
-
-    /// Drain and return every write whose deadline is at or before `now`,
-    /// preserving insertion order.
-    pub fn poll_due(&mut self, now: Instant) -> Vec<DueDelayedWrite> {
-        if self.entries.is_empty() {
-            return Vec::new();
-        }
-        let mut due = Vec::new();
-        let mut remaining = Vec::with_capacity(self.entries.len());
-        for entry in self.entries.drain(..) {
-            if now >= entry.due_at {
-                due.push(DueDelayedWrite {
-                    panel_id: entry.panel_id,
-                    expected_state: entry.expected_state,
-                    bytes: entry.bytes,
-                });
-            } else {
-                remaining.push(entry);
-            }
-        }
-        self.entries = remaining;
-        due
-    }
-
-    /// Remaining duration until the earliest pending write is due, or `None`
-    /// when the queue is empty (so an idle window requests no repaint).
-    #[must_use]
-    pub fn next_due_delay(&self, now: Instant) -> Option<Duration> {
-        self.entries
-            .iter()
-            .map(|entry| entry.due_at)
-            .min()
-            .map(|earliest| earliest.saturating_duration_since(now))
     }
 }

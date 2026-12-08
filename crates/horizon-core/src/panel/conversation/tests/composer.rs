@@ -11,9 +11,9 @@ use horizon_conversation::{
 
 use crate::panel::PanelId;
 use crate::panel::conversation::composer::{
-    ComposerWriteOutcome, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite, PanelAgentState,
-    derive_agent_state, interrupt_bytes_for_agent, plan_composer_action, plan_panel_submit, plan_question_option_bytes,
-    plan_question_skip_bytes, plan_question_submit_bytes, validate_delayed_submit_write,
+    ComposerWriteOutcome, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite, ExpectedPanelStates,
+    PanelAgentState, derive_agent_state, interrupt_bytes_for_agent, plan_composer_action, plan_panel_submit,
+    plan_question_option_bytes, plan_question_skip_bytes, plan_question_submit_bytes, validate_delayed_submit_write,
 };
 
 fn doc_with(blocks: Vec<Block>, status: Option<&str>) -> ConversationDocument {
@@ -117,13 +117,15 @@ fn fallback_question() -> Question {
 #[test]
 fn derive_agent_state_covers_all_five_states_and_precedence() {
     let idle_doc = doc_with(Vec::new(), None);
+    let completed_claude_doc = doc_with(Vec::new(), Some("Cooked for 10s · done 8:56 PM"));
     let working_doc = doc_with(Vec::new(), Some("Running workspace tests…"));
+    let working_codex_doc = doc_with(Vec::new(), Some("Working (4s • esc to interrupt)"));
     let question_doc = doc_with(
         vec![Block {
             id: BlockId::new(10),
             body: BlockBody::Question(single_select_question(2, true, 2)),
         }],
-        Some("Waiting"),
+        Some("Waiting…"),
     );
 
     assert_eq!(
@@ -131,7 +133,15 @@ fn derive_agent_state_covers_all_five_states_and_precedence() {
         PanelAgentState::WaitingForInput
     );
     assert_eq!(
+        derive_agent_state(Some(&completed_claude_doc), true, false),
+        PanelAgentState::WaitingForInput
+    );
+    assert_eq!(
         derive_agent_state(Some(&working_doc), true, false),
+        PanelAgentState::Working
+    );
+    assert_eq!(
+        derive_agent_state(Some(&working_codex_doc), true, false),
         PanelAgentState::Working
     );
     // Question takes precedence over a status line and carries the exact card form.
@@ -446,8 +456,9 @@ fn delayed_terminal_writes_fire_in_order_and_cancel_on_close() {
         due,
         vec![DueDelayedWrite {
             panel_id: PanelId(1),
-            expected_state: PanelAgentState::WaitingForInput,
+            expected_states: ExpectedPanelStates::WaitingForInput,
             bytes: b"\r".to_vec(),
+            restore_draft: None,
         }]
     );
     assert!(queue.is_empty());
@@ -508,7 +519,9 @@ fn delayed_submit_write_revalidates_state_at_fire_time() {
         );
     }
 
-    // Free-text card still open -> Write; changed to fallback card -> Dropped.
+    // Free-text card still open (initial form or transitional Fallback while
+    // typed text replaces "Type something.") -> Write; changed to Review,
+    // different card, WaitingForInput, Working, Exited, or AltScreen -> Dropped.
     let ft_card = PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
         option_count: 2,
         free_text_option: Some(3),
@@ -522,6 +535,37 @@ fn delayed_submit_write_revalidates_state_at_fire_time() {
         validate_delayed_submit_write(
             ft_card,
             PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
+            b"\r".to_vec()
+        ),
+        DelayedWriteDecision::Write(b"\r".to_vec())
+    );
+    assert_eq!(
+        validate_delayed_submit_write(
+            ft_card,
+            PanelAgentState::QuestionOpen(QuestionCardForm::Review {
+                option_count: 2,
+                tab_count: 1,
+            }),
+            b"\r".to_vec()
+        ),
+        DelayedWriteDecision::Dropped {
+            reason: ComposerError::SubmitStateChanged,
+        }
+    );
+    assert_eq!(
+        validate_delayed_submit_write(ft_card, PanelAgentState::WaitingForInput, b"\r".to_vec()),
+        DelayedWriteDecision::Dropped {
+            reason: ComposerError::SubmitStateChanged,
+        }
+    );
+    assert_eq!(
+        validate_delayed_submit_write(
+            ft_card,
+            PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
+                option_count: 4,
+                free_text_option: Some(5),
+                tab_count: 1,
+            }),
             b"\r".to_vec()
         ),
         DelayedWriteDecision::Dropped {

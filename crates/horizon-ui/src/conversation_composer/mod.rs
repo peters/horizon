@@ -133,6 +133,10 @@ pub struct ComposerWidgetState {
     pub selected_question_option: Option<usize>,
     /// Validation or submit error currently displayed by the widget, if any.
     submit_error: Option<String>,
+    /// Snapshot of the most recently taken submit draft so the host can
+    /// restore both text and attachments if immediate or delayed execution
+    /// aborts before the agent receives the complete sequence.
+    last_submitted_draft: Option<ComposerDraft>,
     ime_composing: bool,
     wants_initial_focus: bool,
     last_text_edit_id: Option<Id>,
@@ -156,6 +160,7 @@ impl ComposerWidgetState {
             history: PromptHistory::new(),
             selected_question_option: None,
             submit_error: None,
+            last_submitted_draft: None,
             ime_composing: false,
             wants_initial_focus: true,
             last_text_edit_id: None,
@@ -179,6 +184,21 @@ impl ComposerWidgetState {
     /// Clear any displayed inline refusal or submit error message.
     pub fn clear_submit_error(&mut self) {
         self.submit_error = None;
+    }
+
+    /// Take the full [`ComposerDraft`] snapshot from the most recent
+    /// [`ComposerAction::Submit`] emitted by this widget so the host can
+    /// restore both text and attachments if execution aborts.
+    pub fn take_last_submitted_draft(&mut self) -> Option<ComposerDraft> {
+        self.last_submitted_draft.take()
+    }
+
+    /// Restore a previously submitted [`ComposerDraft`] (text and attachments)
+    /// when the field is still empty so typed text is never lost silently.
+    pub fn restore_draft_if_empty(&mut self, draft: ComposerDraft) {
+        if self.draft.is_empty() && !draft.is_empty() {
+            self.draft = draft;
+        }
     }
 
     /// Whether this composer's text field currently holds egui keyboard focus.
@@ -749,11 +769,13 @@ fn apply_resolved_key_action(
 }
 
 fn commit_submit(state: &mut ComposerWidgetState, actions: &mut Vec<ComposerAction>) {
+    let snapshot = state.draft.clone();
     match state.draft.try_take_submit_action() {
         Ok(action) => {
             if let ComposerAction::Submit { ref text, .. } = action {
                 state.history.push(text.clone());
             }
+            state.last_submitted_draft = Some(snapshot);
             state.submit_error = None;
             actions.push(action);
         }

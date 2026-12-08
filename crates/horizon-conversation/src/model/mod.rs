@@ -152,6 +152,45 @@ pub struct StatusLine {
     pub text: String,
 }
 
+impl StatusLine {
+    /// Whether this status line is a completed-turn summary (for example
+    /// `"Cooked for 10s · done 8:56 PM"` or `"Worked for 42s"`) rather than an
+    /// actively running turn.
+    ///
+    /// Claude Code leaves a muted completion summary above the prompt box after
+    /// finishing a turn; the agent is idle and waiting for input in that state.
+    #[must_use]
+    pub fn is_completed_summary(&self) -> bool {
+        let mut words = self.text.split_whitespace();
+        let Some(first) = words.next() else {
+            return false;
+        };
+        let Some(second) = words.next() else {
+            return false;
+        };
+        let has_ellipsis = self
+            .text
+            .split_whitespace()
+            .take(6)
+            .any(|word| word.ends_with('…') || word.ends_with("..."));
+        let has_interrupt_hint = self
+            .text
+            .as_bytes()
+            .windows(b"esc to interrupt".len())
+            .any(|window| window.eq_ignore_ascii_case(b"esc to interrupt"));
+        !has_ellipsis
+            && !has_interrupt_hint
+            && first.chars().any(char::is_alphabetic)
+            && second.eq_ignore_ascii_case("for")
+    }
+
+    /// Whether this status line indicates the agent is actively working.
+    #[must_use]
+    pub fn is_active_work(&self) -> bool {
+        !self.is_completed_summary()
+    }
+}
+
 /// Supported agent session formats recognized by conversation readers.
 ///
 /// Kept local to `horizon-conversation` so this crate does not depend on

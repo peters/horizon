@@ -1,0 +1,523 @@
+//! End-to-end replay tests driving the real conversation reader, state
+//! derivation, composer write planner, and checked multi-step write state
+//! machine against the recorded terminal fixtures for Claude question cards
+//! and all seven agent kinds.
+
+use std::fs;
+use std::time::{Duration, Instant};
+
+use horizon_conversation::reader::TerminalLines;
+use horizon_conversation::{
+    AgentKind, AssetRef, ComposerAction, ComposerAttachment, ComposerDraft, ComposerError, ConversationDocument,
+    ForwardedKey, PROMPT_SUBMIT_ENTER_DELAY, QuestionCardForm, document,
+};
+
+use super::conversation_fixtures_root;
+use crate::panel::PanelId;
+use crate::panel::conversation::composer::{
+    CheckedWriteSequence, CheckedWriteStep, ComposerWriteOutcome, DelayedTerminalWrites, ExpectedPanelStates,
+    PanelAgentState, StepAdvanceOutcome, derive_agent_state, plan_composer_action,
+};
+
+fn read_fixture_text(name: &str) -> String {
+    let path = conversation_fixtures_root().join("terminal").join(name);
+    let raw = fs::read_to_string(&path).unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()));
+    raw.replace("\\x1b", "\x1b").replace("\\x20", " ")
+}
+
+fn parse_screen(kind: AgentKind, screen: &str) -> ConversationDocument {
+    let lines: Vec<&str> = screen.split('\n').collect();
+    let input = TerminalLines::from_raw_lines(0, &lines);
+    document::build(kind, &input, None)
+}
+
+fn state_from_screen(kind: AgentKind, screen: &str) -> PanelAgentState {
+    let doc = parse_screen(kind, screen);
+    derive_agent_state(Some(&doc), true, false)
+}
+
+/// Build the transitional Claude question-card screen produced after the user
+/// presses the `"Type something"` digit and pastes `typed` into that row.
+///
+/// No raw recording of the mid-edit `"Type something"` state exists in
+/// `crates/horizon-conversation/tests/fixtures/terminal/`; this constructs the
+/// transitional screen from the exact row format of the recorded card, moving
+/// the `❯` cursor to the free-text row and replacing only the `"Type something."`
+/// / `"Type something"` placeholder text.
+fn card_with_typed_free_text(recorded_card: &str, typed: &str) -> String {
+    let mut replaced_placeholder = false;
+    let lines: Vec<String> = recorded_card
+        .split('\n')
+        .map(|line| {
+            if let Some(after_cursor) = line.strip_prefix("❯ ") {
+                format!("  {after_cursor}")
+            } else if line.contains("Type something.") {
+                replaced_placeholder = true;
+                let without_lead = line.strip_prefix("  ").unwrap_or(line);
+                format!("❯ {}", without_lead.replacen("Type something.", typed, 1))
+            } else if line.contains("Type something") {
+                replaced_placeholder = true;
+                let without_lead = line.strip_prefix("  ").unwrap_or(line);
+                format!("❯ {}", without_lead.replacen("Type something", typed, 1))
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    assert!(
+        replaced_placeholder,
+        "recorded card did not contain a Type something row:\n{recorded_card}"
+    );
+    lines.join("\n")
+}
+
+/// Toggle the first unchecked checkbox option in a recorded multi-select card.
+fn multi_select_after_toggle(recorded_card: &str) -> String {
+    let mut toggled = false;
+    let lines: Vec<String> = recorded_card
+        .split('\n')
+        .map(|line| {
+            if !toggled && line.contains("[ ] ") && !line.contains("Type something") {
+                toggled = true;
+                line.replacen("[ ] ", "[✔] ", 1)
+            } else {
+                line.to_owned()
+            }
+        })
+        .collect();
+    assert!(toggled, "multi-select card had no unchecked option to toggle");
+    lines.join("\n")
+}
+
+fn sample_draft(text: &str, with_attachment: bool) -> ComposerDraft {
+    let mut draft = ComposerDraft::new();
+    draft.set_text(text).expect("valid draft text");
+    if with_attachment {
+        draft
+            .push_attachment(ComposerAttachment {
+                asset: AssetRef::new("/home/demo/report.png"),
+                name: "report.png".to_owned(),
+                byte_size: 4096,
+                is_image: true,
+                upload_percent: None,
+            })
+            .expect("valid attachment");
+    }
+    draft
+}
+
+/// Replay a full submit (initial write + delayed Enter against `post_paste_state`),
+/// returning `(written_bytes_in_order, remaining_draft, visible_error)`.
+fn replay_submit(
+    kind: AgentKind,
+    initial_state: PanelAgentState,
+    post_paste_state: PanelAgentState,
+    mut draft: ComposerDraft,
+    bracketed_paste: bool,
+) -> (Vec<Vec<u8>>, ComposerDraft, Option<ComposerError>) {
+    let snapshot = draft.clone();
+    let action = draft.try_take_submit_action().expect("valid submit draft");
+    let mut written = Vec::new();
+    let mut queue = DelayedTerminalWrites::new();
+    let panel_id = PanelId(1);
+    let t0 = Instant::now();
+
+    match plan_composer_action(&action, kind, initial_state, bracketed_paste) {
+        ComposerWriteOutcome::Write(plan) => {
+            written.push(plan.initial);
+            if let Some(follow_up) = plan.follow_up {
+                queue.schedule_submit_with_draft(panel_id, initial_state, t0, follow_up, Some(snapshot));
+            }
+        }
+        ComposerWriteOutcome::Refused(err) => {
+            if draft.is_empty() {
+                draft = snapshot;
+            }
+            return (written, draft, Some(err));
+        }
+        ComposerWriteOutcome::NoWrite => return (written, draft, None),
+    }
+
+    assert!(
+        queue
+            .advance_due(t0 + Duration::from_millis(100), |_| Some(post_paste_state))
+            .is_empty()
+    );
+
+    let mut visible_error = None;
+    for (_, outcome) in queue.advance_due(t0 + PROMPT_SUBMIT_ENTER_DELAY, |_| Some(post_paste_state)) {
+        match outcome {
+            StepAdvanceOutcome::Write { bytes, .. } => written.push(bytes),
+            StepAdvanceOutcome::Aborted { reason, restore_draft } => {
+                if let Some(restored) = restore_draft
+                    && draft.is_empty()
+                {
+                    draft = restored;
+                }
+                visible_error = Some(reason);
+            }
+        }
+    }
+    assert!(queue.is_empty());
+    (written, draft, visible_error)
+}
+
+#[test]
+fn claude_question_card_fixtures_replay_free_text_through_real_reader() {
+    let free_text_fixtures = [
+        ("q1-single-two-options.txt", b'3', false),
+        ("q2-single-four-options.txt", b'5', false),
+        ("q3-multi-select.txt", b'5', true),
+        ("q4-two-questions.txt", b'3', false),
+        ("q6-multi-long-question.txt", b'5', true),
+        ("q8-answered-tab.txt", b'3', true),
+        ("q9-border-under-footer.txt", b'5', true),
+        ("q10-first-shore.txt", b'3', false),
+        ("q11-last-color.txt", b'3', false),
+        ("q13-last-colors.txt", b'3', true),
+        ("q16-only-shapes.txt", b'3', true),
+    ];
+
+    for (fixture, expected_digit, is_multi) in free_text_fixtures {
+        let initial_screen = read_fixture_text(fixture);
+        let initial_state = state_from_screen(AgentKind::Claude, &initial_screen);
+        match initial_state {
+            PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect { free_text_option, .. }) => {
+                assert!(!is_multi, "{fixture} should be single-select");
+                assert_eq!(free_text_option, Some(usize::from(expected_digit - b'0')), "{fixture}");
+            }
+            PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect { free_text_option, .. }) => {
+                assert!(is_multi, "{fixture} should be multi-select");
+                assert_eq!(free_text_option, Some(usize::from(expected_digit - b'0')), "{fixture}");
+            }
+            other => panic!("{fixture}: expected parsed question card, got {other:?}"),
+        }
+
+        // Feed the transitional screen where "Custom store" replaced "Type something."
+        let transitional_screen = card_with_typed_free_text(&initial_screen, "Custom store");
+        let transitional_state = state_from_screen(AgentKind::Claude, &transitional_screen);
+        assert_eq!(
+            transitional_state,
+            PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
+            "{fixture}: transitional edited row must parse as QuestionOpen(Fallback)"
+        );
+
+        let (written, draft, err) = replay_submit(
+            AgentKind::Claude,
+            initial_state,
+            transitional_state,
+            sample_draft("Custom store", false),
+            true,
+        );
+        let mut expected_first = vec![expected_digit];
+        expected_first.extend_from_slice(b"\x1b[200~Custom store\x1b[201~");
+        assert_eq!(written, vec![expected_first, b"\r".to_vec()], "{fixture}");
+        assert!(draft.is_empty(), "{fixture}: draft must clear after Enter completes");
+        assert_eq!(err, None, "{fixture}: no error after completed free-text submit");
+    }
+}
+
+fn assert_multi_select_checked_sequence() {
+    let q3_screen = read_fixture_text("q3-multi-select.txt");
+    let q3_state = state_from_screen(AgentKind::Claude, &q3_screen);
+    let PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
+        option_count,
+        free_text_option,
+        tab_count,
+    }) = q3_state
+    else {
+        panic!("expected multi-select for q3, got {q3_state:?}");
+    };
+    let q3_toggled_state = state_from_screen(AgentKind::Claude, &multi_select_after_toggle(&q3_screen));
+    let expected_ms = ExpectedPanelStates::MultiSelectQuestion {
+        option_count,
+        free_text_option,
+        tab_count,
+    };
+    let mut seq = CheckedWriteSequence::from_steps(
+        vec![
+            CheckedWriteStep {
+                delay: Duration::ZERO,
+                bytes: b" ".to_vec(),
+                expected_states: expected_ms,
+            },
+            CheckedWriteStep {
+                delay: Duration::from_millis(50),
+                bytes: b"\r".to_vec(),
+                expected_states: expected_ms,
+            },
+        ],
+        None,
+    );
+    assert_eq!(
+        seq.advance(q3_state),
+        Some(StepAdvanceOutcome::Write {
+            bytes: b" ".to_vec(),
+            next_delay: Some(Duration::from_millis(50)),
+        })
+    );
+    assert_eq!(
+        seq.advance(q3_toggled_state),
+        Some(StepAdvanceOutcome::Write {
+            bytes: b"\r".to_vec(),
+            next_delay: None,
+        })
+    );
+    assert_eq!(
+        plan_composer_action(&ComposerAction::SkipQuestion, AgentKind::Claude, q3_state, true),
+        ComposerWriteOutcome::Write(horizon_conversation::TerminalWritePlan {
+            initial: b"\x1b".to_vec(),
+            follow_up: None,
+        })
+    );
+}
+
+#[test]
+fn claude_question_card_fixtures_replay_click_key_multiselect_skip_escape_and_refusals() {
+    // Single-select (q4-two-questions.txt): option click, option key, Escape.
+    let q4_state = state_from_screen(AgentKind::Claude, &read_fixture_text("q4-two-questions.txt"));
+    assert_eq!(
+        plan_composer_action(
+            &ComposerAction::AnswerQuestion { option: 0 },
+            AgentKind::Claude,
+            q4_state,
+            true
+        ),
+        ComposerWriteOutcome::Write(horizon_conversation::TerminalWritePlan {
+            initial: b"1".to_vec(),
+            follow_up: None,
+        })
+    );
+    assert_eq!(
+        plan_composer_action(
+            &ComposerAction::AnswerQuestion { option: 1 },
+            AgentKind::Claude,
+            q4_state,
+            true
+        ),
+        ComposerWriteOutcome::Write(horizon_conversation::TerminalWritePlan {
+            initial: b"2".to_vec(),
+            follow_up: None,
+        })
+    );
+    assert_eq!(
+        plan_composer_action(
+            &ComposerAction::ForwardKey(ForwardedKey::Esc),
+            AgentKind::Claude,
+            q4_state,
+            true
+        ),
+        ComposerWriteOutcome::Write(horizon_conversation::TerminalWritePlan {
+            initial: b"\x1b".to_vec(),
+            follow_up: None,
+        })
+    );
+
+    // Multi-select single-tab (q3-multi-select.txt): Space toggle -> Submit (\r) via checked sequence, plus Skip (\x1b).
+    assert_multi_select_checked_sequence();
+
+    // Multi-select multi-tab (q8-answered-tab.txt): Skip sends Tab (\t).
+    let q8_state = state_from_screen(AgentKind::Claude, &read_fixture_text("q8-answered-tab.txt"));
+    assert_eq!(
+        plan_composer_action(&ComposerAction::SkipQuestion, AgentKind::Claude, q8_state, true),
+        ComposerWriteOutcome::Write(horizon_conversation::TerminalWritePlan {
+            initial: b"\t".to_vec(),
+            follow_up: None,
+        })
+    );
+
+    // Review (q7-review.txt, q12-review-color.txt) and Fallback (q5-cut-in-middle.txt):
+    // free-text submit is refused immediately, zero bytes written, draft intact.
+    for refusal_fixture in ["q7-review.txt", "q12-review-color.txt", "q5-cut-in-middle.txt"] {
+        let state = state_from_screen(AgentKind::Claude, &read_fixture_text(refusal_fixture));
+        let original = sample_draft("no, use DuckDB", true);
+        let (written, draft, err) = replay_submit(AgentKind::Claude, state, state, original.clone(), true);
+        assert!(written.is_empty(), "{refusal_fixture}: must not write bytes");
+        assert_eq!(
+            draft, original,
+            "{refusal_fixture}: draft and attachment must be preserved"
+        );
+        assert_eq!(err, Some(ComposerError::QuestionRequiresChoice), "{refusal_fixture}");
+    }
+}
+
+#[test]
+fn claude_question_card_negative_state_change_drops_enter_and_restores_draft() {
+    let q4_state = state_from_screen(AgentKind::Claude, &read_fixture_text("q4-two-questions.txt"));
+    let review_state = state_from_screen(AgentKind::Claude, &read_fixture_text("q7-review.txt"));
+    let other_card_state = state_from_screen(AgentKind::Claude, &read_fixture_text("q2-single-four-options.txt"));
+    let idle_state = state_from_screen(AgentKind::Claude, &read_fixture_text("c20-claude-layout.txt"));
+    let working_state = state_from_screen(AgentKind::Claude, &read_fixture_text("c21-claude-wrapped-table.txt"));
+
+    let negative_cases = [
+        (
+            "dismissed to WaitingForInput",
+            idle_state,
+            ComposerError::SubmitStateChanged,
+        ),
+        ("started Working", working_state, ComposerError::AgentBusy),
+        (
+            "switched to Review card",
+            review_state,
+            ComposerError::SubmitStateChanged,
+        ),
+        (
+            "switched to different question card",
+            other_card_state,
+            ComposerError::SubmitStateChanged,
+        ),
+        ("agent Exited", PanelAgentState::Exited, ComposerError::AgentExited),
+        (
+            "entered AlternateScreen",
+            PanelAgentState::AlternateScreen,
+            ComposerError::AlternateScreenActive,
+        ),
+    ];
+
+    for (label, changed_state, expected_err) in negative_cases {
+        let original = sample_draft("Custom store", true);
+        let (written, draft, err) = replay_submit(AgentKind::Claude, q4_state, changed_state, original.clone(), true);
+        assert_eq!(
+            written,
+            vec![b"3\x1b[200~/home/demo/report.png Custom store\x1b[201~".to_vec()],
+            "{label}: Enter must not be written when state changed"
+        );
+        assert_eq!(draft, original, "{label}: draft text and attachment must be restored");
+        assert_eq!(
+            err,
+            Some(expected_err),
+            "{label}: visible error must match state change"
+        );
+    }
+}
+
+#[test]
+fn all_seven_agent_kinds_complete_plain_prompt_paste_then_enter_through_real_reader() {
+    let codex_draft = read_fixture_text("c18-codex-draft.txt");
+    let codex_empty = codex_draft.replace("› Unsent sample draft", "› ");
+    let opencode_draft = read_fixture_text("c18-opencode.txt");
+    let opencode_empty = opencode_draft.replace("Unsent sample draft", "                   ");
+    let kilo_draft = read_fixture_text("c18-kilo.txt");
+    let kilo_empty = kilo_draft.replace("Unsent sample draft", "                   ");
+
+    let cases: [(AgentKind, &str, String, String); 7] = [
+        (
+            AgentKind::Claude,
+            "Claude (c20-claude-layout -> c17-input-draft)",
+            read_fixture_text("c20-claude-layout.txt"),
+            read_fixture_text("c17-input-draft.txt"),
+        ),
+        (
+            AgentKind::Codex,
+            "Codex (empty input box -> c18-codex-draft)",
+            codex_empty,
+            codex_draft,
+        ),
+        (
+            AgentKind::OpenCode,
+            "OpenCode (empty input box -> c18-opencode)",
+            opencode_empty,
+            opencode_draft,
+        ),
+        (
+            AgentKind::Agy,
+            "Agy (c18-agy -> c18-agy-draft)",
+            read_fixture_text("c18-agy.txt"),
+            read_fixture_text("c18-agy-draft.txt"),
+        ),
+        (
+            AgentKind::KiloCode,
+            "KiloCode (empty input box -> c18-kilo)",
+            kilo_empty,
+            kilo_draft,
+        ),
+        (
+            AgentKind::Pi,
+            "Pi (c18-pi-dark -> c18-pi-draft)",
+            read_fixture_text("c18-pi-dark.txt"),
+            read_fixture_text("c18-pi-draft.txt"),
+        ),
+        (
+            AgentKind::Grok,
+            "Grok (c18-grok -> c18-grok-draft)",
+            read_fixture_text("c18-grok.txt"),
+            read_fixture_text("c18-grok-draft.txt"),
+        ),
+    ];
+
+    for (kind, label, before_screen, after_paste_screen) in cases {
+        let initial_state = state_from_screen(kind, &before_screen);
+        assert_eq!(
+            initial_state,
+            PanelAgentState::WaitingForInput,
+            "{label}: initial screen must be WaitingForInput"
+        );
+        assert!(
+            initial_state.accepts_free_text(),
+            "{label}: initial must accept free text"
+        );
+
+        let post_paste_state = state_from_screen(kind, &after_paste_screen);
+        assert_eq!(
+            post_paste_state,
+            PanelAgentState::WaitingForInput,
+            "{label}: post-paste draft screen must still be WaitingForInput"
+        );
+        assert!(
+            post_paste_state.accepts_free_text(),
+            "{label}: post-paste draft screen must still accept free text"
+        );
+
+        let (written, draft, err) = replay_submit(
+            kind,
+            initial_state,
+            post_paste_state,
+            sample_draft("Check the harbour tide table", false),
+            true,
+        );
+        assert_eq!(
+            written,
+            vec![
+                b"\x1b[200~Check the harbour tide table\x1b[201~".to_vec(),
+                b"\r".to_vec(),
+            ],
+            "{label}: exact paste then Enter bytes must complete"
+        );
+        assert!(draft.is_empty(), "{label}: draft must clear after Enter completes");
+        assert_eq!(err, None, "{label}: no error after completed submit");
+    }
+}
+
+#[test]
+fn plain_prompt_negative_state_change_drops_enter_and_restores_draft() {
+    let idle = state_from_screen(AgentKind::Claude, &read_fixture_text("c20-claude-layout.txt"));
+    let working = state_from_screen(AgentKind::Codex, &read_fixture_text("c18-codex.txt"));
+    let question = state_from_screen(AgentKind::Claude, &read_fixture_text("q4-two-questions.txt"));
+    assert_eq!(working, PanelAgentState::Working);
+
+    let cases = [
+        ("started Working", working, ComposerError::AgentBusy),
+        ("question card appeared", question, ComposerError::SubmitStateChanged),
+        ("agent Exited", PanelAgentState::Exited, ComposerError::AgentExited),
+        (
+            "entered AlternateScreen",
+            PanelAgentState::AlternateScreen,
+            ComposerError::AlternateScreenActive,
+        ),
+    ];
+
+    for (label, changed_state, expected_err) in cases {
+        let original = sample_draft("Keep this prompt safe", true);
+        let (written, draft, err) = replay_submit(AgentKind::Claude, idle, changed_state, original.clone(), true);
+        assert_eq!(
+            written,
+            vec![b"\x1b[200~/home/demo/report.png Keep this prompt safe\x1b[201~".to_vec()],
+            "{label}: Enter must be dropped"
+        );
+        assert_eq!(
+            draft, original,
+            "{label}: full draft (text + attachment) must be restored"
+        );
+        assert_eq!(err, Some(expected_err), "{label}: visible reason must match");
+    }
+}

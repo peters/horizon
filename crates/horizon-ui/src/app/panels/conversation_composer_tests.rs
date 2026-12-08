@@ -456,62 +456,113 @@ fn draft_survives_view_switch_and_two_panel_focus_routes_to_focused_panel() {
     assert!(take_writes(&writes_b).is_empty());
 }
 
+fn assert_single_select_and_free_text_question_card() {
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    let ansi = QUESTION_SINGLE_FIXTURE.replace('\n', "\r\n");
+    let (panel_id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        ansi.as_bytes(),
+        [40.0, 40.0],
+        [760.0, 620.0],
+    );
+    let _out = wait_for_doc(&ctx, &mut app, panel_id);
+
+    // Answer by key '2'.
+    let _ = frame(
+        &ctx,
+        &mut app,
+        vec![key_press(Key::Num2, Modifiers::NONE), Event::Text("2".to_owned())],
+    );
+    assert_eq!(take_writes(&writes), vec![b"2".to_vec()]);
+
+    // Answer by click on option 1.
+    let out = frame(&ctx, &mut app, Vec::new());
+    let opt1 = find_text_rect(&out, "SQLite (Recommended)").unwrap_or_else(|| {
+        let texts: Vec<_> = collect_texts(&out)
+            .into_iter()
+            .map(|(t, r)| format!("{t:?}@{:.0},{:.0}..{:.0},{:.0}", r.min.x, r.min.y, r.max.x, r.max.y))
+            .collect();
+        panic!("option 1 rect missing; got={texts:#?}");
+    });
+    let _ = click_at(&ctx, &mut app, opt1.center());
+    assert_eq!(take_writes(&writes), vec![b"1".to_vec()]);
+
+    // Card stays open because terminal has not dismissed it yet.
+    assert!(
+        app.board
+            .panel(panel_id)
+            .expect("panel")
+            .conversation()
+            .current()
+            .is_some_and(|d| horizon_core::active_question(Some(&d)).is_some())
+    );
+
+    // Free-text "Type something" sends option 3 + text, then the terminal
+    // echoes the typed text into row 3 (reader reports transitional
+    // Fallback), and the delayed Enter completes submission.
+    app.panel_render_caches
+        .conversation_composers
+        .get_mut(&panel_id)
+        .expect("composer")
+        .request_focus();
+    let _ = frame(&ctx, &mut app, Vec::new());
+    let _ = frame(&ctx, &mut app, vec![Event::Text("Custom store".to_owned())]);
+    let t_submit = Instant::now();
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(take_writes(&writes), vec![b"3Custom store".to_vec()]);
+
+    let transitional =
+        QUESTION_SINGLE_FIXTURE
+            .replacen("❯ 1. ", "  1. ", 1)
+            .replacen("  3. Type something.", "❯ 3. Custom store", 1);
+    let transitional_ansi = format!("\x1b[2J\x1b[H{}", transitional.replace('\n', "\r\n"));
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes(transitional_ansi.as_bytes());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let _ = frame(&ctx, &mut app, Vec::new());
+        let doc = app.board.panel(panel_id).and_then(|p| p.conversation().current());
+        let is_fallback = horizon_core::active_question(doc.as_deref()).is_some_and(|q| {
+            horizon_conversation::QuestionCardForm::from_question(q) == horizon_conversation::QuestionCardForm::Fallback
+        });
+        if is_fallback {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for transitional Fallback card"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    app.poll_delayed_composer_writes_at(&ctx, t_submit + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(20));
+    assert_eq!(
+        take_writes(&writes),
+        vec![b"\r".to_vec()],
+        "delayed Enter must fire when typed text replaces Type something."
+    );
+    let composer = app
+        .panel_render_caches
+        .conversation_composers
+        .get(&panel_id)
+        .expect("composer");
+    assert!(composer.draft.is_empty(), "draft must stay empty after Enter completes");
+    assert_eq!(
+        composer.submit_error(),
+        None,
+        "no error after completed free-text submit"
+    );
+}
+
 #[test]
 fn question_cards_answer_by_click_and_key_for_single_multi_review_and_free_text() {
     // 1. Single-select + free text ("Type something")
-    {
-        let (_temp, ctx, mut app) = app_with_flag(true);
-        let ansi = QUESTION_SINGLE_FIXTURE.replace('\n', "\r\n");
-        let (panel_id, writes) = add_capturing_panel(
-            &mut app,
-            PanelKind::Claude,
-            ansi.as_bytes(),
-            [40.0, 40.0],
-            [760.0, 620.0],
-        );
-        let _out = wait_for_doc(&ctx, &mut app, panel_id);
-
-        // Answer by key '2'.
-        let _ = frame(
-            &ctx,
-            &mut app,
-            vec![key_press(Key::Num2, Modifiers::NONE), Event::Text("2".to_owned())],
-        );
-        assert_eq!(take_writes(&writes), vec![b"2".to_vec()]);
-
-        // Answer by click on option 1.
-        let out = frame(&ctx, &mut app, Vec::new());
-        let opt1 = find_text_rect(&out, "SQLite (Recommended)").unwrap_or_else(|| {
-            let texts: Vec<_> = collect_texts(&out)
-                .into_iter()
-                .map(|(t, r)| format!("{t:?}@{:.0},{:.0}..{:.0},{:.0}", r.min.x, r.min.y, r.max.x, r.max.y))
-                .collect();
-            panic!("option 1 rect missing; got={texts:#?}");
-        });
-        let _ = click_at(&ctx, &mut app, opt1.center());
-        assert_eq!(take_writes(&writes), vec![b"1".to_vec()]);
-
-        // Card stays open because terminal has not dismissed it yet.
-        assert!(
-            app.board
-                .panel(panel_id)
-                .expect("panel")
-                .conversation()
-                .current()
-                .is_some_and(|d| horizon_core::active_question(Some(&d)).is_some())
-        );
-
-        // Free-text "Type something" sends option 3 + text.
-        app.panel_render_caches
-            .conversation_composers
-            .get_mut(&panel_id)
-            .expect("composer")
-            .request_focus();
-        let _ = frame(&ctx, &mut app, Vec::new());
-        let _ = frame(&ctx, &mut app, vec![Event::Text("Custom store".to_owned())]);
-        let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
-        assert_eq!(take_writes(&writes), vec![b"3Custom store".to_vec()]);
-    }
+    assert_single_select_and_free_text_question_card();
 
     // 2. Multi-select with Space, option click, Skip, and Submit
     {
@@ -846,6 +897,10 @@ fn delayed_enter_drops_with_reason_when_terminal_state_changes_after_paste() {
             .conversation_composers
             .get(&panel_id)
             .expect("composer");
+        assert_eq!(
+            composer.draft.text, "Ship the fix",
+            "draft must be restored when delayed Enter is dropped"
+        );
         assert!(
             composer.submit_error().is_some_and(|msg| msg.contains("state changed")),
             "expected visible state-changed reason, got {:?}",
@@ -887,6 +942,10 @@ fn delayed_enter_drops_with_reason_when_terminal_state_changes_after_paste() {
             .conversation_composers
             .get(&panel_id)
             .expect("composer");
+        assert_eq!(
+            composer.draft.text, "Open editor",
+            "draft must be restored when delayed Enter is dropped on alternate screen"
+        );
         assert!(
             composer
                 .submit_error()

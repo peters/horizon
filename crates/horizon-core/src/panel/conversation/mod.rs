@@ -12,6 +12,7 @@ mod extract;
 mod grid_copy;
 mod scroll_tracker;
 mod worker;
+pub mod write_machine;
 
 #[cfg(test)]
 mod tests;
@@ -114,10 +115,10 @@ impl Panel {
 }
 
 pub use composer::{
-    ComposerWriteOutcome, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite, PanelAgentState,
-    active_question, derive_agent_state, interrupt_bytes_for_agent, plan_composer_action, plan_forwarded_key,
-    plan_panel_submit, plan_question_option_bytes, plan_question_skip_bytes, plan_question_submit_bytes,
-    validate_delayed_submit_write,
+    CheckedWriteSequence, CheckedWriteStep, ComposerWriteOutcome, DelayedTerminalWrites, DelayedWriteDecision,
+    DueDelayedWrite, ExpectedPanelStates, PanelAgentState, StepAdvanceOutcome, active_question, derive_agent_state,
+    interrupt_bytes_for_agent, plan_composer_action, plan_forwarded_key, plan_panel_submit, plan_question_option_bytes,
+    plan_question_skip_bytes, plan_question_submit_bytes, validate_delayed_submit_write, validate_step,
 };
 pub use extract::{
     CONVERSATION_MAX_CELLS_PER_LINE, CONVERSATION_MAX_COMBINING_SCALARS, CONVERSATION_MAX_LINK_BYTES,

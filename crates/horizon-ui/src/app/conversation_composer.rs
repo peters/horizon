@@ -14,8 +14,8 @@ use horizon_conversation::{
 };
 use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
-    ComposerWriteOutcome, DelayedWriteDecision, PanelAgentState, PanelId, PanelView, derive_agent_state,
-    plan_composer_action, user_home_dir, validate_delayed_submit_write,
+    ComposerWriteOutcome, PanelAgentState, PanelId, PanelView, StepAdvanceOutcome, derive_agent_state,
+    plan_composer_action, user_home_dir,
 };
 
 use crate::conversation_composer::{ComposerWidgetState, DroppedFileOffer};
@@ -282,6 +282,15 @@ impl HorizonApp {
                         continue;
                     };
 
+                    let submitted_draft = if matches!(other, ComposerAction::Submit { .. }) {
+                        self.panel_render_caches
+                            .conversation_composers
+                            .get_mut(&panel_id)
+                            .and_then(ComposerWidgetState::take_last_submitted_draft)
+                    } else {
+                        None
+                    };
+
                     match plan_composer_action(&other, kind, agent_state, bracketed_paste) {
                         ComposerWriteOutcome::Write(plan) => {
                             if let Some(panel) = self.board.panel_mut(panel_id) {
@@ -289,15 +298,22 @@ impl HorizonApp {
                             }
                             if let Some(follow_up) = plan.follow_up {
                                 let delay = follow_up.delay;
-                                self.delayed_composer_writes
-                                    .schedule(panel_id, agent_state, now, follow_up);
+                                self.delayed_composer_writes.schedule_submit_with_draft(
+                                    panel_id,
+                                    agent_state,
+                                    now,
+                                    follow_up,
+                                    submitted_draft,
+                                );
                                 ctx.request_repaint_after(delay);
                             }
                             ctx.request_repaint();
                         }
                         ComposerWriteOutcome::Refused(err) => {
                             if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
-                                if let ComposerAction::Submit { text, .. } = &other
+                                if let Some(draft) = submitted_draft {
+                                    composer.restore_draft_if_empty(draft);
+                                } else if let ComposerAction::Submit { text, .. } = &other
                                     && composer.draft.is_empty()
                                     && !text.is_empty()
                                 {
@@ -346,10 +362,8 @@ impl HorizonApp {
         if self.delayed_composer_writes.is_empty() {
             return;
         }
-        for due in self.delayed_composer_writes.poll_due(now) {
-            let Some(panel) = self.board.panel(due.panel_id) else {
-                continue;
-            };
+        let outcomes = self.delayed_composer_writes.advance_due(now, |panel_id| {
+            let panel = self.board.panel(panel_id)?;
             let current_doc = panel.conversation().current();
             let process_alive = panel
                 .terminal()
@@ -358,16 +372,25 @@ impl HorizonApp {
                 || panel.conversation().is_alternate_screen(),
                 |t| t.mode().contains(TermMode::ALT_SCREEN),
             );
-            let current_state = derive_agent_state(current_doc.as_deref(), process_alive, alternate_screen);
-            match validate_delayed_submit_write(due.expected_state, current_state, due.bytes) {
-                DelayedWriteDecision::Write(bytes) => {
-                    if let Some(panel) = self.board.panel_mut(due.panel_id) {
+            Some(derive_agent_state(
+                current_doc.as_deref(),
+                process_alive,
+                alternate_screen,
+            ))
+        });
+        for (panel_id, outcome) in outcomes {
+            match outcome {
+                StepAdvanceOutcome::Write { bytes, .. } => {
+                    if let Some(panel) = self.board.panel_mut(panel_id) {
                         panel.write_input(&bytes);
                         ctx.request_repaint();
                     }
                 }
-                DelayedWriteDecision::Dropped { reason } => {
-                    if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&due.panel_id) {
+                StepAdvanceOutcome::Aborted { reason, restore_draft } => {
+                    if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                        if let Some(draft) = restore_draft {
+                            composer.restore_draft_if_empty(draft);
+                        }
                         composer.set_submit_error(reason.to_string());
                     }
                     ctx.request_repaint();
