@@ -1,5 +1,6 @@
 mod destination;
 mod github;
+mod job;
 mod source;
 
 #[cfg(unix)]

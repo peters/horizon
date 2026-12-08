@@ -34,7 +34,7 @@ pub(crate) enum BoundedRunError {
 }
 
 /// Resolves an executable in `PATH` with common system binary fallbacks so
-/// desktop launches on Linux and macOS find `gh`.
+/// desktop launches on Linux and macOS find `gh` and `git`.
 #[must_use]
 pub fn resolve_program(name: &str) -> Option<PathBuf> {
     let path = default_search_path(std::env::var_os("PATH").as_deref());
@@ -54,7 +54,7 @@ fn default_search_path(raw_path: Option<&OsStr>) -> OsString {
 
 /// Places a child command into its own process group on Unix so cancellation
 /// and timeouts kill the child and all of its descendants.
-fn configure_process_group(command: &mut Command) {
+pub(crate) fn configure_process_group(command: &mut Command) {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt as _;
@@ -63,7 +63,7 @@ fn configure_process_group(command: &mut Command) {
 }
 
 /// Terminates the process group of `child` and reaps `child`.
-fn kill_child_process_group(child: &mut Child) {
+pub(crate) fn kill_child_process_group(child: &mut Child) {
     #[cfg(unix)]
     {
         use rustix::process::{Pid, Signal, kill_process_group};
