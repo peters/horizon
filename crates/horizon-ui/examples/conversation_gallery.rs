@@ -18,7 +18,9 @@ mod theme;
 #[allow(dead_code)]
 mod typeface;
 
-use std::time::Instant;
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 use egui::{Align, Context, FontData, FontDefinitions, FontFamily, Layout, Pos2, RawInput, Rect, Vec2};
 use horizon_conversation::{
@@ -26,7 +28,10 @@ use horizon_conversation::{
     Embed, EmbedKind, Inline, InlineStyle, ListItem, Node, Question, QuestionOption, StatusLine, TokenClass, ToolCall,
 };
 use horizon_core::AppearanceTheme;
+use horizon_core::conversation_assets::{ConversationAssetRoots, ConversationImageWorker};
+use std::sync::Arc;
 
+use conversation_view::image_cache::ConversationImageCache;
 use conversation_view::{ConversationAction, ConversationView, ConversationViewOptions};
 use theme::ResolvedTheme;
 
@@ -34,9 +39,14 @@ struct GalleryConfig {
     initial_theme: ResolvedTheme,
     width: f32,
     height: f32,
+    zoom: f32,
     expand_tools: bool,
     scroll_bottom: bool,
+    scroll_y: Option<f32>,
+    images_demo: bool,
     bench_4096: bool,
+    bench_images_20: bool,
+    bench_images_30: bool,
 }
 
 impl Default for GalleryConfig {
@@ -45,9 +55,14 @@ impl Default for GalleryConfig {
             initial_theme: ResolvedTheme::Dark,
             width: 1280.0,
             height: 900.0,
+            zoom: 1.0,
             expand_tools: false,
             scroll_bottom: false,
+            scroll_y: None,
+            images_demo: false,
             bench_4096: false,
+            bench_images_20: false,
+            bench_images_30: false,
         }
     }
 }
@@ -81,9 +96,28 @@ fn parse_args() -> GalleryConfig {
                     cfg.height = parsed.clamp(400.0, 2160.0);
                 }
             }
+            "--zoom" => {
+                if let Some(val) = args.next()
+                    && let Ok(parsed) = val.parse::<f32>()
+                    && parsed.is_finite()
+                {
+                    cfg.zoom = parsed.clamp(0.5, 3.0);
+                }
+            }
             "--expand-tools" => cfg.expand_tools = true,
             "--scroll-bottom" => cfg.scroll_bottom = true,
+            "--scroll-y" => {
+                if let Some(val) = args.next()
+                    && let Ok(parsed) = val.parse::<f32>()
+                    && parsed.is_finite()
+                {
+                    cfg.scroll_y = Some(parsed.max(0.0));
+                }
+            }
+            "--images-demo" => cfg.images_demo = true,
             "--bench-4096" => cfg.bench_4096 = true,
+            "--bench-images-20" => cfg.bench_images_20 = true,
+            "--bench-images-30" => cfg.bench_images_30 = true,
             _ => {}
         }
     }
@@ -392,7 +426,277 @@ fn build_gallery_document() -> ConversationDocument {
         }),
     });
 
+    let _ = builder.push_block(gallery_images_showcase_block());
+    let _ = builder.push_block(gallery_ten_images_block());
+
     builder.build()
+}
+
+fn build_images_demo_document(sent_dir: Option<&Path>) -> (ConversationDocument, Vec<AssetRef>) {
+    let mut builder = ConversationDocumentBuilder::new(1).has_conversation_form(true);
+    let _ = builder.push_block(Block {
+        id: BlockId::new(2001),
+        body: BlockBody::Person(vec![Node::Paragraph(vec![plain(
+            "Render the wide and day conversation views, send both pictures, and show extreme aspect ratios and failure states.",
+        )])]),
+    });
+
+    let mut sent_files = Vec::new();
+    if let Some(dir) = sent_dir {
+        let first = dir.join("wide-and-narrow.png");
+        let second = dir.join("day-conversation.png");
+        let marker_line = format!(
+            "  › [image] {} (291KB) › [image] {} (298.3KB)",
+            first.display(),
+            second.display()
+        );
+        let lines = [
+            "❯ Send both renders",
+            "● Here are the two renders sent outside the panel working directory:",
+            marker_line.as_str(),
+            "  Both snapshots were saved with default dimensions.",
+        ];
+        let input = horizon_conversation::reader::TerminalLines::from_raw_lines(0, lines);
+        let raw = horizon_conversation::reader::read(horizon_conversation::AgentKind::Claude, &input);
+        sent_files = horizon_conversation::collect_agent_sent_files(&raw);
+        let parsed = horizon_conversation::document::build_from_raw(&raw, None);
+        if let Some(agent_block) = parsed
+            .blocks
+            .into_iter()
+            .find(|b| matches!(b.body, BlockBody::Agent(_)))
+        {
+            let _ = builder.push_block(Block {
+                id: BlockId::new(2010),
+                body: agent_block.body,
+            });
+        }
+    }
+
+    let _ = builder.push_block(gallery_images_showcase_block());
+    let _ = builder.push_block(gallery_ten_images_block());
+    (builder.build(), sent_files)
+}
+
+fn gallery_images_showcase_block() -> Block {
+    Block {
+        id: BlockId::new(1100),
+        body: BlockBody::Agent(vec![
+            Node::Heading {
+                level: 3,
+                text: vec![plain("Image embeds and fallbacks")],
+            },
+            Node::Paragraph(vec![plain(
+                "Wide, tall, tiny, huge (downscaled), missing, refused, and unknown-kind embeds:",
+            )]),
+            Node::Embed(Embed {
+                kind: EmbedKind::Image,
+                asset: AssetRef::new("wide-banner.png"),
+                width: 1400,
+                height: 200,
+                fallback: "Wide banner".to_owned(),
+            }),
+            Node::Embed(Embed {
+                kind: EmbedKind::Image,
+                asset: AssetRef::new("tall-chart.png"),
+                width: 320,
+                height: 960,
+                fallback: "Tall chart".to_owned(),
+            }),
+            Node::Embed(Embed {
+                kind: EmbedKind::Image,
+                asset: AssetRef::new("tiny-icon.png"),
+                width: 48,
+                height: 48,
+                fallback: "Tiny icon".to_owned(),
+            }),
+            Node::Embed(Embed {
+                kind: EmbedKind::Image,
+                asset: AssetRef::new("huge-4096.png"),
+                width: 4096,
+                height: 4096,
+                fallback: "Huge 4096x4096 chart (budget-scaled)".to_owned(),
+            }),
+            Node::Embed(Embed {
+                kind: EmbedKind::Image,
+                asset: AssetRef::new("huge-map.png"),
+                width: 2400,
+                height: 1600,
+                fallback: "Huge map (downscaled)".to_owned(),
+            }),
+            Node::Embed(Embed {
+                kind: EmbedKind::Image,
+                asset: AssetRef::new("missing-shot.png"),
+                width: 0,
+                height: 0,
+                fallback: "Missing screenshot".to_owned(),
+            }),
+            Node::Embed(Embed {
+                kind: EmbedKind::Image,
+                asset: AssetRef::new("../outside-secret.png"),
+                width: 0,
+                height: 0,
+                fallback: "Refused path".to_owned(),
+            }),
+            Node::Embed(Embed {
+                kind: EmbedKind::Other("gpkg".to_owned()),
+                asset: AssetRef::new("harbours.gpkg"),
+                width: 0,
+                height: 0,
+                fallback: "2.4 MB".to_owned(),
+            }),
+        ]),
+    }
+}
+
+fn gallery_ten_images_block() -> Block {
+    let mut nodes = vec![Node::Heading {
+        level: 3,
+        text: vec![plain("Ten images in one message")],
+    }];
+    for i in 1..=10u32 {
+        nodes.push(Node::Embed(Embed {
+            kind: EmbedKind::Image,
+            asset: AssetRef::new(format!("batch-{i:02}.png")),
+            width: 320,
+            height: 120,
+            fallback: format!("Batch image {i}"),
+        }));
+    }
+    Block {
+        id: BlockId::new(1120),
+        body: BlockBody::Agent(nodes),
+    }
+}
+
+fn write_synthetic_png(path: &Path, width: u32, height: u32, accent: [u8; 3]) {
+    let Ok(file) = fs::File::create(path) else {
+        return;
+    };
+    let mut encoder = png::Encoder::new(file, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let Ok(mut writer) = encoder.write_header() else {
+        return;
+    };
+    let mut data = vec![0u8; (width as usize) * (height as usize) * 4];
+    for y in 0..height {
+        for x in 0..width {
+            let idx = ((y as usize) * (width as usize) + (x as usize)) * 4;
+            let gx = u8::try_from(x * 255 / width.max(1)).unwrap_or(255);
+            let gy = u8::try_from(y * 255 / height.max(1)).unwrap_or(255);
+            let grid = u8::from(x % 32 == 0 || y % 32 == 0);
+            let r = accent[0].saturating_add(gx / 4).saturating_add(grid * 24);
+            let g = accent[1].saturating_add(gy / 4).saturating_add(grid * 24);
+            let b = accent[2].saturating_add((gx ^ gy) / 6).saturating_add(grid * 24);
+            data[idx] = r;
+            data[idx + 1] = g;
+            data[idx + 2] = b;
+            data[idx + 3] = 255;
+        }
+    }
+    let _ = writer.write_image_data(&data);
+}
+
+fn populate_gallery_fixtures(dir: &Path) {
+    write_synthetic_png(&dir.join("tide-table-oslo.png"), 1280, 560, [26, 54, 110]);
+    write_synthetic_png(&dir.join("wide-banner.png"), 1400, 200, [34, 96, 88]);
+    write_synthetic_png(&dir.join("tall-chart.png"), 320, 960, [86, 48, 118]);
+    write_synthetic_png(&dir.join("tiny-icon.png"), 48, 48, [180, 92, 36]);
+    write_synthetic_png(&dir.join("huge-4096.png"), 4096, 4096, [48, 86, 134]);
+    write_synthetic_png(&dir.join("huge-map.png"), 2400, 1600, [42, 72, 128]);
+    for i in 1..=10u8 {
+        let shift = i.wrapping_mul(17);
+        write_synthetic_png(
+            &dir.join(format!("batch-{i:02}.png")),
+            320,
+            120,
+            [30u8.wrapping_add(shift), 70, 140u8.wrapping_sub(shift / 2)],
+        );
+    }
+}
+
+fn run_cached_images_benchmark(image_count: usize) {
+    let Ok(tmp) = tempfile::TempDir::new() else {
+        return;
+    };
+    let mut builder = ConversationDocumentBuilder::new(1).has_conversation_form(true);
+    let mut assets = Vec::new();
+    for i in 0..image_count {
+        let id = u64::try_from(i).unwrap_or(0);
+        let name = format!("bench-{i:02}.png");
+        write_synthetic_png(&tmp.path().join(&name), 320, 64, [40, 90, 160]);
+        let asset = AssetRef::new(name);
+        assets.push(asset.clone());
+        let _ = builder.push_block(Block {
+            id: BlockId::new(id + 1),
+            body: BlockBody::Agent(vec![Node::Embed(Embed {
+                kind: EmbedKind::Image,
+                asset,
+                width: 320,
+                height: 64,
+                fallback: format!("bench-{i:02}"),
+            })]),
+        });
+    }
+    let doc = builder.build();
+
+    let ctx = Context::default();
+    ctx.set_fonts(configure_gallery_fonts());
+    theme::apply(&ctx, AppearanceTheme::Dark);
+
+    let mut view = ConversationView::new(2020 + u64::try_from(image_count).unwrap_or(0));
+    let image_worker = ConversationImageWorker::new();
+    let mut cache = ConversationImageCache::with_shared_worker(
+        ConversationAssetRoots::for_panel(Some(tmp.path().to_path_buf())),
+        image_worker.client(None),
+    );
+    let options = ConversationViewOptions::default();
+    // Tall viewport so all `image_count` images are simultaneously visible.
+    #[allow(clippy::cast_precision_loss)]
+    let viewport_h = ((image_count as f32) * 140.0).max(2600.0);
+    let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, viewport_h));
+
+    let run_one = |view: &mut ConversationView, cache: &mut ConversationImageCache| {
+        let mut out = conversation_view::ConversationViewOutput::default();
+        let mut full = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(screen),
+                ..RawInput::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    out = view.show_with_embed_painter(ui, &doc, options, cache);
+                });
+            },
+        );
+        full.textures_delta.clear();
+        out
+    };
+
+    // Wait until all textures are uploaded and warm in the cache.
+    let expected_uploads = u64::try_from(assets.len()).unwrap_or(u64::MAX);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while cache.stats().uploads < expected_uploads && Instant::now() < deadline {
+        let _ = run_one(&mut view, &mut cache);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Two warm frames.
+    let _ = run_one(&mut view, &mut cache);
+    let _ = run_one(&mut view, &mut cache);
+
+    let iterations = 120_u32;
+    let start = Instant::now();
+    let mut visible = 0usize;
+    for _ in 0..iterations {
+        let out = run_one(&mut view, &mut cache);
+        visible = out.visible_block_count;
+    }
+    let avg_ms = (start.elapsed().as_secs_f64() * 1000.0) / f64::from(iterations);
+    let stats = cache.stats();
+    println!(
+        "bench_images_{image_count}: iterations={iterations} avg_ms={avg_ms:.3} visible_blocks={visible} uploads={} texture_bytes={}",
+        stats.uploads, stats.texture_bytes_used
+    );
 }
 
 fn run_4096_benchmark() {
@@ -453,13 +757,17 @@ fn run_4096_benchmark() {
 }
 
 struct GalleryApp {
+    _fixtures_dir: Option<tempfile::TempDir>,
     doc: ConversationDocument,
     view: ConversationView,
+    _image_worker: ConversationImageWorker,
+    image_cache: ConversationImageCache,
     active_theme: ResolvedTheme,
     options: ConversationViewOptions,
     preview_width: Option<f32>,
     last_action: String,
     scroll_bottom: bool,
+    scroll_y: Option<f32>,
     initial_scroll_applied: bool,
 }
 
@@ -472,12 +780,40 @@ impl GalleryApp {
         };
         theme::apply(&cc.egui_ctx, pref);
 
+        let fixtures_dir = tempfile::TempDir::new().ok();
+        let cwd = fixtures_dir.as_ref().map(|d| d.path().join("workspace"));
+        let sent_dir = fixtures_dir.as_ref().map(|d| d.path().join("agent-sent"));
+        if let (Some(root), Some(workspace), Some(sent)) = (&fixtures_dir, &cwd, &sent_dir) {
+            let _ = fs::create_dir_all(workspace);
+            let _ = fs::create_dir_all(sent);
+            populate_gallery_fixtures(workspace);
+            // Two pictures outside the workspace root sent by the agent in one answer.
+            write_synthetic_png(&sent.join("wide-and-narrow.png"), 960, 360, [36, 86, 138]);
+            write_synthetic_png(&sent.join("day-conversation.png"), 840, 520, [132, 86, 48]);
+            // Create a real image file outside the allowed workspace root so the
+            // refused state (`../outside-secret.png`) exercises root confinement.
+            write_synthetic_png(&root.path().join("outside-secret.png"), 320, 120, [140, 42, 42]);
+        }
+        let (doc, sent_files) = if cfg.images_demo {
+            build_images_demo_document(sent_dir.as_deref())
+        } else {
+            (build_gallery_document(), Vec::new())
+        };
+        let mut roots = ConversationAssetRoots::for_panel(cwd);
+        roots.agent_sent_files = sent_files;
+
+        let image_worker = ConversationImageWorker::new();
+        let wake_ctx = cc.egui_ctx.clone();
+        let image_client = image_worker.client(Some(Arc::new(move || wake_ctx.request_repaint())));
         Self {
-            doc: build_gallery_document(),
+            _fixtures_dir: fixtures_dir,
+            doc,
             view: ConversationView::new(1),
+            _image_worker: image_worker,
+            image_cache: ConversationImageCache::with_shared_worker(roots, image_client),
             active_theme: cfg.initial_theme,
             options: ConversationViewOptions {
-                zoom: 1.0,
+                zoom: cfg.zoom,
                 expand_tool_runs_by_default: cfg.expand_tools,
                 show_status_line: true,
                 hide_trailing_question: false,
@@ -485,6 +821,7 @@ impl GalleryApp {
             preview_width: None,
             last_action: "None".to_owned(),
             scroll_bottom: cfg.scroll_bottom,
+            scroll_y: cfg.scroll_y,
             initial_scroll_applied: false,
         }
     }
@@ -593,7 +930,9 @@ impl eframe::App for GalleryApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if !self.initial_scroll_applied {
-            if self.scroll_bottom {
+            if let Some(y) = self.scroll_y {
+                self.view.set_scroll_offset_y(y);
+            } else if self.scroll_bottom {
                 self.view.jump_to_latest();
             } else {
                 self.view.set_scroll_offset_y(0.0);
@@ -616,7 +955,9 @@ impl eframe::App for GalleryApp {
                 };
                 let mut output = conversation_view::ConversationViewOutput::default();
                 ui.scope_builder(egui::UiBuilder::new().max_rect(target_rect), |ui| {
-                    output = self.view.show(ui, &self.doc, self.options);
+                    output = self
+                        .view
+                        .show_with_embed_painter(ui, &self.doc, self.options, &mut self.image_cache);
                 });
                 self.handle_actions(&ctx, output.actions);
             });
@@ -627,6 +968,14 @@ fn main() -> eframe::Result {
     let cfg = parse_args();
     if cfg.bench_4096 {
         run_4096_benchmark();
+        return Ok(());
+    }
+    if cfg.bench_images_20 {
+        run_cached_images_benchmark(20);
+        return Ok(());
+    }
+    if cfg.bench_images_30 {
+        run_cached_images_benchmark(30);
         return Ok(());
     }
 

@@ -159,6 +159,7 @@ fn column_width_is_capped_at_720_and_centered_across_widths_and_zooms() {
         }],
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
 
     for width in [600.0_f32, 1280.0, 1920.0, 2000.0, 2560.0] {
@@ -227,6 +228,7 @@ fn tool_run_click_toggles_open_and_closed_and_respects_default_setting() {
         }],
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
 
     let ctx = test_ctx();
@@ -319,6 +321,7 @@ fn status_line_is_single_line_fixed_height_pinned_below_scroll_with_ellipsis() {
             text: "Running workspace tests".to_owned(),
         }),
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
 
     let _ = run_frame_with_events(&ctx, size, Vec::new(), &mut view, &doc, options);
@@ -381,6 +384,7 @@ fn tail_follow_scroll_stay_and_jump_to_live_button() {
             .collect(),
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
 
     // Initial tail-follow: stays at bottom and hides Jump to live.
@@ -481,6 +485,7 @@ fn clicking_https_link_emits_action_and_non_https_link_does_not() {
         }],
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
 
     // Rendering without a click emits no link action.
@@ -586,6 +591,7 @@ fn unvalidated_document_that_fails_validate_renders_without_panic() {
             text: "x".repeat(DocumentLimits::MAX_TEXT_BYTES + 128),
         }),
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
 
     assert!(

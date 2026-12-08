@@ -78,6 +78,7 @@ mod tests {
             blocks,
             status: None,
             revision,
+            agent_sent_files: Vec::new(),
         }
     }
 

@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use thiserror::Error;
 
 use super::{
-    Block, BlockBody, BlockId, CodeToken, ConversationDocument, Embed, EmbedKind, Inline, ListItem, Node, Question,
-    StatusLine, ToolCall,
+    AssetRef, Block, BlockBody, BlockId, CodeToken, ConversationDocument, Embed, EmbedKind, Inline, ListItem, Node,
+    Question, StatusLine, ToolCall,
 };
 
 /// Finite, generous structural limits enforced by [`ConversationDocumentBuilder`]
@@ -113,6 +113,7 @@ pub struct ConversationDocumentBuilder {
     total_embeds: usize,
     status: Option<StatusLine>,
     revision: u64,
+    agent_sent_files: Vec<AssetRef>,
 }
 
 impl ConversationDocumentBuilder {
@@ -188,6 +189,18 @@ impl ConversationDocumentBuilder {
         Ok(self)
     }
 
+    /// Record the bounded list of files explicitly sent by the agent in this
+    /// conversation (collected from non-code, non-quote agent blocks).
+    #[must_use]
+    pub fn agent_sent_files(mut self, files: Vec<AssetRef>) -> Self {
+        self.agent_sent_files = files
+            .into_iter()
+            .filter(|asset| asset.as_str().len() <= DocumentLimits::MAX_ASSET_REF_BYTES)
+            .take(DocumentLimits::MAX_EMBEDS_PER_DOCUMENT)
+            .collect();
+        self
+    }
+
     /// Finish building the validated [`ConversationDocument`].
     #[must_use]
     pub fn build(self) -> ConversationDocument {
@@ -196,6 +209,7 @@ impl ConversationDocumentBuilder {
             blocks: self.blocks,
             status: self.status,
             revision: self.revision,
+            agent_sent_files: self.agent_sent_files,
         }
     }
 }
@@ -224,6 +238,15 @@ pub(super) fn validate_document(document: &ConversationDocument) -> Result<(), D
                 max: DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
             });
         }
+    }
+    if document.agent_sent_files.len() > DocumentLimits::MAX_EMBEDS_PER_DOCUMENT {
+        return Err(DocumentError::TooManyEmbedsInDocument {
+            count: document.agent_sent_files.len(),
+            max: DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+        });
+    }
+    for asset in &document.agent_sent_files {
+        check_text_len("agent_sent_file", asset.as_str(), DocumentLimits::MAX_ASSET_REF_BYTES)?;
     }
     Ok(())
 }
@@ -690,6 +713,7 @@ mod tests {
             }],
             status: None,
             revision: 1,
+            agent_sent_files: Vec::new(),
         };
         assert_eq!(valid_doc.validate(), Ok(()));
 
@@ -718,6 +742,7 @@ mod tests {
                 }],
                 status: None,
                 revision: 1,
+                agent_sent_files: Vec::new(),
             };
             assert_eq!(
                 doc.validate(),
@@ -778,6 +803,7 @@ mod tests {
             blocks: vec![overflow_block],
             status: None,
             revision: 1,
+            ..ConversationDocument::default()
         };
         assert_eq!(
             invalid_doc.validate(),
@@ -834,6 +860,7 @@ mod tests {
             blocks,
             status: None,
             revision: 1,
+            ..ConversationDocument::default()
         };
         assert_eq!(
             invalid_doc.validate(),

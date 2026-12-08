@@ -29,8 +29,8 @@ use thiserror::Error;
 
 use crate::picture::{MAX_PICTURE_FILE_BYTES, PreviewPicture};
 
-pub use resolve::{MAX_SYMLINK_HOPS, open_resolved_asset, resolve_asset};
-pub use worker::ConversationImageWorker;
+pub use resolve::{MAX_SYMLINK_HOPS, open_resolved_asset, resolve_asset, resolve_asset_for_open};
+pub use worker::{ConversationImageClient, ConversationImageWorker};
 
 /// Maximum file size in bytes accepted for a conversation image asset (20 MiB).
 pub const MAX_CONVERSATION_ASSET_BYTES: u64 = MAX_PICTURE_FILE_BYTES;
@@ -77,6 +77,26 @@ impl ConversationAssetRoots {
             panel_cwd,
             ..Self::default()
         }
+    }
+}
+
+/// Build the allowed conversation asset sources for one [`crate::Panel`] from its
+/// real launch working directory, files attached by the person in that panel, and
+/// files explicitly sent by the agent in non-code, non-quote agent blocks of `doc`.
+///
+/// Agent panels keep their original `launch_cwd` even if the agent changes directory,
+/// so `panel_cwd` stays anchored to the directory the panel was launched in.
+#[must_use]
+pub fn panel_conversation_asset_roots(
+    panel: &crate::Panel,
+    doc: &horizon_conversation::ConversationDocument,
+) -> ConversationAssetRoots {
+    ConversationAssetRoots {
+        panel_cwd: panel.launch_cwd.clone(),
+        attached_files: panel.attached_files().to_vec(),
+        agent_output_dirs: Vec::new(),
+        agent_sent_files: doc.agent_sent_files.clone(),
+        max_bytes: MAX_CONVERSATION_ASSET_BYTES,
     }
 }
 

@@ -254,7 +254,7 @@ impl HorizonApp {
             transcript_deletes: super::transcript_deletes::PendingTranscriptDeletes::default(),
             keep_running: super::keep_running::KeepRunning::default(),
             window_wake: super::keep_running::WindowWakeWorker::default(),
-            pending_close_workspace_panels: None, restart_drain: None, restart_wake: None, restart_seed_wake: None, agent_updates: AgentUpdateRestarts::default(), conversation_worker: horizon_core::ConversationWorker::new(), conversation_repaint_hook: None, delayed_composer_writes: horizon_core::DelayedTerminalWrites::new(), composer_attachments: super::conversation_composer::ComposerAttachmentStager::new(), composer_file_picker: None,
+            pending_close_workspace_panels: None, restart_drain: None, restart_wake: None, restart_seed_wake: None, agent_updates: AgentUpdateRestarts::default(), conversation_worker: horizon_core::ConversationWorker::new(), conversation_image_worker: horizon_core::conversation_assets::ConversationImageWorker::new(), conversation_embed_opener: super::panels::default_conversation_embed_opener(), conversation_repaint_hook: None, delayed_composer_writes: horizon_core::DelayedTerminalWrites::new(), composer_attachments: super::conversation_composer::ComposerAttachmentStager::new(), composer_file_picker: None,
         }
     }
 }

@@ -19,6 +19,11 @@ pub struct ConversationDocument {
     pub status: Option<StatusLine>,
     /// Monotonic document revision incremented when the content changes.
     pub revision: u64,
+    /// Files explicitly sent by the agent via sent-file markers in non-code,
+    /// non-quote agent blocks of this conversation (bounded by
+    /// [`DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agent_sent_files: Vec<AssetRef>,
 }
 
 impl ConversationDocument {
@@ -31,6 +36,32 @@ impl ConversationDocument {
     pub fn validate(&self) -> Result<(), DocumentError> {
         limits::validate_document(self)
     }
+
+    /// Return `true` when any block in the document contains at least one [`Embed`] node.
+    #[must_use]
+    pub fn has_embeds(&self) -> bool {
+        self.blocks.iter().any(|block| match &block.body {
+            BlockBody::Person(nodes) | BlockBody::Agent(nodes) => nodes_contain_embed(nodes, 0),
+            BlockBody::ToolRun(_) | BlockBody::Question(_) => false,
+        })
+    }
+}
+
+fn nodes_contain_embed(nodes: &[Node], depth: usize) -> bool {
+    if depth > DocumentLimits::MAX_NESTING_DEPTH {
+        return false;
+    }
+    for node in nodes {
+        match node {
+            Node::Embed(_) => return true,
+            Node::Quote(children) if nodes_contain_embed(children, depth + 1) => return true,
+            Node::List { items, .. } if items.iter().any(|item| nodes_contain_embed(&item.nodes, depth + 1)) => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// Stable identifier of a block: the absolute line number in the terminal log

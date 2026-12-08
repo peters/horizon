@@ -1,0 +1,22 @@
+\x1b[38;2;228;233;244m❯ Render the harbour tide curve and export the basin map.
+
+⏺ Bash(python3 render_tides.py)
+  ⎿  Wrote synthetic tide curve and basin map
+
+⏺ Here is the harbour tide curve in the project folder:
+  ![Harbour tide curve](tide-curve.png)
+
+  And the exported basin map sent from the render output folder:
+  › [image] /tmp/tide-pool-sent/basin-map.png (4.2 KB)
+
+  Missing and refused references stay unavailable without opening:
+  ![Missing harbour chart](missing-chart.png)
+  ![Outside secret](../outside/refused-secret.png)
+
+  Exported schedule document:
+  › [pdf] harbour-notes.pdf (18 KB)
+
+────────────────────────────────────────────────────────────────
+❯\x20
+────────────────────────────────────────────────────────────────
+  ? for shortcuts · 91% context left

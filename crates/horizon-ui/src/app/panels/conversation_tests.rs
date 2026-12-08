@@ -979,11 +979,11 @@ fn embed_block_renders_with_placeholder_frame_without_crashing() {
     });
     assert!(has_embed, "expected document to contain an Embed node");
     assert!(
-        find_text_rect(&out, "Tide pool chart").is_some(),
-        "embed placeholder must render fallback text"
+        find_text_rect(&out, "chart.png").is_some(),
+        "embed block must render the sanitized file name"
     );
     assert!(
-        find_text_rect(&out, "Open").is_some(),
-        "embed placeholder must render Open control"
+        find_text_rect(&out, "Image unavailable").is_some() || find_text_rect(&out, "Tide pool chart").is_some(),
+        "embed block must render either the unavailable state or placeholder"
     );
 }
