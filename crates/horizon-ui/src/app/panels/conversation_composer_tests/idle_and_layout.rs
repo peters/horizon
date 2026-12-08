@@ -270,6 +270,90 @@ fn slash_command_and_model_control_emit_exact_pty_bytes() {
 }
 
 #[test]
+fn model_switch_confirmation_and_panel_isolation_in_app() {
+    use std::time::Instant;
+
+    use horizon_conversation::ModelInfo;
+
+    const CLAUDE_WITH_BANNER: &[u8] = concat!(
+        "\x1b[?2004h\r\n",
+        " ▐▛███▛█   Claude Code v2.1.337\r\n",
+        "▝▜██████▀  Opus 5.5 with medium effort · Claude Ultra\r\n",
+        " ▝▝   ▝▝   /home/demo/claude\r\n\r\n",
+        "\u{276f} Check harbour status.\r\n\r\n",
+        "\u{23fa} All clear.\r\n\r\n",
+        "────────────────────────────────────────────────────\r\n",
+        "❯ \r\n",
+        "────────────────────────────────────────────────────\r\n",
+        "  ⏵⏵ auto mode on (shift+tab to cycle)\r\n",
+    )
+    .as_bytes();
+
+    let wait_for_model = |ctx: &egui::Context, app: &mut HorizonApp, panel_id: PanelId, expected: Option<&str>| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let _ = frame(ctx, app, Vec::new());
+            let actual = app
+                .board
+                .panel(panel_id)
+                .expect("panel")
+                .conversation()
+                .model_info()
+                .map(ModelInfo::display_label);
+            if actual.as_deref() == expected {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for model_info={expected:?}, got {actual:?}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    let (panel_id, _) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        CLAUDE_WITH_BANNER,
+        [40.0, 40.0],
+        [760.0, 560.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, panel_id);
+    wait_for_model(&ctx, &mut app, panel_id, Some("Opus 5.5 · medium"));
+
+    // Unconfirmed `/model` command drops the chip to neutral (`None`).
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes("❯ /model sonnet\r\n".as_bytes());
+    wait_for_model(&ctx, &mut app, panel_id, None);
+
+    // Real recorded confirmation line updates the chip to `Sonnet 5.5` without stale effort.
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes("  ⎿  Set model to Sonnet 5.5 and saved as your default\r\n".as_bytes());
+    wait_for_model(&ctx, &mut app, panel_id, Some("Sonnet 5.5"));
+
+    // A second panel without a banner or confirmation does not inherit panel 1's model.
+    let (other_id, _) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        IDLE_CLAUDE_TRANSCRIPT,
+        [820.0, 40.0],
+        [760.0, 560.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, other_id);
+    wait_for_model(&ctx, &mut app, other_id, None);
+    wait_for_model(&ctx, &mut app, panel_id, Some("Sonnet 5.5"));
+}
+
+#[test]
 fn slash_popup_and_model_control_write_nothing_during_permission() {
     use horizon_conversation::{ComposerAction, PermissionPromptForm};
     use horizon_core::PanelAgentState;

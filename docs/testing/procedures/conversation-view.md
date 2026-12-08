@@ -235,9 +235,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      next `Enter`. Press `Enter` again. Result: the byte log records the exact
      bracketed paste and delayed `\r`.
   3. Click the model control chip in the composer row. Result: the byte log
-     records the agent's model command and delayed `\r`, and when the agent
-     prints the new model in its recorded banner or status line, the chip
-     updates to match.
+     records the agent's model command and delayed `\r`. After an unconfirmed
+     model command the chip drops to the neutral `Model` control; when the
+     agent prints a recorded confirmation line (for example `Set model to
+     Sonnet 5.5 and saved as your default`), banner, or live status line, the
+     chip updates to match.
   4. Press `Escape` while the command list is open. Result: the list closes,
      the draft stays, and zero bytes are written.
 - **CV-39d** In Claude Code, ask for a command that needs approval, for

@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use horizon_conversation::reader::{MAX_MODEL_NAME_BYTES, TerminalLines};
+use horizon_conversation::reader::{MAX_MODEL_NAME_BYTES, ReaderLimits, TerminalLine, TerminalLines};
 use horizon_conversation::{AgentKind, ModelInfo, extract_model_info};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -713,4 +713,227 @@ fn sanitizes_deceptive_chars_and_bounds_model_name_from_real_claude_banner_form(
     assert!(!info.model.contains('\u{202e}'));
     assert!(info.model.len() <= MAX_MODEL_NAME_BYTES);
     assert_eq!(info.effort.as_deref(), Some("high"));
+}
+
+fn append_lines(mut input: TerminalLines, extra: &[&str]) -> TerminalLines {
+    input
+        .lines
+        .extend(extra.iter().map(|line| TerminalLine::from_raw(line)));
+    input
+}
+
+#[test]
+fn claude_banner_then_recorded_model_confirmation_updates_model_and_clears_stale_effort() {
+    let base = load_fixture(FixtureDir::Terminal, "c21-claude-wrapped-table.txt");
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &base),
+        Some(ModelInfo {
+            model: "Opus 5.5".to_owned(),
+            effort: Some("medium".to_owned()),
+        })
+    );
+
+    // Recorded confirmation line from `horizon-core/src/sync/agent_model_switch/tests.rs`.
+    let switched = append_lines(
+        base,
+        &[
+            "❯ /model sonnet",
+            "  ⎿  Set model to Sonnet 5.5 and saved as your default",
+        ],
+    );
+    let info = extract_model_info(AgentKind::Claude, &switched).expect("updated model");
+    assert_eq!(
+        info,
+        ModelInfo {
+            model: "Sonnet 5.5".to_owned(),
+            effort: None,
+        }
+    );
+    assert_eq!(info.display_label(), "Sonnet 5.5");
+}
+
+#[test]
+fn claude_banner_then_model_command_without_confirmation_drops_to_neutral() {
+    let base = load_fixture(FixtureDir::Terminal, "c21-claude-wrapped-table.txt");
+    let with_arg = append_lines(base.clone(), &["❯ /model sonnet"]);
+    assert_eq!(extract_model_info(AgentKind::Claude, &with_arg), None);
+
+    let without_arg = append_lines(base, &["❯ /model"]);
+    assert_eq!(extract_model_info(AgentKind::Claude, &without_arg), None);
+}
+
+#[test]
+fn claude_effort_follows_rule_separately_from_model() {
+    let base = load_fixture(FixtureDir::Terminal, "c21-claude-wrapped-table.txt");
+
+    // Unconfirmed `/effort` drops effort to None while keeping current model.
+    let unconfirmed = append_lines(base.clone(), &["❯ /effort low"]);
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &unconfirmed),
+        Some(ModelInfo {
+            model: "Opus 5.5".to_owned(),
+            effort: None,
+        })
+    );
+
+    // Confirmed `/effort` updates effort while keeping current model.
+    let confirmed = append_lines(base, &["❯ /effort low", "  ⎿  Set effort level to low"]);
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &confirmed),
+        Some(ModelInfo {
+            model: "Opus 5.5".to_owned(),
+            effort: Some("low".to_owned()),
+        })
+    );
+}
+
+#[test]
+fn claude_newer_confirmation_and_kept_model_override_older_evidence() {
+    let base = load_fixture(FixtureDir::Terminal, "c21-claude-wrapped-table.txt");
+    let seq = append_lines(
+        base.clone(),
+        &[
+            "❯ /model sonnet",
+            "  ⎿  Set model to Sonnet 5.5",
+            "❯ /model claude-opus-4-6",
+            "  ⎿  Set model to Opus 4.6 and saved as your default for new sessions",
+            "❯ /effort high",
+            "  ⎿  Set effort level to high",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &seq),
+        Some(ModelInfo {
+            model: "Opus 4.6".to_owned(),
+            effort: Some("high".to_owned()),
+        })
+    );
+
+    let kept = append_lines(base.clone(), &["❯ /model sonnet", "  ⎿  Kept model as Fable 5.2"]);
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &kept),
+        Some(ModelInfo {
+            model: "Fable 5.2".to_owned(),
+            effort: None,
+        })
+    );
+
+    // A user prompt mimicking confirmation text must never override evidence.
+    let spoof = append_lines(base, &["❯ Set model to haiku please"]);
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &spoof),
+        Some(ModelInfo {
+            model: "Opus 5.5".to_owned(),
+            effort: Some("medium".to_owned()),
+        })
+    );
+}
+
+#[test]
+fn claude_banner_scrolled_out_of_window_or_session_restarted_drops_to_neutral() {
+    let base = load_fixture(FixtureDir::Terminal, "c21-claude-wrapped-table.txt");
+
+    // Push banner out of the trailing `ReaderLimits::MAX_PARSED_LINES` window.
+    let mut scrolled = base.clone();
+    for i in 0..ReaderLimits::MAX_PARSED_LINES {
+        scrolled
+            .lines
+            .push(TerminalLine::from_raw(&format!("● Turn {i} complete.")));
+    }
+    assert_eq!(extract_model_info(AgentKind::Claude, &scrolled), None);
+
+    // `/resume`, shell relaunch, and banner-less restart all drop to neutral.
+    let resumed = append_lines(base.clone(), &["❯ /resume"]);
+    assert_eq!(extract_model_info(AgentKind::Claude, &resumed), None);
+
+    let relaunched = append_lines(base.clone(), &["demo@host:~$ claude"]);
+    assert_eq!(extract_model_info(AgentKind::Claude, &relaunched), None);
+
+    let bannerless_restart = append_lines(base, &["Claude Code v2.1.337", "❯ hi"]);
+    assert_eq!(extract_model_info(AgentKind::Claude, &bannerless_restart), None);
+}
+
+#[test]
+fn codex_and_agy_recorded_confirmations_and_unconfirmed_commands_follow_same_rule() {
+    // Codex (`c18-codex.txt` has no model in its footer).
+    let codex_base = load_fixture(FixtureDir::Terminal, "c18-codex.txt");
+    assert_eq!(extract_model_info(AgentKind::Codex, &codex_base), None);
+
+    let codex_switched = append_lines(
+        codex_base.clone(),
+        &["› /model gpt-6 --reasoning=high", "• Model changed to gpt-6 high"],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Codex, &codex_switched),
+        Some(ModelInfo {
+            model: "gpt-6".to_owned(),
+            effort: Some("high".to_owned()),
+        })
+    );
+
+    let codex_unconfirmed = append_lines(codex_switched, &["› /model"]);
+    assert_eq!(extract_model_info(AgentKind::Codex, &codex_unconfirmed), None);
+
+    // Agy (`c22-agy-tip-interrupted.txt` has banner and footer).
+    let agy_base = load_fixture(FixtureDir::Terminal, "c22-agy-tip-interrupted.txt");
+    let agy_switched = append_lines(
+        agy_base.clone(),
+        &["> /model gemini-4-neon-high", "Model set to Gemini 4 Neon"],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Agy, &agy_switched),
+        Some(ModelInfo {
+            model: "Gemini 4 Neon".to_owned(),
+            effort: None,
+        })
+    );
+
+    let agy_unconfirmed = append_lines(agy_switched, &["> /model"]);
+    assert_eq!(extract_model_info(AgentKind::Agy, &agy_unconfirmed), None);
+}
+
+#[test]
+fn kinds_without_recorded_confirmations_stay_neutral_after_model_command() {
+    let cases = [
+        (AgentKind::OpenCode, "c18-opencode.txt", "┃  /model"),
+        (AgentKind::KiloCode, "c18-kilo.txt", "┃  /model"),
+        (AgentKind::Pi, "c18-pi-draft.txt", "❯ /model"),
+        (AgentKind::Grok, "c18-grok-draft.txt", "❯ /model"),
+    ];
+    for (kind, fixture, cmd) in cases {
+        let base = load_fixture(FixtureDir::Terminal, fixture);
+        assert!(
+            extract_model_info(kind, &base).is_some(),
+            "{kind:?} baseline should have live footer model"
+        );
+        let after_cmd = append_lines(base, &[cmd]);
+        assert_eq!(
+            extract_model_info(kind, &after_cmd),
+            None,
+            "{kind:?} must go neutral after a model command with no recorded confirmation"
+        );
+    }
+}
+
+#[test]
+fn two_panels_do_not_share_model_evidence() {
+    let panel_a = load_fixture(FixtureDir::Terminal, "c21-claude-wrapped-table.txt");
+    let panel_b = load_fixture(FixtureDir::Terminal, "c20-claude-layout.txt");
+
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &panel_a),
+        Some(ModelInfo {
+            model: "Opus 5.5".to_owned(),
+            effort: Some("medium".to_owned()),
+        })
+    );
+    assert_eq!(extract_model_info(AgentKind::Claude, &panel_b), None);
+    // Re-checking panel A after panel B still yields panel A's own evidence.
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &panel_a),
+        Some(ModelInfo {
+            model: "Opus 5.5".to_owned(),
+            effort: Some("medium".to_owned()),
+        })
+    );
 }

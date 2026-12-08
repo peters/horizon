@@ -136,11 +136,18 @@ The conversation view has a text field below the conversation.
   it into the draft and `Enter` sends it by the normal write rule. Kinds
   without recorded commands show no popup and keep `/` as plain text.
 - A model control shows the current model (and effort level where the agent
-  shows one) read only from each agent's real recorded banner or status line.
-  When no model name is on screen (for example after Claude Code's startup
-  banner scrolls out of the parsed window), the reader returns `None` and the
-  chip shows the neutral `Model` control for kinds with a model command
-  (`Claude`, `Codex`, `Agy`) and hides for read-only kinds. Clicking it sends
+  shows one) only when the evidence is current. One stateless forward pass
+  (`horizon_conversation::reader::model_info`) walks the bounded trailing
+  window in document order and takes the newest of the recorded startup banner,
+  live status line, or recorded switch confirmation (`Set model to`, `Kept
+  model as`, `Set effort level to` for `Claude`; `Model changed to` for
+  `Codex`; `Model set to` for `Agy`). Effort follows the same rule separately
+  from the model. Any unconfirmed `/model`, `/effort` (effort only), `/resume`,
+  `/clear`, restart, or scrollback eviction out of `ReaderLimits::MAX_PARSED_LINES`
+  drops the stale value to neutral (`Model` for kinds with a model command;
+  hidden for read-only kinds). `OpenCode`, `KiloCode`, `Pi`, and `Grok` have no
+  recorded confirmation lines in the repository, so after a model command with
+  no newer live footer below it the chip stays neutral. Clicking the chip sends
   `/model` through the same total write rule and checked multi-step write;
   because no real recording of an interactive `/model` menu exists yet,
   selection stays in the agent's own UI. Kinds without a recorded model command
