@@ -397,7 +397,21 @@ impl HorizonApp {
             return false;
         };
         match reply {
-            SettingsReply::Saved { path, text, config } => {
+            SettingsReply::Saved {
+                generation,
+                path,
+                text,
+                config,
+            } => {
+                if generation != self.settings_io.current_generation() {
+                    tracing::debug!(
+                        path = %path.display(),
+                        reply_generation = generation,
+                        current_generation = self.settings_io.current_generation(),
+                        "ignoring stale settings save reply"
+                    );
+                    return true;
+                }
                 self.template_config = *config;
                 if let Some(editor) = self.settings.as_mut() {
                     editor.adopt_saved_text(text);
@@ -406,8 +420,21 @@ impl HorizonApp {
                 self.board.sync_workspace_metadata(&self.template_config);
                 tracing::info!(path = %path.display(), "settings saved");
             }
-            SettingsReply::Reloaded { path, config } => {
+            SettingsReply::Reloaded {
+                generation,
+                path,
+                config,
+            } => {
                 self.settings_reload_pending = false;
+                if generation != self.settings_io.current_generation() {
+                    tracing::debug!(
+                        path = %path.display(),
+                        reply_generation = generation,
+                        current_generation = self.settings_io.current_generation(),
+                        "ignoring stale settings reload reply"
+                    );
+                    return true;
+                }
                 if let Some(config) = config {
                     tracing::info!(path = %path.display(), "settings changed, reloading presets");
                     self.apply_runtime_config(&config);
@@ -443,6 +470,7 @@ impl HorizonApp {
     }
 
     pub(super) fn apply_runtime_config(&mut self, config: &Config) {
+        self.settings_io.bump_generation();
         if self.template_config.browser.remote != config.browser.remote {
             self.remote_browser_credentials
                 .load_environment_bindings(&config.browser.remote);

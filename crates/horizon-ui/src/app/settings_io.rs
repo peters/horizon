@@ -7,7 +7,7 @@
 //! requires. The window applies a reply in a later frame.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use horizon_core::Config;
@@ -22,21 +22,33 @@ pub(super) enum SettingsWrite {
 
 /// One request for the worker thread.
 enum Request {
-    Save { path: PathBuf, write: SettingsWrite },
-    Reload { path: PathBuf },
+    Save {
+        generation: u64,
+        path: PathBuf,
+        write: SettingsWrite,
+    },
+    Reload {
+        generation: u64,
+        path: PathBuf,
+    },
 }
 
 /// What the worker did, for the window to apply.
 pub(super) enum SettingsReply {
     /// The save finished, and this is the YAML that describes the store now.
     Saved {
+        generation: u64,
         path: PathBuf,
         text: String,
         config: Box<Config>,
     },
     /// The settings of `path`, or `None` when the store and the copy did not
     /// exist.
-    Reloaded { path: PathBuf, config: Option<Box<Config>> },
+    Reloaded {
+        generation: u64,
+        path: PathBuf,
+        config: Option<Box<Config>>,
+    },
     /// The request failed. `what` says which one.
     Failed { what: &'static str, error: String },
 }
@@ -47,6 +59,9 @@ pub(super) struct SettingsIo {
     replies: Receiver<SettingsReply>,
     /// How many requests have no reply yet.
     pending: AtomicUsize,
+    /// Monotonic generation bumped on every runtime config update or queued save
+    /// so stale worker replies never overwrite a newer in-memory config.
+    generation: AtomicU64,
 }
 
 impl SettingsIo {
@@ -72,7 +87,19 @@ impl SettingsIo {
             requests,
             replies,
             pending: AtomicUsize::new(0),
+            generation: AtomicU64::new(0),
         }
+    }
+
+    /// Advance the settings generation when the window applies a runtime
+    /// config directly, invalidating any earlier in-flight save or reload.
+    pub(super) fn bump_generation(&self) -> u64 {
+        self.generation.fetch_add(1, Ordering::Relaxed).wrapping_add(1)
+    }
+
+    /// Current settings generation.
+    pub(super) fn current_generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
     }
 
     /// Whether a request is still running, so the window keeps drawing frames
@@ -83,7 +110,9 @@ impl SettingsIo {
 
     /// Save the configuration.
     pub(super) fn save_config(&self, path: PathBuf, config: Config) {
+        let generation = self.bump_generation();
         self.send(Request::Save {
+            generation,
             path,
             write: SettingsWrite::Config(Box::new(config)),
         });
@@ -91,7 +120,9 @@ impl SettingsIo {
 
     /// Save the text that a person wrote.
     pub(super) fn save_text(&self, path: PathBuf, text: String) {
+        let generation = self.bump_generation();
         self.send(Request::Save {
+            generation,
             path,
             write: SettingsWrite::Text(text),
         });
@@ -99,7 +130,8 @@ impl SettingsIo {
 
     /// Read the settings again.
     pub(super) fn reload(&self, path: PathBuf) {
-        self.send(Request::Reload { path });
+        let generation = self.current_generation();
+        self.send(Request::Reload { generation, path });
     }
 
     /// The next reply, when the worker has one. It never waits.
@@ -125,10 +157,19 @@ impl SettingsIo {
 
 fn serve(request: Request) -> SettingsReply {
     match request {
-        Request::Save { path, write } => match write {
+        Request::Save {
+            generation,
+            path,
+            write,
+        } => match write {
             SettingsWrite::Config(config) => match Config::save(&path, &config) {
                 Ok(()) => match config.to_yaml() {
-                    Ok(text) => SettingsReply::Saved { path, text, config },
+                    Ok(text) => SettingsReply::Saved {
+                        generation,
+                        path,
+                        text,
+                        config,
+                    },
                     Err(error) => SettingsReply::Failed {
                         what: "save",
                         error: error.to_string(),
@@ -145,6 +186,7 @@ fn serve(request: Request) -> SettingsReply {
                     // canonical YAML of what it saved.
                     Ok(config) => match config.to_yaml() {
                         Ok(text) => SettingsReply::Saved {
+                            generation,
                             path,
                             text,
                             config: Box::new(config),
@@ -165,13 +207,18 @@ fn serve(request: Request) -> SettingsReply {
                 },
             },
         },
-        Request::Reload { path } => {
+        Request::Reload { generation, path } => {
             let store = horizon_core::config_store::ConfigStore::resolve(&path);
             if !path.exists() && !store.path().exists() {
-                return SettingsReply::Reloaded { path, config: None };
+                return SettingsReply::Reloaded {
+                    generation,
+                    path,
+                    config: None,
+                };
             }
             match Config::load(Some(&path)) {
                 Ok(config) => SettingsReply::Reloaded {
+                    generation,
                     path,
                     config: Some(Box::new(config)),
                 },

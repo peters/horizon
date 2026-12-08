@@ -267,9 +267,13 @@ fn toggle_view_by_titlebar_click_palette_and_bound_shortcut() {
     assert_eq!(view(&app, true), PanelView::Conversation);
 
     // Binding a key enables the shortcut; turning the flag off removes it from the palette and stops routing.
+    // Even if a prior view-preference save finishes concurrently on the settings worker thread,
+    // its stale Saved reply must not clobber the newly bound shortcut between presses.
     let mut cfg = app.template_config.clone();
     cfg.shortcuts.toggle_conversation_view = "Ctrl+Shift+T".to_string();
     app.apply_runtime_config(&cfg);
+    app.wait_for_settings_io();
+    assert_eq!(app.template_config.shortcuts.toggle_conversation_view, "Ctrl+Shift+T");
     assert!(app.shortcuts.toggle_conversation_view.is_some());
     press_ctrl_shift_t(&ctx, &mut app);
     assert_eq!(view(&app, true), PanelView::Terminal);
