@@ -382,12 +382,14 @@ pub fn plan_forwarded_key(key: ForwardedKey, state: PanelAgentState) -> Composer
             },
         },
         PanelAgentState::PermissionOpen(form) => match form {
-            PermissionPromptForm::Parsed { has_default, .. } => match key {
-                ForwardedKey::Esc | ForwardedKey::CtrlC | ForwardedKey::ArrowUp | ForwardedKey::ArrowDown => true,
-                ForwardedKey::Enter => has_default,
+            PermissionPromptForm::Parsed { .. } => match key {
+                ForwardedKey::Esc | ForwardedKey::CtrlC => true,
                 ForwardedKey::ShiftTab
                 | ForwardedKey::Tab
+                | ForwardedKey::Enter
                 | ForwardedKey::Space
+                | ForwardedKey::ArrowUp
+                | ForwardedKey::ArrowDown
                 | ForwardedKey::ArrowLeft
                 | ForwardedKey::ArrowRight => false,
             },

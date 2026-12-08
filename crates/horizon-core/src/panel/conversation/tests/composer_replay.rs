@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 
 use horizon_conversation::reader::TerminalLines;
 use horizon_conversation::{
-    AgentKind, AssetRef, ComposerAction, ComposerAttachment, ComposerDraft, ComposerError, ConversationDocument,
-    ForwardedKey, PROMPT_SUBMIT_ENTER_DELAY, PermissionPromptForm, PermissionPromptKind, QuestionCardForm,
-    TerminalWritePlan, document,
+    AgentKind, AssetRef, ComposerAction, ComposerAttachment, ComposerDraft, ComposerError, ComposerKey,
+    ConversationDocument, ForwardedKey, KeyInput, PROMPT_SUBMIT_ENTER_DELAY, PermissionPromptForm,
+    PermissionPromptKind, QuestionCardForm, TerminalWritePlan, document, resolve_key_action,
 };
 
 use super::conversation_fixtures_root;
@@ -524,6 +524,44 @@ fn plain_prompt_negative_state_change_drops_enter_and_restores_draft() {
     }
 }
 
+fn assert_empty_composer_control_keys_write_nothing_on_permission(
+    kind: AgentKind,
+    state: PanelAgentState,
+    prompt: &horizon_conversation::PermissionPrompt,
+) {
+    let empty_draft = ComposerDraft::new();
+    for key in [
+        ComposerKey::Enter,
+        ComposerKey::Up,
+        ComposerKey::Down,
+        ComposerKey::Left,
+        ComposerKey::Right,
+        ComposerKey::Tab,
+        ComposerKey::Char(' '),
+    ] {
+        if let Some(action) = resolve_key_action(KeyInput::plain(key), &empty_draft, state.composer_agent_state()) {
+            assert_eq!(
+                plan_composer_action_with_prompt(&action, kind, state, Some(prompt), true),
+                ComposerWriteOutcome::NoWrite,
+                "empty-composer {key:?} must write nothing while a parsed permission prompt is open"
+            );
+        }
+    }
+    assert_eq!(
+        plan_composer_action_with_prompt(
+            &ComposerAction::ForwardKey(ForwardedKey::Esc),
+            kind,
+            state,
+            Some(prompt),
+            true,
+        ),
+        ComposerWriteOutcome::Write(TerminalWritePlan {
+            initial: b"\x1b".to_vec(),
+            follow_up: None,
+        })
+    );
+}
+
 #[test]
 fn permission_prompt_replays_claude_and_codex_answers_and_refuses_typed_text() {
     let claude_cmd = "\
@@ -584,6 +622,9 @@ Esc to cancel · Tab to amend";
             follow_up: None,
         })
     );
+
+    // Empty-composer Enter, arrows, Tab, and Space write nothing even when a default option is marked.
+    assert_empty_composer_control_keys_write_nothing_on_permission(AgentKind::Claude, claude_state, prompt);
 
     // Typed text is refused and draft is kept intact.
     let original = sample_draft("do not send this into permission prompt", false);
