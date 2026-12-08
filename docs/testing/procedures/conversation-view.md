@@ -174,6 +174,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   the code only.
 - **CV-27** Click an `https` link. Result: it opens. Make the agent print a
   `file:` link and a `javascript:` link. Result: they are plain text.
+- **CV-28** Open agent panels in the dark theme with text in the Conversation
+  view so panels stay visible beside **Settings**. Open **Settings**, click
+  **Light** under **Theme**, click **Save**, and close **Settings**. Switch
+  back to **Dark** the same way. Result: each conversation line in each visible
+  panel stays readable after each switch, with no wrong or missing glyphs.
 
 - **CV-29** In the checkout, run
   `cargo nextest run -p horizon-conversation --test markdown --test highlight`.

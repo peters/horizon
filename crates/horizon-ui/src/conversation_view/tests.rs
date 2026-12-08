@@ -809,3 +809,141 @@ fn drag_selection_and_copy_work_in_prose_and_code() {
         "expected drag-selected code to copy, got {copied_code:?}"
     );
 }
+
+fn find_painted_galley(shapes: &[egui::epaint::ClippedShape], needle: &str) -> Option<std::sync::Arc<egui::Galley>> {
+    fn visit(shape: &egui::Shape, needle: &str) -> Option<std::sync::Arc<egui::Galley>> {
+        match shape {
+            egui::Shape::Text(text) if text.galley.job.text.contains(needle) => {
+                Some(std::sync::Arc::clone(&text.galley))
+            }
+            egui::Shape::Vec(children) => children.iter().find_map(|child| visit(child, needle)),
+            _ => None,
+        }
+    }
+    shapes.iter().find_map(|clipped| visit(&clipped.shape, needle))
+}
+
+#[test]
+fn conversation_view_invalidates_layout_cache_after_live_theme_switch() {
+    let ctx = test_ctx();
+    ctx.set_theme(egui::Theme::Dark);
+    let doc = ConversationDocument::from_parts(
+        true,
+        vec![Block {
+            id: BlockId(1),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(
+                "Updated endpoints and verified tests pass.",
+            )])]),
+        }],
+        None,
+        1,
+        Vec::new(),
+    );
+    let mut view = ConversationView::new(71);
+    let size = Vec2::new(800.0, 400.0);
+    let options = ConversationViewOptions::default();
+
+    let run_capture = |view: &mut ConversationView, theme: ResolvedTheme, switch_to_light: bool| {
+        let _guard = with_theme(theme);
+        let output = ctx
+            .run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    ..RawInput::default()
+                },
+                |ui| {
+                    if switch_to_light {
+                        ui.ctx().set_theme(egui::Theme::Light);
+                    }
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = view.show(ui, &doc, options);
+                    });
+                },
+            )
+            .discard_textures();
+        find_painted_galley(&output.shapes, "Updated endpoints").expect("painted galley")
+    };
+
+    // Frame 1: dark theme steady state populates the cache.
+    let _dark = run_capture(&mut view, ResolvedTheme::Dark, false);
+    assert_eq!(view.layout_stats().misses, 1);
+    assert_eq!(view.layout_stats().hits, 0);
+
+    // Frame 2: transition frame where the theme switches to Light mid-pass (as
+    // in HorizonApp::prepare_frame) while epaint still renders against the dark
+    // font atlas until the next begin_pass.
+    let transition_galley = run_capture(&mut view, ResolvedTheme::Light, true);
+    assert_eq!(view.layout_stats().misses, 2);
+    assert_eq!(view.layout_stats().hits, 0);
+
+    // Frame 3: begin_pass sees Light TextOptions, rebuilds GlyphAtlas, and
+    // clears epaint's GalleyCache. ConversationView must miss and re-shape a
+    // new Arc<Galley> instead of reusing the stale transition-frame galley.
+    let light_after_reset = run_capture(&mut view, ResolvedTheme::Light, false);
+    assert_eq!(view.layout_stats().misses, 3);
+    assert_eq!(view.layout_stats().hits, 0);
+    assert!(
+        !std::sync::Arc::ptr_eq(&transition_galley, &light_after_reset),
+        "cache must not reuse a galley shaped before the font atlas reset"
+    );
+
+    // Frame 4: steady state in Light theme hits the cache and reuses the fresh galley.
+    let light_steady = run_capture(&mut view, ResolvedTheme::Light, false);
+    assert_eq!(view.layout_stats().misses, 3);
+    assert_eq!(view.layout_stats().hits, 1);
+    assert!(std::sync::Arc::ptr_eq(&light_after_reset, &light_steady));
+}
+
+#[test]
+fn conversation_view_invalidates_layout_cache_after_set_fonts() {
+    let ctx = test_ctx();
+    let doc = ConversationDocument::from_parts(
+        true,
+        vec![Block {
+            id: BlockId(1),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain("Atlas reset via set_fonts.")])]),
+        }],
+        None,
+        1,
+        Vec::new(),
+    );
+    let mut view = ConversationView::new(72);
+    let size = Vec2::new(800.0, 400.0);
+    let options = ConversationViewOptions::default();
+
+    let run_capture = |view: &mut ConversationView| {
+        let output = ctx
+            .run_ui(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    ..RawInput::default()
+                },
+                |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let _ = view.show(ui, &doc, options);
+                    });
+                },
+            )
+            .discard_textures();
+        find_painted_galley(&output.shapes, "Atlas reset").expect("painted galley")
+    };
+
+    let before = run_capture(&mut view);
+    assert_eq!(view.layout_stats().misses, 1);
+    assert_eq!(view.layout_stats().hits, 0);
+
+    ctx.set_fonts(egui::FontDefinitions::default());
+
+    let after = run_capture(&mut view);
+    assert_eq!(view.layout_stats().misses, 2);
+    assert_eq!(view.layout_stats().hits, 0);
+    assert!(
+        !std::sync::Arc::ptr_eq(&before, &after),
+        "set_fonts rebuilds the font atlas and must invalidate cached galleys"
+    );
+
+    let steady = run_capture(&mut view);
+    assert_eq!(view.layout_stats().misses, 2);
+    assert_eq!(view.layout_stats().hits, 1);
+    assert!(std::sync::Arc::ptr_eq(&after, &steady));
+}
