@@ -1,11 +1,37 @@
+use std::ops::Deref;
+
 use horizon_core::{AppShortcuts, ShortcutBinding};
 
 use crate::terminal_widget::SSH_RECONNECT_SHORTCUT;
 
-const GLOBAL_SHORTCUT_COUNT: usize = 20;
+const MAX_GLOBAL_SHORTCUT_COUNT: usize = 20;
 
-pub(crate) fn global_shortcut_bindings(shortcuts: &AppShortcuts) -> [ShortcutBinding; GLOBAL_SHORTCUT_COUNT] {
-    [
+/// Stack-allocated slice of active global shortcuts so per-frame callers avoid
+/// heap allocations while skipping unbound or feature-gated actions.
+pub(crate) struct GlobalShortcutBindings {
+    items: [ShortcutBinding; MAX_GLOBAL_SHORTCUT_COUNT],
+    len: usize,
+}
+
+impl GlobalShortcutBindings {
+    pub(crate) fn as_slice(&self) -> &[ShortcutBinding] {
+        &self.items[..self.len]
+    }
+}
+
+impl Deref for GlobalShortcutBindings {
+    type Target = [ShortcutBinding];
+
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
+}
+
+pub(crate) fn global_shortcut_bindings(
+    shortcuts: &AppShortcuts,
+    conversation_view_enabled: bool,
+) -> GlobalShortcutBindings {
+    let mut items = [
         shortcuts.command_palette,
         shortcuts.new_terminal,
         shortcuts.focus_active_workspace,
@@ -25,13 +51,19 @@ pub(crate) fn global_shortcut_bindings(shortcuts: &AppShortcuts) -> [ShortcutBin
         shortcuts.fullscreen_window,
         shortcuts.search,
         shortcuts.next_attention,
-        shortcuts.toggle_conversation_view,
-    ]
+        shortcuts.command_palette,
+    ];
+    let mut len = MAX_GLOBAL_SHORTCUT_COUNT - 1;
+    if conversation_view_enabled && let Some(binding) = shortcuts.toggle_conversation_view {
+        items[len] = binding;
+        len += 1;
+    }
+    GlobalShortcutBindings { items, len }
 }
 
-pub(crate) fn ssh_reconnect_shortcut_conflicts(shortcuts: &AppShortcuts) -> bool {
-    global_shortcut_bindings(shortcuts)
-        .into_iter()
+pub(crate) fn ssh_reconnect_shortcut_conflicts(shortcuts: &AppShortcuts, conversation_view_enabled: bool) -> bool {
+    global_shortcut_bindings(shortcuts, conversation_view_enabled)
+        .iter()
         .any(|binding| binding.overlaps(SSH_RECONNECT_SHORTCUT))
 }
 
@@ -62,7 +94,14 @@ mod tests {
 
     #[test]
     fn default_global_shortcuts_leave_local_ssh_reconnect_available() {
-        assert!(!ssh_reconnect_shortcut_conflicts(&horizon_core::AppShortcuts::default()));
+        assert!(!ssh_reconnect_shortcut_conflicts(
+            &horizon_core::AppShortcuts::default(),
+            false
+        ));
+        assert!(!ssh_reconnect_shortcut_conflicts(
+            &horizon_core::AppShortcuts::default(),
+            true
+        ));
     }
 
     #[test]
@@ -72,7 +111,7 @@ mod tests {
             ..horizon_core::AppShortcuts::default()
         };
 
-        assert!(ssh_reconnect_shortcut_conflicts(&shortcuts));
+        assert!(ssh_reconnect_shortcut_conflicts(&shortcuts, false));
     }
 
     #[test]
@@ -85,7 +124,7 @@ mod tests {
             ..horizon_core::AppShortcuts::default()
         };
 
-        assert!(ssh_reconnect_shortcut_conflicts(&shortcuts));
+        assert!(ssh_reconnect_shortcut_conflicts(&shortcuts, false));
     }
 
     #[test]
@@ -96,9 +135,31 @@ mod tests {
             ..horizon_core::AppShortcuts::default()
         };
 
-        let bindings = global_shortcut_bindings(&shortcuts);
+        let bindings = global_shortcut_bindings(&shortcuts, false);
         assert!(bindings.contains(&shortcuts.command_palette));
         assert!(bindings.contains(&shortcuts.search));
+    }
+
+    #[test]
+    fn toggle_conversation_view_enters_global_bindings_only_when_bound_and_enabled() {
+        let custom = ShortcutBinding::new(ShortcutModifiers::PRIMARY_SHIFT, ShortcutKey::Letter('T'));
+        let unbound = horizon_core::AppShortcuts::default();
+        assert!(!global_shortcut_bindings(&unbound, false).contains(&custom));
+        assert!(!global_shortcut_bindings(&unbound, true).contains(&custom));
+
+        let bound = horizon_core::AppShortcuts {
+            toggle_conversation_view: Some(custom),
+            ..horizon_core::AppShortcuts::default()
+        };
+        assert!(!global_shortcut_bindings(&bound, false).contains(&custom));
+        assert!(global_shortcut_bindings(&bound, true).contains(&custom));
+
+        let bound_to_ssh_reconnect = horizon_core::AppShortcuts {
+            toggle_conversation_view: Some(SSH_RECONNECT_SHORTCUT),
+            ..horizon_core::AppShortcuts::default()
+        };
+        assert!(!ssh_reconnect_shortcut_conflicts(&bound_to_ssh_reconnect, false));
+        assert!(ssh_reconnect_shortcut_conflicts(&bound_to_ssh_reconnect, true));
     }
 
     #[test]

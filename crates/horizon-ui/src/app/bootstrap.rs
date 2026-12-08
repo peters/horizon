@@ -96,7 +96,11 @@ impl HorizonApp {
         restart_seed_panels: Vec<String>,
     ) -> Self {
         let shortcuts = resolve_shortcuts(config);
-        let action_commands_cache = command_registry::action_commands(&shortcuts, util::primary_shortcut_label());
+        let action_commands_cache = command_registry::action_commands(
+            &shortcuts,
+            util::primary_shortcut_label(),
+            config.features.conversation_view,
+        );
         pin_chrome_to_native_display_scale(egui_ctx);
         egui_ctx.set_fonts(configure_fonts());
         let mut board = Board::new();

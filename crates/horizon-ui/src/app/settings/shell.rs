@@ -60,6 +60,10 @@ pub(super) fn render_settings_panel(
             let body_size = ui.available_size();
             let wide = menu::uses_wide_form(body_size.x);
             let old_tab = editor.active_tab;
+            let conversation_view_enabled = editor
+                .editing_config
+                .as_ref()
+                .is_some_and(|config| config.features.conversation_view);
 
             if wide {
                 ui.horizontal_top(|ui| {
@@ -70,6 +74,7 @@ pub(super) fn render_settings_panel(
                         &mut editor.search_query,
                         panel_state.toggle_shortcut,
                         body_size.y,
+                        conversation_view_enabled,
                     ) {
                         switch_tab(editor, old_tab, picked);
                     }
@@ -101,6 +106,7 @@ pub(super) fn render_settings_panel(
                     editor.active_tab,
                     &mut editor.search_query,
                     panel_state.toggle_shortcut,
+                    conversation_view_enabled,
                 ) {
                     switch_tab(editor, old_tab, picked);
                 }

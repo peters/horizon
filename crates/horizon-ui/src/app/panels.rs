@@ -302,7 +302,8 @@ impl HorizonApp {
         // Browser input suppresses app shortcuts that this viewport actually
         // handles: the root window routes the full global set, detached
         // windows only the two toolbar shortcuts.
-        let all_shortcut_bindings = global_shortcut_bindings(&self.shortcuts);
+        let all_shortcut_bindings =
+            global_shortcut_bindings(&self.shortcuts, self.template_config.features.conversation_view);
         let detached_shortcut_bindings = [self.shortcuts.fit_active_workspace, self.shortcuts.toggle_minimap];
         let browser_shortcut_bindings = if scope.detached {
             &detached_shortcut_bindings[..]

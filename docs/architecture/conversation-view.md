@@ -32,8 +32,9 @@ Three conditions limit the design:
 ### 1. Two views of one session
 
 An agent panel has two views of the same session: **Conversation** and
-**Terminal**. A segmented control in the title bar changes the view. The
-shortcut is `Ctrl+Shift+T`.
+**Terminal**. A segmented control in the title bar and the **Toggle conversation
+view** command in the command palette change the view. The action has no default
+key binding; you can bind a key in **Settings > Shortcuts**.
 
 - Conversation is the default view for the agent kinds Claude Code, Codex,
   OpenCode, Agy, Kilo Code, Pi and Grok. Terminal is the only view of a shell

@@ -532,3 +532,44 @@ fn the_store_of_a_smoke_configuration_is_separate() {
     );
     assert!(!smoke.exists(), "the smoke copy stops being a settings file too");
 }
+
+#[test]
+fn settings_store_from_before_conversation_view_keeps_custom_ctrl_shift_t_and_leaves_toggle_unbound() {
+    for conversation_view in [false, true] {
+        let home = Home::new();
+        let legacy_yaml = format!(
+            "\
+version: {CURRENT_CONFIG_VERSION}
+features:
+  conversation_view: {conversation_view}
+shortcuts:
+  new_terminal: Ctrl+Shift+T
+  toggle_sidebar: Alt+B
+"
+        );
+        home.write_copy(&legacy_yaml);
+        let imported = home.load().expect("import pre-release settings into store");
+        assert!(home.store_path().is_file(), "settings store must be created");
+        assert_eq!(imported.shortcuts.new_terminal, "Ctrl+Shift+T");
+        assert!(imported.shortcuts.toggle_conversation_view.is_empty());
+
+        let loaded = home.load().expect("load settings from sqlite store");
+        assert!(
+            loaded.shortcuts.toggle_conversation_view.is_empty(),
+            "new action must load unbound"
+        );
+        assert_eq!(loaded.shortcuts.new_terminal, "Ctrl+Shift+T");
+        assert_eq!(loaded.shortcuts.toggle_sidebar, "Alt+B");
+
+        let resolved = loaded.shortcuts.resolve().expect("resolved shortcuts");
+        assert_eq!(resolved.toggle_conversation_view, None);
+        assert_eq!(
+            resolved.new_terminal,
+            crate::shortcuts::ShortcutBinding::parse("Ctrl+Shift+T").expect("valid shortcut")
+        );
+        assert_eq!(
+            resolved.toggle_sidebar,
+            crate::shortcuts::ShortcutBinding::parse("Alt+B").expect("valid shortcut")
+        );
+    }
+}

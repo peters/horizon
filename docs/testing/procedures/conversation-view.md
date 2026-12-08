@@ -79,15 +79,18 @@ that names the design.
   each agent panel shows the Conversation view. The shell panel has no view
   control.
 - **CV-02** In an agent panel, click **Terminal**, then **Conversation**, then
-  press `Ctrl+Shift+T` two times. Record the terminal size (`stty size` in a
-  shell panel is not enough; read the size from the panel debug overlay)
-  before and after. Result: the view changes each time. The size is the same.
-  The agent got no input.
+  run **Toggle conversation view** from the command palette. Bind a free key in
+  **Settings > Shortcuts > Toggle Conversation View** and press it two times.
+  Record the terminal size (`stty size` in a shell panel is not enough; read the
+  size from the panel debug overlay) before and after. Result: the view changes
+  each time. The size is the same. The agent got no input.
 - **CV-03** Set a Claude Code panel to Terminal. Restart the candidate. Open a
   new Claude Code panel. Result: it opens in Terminal. A Codex panel opens in
   Conversation.
 - **CV-04** Set the flag to off and restart. Result: no panel has a view
-  control. Each panel shows the terminal.
+  control. Each panel shows the terminal. **Toggle conversation view** is not in
+  the command palette or **Settings > Shortcuts**, and a key bound earlier
+  reaches the focused panel as before.
 - **CV-05** In an agent panel, start a full-screen program from the agent
   (for example its file viewer) that the reader does not know. Result: the
   panel shows the terminal and one line with the reason.

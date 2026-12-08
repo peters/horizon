@@ -133,6 +133,23 @@ impl ShortcutBinding {
         Ok(Self::new(modifiers, key))
     }
 
+    /// Parse an optional keyboard shortcut string.
+    ///
+    /// An empty or whitespace-only string resolves to `Ok(None)` (unbound).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if a non-empty shortcut string contains unsupported
+    /// modifiers, unsupported key names, duplicate modifiers, or empty
+    /// components.
+    pub fn parse_optional(value: &str) -> Result<Option<Self>> {
+        if value.trim().is_empty() {
+            Ok(None)
+        } else {
+            Self::parse(value).map(Some)
+        }
+    }
+
     #[must_use]
     pub fn display_label(self, primary_label: &str) -> String {
         let mut parts = Vec::new();
@@ -234,7 +251,7 @@ pub struct AppShortcuts {
     pub fullscreen_window: ShortcutBinding,
     pub search: ShortcutBinding,
     pub next_attention: ShortcutBinding,
-    pub toggle_conversation_view: ShortcutBinding,
+    pub toggle_conversation_view: Option<ShortcutBinding>,
 }
 
 impl Default for AppShortcuts {
@@ -260,7 +277,7 @@ impl Default for AppShortcuts {
             fullscreen_window: ShortcutBinding::new(ps, ShortcutKey::Function(11)),
             search: ShortcutBinding::new(ps, ShortcutKey::Letter('F')),
             next_attention: ShortcutBinding::new(ps, ShortcutKey::Letter('G')),
-            toggle_conversation_view: ShortcutBinding::new(ps, ShortcutKey::Letter('T')),
+            toggle_conversation_view: None,
         }
     }
 }
@@ -513,10 +530,24 @@ mod tests {
             shortcuts.next_attention,
             ShortcutBinding::new(ps, ShortcutKey::Letter('G'))
         );
+        assert_eq!(shortcuts.toggle_conversation_view, None);
+    }
+
+    #[test]
+    fn parse_optional_treats_empty_as_unbound_and_validates_non_empty() {
+        assert_eq!(ShortcutBinding::parse_optional("").expect("empty is unbound"), None);
         assert_eq!(
-            shortcuts.toggle_conversation_view,
-            ShortcutBinding::new(ps, ShortcutKey::Letter('T'))
+            ShortcutBinding::parse_optional("   ").expect("whitespace is unbound"),
+            None
         );
+        assert_eq!(
+            ShortcutBinding::parse_optional("Ctrl+Shift+T").expect("valid binding"),
+            Some(ShortcutBinding::new(
+                ShortcutModifiers::PRIMARY_SHIFT,
+                ShortcutKey::Letter('T')
+            ))
+        );
+        assert!(ShortcutBinding::parse_optional("Ctrl++").is_err());
     }
 
     #[test]

@@ -187,12 +187,13 @@ impl HorizonApp {
                 .find(|(binding, _)| shortcut_pressed(input, *binding))
                 .map(|(binding, id)| (*binding, id.clone()))
                 .or_else(|| {
-                    (self.template_config.features.conversation_view
-                        && shortcut_pressed(input, self.shortcuts.toggle_conversation_view))
-                    .then_some((
-                        self.shortcuts.toggle_conversation_view,
-                        CommandId::ToggleConversationView,
-                    ))
+                    self.template_config
+                        .features
+                        .conversation_view
+                        .then_some(self.shortcuts.toggle_conversation_view)
+                        .flatten()
+                        .filter(|binding| shortcut_pressed(input, *binding))
+                        .map(|binding| (binding, CommandId::ToggleConversationView))
                 });
             (palette, command)
         });

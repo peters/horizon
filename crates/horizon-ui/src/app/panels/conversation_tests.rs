@@ -201,7 +201,9 @@ fn flag_on_shows_control_on_agent_panel_and_hides_on_shell_panel() {
 }
 
 #[test]
-fn toggle_view_by_titlebar_click_and_ctrl_shift_t_shortcut() {
+fn toggle_view_by_titlebar_click_palette_and_bound_shortcut() {
+    use crate::command_registry::CommandId;
+
     let mut config = fixture_config();
     config.features.conversation_view = true;
     let (_temp, ctx, mut app) = test_app_with_config_and_startup(
@@ -212,66 +214,77 @@ fn toggle_view_by_titlebar_click_and_ctrl_shift_t_shortcut() {
     );
     let panel_id = add_static_panel(&mut app, PanelKind::Claude, SYNTHETIC_CLAUDE_TRANSCRIPT);
     let output = wait_for_conversation_doc(&ctx, &mut app, panel_id);
-    let initial_dims = app
-        .board
-        .panel(panel_id)
-        .and_then(|p| p.terminal())
-        .map(|t| (t.rows(), t.cols()))
-        .expect("terminal");
+    let dims = |app: &HorizonApp| {
+        app.board
+            .panel(panel_id)
+            .and_then(|p| p.terminal())
+            .map(|t| (t.rows(), t.cols()))
+            .expect("terminal")
+    };
+    let view = |app: &HorizonApp, on: bool| app.board.panel(panel_id).expect("panel").effective_view(on);
+    let initial_dims = dims(&app);
+
+    // Default ships unbound: command palette lists the action without a key label.
+    assert_eq!(app.shortcuts.toggle_conversation_view, None);
+    let palette_entry = app
+        .action_commands_cache
+        .iter()
+        .find(|entry| entry.id == CommandId::ToggleConversationView)
+        .expect("Toggle conversation view must be in the command palette when flag is on");
+    assert_eq!(
+        (palette_entry.label.as_str(), palette_entry.shortcut.as_deref()),
+        ("Toggle conversation view", None)
+    );
 
     let term_rect = find_text_rect(&output, "Terminal").expect("Terminal button in titlebar");
     let _ = click_at(&ctx, &mut app, term_rect.center());
     let _ = frame(&ctx, &mut app, Vec::new());
-    assert_eq!(
-        app.board.panel(panel_id).expect("panel").effective_view(true),
-        PanelView::Terminal
-    );
+    assert_eq!(view(&app, true), PanelView::Terminal);
+    assert_eq!(initial_dims, dims(&app));
 
-    // PTY dimensions must remain unchanged across view switch.
-    let after_click_dims = app
-        .board
-        .panel(panel_id)
-        .and_then(|p| p.terminal())
-        .map(|t| (t.rows(), t.cols()))
-        .expect("terminal");
-    assert_eq!(initial_dims, after_click_dims);
+    // Pressing Ctrl+Shift+T while unbound must NOT toggle the view.
+    let press_ctrl_shift_t = |ctx: &egui::Context, app: &mut HorizonApp| {
+        for pressed in [true, false] {
+            let _ = frame(
+                ctx,
+                app,
+                vec![Event::Key {
+                    key: Key::T,
+                    physical_key: Some(Key::T),
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::COMMAND | Modifiers::SHIFT,
+                }],
+            );
+        }
+    };
+    press_ctrl_shift_t(&ctx, &mut app);
+    assert_eq!(view(&app, true), PanelView::Terminal);
 
-    // Toggle back to Conversation with real Ctrl+Shift+T key press + release.
-    let shortcut_press = Event::Key {
-        key: Key::T,
-        physical_key: Some(Key::T),
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::COMMAND | Modifiers::SHIFT,
-    };
-    let shortcut_release = Event::Key {
-        key: Key::T,
-        physical_key: Some(Key::T),
-        pressed: false,
-        repeat: false,
-        modifiers: Modifiers::COMMAND | Modifiers::SHIFT,
-    };
-    let _ = frame(&ctx, &mut app, vec![shortcut_press]);
-    let _ = frame(&ctx, &mut app, vec![shortcut_release]);
-    assert_eq!(
-        app.board.panel(panel_id).expect("panel").effective_view(true),
-        PanelView::Conversation
-    );
-
-    // Toggle to Terminal again with Ctrl+Shift+T.
-    let shortcut_press_2 = Event::Key {
-        key: Key::T,
-        physical_key: Some(Key::T),
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::COMMAND | Modifiers::SHIFT,
-    };
-    let _ = frame(&ctx, &mut app, vec![shortcut_press_2]);
+    // Executing the command palette action toggles back to Conversation.
+    app.execute_command(&ctx, &CommandId::ToggleConversationView);
     let _ = frame(&ctx, &mut app, Vec::new());
-    assert_eq!(
-        app.board.panel(panel_id).expect("panel").effective_view(true),
-        PanelView::Terminal
+    assert_eq!(view(&app, true), PanelView::Conversation);
+
+    // Binding a key enables the shortcut; turning the flag off removes it from the palette and stops routing.
+    let mut cfg = app.template_config.clone();
+    cfg.shortcuts.toggle_conversation_view = "Ctrl+Shift+T".to_string();
+    app.apply_runtime_config(&cfg);
+    assert!(app.shortcuts.toggle_conversation_view.is_some());
+    press_ctrl_shift_t(&ctx, &mut app);
+    assert_eq!(view(&app, true), PanelView::Terminal);
+    press_ctrl_shift_t(&ctx, &mut app);
+    assert_eq!(view(&app, true), PanelView::Conversation);
+
+    cfg.features.conversation_view = false;
+    app.apply_runtime_config(&cfg);
+    assert!(
+        !app.action_commands_cache
+            .iter()
+            .any(|entry| entry.id == CommandId::ToggleConversationView)
     );
+    press_ctrl_shift_t(&ctx, &mut app);
+    assert_eq!(view(&app, false), PanelView::Terminal);
 }
 
 #[test]
@@ -327,21 +340,25 @@ fn fallback_reasons_fall_back_to_terminal_and_explain_in_tooltip() {
     );
 
     let shortcut = app.shortcuts.toggle_conversation_view;
+    assert_eq!(shortcut, None);
     let alt_tip = segment_tooltip(
         PanelView::Conversation,
         Some(ConversationFallback::AlternateScreen),
         shortcut,
     );
-    assert!(alt_tip.contains("full-screen"), "unexpected tooltip: {alt_tip}");
+    assert!(alt_tip.contains("full-screen") && !alt_tip.contains('('), "{alt_tip}");
     let no_form_tip = segment_tooltip(
         PanelView::Conversation,
         Some(ConversationFallback::NoConversationForm),
         shortcut,
     );
     assert!(
-        no_form_tip.contains("no conversation"),
-        "unexpected tooltip: {no_form_tip}"
+        no_form_tip.contains("no conversation") && !no_form_tip.contains('('),
+        "{no_form_tip}"
     );
+    let bound = horizon_core::ShortcutBinding::parse("Ctrl+Shift+T").expect("valid shortcut");
+    let bound_tip = segment_tooltip(PanelView::Terminal, None, Some(bound));
+    assert!(bound_tip.contains("Shift+T)"), "{bound_tip}");
 }
 
 #[test]

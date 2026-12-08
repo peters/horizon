@@ -184,20 +184,22 @@ pub(in crate::app) fn paint_view_toggle(painter: &Painter, rects: ViewToggleRect
 pub(in crate::app) fn segment_tooltip(
     segment: PanelView,
     fallback: Option<ConversationFallback>,
-    shortcut: ShortcutBinding,
+    shortcut: Option<ShortcutBinding>,
 ) -> String {
-    let key = shortcut.display_label(primary_shortcut_label());
+    let key_suffix = shortcut.map_or_else(String::new, |binding| {
+        format!(" ({})", binding.display_label(primary_shortcut_label()))
+    });
     match segment {
         PanelView::Conversation => match fallback {
             Some(ConversationFallback::AlternateScreen) => {
-                format!("Conversation view ({key}). Showing terminal while a full-screen program is active.")
+                format!("Conversation view{key_suffix}. Showing terminal while a full-screen program is active.")
             }
             Some(ConversationFallback::NoConversationForm) => {
-                format!("Conversation view ({key}). Showing terminal because no conversation was found.")
+                format!("Conversation view{key_suffix}. Showing terminal because no conversation was found.")
             }
-            _ => format!("Conversation view ({key})"),
+            _ => format!("Conversation view{key_suffix}"),
         },
-        PanelView::Terminal => format!("Terminal view ({key})"),
+        PanelView::Terminal => format!("Terminal view{key_suffix}"),
     }
 }
 

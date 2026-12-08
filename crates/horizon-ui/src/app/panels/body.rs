@@ -184,7 +184,7 @@ impl HorizonApp {
     }
 
     pub(super) fn local_ssh_reconnect_shortcut_enabled(&self) -> bool {
-        !ssh_reconnect_shortcut_conflicts(&self.shortcuts)
+        !ssh_reconnect_shortcut_conflicts(&self.shortcuts, self.template_config.features.conversation_view)
     }
 
     pub(super) fn ensure_conversation_repaint_hook(&mut self, ctx: &egui::Context) -> RepaintHook {
@@ -222,7 +222,8 @@ impl HorizonApp {
         let frame_has_pointer_button = browser_events
             .iter()
             .any(|event| matches!(event, egui::Event::PointerButton { .. }));
-        let all_shortcut_bindings = global_shortcut_bindings(&self.shortcuts);
+        let all_shortcut_bindings =
+            global_shortcut_bindings(&self.shortcuts, self.template_config.features.conversation_view);
 
         let insets = self.panel_body_insets_for_id(panel_id);
 

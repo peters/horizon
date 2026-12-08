@@ -8,7 +8,14 @@ fn search_filter_matches_labels_and_keywords_case_insensitively() {
     let matching = |q: &str| -> Vec<SettingsTab> {
         SECTIONS
             .iter()
-            .filter(|section| section_matches_query(section, q))
+            .filter(|section| section_matches_query(section, q, false))
+            .map(|section| section.tab)
+            .collect()
+    };
+    let matching_with_conversation = |q: &str| -> Vec<SettingsTab> {
+        SECTIONS
+            .iter()
+            .filter(|section| section_matches_query(section, q, true))
             .map(|section| section.tab)
             .collect()
     };
@@ -34,6 +41,16 @@ fn search_filter_matches_labels_and_keywords_case_insensitively() {
     assert_eq!(
         matching("Conversation view for agent panels"),
         vec![SettingsTab::Agents]
+    );
+    assert_eq!(matching("Toggle Conversation View"), Vec::<SettingsTab>::new());
+    assert_eq!(
+        matching_with_conversation("Toggle Conversation View"),
+        vec![SettingsTab::Shortcuts]
+    );
+    assert_eq!(matching("conversation view"), vec![SettingsTab::Agents]);
+    assert_eq!(
+        matching_with_conversation("conversation view"),
+        vec![SettingsTab::Shortcuts, SettingsTab::Agents]
     );
     assert_eq!(matching("Accordion sidebar"), vec![SettingsTab::Workspaces]);
     assert_eq!(

@@ -54,7 +54,7 @@ pub(super) const SECTIONS: &[SectionMeta] = &[
         lead: "Key bindings use modifier+key syntax, for example Ctrl+Shift+K.",
         keywords: "keyboard shortcuts keys key bindings global view built in not editable command palette new terminal \
                    focus fit workspace next agent that needs you remote hosts sessions toggle sidebar hud minimap \
-                   conversation view tidy workspaces settings reset zoom in out fullscreen panel exit window search \
+                   tidy workspaces settings reset zoom in out fullscreen panel exit window search \
                    terminals copy selection paste reconnect ssh",
     },
     SectionMeta {
@@ -145,13 +145,20 @@ pub(super) fn uses_wide_form(panel_content_width: f32) -> bool {
 
 /// Pure, zero-allocation search predicate over section label and keywords.
 #[must_use]
-pub(super) fn section_matches_query(section: &SectionMeta, query: &str) -> bool {
+pub(super) fn section_matches_query(section: &SectionMeta, query: &str, conversation_view_enabled: bool) -> bool {
     let trimmed = query.trim();
     if trimmed.is_empty() {
         return true;
     }
+    let extra_keywords = if conversation_view_enabled && section.tab == SettingsTab::Shortcuts {
+        "toggle conversation view"
+    } else {
+        ""
+    };
     trimmed.split_whitespace().all(|term| {
-        contains_ascii_case_insensitive(section.label, term) || contains_ascii_case_insensitive(section.keywords, term)
+        contains_ascii_case_insensitive(section.label, term)
+            || contains_ascii_case_insensitive(section.keywords, term)
+            || contains_ascii_case_insensitive(extra_keywords, term)
     })
 }
 
@@ -174,6 +181,7 @@ pub(super) fn render_side_menu(
     query: &mut String,
     shortcut_label: &str,
     height: f32,
+    conversation_view_enabled: bool,
 ) -> Option<SettingsTab> {
     let mut picked = None;
     let menu_rect = Rect::from_min_size(ui.cursor().min, Vec2::new(WIDE_MENU_WIDTH, height));
@@ -229,7 +237,7 @@ pub(super) fn render_side_menu(
                                         );
                                     });
                             }
-                            if !section_matches_query(section, query) {
+                            if !section_matches_query(section, query, conversation_view_enabled) {
                                 continue;
                             }
                             any_match = true;
@@ -264,6 +272,7 @@ pub(super) fn render_narrow_header(
     active: SettingsTab,
     query: &mut String,
     shortcut_label: &str,
+    conversation_view_enabled: bool,
 ) -> Option<SettingsTab> {
     let mut picked = None;
     let width = ui.available_width().max(1.0);
@@ -286,7 +295,7 @@ pub(super) fn render_narrow_header(
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         for section in SECTIONS {
-                            if !section_matches_query(section, query) {
+                            if !section_matches_query(section, query, conversation_view_enabled) {
                                 continue;
                             }
                             any_match = true;

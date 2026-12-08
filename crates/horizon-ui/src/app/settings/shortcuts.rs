@@ -162,6 +162,22 @@ impl EditableShortcut {
         }
     }
 
+    fn allows_empty(self) -> bool {
+        matches!(self, Self::ToggleConversationView)
+    }
+
+    fn is_visible(self, conversation_view_enabled: bool) -> bool {
+        !matches!(self, Self::ToggleConversationView) || conversation_view_enabled
+    }
+
+    fn validate(self, value: &str) -> horizon_core::Result<()> {
+        if self.allows_empty() {
+            ShortcutBinding::parse_optional(value).map(|_| ())
+        } else {
+            ShortcutBinding::parse(value).map(|_| ())
+        }
+    }
+
     fn value_mut(self, shortcuts: &mut ShortcutsConfig) -> &mut String {
         match self {
             Self::CommandPalette => &mut shortcuts.command_palette,
@@ -198,12 +214,13 @@ pub(super) fn render(ui: &mut Ui, config: &mut Config) -> bool {
     let all_parse = EditableShortcut::GLOBAL
         .iter()
         .chain(EditableShortcut::VIEW.iter())
-        .all(|shortcut| ShortcutBinding::parse(shortcut.value(&config.shortcuts)).is_ok());
+        .all(|shortcut| shortcut.validate(shortcut.value(&config.shortcuts)).is_ok());
     if all_parse && let Err(horizon_core::Error::Config(msg)) = config.shortcuts.resolve() {
         ui.add(egui::Label::new(RichText::new(msg).color(theme::PALETTE_RED()).size(12.0)).wrap());
         ui.add_space(10.0);
     }
 
+    let conversation_view_enabled = config.features.conversation_view;
     widgets::cards_grid(ui, 3, |ui, index| match index {
         0 => {
             widgets::card(ui, "GLOBAL", None, |ui, scope| {
@@ -215,6 +232,9 @@ pub(super) fn render(ui: &mut Ui, config: &mut Config) -> bool {
         1 => {
             widgets::card(ui, "VIEW", None, |ui, scope| {
                 for shortcut in EditableShortcut::VIEW {
+                    if !shortcut.is_visible(conversation_view_enabled) {
+                        continue;
+                    }
                     changed |= editable_shortcut_row(ui, scope, shortcut, &mut config.shortcuts);
                 }
             });
@@ -234,8 +254,9 @@ fn editable_shortcut_row(
     shortcuts: &mut ShortcutsConfig,
 ) -> bool {
     let value = shortcut.value_mut(shortcuts);
-    let validation = ShortcutBinding::parse(value);
+    let validation = shortcut.validate(value);
     let is_valid = validation.is_ok();
+    let hint = shortcut.allows_empty().then_some("Not set");
     let mut row_changed = false;
 
     scope.compact_row(ui, |ui| {
@@ -251,7 +272,7 @@ fn editable_shortcut_row(
             });
             ui.add_space(ROW_GAP);
             let id = ui.scope_id().with(("shortcut_chip", shortcut.id_key()));
-            row_changed = widgets::key_chip_input(ui, id, value, is_valid, chip_width).changed();
+            row_changed = widgets::key_chip_input(ui, id, value, is_valid, hint, chip_width).changed();
         });
 
         if let Err(horizon_core::Error::Config(msg)) = &validation {
@@ -316,7 +337,7 @@ fn static_shortcut_row(
 
 fn reconnect_shortcut_note(config: &Config) -> (&'static str, Color32) {
     match config.shortcuts.resolve() {
-        Ok(shortcuts) if ssh_reconnect_shortcut_conflicts(&shortcuts) => (
+        Ok(shortcuts) if ssh_reconnect_shortcut_conflicts(&shortcuts, config.features.conversation_view) => (
             "Disabled while another global shortcut uses the same binding.",
             theme::PALETTE_RED(),
         ),

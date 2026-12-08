@@ -161,6 +161,7 @@ pub struct ShortcutsConfig {
     pub fullscreen_window: String,
     pub search: String,
     pub next_attention: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub toggle_conversation_view: String,
 }
 
@@ -186,7 +187,7 @@ impl Default for ShortcutsConfig {
             fullscreen_window: "Ctrl+Shift+F11".to_string(),
             search: "Ctrl+Shift+F".to_string(),
             next_attention: "Ctrl+Shift+G".to_string(),
-            toggle_conversation_view: "Ctrl+Shift+T".to_string(),
+            toggle_conversation_view: String::new(),
         }
     }
 }
@@ -221,29 +222,35 @@ impl ShortcutsConfig {
             fullscreen_window: parse_shortcut("fullscreen_window", &self.fullscreen_window)?,
             search: parse_shortcut("search", &self.search)?,
             next_attention: parse_shortcut("next_attention", &self.next_attention)?,
-            toggle_conversation_view: parse_shortcut("toggle_conversation_view", &self.toggle_conversation_view)?,
+            toggle_conversation_view: parse_optional_shortcut(
+                "toggle_conversation_view",
+                &self.toggle_conversation_view,
+            )?,
         };
 
         validate_distinct_shortcuts([
-            ("command_palette", shortcuts.command_palette),
-            ("new_terminal", shortcuts.new_terminal),
-            ("focus_active_workspace", shortcuts.focus_active_workspace),
-            ("fit_active_workspace", shortcuts.fit_active_workspace),
-            ("open_remote_hosts", shortcuts.open_remote_hosts),
-            ("toggle_sessions", shortcuts.toggle_sessions),
-            ("toggle_sidebar", shortcuts.toggle_sidebar),
-            ("toggle_hud", shortcuts.toggle_hud),
-            ("toggle_minimap", shortcuts.toggle_minimap),
-            ("align_workspaces_horizontally", shortcuts.align_workspaces_horizontally),
-            ("toggle_settings", shortcuts.toggle_settings),
-            ("zoom_reset", shortcuts.zoom_reset),
-            ("zoom_in", shortcuts.zoom_in),
-            ("zoom_out", shortcuts.zoom_out),
-            ("fullscreen_panel", shortcuts.fullscreen_panel),
-            ("exit_fullscreen_panel", shortcuts.exit_fullscreen_panel),
-            ("fullscreen_window", shortcuts.fullscreen_window),
-            ("search", shortcuts.search),
-            ("next_attention", shortcuts.next_attention),
+            ("command_palette", Some(shortcuts.command_palette)),
+            ("new_terminal", Some(shortcuts.new_terminal)),
+            ("focus_active_workspace", Some(shortcuts.focus_active_workspace)),
+            ("fit_active_workspace", Some(shortcuts.fit_active_workspace)),
+            ("open_remote_hosts", Some(shortcuts.open_remote_hosts)),
+            ("toggle_sessions", Some(shortcuts.toggle_sessions)),
+            ("toggle_sidebar", Some(shortcuts.toggle_sidebar)),
+            ("toggle_hud", Some(shortcuts.toggle_hud)),
+            ("toggle_minimap", Some(shortcuts.toggle_minimap)),
+            (
+                "align_workspaces_horizontally",
+                Some(shortcuts.align_workspaces_horizontally),
+            ),
+            ("toggle_settings", Some(shortcuts.toggle_settings)),
+            ("zoom_reset", Some(shortcuts.zoom_reset)),
+            ("zoom_in", Some(shortcuts.zoom_in)),
+            ("zoom_out", Some(shortcuts.zoom_out)),
+            ("fullscreen_panel", Some(shortcuts.fullscreen_panel)),
+            ("exit_fullscreen_panel", Some(shortcuts.exit_fullscreen_panel)),
+            ("fullscreen_window", Some(shortcuts.fullscreen_window)),
+            ("search", Some(shortcuts.search)),
+            ("next_attention", Some(shortcuts.next_attention)),
             ("toggle_conversation_view", shortcuts.toggle_conversation_view),
         ])?;
 
@@ -939,10 +946,24 @@ fn parse_shortcut(name: &str, value: &str) -> Result<ShortcutBinding> {
     })
 }
 
-fn validate_distinct_shortcuts<const N: usize>(bindings: [(&str, ShortcutBinding); N]) -> Result<()> {
+fn parse_optional_shortcut(name: &str, value: &str) -> Result<Option<ShortcutBinding>> {
+    ShortcutBinding::parse_optional(value).map_err(|error| {
+        Error::Config(format!(
+            "invalid shortcuts.{name}: {}",
+            error.to_string().trim_start_matches("Config error: ")
+        ))
+    })
+}
+
+fn validate_distinct_shortcuts<const N: usize>(bindings: [(&str, Option<ShortcutBinding>); N]) -> Result<()> {
     for index in 0..N {
-        let (name, binding) = bindings[index];
+        let (name, Some(binding)) = bindings[index] else {
+            continue;
+        };
         for (previous, previous_binding) in bindings[..index].iter().copied() {
+            let Some(previous_binding) = previous_binding else {
+                continue;
+            };
             if binding == previous_binding {
                 return Err(Error::Config(format!(
                     "duplicate shortcut `{binding}` for shortcuts.{previous} and shortcuts.{name}"
@@ -1307,6 +1328,38 @@ workspaces:
             .expect_err("config should reject duplicate shortcuts");
 
         assert!(error.to_string().contains("duplicate shortcut"));
+    }
+
+    #[test]
+    fn binding_toggle_conversation_view_to_existing_shortcut_is_rejected() {
+        let error = Config::from_yaml("shortcuts:\n  toggle_conversation_view: Ctrl+Shift+N\n")
+            .expect_err("duplicate toggle_conversation_view binding must be rejected");
+
+        let msg = error.to_string();
+        assert!(msg.contains("duplicate shortcut"), "unexpected error: {msg}");
+        assert!(msg.contains("new_terminal"), "unexpected error: {msg}");
+        assert!(msg.contains("toggle_conversation_view"), "unexpected error: {msg}");
+    }
+
+    #[test]
+    fn custom_ctrl_shift_t_survives_with_default_unbound_toggle_conversation_view() {
+        for flag in [false, true] {
+            let yaml = format!(
+                "features:\n  conversation_view: {flag}\nshortcuts:\n  new_terminal: Ctrl+Shift+T\n  toggle_sidebar: Alt+B\n"
+            );
+            let config = Config::from_yaml(&yaml).expect("existing custom shortcuts must load");
+            assert!(config.shortcuts.toggle_conversation_view.is_empty());
+            let resolved = config.shortcuts.resolve().expect("shortcuts must resolve");
+            assert_eq!(resolved.toggle_conversation_view, None);
+            assert_eq!(
+                resolved.new_terminal,
+                crate::shortcuts::ShortcutBinding::parse("Ctrl+Shift+T").expect("valid binding")
+            );
+            assert_eq!(
+                resolved.toggle_sidebar,
+                crate::shortcuts::ShortcutBinding::parse("Alt+B").expect("valid binding")
+            );
+        }
     }
 
     #[test]
