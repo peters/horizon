@@ -81,6 +81,11 @@ UI thread.
 
 ## What is not guaranteed
 
+- **Time-of-check to time-of-use changes on disk.** A folder or `.git/config`
+  file can change on disk after `check_destination` returns. The clone job
+  makes its own check when it starts, and that check is the one that decides.
+- **Truth of an existing origin URL.** An existing checkout can record any
+  valid `https` or `ssh` origin URL in its `.git/config` file.
 - **Safety of cloned repository files.** Horizon does not inspect the files in a
   cloned repository. Git hooks do not run during clone, but the checked-out
   files are untrusted for any tool or person that opens them later.

@@ -410,7 +410,9 @@ guarantee that the code gives, and what the code does not guarantee.
     `CloneJob` runs non-interactive clones in their own process group, sanitizes
     errors, never blocks on `cancel()` or `Drop`, and removes a partial folder
     only when this job created it.
-  - Does not guarantee: safety of cloned repository files, isolation from the
+  - Does not guarantee: entries on disk can change after `check_destination`
+    returns; an existing checkout can claim any valid origin URL in
+    `.git/config`; safety of cloned repository files, isolation from the
     user's own Git/SSH/`gh` config, truthfulness of `gh` metadata within bounds,
     listing repositories readable only through a public page, or cleanup of a
     running clone child and partial folder if Horizon exits abruptly (the next

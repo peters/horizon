@@ -13,6 +13,16 @@ Read `docs/architecture/repo-clone.md` for the guarantees and limits.
 - Pass arguments as separate command arguments with `--` where supported. Never
   run a shell command string.
 - Never read, store, or log tokens, passwords, or raw credentialed URLs.
+- Accept only `https` and `ssh` transports and refuse leading `-`, control
+  characters, `ext::`, `file:`, `fd::`, `..`, and empty segments.
+- For a destination, require an absolute path, a plain folder name, no `.git`
+  component in any letter case, and a parent that exists or is creatable one
+  level.
+- Open `.git/config` only when both `.git` and `.git/config` are non-symlink
+  directory and regular file entries, stop at 256 KiB, and parse the origin URL
+  through `parse_clone_source`.
+- Set `GIT_SSH_COMMAND` only when the person chose no SSH command in the
+  environment or in `core.sshCommand`.
 - Keep all process spawns, waits, and file reads off the UI thread. `cancel()`
   and `Drop` on `CloneJob` must never block the caller.
 - Keep per-call time limits, output caps, page and row caps (3 pages, 300 rows),
