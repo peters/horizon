@@ -278,7 +278,7 @@ fn paint_idle(painter: &egui::Painter, center: Pos2, box_side: f32, color: Color
 mod tests {
     use horizon_core::Attention;
 
-    use crate::test_egui::DiscardTextures;
+    use crate::test_egui::{DiscardTextures, with_theme};
     use crate::theme::{self, ResolvedTheme};
 
     use super::{
@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn needs_you_style_uses_yellow_mark_and_label() {
-        theme::set_theme(ResolvedTheme::Dark);
+        let _theme = with_theme(ResolvedTheme::Dark);
         let resolved = style(Attention::NeedsYou);
         assert_eq!(resolved.mark_color, theme::PALETTE_YELLOW());
         assert_eq!(resolved.word_color, theme::PALETTE_YELLOW());
@@ -298,7 +298,7 @@ mod tests {
 
     #[test]
     fn working_style_uses_green_ring_and_label() {
-        theme::set_theme(ResolvedTheme::Dark);
+        let _theme = with_theme(ResolvedTheme::Dark);
         let resolved = style(Attention::Working);
         assert_eq!(resolved.mark_color, theme::PALETTE_GREEN());
         assert_eq!(resolved.word_color, theme::PALETTE_GREEN());
@@ -308,29 +308,30 @@ mod tests {
 
     #[test]
     fn background_style_uses_muted_green_static_ring_and_label() {
-        theme::set_theme(ResolvedTheme::Dark);
-        let resolved = style(Attention::Background);
-        assert_eq!(
-            resolved.mark_color,
-            theme::alpha(theme::PALETTE_GREEN(), BACKGROUND_ALPHA_DARK)
-        );
-        assert_eq!(resolved.shape, MarkShape::Background);
-        assert_eq!(resolved.word, Some("Background"));
+        {
+            let _theme = with_theme(ResolvedTheme::Dark);
+            let resolved = style(Attention::Background);
+            assert_eq!(
+                resolved.mark_color,
+                theme::alpha(theme::PALETTE_GREEN(), BACKGROUND_ALPHA_DARK)
+            );
+            assert_eq!(resolved.shape, MarkShape::Background);
+            assert_eq!(resolved.word, Some("Background"));
+        }
 
-        theme::set_theme(ResolvedTheme::Light);
+        let _theme = with_theme(ResolvedTheme::Light);
         let light = style(Attention::Background);
         assert_eq!(
             light.mark_color,
             theme::alpha(theme::PALETTE_GREEN(), BACKGROUND_ALPHA_LIGHT)
         );
         assert_eq!(light.shape, MarkShape::Background);
-        theme::set_theme(ResolvedTheme::Dark);
     }
 
     #[test]
     fn done_is_the_only_attention_state_that_uses_accent() {
         for resolved_theme in [ResolvedTheme::Dark, ResolvedTheme::Light] {
-            theme::set_theme(resolved_theme);
+            let _theme = with_theme(resolved_theme);
             let done = style(Attention::Done);
             assert_eq!(done.mark_color, theme::ACCENT());
             assert_eq!(done.word_color, theme::ACCENT());
@@ -348,12 +349,11 @@ mod tests {
                 assert_ne!(s.word_color, theme::ACCENT(), "{other:?} word must not use ACCENT");
             }
         }
-        theme::set_theme(ResolvedTheme::Dark);
     }
 
     #[test]
     fn idle_style_uses_fg_dim_hollow_ring_and_no_word() {
-        theme::set_theme(ResolvedTheme::Dark);
+        let _theme = with_theme(ResolvedTheme::Dark);
         let resolved = style(Attention::Idle);
         assert_eq!(resolved.mark_color, theme::FG_DIM());
         assert_eq!(resolved.shape, MarkShape::Idle);
@@ -366,7 +366,7 @@ mod tests {
         const MIN_MARK_CONTRAST: f32 = 3.0;
 
         for resolved_theme in [ResolvedTheme::Dark, ResolvedTheme::Light] {
-            theme::set_theme(resolved_theme);
+            let _theme = with_theme(resolved_theme);
             let surfaces = [theme::PANEL_BG(), theme::BG_ELEVATED()];
             let ny_surface = needs_you_card_fill(false);
 
@@ -418,12 +418,11 @@ mod tests {
                 "{resolved_theme:?} Done cutout failed"
             );
         }
-        theme::set_theme(ResolvedTheme::Dark);
     }
 
     #[test]
     fn paint_mark_draws_distinct_shapes_for_each_state() {
-        theme::set_theme(ResolvedTheme::Dark);
+        let _theme = with_theme(ResolvedTheme::Dark);
         let ctx = egui::Context::default();
         ctx.all_styles_mut(|s| s.animation_time = 0.0);
 
@@ -483,7 +482,7 @@ mod tests {
     fn working_mark_requests_500ms_repaint_only_when_focused_and_animated() {
         use std::time::Duration;
 
-        theme::set_theme(ResolvedTheme::Dark);
+        let _theme = with_theme(ResolvedTheme::Dark);
         let run = |attention: Attention, focused: bool, animation_time: f32| -> Duration {
             let ctx = egui::Context::default();
             ctx.all_styles_mut(|s| s.animation_time = animation_time);

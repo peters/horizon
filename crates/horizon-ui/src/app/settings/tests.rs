@@ -912,6 +912,7 @@ fn collect_rects_by_fill(shape: &egui::Shape, fill: egui::Color32, out: &mut Vec
 
 #[test]
 fn setting_row_aligns_theme_flush_right_and_gives_window_close_full_text_width() {
+    let _theme = crate::test_egui::with_theme(crate::theme::ResolvedTheme::Dark);
     let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
     // 2560 * 0.6 = 1536 panel -> 1536 - 248 menu - 64 margin = 1224 grid -> 2 columns of 604 pt cards.
     let viewport = [2560.0_f32, 1260.0];
