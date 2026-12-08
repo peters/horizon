@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/browser_mirror_stamp.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -96,7 +96,16 @@ input.
   counters, and already-validated `BrowserWatchDemand`; reason texts are fixed
   static strings, the snapshot is written only on change and cleared on
   disconnect or stop, and the list stays empty while `BROWSER_VIDEO_ADVERTISED`
-  is `false`. H.264 browser panels share the single
+  is `false`. On a home, `HorizonApp::stamp_browser_mirror_status`
+  (`crates/horizon-ui/src/app/browser_mirror_stamp.rs`, `SYNC-130`) stamps each
+  watched panel's status onto that panel's browser manifest through
+  `manifest::sync_host_mirror_in` on the coordination worker thread. The texts
+  in `mirror` (`picture_format` and optional `reason`) come from Horizon's own
+  fixed labels in `crates/horizon-core/src/sync/browser/picture_status.rs`,
+  never from a page, a peer or an away device. `watchers` is a count from the
+  hub. Only the host that runs the panel's browser can stamp or clear the
+  field, and `browserctl` checks length and control characters again when it
+  reads the file. H.264 browser panels share the single
   `EncodeBudgetController` (`crates/horizon-core/src/sync/device_video/budget.rs`)
   with device panels on `horizon-sync-pub` under
   `sync.device_mirror.encode_budget_percent`. An encode error drops the stream

@@ -15,12 +15,12 @@ owner: peters
 This procedure makes sure that `horizon-core` reports the picture format
 (`H.264`, or `JPEG` with a reason in plain English) of mirrored browser panels
 on the away side and on the home side, that `horizon home devices` prints the
-status of the home, and that nothing is reported while
-`BROWSER_VIDEO_ADVERTISED` is `false`.
+status of the home, that `browser_list` shows the status on the home, and that
+nothing is reported while `BROWSER_VIDEO_ADVERTISED` is `false`.
 
 ## 2. Applicability
 
-- Candidate: commits that include `SYNC-126`, `SYNC-127` and `SYNC-128`.
+- Candidate: commits that include `SYNC-126`, `SYNC-127`, `SYNC-128` and `SYNC-130`.
 - Platforms: Linux and macOS (automated unit and loopback integration tests, no
   network access, no real `OpenH264` download).
 - Note on the compile-time switch: while `BROWSER_VIDEO_ADVERTISED` is `false`,
@@ -100,9 +100,70 @@ status of the home, and that nothing is reported while
    the output is correct for zero, one and two panels, and that the CLI removes
    escape sequences from a page title and limits its length.
 
+### 5.5 BRPIC-05 - Home manifest mirror stamp tests
+
+1. Run:
+
+   ```bash
+   cargo nextest run -p horizon-core -- manifest_mirror
+   cargo nextest run -p horizon-ui -- app::browser_mirror_stamp::tests
+   ```
+
+   Result: All eight tests pass. They prove that every `BrowserPictureFormat`
+   and `HomeJpegReason` fits `ManifestMirror`, that watched panels stamp and
+   update `mirror`, that unchanged ticks write nothing, that unwatched panels
+   clear `mirror`, and that foreign, missing, and in-flight cases behave safely.
+
+### 5.6 BRPIC-06 - MCP on the home
+
+This task applies to a candidate that has `BROWSER_VIDEO_ADVERTISED` set to
+`true`. While the switch is `false`, the home reports no status and `mirror`
+is always absent. Use a home that runs as `horizon home`, one paired away
+desktop, and generic test pages only.
+
+1. Open a browser panel on the home. Do not start Horizon on the away device.
+   Call `browser_list` from an agent panel on the home, or from an MCP client
+   that uses the Horizon home folder of the home (`horizon --browser-mcp`).
+
+   Result: The panel record has no `mirror` field.
+
+2. Start Horizon on the away device and make sure that it shows the mirrored
+   browser panel. Wait two seconds, then call `browser_list` again.
+
+   Result: The panel record has `mirror` with `watchers: 1` and
+   `picture_format: "H.264"`, and no `reason`.
+
+3. Run `horizon home devices` on the home.
+
+   Result: The block `Browser panels watched now:` shows the same panel with
+   `1 device` and `H.264`.
+
+4. Stop Horizon on the away device. Set `sync.device_mirror.video_codec` to
+   `jpeg` on the away device. Start Horizon on the away device again and wait
+   until it shows the mirrored browser panel.
+
+   Result: The away device shows the browser panel.
+
+5. Call `browser_list` again and run `horizon home devices` on the home.
+
+   Result: `mirror` has `picture_format: "JPEG"` and
+   `reason: "Not every watching device asked for H.264"`. The words are the
+   same as in the output of `horizon home devices`.
+
+6. Stop Horizon on the away device. Wait two seconds, then call `browser_list`
+   again.
+
+   Result: The panel record has no `mirror` field.
+
+7. Set `sync.device_mirror.video_codec` back to `auto` on the away device.
+
+   Result: The away device has its initial setting.
+
 ## 6. Pass criteria
 
-- `BRPIC-01` through `BRPIC-04` all pass with zero failures.
+- `BRPIC-01` through `BRPIC-05` all pass with zero failures.
+- For a candidate that has `BROWSER_VIDEO_ADVERTISED` set to `true`, `BRPIC-06`
+  passes.
 - `./scripts/check-maintainability.sh` passes.
 
 ## 7. Cleanup
