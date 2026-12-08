@@ -241,7 +241,13 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   subscriber's `DeviceVideoLibraryManager` failed and reconnect once without
   `browser-video-v1` so JPEG is used until the app starts again. With
   `BROWSER_VIDEO_ADVERTISED = false`, `Hello` omits `browser-video-v1`, watches ask
-  for JPEG, and the subscriber never fetches the runtime library. `match_local_browser_host_ref`
+  for JPEG, and the subscriber never fetches the runtime library. Away-side
+  picture format status (`SYNC-126`,
+  `crates/horizon-core/src/sync/browser/picture_status.rs`) observes only
+  validated `Welcome` capabilities, local runtime state, and decoded frame
+  formats; it uses fixed static reason strings, performs no allocation on read,
+  never alters decode, key-frame, or ACK behavior, clears on unwatch and
+  disconnect, and returns `None` while `BROWSER_VIDEO_ADVERTISED = false`. `match_local_browser_host_ref`
   accepts a remote `BrowserHostRef` only when both `ssh_target` and `profile`
   match this computer's own locally configured `BrowserHostConfig` exactly,
   never opening SSH to untrusted targets.

@@ -42,6 +42,7 @@ impl HorizonApp {
         }
 
         let _ = self.drain_panel_output();
+        self.flush_recent_folder_events();
         let _ = self.auto_save_runtime_state();
         self.abandon_device_reveals("Horizon is exiting");
         self.panel_render_caches.device_ui_state.clear();
@@ -99,6 +100,8 @@ impl HorizonApp {
         #[cfg(target_os = "linux")]
         self.observed_keyboard_inputs.clear_native_transfer_files();
         self.exit_cleanup_complete = true;
+        self.flush_recent_folder_events();
+        let _ = self.recent_folders.flush(Duration::from_secs(2));
         self.release_active_session_lease();
         if browser_outcome == BrowserShutdownOutcome::ForcedCleanupFailed {
             tracing::error!("forced browser cleanup failed; exiting after the bounded shutdown deadline");
@@ -201,8 +204,10 @@ impl HorizonApp {
             let _ = self.board.apply_shutdown_reconciled_sessions(progress);
         }
         let _ = self.drain_panel_output();
+        self.flush_recent_folder_events();
         let _ = self.auto_save_runtime_state();
         self.release_active_session_lease();
+        let _ = self.recent_folders.flush(Duration::from_secs(2));
         self.flush_session_saves_for_exit();
     }
 

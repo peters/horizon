@@ -213,13 +213,13 @@ without it, and uses `xterm-256color` when the host cannot compile it.
 1. Send `SIGTERM` to the local `ssh` child process of the first panel so it
    exits with status `255`.
 
-   Result: The panel titlebar shows the `Reconnecting` badge and keeps the last
+   Result: The panel titlebar shows the `Reconnecting` status dot and label and keeps the last
    terminal text on screen.
 
 2. Wait 4 seconds.
 
    Result: Horizon starts a new `ssh` connection, reattaches to the `hz-...-1`
-   `tmux` session, and shows the `Connected` badge.
+   `tmux` session, and shows the `Connected` status dot and label.
 
 ### 6.7 LIFECYCLE — Close one panel and quit the candidate
 

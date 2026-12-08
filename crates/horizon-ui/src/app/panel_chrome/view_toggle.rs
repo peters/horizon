@@ -1,37 +1,34 @@
-//! Two-segment titlebar view switch (`Conversation` | `Terminal`) for agent panels.
+//! Row-2 view tabs (`Conversation` / `Terminal`) for agent panels.
 //!
-//! Draws vector icons and cached label galleys using only `theme::*` tokens,
-//! collapses to icon-only below [`COMPACT_PANEL_WIDTH`], and builds hover
-//! tooltips lazily on hover.
+//! Words only (no icons, no framed buttons), with a 2 px accent segment sitting
+//! in the hairline directly above the active word and a 15 px vertex-colored
+//! soft glow beneath it.
 
 use std::sync::Arc;
 
-use egui::{Color32, CornerRadius, FontId, Galley, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2};
+use egui::epaint::{Mesh, Vertex};
+use egui::{Color32, FontId, Galley, Painter, Pos2, Rect, Shape, pos2};
 use horizon_core::{ConversationFallback, PanelView, ShortcutBinding};
 
 use crate::app::util::primary_shortcut_label;
 use crate::theme;
 
-const BUTTON_HEIGHT: f32 = 24.0;
-const BUTTON_GAP: f32 = 4.0;
-const BUTTON_RADIUS: u8 = 8;
-const BUTTON_PAD_X: f32 = 9.0;
-const ICON_SIZE: f32 = 14.0;
-const ICON_LABEL_GAP: f32 = 6.0;
-const COMPACT_BUTTON_WIDTH: f32 = 28.0;
-const LABEL_FONT_SIZE: f32 = 12.0;
-/// Panels narrower than this hide the segment labels and show icons only.
-pub(in crate::app) const COMPACT_PANEL_WIDTH: f32 = 560.0;
-/// Minimum space kept to the left of the control so it never covers the title dot.
-const MIN_TITLE_SPACE: f32 = 12.0;
-const TITLEBAR_GAP: f32 = 8.0;
+use super::head::PanelHead;
+
+const LABEL_FONT_SIZE: f32 = 12.5;
+const TAB_WORD_GAP: f32 = 18.0;
+const TAB_HIT_PAD_X: f32 = 6.0;
+const SEGMENT_HEIGHT: f32 = 2.0;
+const GLOW_HEIGHT: f32 = 15.0;
+const GLOW_EXTRA_SIDE: f32 = 22.0;
+const GLOW_PEAK_ALPHA: f32 = 0.20;
 
 const CONVERSATION_LABEL: &str = "Conversation";
 const TERMINAL_LABEL: &str = "Terminal";
 
-/// Cached measured widths for the two static segment labels, invalidated when
-/// the theme or display scale changes. Galleys themselves are shaped via
-/// `painter.layout_no_wrap` when painted so they never hold stale font-atlas UVs.
+/// Cached measured widths for the two static tab labels, invalidated when the
+/// theme or display scale changes. Galleys are shaped via
+/// `painter.layout_no_wrap` on paint so they never hold stale font-atlas UVs.
 #[derive(Default)]
 pub(in crate::app) struct ViewToggleGalleyCache {
     theme: Option<theme::ResolvedTheme>,
@@ -52,14 +49,13 @@ impl ViewToggleGalleyCache {
         let current = theme::current_theme();
         let ppp_bits = painter.ctx().pixels_per_point().to_bits();
         if self.theme != Some(current) || self.pixels_per_point_bits != ppp_bits {
+            self.invalidate();
             self.theme = Some(current);
             self.pixels_per_point_bits = ppp_bits;
-            self.conv_width = 0.0;
-            self.term_width = 0.0;
         }
     }
 
-    fn label_widths(&mut self, painter: &Painter) -> (f32, f32) {
+    pub(in crate::app) fn label_widths(&mut self, painter: &Painter) -> (f32, f32) {
         self.sync_context(painter);
         if self.conv_width <= 0.0 {
             let color = theme::FG();
@@ -76,108 +72,241 @@ impl ViewToggleGalleyCache {
     }
 }
 
-/// Pure geometry of the titlebar view toggle for hit-testing and painting.
+/// Pure geometry of the row-2 view tabs for hit-testing and painting.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::app) struct ViewToggleRects {
-    pub outer: Rect,
+    pub conversation_word: Rect,
+    pub terminal_word: Rect,
     pub conversation: Rect,
     pub terminal: Rect,
-    pub compact: bool,
+    pub hairline_y: f32,
 }
 
-/// Visual state passed into the titlebar view toggle painter.
+impl ViewToggleRects {
+    /// Rightmost x-coordinate of the tab words.
+    #[must_use]
+    pub(in crate::app) fn right_edge(self) -> f32 {
+        self.terminal_word.max.x
+    }
+
+    /// The 2 px accent segment sitting in the hairline directly above the active word.
+    #[must_use]
+    pub(in crate::app) fn active_segment_rect(self, active: PanelView) -> Rect {
+        let word = match active {
+            PanelView::Conversation => self.conversation_word,
+            PanelView::Terminal => self.terminal_word,
+        };
+        Rect::from_min_max(
+            pos2(word.min.x, self.hairline_y),
+            pos2(word.max.x, self.hairline_y + SEGMENT_HEIGHT),
+        )
+    }
+}
+
+/// Visual state passed into the row-2 view tabs painter.
 #[derive(Clone, Copy, Debug)]
 pub(in crate::app) struct ViewToggleChrome {
     pub active_view: PanelView,
     pub fallback: Option<ConversationFallback>,
     pub conv_hovered: bool,
     pub term_hovered: bool,
+    pub accent: Color32,
 }
 
-/// Compute the view toggle's rectangles inside `titlebar_rect` to the left of
-/// `right_edge`, or `None` if the panel is too narrow to fit the control
-/// without overlapping `min_left`.
+/// Compute the view tab rectangles inside `head.row2`, or `None` when the head
+/// has no row 2.
 pub(in crate::app) fn layout_view_toggle(
     painter: &Painter,
     cache: &mut ViewToggleGalleyCache,
-    panel_width: f32,
-    titlebar_rect: Rect,
-    min_left: f32,
-    right_edge: f32,
+    head: PanelHead,
 ) -> Option<ViewToggleRects> {
-    let compact = panel_width <= COMPACT_PANEL_WIDTH;
-    let (conv_w, term_w) = if compact {
-        (COMPACT_BUTTON_WIDTH, COMPACT_BUTTON_WIDTH)
-    } else {
-        let (conv_label_w, term_label_w) = cache.label_widths(painter);
-        (
-            BUTTON_PAD_X * 2.0 + ICON_SIZE + ICON_LABEL_GAP + conv_label_w,
-            BUTTON_PAD_X * 2.0 + ICON_SIZE + ICON_LABEL_GAP + term_label_w,
-        )
-    };
-    let total_w = conv_w + BUTTON_GAP + term_w;
-    let left = right_edge - TITLEBAR_GAP - total_w;
-    if left < min_left + MIN_TITLE_SPACE {
-        return None;
-    }
+    let row2 = head.row2?;
+    let (conv_w, term_w) = cache.label_widths(painter);
+    let ppp = painter.ctx().pixels_per_point().max(1.0);
+    let hairline_y = (row2.min.y * ppp).round() / ppp;
 
-    let center_y = titlebar_rect.center().y;
-    let top = center_y - BUTTON_HEIGHT * 0.5;
-    let bottom = center_y + BUTTON_HEIGHT * 0.5;
+    let conv_left = row2.min.x + head.pad_x;
+    let conversation_word = Rect::from_min_max(pos2(conv_left, row2.min.y), pos2(conv_left + conv_w, row2.max.y));
+    let term_left = conversation_word.max.x + TAB_WORD_GAP;
+    let terminal_word = Rect::from_min_max(pos2(term_left, row2.min.y), pos2(term_left + term_w, row2.max.y));
 
-    let conversation = Rect::from_min_max(pos2(left, top), pos2(left + conv_w, bottom));
-    let terminal = Rect::from_min_max(
-        pos2(conversation.max.x + BUTTON_GAP, top),
-        pos2(conversation.max.x + BUTTON_GAP + term_w, bottom),
+    let conversation = Rect::from_min_max(
+        pos2((conversation_word.min.x - TAB_HIT_PAD_X).max(row2.min.x), row2.min.y),
+        pos2(conversation_word.max.x + TAB_HIT_PAD_X, row2.max.y),
     );
-    let outer = conversation.union(terminal);
+    let terminal = Rect::from_min_max(
+        pos2(terminal_word.min.x - TAB_HIT_PAD_X, row2.min.y),
+        pos2((terminal_word.max.x + TAB_HIT_PAD_X).min(row2.max.x), row2.max.y),
+    );
+
     Some(ViewToggleRects {
-        outer,
+        conversation_word,
+        terminal_word,
         conversation,
         terminal,
-        compact,
+        hairline_y,
     })
 }
 
-/// Paint the two-segment `Conversation` | `Terminal` control.
+/// Paint the row-2 `Conversation` and `Terminal` tabs, the 2 px accent segment
+/// on the hairline, and the 15 px soft glow mesh under it.
+#[profiling::function]
 pub(in crate::app) fn paint_view_toggle(painter: &Painter, rects: ViewToggleRects, state: ViewToggleChrome) {
     let fallback_active = state.active_view == PanelView::Conversation
         && matches!(
             state.fallback,
             Some(ConversationFallback::AlternateScreen | ConversationFallback::NoConversationForm)
         );
-    let conv_visual = if state.active_view == PanelView::Conversation {
-        if fallback_active {
-            SegmentVisual::SelectedFallback
-        } else {
-            SegmentVisual::Selected
+    let segment_color = if fallback_active { theme::FG_DIM() } else { state.accent };
+    let segment_rect = rects.active_segment_rect(state.active_view);
+    let glow_rect = Rect::from_min_max(
+        pos2(segment_rect.min.x - GLOW_EXTRA_SIDE, rects.hairline_y + 1.0),
+        pos2(
+            segment_rect.max.x + GLOW_EXTRA_SIDE,
+            rects.hairline_y + 1.0 + GLOW_HEIGHT,
+        ),
+    );
+    painter.add(Shape::mesh(build_segment_glow_mesh(glow_rect, segment_color)));
+    painter.rect_filled(segment_rect, 0.0, segment_color);
+
+    // FG_DIM on PANEL_BG_ALT is below 4.5:1 in both themes (4.15 dark, 3.13 light),
+    // so inactive tab labels use FG_SOFT (8.70 dark, 6.03 light).
+    let conv_color = if state.active_view == PanelView::Conversation || state.conv_hovered {
+        theme::FG()
+    } else {
+        theme::FG_SOFT()
+    };
+    let term_color = if state.active_view == PanelView::Terminal || state.term_hovered {
+        theme::FG()
+    } else {
+        theme::FG_SOFT()
+    };
+
+    let conv_galley = ViewToggleGalleyCache::galley(painter, CONVERSATION_LABEL, conv_color);
+    painter.galley(
+        pos2(
+            rects.conversation_word.min.x,
+            rects.conversation_word.center().y - conv_galley.size().y * 0.5,
+        ),
+        conv_galley,
+        Color32::TRANSPARENT,
+    );
+
+    let term_galley = ViewToggleGalleyCache::galley(painter, TERMINAL_LABEL, term_color);
+    painter.galley(
+        pos2(
+            rects.terminal_word.min.x,
+            rects.terminal_word.center().y - term_galley.size().y * 0.5,
+        ),
+        term_galley,
+        Color32::TRANSPARENT,
+    );
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "clamped [0.0, 255.0] alpha fits in u8"
+)]
+fn build_segment_glow_mesh(rect: Rect, color: Color32) -> Mesh {
+    const COLS: u8 = 8;
+    const ROWS: u8 = 3;
+    let mut mesh = Mesh::default();
+    let [red, green, blue, _] = color.to_srgba_unmultiplied();
+
+    for row in 0..=ROWS {
+        let frac_y = f32::from(row) / f32::from(ROWS);
+        let pos_y = rect.min.y + frac_y * rect.height();
+        for col in 0..=COLS {
+            let frac_x = f32::from(col) / f32::from(COLS);
+            let norm_x = frac_x * 2.0 - 1.0;
+            let pos_x = rect.min.x + frac_x * rect.width();
+            let dist = norm_x.hypot(frac_y).min(1.0);
+            let alpha = ((1.0 - dist).powf(1.5) * GLOW_PEAK_ALPHA * 255.0).round() as u8;
+            mesh.vertices.push(Vertex {
+                pos: Pos2::new(pos_x, pos_y),
+                uv: egui::epaint::WHITE_UV,
+                color: Color32::from_rgba_unmultiplied(red, green, blue, alpha),
+            });
         }
-    } else if state.conv_hovered {
-        SegmentVisual::Hovered
+    }
+
+    let stride = u32::from(COLS) + 1;
+    for row in 0..u32::from(ROWS) {
+        for col in 0..u32::from(COLS) {
+            let tl = row * stride + col;
+            let tr = tl + 1;
+            let bl = (row + 1) * stride + col;
+            let br = bl + 1;
+            mesh.indices.extend_from_slice(&[tl, tr, bl, tr, br, bl]);
+        }
+    }
+
+    mesh
+}
+
+/// Register click/hover interactions for the row-2 tabs, attach tooltips, and
+/// paint the tabs + accent segment + glow. Returns `Some(PanelView)` when a tab
+/// was clicked.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "single entry point keeping panel area orchestration concise"
+)]
+pub(in crate::app) fn show_view_toggle(
+    ui: &mut egui::Ui,
+    panel_id: horizon_core::PanelId,
+    head_rect: Rect,
+    rects: ViewToggleRects,
+    active_view: PanelView,
+    fallback: Option<ConversationFallback>,
+    shortcut: Option<ShortcutBinding>,
+    accent: Color32,
+    interactive: bool,
+) -> Option<PanelView> {
+    let sense = if interactive {
+        egui::Sense::click()
     } else {
-        SegmentVisual::Idle
+        egui::Sense::hover()
     };
-    let term_visual = if state.active_view == PanelView::Terminal {
-        SegmentVisual::Selected
-    } else if state.term_hovered {
-        SegmentVisual::Hovered
-    } else {
-        SegmentVisual::Idle
-    };
-    paint_segment(
-        painter,
+    let conv_response = ui.interact(
         rects.conversation,
-        rects.compact,
-        SegmentKind::Conversation,
-        conv_visual,
+        ui.make_persistent_id(("panel_view_conv", panel_id.0)),
+        sense,
     );
-    paint_segment(
-        painter,
+    let term_response = ui.interact(
         rects.terminal,
-        rects.compact,
-        SegmentKind::Terminal,
-        term_visual,
+        ui.make_persistent_id(("panel_view_term", panel_id.0)),
+        sense,
     );
+    let conv_hovered = conv_response.hovered();
+    let term_hovered = term_response.hovered();
+    let conv_clicked = interactive && conv_response.clicked();
+    let term_clicked = interactive && term_response.clicked();
+    if conv_hovered {
+        conv_response.on_hover_text(segment_tooltip(PanelView::Conversation, fallback, shortcut));
+    }
+    if term_hovered {
+        term_response.on_hover_text(segment_tooltip(PanelView::Terminal, fallback, shortcut));
+    }
+    let clicked = if conv_clicked {
+        Some(PanelView::Conversation)
+    } else if term_clicked {
+        Some(PanelView::Terminal)
+    } else {
+        None
+    };
+    paint_view_toggle(
+        &ui.painter_at(head_rect),
+        rects,
+        ViewToggleChrome {
+            active_view,
+            fallback,
+            conv_hovered,
+            term_hovered,
+            accent,
+        },
+    );
+    clicked
 }
 
 /// Lazily format the tooltip for one segment when hovered.
@@ -203,106 +332,47 @@ pub(in crate::app) fn segment_tooltip(
     }
 }
 
-#[derive(Clone, Copy)]
-enum SegmentKind {
-    Conversation,
-    Terminal,
-}
+#[cfg(test)]
+mod tests {
+    use egui::{Pos2, Rect, Vec2};
+    use horizon_core::PanelView;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SegmentVisual {
-    Selected,
-    SelectedFallback,
-    Hovered,
-    Idle,
-}
+    use crate::app::panel_chrome::head::PanelHead;
+    use crate::test_egui::DiscardTextures;
 
-fn paint_segment(painter: &Painter, rect: Rect, compact: bool, kind: SegmentKind, visual: SegmentVisual) {
-    let radius = CornerRadius::same(BUTTON_RADIUS);
-    let fg = match visual {
-        SegmentVisual::Selected | SegmentVisual::SelectedFallback => {
-            let fill = theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.20);
-            let border = if visual == SegmentVisual::SelectedFallback {
-                theme::BORDER_SUBTLE()
-            } else {
-                theme::blend(theme::BORDER_SUBTLE(), theme::ACCENT(), 0.50)
-            };
-            painter.rect_filled(rect, radius, fill);
-            painter.rect_stroke(rect, radius, Stroke::new(1.0, border), StrokeKind::Inside);
-            theme::FG()
+    use super::{
+        GLOW_EXTRA_SIDE, GLOW_HEIGHT, SEGMENT_HEIGHT, TAB_HIT_PAD_X, ViewToggleGalleyCache, layout_view_toggle,
+    };
+
+    #[test]
+    fn active_segment_matches_word_width_and_sits_on_hairline() {
+        let ctx = egui::Context::default();
+        let mut cache = ViewToggleGalleyCache::default();
+        let panel = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(600.0, 400.0));
+        let head = PanelHead::for_rect(panel, true);
+        let mut rects = None;
+
+        let _ = ctx
+            .run_ui(egui::RawInput::default(), |ui| {
+                rects = layout_view_toggle(ui.painter(), &mut cache, head);
+            })
+            .discard_textures();
+
+        let rects = rects.expect("two-row head produces view toggle rects");
+        for (view, word, hit) in [
+            (PanelView::Conversation, rects.conversation_word, rects.conversation),
+            (PanelView::Terminal, rects.terminal_word, rects.terminal),
+        ] {
+            let seg = rects.active_segment_rect(view);
+            assert!((seg.min.x - word.min.x).abs() <= f32::EPSILON);
+            assert!((seg.max.x - word.max.x).abs() <= f32::EPSILON);
+            assert!((seg.min.y - rects.hairline_y).abs() <= f32::EPSILON);
+            assert!((seg.height() - SEGMENT_HEIGHT).abs() <= f32::EPSILON);
+            assert!(hit.width() > seg.width());
+            assert!((hit.max.x - word.max.x - TAB_HIT_PAD_X).abs() <= f32::EPSILON);
         }
-        SegmentVisual::Hovered => {
-            let fill = theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06);
-            painter.rect_filled(rect, radius, fill);
-            theme::FG_SOFT()
-        }
-        SegmentVisual::Idle => theme::FG_DIM(),
-    };
-
-    let icon_rect = if compact {
-        Rect::from_center_size(rect.center(), Vec2::splat(ICON_SIZE))
-    } else {
-        let icon_center = pos2(rect.min.x + BUTTON_PAD_X + ICON_SIZE * 0.5, rect.center().y);
-        Rect::from_center_size(icon_center, Vec2::splat(ICON_SIZE))
-    };
-
-    match kind {
-        SegmentKind::Conversation => paint_chat_icon(painter, icon_rect, fg),
-        SegmentKind::Terminal => paint_terminal_icon(painter, icon_rect, fg),
+        assert!(!rects.conversation.intersect(rects.terminal).is_positive());
+        assert!((GLOW_EXTRA_SIDE * 2.0 - 44.0).abs() <= f32::EPSILON);
+        assert!((GLOW_HEIGHT - 15.0).abs() <= f32::EPSILON);
     }
-
-    if !compact {
-        let label = match kind {
-            SegmentKind::Conversation => CONVERSATION_LABEL,
-            SegmentKind::Terminal => TERMINAL_LABEL,
-        };
-        let galley = ViewToggleGalleyCache::galley(painter, label, fg);
-        let text_x = icon_rect.max.x + ICON_LABEL_GAP;
-        let text_y = rect.center().y - galley.size().y * 0.5;
-        painter.galley(pos2(text_x, text_y), galley, Color32::TRANSPARENT);
-    }
-
-    if visual == SegmentVisual::SelectedFallback {
-        // Quiet visual cue on the Conversation segment when showing the terminal fallback.
-        painter.circle_filled(pos2(rect.max.x - 5.0, rect.min.y + 5.0), 2.2, theme::FG_DIM());
-    }
-}
-
-/// Speech bubble outline matching the 16x16 design icon (`M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z`).
-fn paint_chat_icon(painter: &Painter, rect: Rect, color: Color32) {
-    let p = |x: f32, y: f32| -> Pos2 {
-        pos2(
-            rect.min.x + rect.width() * (x / 16.0),
-            rect.min.y + rect.height() * (y / 16.0),
-        )
-    };
-    let points = vec![
-        p(2.5, 3.5),
-        p(13.5, 3.5),
-        p(13.5, 10.5),
-        p(7.5, 10.5),
-        p(4.5, 13.0),
-        p(4.5, 10.5),
-        p(2.5, 10.5),
-    ];
-    painter.add(egui::Shape::closed_line(points, Stroke::new(1.35, color)));
-}
-
-/// Terminal box + `>_` prompt matching the 16x16 design icon.
-fn paint_terminal_icon(painter: &Painter, rect: Rect, color: Color32) {
-    let p = |x: f32, y: f32| -> Pos2 {
-        pos2(
-            rect.min.x + rect.width() * (x / 16.0),
-            rect.min.y + rect.height() * (y / 16.0),
-        )
-    };
-    let stroke = Stroke::new(1.35, color);
-    painter.rect_stroke(
-        Rect::from_min_max(p(2.5, 3.5), p(13.5, 12.5)),
-        CornerRadius::same(2),
-        stroke,
-        StrokeKind::Middle,
-    );
-    painter.add(egui::Shape::line(vec![p(5.0, 6.5), p(7.0, 8.0), p(5.0, 9.5)], stroke));
-    painter.line_segment([p(8.5, 10.0), p(11.0, 10.0)], stroke);
 }

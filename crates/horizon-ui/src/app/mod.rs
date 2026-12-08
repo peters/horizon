@@ -120,7 +120,6 @@ use super::theme;
 
 const TOOLBAR_HEIGHT: f32 = 46.0;
 const SIDEBAR_WIDTH: f32 = 210.0;
-const PANEL_TITLEBAR_HEIGHT: f32 = 34.0;
 const PANEL_PADDING: f32 = 8.0;
 const PANEL_MIN_SIZE: [f32; 2] = [320.0, 220.0];
 const WS_BG_PAD: f32 = 16.0;
@@ -238,6 +237,7 @@ pub struct PanelRenderCaches {
     pub(crate) device_ui_state: HashMap<PanelId, crate::device_widget::DeviceUiState>,
     pub(in crate::app) brief_galleys: panels::PanelBriefGalleyCache,
     pub(in crate::app) view_toggle_galleys: panel_chrome::ViewToggleGalleyCache,
+    pub(in crate::app) head_label_widths: panel_chrome::HeadLabelWidths,
 }
 
 #[allow(clippy::struct_excessive_bools)]
@@ -264,6 +264,8 @@ pub struct HorizonApp {
     frame_keyboard_events: HashMap<ViewportId, Vec<input::FrameKeyEvent>>,
     terminal_keyboard_events: Vec<input::TerminalInputEvent>,
     panel_screen_rects: HashMap<PanelId, Rect>,
+    #[cfg(target_os = "linux")]
+    panel_cast_slots: HashMap<PanelId, panel_chrome::CastButtonSlot>,
     terminal_body_screen_rects: HashMap<PanelId, Rect>,
     panel_screen_order: Vec<PanelId>,
     panel_render_order: Vec<(PanelId, usize)>,
@@ -357,6 +359,7 @@ pub struct HorizonApp {
     press_frame: press_frame::PressFrame,
     pending_preset_pick: Option<(Option<WorkspaceId>, [f32; 2], std::time::Instant)>,
     dir_picker: Option<DirPicker>,
+    recent_folders: horizon_core::recent_folders::RecentFoldersWorker,
     command_palette: Option<CommandPalette>,
     search_overlay: Option<SearchOverlay>,
     action_commands_cache: Vec<CommandEntry>,

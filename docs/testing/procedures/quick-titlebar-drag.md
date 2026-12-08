@@ -12,7 +12,8 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure tests a quick drag on a panel titlebar. The drag starts with no
+This procedure tests a quick drag on a panel titlebar (row 1 of a 40 px
+one-row head or a 76 px two-row head). The drag starts with no
 pause after the press. The window system can then send the press and the
 motion after it before Horizon paints a new frame. The panel must move, and
 in an arranged cloud the panels must change places.

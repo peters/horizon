@@ -82,12 +82,11 @@ fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
 fn render_overlay_texts(app: &mut HorizonApp, panel_id: PanelId) -> Vec<String> {
     let ctx = egui::Context::default();
     let panel_rect = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(620.0, 360.0));
-    let bar = Rect::from_min_size(panel_rect.min, Vec2::new(panel_rect.width(), 28.0));
-    let close = Rect::from_center_size(Pos2::new(bar.max.x - 16.0, bar.center().y), Vec2::splat(16.0));
+    let head = crate::app::panel_chrome::PanelHead::for_rect(panel_rect, false);
     let output = ctx
         .run_ui(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                app.paint_sync_panel_overlays(ui, panel_id, panel_rect, bar, close, false);
+                app.paint_sync_panel_overlays(ui, panel_id, panel_rect, head, head.close_rect.min.x - 8.0);
             });
         })
         .discard_textures();

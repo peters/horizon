@@ -1,5 +1,5 @@
 //! Removing a workspace that has nothing in it.
-use super::Board;
+use super::{Board, RecentFolderEvent};
 use crate::{runtime_state::cloud_groups, workspace::WorkspaceId};
 
 impl Board {
@@ -35,6 +35,9 @@ impl Board {
             return false;
         };
         let removed = self.workspaces.remove(index);
+        if let Some(cwd) = removed.cwd {
+            self.push_recent_folder_event(RecentFolderEvent::Closed(cwd));
+        }
         cloud_groups::remove_workspace(&mut self.cloud_groups, &removed.local_id);
         self.retained_empty_workspaces.remove(&id);
         if self.active_workspace == Some(id) {

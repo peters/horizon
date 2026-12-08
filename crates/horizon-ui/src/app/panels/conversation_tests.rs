@@ -593,7 +593,8 @@ fn claude_question_card_renders_in_wide_and_narrow_panel_without_border_fragment
         let panel_id = PanelId(next_id);
         let mut panel = Panel::from_content(panel_id, ws, PanelKind::Claude, PanelContent::Terminal(terminal));
         panel.layout.position = [40.0, 40.0];
-        panel.layout.size = [panel_width, 320.0];
+        // Add 42 px over the original 320 px fixture to keep the same body height under the 76 px two-row head.
+        panel.layout.size = [panel_width, 362.0];
         app.board.panels.push(panel);
         app.board.workspace_mut(ws).expect("workspace").add_panel(panel_id);
         app.board.focus(panel_id);

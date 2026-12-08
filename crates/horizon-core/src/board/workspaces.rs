@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::layout::WS_COLLISION_GAP;
@@ -9,7 +11,52 @@ use crate::workspace::{Workspace, WorkspaceId};
 use super::arrangement::rects_overlap;
 use super::{Board, WorkspaceDockSide, vec2_eq};
 
+/// Maximum number of recent-folder events buffered on [`Board`] before the
+/// oldest entry is dropped. Keeps memory bounded for tests, tools, and
+/// windowless loops that never drain the queue.
+pub const MAX_PENDING_RECENT_FOLDER_EVENTS: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecentFolderEvent {
+    Used(PathBuf),
+    Closed(PathBuf),
+}
+
+impl RecentFolderEvent {
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Used(path) | Self::Closed(path) => path.as_path(),
+        }
+    }
+}
+
 impl Board {
+    /// Queue a recent-folder event, coalescing any earlier pending event for
+    /// the same path and dropping the oldest event if the queue is full.
+    pub(super) fn push_recent_folder_event(&mut self, event: RecentFolderEvent) {
+        let target = event.path();
+        self.pending_recent_folder_events
+            .retain(|existing| existing.path() != target);
+        if self.pending_recent_folder_events.len() >= MAX_PENDING_RECENT_FOLDER_EVENTS {
+            let _ = self.pending_recent_folder_events.pop_front();
+        }
+        self.pending_recent_folder_events.push_back(event);
+    }
+
+    /// Drain queued recent-folder usage and closure events for off-UI-thread persistence.
+    pub fn take_recent_folder_events(&mut self) -> Vec<RecentFolderEvent> {
+        self.pending_recent_folder_events.drain(..).collect()
+    }
+
+    /// Directories currently assigned to workspaces on the board.
+    #[must_use]
+    pub fn open_workspace_directories(&self) -> Vec<PathBuf> {
+        self.workspaces
+            .iter()
+            .filter_map(|workspace| workspace.cwd.clone())
+            .collect()
+    }
     /// Focus the most recently created remaining panel and activate its
     /// workspace; used when the focused panel or selected workspace goes away.
     fn focus_most_recent_panel(&mut self) {
@@ -343,6 +390,9 @@ impl Board {
                     .workspace(ws_id)
                     .is_none_or(|workspace| workspace.remote_workspace.is_none())
             {
+                if let Some(cwd) = self.workspace(ws_id).and_then(|workspace| workspace.cwd.clone()) {
+                    self.push_recent_folder_event(RecentFolderEvent::Closed(cwd));
+                }
                 self.workspaces.retain(|ws| ws.id != ws_id);
                 if self.active_workspace == Some(ws_id) {
                     self.active_workspace = self.workspaces.first().map(|ws| ws.id);
@@ -432,6 +482,9 @@ impl Board {
 
         if let Some(index) = self.workspaces.iter().position(|workspace| workspace.id == id) {
             let removed = self.workspaces.remove(index);
+            if let Some(cwd) = removed.cwd {
+                self.push_recent_folder_event(RecentFolderEvent::Closed(cwd));
+            }
             cloud_groups::remove_workspace(&mut self.cloud_groups, &removed.local_id);
             for panel_id in removed.panels {
                 self.assign_panel_to_workspace(panel_id, target_id);
@@ -578,6 +631,9 @@ impl Board {
             .map(|ws| ws.id)
             .collect();
         for ws_id in empty_ids {
+            if let Some(cwd) = self.workspace(ws_id).and_then(|workspace| workspace.cwd.clone()) {
+                self.push_recent_folder_event(RecentFolderEvent::Closed(cwd));
+            }
             self.workspaces.retain(|ws| ws.id != ws_id);
             if self.active_workspace == Some(ws_id) {
                 self.active_workspace = self.workspaces.first().map(|ws| ws.id);

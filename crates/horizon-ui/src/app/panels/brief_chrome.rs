@@ -228,7 +228,7 @@ pub(in crate::app) fn paint_waiting_panel_outline(ui: &Ui, panel_rect: Rect) {
     let painter = ui.painter_at(panel_rect.expand(2.0));
     painter.rect_stroke(
         panel_rect,
-        CornerRadius::same(16),
+        CornerRadius::same(super::super::panel_chrome::PANEL_CORNER_RADIUS),
         Stroke::new(1.5, theme::alpha(theme::PALETTE_YELLOW(), 210)),
         StrokeKind::Outside,
     );
@@ -767,10 +767,11 @@ mod tests {
         use super::super::{PanelBodyInsets, PanelFrame};
 
         let panel_rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0));
-        let base_body = PanelFrame::with_insets(panel_rect, PanelBodyInsets::ZERO).body;
-        let with_goal = PanelFrame::with_insets(panel_rect, PanelBodyInsets::new(GOAL_LINE_HEIGHT, 0.0)).body;
+        let base_body = PanelFrame::with_insets(panel_rect, false, PanelBodyInsets::ZERO).body;
+        let with_goal = PanelFrame::with_insets(panel_rect, false, PanelBodyInsets::new(GOAL_LINE_HEIGHT, 0.0)).body;
         let with_both = PanelFrame::with_insets(
             panel_rect,
+            false,
             PanelBodyInsets::new(
                 GOAL_LINE_HEIGHT,
                 prompt_bar_height(PromptBarControls::PermissionButtons),
@@ -779,6 +780,7 @@ mod tests {
         .body;
         let with_reply = PanelFrame::with_insets(
             panel_rect,
+            false,
             PanelBodyInsets::new(GOAL_LINE_HEIGHT, prompt_bar_height(PromptBarControls::ReplyField)),
         )
         .body;

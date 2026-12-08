@@ -493,6 +493,44 @@ the library failed and reconnects to JPEG after `3` consecutive decode failures
 on one panel. With `BROWSER_VIDEO_ADVERTISED = false`, nothing changes for a
 user.
 
+#### Picture format status
+
+Both sides observe which picture format each watched browser panel uses and why
+it is JPEG when it is JPEG (`SYNC-126`, `SYNC-127`, `SYNC-128`). Shared types
+and plain-English reason strings live in
+`crates/horizon-core/src/sync/browser/picture_status.rs` so each interface
+that shows the status uses the same wording. One mapping helper converts
+`DeviceVideoLibraryState` into the library reasons for both sides, after the
+codec setting check.
+
+- **What an away device knows:** `SyncBrowserMirrorHandle::picture` returns
+  `Option<AwayBrowserPicture>` (`BrowserPictureFormat::H264` with no reason, or
+  `BrowserPictureFormat::Jpeg` with one `AwayJpegReason`: `CodecSetting`,
+  `LibraryLoading`, `LibraryFailed`, `LibraryUnsupported`, `HomeHasNoH264`, or
+  `HomeSendsJpeg`). Before the first frame of a connection it reflects the
+  format asked in `prepare_browser_watch`; after a decoded frame it reflects
+  that frame's format. Unwatching, disconnect, or capability change clears it.
+  A frame for a panel that is not watched does not set a status or record a
+  decoded format.
+  The away device does **not** know why the home did not offer `browser-video-v1`
+  or why the home sent JPEG while the away device asked for H.264 (for example,
+  another watcher asking for JPEG, or a home encoder failure).
+- **What a home knows:** `BrowserFrameExporter` computes the format and
+  `HomeJpegReason` (`NotAllWatchersAsked`, `CodecSetting`, `LibraryLoading`,
+  `LibraryFailed`, `LibraryUnsupported`, or `EncoderFailed`) in one helper for
+  every panel with `active_watchers > 0`. The publisher writes a sorted
+  `Vec<HomeBrowserPicture>` snapshot (panel ID, title, watcher count, format,
+  optional reason) to shared state only when it changes, exposes it via
+  `SyncPublisher::browser_pictures` and `SyncHomeService::browser_pictures`,
+  and clears it on disconnect or stop. `horizon home devices` prints the list
+  after the device table when it is not empty (`SYNC-128`). The command talks
+  to a home that runs as `horizon home`; a desktop home has no control socket.
+  The home does **not** know which away device watches which panel, only the
+  aggregated watcher count and demanded format from the hub.
+- **Compile-time switch:** While `BROWSER_VIDEO_ADVERTISED` is `false`, every
+  public getter returns `None` or an empty list, and the output of
+  `horizon home devices` does not change.
+
 The browser H.264 bitrate map comes from one loopback measurement on a Linux
 machine with a test build of `main` (`BROWSER_VIDEO_ADVERTISED` on), a home and
 an away desktop on one machine through a local hub, watch asked at 20 frames

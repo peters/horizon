@@ -37,6 +37,7 @@ impl HorizonApp {
             self.theme_applied = true;
             self.panel_render_caches.terminal_grid_cache.clear();
             self.panel_render_caches.view_toggle_galleys.invalidate();
+            self.panel_render_caches.head_label_widths.invalidate();
             self.canvas_grid_cache = CanvasGridCache::default();
             self.canvas_backdrop_cache.forget();
             for detached in self.detached_workspaces.values_mut() {
@@ -79,6 +80,7 @@ impl HorizonApp {
             self.handle_root_file_drop(ctx);
             self.poll_primary_selection_paste();
         }
+        self.flush_recent_folder_events();
         let had_panel_output = self.drain_panel_output();
         self.forward_terminal_clipboard_writes(ctx);
         let browser_create_activity = self.poll_browser_create_requests(ctx);

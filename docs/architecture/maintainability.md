@@ -479,13 +479,20 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     and away pairing from a shell (`home_cli/join.rs`).
   - `notify`: desktop-focus observation and grouped desktop notice scheduling
     for `Attention` transitions from `app/attention.rs`
-  - `panel_chrome`: `panel_chrome.rs` paints the panel frame, border, focus
-    glow, and titlebar background. `panel_chrome/titlebar.rs` paints the title,
-    working indicator, close control, and inline rename editor.
-    `panel_chrome/view_toggle.rs` paints the agent Conversation/Terminal
-    segmented toggle and its hover tooltip.
-    `panel_chrome/badges.rs` paints the session badge, SSH status badge, and
-    history meter.
+  - `panel_chrome`: `panel_chrome.rs` paints the radius-10 panel frame,
+    focused/unfocused border, flat head fill (rounded top corners, square
+    bottom corners), and row-2 hairline. `panel_chrome/head.rs` is the single
+    source of truth for one-row (40 px) and two-row (76 px) panel head
+    geometry, non-overlapping row-1 and row-2 layout, and shared Linux Cast and
+    mirrored-chip anchor positions. `panel_chrome/status.rs` paints unified
+    attention status (`Working` ring, `Done` dot, `Background` hollow dot,
+    `Needs you` filled chip) and frameless SSH status. `panel_chrome/titlebar.rs`
+    paints the workspace accent dot, Semibold title, plain session id, close
+    button, and inline rename editor. `panel_chrome/view_toggle.rs` paints the
+    row-2 word-only `Conversation` / `Terminal` tabs, the 2 px accent segment
+    on the hairline, and its 15 px vertex-colored glow mesh.
+    `panel_chrome/badges.rs` formats and paints the plain monospace history
+    readout.
   - `panels`: `panels.rs` orchestrates panel areas and snapshots.
     `panels/body.rs` selects and draws the panel body and fullscreen view.
     `panels/conversation_body.rs` feeds the shared conversation worker for

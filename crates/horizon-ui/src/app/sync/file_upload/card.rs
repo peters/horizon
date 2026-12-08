@@ -14,6 +14,7 @@ use horizon_core::PanelId;
 
 use super::{FileRow, MAX_FILES_PER_DROP, RowState, Tone};
 use crate::app::HorizonApp;
+use crate::app::panel_chrome::PanelHead;
 use crate::theme;
 
 const CARD_WIDTH: f32 = 380.0;
@@ -89,9 +90,15 @@ impl HorizonApp {
         }
     }
 
-    /// Paint the chip of a drop in the title bar of its panel, left of `right_edge`, and the progress line below
-    /// the title bar. Returns the right edge for the next chip.
-    pub(in crate::app) fn paint_mirror_upload_chip(&self, ui: &Ui, id: PanelId, bar: Rect, right_edge: f32) -> f32 {
+    /// Paint the chip of a drop in row 1 of its panel head, left of `right_edge`, and the progress line below
+    /// the panel head. Returns the right edge for the next chip.
+    pub(in crate::app) fn paint_mirror_upload_chip(
+        &self,
+        ui: &Ui,
+        id: PanelId,
+        head: PanelHead,
+        right_edge: f32,
+    ) -> f32 {
         let uploads = &self.sync.file_uploads;
         let (text, percent) = if let Some(job) = uploads.jobs.front().filter(|job| job.panel_id == id) {
             let (_, percent) = job.progress();
@@ -109,9 +116,13 @@ impl HorizonApp {
         } else {
             return right_edge;
         };
-        let painter = ui.painter_at(bar.expand2(Vec2::new(0.0, 2.0)));
+        let row1 = head.row1;
+        let painter = ui.painter_at(head.head_rect.expand2(Vec2::new(0.0, 2.0)));
         if let Some(percent) = percent {
-            let line = Rect::from_min_size(bar.left_bottom(), Vec2::new(bar.width() * fraction(percent), 2.0));
+            let line = Rect::from_min_size(
+                head.head_rect.left_bottom(),
+                Vec2::new(head.head_rect.width() * fraction(percent), 2.0),
+            );
             painter.rect_filled(line, 0.0, theme::ACCENT());
         }
         let tint = if percent.is_some() {
@@ -123,10 +134,10 @@ impl HorizonApp {
         let galley = painter.layout_no_wrap(text.clone(), FontId::proportional(10.0), color);
         let width = galley.size().x + if percent.is_some() { 26.0 } else { 14.0 };
         let left = right_edge - width;
-        if left < bar.min.x + 64.0 {
+        if left < row1.min.x + 64.0 {
             return right_edge;
         }
-        let chip = Rect::from_min_size(Pos2::new(left, bar.center().y - 9.0), Vec2::new(width, 18.0));
+        let chip = Rect::from_min_size(Pos2::new(left, row1.center().y - 9.0), Vec2::new(width, 18.0));
         ui.interact(chip, ui.make_persistent_id(("sync_upload_chip", id.0)), Sense::hover())
             .widget_info(|| WidgetInfo::labeled(Role::Status, true, text.as_str()));
         let mut text_left = chip.min.x + 7.0;

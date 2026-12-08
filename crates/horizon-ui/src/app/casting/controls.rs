@@ -1,6 +1,7 @@
 use super::{super::HorizonApp, Anchor, Picker};
+use crate::app::panel_chrome::{CAST_GLYPH_SIZE, CAST_ICON_LABEL_GAP, CAST_PAD_X};
 use crate::theme;
-use egui::{Context, Id, Order, Pos2, Rect, Sense, Stroke, Vec2};
+use egui::{Align2, Context, FontId, Id, Order, Pos2, Rect, Sense, Stroke, Vec2, pos2};
 use horizon_core::browser::manifest::cast::{CastOperation, CastOrientation, CastResolution, CastSource};
 
 impl HorizonApp {
@@ -132,79 +133,118 @@ impl HorizonApp {
     fn render_cast_icons(&mut self, ctx: &Context) {
         // A full screen panel replaces the canvas for the frame, so the panel rectangles
         // still hold the last canvas frame; icons drawn from them would float over it.
-        if !self.host_dialog_open() && self.fullscreen_panel.is_none() {
-            let canvas = self.canvas_rect(ctx);
-            for panel in &self.board.panels {
-                let Some(&rect) = self.panel_screen_rects.get(&panel.id) else {
-                    continue;
+        if self.host_dialog_open() || self.fullscreen_panel.is_some() {
+            return;
+        }
+        let canvas = self.canvas_rect(ctx);
+        for panel in &self.board.panels {
+            let Some(&clipped_rect) = self.panel_screen_rects.get(&panel.id) else {
+                continue;
+            };
+            let Some(&slot) = self.panel_cast_slots.get(&panel.id) else {
+                continue;
+            };
+            let icon = slot.rect;
+            let show_word = slot.show_word;
+            let id = panel.id;
+            let workspace = panel.workspace_id;
+            let scale = self.canvas_view.zoom;
+            // Only where the whole button lies inside both the visible panel and the canvas,
+            // never sliding over history when the panel is clipped on the right or floating
+            // over the sidebar or toolbar.
+            if self.workspace_is_detached(workspace) || !clipped_rect.contains_rect(icon) || !canvas.contains_rect(icon)
+            {
+                continue;
+            }
+            let order = if self.board.focused == Some(id) {
+                Order::Foreground
+            } else {
+                Order::Middle
+            };
+            let selected = self
+                .casting
+                .picker
+                .as_ref()
+                .is_some_and(|picker| picker.anchor == Anchor::Panel(id));
+            let active = self
+                .casting
+                .sessions
+                .iter()
+                .any(|session| session.workspace == workspace && !session.worker.finished());
+            let response = egui::Area::new(Id::unique(("cast_icon", id.0)))
+                .order(order)
+                .fixed_pos(icon.min)
+                .show(ctx, |ui| {
+                    paint_panel_cast_button(ui, icon.size(), scale, show_word, active, selected)
+                });
+            ctx.set_sublayer(
+                egui::LayerId::new(order, Id::unique(("panel", id.0))),
+                response.response.layer_id,
+            );
+            if response.inner.clicked() {
+                let source = CastSource::Panel {
+                    id: panel.local_id.clone(),
                 };
-                let id = panel.id;
-                let workspace = panel.workspace_id;
-                let scale = self.canvas_view.zoom;
-                let icon = cast_icon_rect(rect, scale);
-                // Only where the whole button lies inside both the panel and the canvas,
-                // never floating past a narrow clipped panel or over the sidebar or toolbar.
-                if self.workspace_is_detached(workspace) || !rect.contains_rect(icon) || !canvas.contains_rect(icon) {
-                    continue;
-                }
-                let position = icon.min;
-                let order = if self.board.focused == Some(id) {
-                    Order::Foreground
-                } else {
-                    Order::Middle
-                };
-                let response = egui::Area::new(Id::unique(("cast_icon", id.0)))
-                    .order(order)
-                    .fixed_pos(position)
-                    .show(ctx, |ui| {
-                        let (button, response) = ui.allocate_exact_size(Vec2::splat(20.0 * scale), Sense::click());
-                        response.widget_info(|| {
-                            egui::WidgetInfo::labeled(egui::Role::Button, true, "Cast panel or workspace")
-                        });
-                        let selected = self
-                            .casting
-                            .picker
-                            .as_ref()
-                            .is_some_and(|picker| picker.anchor == Anchor::Panel(id));
-                        let active = self
-                            .casting
-                            .sessions
-                            .iter()
-                            .any(|session| session.workspace == workspace && !session.worker.finished());
-                        let color = if active || selected {
-                            ui.visuals().selection.stroke.color
-                        } else if response.hovered() {
-                            ui.visuals().strong_text_color()
-                        } else {
-                            ui.visuals().weak_text_color()
-                        };
-                        if response.hovered() || active || selected {
-                            ui.painter().rect_filled(
-                                button.expand(3.0 * scale),
-                                5.0 * scale,
-                                color.gamma_multiply(if active || selected { 0.14 } else { 0.08 }),
-                            );
-                        }
-                        paint_cast_icon(ui.painter(), button, color);
-                        if active {
-                            response
-                        } else {
-                            response.on_hover_text("Cast panel or workspace")
-                        }
-                    });
-                ctx.set_sublayer(
-                    egui::LayerId::new(order, Id::unique(("panel", id.0))),
-                    response.response.layer_id,
-                );
-                if response.inner.clicked() {
-                    let source = CastSource::Panel {
-                        id: panel.local_id.clone(),
-                    };
-                    self.casting
-                        .toggle_picker(Anchor::Panel(id), workspace, source, None, ctx);
-                }
+                self.casting
+                    .toggle_picker(Anchor::Panel(id), workspace, source, None, ctx);
             }
         }
+    }
+}
+
+fn paint_panel_cast_button(
+    ui: &mut egui::Ui,
+    size: Vec2,
+    scale: f32,
+    show_word: bool,
+    active: bool,
+    selected: bool,
+) -> egui::Response {
+    let (button, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Cast panel or workspace"));
+    let color = if active || selected {
+        theme::ACCENT()
+    } else if response.hovered() {
+        theme::FG()
+    } else {
+        theme::FG_SOFT()
+    };
+    if active || selected {
+        ui.painter()
+            .rect_filled(button, 6.0 * scale, theme::alpha(theme::ACCENT(), 36));
+    } else if response.hovered() {
+        ui.painter().rect_filled(
+            button,
+            6.0 * scale,
+            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08),
+        );
+    }
+    let glyph_size = CAST_GLYPH_SIZE * scale;
+    let glyph_rect = if show_word {
+        Rect::from_center_size(
+            pos2(
+                button.min.x + (CAST_PAD_X + CAST_GLYPH_SIZE * 0.5) * scale,
+                button.center().y,
+            ),
+            Vec2::splat(glyph_size),
+        )
+    } else {
+        Rect::from_center_size(button.center(), Vec2::splat(glyph_size))
+    };
+    paint_cast_icon(ui.painter(), glyph_rect, color);
+    if show_word {
+        ui.painter().text(
+            pos2(glyph_rect.max.x + CAST_ICON_LABEL_GAP * scale, button.center().y),
+            Align2::LEFT_CENTER,
+            "Cast",
+            FontId::proportional(12.5 * scale),
+            color,
+        );
+    }
+    if active {
+        response
+    } else {
+        response.on_hover_text("Cast panel or workspace")
     }
 }
 
@@ -252,13 +292,6 @@ fn picker_window<'a>(ctx: &Context, canvas: Rect, position: Pos2, open: &'a mut 
         .movable(true)
         .current_pos(position)
         .constrain_to(canvas)
-}
-
-fn cast_icon_rect(panel: Rect, scale: f32) -> Rect {
-    Rect::from_min_size(
-        Pos2::new(panel.right() - 52.0 * scale, panel.top() + 7.0 * scale),
-        Vec2::splat(20.0 * scale),
-    )
 }
 
 pub(in crate::app) fn paint_cast_icon(painter: &egui::Painter, rect: Rect, color: egui::Color32) {

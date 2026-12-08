@@ -1,6 +1,6 @@
 ---
 procedure: repository-clone
-feature: Clone source and clone destination checks
+feature: Clone source, clone destination, and GitHub repository list
 platforms: [linux, macos]
 cost: none
 destructive: no
@@ -13,16 +13,17 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves that `horizon_core::repo_clone` accepts only safe clone
-sources and gives the correct state of a clone destination.
+sources, gives the correct state of a clone destination, and lists and filters
+the person's GitHub repositories through `gh`.
 
 ## 2. Applicability
 
 - Candidate: each build that changes `crates/horizon-core/src/repo_clone.rs` or
   a file in `crates/horizon-core/src/repo_clone/`.
 - Platforms: Linux and macOS.
-- This procedure does not test: a clone, the list of repositories, or a window.
-  This build starts no process and shows nothing. Add those tasks to this
-  procedure in the change that adds them.
+- This procedure does not test: a clone or a window. This build starts no clone
+  and shows nothing. Add those tasks to this procedure in the change that adds
+  them.
 
 ## 3. Equipment and preconditions
 
@@ -61,6 +62,15 @@ sources and gives the correct state of a clone destination.
    `ExistingCheckoutOf` and `Occupied`, that a path that is not absolute or that
    lies in `.git` is refused, and that a link at the destination or at its
    `.git/config` gives `Occupied`.
+
+### 5.3 RC-03: the list of repositories
+
+1. Run `cargo nextest run -p horizon-core repo_clone::tests::github`.
+
+   Result: all tests pass. The tests show the states of `gh` (`NotInstalled`,
+   `Ready`, `NotSignedIn` and `Unknown`), three pages and a short page that
+   stops early, the row cap, hostile rows dropped, a slow page stopped with its
+   child process group, and the local match in `match_repos`.
 
 ## 6. Pass criteria
 

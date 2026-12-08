@@ -390,8 +390,8 @@ guarantee that the code gives, and what the code does not guarantee.
     user, behavior of the remote account's `tmux`/shell after SSH
     authentication, or remote `tmux` cleanup when the host is unreachable.
 - [`repo-clone`](trust-boundaries/repo-clone.md) (added after this audit)
-  - Untrusted: typed or pasted clone source text, the destination path, and an
-    existing `.git/config` file.
+  - Untrusted: typed or pasted clone source text and filter queries, `gh`
+    stdout and stderr, the destination path, and an existing `.git/config` file.
   - Guarantees: `parse_clone_source` and `parse_clone_source_with_shorthand`
     accept only `https` and `ssh` transports, refuse credentials, leading `-`,
     control characters, `ext::`, `file:`, `fd::`, `..`, and empty segments
@@ -400,10 +400,17 @@ guarantee that the code gives, and what the code does not guarantee.
     validated parts; `check_destination` requires an absolute path, a plain
     folder name, no `.git` component in any letter case, and a parent that exists or is creatable
     one level, treats symlinks as `Occupied`, and reads `.git/config` only as a
-    non-symlink regular file up to 256 KiB through `parse_clone_source`.
-  - Does not guarantee: no process is started by this module yet; entries on
-    disk can change after `check_destination` returns; an existing checkout can
-    claim any valid origin URL in `.git/config`.
+    non-symlink regular file up to 256 KiB through `parse_clone_source`;
+    `GhClient` runs `gh auth status` and `gh api --method GET user/repos`
+    (`per_page=100`, `sort=pushed`,
+    `affiliation=owner,collaborator,organization_member`, pages 1 to 3,
+    stopping early on a short page, `DEFAULT_GH_MAX_REPOS = 300`,
+    `DEFAULT_GH_MAX_OUTPUT_BYTES = 4 MiB`, `DEFAULT_GH_TIMEOUT = 10` s) off the
+    UI thread with process-group kills and local `match_repos` filtering.
+  - Does not guarantee: this build starts no clone; entries on disk can change
+    after `check_destination` returns; an existing checkout can claim any valid
+    origin URL in `.git/config`; truthfulness of `gh` metadata within bounds;
+    or listing repositories readable only through a public page.
 - [`sync-folder-list`](trust-boundaries/sync-folder-list.md) (added after this audit)
   - Untrusted: `FolderListRequest` from an away device (`node_id`, `request_id`,
     `path`, `show_hidden`), `FolderListReply` from a node, and home directory
@@ -548,6 +555,10 @@ guarantee that the code gives, and what the code does not guarantee.
   - Does not guarantee: built-in `wss://` TLS without an external tunnel,
     isolation against another local process of the same OS user, or authenticity
     beyond what the configured hub publishes.
+- [`recent-folders`](trust-boundaries/recent-folders.md)
+  - Untrusted: `recent-folders.json` in the active Horizon data folder and every `.git` or `.git/HEAD` file inside a recent folder.
+  - Guarantees: all reads, writes, canonicalizations, existence checks, and `HEAD` reads run on `RecentFoldersWorker` off the UI thread; `recent-folders.json` uses `O_NOFOLLOW | O_NONBLOCK`, owner-only `0600` checks, `deny_unknown_fields`, atomic `0600` writes, a `256` KiB read cap (`MAX_RECENT_FOLDERS_BYTES`), and a `50`-entry cap (`MAX_RECENT_FOLDERS`); `--ephemeral` runs never read or write disk; `Board` buffers at most `64` pending events (`MAX_PENDING_RECENT_FOLDER_EVENTS`) with duplicate merging; `.git` and `HEAD` reads refuse symlinks, pipes, and devices, allow one `gitdir:` step, cap reads at `4` KiB (`MAX_GIT_HEAD_BYTES`), and never start `git`.
+  - Does not guarantee: protection against another local process of the same OS user, non-Unix path-swap TOCTOU, or a hanging network mount behind a worktree `gitdir:`.
 - [`window-wake`](trust-boundaries/window-wake.md)
   - Untrusted: every file and JSON field in `<home>/runtime/window-wake/`.
   - Guarantees: only `version = 1`, `verb = "show"`, and `requested_at_millis`

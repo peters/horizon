@@ -30,8 +30,9 @@ use horizon_sync_protocol::{
 use zeroize::Zeroizing;
 
 use super::{
-    DeviceMirrorConfig, DeviceVideoLibraryState, SyncAgentModelCatalog, SyncError, SyncInboundBoardAction,
-    SyncInputOutcome, SyncNodeCatalog, SyncPanelKind, SyncPublisher, SyncPublisherConfig, SyncRetentionPolicy,
+    DeviceMirrorConfig, DeviceVideoLibraryState, HomeBrowserPicture, SyncAgentModelCatalog, SyncError,
+    SyncInboundBoardAction, SyncInputOutcome, SyncNodeCatalog, SyncPanelKind, SyncPublisher, SyncPublisherConfig,
+    SyncRetentionPolicy,
 };
 use crate::{Config, Error as CoreError};
 
@@ -307,6 +308,15 @@ impl SyncHomeService {
     #[must_use]
     pub fn device_video_library_state(&self) -> DeviceVideoLibraryState {
         self.publisher.device_video_library_state()
+    }
+
+    #[must_use]
+    pub fn browser_pictures(&self) -> Vec<HomeBrowserPicture> {
+        if self.stopped {
+            Vec::new()
+        } else {
+            self.publisher.browser_pictures()
+        }
     }
 
     #[must_use]

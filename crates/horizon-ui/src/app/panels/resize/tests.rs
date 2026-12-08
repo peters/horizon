@@ -2,6 +2,7 @@ use egui::emath::TSTransform;
 use egui::{Context, CursorIcon, Event, Modifiers, PointerButton, RawInput, Sense};
 
 use super::*;
+use crate::app::panel_chrome::{PanelHead, ROW1_HEIGHT};
 use crate::test_egui::DiscardTextures;
 
 #[derive(Default)]
@@ -32,7 +33,8 @@ fn frame_with_transform(ctx: &Context, transform: TSTransform, interactive: bool
                     ctx.set_transform_layer(ui.layer_id(), transform);
                     let panel = Rect::from_min_size(Pos2::new(80.0, 80.0), Vec2::new(400.0, 320.0));
                     let body = ui.interact(panel.shrink(4.0), ui.scope_id().with("body"), Sense::click_and_drag());
-                    let resize = show_resize_control(ui, panel, transform.scaling, PanelId(1), interactive);
+                    let resize =
+                        show_resize_control(ui, panel, transform.scaling, ROW1_HEIGHT, PanelId(1), interactive);
                     let pointer_events = ui.input(|input| input.events.clone());
                     result.raw_body_presses = pointer_events
                         .iter()
@@ -116,7 +118,7 @@ fn disabled_grip_does_not_claim_body_input_or_resize_cursor() {
 fn grip_dots_stay_inside_the_hit_target_at_each_zoom() {
     let panel = Rect::from_min_size(Pos2::new(80.0, 80.0), Vec2::new(400.0, 320.0));
     for zoom in [horizon_core::MIN_CANVAS_ZOOM, 0.25, 0.5, 1.0, 2.0] {
-        let rect = handle_rect(panel, zoom);
+        let rect = handle_rect(panel, zoom, ROW1_HEIGHT);
         let (centers, radius) = grip_dots(rect, zoom);
         assert!(radius > 0.0, "zoom {zoom}");
         let screen_span = rect.width() * zoom;
@@ -143,7 +145,7 @@ fn grip_dots_stay_inside_the_hit_target_at_each_zoom() {
             }
         }
     }
-    let rect = handle_rect(panel, 1.0);
+    let rect = handle_rect(panel, 1.0, ROW1_HEIGHT);
     let (centers, radius) = grip_dots(rect, 1.0);
     assert!((centers[0] - (rect.min + Vec2::new(26.0, 16.0))).length() < 0.01);
     assert!((centers[3] - (rect.min + Vec2::new(16.0, 26.0))).length() < 0.01);
@@ -153,8 +155,9 @@ fn grip_dots_stay_inside_the_hit_target_at_each_zoom() {
 
 #[test]
 fn grip_dots_shrink_together_when_the_corner_cannot_hold_them() {
-    let panel = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(400.0, PANEL_TITLEBAR_HEIGHT + 10.0));
-    let rect = handle_rect(panel, 1.0);
+    let head_h = PanelHead::height_for(false);
+    let panel = Rect::from_min_size(Pos2::new(0.0, 0.0), Vec2::new(400.0, head_h + 10.0));
+    let rect = handle_rect(panel, 1.0, head_h);
     assert!((rect.width() - 10.0).abs() < 0.01);
     let (centers, radius) = grip_dots(rect, 1.0);
     assert!(radius < GRIP_DOT_RADIUS);
@@ -177,10 +180,13 @@ fn grip_dots_shrink_together_when_the_corner_cannot_hold_them() {
 #[test]
 fn grip_stays_within_tiny_panel_at_minimum_zoom() {
     let panel = Rect::from_min_size(Pos2::new(80.0, 80.0), Vec2::new(400.0, 320.0));
-    let rect = handle_rect(panel, horizon_core::MIN_CANVAS_ZOOM);
-    assert!(panel.contains_rect(rect));
-    assert_eq!(rect.max, panel.max);
-    assert!(rect.min.y >= panel.min.y + PANEL_TITLEBAR_HEIGHT);
+    for has_row2 in [false, true] {
+        let head_h = PanelHead::height_for(has_row2);
+        let rect = handle_rect(panel, horizon_core::MIN_CANVAS_ZOOM, head_h);
+        assert!(panel.contains_rect(rect));
+        assert_eq!(rect.max, panel.max);
+        assert!(rect.min.y >= panel.min.y + head_h);
+    }
 }
 
 #[test]
@@ -214,33 +220,38 @@ fn initial_grip_press_does_not_resize_by_motion_before_the_press() {
 #[test]
 fn the_terminal_scrollbar_stays_clear_of_the_grip_at_each_zoom() {
     let panel = Rect::from_min_size(Pos2::new(80.0, 80.0), Vec2::new(400.0, 320.0));
-    let available = Vec2::new(
-        panel.width() - 2.0 * PANEL_PADDING,
-        panel.height() - PANEL_TITLEBAR_HEIGHT - 2.0 * PANEL_PADDING,
-    );
-    let terminal_origin = panel.min + Vec2::new(PANEL_PADDING, PANEL_TITLEBAR_HEIGHT + PANEL_PADDING);
-    for zoom in [0.5, 1.0, 1.5, 2.0, 4.0] {
-        let clearance = scrollbar_bottom_clearance(panel, zoom);
-        let scrollbar_hit =
-            crate::terminal_widget::scrollbar_hit_rect(available, clearance).translate(terminal_origin.to_vec2());
-        let grip = handle_rect(panel, zoom);
-        assert!(
-            !scrollbar_hit.intersects(grip),
-            "zoom {zoom}: scrollbar hit {scrollbar_hit:?} meets grip {grip:?}"
+    for has_row2 in [false, true] {
+        let head_h = PanelHead::height_for(has_row2);
+        let available = Vec2::new(
+            panel.width() - 2.0 * PANEL_PADDING,
+            panel.height() - head_h - 2.0 * PANEL_PADDING,
         );
-        assert!(scrollbar_hit.height() > 0.0, "zoom {zoom}");
+        let terminal_origin = panel.min + Vec2::new(PANEL_PADDING, head_h + PANEL_PADDING);
+        for zoom in [0.5, 1.0, 1.5, 2.0, 4.0] {
+            let clearance = scrollbar_bottom_clearance(panel, zoom, head_h);
+            let scrollbar_hit =
+                crate::terminal_widget::scrollbar_hit_rect(available, clearance).translate(terminal_origin.to_vec2());
+            let grip = handle_rect(panel, zoom, head_h);
+            assert!(
+                !scrollbar_hit.intersects(grip),
+                "zoom {zoom}, has_row2 {has_row2}: scrollbar hit {scrollbar_hit:?} meets grip {grip:?}"
+            );
+            assert!(scrollbar_hit.height() > 0.0, "zoom {zoom}");
+        }
     }
 }
 
 #[test]
 fn a_zoomed_out_grip_keeps_a_usable_track_rather_than_the_clearance() {
     let panel = Rect::from_min_size(Pos2::new(80.0, 80.0), Vec2::new(400.0, 320.0));
+    let head_h = PanelHead::height_for(true);
     let available = Vec2::new(
         panel.width() - 2.0 * PANEL_PADDING,
-        panel.height() - PANEL_TITLEBAR_HEIGHT - 2.0 * PANEL_PADDING,
+        panel.height() - head_h - 2.0 * PANEL_PADDING,
     );
     let zoom = horizon_core::MIN_CANVAS_ZOOM;
-    let scrollbar_hit = crate::terminal_widget::scrollbar_hit_rect(available, scrollbar_bottom_clearance(panel, zoom));
+    let scrollbar_hit =
+        crate::terminal_widget::scrollbar_hit_rect(available, scrollbar_bottom_clearance(panel, zoom, head_h));
 
     assert!(scrollbar_hit.height() >= 24.0);
     assert!(scrollbar_hit.max.y <= available.y);

@@ -1,7 +1,7 @@
 use egui::{Area, CursorIcon, Id, LayerId, Pos2, Rect, Response, Sense, Ui, Vec2};
 use horizon_core::PanelId;
 
-use super::super::{PANEL_PADDING, PANEL_TITLEBAR_HEIGHT};
+use super::super::PANEL_PADDING;
 use super::CanvasClippedArea;
 use crate::theme;
 
@@ -30,34 +30,35 @@ pub(super) fn drag_delta(response: &Response) -> Vec2 {
     }
 }
 
-fn handle_rect(panel: Rect, zoom: f32) -> Rect {
-    let span = grip_canvas_span(panel, zoom);
+fn handle_rect(panel: Rect, zoom: f32, head_height: f32) -> Rect {
+    let span = grip_canvas_span(panel, zoom, head_height);
     Rect::from_min_size(panel.max - Vec2::splat(span), Vec2::splat(span))
 }
 
 /// The grip's hit square in canvas points: [`HANDLE_SCREEN_SIZE`] screen points,
-/// bounded by the panel extent.
-pub(super) fn grip_canvas_span(panel: Rect, zoom: f32) -> f32 {
+/// bounded by the panel extent below the panel head.
+pub(super) fn grip_canvas_span(panel: Rect, zoom: f32, head_height: f32) -> f32 {
     (HANDLE_SCREEN_SIZE / zoom)
         .min(panel.width())
-        .min((panel.height() - PANEL_TITLEBAR_HEIGHT).max(0.0))
+        .min((panel.height() - head_height).max(0.0))
 }
 
 /// Canvas points above the terminal's bottom edge that the terminal scrollbar
 /// keeps free, so the corner grip owns its square without covering the foot of
 /// the scrollbar track.
-pub(super) fn scrollbar_bottom_clearance(panel: Rect, zoom: f32) -> f32 {
-    (grip_canvas_span(panel, zoom) - PANEL_PADDING + SCROLLBAR_GRIP_GAP).max(0.0)
+pub(super) fn scrollbar_bottom_clearance(panel: Rect, zoom: f32, head_height: f32) -> f32 {
+    (grip_canvas_span(panel, zoom, head_height) - PANEL_PADDING + SCROLLBAR_GRIP_GAP).max(0.0)
 }
 
 pub(super) fn show_resize_control(
     ui: &mut Ui,
     panel: Rect,
     zoom: f32,
+    head_height: f32,
     panel_id: PanelId,
     interactive: bool,
 ) -> Response {
-    let rect = handle_rect(panel, zoom);
+    let rect = handle_rect(panel, zoom, head_height);
     let parent = ui.layer_id();
     let layer = LayerId::new(parent.order, Id::unique(("panel_resize_layer", panel_id.0)));
     let ctx = ui.ctx();

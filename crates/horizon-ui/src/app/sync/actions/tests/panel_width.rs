@@ -57,7 +57,11 @@ fn check_initial_grid(remote: bool) {
     let panel = app.board.panels.last().expect("new panel");
     let id = panel.id;
     let local_id = panel.local_id.clone();
-    let body = panel_body_size_for_panel_size(panel.layout.size.into(), PanelBodyInsets::ZERO);
+    let body = panel_body_size_for_panel_size(
+        panel.layout.size.into(),
+        app.panel_has_row2(panel),
+        PanelBodyInsets::ZERO,
+    );
     let waiting_size = term_size(&app, id);
 
     // Measure the widget on a separate display context; the home has never painted.
