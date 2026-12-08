@@ -954,6 +954,222 @@ message NetworkStreamClose {
   uint64 stream_id = 1;
 }
 
+// Reason why a panel has no active conversation document and falls back to the terminal mirror.
+enum ConversationFallbackReason {
+  CONVERSATION_FALLBACK_REASON_UNSPECIFIED = 0;
+  CONVERSATION_FALLBACK_REASON_NOT_AN_AGENT = 1;
+  CONVERSATION_FALLBACK_REASON_ALTERNATE_SCREEN = 2;
+  CONVERSATION_FALLBACK_REASON_NO_CONVERSATION_FORM = 3;
+  CONVERSATION_FALLBACK_REASON_PANEL_CLOSED = 4;
+  CONVERSATION_FALLBACK_REASON_AGENT_EXITED = 5;
+  CONVERSATION_FALLBACK_REASON_UNAVAILABLE = 6;
+}
+
+// Semantic syntax or diff highlight class for a code token.
+enum ConversationTokenClass {
+  CONVERSATION_TOKEN_CLASS_UNSPECIFIED = 0;
+  CONVERSATION_TOKEN_CLASS_KEYWORD = 1;
+  CONVERSATION_TOKEN_CLASS_STRING = 2;
+  CONVERSATION_TOKEN_CLASS_NUMBER = 3;
+  CONVERSATION_TOKEN_CLASS_TYPE = 4;
+  CONVERSATION_TOKEN_CLASS_FUNCTION = 5;
+  CONVERSATION_TOKEN_CLASS_COMMENT = 6;
+  CONVERSATION_TOKEN_CLASS_PUNCTUATION = 7;
+  CONVERSATION_TOKEN_CLASS_ADDED = 8;
+  CONVERSATION_TOKEN_CLASS_REMOVED = 9;
+  CONVERSATION_TOKEN_CLASS_HUNK = 10;
+}
+
+// Top-level block body variant inside a `ConversationBlock`.
+enum ConversationBlockKind {
+  CONVERSATION_BLOCK_KIND_UNSPECIFIED = 0;
+  CONVERSATION_BLOCK_KIND_PERSON = 1;
+  CONVERSATION_BLOCK_KIND_AGENT = 2;
+  CONVERSATION_BLOCK_KIND_TOOL_RUN = 3;
+  CONVERSATION_BLOCK_KIND_QUESTION = 4;
+}
+
+// Structured node variant inside a person or agent block.
+enum ConversationNodeKind {
+  CONVERSATION_NODE_KIND_UNSPECIFIED = 0;
+  CONVERSATION_NODE_KIND_PARAGRAPH = 1;
+  CONVERSATION_NODE_KIND_HEADING = 2;
+  CONVERSATION_NODE_KIND_LIST = 3;
+  CONVERSATION_NODE_KIND_QUOTE = 4;
+  CONVERSATION_NODE_KIND_CODE = 5;
+  CONVERSATION_NODE_KIND_TABLE = 6;
+  CONVERSATION_NODE_KIND_EMBED = 7;
+}
+
+// Styled inline text span with an optional validated https link.
+message ConversationInline {
+  string text = 1;
+  // Bitmask matching `horizon_conversation::InlineStyle` (bits 0..3).
+  uint32 style_bits = 2;
+  optional string link = 3;
+}
+
+// Highlighted byte range inside a code block.
+message ConversationCodeToken {
+  uint32 start = 1;
+  uint32 end = 2;
+  ConversationTokenClass token_class = 3;
+}
+
+// One item inside a list node.
+message ConversationListItem {
+  // Absent for regular items; true/false for checked/unchecked task items.
+  optional bool task = 1;
+  repeated ConversationNode nodes = 2;
+}
+
+// One table cell holding inline spans.
+message ConversationTableCell {
+  repeated ConversationInline inlines = 1;
+}
+
+// One table body row holding cells.
+message ConversationTableRow {
+  repeated ConversationTableCell cells = 1;
+}
+
+// Embedded non-text artifact with an opaque asset reference.
+message ConversationEmbed {
+  // True for `EmbedKind::Image`; false uses `other_kind` for `EmbedKind::Other`.
+  bool is_image = 1;
+  string other_kind = 2;
+  string asset = 3;
+  uint32 width = 4;
+  uint32 height = 5;
+  string fallback = 6;
+}
+
+// Structured block-level node inside a person or agent turn.
+message ConversationNode {
+  ConversationNodeKind kind = 1;
+  repeated ConversationInline inlines = 2;
+  uint32 heading_level = 3;
+  bool list_ordered = 4;
+  uint64 list_start = 5;
+  repeated ConversationListItem list_items = 6;
+  repeated ConversationNode quote_children = 7;
+  optional string code_language = 8;
+  string code_text = 9;
+  repeated ConversationCodeToken code_tokens = 10;
+  repeated ConversationTableCell table_head = 11;
+  repeated ConversationTableRow table_rows = 12;
+  ConversationEmbed embed = 13;
+}
+
+// One tool invocation inside a tool run block.
+message ConversationToolCall {
+  string name = 1;
+  string argument = 2;
+  repeated string preview = 3;
+}
+
+// One selectable choice inside a question block.
+message ConversationQuestionOption {
+  string label = 1;
+  optional string description = 2;
+  bool selected = 3;
+}
+
+// One tab header inside a multi-question block.
+message ConversationQuestionTab {
+  string title = 1;
+  bool answered = 2;
+}
+
+// One confirmed question/answer pair inside a review question block.
+message ConversationQuestionReviewAnswer {
+  string question = 1;
+  string answer = 2;
+}
+
+// Interactive question payload inside a question block.
+message ConversationQuestion {
+  string title = 1;
+  optional string prompt = 2;
+  repeated ConversationQuestionOption options = 3;
+  bool multi_select = 4;
+  repeated ConversationQuestionTab tabs = 5;
+  repeated ConversationQuestionReviewAnswer review = 6;
+  bool allow_free_text = 7;
+}
+
+// One top-level block in a conversation document.
+message ConversationBlock {
+  uint64 id = 1;
+  ConversationBlockKind kind = 2;
+  repeated ConversationNode nodes = 3;
+  repeated ConversationToolCall tool_calls = 4;
+  ConversationQuestion question = 5;
+}
+
+// Single-line transient status indicator shown outside message blocks.
+message ConversationStatusLine {
+  string text = 1;
+}
+
+// Away-device subscription to the conversation stream of one panel.
+// `last_revision` is 0 on initial subscribe, or the last applied revision on reconnect/resume.
+// `subscriber_id` is 0 from an away device and set by the hub to the session ID when forwarding to the home node.
+message ConversationSubscribe {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 last_revision = 3;
+  uint64 subscriber_id = 4;
+}
+
+// Away-device (or hub on disconnect/revoke) cancellation of a panel conversation subscription.
+message ConversationUnsubscribe {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 subscriber_id = 3;
+}
+
+// Away-device request to resynchronize a panel conversation after a missed base revision or gap.
+message ConversationResync {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 last_revision = 3;
+  uint64 subscriber_id = 4;
+}
+
+// Full conversation document (or one ordered chunk of a multi-chunk full document) sent from home to away.
+message ConversationFull {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 subscriber_id = 3;
+  uint64 revision = 4;
+  uint32 chunk_index = 5;
+  uint32 chunk_count = 6;
+  bool has_conversation_form = 7;
+  repeated ConversationBlock blocks = 8;
+  ConversationStatusLine status = 9;
+}
+
+// Incremental block delta from `base_revision` to `revision` sent from home to away.
+message ConversationDelta {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 subscriber_id = 3;
+  uint64 base_revision = 4;
+  uint64 revision = 5;
+  repeated uint64 removed_block_ids = 6;
+  repeated ConversationBlock upsert_blocks = 7;
+  ConversationStatusLine status = 8;
+}
+
+// No-conversation state with fallback reason sent from home (or hub) to away.
+message ConversationFallback {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 subscriber_id = 3;
+  ConversationFallbackReason reason = 4;
+}
+
 // Top-level binary WebSocket frame envelope for Horizon Sync v2.
 message SyncEnvelope {
   oneof payload {
@@ -1007,5 +1223,12 @@ message SyncEnvelope {
     NetworkStreamData network_stream_data = 83;
     NetworkStreamWindow network_stream_window = 84;
     NetworkStreamClose network_stream_close = 85;
+
+    ConversationSubscribe conversation_subscribe = 90;
+    ConversationUnsubscribe conversation_unsubscribe = 91;
+    ConversationResync conversation_resync = 92;
+    ConversationFull conversation_full = 93;
+    ConversationDelta conversation_delta = 94;
+    ConversationFallback conversation_fallback = 95;
   }
 }

@@ -787,3 +787,11 @@ metrics, `welcome/pickup.rs` **Pick up where you left off** section, and
 pickup row count, and shortcut row count so an idle empty board performs zero
 per-frame text layout or filesystem I/O.
 
+### Device Sync conversation stream (`conversation-v1`)
+
+`horizon-sync-protocol::conversation` is split into `mod.rs` (shared wire
+constants), `validate.rs` (receive-side limit and invariant checks using
+`horizon_conversation::DocumentLimits`), `convert.rs` (lossless borrowed and
+owning model conversions), and `chunks.rs` (linear-time chunk packing, delta
+building, and bounded in-order chunk reassembly).
+

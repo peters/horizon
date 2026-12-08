@@ -2286,6 +2286,7 @@ dependencies = [
 name = "horizon-sync-protocol"
 version = "0.2.7"
 dependencies = [
+ "horizon-conversation",
  "prost",
  "prost-build",
  "protox",
