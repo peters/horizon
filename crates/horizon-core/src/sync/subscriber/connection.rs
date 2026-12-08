@@ -87,6 +87,7 @@ pub(super) struct Session {
     pub(super) catchup_requests: HashMap<PanelKey, (u64, u64)>,
     pub(super) dead_link: DeadLinkProbe,
     pub(super) browser_video: SessionBrowserVideo,
+    pub(super) simulated_link_gen: u64,
     status_queries: HashSet<u64>,
 }
 
@@ -96,6 +97,7 @@ pub(super) struct ConnectedSessionArgs<'a> {
     pub(super) known: &'a str,
     pub(super) connected_at: Instant,
     pub(super) advertised_browser_video: bool,
+    pub(super) simulated_link_gen: u64,
 }
 
 pub(super) fn run_connected(
@@ -158,6 +160,7 @@ pub(super) fn run_connected(
                     reconcile,
                     advertised_browser_video: args.advertised_browser_video,
                     hub_browser_video: has_br_video,
+                    simulated_link_gen: args.simulated_link_gen,
                 };
                 return run(ws, cache, shared, &params);
             }
@@ -177,6 +180,7 @@ pub(super) struct RunSessionParams<'a> {
     pub(super) reconcile: bool,
     pub(super) advertised_browser_video: bool,
     pub(super) hub_browser_video: bool,
+    pub(super) simulated_link_gen: u64,
 }
 
 pub(super) fn run(
@@ -189,6 +193,7 @@ pub(super) fn run(
     let mut session = Session {
         catchup_lines: cfg.initial_catchup_lines,
         browser_video: SessionBrowserVideo::new(params.advertised_browser_video, params.hub_browser_video),
+        simulated_link_gen: params.simulated_link_gen,
         ..Default::default()
     };
     if params.reconcile {
@@ -251,6 +256,14 @@ pub(super) fn run(
             );
             end = SessionEnd::ReconnectNow;
             break;
+        }
+        {
+            let mut m = shared.lock();
+            m.simulated_link.expire_if_due(Instant::now());
+            if m.simulated_link.generation() != ctx.3.simulated_link_gen {
+                end = SessionEnd::ReconnectNow;
+                break;
+            }
         }
         match step_dead_link(&mut ctx, &mut seq, &mut last_ping, rx) {
             DeadLinkStep::Continue => {}
@@ -326,7 +339,7 @@ fn next_sub_poll_timeout(
     last_prune: Instant,
     session: &Session,
 ) -> Duration {
-    let (has_pending, has_unacked, has_file_transfer, rtt_p95, ping_in_flight) = {
+    let (has_pending, has_unacked, has_file_transfer, rtt_p95, ping_in_flight, sim_expires_at) = {
         let m = shared.lock();
         let pending = m.dirty.0
             || m.dirty.1
@@ -335,7 +348,8 @@ fn next_sub_poll_timeout(
             || (m.hub_device_frames && m.device_watches_dirty)
             || !m.outbox.1.is_empty()
             || !m.pages.1.is_empty()
-            || !m.dismissed_ops.is_empty();
+            || !m.dismissed_ops.is_empty()
+            || m.simulated_link.generation() != session.simulated_link_gen;
         let unacked = m.outbox.2.iter().any(|r| r.outcome.is_none() && !r.acked);
         let files = m.panel_files.has_active();
         (
@@ -344,6 +358,7 @@ fn next_sub_poll_timeout(
             files,
             m.hub_pings.rtt_p95(),
             m.hub_pings.in_flight_sent_at(),
+            m.simulated_link.active_expires_at(),
         )
     };
     if has_pending {
@@ -367,6 +382,9 @@ fn next_sub_poll_timeout(
     }
     if has_file_transfer {
         wait = wait.min(FILE_TRANSFER_POLL_CAP);
+    }
+    if let Some(exp) = sim_expires_at {
+        wait = wait.min(exp.saturating_duration_since(now));
     }
     wait
 }

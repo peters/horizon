@@ -75,7 +75,7 @@ This procedure qualifies Horizon Sync v2 end to end for default-enabled rollout:
    sudo ./scripts/qualify-sync-netem.sh --profile blackout --cycles 2 --interval-secs 30 --blackout-secs 5
    ```
 
-   Result: Creates isolated `hz-sync-hub-*` and `hz-sync-edge-*` network namespaces bridged by a `veth` pair with `tc qdisc ... netem` arguments from the selected profile (`delay 150ms 20ms loss 2%` for the default `blackout` profile), injects two `5 s` `100%`-loss blackouts spaced `30 s` apart, verifies 100% PTY/mirror convergence and `0` lost or duplicated keystrokes in `external_hub_netem_qualification_harness`, and tears down all namespaces and temp files on exit. Pass `--profile long-haul`, `--profile satellite`, `--profile lossy-mobile`, or `--profile clean` to qualify other canonical profiles.
+   Result: Creates isolated `hz-sync-hub-*` and `hz-sync-edge-*` network namespaces bridged by a `veth` pair with `tc qdisc ... netem` arguments from the selected profile (`delay 150ms 20ms loss 2%` for the default `blackout` profile), injects two `5 s` `100%`-loss blackouts spaced `30 s` apart, verifies 100% PTY/mirror convergence and `0` lost or duplicated keystrokes in `external_hub_netem_qualification_harness`, and tears down all namespaces and temp files on exit. Pass `--profile mid-haul`, `--profile long-haul`, `--profile satellite`, `--profile lossy-mobile`, or `--profile clean` to qualify other canonical profiles.
 
 ### 5.4 `QUAL-04` — Zero-idle-overhead default rollout and live desktop pairing smoke
 

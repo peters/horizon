@@ -52,8 +52,9 @@ simulate slow and unstable links repeatably between a home and an away device.
    horizon-netsim profiles
    ```
 
-   Result: The table lists `clean`, `long-haul`, `satellite`, `lossy-mobile`,
-   and `blackout` with delay, loss, rate, gap, and RTO stall columns.
+   Result: The table lists `clean`, `mid-haul`, `long-haul`, `satellite`,
+   `lossy-mobile`, and `blackout` with delay, loss, rate, gap, and RTO stall
+   columns.
 
 2. Print the `tc netem` arguments for `lossy-mobile` in both directions:
 

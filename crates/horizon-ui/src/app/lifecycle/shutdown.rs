@@ -504,4 +504,260 @@ mod tests {
             }
         }
     }
+
+    #[cfg(unix)]
+    const SIGNAL_CHILD_DIR_ENV: &str = "HORIZON_TEST_SIGNAL_CHILD_DIR";
+
+    #[cfg(unix)]
+    struct UnrelatedProcessGuard(std::process::Child);
+
+    #[cfg(unix)]
+    impl Drop for UnrelatedProcessGuard {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    #[cfg(unix)]
+    struct SignalChildGuard {
+        child: Option<std::process::Child>,
+        pid_file: std::path::PathBuf,
+    }
+
+    #[cfg(unix)]
+    impl Drop for SignalChildGuard {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.child.take()
+                && child.try_wait().ok().flatten().is_none()
+            {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            if let Some(pids) = read_browser_tree_pids(&self.pid_file) {
+                for pid in pids {
+                    if pid_is_alive(pid) {
+                        let _ = std::process::Command::new("/bin/kill")
+                            .args(["-KILL", &pid.to_string()])
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .status();
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn pid_is_alive(pid: u32) -> bool {
+        std::process::Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
+    #[cfg(unix)]
+    fn write_stand_in_browser_script(dir: &std::path::Path, pid_file: &std::path::Path) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let tmp_pid_file = dir.join("browser-tree.pids.tmp");
+        let script_path = dir.join("fake-browser.sh");
+        let script = format!(
+            "#!/bin/sh\n\
+             sleep 60 &\n\
+             child1=$!\n\
+             sleep 60 &\n\
+             child2=$!\n\
+             printf '%s %s %s\\n' \"$$\" \"$child1\" \"$child2\" > \"{tmp}\"\n\
+             mv \"{tmp}\" \"{out}\"\n\
+             wait\n",
+            tmp = tmp_pid_file.display(),
+            out = pid_file.display(),
+        );
+        std::fs::write(&script_path, script).expect("write stand-in browser script");
+        std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o700)).expect("chmod stand-in script");
+        script_path
+    }
+
+    #[cfg(unix)]
+    fn read_browser_tree_pids(pid_file: &std::path::Path) -> Option<Vec<u32>> {
+        let contents = std::fs::read_to_string(pid_file).ok()?;
+        let pids: Vec<u32> = contents
+            .split_whitespace()
+            .filter_map(|token| token.parse::<u32>().ok())
+            .collect();
+        (pids.len() == 3).then_some(pids)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[ignore = "helper process of the SIGTERM regression test"]
+    fn signal_cleanup_child_process() {
+        use std::path::PathBuf;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+
+        use horizon_core::browser::BrowserConfig;
+        use horizon_core::{PanelKind, PanelOptions};
+
+        use crate::native_app::signal::TerminationSignalWatcher;
+
+        let Some(child_dir) = std::env::var_os(SIGNAL_CHILD_DIR_ENV).map(PathBuf::from) else {
+            return;
+        };
+
+        let (_temp, mut app) = crate::app::test_support::test_app();
+        let pid_file = child_dir.join("browser-tree.pids");
+        let script_path = write_stand_in_browser_script(&child_dir, &pid_file);
+
+        let workspace_id = app.board.create_workspace("Test");
+        let browser_config = BrowserConfig {
+            command: Some(script_path.to_string_lossy().into_owned()),
+            profile_root: Some(child_dir.join("browser-profiles")),
+            ..BrowserConfig::default()
+        };
+        let options = PanelOptions {
+            name: Some("Stand-in Browser".to_string()),
+            kind: PanelKind::Browser,
+            browser_config: Some(browser_config),
+            ..PanelOptions::default()
+        };
+        app.board
+            .create_panel(options, workspace_id)
+            .expect("create stand-in browser panel");
+
+        let shutdown_requested = Arc::new(AtomicBool::new(false));
+        let (wake_tx, wake_rx) = std::sync::mpsc::sync_channel(1);
+        let _watcher = TerminationSignalWatcher::start(Arc::clone(&shutdown_requested), move || {
+            let _ = wake_tx.send(());
+        })
+        .expect("install desktop termination signal watcher");
+
+        let ready_tmp = child_dir.join("ready.tmp");
+        let ready_file = child_dir.join("ready");
+        std::fs::write(&ready_tmp, b"ready\n").expect("write child ready file");
+        std::fs::rename(&ready_tmp, &ready_file).expect("publish child ready file");
+
+        wake_rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("signal watcher should wake child on SIGTERM");
+        assert!(shutdown_requested.load(Ordering::Acquire));
+
+        app.run_exit_cleanup();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sigterm_triggers_desktop_exit_cleanup_and_reaps_browser_process_tree() {
+        use std::os::unix::process::CommandExt as _;
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+
+        let temp = tempfile::tempdir().expect("create temp dir for signal child");
+        let pid_file = temp.path().join("browser-tree.pids");
+        let ready_file = temp.path().join("ready");
+
+        let mut unrelated_cmd = Command::new("/bin/sh");
+        unrelated_cmd
+            .args(["-c", "exec sleep 60"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0);
+        let unrelated = UnrelatedProcessGuard(unrelated_cmd.spawn().expect("spawn unrelated process"));
+        let unrelated_pid = unrelated.0.id();
+        assert!(pid_is_alive(unrelated_pid), "unrelated process should be alive");
+
+        let current_exe = std::env::current_exe().expect("locate current test executable");
+        let child = Command::new(current_exe)
+            .args([
+                "--exact",
+                "app::lifecycle::shutdown::tests::signal_cleanup_child_process",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(SIGNAL_CHILD_DIR_ENV, temp.path())
+            .spawn()
+            .expect("spawn signal cleanup child test process");
+        let child_pid = child.id();
+        let mut child_guard = SignalChildGuard {
+            child: Some(child),
+            pid_file: pid_file.clone(),
+        };
+
+        let ready_deadline = Instant::now() + Duration::from_secs(20);
+        let tree_pids = loop {
+            if let Some(status) = child_guard
+                .child
+                .as_mut()
+                .expect("child handle")
+                .try_wait()
+                .expect("poll signal child")
+            {
+                child_guard.child = None;
+                panic!("signal child process exited before ready with status {status}");
+            }
+            if ready_file.is_file()
+                && let Some(pids) = read_browser_tree_pids(&pid_file)
+            {
+                break pids;
+            }
+            assert!(
+                Instant::now() < ready_deadline,
+                "timed out waiting for child ready file and stand-in browser PID file"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+
+        for &pid in &tree_pids {
+            assert!(pid_is_alive(pid), "stand-in browser tree PID {pid} should be alive");
+        }
+
+        let kill_status = Command::new("/bin/kill")
+            .args(["-TERM", &child_pid.to_string()])
+            .status()
+            .expect("send SIGTERM to signal child process");
+        assert!(kill_status.success(), "kill -TERM should succeed");
+
+        let exit_deadline = Instant::now() + Duration::from_secs(20);
+        let exit_status = loop {
+            if let Some(status) = child_guard
+                .child
+                .as_mut()
+                .expect("child handle")
+                .try_wait()
+                .expect("poll signal child exit")
+            {
+                child_guard.child = None;
+                break status;
+            }
+            assert!(
+                Instant::now() < exit_deadline,
+                "timed out waiting for signal child process {child_pid} to exit after SIGTERM"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(
+            exit_status.success(),
+            "signal child process should exit cleanly after SIGTERM, got {exit_status}"
+        );
+
+        let reap_deadline = Instant::now() + Duration::from_secs(5);
+        while tree_pids.iter().any(|&pid| pid_is_alive(pid)) && Instant::now() < reap_deadline {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        for &pid in &tree_pids {
+            assert!(
+                !pid_is_alive(pid),
+                "stand-in browser tree PID {pid} survived desktop SIGTERM exit cleanup"
+            );
+        }
+        assert!(
+            pid_is_alive(unrelated_pid),
+            "unrelated process {unrelated_pid} must not be terminated by browser cleanup"
+        );
+    }
 }

@@ -45,6 +45,8 @@ pub struct ProxyConfig {
     pub gap: Option<GapSchedule>,
     /// Maximum concurrent TCP connections accepted by the proxy.
     pub max_connections: usize,
+    /// When `true`, accept at most one TCP connection and close the listener immediately.
+    pub single_connection: bool,
 }
 
 impl ProxyConfig {
@@ -58,7 +60,16 @@ impl ProxyConfig {
             seed: DEFAULT_SEED,
             gap: profile.gap,
             max_connections: DEFAULT_MAX_CONNECTIONS,
+            single_connection: false,
         }
+    }
+
+    /// Restricts the listener to accept exactly one connection and then close.
+    #[must_use]
+    pub const fn with_single_connection(mut self) -> Self {
+        self.single_connection = true;
+        self.max_connections = 1;
+        self
     }
 
     /// Sets an explicit listen address.
@@ -141,9 +152,11 @@ struct ProxyCtrl {
     seed: u64,
     gap: Option<GapSchedule>,
     max_connections: usize,
+    single_connection: bool,
     clock: SystemClock,
     stalls_enabled: AtomicBool,
     stop: AtomicBool,
+    listener_closed: AtomicBool,
     blackout: AtomicBool,
     next_conn_id: AtomicU64,
     connections: AtomicU64,
@@ -164,9 +177,11 @@ impl ProxyCtrl {
             seed: config.seed,
             gap: config.gap,
             max_connections: config.max_connections.max(1),
+            single_connection: config.single_connection,
             clock: SystemClock::new(),
             stalls_enabled: AtomicBool::new(true),
             stop: AtomicBool::new(false),
+            listener_closed: AtomicBool::new(false),
             blackout: AtomicBool::new(false),
             next_conn_id: AtomicU64::new(0),
             connections: AtomicU64::new(0),
@@ -272,7 +287,7 @@ impl LinkProxy {
 
         std::thread::Builder::new()
             .name("horizon-netsim-accept".to_owned())
-            .spawn(move || accept_loop(&listener, target_addr, &bg))
+            .spawn(move || accept_loop(listener, target_addr, &bg))
             .map_err(|source| NetSimError::BindListener {
                 addr: config.listen_addr,
                 source,
@@ -336,12 +351,14 @@ impl LinkProxy {
             self.ctrl.wake_cv.notify_all();
         }
         self.ctrl.sever_all();
-        let wake_addr = if self.addr.ip().is_unspecified() {
-            SocketAddr::from(([127, 0, 0, 1], self.addr.port()))
-        } else {
-            self.addr
-        };
-        let _ = TcpStream::connect_timeout(&wake_addr, WAKE_CONNECT_TIMEOUT);
+        if !self.ctrl.listener_closed.load(Ordering::Acquire) {
+            let wake_addr = if self.addr.ip().is_unspecified() {
+                SocketAddr::from(([127, 0, 0, 1], self.addr.port()))
+            } else {
+                self.addr
+            };
+            let _ = TcpStream::connect_timeout(&wake_addr, WAKE_CONNECT_TIMEOUT);
+        }
     }
 }
 
@@ -351,9 +368,9 @@ impl Drop for LinkProxy {
     }
 }
 
-fn accept_loop(listener: &TcpListener, target_addr: SocketAddr, ctrl: &Arc<ProxyCtrl>) {
-    for incoming in listener.incoming() {
-        let Ok(client) = incoming else {
+fn accept_loop(listener: TcpListener, target_addr: SocketAddr, ctrl: &Arc<ProxyCtrl>) {
+    loop {
+        let Ok((client, _)) = listener.accept() else {
             if ctrl.stop.load(Ordering::Acquire) {
                 break;
             }
@@ -363,53 +380,61 @@ fn accept_loop(listener: &TcpListener, target_addr: SocketAddr, ctrl: &Arc<Proxy
             let _ = client.shutdown(Shutdown::Both);
             break;
         }
-        if ctrl.blackout.load(Ordering::Acquire) {
-            let _ = client.shutdown(Shutdown::Both);
-            continue;
+        if ctrl.single_connection {
+            // Stop listening immediately so no second local process can connect.
+            drop(listener);
+            ctrl.listener_closed.store(true, Ordering::Release);
+            handle_accepted(client, target_addr, ctrl);
+            return;
         }
-        {
-            let guard = ctrl.sockets.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if guard.len() >= ctrl.max_connections {
-                let _ = client.shutdown(Shutdown::Both);
-                continue;
-            }
-        }
-        let Ok(upstream) = TcpStream::connect_timeout(&target_addr, CONNECT_TIMEOUT) else {
-            let _ = client.shutdown(Shutdown::Both);
-            continue;
-        };
-        let _ = client.set_nodelay(true);
-        let _ = upstream.set_nodelay(true);
-
-        let Ok(client_r) = client.try_clone() else {
-            continue;
-        };
-        let Ok(client_w) = client.try_clone() else {
-            continue;
-        };
-        let Ok(up_r) = upstream.try_clone() else {
-            continue;
-        };
-        let Ok(up_w) = upstream.try_clone() else {
-            continue;
-        };
-
-        let conn_id = ctrl.next_conn_id.fetch_add(1, Ordering::Relaxed);
-        ctrl.connections.fetch_add(1, Ordering::Relaxed);
-        {
-            let mut guard = ctrl.sockets.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            guard.insert(conn_id, (client, upstream));
-        }
-
-        let conn_seed = ctrl.seed.wrapping_add(conn_id.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        let conn = Arc::new(ConnState {
-            id: conn_id,
-            seed: conn_seed,
-            open_directions: AtomicU8::new(2),
-        });
-        spawn_direction(client_r, up_w, Direction::Up, Arc::clone(&conn), Arc::clone(ctrl));
-        spawn_direction(up_r, client_w, Direction::Down, conn, Arc::clone(ctrl));
+        handle_accepted(client, target_addr, ctrl);
     }
+    ctrl.listener_closed.store(true, Ordering::Release);
+}
+
+fn handle_accepted(client: TcpStream, target_addr: SocketAddr, ctrl: &Arc<ProxyCtrl>) {
+    if ctrl.blackout.load(Ordering::Acquire) {
+        let _ = client.shutdown(Shutdown::Both);
+        return;
+    }
+    {
+        let guard = ctrl.sockets.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.len() >= ctrl.max_connections {
+            let _ = client.shutdown(Shutdown::Both);
+            return;
+        }
+    }
+    let Ok(upstream) = TcpStream::connect_timeout(&target_addr, CONNECT_TIMEOUT) else {
+        let _ = client.shutdown(Shutdown::Both);
+        return;
+    };
+    let _ = client.set_nodelay(true);
+    let _ = upstream.set_nodelay(true);
+
+    let (Ok(client_r), Ok(client_w), Ok(up_r), Ok(up_w)) = (
+        client.try_clone(),
+        client.try_clone(),
+        upstream.try_clone(),
+        upstream.try_clone(),
+    ) else {
+        return;
+    };
+
+    let conn_id = ctrl.next_conn_id.fetch_add(1, Ordering::Relaxed);
+    ctrl.connections.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut guard = ctrl.sockets.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.insert(conn_id, (client, upstream));
+    }
+
+    let conn_seed = ctrl.seed.wrapping_add(conn_id.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    let conn = Arc::new(ConnState {
+        id: conn_id,
+        seed: conn_seed,
+        open_directions: AtomicU8::new(2),
+    });
+    spawn_direction(client_r, up_w, Direction::Up, Arc::clone(&conn), Arc::clone(ctrl));
+    spawn_direction(up_r, client_w, Direction::Down, conn, Arc::clone(ctrl));
 }
 
 struct ConnState {
@@ -571,6 +596,46 @@ mod tests {
         let mut reply = Vec::new();
         client.read_to_end(&mut reply).expect("read reply");
         assert_eq!(reply, b"reply:request");
+        server.join().expect("server join");
+    }
+
+    #[test]
+    fn single_connection_proxy_accepts_one_client_and_refuses_a_second() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind server");
+        let server_addr = listener.local_addr().expect("server addr");
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 4];
+            stream.read_exact(&mut buf).expect("read ping");
+            stream.write_all(b"pong").expect("write pong");
+            // Hold the first connection open until the client closes it.
+            let mut drain = [0u8; 4];
+            let _ = stream.read(&mut drain);
+        });
+
+        let proxy = LinkProxy::start(
+            ProxyConfig::for_target(server_addr, ProfileName::Clean.profile()).with_single_connection(),
+        )
+        .expect("start single-connection proxy");
+        let addr = proxy.local_addr();
+        assert!(addr.ip().is_loopback());
+
+        let mut first = TcpStream::connect(addr).expect("first client connects");
+        first.write_all(b"ping").expect("send ping");
+        let mut reply = [0u8; 4];
+        first.read_exact(&mut reply).expect("read pong");
+        assert_eq!(&reply, b"pong");
+
+        // Once the first connection is served, the listener is already closed.
+        let second = TcpStream::connect_timeout(&addr, Duration::from_secs(1));
+        assert!(
+            second.is_err(),
+            "second local client must be refused after single-accept closes the listener"
+        );
+        assert_eq!(proxy.stats().connections, 1);
+
+        drop(first);
+        drop(proxy);
         server.join().expect("server join");
     }
 }

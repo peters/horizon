@@ -3,7 +3,7 @@
 //! Userspace TCP link simulator and canonical network impairment profiles.
 //!
 //! This crate provides:
-//! - One profile table (`clean`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`)
+//! - One profile table (`clean`, `mid-haul`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`)
 //!   shared between tests, the `horizon-netsim` CLI, and `tc netem` shell scripts.
 //! - A deterministic per-direction shaper that models one-way delay, jitter without
 //!   reordering, RTO-like retransmission stalls for packet loss, token-bucket rate
@@ -27,7 +27,9 @@ pub use proxy::{DEFAULT_LISTEN_ADDR, DEFAULT_SEED, LinkProxy, LinkStats, ProxyCo
 #[derive(Debug, Error)]
 pub enum NetSimError {
     /// The caller asked for a profile name that is not in the profile table.
-    #[error("unknown network profile '{0}' (expected one of: clean, long-haul, satellite, lossy-mobile, blackout)")]
+    #[error(
+        "unknown network profile '{0}' (expected one of: clean, mid-haul, long-haul, satellite, lossy-mobile, blackout)"
+    )]
     UnknownProfile(String),
     /// The caller passed an invalid direction name.
     #[error("unknown direction '{0}' (expected 'up' or 'down')")]

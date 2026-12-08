@@ -2,11 +2,14 @@ mod browser_video;
 mod connection;
 mod dead_link;
 mod panel_files;
+mod simulated_link;
 
 pub(crate) use self::browser_video::subscriber_hello_capabilities;
 pub use self::dead_link::{
     DEAD_LINK_PROBE_RTT_MULTIPLIER, DEAD_LINK_REASON_MESSAGE, DeadLinkReason, MAX_ACK_PROBE_AFTER, MIN_ACK_PROBE_AFTER,
 };
+pub(crate) use self::simulated_link::{ActiveSimulatedLink, open_sub_tcp_stream};
+pub use self::simulated_link::{SimulatedLinkRequest, SimulatedLinkStatus};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::TcpStream;
@@ -43,6 +46,13 @@ use crate::current_unix_millis;
 use crate::device::{SyncDeviceMirrorHandle, WeakDeviceMirrorHandle};
 use crate::terminal::WeakMirrorHandle;
 
+#[derive(Clone, Copy)]
+pub(crate) struct SubConnectOpts<'a> {
+    pub(crate) known: &'a str,
+    pub(crate) browser_video: bool,
+    pub(crate) simulated_link: Option<ActiveSimulatedLink>,
+}
+
 type Ws = WebSocket<TcpStream>;
 type PanelKey = (String, String);
 type SubPolicy = (String, DeviceRole, RetentionPolicy);
@@ -67,6 +77,7 @@ struct SubscriberMem {
     last_error: Option<String>,
     last_failure: Option<SyncConnectionFailure>,
     retry_requested: bool,
+    simulated_link: simulated_link::SimulatedLinkState,
     node_publish_grant: Option<bool>,
     panel_files: panel_files::PanelFileTransfers,
     hub_device_frames: bool,
@@ -170,6 +181,21 @@ impl SyncSubscriber {
             st.last_error = None;
         }
         self.0.wake(st);
+    }
+
+    /// Enable, change, or clear the in-process simulated link without blocking the UI thread.
+    pub fn set_simulated_link(&self, link: Option<SimulatedLinkRequest>) {
+        let mut st = self.0.lock();
+        if st.simulated_link.set(link, Instant::now()) {
+            st.retry_requested = true;
+            self.0.wake(st);
+        }
+    }
+
+    /// Return the active in-process simulated link profile and remaining time, if any.
+    #[must_use]
+    pub fn simulated_link(&self) -> Option<SimulatedLinkStatus> {
+        self.0.lock().simulated_link.status(Instant::now())
     }
     #[must_use]
     pub fn has_node_publish_grant(&self) -> Option<bool> {
@@ -584,13 +610,27 @@ fn run_subscriber_worker(
     let (mut delay, mut rng) = (cfg.reconnect_min, (now_ms() ^ fold) | 1);
     while !shared.2.load(Ordering::Acquire) {
         let _ = flush_staged(&mut cache, shared, false);
-        let (known, mut redeemed) = (shared.lock().core.1.clone().unwrap_or_default(), None);
+        let (known, sim_link, sim_gen) = {
+            let mut m = shared.lock();
+            m.simulated_link.expire_if_due(Instant::now());
+            let (link, generation) = m.simulated_link.snapshot();
+            (m.core.1.clone().unwrap_or_default(), link, generation)
+        };
+        let mut redeemed = None;
         let was_pairing = matches!(cfg.auth, SyncSubscriberAuth::PairingCode(_));
         let advertised_browser_video = video_rt.can_advertise();
-        let conn_res = connect_sub_ws(&mut cfg, &known, advertised_browser_video, &mut redeemed);
+        let conn_res = connect_sub_ws(
+            &mut cfg,
+            SubConnectOpts {
+                known: &known,
+                browser_video: advertised_browser_video,
+                simulated_link: sim_link,
+            },
+            &mut redeemed,
+        );
         let _ = redeemed.as_ref().map(|t| shared.lock().core.2 = Some(t.clone()));
         match conn_res {
-            Ok((mut ws, welcome)) => {
+            Ok((mut ws, welcome, sim_proxy)) => {
                 let connected_at = Instant::now();
                 let _ = flush_staged(&mut cache, shared, false);
                 let args = connection::ConnectedSessionArgs {
@@ -599,6 +639,7 @@ fn run_subscriber_worker(
                     known: &known,
                     connected_at,
                     advertised_browser_video,
+                    simulated_link_gen: sim_gen,
                 };
                 let session_end = connection::run_connected(&mut ws, welcome, &mut cache, shared, &args);
                 {
@@ -612,12 +653,14 @@ fn run_subscriber_worker(
                 }
                 if matches!(session_end, connection::SessionEnd::DeadLink(_)) {
                     let _ = ws.get_ref().shutdown(std::net::Shutdown::Both);
+                    drop(sim_proxy);
                     delay = cfg.reconnect_min;
                     let dl = Instant::now() + cfg.reconnect_min;
                     wait_reconnect(&mut cache, shared, &cfg, &mut delay, Some(dl));
                     continue;
                 }
                 let _ = ws.close(None);
+                drop(sim_proxy);
                 if matches!(session_end, connection::SessionEnd::ReconnectNow) && !shared.2.load(Ordering::Acquire) {
                     delay = cfg.reconnect_min;
                     continue;
@@ -668,15 +711,22 @@ fn wait_reconnect(
     while !shared.2.load(Ordering::Acquire) && deadline.is_none_or(|d| Instant::now() < d) {
         let _ = flush_staged(cache, shared, true);
         let mut m = shared.lock();
+        let now = Instant::now();
+        if m.simulated_link.expire_if_due(now) {
+            m.retry_requested = true;
+        }
         if m.retry_requested {
             m.retry_requested = false;
             *delay = cfg.reconnect_min;
             break;
         }
         if m.outbox.1.is_empty() && m.dismissed_ops.is_empty() && !shared.2.load(Ordering::Acquire) {
-            let wait = deadline.map_or(cfg.poll_interval, |d| {
-                cfg.poll_interval.min(d.saturating_duration_since(Instant::now()))
+            let mut wait = deadline.map_or(cfg.poll_interval, |d| {
+                cfg.poll_interval.min(d.saturating_duration_since(now))
             });
+            if let Some(exp) = m.simulated_link.active_expires_at() {
+                wait = wait.min(exp.saturating_duration_since(now));
+            }
             let _ = shared.3.wait_timeout(m, wait);
         }
     }
@@ -1151,5 +1201,84 @@ mod tests {
         assert!(matches!(res, Err(SyncError::OutboxFull)));
         assert_eq!(sh.lock().outbox.1.len(), 3);
         assert_eq!(sh.lock().outbox.2.len(), 3);
+    }
+
+    #[test]
+    fn simulated_link_expiry_clears_state_and_reconnects_directly() {
+        use horizon_hub::{HubConfig, start_hub, unix_now_ms};
+        use horizon_netsim::ProfileName;
+
+        let dir = tempdir().expect("tempdir");
+        let hub_cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), dir.path().join("hub.sqlite"));
+        let hub = start_hub(&hub_cfg).expect("start hub");
+        let sub_tok = hub
+            .with_store(|st| st.issue_device("dev-away", "Away", DeviceRole::Full, "", unix_now_ms()))
+            .expect("issue sub")
+            .bearer_token;
+
+        let mut cfg = SyncSubscriberConfig::new(
+            &format!("ws://{}/sync", hub.local_addr()),
+            SyncSubscriberAuth::bearer(&sub_tok),
+            dir.path().join("sub.sqlite"),
+            "dev-away",
+            "Away",
+            DeviceRole::Full,
+        );
+        cfg.ping_interval = Duration::from_millis(150);
+        cfg.silence_timeout = Duration::from_secs(5);
+        cfg.poll_interval = Duration::from_millis(15);
+        cfg.reconnect_min = Duration::from_millis(50);
+        cfg.reconnect_max = Duration::from_millis(200);
+
+        let mut sub = SyncSubscriber::start(cfg).expect("start subscriber");
+        let wait_for = |timeout: Duration, mut pred: Box<dyn FnMut() -> bool>| {
+            let dl = Instant::now() + timeout;
+            while Instant::now() < dl {
+                if pred() {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            pred()
+        };
+        let connected_count = |s: &SyncSubscriber| {
+            s.hub_latency()
+                .samples()
+                .iter()
+                .filter(|sample| matches!(sample.event, super::super::HubLatencyEvent::Connected))
+                .count()
+        };
+
+        assert!(wait_for(
+            Duration::from_secs(5),
+            Box::new(|| sub.is_online() && connected_count(&sub) >= 1)
+        ));
+        assert!(sub.simulated_link().is_none());
+
+        // Use the crate-internal unclamped setter to test live expiry without waiting 60 seconds.
+        {
+            let mut st = sub.0.lock();
+            st.simulated_link.set_unclamped(
+                SimulatedLinkRequest::new(ProfileName::MidHaul)
+                    .with_duration(Duration::from_millis(450))
+                    .with_seed(1),
+                Instant::now(),
+            );
+            st.retry_requested = true;
+            sub.0.wake(st);
+        }
+
+        assert!(wait_for(
+            Duration::from_secs(5),
+            Box::new(|| sub.is_online() && connected_count(&sub) >= 2)
+        ));
+        // After expiry, the subscriber clears the simulated link and reconnects directly.
+        assert!(wait_for(
+            Duration::from_secs(5),
+            Box::new(|| sub.simulated_link().is_none() && sub.is_online() && connected_count(&sub) >= 3)
+        ));
+
+        assert!(sub.shutdown(Duration::from_secs(2)));
+        drop(hub);
     }
 }

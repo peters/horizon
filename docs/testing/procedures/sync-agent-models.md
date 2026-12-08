@@ -18,7 +18,7 @@ change the model of a home agent.
 
 ## 2. Applicability
 
-- Candidate: a Horizon build that has `SYNC-69`.
+- Candidate: a Horizon build that has `SYNC-69`. MODEL-04 needs `SYNC-123`.
 - Platforms: Linux and macOS.
 - This procedure does not test: the model list on an away device screen.
 
@@ -194,6 +194,40 @@ the home of MODEL-02.
    Result: the away device shows the new model and level. The Claude Code
    transcript has an `api-request` record with the new `params.model`.
 
+### 6.4 MODEL-04 — Input to the agent waits while its model changes
+
+This task needs the home and the away client of MODEL-02.
+
+> **CAUTION:** USE A NEW TEST PANEL. The home types Ctrl-U in the panel, which
+> removes a draft in the input line of that agent.
+
+1. On the home, open a new Claude Code panel. Wait until it shows its input
+   line.
+
+2. From the away client, send `SetAgentModelAction` for that panel with a model
+   and an effort from the catalog. Within 1 second, send the text
+   `say the word ready` and then Enter to the same panel, as two inputs.
+
+   Result: the model change completes with `Delivered`. After that, the text
+   input and the Enter input complete with `Delivered`. The panel shows
+   `/model …`, `Set model to …`, `/effort …` and `Set effort level to …` on
+   their own lines, and then `say the word ready` as a separate prompt. No
+   input line holds a model command and the text together.
+
+3. Send `SetAgentModelAction` for a model that is not in the catalog, and at
+   once a short text and Enter to the same panel.
+
+   Result: the action completes with `Refused`. The text and the Enter then
+   complete with `Delivered` and reach the agent.
+
+4. Run the automatic checks:
+
+   ```sh
+   cargo nextest run -p horizon-core -- panel_input model_change
+   ```
+
+   Result: all tests pass.
+
 ## 7. Pass criteria
 
 - MODEL-01 step 1 gives the three kinds.
@@ -203,6 +237,8 @@ the home of MODEL-02.
   settings files, and `Refused` for the two refused actions.
 - MODEL-03 gives `0|0` before the first prompt, then `1|0` for Claude Code and
   `0|1` for Codex, and the new model after the change.
+- MODEL-04 gives the model command lines and the text on separate lines, with
+  `Delivered` for the text after the outcome of the model change.
 
 ## 8. Cleanup
 

@@ -1,16 +1,20 @@
 ---
-applyTo: "crates/horizon-netsim/**,scripts/netsim-profiles.sh,scripts/netsim-shape.sh,scripts/qualify-sync-netem.sh"
+applyTo: "crates/horizon-netsim/**,crates/horizon-core/src/sync/subscriber/simulated_link.rs,scripts/netsim-profiles.sh,scripts/netsim-shape.sh,scripts/qualify-sync-netem.sh"
 ---
 
 # Trust boundary of the sync link simulator
 
 The `horizon-netsim` crate runs a userspace TCP proxy for network impairment
-testing, and `scripts/netsim-shape.sh` and `scripts/qualify-sync-netem.sh`
-apply the same profiles through Linux `tc netem`. The files live in
+testing, both as a standalone CLI and in-process inside the away
+`SyncSubscriber`. `scripts/netsim-shape.sh` and `scripts/qualify-sync-netem.sh`
+apply the same six profiles (`clean`, `mid-haul`, `long-haul`, `satellite`,
+`lossy-mobile`, `blackout`) through Linux `tc netem`. The files live in
 `crates/horizon-netsim/src/lib.rs`, `crates/horizon-netsim/src/profile.rs`,
 `crates/horizon-netsim/src/model.rs`, `crates/horizon-netsim/src/proxy.rs`,
-`crates/horizon-netsim/src/main.rs`, `scripts/netsim-profiles.sh`,
-`scripts/netsim-shape.sh`, and `scripts/qualify-sync-netem.sh`.
+`crates/horizon-netsim/src/main.rs`,
+`crates/horizon-core/src/sync/subscriber/simulated_link.rs`,
+`scripts/netsim-profiles.sh`, `scripts/netsim-shape.sh`, and
+`scripts/qualify-sync-netem.sh`.
 
 ## Untrusted: TCP peer bytes and CLI arguments
 
@@ -30,6 +34,16 @@ untrusted until validated.
   connect timeout, holds at most `256` chunks in flight for each direction
   (so a fast sender gets back pressure and memory stays bounded), and removes
   a connection from its tracking map when both directions are closed.
+- **In-process away subscriber proxies accept one connection and stop on drop.**
+  When a developer turns on a simulated link on `SyncSubscriber`
+  (`crates/horizon-core/src/sync/subscriber/simulated_link.rs`), `connect_sub_ws`
+  starts `LinkProxy` with `ProxyConfig::for_target` (`127.0.0.1:0`) and
+  `ProxyConfig::with_single_connection()`. `LinkProxy` binds loopback only,
+  accepts one TCP connection, closes its listening socket immediately before
+  forwarding so no other local process can connect, and stops and severs the
+  socket when the session drops the proxy handle. The simulated link stays in
+  memory only (never written to disk), clamps durations to `1` minute through
+  `8` hours (default `1` hour), and reconnects directly on clear or expiry.
 - **Netem scripts validate inputs and arm an automatic clear.**
   `scripts/netsim-shape.sh` validates the interface name against
   `^[a-zA-Z0-9._:-]{1,15}$`, requires a positive integer for
@@ -47,8 +61,11 @@ untrusted until validated.
 
 - **No authentication or transport encryption.** `horizon-netsim` is a
   development and testing tool. It does not authenticate clients or encrypt
-  traffic; any local process of the same host can connect to its loopback
-  port.
+  traffic. In standalone CLI mode, any local process on the same host can
+  connect to its loopback port. In single-connection mode used by
+  `SyncSubscriber`, the listener closes immediately after the subscriber's
+  connect, but a local process on the same host could still race that brief
+  window before the first accept.
 - **Root privileges for kernel netem.** Running `scripts/netsim-shape.sh` or
   `scripts/qualify-sync-netem.sh` without `--dry-run` requires `root` or
   `CAP_NET_ADMIN` and trusts the local `ip` and `tc` executables on `PATH`.

@@ -104,6 +104,8 @@ use self::canvas::CanvasGridCache;
 pub(crate) use self::device_request_pump::{
     BridgeApp, DEVICE_QUEUE_WAKE_PASS, DeviceRequestBridge, TERMINAL_WAKE_PASS, is_wake,
 };
+#[cfg(unix)]
+pub(crate) use self::device_request_pump::{SIGNAL_SHUTDOWN_WAKE_PASS, wake_event};
 pub(crate) use self::sync::AWAY_SUBSCRIBER_TIMING;
 use super::command_palette::CommandPalette;
 use super::command_registry::CommandEntry;

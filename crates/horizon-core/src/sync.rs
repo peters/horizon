@@ -95,13 +95,14 @@ pub use self::predict::{
 };
 pub use self::subscriber::{
     DEAD_LINK_PROBE_RTT_MULTIPLIER, DEAD_LINK_REASON_MESSAGE, DeadLinkReason, MAX_ACK_PROBE_AFTER, MIN_ACK_PROBE_AFTER,
-    SyncSubscriber,
+    SimulatedLinkRequest, SimulatedLinkStatus, SyncSubscriber,
 };
 pub use crate::config::{
     DeviceMirrorConfig, DeviceMirrorVideoCodec, MAX_SAVED_HOMES, SavedHome, SyncMode, SyncRole, normalize_home_ws_url,
 };
 pub use crate::device::{SyncDeviceActionSink, SyncDeviceMirrorHandle};
 pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
+pub use horizon_netsim::ProfileName;
 pub use horizon_sync_protocol::{
     AgentModelCatalog as SyncAgentModelCatalog, AgentModelOption as SyncAgentModelOption,
     ArrangeWorkspaceAction as SyncArrangeWorkspaceAction, Attention as SyncAttention, BROWSER_ACTION_MAX_TTL_MS,
@@ -859,14 +860,15 @@ pub(crate) fn connect_node_ws(
     Ok((ws, welcome))
 }
 
-type SubWsRes = PubResult<(WebSocket<TcpStream>, Welcome)>;
+type SubWsRes = PubResult<(WebSocket<TcpStream>, Welcome, Option<horizon_netsim::LinkProxy>)>;
 type OutTok = Option<Zeroizing<String>>;
-pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, bv: bool, out: &mut OutTok) -> SubWsRes {
+pub(crate) fn connect_sub_ws(
+    cfg: &mut SyncSubscriberConfig,
+    opts: subscriber::SubConnectOpts<'_>,
+    out: &mut OutTok,
+) -> SubWsRes {
     let parsed = Url::parse(&cfg.hub_url).map_err(|e| SyncPublisherError::InvalidUrl(e.to_string()))?;
-    let init = Err(std::io::Error::new(ErrorKind::AddrNotAvailable, "no hub address"));
-    let stream = parsed.socket_addrs(|| Some(80))?.iter().fold(init, |acc, a| {
-        acc.or_else(|_| TcpStream::connect_timeout(a, cfg.hello_timeout))
-    })?;
+    let (stream, sim_proxy) = subscriber::open_sub_tcp_stream(&parsed, cfg.hello_timeout, opts.simulated_link)?;
     let _ = stream.set_nodelay(true);
     let _ = stream.set_read_timeout(Some(cfg.hello_timeout));
     let _ = stream.set_write_timeout(Some(cfg.hello_timeout));
@@ -908,14 +910,14 @@ pub(crate) fn connect_sub_ws(cfg: &mut SyncSubscriberConfig, known: &str, bv: bo
     }
     let mut h = Hello::default();
     (h.protocol_version, h.role) = (PROTOCOL_VERSION, cfg.role as i32);
-    (h.device_id, h.display_name, h.known_store_id) = (cfg.device_id.clone(), eff_name, known.into());
-    h.capabilities = subscriber::subscriber_hello_capabilities(bv);
+    (h.device_id, h.display_name, h.known_store_id) = (cfg.device_id.clone(), eff_name, opts.known.into());
+    h.capabilities = subscriber::subscriber_hello_capabilities(opts.browser_video);
     send_payload(&mut ws, EnvelopePayload::Hello(h))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, cfg.role)?;
     let (ms, sock) = (Duration::from_millis, ws.get_ref());
     let _ = sock.set_read_timeout(Some(cfg.poll_interval.clamp(ms(5), ms(25))));
     let _ = sock.set_write_timeout(Some(cfg.silence_timeout.clamp(ms(50), ms(2_000))));
-    Ok((ws, welcome))
+    Ok((ws, welcome, sim_proxy))
 }
 
 fn set_ws_hdr(req: &mut tungstenite::http::Request<()>, k: &'static str, v: &str, sec: bool) -> PubResult<()> {

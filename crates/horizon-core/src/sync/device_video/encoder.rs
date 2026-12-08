@@ -108,13 +108,29 @@ pub fn quality_to_bitrate_bps(quality: u32) -> u32 {
     }
 }
 
+const BROWSER_H264_KNEE_QUALITY: u32 = 75;
+const BROWSER_H264_LOW_SLOPE_BPS_PER_QUALITY: u32 = 10_000;
+const BROWSER_H264_KNEE_BITRATE_BPS: u32 = BROWSER_H264_KNEE_QUALITY * BROWSER_H264_LOW_SLOPE_BPS_PER_QUALITY;
+const BROWSER_H264_HIGH_SLOPE_BPS_PER_QUALITY: u32 = 50_000;
+
 /// Map browser watcher `quality` (30..=85) to target H.264 bitrate in bits per second.
 ///
-/// Separate from [`quality_to_bitrate_bps`] so browser panels can adopt their own bitrate curve
-/// later; currently returns the same values for `30..=85`.
+/// Piecewise linear anchor points:
+/// - `30` -> `300_000` bps (0.30 Mbit/s)
+/// - `75` -> `750_000` bps (0.75 Mbit/s, Balanced focused)
+/// - `85` -> `1_250_000` bps (1.25 Mbit/s, Sharp focused)
+///
+/// The curve comes from loopback `OpenH264` measurements at 20 fps on scrolling and text pages,
+/// where 0.50 to 1.00 Mbit/s kept text readable with no blocks or tearing. See
+/// `docs/architecture/device-sync.md` for the full measurement record and limits.
 #[must_use]
 pub fn browser_quality_to_bitrate_bps(quality: u32) -> u32 {
-    quality_to_bitrate_bps(quality.clamp(MIN_BROWSER_QUALITY, MAX_BROWSER_QUALITY))
+    let q = quality.clamp(MIN_BROWSER_QUALITY, MAX_BROWSER_QUALITY);
+    if q <= BROWSER_H264_KNEE_QUALITY {
+        q * BROWSER_H264_LOW_SLOPE_BPS_PER_QUALITY
+    } else {
+        BROWSER_H264_KNEE_BITRATE_BPS + (q - BROWSER_H264_KNEE_QUALITY) * BROWSER_H264_HIGH_SLOPE_BPS_PER_QUALITY
+    }
 }
 
 /// Compute proportionally downscaled even dimensions `(width, height)` without upscaling.
@@ -606,15 +622,50 @@ mod tests {
     }
 
     #[test]
-    fn browser_quality_to_bitrate_matches_device_curve_across_browser_range() {
-        assert_eq!(browser_quality_to_bitrate_bps(10), quality_to_bitrate_bps(30));
-        assert_eq!(browser_quality_to_bitrate_bps(95), quality_to_bitrate_bps(85));
-        for q in MIN_BROWSER_QUALITY..=MAX_BROWSER_QUALITY {
-            assert_eq!(
-                browser_quality_to_bitrate_bps(q),
-                quality_to_bitrate_bps(q),
-                "browser bitrate diverged from device curve at q={q}"
+    fn browser_quality_to_bitrate_maps_presets_clamps_and_stays_bounded() {
+        use crate::sync::mirror_quality::MirrorPictureQuality;
+
+        for preset in MirrorPictureQuality::ALL {
+            for focused in [false, true] {
+                let expected = match (preset, focused) {
+                    (MirrorPictureQuality::DataSaver, false) => 350_000,
+                    (MirrorPictureQuality::DataSaver, true) => 400_000,
+                    (MirrorPictureQuality::Balanced, false) => 550_000,
+                    (MirrorPictureQuality::Balanced, true) => 750_000,
+                    (MirrorPictureQuality::Sharp, false) => 700_000,
+                    (MirrorPictureQuality::Sharp, true) => 1_250_000,
+                };
+                let rates = preset.watch_rates(focused);
+                assert_eq!(
+                    browser_quality_to_bitrate_bps(rates.quality),
+                    expected,
+                    "unexpected bitrate for {preset:?} focused={focused} (quality={})",
+                    rates.quality
+                );
+            }
+        }
+
+        let min_bps = browser_quality_to_bitrate_bps(MIN_BROWSER_QUALITY);
+        let max_bps = browser_quality_to_bitrate_bps(MAX_BROWSER_QUALITY);
+        assert_eq!(min_bps, 300_000);
+        assert_eq!(max_bps, 1_250_000);
+
+        let mut prev = 0;
+        for q in 0..=100 {
+            let bps = browser_quality_to_bitrate_bps(q);
+            if q < MIN_BROWSER_QUALITY {
+                assert_eq!(bps, min_bps, "quality {q} did not clamp to min");
+            }
+            if q > MAX_BROWSER_QUALITY {
+                assert_eq!(bps, max_bps, "quality {q} did not clamp to max");
+            }
+            assert!(bps >= prev, "browser bitrate decreased at q={q}");
+            assert!(bps >= MIN_H264_BITRATE_BPS, "browser bitrate below floor at q={q}");
+            assert!(
+                bps <= quality_to_bitrate_bps(q),
+                "browser bitrate exceeded device curve at q={q}"
             );
+            prev = bps;
         }
     }
 

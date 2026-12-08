@@ -135,7 +135,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
 ### `horizon-netsim`
 
 - The `horizon-netsim` crate owns the canonical network impairment profile table
-  (`clean`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`) and the
+  (`clean`, `mid-haul`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`) and the
   userspace TCP link simulator (`LinkProxy` library and `horizon-netsim` CLI),
   with `#![forbid(unsafe_code)]` and no UI, PTY, or protocol dependencies.
   `src/profile.rs` holds the single source of truth for profile parameters,
