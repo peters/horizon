@@ -189,15 +189,17 @@ impl Drop for CloneJob {
     }
 }
 
-struct CreatedDestinationGuard {
+/// Records whether this job made the destination folder, so a failed or cancelled job removes
+/// only a folder that it made itself.
+pub(crate) struct CreatedDestinationGuard {
     destination: PathBuf,
-    existed_before: bool,
+    created_by_job: bool,
     expected_parent: Option<PathBuf>,
     expected_name: Option<OsString>,
 }
 
 impl CreatedDestinationGuard {
-    fn capture(destination: &Path) -> Result<Self, CloneError> {
+    pub(crate) fn capture(destination: &Path) -> Result<Self, CloneError> {
         let existed_before = fs::symlink_metadata(destination).is_ok();
         if existed_before {
             match check_destination(destination) {
@@ -214,18 +216,32 @@ impl CreatedDestinationGuard {
             return Err(CloneError::Other(sanitize_clone_error(&error.to_string())));
         }
 
+        // `create_dir` fails if the folder exists, so only one job, and no other process, can
+        // be the one that made it. `git clone` accepts an empty folder as its destination.
+        let created_by_job = if existed_before {
+            false
+        } else {
+            match fs::create_dir(destination) {
+                Ok(()) => true,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    return Err(CloneError::DestinationExists);
+                }
+                Err(error) => return Err(CloneError::Other(sanitize_clone_error(&error.to_string()))),
+            }
+        };
+
         let expected_parent = destination.parent().and_then(|parent| fs::canonicalize(parent).ok());
         let expected_name = destination.file_name().map(std::ffi::OsStr::to_os_string);
         Ok(Self {
             destination: destination.to_path_buf(),
-            existed_before,
+            created_by_job,
             expected_parent,
             expected_name,
         })
     }
 
-    fn cleanup_if_created(&self) {
-        if self.existed_before {
+    pub(crate) fn cleanup_if_created(&self) {
+        if !self.created_by_job {
             return;
         }
         let Ok(meta) = fs::symlink_metadata(&self.destination) else {

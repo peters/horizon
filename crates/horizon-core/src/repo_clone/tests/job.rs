@@ -104,6 +104,29 @@ fn classifies_an_error_that_comes_after_many_progress_lines() {
 }
 
 #[test]
+fn only_the_job_that_made_the_destination_removes_it() {
+    use crate::repo_clone::job::CreatedDestinationGuard;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let destination = dir.path().join("web");
+
+    let first = CreatedDestinationGuard::capture(&destination).expect("first job");
+    assert!(destination.is_dir(), "the first job makes the folder");
+    let second = CreatedDestinationGuard::capture(&destination).expect("second job sees an empty folder");
+
+    second.cleanup_if_created();
+    assert!(destination.is_dir(), "a job that did not make the folder leaves it");
+    first.cleanup_if_created();
+    assert!(!destination.exists(), "the job that made the folder removes it");
+
+    let existing = dir.path().join("existing");
+    fs::create_dir(&existing).expect("existing folder");
+    let guard = CreatedDestinationGuard::capture(&existing).expect("empty folder is accepted");
+    guard.cleanup_if_created();
+    assert!(existing.is_dir(), "a folder from before the job stays");
+}
+
+#[test]
 fn batch_mode_ssh_is_used_only_when_the_person_chose_no_ssh_command() {
     use std::ffi::OsString;
 

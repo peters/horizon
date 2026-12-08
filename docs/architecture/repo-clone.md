@@ -71,8 +71,10 @@ UI thread.
 - **Sanitized errors and safe cleanup.** Clone error text has escape sequences
   and control characters stripped, credentialed URLs redacted, and length
   capped. Cancel, drop, and mid-clone failure remove the destination folder
-  only when this job created it. A folder that existed before the job is never
-  removed.
+  only when this job created it. The job makes the folder itself before it
+  starts the clone, with a call that fails if the folder exists, so two jobs or
+  another process cannot both own one folder. A folder that existed before the
+  job is never removed.
 - **Stall reporting without an overall clone timeout.** Clones have no total
   time limit. If no output arrives for the stall window (120 s by default), the
   job emits `CloneEvent::Stalled` and keeps running.
