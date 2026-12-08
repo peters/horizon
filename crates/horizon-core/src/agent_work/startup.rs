@@ -143,6 +143,7 @@ impl WorkLaunch<'_> {
         plan.wake =
             restart_wake && plan.seed.is_none() && plan.state.reason.is_none() && wakes_after_restart(self, is_restore);
         plan.owner = self.attach(owned.as_deref(), args, env);
+        mark_restored_session(self, is_restore, plan.owner.is_some(), env);
         plan.state.own_process(args, owned.as_deref());
         plan.seed_if_attached(plan.owner.is_some() && self.continues_work(), args);
         plan
@@ -195,6 +196,25 @@ impl StartupPlan {
 /// as a resume brief.
 fn wakes_after_restart(launch: &WorkLaunch<'_>, is_restore: bool) -> bool {
     is_restore && launch.session_id.is_some() && launch.continues_work()
+}
+
+/// Marks a restored Claude Code or Codex launch with the session ID that it
+/// resumes so its `SessionStart` hook can add
+/// [`crate::restart_drain::RESTART_CONTEXT`] one time without depending on the
+/// work-continuation opt-in.
+fn mark_restored_session(
+    launch: &WorkLaunch<'_>,
+    is_restore: bool,
+    attached: bool,
+    env: &mut std::collections::HashMap<String, String>,
+) {
+    if attached
+        && is_restore
+        && matches!(launch.kind, PanelKind::Claude | PanelKind::Codex)
+        && let Some(session_id) = launch.session_id.filter(|id| !id.is_empty())
+    {
+        env.insert(super::WORK_RESTORED_SESSION_ENV.to_owned(), session_id.to_owned());
+    }
 }
 
 fn inspect(launch: &WorkLaunch<'_>) -> Option<(RestartDecision, Option<String>)> {

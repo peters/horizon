@@ -289,6 +289,26 @@ untrusted input.
   in the first 180 seconds. `still_working` must be a part of `panels`, and a list of an earlier
   build without it reads as empty. The
   home gives up after 180 seconds.
+- **Restored Claude Code and Codex launches get a one-time restart context
+  without starting a turn.** `WORK_ENV_KEYS` clears
+  `HORIZON_WORK_RESTORED_SESSION` to an empty string on every panel before
+  launch, so nested launches cannot inherit it. Only `WorkLaunch::start_after_restart`
+  (`crates/horizon-core/src/agent_work/startup.rs`) sets
+  `HORIZON_WORK_RESTORED_SESSION` to the resumed session ID, and only when
+  `is_restore` is true, the panel kind is `Claude` or `Codex`, a non-empty
+  session ID is present, and `WorkLaunch::attach` registered an owner. In
+  `HookContext::restart_context` (`crates/horizon-ui/src/agent_work_hook.rs`),
+  the hook treats `SessionStart` input (`session_id`, `source`) as untrusted
+  and gives the fixed ASCII `RESTART_CONTEXT`
+  (`crates/horizon-core/src/restart_drain.rs`) only for `Claude` or `Codex`
+  when `source` is `"resume"`, `session_id` equals
+  `HORIZON_WORK_RESTORED_SESSION`, and `WorkStore::claim_restart_context`
+  (`crates/horizon-core/src/agent_work/store.rs`) atomically creates
+  `<horizon_root>/agent-work/health/<panel>/<owner>.restored` with `create_new`
+  and mode `0600` in the `0700` panel health folder. A read or claim error
+  gives no output and never changes the work record or health marker.
+  `prune_health` removes earlier `.restored` markers on the next launch, and
+  `WorkStore::forget` removes them when the panel closes.
 - **No UI-thread file I/O.** `AttentionWorker` in
   `crates/horizon-ui/src/app/attention.rs` runs `poll_watched_agent_panels` at
   most every `500` ms, runs pre-restart session checks, and runs
