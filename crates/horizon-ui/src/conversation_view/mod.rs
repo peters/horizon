@@ -9,6 +9,8 @@ mod blocks;
 mod cache;
 mod code;
 mod embed;
+pub mod image_budget;
+pub mod image_cache;
 mod inline;
 mod question;
 pub mod style;
@@ -20,6 +22,10 @@ mod virtual_list;
 mod contract_tests;
 #[cfg(test)]
 mod hit_test_tests;
+#[cfg(test)]
+mod image_cache_fixed_point_tests;
+#[cfg(test)]
+mod image_cache_tests;
 #[cfg(test)]
 mod tests;
 
@@ -98,6 +104,9 @@ pub struct ConversationViewOutput {
 
 /// Extension point for painting [`Embed`] blocks (for example decoded images).
 pub trait EmbedPainter {
+    /// Called once at the start of each conversation frame before visible blocks render.
+    fn begin_frame(&mut self, _ctx: &egui::Context) {}
+
     /// Paint `embed` inside `ui` with at most `max_width` logical points.
     fn paint_embed(
         &mut self,
@@ -107,6 +116,9 @@ pub trait EmbedPainter {
         max_width: f32,
         metrics: &ConversationMetrics,
     ) -> Option<ConversationAction>;
+
+    /// Called once at the end of each conversation frame after visible blocks render.
+    fn end_frame(&mut self) {}
 }
 
 /// Default embed painter that reserves aspect-correct space and displays fallback text.
@@ -174,6 +186,8 @@ pub struct ConversationView {
     virtual_list: VirtualListState,
     toggled_tool_runs: HashSet<BlockId>,
     frame_counter: u64,
+    last_embed_check_revision: u64,
+    last_doc_has_embeds: bool,
     #[cfg(test)]
     last_layout: LastLayoutSnapshot,
 }
@@ -200,9 +214,21 @@ impl ConversationView {
             virtual_list: VirtualListState::default(),
             toggled_tool_runs: HashSet::new(),
             frame_counter: 0,
+            last_embed_check_revision: 0,
+            last_doc_has_embeds: false,
             #[cfg(test)]
             last_layout: LastLayoutSnapshot::default(),
         }
+    }
+
+    /// Return whether `doc` contains any embed nodes, caching the result per
+    /// `doc.revision` so idle frames do O(1) work with zero allocations.
+    pub fn document_has_embeds(&mut self, doc: &ConversationDocument) -> bool {
+        if self.last_embed_check_revision != doc.revision {
+            self.last_embed_check_revision = doc.revision;
+            self.last_doc_has_embeds = doc.has_embeds();
+        }
+        self.last_doc_has_embeds
     }
 
     #[cfg(test)]
@@ -325,6 +351,7 @@ impl ConversationView {
         self.virtual_list.sync_viewport_height(viewport_height);
         let scroll_override = self.virtual_list.take_scroll_override(viewport_height, content_pad_y);
 
+        embed_painter.begin_frame(ui.ctx());
         let scroll_out = ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(scroll_rect)
@@ -361,6 +388,7 @@ impl ConversationView {
                 })
             },
         );
+        embed_painter.end_frame();
 
         self.apply_tool_run_toggles(&actions);
         self.virtual_list.flush_offsets(metrics.block_gap);

@@ -325,7 +325,13 @@ impl HorizonApp {
             return false;
         };
 
-        self.paste_native_text_into_terminal(panel_id, &payload, focus)
+        let pasted = self.paste_native_text_into_terminal(panel_id, &payload, focus);
+        if pasted && let Some(panel) = self.board.panel_mut(panel_id) {
+            for file in dropped {
+                panel.record_attached_file(file.path().to_path_buf());
+            }
+        }
+        pasted
     }
 
     pub(super) fn paste_native_text_into_terminal(&mut self, panel_id: PanelId, payload: &str, focus: bool) -> bool {

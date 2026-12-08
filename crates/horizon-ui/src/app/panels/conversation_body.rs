@@ -2,17 +2,30 @@
 //!
 //! Feeds the panel's [`horizon_core::ConversationSource`] on the shared worker,
 //! renders [`crate::conversation_view::ConversationView`] above the mounted
-//! [`crate::conversation_composer`] widget, keeps the underlying PTY resized,
-//! and returns pure-data [`ComposerAction`]s for execution outside paint.
+//! [`crate::conversation_composer`] widget, lazily attaches a per-panel
+//! [`ConversationImageCache`] backed by the application's shared
+//! [`ConversationImageWorker`] only when the document contains embeds, keeps
+//! the underlying PTY resized, routes link clicks, code copies, and embed opens
+//! through the application's existing paths, and returns pure-data
+//! [`ComposerAction`]s for execution outside paint.
 
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use egui::{Align, Layout, PointerButton, Rect, Ui, UiBuilder, pos2};
-use horizon_conversation::ComposerAction;
-use horizon_core::{ConversationWorker, Panel, PanelAgentState, RepaintHook, active_question, derive_agent_state};
+use horizon_conversation::{ComposerAction, ConversationDocument};
+use horizon_core::conversation_assets::{ConversationImageWorker, panel_conversation_asset_roots};
+use horizon_core::{
+    ConversationWorker, Panel, PanelAgentState, PanelId, PanelView, RepaintHook, active_question, derive_agent_state,
+};
 
+use super::super::HorizonApp;
 use crate::conversation_composer::{self, ComposerProps, ComposerWidgetState};
+use crate::conversation_view::image_cache::ConversationImageCache;
 use crate::conversation_view::{ConversationAction, ConversationView, ConversationViewOptions};
 use crate::terminal_widget::{TerminalKeyboardContext, TerminalView, open_terminal_target};
 
@@ -26,6 +39,141 @@ const COMPOSER_BOTTOM_MARGIN: f32 = 12.0;
 const COMPOSER_TOP_GAP: f32 = 4.0;
 /// Maximum reading/composer column width matching the design (`720 + 24`).
 const COMPOSER_MAX_OUTER_WIDTH: f32 = 744.0;
+
+/// Shared callback that opens a resolver-approved local file path with the OS viewer.
+pub(crate) type ConversationEmbedOpener = Arc<dyn Fn(&Path) + Send + Sync>;
+
+/// Default embed opener using the application's non-blocking system opener.
+pub(crate) fn default_conversation_embed_opener() -> ConversationEmbedOpener {
+    Arc::new(|path: &Path| {
+        let target = path.to_string_lossy();
+        if let Err(error) = horizon_core::open_url(&target) {
+            tracing::warn!(%error, path = %target, "failed to open conversation embed");
+        }
+    })
+}
+
+/// Per-panel image texture cache and root-sync metadata.
+///
+/// Created lazily only for panels whose active [`ConversationDocument`] contains
+/// at least one embed. Dropping this state cancels all in-flight worker jobs and
+/// releases every uploaded GPU texture.
+pub(crate) struct PanelConversationImageCache {
+    cache: ConversationImageCache,
+    #[cfg(test)]
+    worker_repaint_requests: Arc<AtomicU64>,
+    last_doc_revision: u64,
+    last_attached_version: u64,
+    last_launch_cwd: Option<PathBuf>,
+    last_rendered_frame: u64,
+}
+
+impl PanelConversationImageCache {
+    fn new(
+        panel: &Panel,
+        doc: &ConversationDocument,
+        worker: &ConversationImageWorker,
+        repaint_hook: &RepaintHook,
+        frame_index: u64,
+    ) -> Self {
+        let roots = panel_conversation_asset_roots(panel, doc);
+        #[cfg(test)]
+        let (worker_repaint_requests, hook) = {
+            let worker_repaint_requests = Arc::new(AtomicU64::new(0));
+            let counter = Arc::clone(&worker_repaint_requests);
+            let inner_hook = Arc::clone(repaint_hook);
+            let counted_hook: RepaintHook = Arc::new(move || {
+                counter.fetch_add(1, Ordering::Relaxed);
+                inner_hook();
+            });
+            (worker_repaint_requests, counted_hook)
+        };
+        #[cfg(not(test))]
+        let hook = Arc::clone(repaint_hook);
+        let client = worker.client(Some(hook));
+        Self {
+            cache: ConversationImageCache::with_shared_worker(roots, client),
+            #[cfg(test)]
+            worker_repaint_requests,
+            last_doc_revision: doc.revision,
+            last_attached_version: panel.attached_files_version(),
+            last_launch_cwd: panel.launch_cwd.clone(),
+            last_rendered_frame: frame_index,
+        }
+    }
+
+    fn sync_roots_if_changed(&mut self, panel: &Panel, doc: &ConversationDocument) {
+        let attached_version = panel.attached_files_version();
+        if self.last_doc_revision == doc.revision
+            && self.last_attached_version == attached_version
+            && self.last_launch_cwd == panel.launch_cwd
+        {
+            return;
+        }
+        self.last_doc_revision = doc.revision;
+        self.last_attached_version = attached_version;
+        self.last_launch_cwd.clone_from(&panel.launch_cwd);
+        let roots = panel_conversation_asset_roots(panel, doc);
+        self.cache.set_roots(roots);
+    }
+
+    pub(crate) const fn is_rendered_in(&self, frame_index: u64) -> bool {
+        self.last_rendered_frame == frame_index
+    }
+
+    pub(crate) fn mark_offscreen(&mut self) {
+        self.cache.mark_offscreen();
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn cache(&self) -> &ConversationImageCache {
+        &self.cache
+    }
+
+    #[cfg(test)]
+    pub(crate) fn total_repaint_requests(&self) -> u64 {
+        self.cache
+            .stats()
+            .repaint_requests
+            .saturating_add(self.worker_repaint_requests.load(Ordering::Relaxed))
+    }
+}
+
+impl HorizonApp {
+    /// Reconcile per-panel conversation image caches after all viewports have rendered.
+    ///
+    /// - When `features.conversation_view` is off, drops every cache immediately.
+    /// - When a panel no longer exists or switched to Terminal view, drops its cache.
+    /// - When a panel is still in Conversation view but was not rendered this frame
+    ///   (for example moved off-screen or hidden), releases its GPU textures and
+    ///   cancels in-flight worker jobs while retaining probed dimensions.
+    pub(in crate::app) fn reconcile_conversation_image_caches(&mut self) {
+        if self.panel_render_caches.conversation_image_caches.is_empty() {
+            return;
+        }
+        if !self.template_config.features.conversation_view {
+            self.panel_render_caches.conversation_image_caches.clear();
+            return;
+        }
+        let frame_index = self.panel_render_caches.conversation_frame_index;
+        let board = &self.board;
+        self.panel_render_caches
+            .conversation_image_caches
+            .retain(|panel_id, state| {
+                if state.is_rendered_in(frame_index) {
+                    return true;
+                }
+                let still_conversation = board
+                    .panel(*panel_id)
+                    .is_some_and(|panel| panel.effective_view(true) == PanelView::Conversation);
+                if !still_conversation {
+                    return false;
+                }
+                state.mark_offscreen();
+                true
+            });
+    }
+}
 
 /// Result of attempting to render an agent panel's conversation body.
 #[derive(Clone, Debug)]
@@ -42,7 +190,7 @@ pub(super) enum ConversationBodyOutcome {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "panel body integration receives explicit terminal, worker, composer, and keyboard context without borrowing HorizonApp"
+    reason = "panel body integration receives explicit terminal, worker, composer, image cache, and keyboard context without borrowing HorizonApp"
 )]
 #[profiling::function]
 pub(super) fn show_conversation_body(
@@ -54,7 +202,11 @@ pub(super) fn show_conversation_body(
     composer: &mut ComposerWidgetState,
     file_drop_hovered: bool,
     worker: &ConversationWorker,
+    image_caches: &mut HashMap<PanelId, PanelConversationImageCache>,
+    image_worker: &ConversationImageWorker,
+    embed_opener: &ConversationEmbedOpener,
     repaint_hook: &RepaintHook,
+    frame_index: u64,
     terminal_scrollbar_bottom_clearance: f32,
     terminal_resize_locked: bool,
     keyboard: TerminalKeyboardContext<'_>,
@@ -102,20 +254,27 @@ pub(super) fn show_conversation_body(
         composer.request_focus();
     }
 
+    let conv_options = ConversationViewOptions {
+        hide_trailing_question: question.is_some(),
+        ..ConversationViewOptions::default()
+    };
     let conv_output = ui
         .scope_builder(
             UiBuilder::new()
                 .max_rect(conv_rect)
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
-                conversation_view.show(
-                    ui,
-                    &doc,
-                    ConversationViewOptions {
-                        hide_trailing_question: question.is_some(),
-                        ..ConversationViewOptions::default()
-                    },
-                )
+                if conversation_view.document_has_embeds(&doc) {
+                    let img_state = image_caches.entry(panel.id).or_insert_with(|| {
+                        PanelConversationImageCache::new(panel, &doc, image_worker, repaint_hook, frame_index)
+                    });
+                    img_state.sync_roots_if_changed(panel, &doc);
+                    img_state.last_rendered_frame = frame_index;
+                    conversation_view.show_with_embed_painter(ui, &doc, conv_options, &mut img_state.cache)
+                } else {
+                    image_caches.remove(&panel.id);
+                    conversation_view.show(ui, &doc, conv_options)
+                }
             },
         )
         .inner;
@@ -124,9 +283,14 @@ pub(super) fn show_conversation_body(
         match action {
             ConversationAction::LinkClicked(url) => open_terminal_target(ui.ctx(), panel, &url),
             ConversationAction::CopyCode { text, .. } => ui.ctx().copy_text(text),
-            ConversationAction::ToolRunToggled { .. }
-            | ConversationAction::QuestionOptionChosen { .. }
-            | ConversationAction::EmbedOpenRequested { .. } => {}
+            ConversationAction::EmbedOpenRequested { asset, .. } => {
+                let roots = image_caches.get(&panel.id).map_or_else(
+                    || panel_conversation_asset_roots(panel, &doc),
+                    |s| s.cache.roots().clone(),
+                );
+                let _ = image_worker.open_asset(asset, roots, Arc::clone(embed_opener));
+            }
+            ConversationAction::ToolRunToggled { .. } | ConversationAction::QuestionOptionChosen { .. } => {}
         }
     }
 

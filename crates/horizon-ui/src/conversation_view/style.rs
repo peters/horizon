@@ -216,16 +216,34 @@ impl ConversationMetrics {
         Stroke::new(1.0, theme::blend(theme::BORDER_SUBTLE(), theme::ACCENT(), 0.55))
     }
 
+    /// Compute `(box_height, fitted_image_size)` for an image embed inside `max_width`.
+    ///
+    /// Preserves exact aspect ratio, never upscales beyond 1:1 logical pixels, caps
+    /// height at `MAX_EMBED_IMAGE_HEIGHT * zoom`, and returns identical `box_height`
+    /// before and after pixels arrive when dimensions are known.
+    #[must_use]
+    pub fn embed_image_box_size(&self, width: u32, height: u32, max_width: f32) -> (f32, egui::Vec2) {
+        let max_h = MAX_EMBED_IMAGE_HEIGHT * self.zoom;
+        let min_h = 64.0 * self.zoom;
+        if width > 0 && height > 0 && max_width > 1.0 {
+            let w = f64::from(width);
+            let h = f64::from(height);
+            let scale = (f64::from(max_width) / w).min(f64::from(max_h) / h).min(1.0);
+            #[allow(clippy::cast_possible_truncation)]
+            let img_w = (w * scale).max(1.0) as f32;
+            #[allow(clippy::cast_possible_truncation)]
+            let img_h = (h * scale).max(1.0) as f32;
+            let box_h = img_h.clamp(min_h, max_h);
+            (box_h, egui::Vec2::new(img_w, img_h))
+        } else {
+            let h = DEFAULT_EMBED_IMAGE_HEIGHT * self.zoom;
+            (h, egui::Vec2::new(max_width.max(1.0), h))
+        }
+    }
+
     #[must_use]
     pub fn embed_placeholder_height(&self, width: u32, height: u32, max_width: f32) -> f32 {
-        if width > 0 && height > 0 && max_width > 1.0 {
-            let aspect = f64::from(height) / f64::from(width);
-            #[allow(clippy::cast_possible_truncation)]
-            let scaled = (f64::from(max_width) * aspect) as f32;
-            scaled.clamp(64.0 * self.zoom, MAX_EMBED_IMAGE_HEIGHT * self.zoom)
-        } else {
-            DEFAULT_EMBED_IMAGE_HEIGHT * self.zoom
-        }
+        self.embed_image_box_size(width, height, max_width).0
     }
 
     /// Map a [`TokenClass`] to the active theme's terminal syntax palette color.

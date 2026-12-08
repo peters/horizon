@@ -278,6 +278,7 @@ fn streaming_update_only_relayouts_changed_tail_block() {
             .collect(),
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
 
     // Warm up two frames so scroll and heights settle.
@@ -327,6 +328,7 @@ fn layout_cache_enforces_capacity_bound_with_eviction() {
             .collect(),
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
 
     let _ = run_frame(&ctx, Vec2::new(900.0, 900.0), &mut view, &doc, options);
@@ -353,6 +355,7 @@ fn tail_follow_tracks_scroll_and_jump_to_latest() {
             .collect(),
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
 
     // Starts following the tail.
@@ -396,6 +399,7 @@ fn scroll_position_compensates_when_block_above_viewport_grows() {
             .collect(),
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
 
     let mut list = VirtualListState::default();
@@ -550,6 +554,7 @@ fn malicious_and_adversarial_content_renders_without_panic() {
         ],
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
 
     let out = run_frame(&ctx, Vec2::new(900.0, 800.0), &mut view, &doc, options);

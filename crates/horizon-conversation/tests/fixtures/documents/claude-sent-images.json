@@ -62,5 +62,9 @@
     }
   ],
   "status": null,
-  "revision": 1
+  "revision": 1,
+  "agent_sent_files": [
+    "~/work/out/wide-and-narrow.png",
+    "~/work/out/day-conversation.png"
+  ]
 }

@@ -21,6 +21,9 @@ pub(super) use brief_chrome::PanelBriefGalleyCache;
 #[cfg(test)]
 pub(in crate::app) use brief_chrome::PromptDispatchTarget;
 mod conversation_body;
+pub(crate) use conversation_body::{
+    ConversationEmbedOpener, PanelConversationImageCache, default_conversation_embed_opener,
+};
 mod layout;
 #[cfg(test)]
 use layout::clip_screen_rect_to_canvas;
@@ -558,10 +561,14 @@ impl HorizonApp {
                         let terminal_grid_cache = &mut self.panel_render_caches.terminal_grid_cache;
                         let conversation_views = &mut self.panel_render_caches.conversation_views;
                         let conversation_composers = &mut self.panel_render_caches.conversation_composers;
+                        let conversation_image_caches = &mut self.panel_render_caches.conversation_image_caches;
+                        let conversation_frame_index = self.panel_render_caches.conversation_frame_index;
                         let browser_ui_state = &mut self.panel_render_caches.browser_ui_state;
                         let device_ui_state = &mut self.panel_render_caches.device_ui_state;
                         let terminal_selection_drag = &mut self.terminal_selection_drag;
                         let conversation_worker = &self.conversation_worker;
+                        let conversation_image_worker = &self.conversation_image_worker;
+                        let conversation_embed_opener = &self.conversation_embed_opener;
                         if let Some(panel) = board.panel_mut(panel_id) {
                             let grid_cache = if panel.terminal().is_some() {
                                 Some(terminal_grid_cache.entry(panel_id).or_default())
@@ -584,8 +591,12 @@ impl HorizonApp {
                                         composer: conversation_composers.entry(panel_id).or_default(),
                                         file_drop_hovered,
                                         worker: conversation_worker,
+                                        image_caches: conversation_image_caches,
+                                        image_worker: conversation_image_worker,
+                                        embed_opener: conversation_embed_opener,
                                         repaint_hook,
                                         pending_actions: &mut pending_composer_actions,
+                                        frame_index: conversation_frame_index,
                                     }
                                 })
                             });
@@ -653,6 +664,8 @@ impl HorizonApp {
 
 #[cfg(test)]
 mod conversation_composer_tests;
+#[cfg(test)]
+mod conversation_image_tests;
 #[cfg(test)]
 mod conversation_tests;
 #[cfg(test)]

@@ -1,7 +1,9 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use egui::{Align, Layout, UiBuilder};
 use horizon_conversation::ComposerAction;
+use horizon_core::conversation_assets::ConversationImageWorker;
 use horizon_core::{
     AppShortcuts, ConversationWorker, Panel, PanelAgentState, PanelId, PanelKind, PanelView, RepaintHook,
     ShortcutBinding, Terminal,
@@ -18,7 +20,9 @@ use crate::theme;
 
 use super::super::HorizonApp;
 use super::super::shortcut_inventory::{global_shortcut_bindings, ssh_reconnect_shortcut_conflicts};
-use super::conversation_body::{ConversationBodyOutcome, show_conversation_body};
+use super::conversation_body::{
+    ConversationBodyOutcome, ConversationEmbedOpener, PanelConversationImageCache, show_conversation_body,
+};
 use super::layout::panel_content_layout;
 use super::session_rebind::session_picker_panel;
 
@@ -58,8 +62,12 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) composer: &'a mut ComposerWidgetState,
     pub(super) file_drop_hovered: bool,
     pub(super) worker: &'a ConversationWorker,
+    pub(super) image_caches: &'a mut HashMap<PanelId, PanelConversationImageCache>,
+    pub(super) image_worker: &'a ConversationImageWorker,
+    pub(super) embed_opener: &'a ConversationEmbedOpener,
     pub(super) repaint_hook: &'a RepaintHook,
     pub(super) pending_actions: &'a mut Option<PendingComposerFrameActions>,
+    pub(super) frame_index: u64,
 }
 
 fn show_sync_placeholder_body(ui: &mut egui::Ui, panel_name: &str, placeholder: &horizon_core::SyncPlaceholderState) {
@@ -136,7 +144,11 @@ pub(super) fn show_panel_body_contents(
                     conv.composer,
                     conv.file_drop_hovered,
                     conv.worker,
+                    conv.image_caches,
+                    conv.image_worker,
+                    conv.embed_opener,
                     conv.repaint_hook,
+                    conv.frame_index,
                     body_context.terminal_scrollbar_bottom_clearance,
                     body_context.terminal_resize_locked,
                     TerminalKeyboardContext {
@@ -303,6 +315,10 @@ impl HorizonApp {
                             };
                             let device_state = (panel.kind == PanelKind::Device && panel.device().is_some())
                                 .then(|| self.panel_render_caches.device_ui_state.entry(panel_id).or_default());
+                            let conversation_frame_index = self.panel_render_caches.conversation_frame_index;
+                            let conversation_image_caches = &mut self.panel_render_caches.conversation_image_caches;
+                            let conversation_image_worker = &self.conversation_image_worker;
+                            let conversation_embed_opener = &self.conversation_embed_opener;
                             let conversation = conversation_repaint.as_ref().and_then(|repaint_hook| {
                                 (panel.effective_view(true) == PanelView::Conversation).then(|| {
                                     ConversationBodyContext {
@@ -318,8 +334,12 @@ impl HorizonApp {
                                             .or_default(),
                                         file_drop_hovered,
                                         worker: &self.conversation_worker,
+                                        image_caches: conversation_image_caches,
+                                        image_worker: conversation_image_worker,
+                                        embed_opener: conversation_embed_opener,
                                         repaint_hook,
                                         pending_actions: &mut pending_composer_actions,
+                                        frame_index: conversation_frame_index,
                                     }
                                 })
                             });

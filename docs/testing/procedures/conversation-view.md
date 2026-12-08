@@ -229,12 +229,35 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Record the network of the candidate (`ss -tnp` before and after, or the
   fixture network namespace with no route). Result: no request to that
   address.
+- **CV-44** Run the standalone image gallery in dark and light themes and at
+  150 % zoom with a 4096x4096 image next to other images:
+  `cargo run --release -p horizon-ui --example conversation_gallery -- --images-demo --theme dark --width 1280 --height 960`,
+  `--theme light`, `--images-demo --theme dark --zoom 1.5 --width 1280 --height 960 --scroll-y 2450`,
+  `--bench-images-20`, and `--bench-images-30`. Result: two agent-sent
+  pictures in one answer outside the working directory, plus wide, tall, tiny,
+  4096x4096 huge, downscaled huge, and ten-in-one-message images render at the
+  correct aspect ratio with rounded top corners, file name, and **Open** and
+  settle without flicker; missing and refused paths show the same compact
+  unavailable text without **Open**; unknown kinds show the file name and
+  **Open**; `--bench-images-20` and `--bench-images-30` average less than 0.5 ms
+  per frame.
 - **CV-45** Run the automated checks of the file rule and the picture decode:
   `cargo nextest run -p horizon-core -- conversation_assets picture`.
   Result: all tests pass. A file inside an allowed source resolves. A path
   with `..`, a symbolic link out of its source, a named pipe, a network
   address and a file above the size limit are refused. A refused path gives
   the same text when the file is there and when it is not.
+- **CV-46** Start the candidate binary on an isolated desktop with
+  `features.conversation_view` on and an agent panel running
+  `scripts/conversation-smoke/replay_fixture.py --fixture scripts/conversation-smoke/fixtures/claude-images.txt`
+  in dark and light themes at wide and narrow panel widths. Switch the panel
+  between **Conversation** and **Terminal** with the title bar control.
+  Result: the Markdown picture in the panel folder and the agent sent-file
+  picture outside the folder render with rounded top corners, dimensions, and
+  **Open**; the missing file and the refused path show the same `Image
+  unavailable` row without **Open**; the unknown-kind PDF shows its file name
+  and **Open**; switching to **Terminal** shows the raw terminal and releases
+  image textures, and switching back to **Conversation** restores the pictures.
 
 ### 6.6 Performance
 

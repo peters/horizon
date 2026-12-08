@@ -240,6 +240,7 @@ fn renderer_rejects_every_disallowed_link_class_on_hover_and_click() {
             }],
             status: None,
             revision: 1,
+            agent_sent_files: Vec::new(),
         };
         let mut h = HitHarness {
             ctx: &ctx,
@@ -264,6 +265,7 @@ fn renderer_rejects_every_disallowed_link_class_on_hover_and_click() {
         }],
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -295,6 +297,7 @@ fn link_hit_test_matches_exact_glyph_bounds_for_hover_and_click() {
         }],
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -345,6 +348,7 @@ fn wrapped_link_hit_test_spans_two_rows_without_bleeding_into_neighbors() {
         }],
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -403,6 +407,7 @@ fn table_cell_and_list_item_link_hit_tests_are_exact() {
         }],
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -441,6 +446,7 @@ fn code_copy_button_hit_test_respects_edges() {
         }],
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -492,6 +498,7 @@ fn tool_run_pill_hit_test_does_not_bleed_outside_pill() {
         }],
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -559,6 +566,7 @@ fn question_option_hit_test_separates_neighbors_and_gap() {
         }],
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -626,6 +634,7 @@ fn embed_open_hit_test_is_scoped_to_open_control() {
         ],
         status: None,
         revision: 1,
+        agent_sent_files: Vec::new(),
     };
     let mut h = HitHarness {
         ctx: &ctx,
@@ -685,6 +694,7 @@ fn jump_to_live_hit_test_respects_edges_and_shadows_underlying_links() {
         blocks,
         status: None,
         revision: 1,
+        ..ConversationDocument::default()
     };
     let mut h = HitHarness {
         ctx: &ctx,

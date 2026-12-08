@@ -157,6 +157,7 @@ fn rich_document() -> ConversationDocument {
             },
             sample_question_block(),
         ],
+        agent_sent_files: Vec::new(),
     }
 }
 
@@ -393,6 +394,7 @@ fn conversation_full_splits_across_chunks_and_oversized_delta_falls_back() {
             text: "Streaming".into(),
         }),
         revision: 3,
+        agent_sent_files: Vec::new(),
     };
 
     let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 4, &doc).expect("chunked full");
@@ -923,6 +925,7 @@ fn small_paragraph_doc(block_count: usize) -> ConversationDocument {
         blocks,
         status: Some(StatusLine { text: "Ready".into() }),
         revision: 11,
+        agent_sent_files: Vec::new(),
     }
 }
 
@@ -995,6 +998,7 @@ fn conversation_full_chunk_boundaries_exact_at_size_limit() {
             text: "Boundary".into(),
         }),
         revision: 5,
+        agent_sent_files: Vec::new(),
     };
 
     // Base length >= 16_384 keeps protobuf length varints at a fixed 3 bytes when adjusting.
@@ -1037,6 +1041,7 @@ fn conversation_full_chunk_boundaries_exact_at_size_limit() {
         }],
         status: None,
         revision: 6,
+        agent_sent_files: Vec::new(),
     };
     let solo_probe =
         conversation_full_chunks_from_document("n1", "p1", 1, &make_solo_block_doc(100_000)).expect("solo probe");
@@ -1068,6 +1073,7 @@ fn conversation_full_chunk_boundaries_exact_at_size_limit() {
         blocks: large_blocks,
         status: None,
         revision: 7,
+        agent_sent_files: Vec::new(),
     };
     assert!(matches!(
         conversation_full_chunks_from_document("n1", "p1", 1, &too_many_chunks_doc),
@@ -1126,6 +1132,7 @@ fn three_chunk_doc_and_chunks() -> (ConversationDocument, Vec<ConversationFull>)
             .collect(),
         status: Some(StatusLine { text: "Done".into() }),
         revision: 9,
+        agent_sent_files: Vec::new(),
     };
     let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 3, &doc).expect("pack");
     assert_eq!(chunks.len(), 3);

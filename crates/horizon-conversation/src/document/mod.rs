@@ -47,13 +47,14 @@ fn build_from_raw_with_kind(
     previous: Option<&ConversationDocument>,
 ) -> ConversationDocument {
     if !raw.has_conversation_form {
-        let revision = next_revision(previous, false, &[], None);
+        let revision = next_revision(previous, false, &[], None, &[]);
         return ConversationDocumentBuilder::new(revision)
             .has_conversation_form(false)
             .build();
     }
 
     let blocks = convert_blocks(kind, raw);
+    let agent_sent_files = embeds::collect_agent_sent_files(raw);
     let status = raw.status.as_ref().and_then(|st| {
         let trimmed = st.text.trim();
         if trimmed.is_empty() {
@@ -65,8 +66,10 @@ fn build_from_raw_with_kind(
         }
     });
 
-    let revision = next_revision(previous, true, &blocks, status.as_ref());
-    let mut builder = ConversationDocumentBuilder::new(revision).has_conversation_form(true);
+    let revision = next_revision(previous, true, &blocks, status.as_ref(), &agent_sent_files);
+    let mut builder = ConversationDocumentBuilder::new(revision)
+        .has_conversation_form(true)
+        .agent_sent_files(agent_sent_files);
     if let Some(status_line) = status {
         if let Ok(updated) = builder.status(status_line) {
             builder = updated;
@@ -94,13 +97,15 @@ fn next_revision(
     has_conversation_form: bool,
     blocks: &[Block],
     status: Option<&StatusLine>,
+    agent_sent_files: &[crate::model::AssetRef],
 ) -> u64 {
     match previous {
         None => 1,
         Some(prev) => {
             let unchanged = prev.has_conversation_form == has_conversation_form
                 && prev.blocks == blocks
-                && prev.status.as_ref() == status;
+                && prev.status.as_ref() == status
+                && prev.agent_sent_files == agent_sent_files;
             if unchanged {
                 prev.revision
             } else {
