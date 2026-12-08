@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-netsim/**,crates/horizon-core/src/sync/subscriber/simulated_link.rs,scripts/netsim-profiles.sh,scripts/netsim-shape.sh,scripts/qualify-sync-netem.sh"
+applyTo: "crates/horizon-netsim/**,crates/horizon-core/src/sync/subscriber/simulated_link.rs,crates/horizon-core/src/browser/manifest/sync_sim.rs,crates/horizon-ui/src/mcp/sync_sim_dispatch.rs,crates/horizon-ui/src/app/sync_sim_requests.rs,scripts/netsim-profiles.sh,scripts/netsim-shape.sh,scripts/qualify-sync-netem.sh"
 ---
 
 # Trust boundary of the sync link simulator
@@ -44,6 +44,14 @@ untrusted until validated.
   socket when the session drops the proxy handle. The simulated link stays in
   memory only (never written to disk), clamps durations to `1` minute through
   `8` hours (default `1` hour), and reconnects directly on clear or expiry.
+- **MCP requests validate profile and duration bounds before host dispatch.**
+  `sync_simulated_link` (`crates/horizon-core/src/browser/manifest/sync_sim.rs`,
+  `crates/horizon-ui/src/mcp/sync_sim_dispatch.rs`,
+  `crates/horizon-ui/src/app/sync_sim_requests.rs`) validates canonical profile
+  names and duration bounds (`60..=28800` seconds) before enqueueing a private
+  JSON request (`0600`) to the live Horizon host. The host checks `host_instance`,
+  request deadline, and active away subscriber presence on the UI thread while
+  queue I/O stays on the coordination worker.
 - **Netem scripts validate inputs and arm an automatic clear.**
   `scripts/netsim-shape.sh` validates the interface name against
   `^[a-zA-Z0-9._:-]{1,15}$`, requires a positive integer for
