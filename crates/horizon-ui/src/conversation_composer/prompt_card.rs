@@ -1,0 +1,445 @@
+//! Permission and approval prompt card painted above the conversation composer.
+//!
+//! Displays untrusted terminal command or diff text through the shared mono
+//! text painter (`crate::mono_text`) with control/bidi characters
+//! rendered as visible escapes and never elides the middle of a command.
+
+use egui::scroll_area::ScrollSource;
+use egui::text::{LayoutJob, TextFormat};
+use egui::{
+    Color32, CornerRadius, FontId, Key, Margin, Modifiers, PointerButton, Pos2, Rect, RichText, ScrollArea, Sense,
+    Stroke, StrokeKind, Ui, pos2, vec2,
+};
+use horizon_conversation::{
+    ComposerAction, PermissionPrompt, PermissionPromptCode, PermissionPromptForm, PermissionPromptKind,
+    escape_untrusted_display_text,
+};
+use horizon_core::{CardNoticeTone, plan_permission_option_bytes};
+
+use crate::mono_text::paint_mono_galley;
+use crate::theme;
+use crate::typeface::{self, Weight};
+
+const PROMPT_RADIUS: u8 = 10;
+const CMD_BOX_RADIUS: u8 = 8;
+const BTN_HEIGHT: f32 = 28.0;
+const BTN_RADIUS: u8 = 10;
+const MAX_CODE_BOX_HEIGHT: f32 = 180.0;
+
+/// Render the permission or approval prompt card above the composer.
+pub(super) fn show_permission_card(
+    ui: &mut Ui,
+    id_salt: &str,
+    prompt: &PermissionPrompt,
+    enabled: bool,
+    option_keys_disabled: bool,
+    card_notice: Option<(&str, CardNoticeTone)>,
+    actions: &mut Vec<ComposerAction>,
+) {
+    let yellow = theme::PALETTE_YELLOW();
+    let frame = egui::Frame::new()
+        .fill(theme::blend(theme::BG_ELEVATED(), yellow, 0.08))
+        .stroke(Stroke::new(1.0, theme::alpha(yellow, 153)))
+        .corner_radius(CornerRadius::same(PROMPT_RADIUS))
+        .inner_margin(Margin::symmetric(12, 10));
+
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 8.0;
+
+        show_prompt_header(ui, prompt, yellow);
+
+        if let Some(code) = &prompt.code {
+            show_prompt_code_box(ui, id_salt, code, actions);
+        }
+
+        if let Some(description) = prompt.description.as_deref().filter(|d| !d.trim().is_empty()) {
+            show_prompt_description(ui, description);
+        }
+
+        let form = PermissionPromptForm::from_prompt(prompt);
+        if form == PermissionPromptForm::Unknown {
+            if let Some((notice_text, tone)) = card_notice {
+                paint_card_notice(ui, notice_text, tone);
+            }
+            if show_prompt_button(ui, "Open terminal view", None, true, true) {
+                actions.push(ComposerAction::SwitchToTerminal);
+            }
+            return;
+        }
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+            for (index, opt) in prompt.options.iter().enumerate() {
+                let label = escape_untrusted_display_text(&opt.label);
+                let key = (!option_keys_disabled && !opt.key.is_empty()).then_some(opt.key.as_str());
+                let is_default = opt.is_default || prompt.default_option == Some(index);
+                let option_enabled = enabled && plan_permission_option_bytes(form, Some(prompt), index).is_some();
+                if show_prompt_button(ui, &label, key, is_default, option_enabled) {
+                    actions.push(ComposerAction::AnswerPermission { option: index });
+                }
+            }
+        });
+
+        if let Some((notice_text, tone)) = card_notice {
+            paint_card_notice(ui, notice_text, tone);
+        }
+    });
+}
+
+fn paint_card_notice(ui: &mut Ui, text: &str, tone: CardNoticeTone) {
+    let (size, color) = match tone {
+        CardNoticeTone::Subtle => (11.5, theme::FG_DIM()),
+        CardNoticeTone::Body => (12.0, theme::FG_SOFT()),
+        CardNoticeTone::Warning => (11.5, theme::PALETTE_YELLOW()),
+    };
+    ui.label(RichText::new(text).size(size).color(color));
+}
+
+/// Match a pressed key against the active permission prompt's own option keys
+/// and verify through the merged rule function (`plan_permission_option_bytes`)
+/// that the option is activatable. Never matches Enter, Space, Tab, or arrows.
+pub(super) fn permission_option_for_key(
+    prompt: &PermissionPrompt,
+    key: Key,
+    modifiers: Modifiers,
+) -> Option<(usize, char)> {
+    if modifiers.ctrl || modifiers.alt || modifiers.command || modifiers.mac_cmd {
+        return None;
+    }
+    let ch = key_to_option_char(key, modifiers.shift)?;
+    let form = PermissionPromptForm::from_prompt(prompt);
+    let mut buf = [0u8; 4];
+    let needle: &str = ch.encode_utf8(&mut buf);
+    let index = prompt.options.iter().position(|opt| opt.key == needle)?;
+    plan_permission_option_bytes(form, Some(prompt), index)?;
+    Some((index, ch))
+}
+
+const fn key_to_option_char(key: Key, shift: bool) -> Option<char> {
+    if shift {
+        return match key {
+            Key::A => Some('A'),
+            Key::B => Some('B'),
+            Key::C => Some('C'),
+            Key::D => Some('D'),
+            Key::E => Some('E'),
+            Key::F => Some('F'),
+            Key::G => Some('G'),
+            Key::H => Some('H'),
+            Key::I => Some('I'),
+            Key::J => Some('J'),
+            Key::K => Some('K'),
+            Key::L => Some('L'),
+            Key::M => Some('M'),
+            Key::N => Some('N'),
+            Key::O => Some('O'),
+            Key::P => Some('P'),
+            Key::Q => Some('Q'),
+            Key::R => Some('R'),
+            Key::S => Some('S'),
+            Key::T => Some('T'),
+            Key::U => Some('U'),
+            Key::V => Some('V'),
+            Key::W => Some('W'),
+            Key::X => Some('X'),
+            Key::Y => Some('Y'),
+            Key::Z => Some('Z'),
+            _ => None,
+        };
+    }
+    match key {
+        Key::Num0 => Some('0'),
+        Key::Num1 => Some('1'),
+        Key::Num2 => Some('2'),
+        Key::Num3 => Some('3'),
+        Key::Num4 => Some('4'),
+        Key::Num5 => Some('5'),
+        Key::Num6 => Some('6'),
+        Key::Num7 => Some('7'),
+        Key::Num8 => Some('8'),
+        Key::Num9 => Some('9'),
+        Key::A => Some('a'),
+        Key::B => Some('b'),
+        Key::C => Some('c'),
+        Key::D => Some('d'),
+        Key::E => Some('e'),
+        Key::F => Some('f'),
+        Key::G => Some('g'),
+        Key::H => Some('h'),
+        Key::I => Some('i'),
+        Key::J => Some('j'),
+        Key::K => Some('k'),
+        Key::L => Some('l'),
+        Key::M => Some('m'),
+        Key::N => Some('n'),
+        Key::O => Some('o'),
+        Key::P => Some('p'),
+        Key::Q => Some('q'),
+        Key::R => Some('r'),
+        Key::S => Some('s'),
+        Key::T => Some('t'),
+        Key::U => Some('u'),
+        Key::V => Some('v'),
+        Key::W => Some('w'),
+        Key::X => Some('x'),
+        Key::Y => Some('y'),
+        Key::Z => Some('z'),
+        _ => None,
+    }
+}
+
+fn show_prompt_header(ui: &mut Ui, prompt: &PermissionPrompt, yellow: Color32) {
+    let badge = match prompt.kind {
+        PermissionPromptKind::Command => "Permission",
+        PermissionPromptKind::Edit => "Edit approval",
+        PermissionPromptKind::Plan => "Plan approval",
+        PermissionPromptKind::TrustFolder => "Trust folder",
+        PermissionPromptKind::Tool => "Confirmation",
+        PermissionPromptKind::Unknown => "Unrecognized prompt",
+    };
+
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+        let (mark_rect, _) = ui.allocate_exact_size(vec2(12.0, 14.0), Sense::hover());
+        if ui.is_rect_visible(mark_rect) {
+            paint_needs_mark(ui.painter(), mark_rect.center(), yellow);
+        }
+
+        let badge_job = LayoutJob::single_section(
+            badge.to_owned(),
+            typeface::format(&FontId::proportional(12.5), yellow, Weight::Semibold),
+        );
+        ui.label(badge_job);
+
+        let title = escape_untrusted_display_text(&prompt.title);
+        let subtitle = match prompt.target.as_deref().filter(|t| !t.is_empty()) {
+            Some(target) => {
+                let safe_target = escape_untrusted_display_text(target);
+                if title.contains(&safe_target) {
+                    title
+                } else {
+                    format!("{safe_target} · {title}")
+                }
+            }
+            None => title,
+        };
+        if !subtitle.is_empty() && !subtitle.eq_ignore_ascii_case(badge) {
+            ui.label(RichText::new(subtitle).size(12.5).color(theme::FG_SOFT()));
+        }
+    });
+}
+
+fn show_prompt_description(ui: &mut Ui, description: &str) {
+    let safe_desc = escape_untrusted_display_text(description);
+    let mut job = LayoutJob::default();
+    job.append(
+        "Agent description: ",
+        0.0,
+        typeface::format(&FontId::proportional(12.0), theme::FG_DIM(), Weight::Semibold),
+    );
+    job.append(
+        &safe_desc,
+        0.0,
+        typeface::format(&FontId::proportional(12.0), theme::FG_SOFT(), Weight::Regular),
+    );
+    ui.label(job);
+}
+
+fn show_prompt_code_box(ui: &mut Ui, id_salt: &str, code: &PermissionPromptCode, actions: &mut Vec<ComposerAction>) {
+    let safe_text = escape_untrusted_display_text(&code.text);
+    let is_diff = code.language.as_deref() == Some("diff");
+    let job = build_prompt_code_job(&safe_text, is_diff);
+    let galley = ui.painter().layout_job(job);
+
+    let box_frame = egui::Frame::new()
+        .fill(theme::BG())
+        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
+        .corner_radius(CornerRadius::same(CMD_BOX_RADIUS))
+        .inner_margin(Margin::symmetric(10, 7));
+
+    box_frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ScrollArea::both()
+            .id_salt((id_salt, "permission_prompt_code"))
+            .max_height(MAX_CODE_BOX_HEIGHT)
+            .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL)
+            .show(ui, |ui| {
+                let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
+                if ui.is_rect_visible(rect) {
+                    let _ = paint_mono_galley(ui, rect.min, galley, theme::FG());
+                }
+            });
+    });
+
+    if code.truncated {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+            ui.label(
+                RichText::new("Output truncated at limit. Inspect the full text in Terminal view.")
+                    .size(11.5)
+                    .color(theme::PALETTE_YELLOW()),
+            );
+            if show_prompt_button(ui, "Open terminal view", None, false, true) {
+                actions.push(ComposerAction::SwitchToTerminal);
+            }
+        });
+    }
+}
+
+fn build_prompt_code_job(text: &str, is_diff: bool) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = f32::INFINITY;
+    let font = FontId::monospace(12.5);
+    let line_height = 18.75;
+
+    if !is_diff {
+        let mut fmt = TextFormat::simple(font, theme::FG());
+        fmt.line_height = Some(line_height);
+        job.append(text, 0.0, fmt);
+        return job;
+    }
+
+    for (idx, line) in text.split('\n').enumerate() {
+        if idx > 0 {
+            let mut nl_fmt = TextFormat::simple(font.clone(), theme::FG());
+            nl_fmt.line_height = Some(line_height);
+            job.append("\n", 0.0, nl_fmt);
+        }
+        let trimmed = line.trim_start();
+        let color = if trimmed.starts_with("@@") {
+            theme::PALETTE_CYAN()
+        } else if is_diff_addition(trimmed) {
+            theme::PALETTE_GREEN()
+        } else if is_diff_removal(trimmed) {
+            theme::PALETTE_RED()
+        } else {
+            theme::FG()
+        };
+        let mut fmt = TextFormat::simple(font.clone(), color);
+        fmt.line_height = Some(line_height);
+        job.append(line, 0.0, fmt);
+    }
+    job
+}
+
+fn is_diff_addition(trimmed: &str) -> bool {
+    if trimmed.starts_with('+') && !trimmed.starts_with("+++") {
+        return true;
+    }
+    let rest = trimmed.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start();
+    rest.starts_with('+')
+}
+
+fn is_diff_removal(trimmed: &str) -> bool {
+    if trimmed.starts_with('-') && !trimmed.starts_with("---") {
+        return true;
+    }
+    let rest = trimmed.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start();
+    rest.starts_with('-')
+}
+
+fn show_prompt_button(ui: &mut Ui, label: &str, key_hint: Option<&str>, primary: bool, enabled: bool) -> bool {
+    let fg = if !enabled {
+        theme::FG_DIM()
+    } else if primary {
+        theme::BG()
+    } else {
+        theme::FG()
+    };
+    let weight = if primary { Weight::Semibold } else { Weight::Regular };
+    let label_job = LayoutJob::single_section(
+        label.to_owned(),
+        typeface::format(&FontId::proportional(12.5), fg, weight),
+    );
+    let label_galley = ui.painter().layout_job(label_job);
+
+    let key_galley = key_hint.map(|k| ui.painter().layout_no_wrap(k.to_owned(), FontId::monospace(10.0), fg));
+    let key_w = key_galley.as_ref().map_or(0.0, |g| g.size().x + 10.0 + 7.0);
+    let width = (label_galley.size().x + key_w + 28.0).min(ui.available_width().max(64.0));
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, BTN_HEIGHT), sense);
+
+    if ui.is_rect_visible(rect) {
+        let (fill, border) = if primary && enabled {
+            let base = if response.hovered() {
+                theme::blend(theme::PALETTE_YELLOW(), theme::FG(), 0.12)
+            } else {
+                theme::PALETTE_YELLOW()
+            };
+            (base, base)
+        } else {
+            let base = if enabled && response.hovered() {
+                theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06)
+            } else {
+                theme::PANEL_BG_ALT()
+            };
+            (base, theme::BORDER_STRONG())
+        };
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            CornerRadius::same(BTN_RADIUS),
+            fill,
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
+
+        let content_x = rect.left() + 14.0;
+        let label_right = if key_galley.is_some() {
+            (rect.right() - key_w - 8.0).max(content_x)
+        } else {
+            (rect.right() - 8.0).max(content_x)
+        };
+        let label_clip = Rect::from_min_max(pos2(rect.left() + 6.0, rect.top()), pos2(label_right, rect.bottom()));
+        let clipped = painter.with_clip_rect(ui.clip_rect().intersect(label_clip));
+        clipped.galley(
+            pos2(content_x, rect.center().y - label_galley.size().y * 0.5),
+            label_galley.clone(),
+            fg,
+        );
+
+        if let Some(kg) = key_galley {
+            let chip_w = kg.size().x + 10.0;
+            let chip_h = 16.0;
+            let chip_rect = Rect::from_min_size(
+                pos2(rect.right() - chip_w - 10.0, rect.center().y - chip_h * 0.5),
+                vec2(chip_w, chip_h),
+            );
+            let chip_border = if primary && enabled {
+                theme::alpha(fg, 180)
+            } else {
+                theme::BORDER_SUBTLE()
+            };
+            painter.rect(
+                chip_rect,
+                CornerRadius::same(4),
+                Color32::TRANSPARENT,
+                Stroke::new(1.0, chip_border),
+                StrokeKind::Inside,
+            );
+            painter.galley(
+                pos2(
+                    chip_rect.center().x - kg.size().x * 0.5,
+                    chip_rect.center().y - kg.size().y * 0.5,
+                ),
+                kg,
+                fg,
+            );
+        }
+    }
+
+    // Primary pointer clicks only: keyboard Enter or Space on a focused card
+    // button must never activate a permission option.
+    enabled && response.clicked_by(PointerButton::Primary)
+}
+
+fn paint_needs_mark(painter: &egui::Painter, center: Pos2, yellow: Color32) {
+    painter.circle_filled(center, 5.6, yellow);
+    let fg = theme::PANEL_BG();
+    painter.line_segment(
+        [pos2(center.x, center.y - 3.0), pos2(center.x, center.y + 0.7)],
+        Stroke::new(1.6, fg),
+    );
+    painter.circle_filled(pos2(center.x, center.y + 2.8), 0.9, fg);
+}

@@ -11,6 +11,9 @@
 #[path = "../src/conversation_view/mod.rs"]
 #[allow(dead_code)]
 mod conversation_view;
+#[path = "../src/mono_text.rs"]
+#[allow(dead_code)]
+mod mono_text;
 #[path = "../src/theme.rs"]
 #[allow(dead_code)]
 mod theme;

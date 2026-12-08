@@ -11,6 +11,7 @@ use super::super::test_support::{
 };
 
 mod idle_and_layout;
+mod permission_card;
 
 const VIEWPORT: [f32; 2] = [1280.0, 1400.0];
 

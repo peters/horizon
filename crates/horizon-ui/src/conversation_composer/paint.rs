@@ -8,6 +8,7 @@ use egui::{
     vec2,
 };
 use horizon_conversation::{AgentState, ComposerAction, ComposerAttachment, Question};
+use horizon_core::CardNoticeTone;
 
 use crate::theme;
 use crate::typeface::{Weight, format as typeface_format};
@@ -43,6 +44,7 @@ pub(super) fn show_question_card(
     question: &Question,
     selected: &mut Option<usize>,
     enabled: bool,
+    card_notice: Option<(&str, CardNoticeTone)>,
     actions: &mut Vec<ComposerAction>,
 ) {
     let frame = egui::Frame::new()
@@ -125,13 +127,14 @@ pub(super) fn show_question_card(
             });
         }
 
-        let hint = match (question.multi_select, question.allow_free_text) {
-            (true, true) => "Space to toggle · Enter to submit · ↑/↓ to navigate · Type to answer · Esc to cancel",
-            (true, false) => "Space to toggle · Enter to submit · ↑/↓ to navigate · Esc to cancel",
-            (false, true) => "Enter to select · ↑/↓ to navigate · Type to answer · Esc to cancel",
-            (false, false) => "Enter to select · ↑/↓ to navigate · Esc to cancel",
-        };
-        ui.label(RichText::new(hint).size(11.5).color(theme::FG_DIM()));
+        if let Some((notice_text, tone)) = card_notice {
+            let notice_color = match tone {
+                CardNoticeTone::Subtle => theme::FG_DIM(),
+                CardNoticeTone::Body => theme::FG_SOFT(),
+                CardNoticeTone::Warning => theme::PALETTE_YELLOW(),
+            };
+            ui.label(RichText::new(notice_text).size(11.5).color(notice_color));
+        }
     });
 }
 
@@ -434,8 +437,11 @@ pub(super) struct ActionRowProps<'a> {
     pub(super) agent_state: AgentState,
     pub(super) can_submit: bool,
     pub(super) enabled: bool,
+    pub(super) slash_enabled: bool,
     pub(super) model_label: Option<&'a str>,
-    pub(super) model_clickable: bool,
+    pub(super) model_supported: bool,
+    pub(super) model_enabled: bool,
+    pub(super) hint: Option<&'a str>,
 }
 
 /// Outcome of painting the bottom control row.
@@ -446,6 +452,7 @@ pub(super) struct ActionRowResult {
     pub(super) stop_visible: bool,
     pub(super) primary_button_rect: Option<Rect>,
     pub(super) model_chip_rect: Option<Rect>,
+    pub(super) slash_button_rect: Option<Rect>,
 }
 
 /// Render the bottom control row inside the composer frame.
@@ -462,49 +469,52 @@ pub(super) fn show_action_row(
     let mut stop_visible = false;
     let mut primary_button_rect = None;
     let mut model_chip_rect = None;
+    let mut slash_button_rect = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
 
-        if paint_icon_square_button(ui, "Attach file", props.enabled, |painter, rect, color| {
+        let (attach_hit, _) = paint_icon_square_button(ui, "Attach file", props.enabled, |painter, rect, color| {
             paint_plus_icon(painter, rect.center(), 4.5, color);
-        }) {
+        });
+        if attach_hit {
             attach_clicked = true;
         }
 
-        if paint_icon_square_button(ui, "Commands", props.enabled, |painter, rect, color| {
-            let galley = painter.layout_no_wrap("/".to_owned(), FontId::monospace(13.0), color);
-            painter.galley(
-                pos2(
-                    rect.center().x - galley.size().x * 0.5,
-                    rect.center().y - galley.size().y * 0.5,
-                ),
-                galley,
-                color,
-            );
-        }) {
+        let (slash_hit, slash_rect) =
+            paint_icon_square_button(ui, "Commands", props.slash_enabled, |painter, rect, color| {
+                let galley = painter.layout_no_wrap("/".to_owned(), FontId::monospace(13.0), color);
+                painter.galley(
+                    pos2(
+                        rect.center().x - galley.size().x * 0.5,
+                        rect.center().y - galley.size().y * 0.5,
+                    ),
+                    galley,
+                    color,
+                );
+            });
+        slash_button_rect = Some(slash_rect);
+        if slash_hit {
             *insert_slash = true;
         }
 
         let chip_label = match props.model_label.filter(|label| !label.is_empty()) {
             Some(label) => Some(label),
-            None if props.model_clickable => Some("Model"),
+            None if props.model_supported => Some("Model"),
             None => None,
         };
         if let Some(model) = chip_label {
-            let (clicked, rect) = paint_model_chip(ui, model, props.model_clickable, props.enabled);
+            let (clicked, rect) = paint_model_chip(ui, model, props.model_supported, props.model_enabled);
             model_chip_rect = Some(rect);
             if clicked {
                 model_clicked = true;
             }
         }
 
-        if row_width >= HINT_MIN_WIDTH {
+        if row_width >= HINT_MIN_WIDTH
+            && let Some(hint) = props.hint
+        {
             ui.add_space(4.0);
-            ui.label(
-                RichText::new("Enter sends · Shift+Enter for a new line")
-                    .size(11.5)
-                    .color(theme::FG_DIM()),
-            );
+            ui.label(RichText::new(hint).size(11.5).color(theme::FG_DIM()));
         }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -531,6 +541,7 @@ pub(super) fn show_action_row(
         stop_visible,
         primary_button_rect,
         model_chip_rect,
+        slash_button_rect,
     }
 }
 
@@ -539,7 +550,7 @@ fn paint_icon_square_button(
     tooltip: &str,
     enabled: bool,
     draw_icon: impl FnOnce(&egui::Painter, Rect, Color32),
-) -> bool {
+) -> (bool, Rect) {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(CTRL_SIZE, CTRL_SIZE), sense);
     if ui.is_rect_visible(rect) {
@@ -561,7 +572,7 @@ fn paint_icon_square_button(
     }
     let clicked = enabled && response.clicked();
     response.on_hover_text(tooltip);
-    clicked
+    (clicked, rect)
 }
 
 fn paint_model_chip(ui: &mut Ui, label: &str, clickable: bool, enabled: bool) -> (bool, Rect) {

@@ -255,6 +255,30 @@ pub(super) fn consume_text_event(ctx: &egui::Context, target_char: char) {
     });
 }
 
+/// Consume leading whitespace-only `Event::Text` and `Event::Paste` events
+/// before any non-whitespace text or paste arrives in the same frame.
+pub(super) fn consume_leading_whitespace_events(ctx: &egui::Context) {
+    ctx.input_mut(|input| {
+        let mut saw_non_whitespace = false;
+        input.events.retain(|event| {
+            if saw_non_whitespace {
+                return true;
+            }
+            match event {
+                Event::Text(text) | Event::Paste(text) => {
+                    if text.trim().is_empty() {
+                        false
+                    } else {
+                        saw_non_whitespace = true;
+                        true
+                    }
+                }
+                _ => true,
+            }
+        });
+    });
+}
+
 pub(super) fn cursor_line_flags(ctx: &egui::Context, id: Id, text: &str) -> (bool, bool, Option<usize>) {
     let char_count = text.chars().count();
     let Some(edit_state) = TextEdit::load_state(ctx, id) else {
