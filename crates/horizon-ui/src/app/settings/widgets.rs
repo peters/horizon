@@ -523,7 +523,14 @@ pub(super) fn danger_button_enabled(ui: &mut Ui, label: &str, enabled: bool) -> 
 }
 
 /// Monospace 12 pt editable key-binding chip (`BG` fill, 1 px `BORDER_SUBTLE`, radius 7, hover/focus `ACCENT`).
-pub(super) fn key_chip_input(ui: &mut Ui, id: egui::Id, value: &mut String, is_valid: bool, width: f32) -> Response {
+pub(super) fn key_chip_input(
+    ui: &mut Ui,
+    id: egui::Id,
+    value: &mut String,
+    is_valid: bool,
+    hint: Option<&str>,
+    width: f32,
+) -> Response {
     let width = width.max(60.0);
     let (rect, well) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::CLICK);
     let _ = well.clone().on_hover_cursor(egui::CursorIcon::Text);
@@ -559,17 +566,19 @@ pub(super) fn key_chip_input(ui: &mut Ui, id: egui::Id, value: &mut String, is_v
             .layout(Layout::left_to_right(Align::Center))
             .id_salt(id.with("editor")),
     );
-    let response = editor.add(
-        egui::TextEdit::singleline(value)
-            .id(id)
-            .frame(Frame::NONE)
-            .desired_width(text_rect.width())
-            .min_size(text_rect.size())
-            .font(FontId::monospace(12.0))
-            .text_color(text_color)
-            .align(egui::Align2::CENTER_CENTER)
-            .margin(Margin::ZERO),
-    );
+    let mut text_edit = egui::TextEdit::singleline(value)
+        .id(id)
+        .frame(Frame::NONE)
+        .desired_width(text_rect.width())
+        .min_size(text_rect.size())
+        .font(FontId::monospace(12.0))
+        .text_color(text_color)
+        .align(egui::Align2::CENTER_CENTER)
+        .margin(Margin::ZERO);
+    if let Some(hint) = hint {
+        text_edit = text_edit.hint_text(RichText::new(hint).color(theme::FG_DIM()));
+    }
+    let response = editor.add(text_edit);
     if well.clicked() {
         response.request_focus();
     }

@@ -177,8 +177,9 @@ impl ConversationWorker {
         true
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_running(&self) -> bool {
+    /// Whether the background worker thread is currently running.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
         self.shared.lock().running
     }
 

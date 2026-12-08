@@ -427,8 +427,11 @@ impl HorizonApp {
         }
         self.template_config = config.clone();
         self.shortcuts = resolve_shortcuts(config);
-        self.action_commands_cache =
-            crate::command_registry::action_commands(&self.shortcuts, util::primary_shortcut_label());
+        self.action_commands_cache = crate::command_registry::action_commands(
+            &self.shortcuts,
+            util::primary_shortcut_label(),
+            config.features.conversation_view,
+        );
         self.presets = config.resolved_presets();
         if self.appearance_theme != config.appearance.theme {
             self.appearance_theme = config.appearance.theme;

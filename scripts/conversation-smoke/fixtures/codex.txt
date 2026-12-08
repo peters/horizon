@@ -1,0 +1,34 @@
+  \x1b[38;2;99;168;248m>_ \x1b[1m\x1b[39mOpenAI Codex\x1b[0;2m (v0.174.0)\x1b[0m
+     \x1b[2m/home/demo/tide-pool\x1b[0m
+
+\x1b[38;2;238;238;238m\x1b[48;2;68;68;68m
+\x1b[1;2m› \x1b[0m\x1b[38;2;238;238;238m\x1b[48;2;68;68;68mRead notes.txt and summarize the tide pool schedule with a table and a short Python snippet.
+
+\x1b[39m\x1b[49m
+• Called read_file({"path":"notes.txt"})
+  └ \x1b[32mRead 24 lines from notes.txt\x1b[0m
+
+• Ran cargo test -p tide-core
+  └ \x1b[32m4 passed\x1b[0m, 0 failed
+
+• When the tide retreats from a rocky shore, seawater stays behind in hollows that keep small animals
+  submerged until the sea returns. Over a sunny afternoon, evaporation raises salinity while a passing
+  shower freshens the water.
+
+\x1b[1m\x1b[38;2;249;226;175m   Animal        Where to look
+\x1b[0m  \x1b[2m━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━\x1b[0m
+   Limpet        On an exposed rock face
+  \x1b[2m────────────  ──────────────────────────\x1b[0m
+   Shore crab    In the shadow of a ledge
+  \x1b[2m────────────  ──────────────────────────\x1b[0m
+   Shrimp        Among strands of seaweed
+
+  \x1b[38;2;205;214;244mcounts \x1b[38;2;148;226;213m=\x1b[38;2;205;214;244m \x1b[38;2;147;153;178m{\x1b[38;2;166;227;161m"limpets"\x1b[38;2;147;153;178m:\x1b[38;2;205;214;244m \x1b[38;2;250;179;135m4\x1b[38;2;147;153;178m,\x1b[38;2;205;214;244m \x1b[38;2;166;227;161m"crabs"\x1b[38;2;147;153;178m:\x1b[38;2;205;214;244m \x1b[38;2;250;179;135m2\x1b[38;2;147;153;178m}\x1b[39m
+  \x1b[38;2;250;179;135mprint\x1b[38;2;147;153;178m(\x1b[38;2;250;179;135msum\x1b[38;2;147;153;178m(\x1b[38;2;137;180;250mcounts\x1b[38;2;148;226;213m.\x1b[38;2;137;180;250mvalues\x1b[38;2;147;153;178m()))\x1b[39m
+
+• Working (4s • esc to interrupt)
+
+────────────────────────────────────────────────────────────────
+›\x20
+────────────────────────────────────────────────────────────────
+  ? for shortcuts · 84% context left

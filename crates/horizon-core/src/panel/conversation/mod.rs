@@ -20,9 +20,19 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use horizon_conversation::{AgentKind, ConversationDocument};
+use serde::{Deserialize, Serialize};
 
 use super::{Panel, PanelId, PanelKind};
 use crate::terminal::Terminal;
+
+/// Presentation mode of an agent panel when `features.conversation_view` is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PanelView {
+    #[default]
+    Terminal,
+    Conversation,
+}
 
 impl PanelKind {
     /// Corresponding conversation-reader agent kind, or `None` for non-agent panels.
@@ -33,6 +43,55 @@ impl PanelKind {
 }
 
 impl Panel {
+    /// Explicit per-panel view choice persisted across restarts, if set.
+    #[must_use]
+    pub const fn view_override(&self) -> Option<PanelView> {
+        self.view_override
+    }
+
+    /// Active view for this panel given whether `features.conversation_view` is on.
+    ///
+    /// Returns [`PanelView::Terminal`] whenever the feature flag is off or the
+    /// panel kind has no conversation reader.
+    #[must_use]
+    pub const fn effective_view(&self, conversation_view_enabled: bool) -> PanelView {
+        if !conversation_view_enabled || self.kind.conversation_agent_kind().is_none() {
+            return PanelView::Terminal;
+        }
+        match self.view_override {
+            Some(view) => view,
+            None => PanelView::Conversation,
+        }
+    }
+
+    /// Record an explicit view choice for an agent panel.
+    ///
+    /// Returns `true` if the panel's active view changed. Non-agent panels and
+    /// no-op requests that match the panel's current view return `false`.
+    pub fn set_view(&mut self, view: PanelView) -> bool {
+        if self.kind.conversation_agent_kind().is_none() || self.effective_view(true) == view {
+            return false;
+        }
+        self.view_override = Some(view);
+        true
+    }
+
+    /// Toggle between Conversation and Terminal views on an eligible agent panel.
+    ///
+    /// Returns the new view when toggled, or `None` when the flag is off or
+    /// the panel is not an agent panel.
+    pub fn toggle_view(&mut self, conversation_view_enabled: bool) -> Option<PanelView> {
+        if !conversation_view_enabled || self.kind.conversation_agent_kind().is_none() {
+            return None;
+        }
+        let next = match self.effective_view(true) {
+            PanelView::Conversation => PanelView::Terminal,
+            PanelView::Terminal => PanelView::Conversation,
+        };
+        self.view_override = Some(next);
+        Some(next)
+    }
+
     /// Conversation source for this panel.
     #[must_use]
     pub const fn conversation(&self) -> &ConversationSource {
@@ -42,6 +101,14 @@ impl Panel {
     /// Mutable accessor for this panel's conversation source.
     pub fn conversation_mut(&mut self) -> &mut ConversationSource {
         &mut self.conversation
+    }
+
+    /// Update this panel's conversation source against its live terminal, if any.
+    pub fn update_conversation(&mut self, worker: &ConversationWorker, visible: bool, in_conversation_view: bool) {
+        if let Some(terminal) = self.content.terminal() {
+            self.conversation
+                .update(terminal, worker, visible, in_conversation_view);
+        }
     }
 }
 

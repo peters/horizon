@@ -638,7 +638,7 @@ mod tests {
                 active_range_chars: None,
             })],
             &shortcuts,
-            &crate::app::shortcut_inventory::global_shortcut_bindings(&shortcuts),
+            &crate::app::shortcut_inventory::global_shortcut_bindings(&shortcuts, false),
             false,
             false,
         );
@@ -647,7 +647,7 @@ mod tests {
         let composing_frame = collect_keyboard_frame_events(
             &[press(Key::A, false)],
             &shortcuts,
-            &crate::app::shortcut_inventory::global_shortcut_bindings(&shortcuts),
+            &crate::app::shortcut_inventory::global_shortcut_bindings(&shortcuts, false),
             false,
             first_frame.ime_composing,
         );
@@ -660,7 +660,7 @@ mod tests {
                 press(Key::B, false),
             ],
             &shortcuts,
-            &crate::app::shortcut_inventory::global_shortcut_bindings(&shortcuts),
+            &crate::app::shortcut_inventory::global_shortcut_bindings(&shortcuts, false),
             false,
             composing_frame.ime_composing,
         );
@@ -676,7 +676,7 @@ mod tests {
                 press(Key::C, false),
             ],
             &shortcuts,
-            &crate::app::shortcut_inventory::global_shortcut_bindings(&shortcuts),
+            &crate::app::shortcut_inventory::global_shortcut_bindings(&shortcuts, false),
             false,
             true,
         );
@@ -687,7 +687,7 @@ mod tests {
     #[test]
     fn app_shortcuts_are_filtered_only_when_the_app_owns_them() {
         let shortcuts = AppShortcuts::default();
-        let global = crate::app::shortcut_inventory::global_shortcut_bindings(&shortcuts);
+        let global = crate::app::shortcut_inventory::global_shortcut_bindings(&shortcuts, false);
         let escape = press(Key::Escape, false);
         let fullscreen = press(Key::F11, false);
         let unbound_save = modified_press(
@@ -707,6 +707,48 @@ mod tests {
     }
 
     #[test]
+    fn browser_panel_receives_ctrl_shift_t_when_unbound_or_conversation_view_flag_off() {
+        let ctrl_shift_t = modified_press(
+            Key::T,
+            Modifiers {
+                shift: true,
+                ctrl: true,
+                command: true,
+                ..Modifiers::NONE
+            },
+        );
+        let default_shortcuts = AppShortcuts::default();
+        let global_default_off = crate::app::shortcut_inventory::global_shortcut_bindings(&default_shortcuts, false);
+        let global_default_on = crate::app::shortcut_inventory::global_shortcut_bindings(&default_shortcuts, true);
+        assert!(
+            !app_shortcut_press(&ctrl_shift_t, &default_shortcuts, &global_default_off, false),
+            "browser must receive Ctrl+Shift+T with default unbound toggle and flag off"
+        );
+        assert!(
+            !app_shortcut_press(&ctrl_shift_t, &default_shortcuts, &global_default_on, false),
+            "browser must receive Ctrl+Shift+T with default unbound toggle and flag on"
+        );
+
+        let bound_shortcuts = AppShortcuts {
+            toggle_conversation_view: Some(horizon_core::ShortcutBinding::new(
+                horizon_core::ShortcutModifiers::PRIMARY_SHIFT,
+                horizon_core::ShortcutKey::Letter('T'),
+            )),
+            ..AppShortcuts::default()
+        };
+        let global_bound_off = crate::app::shortcut_inventory::global_shortcut_bindings(&bound_shortcuts, false);
+        let global_bound_on = crate::app::shortcut_inventory::global_shortcut_bindings(&bound_shortcuts, true);
+        assert!(
+            !app_shortcut_press(&ctrl_shift_t, &bound_shortcuts, &global_bound_off, false),
+            "browser must receive Ctrl+Shift+T when flag is off even if toggle was bound earlier"
+        );
+        assert!(
+            app_shortcut_press(&ctrl_shift_t, &bound_shortcuts, &global_bound_on, false),
+            "app owns bound toggle shortcut when flag is on"
+        );
+    }
+
+    #[test]
     fn configured_app_reload_key_stays_app_owned_while_the_url_is_focused() {
         let shortcuts = AppShortcuts {
             fullscreen_panel: horizon_core::ShortcutBinding::new(
@@ -715,7 +757,7 @@ mod tests {
             ),
             ..AppShortcuts::default()
         };
-        let global = crate::app::shortcut_inventory::global_shortcut_bindings(&shortcuts);
+        let global = crate::app::shortcut_inventory::global_shortcut_bindings(&shortcuts, false);
         let f5 = press(Key::F5, false);
 
         assert!(should_route_key_while_url_focused(

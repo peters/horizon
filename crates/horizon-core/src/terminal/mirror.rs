@@ -271,6 +271,14 @@ impl Terminal {
         self.sync_mirror.is_some()
     }
 
+    /// Whether a synced mirror terminal is currently displaying the alternate screen buffer.
+    #[must_use]
+    pub(crate) fn is_synced_mirror_alt_screen(&self) -> bool {
+        self.sync_mirror
+            .as_ref()
+            .is_some_and(|mirror| mirror.0.alt_screen.load(Ordering::Acquire))
+    }
+
     /// Live `(rows, cols)` of a mirror terminal's underlying grid, updated atomically with grid resizes.
     #[must_use]
     pub fn mirror_dimensions(&self) -> Option<(u16, u16)> {

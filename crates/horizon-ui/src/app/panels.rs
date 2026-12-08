@@ -1,20 +1,26 @@
 use egui::{Align, Color32, Context, Layout, Order, Pos2, Rect, Sense, UiBuilder, Vec2};
-use horizon_core::{AgentSessionBinding, AgentStatus, PanelId, PanelKind, SshConnectionStatus, WorkspaceId};
+use horizon_core::{
+    AgentSessionBinding, AgentStatus, ConversationFallback, PanelId, PanelKind, PanelView, SshConnectionStatus,
+    WorkspaceId,
+};
 
 use super::super::theme;
 pub(super) use super::panel_chrome::{
-    PanelChrome, paint_panel_chrome, panel_kind_icon, panel_title_content_rect, show_inline_rename_editor,
+    PanelChrome, ViewToggleChrome, layout_view_toggle, paint_panel_chrome, paint_view_toggle, panel_kind_icon,
+    panel_title_content_rect, segment_tooltip, show_inline_rename_editor, view_toggle_bounds,
 };
 use super::shortcut_inventory::global_shortcut_bindings;
 use super::view::canvas_scene_transform;
 use super::{HorizonApp, PANEL_PADDING, RenameEditAction};
+use crate::conversation_view::ConversationView;
 
 mod body;
-use body::{PanelBodyContext, show_panel_body_contents};
+use body::{ConversationBodyContext, PanelBodyContext, show_panel_body_contents};
 mod brief_chrome;
 pub(super) use brief_chrome::PanelBriefGalleyCache;
 #[cfg(test)]
 pub(in crate::app) use brief_chrome::PromptDispatchTarget;
+mod conversation_body;
 mod layout;
 #[cfg(test)]
 use layout::clip_screen_rect_to_canvas;
@@ -54,6 +60,7 @@ struct PanelSnapshot {
     ssh_status_attempt: Option<u32>,
     insets: PanelBodyInsets,
     is_local_waiting: bool,
+    view_toggle: Option<(PanelView, Option<ConversationFallback>)>,
 }
 
 #[derive(Default)]
@@ -81,6 +88,7 @@ struct PanelUiOutcome {
     session_rebind_and_restart: Option<AgentSessionBinding>,
     command: Option<PanelCommand>,
     rename_action: RenameEditAction,
+    set_view: Option<PanelView>,
 }
 
 impl PanelUiOutcome {
@@ -250,6 +258,9 @@ impl HorizonApp {
                 let insets = self.panel_body_insets(panel);
                 let is_local_waiting = !self.sync.is_mirror_panel(panel.id)
                     && self.panel_attention_of(panel) == horizon_core::Attention::NeedsYou;
+                let view_toggle = (self.template_config.features.conversation_view
+                    && panel.kind.conversation_agent_kind().is_some())
+                .then(|| (panel.effective_view(true), panel.conversation().fallback_reason()));
 
                 Some(PanelSnapshot {
                     screen_rect: geometry.screen_rect,
@@ -268,6 +279,7 @@ impl HorizonApp {
                     ssh_status_attempt: panel.ssh_status_attempt(),
                     insets,
                     is_local_waiting,
+                    view_toggle,
                 })
             })
     }
@@ -290,7 +302,8 @@ impl HorizonApp {
         // Browser input suppresses app shortcuts that this viewport actually
         // handles: the root window routes the full global set, detached
         // windows only the two toolbar shortcuts.
-        let all_shortcut_bindings = global_shortcut_bindings(&self.shortcuts);
+        let all_shortcut_bindings =
+            global_shortcut_bindings(&self.shortcuts, self.template_config.features.conversation_view);
         let detached_shortcut_bindings = [self.shortcuts.fit_active_workspace, self.shortcuts.toggle_minimap];
         let browser_shortcut_bindings = if scope.detached {
             &detached_shortcut_bindings[..]
@@ -392,7 +405,7 @@ impl HorizonApp {
                 };
                 let session_id = panel.and_then(|p| p.session_id());
 
-                let chrome = PanelChrome {
+                let mut chrome = PanelChrome {
                     panel_id,
                     kind: snapshot.kind,
                     agent_status: snapshot.agent_status,
@@ -408,12 +421,76 @@ impl HorizonApp {
                     ssh_status: snapshot.ssh_status,
                     ssh_status_attempt: snapshot.ssh_status_attempt,
                     session_id,
+                    view_toggle_width: 0.0,
                 };
+                let view_toggle_rects = snapshot.view_toggle.and_then(|_| {
+                    let (min_left, right_edge) = view_toggle_bounds(&chrome);
+                    layout_view_toggle(
+                        ui.painter(),
+                        &mut self.panel_render_caches.view_toggle_galleys,
+                        rects.panel.width(),
+                        rects.titlebar,
+                        min_left,
+                        right_edge,
+                    )
+                });
+                if let Some(toggle_rects) = view_toggle_rects {
+                    let (_, right_edge) = view_toggle_bounds(&chrome);
+                    chrome.view_toggle_width = (right_edge - toggle_rects.outer.min.x).max(0.0);
+                }
                 paint_panel_chrome(ui, chrome);
                 let rename_rect = snapshot.is_renaming.then(|| panel_title_content_rect(&chrome));
 
                 // Release the shared board borrow before mutable sync/rename/body calls below.
                 drop(display_title);
+
+                if let (Some((active_view, fallback)), Some(toggle_rects)) = (snapshot.view_toggle, view_toggle_rects) {
+                    let sense = if interactive { Sense::click() } else { Sense::hover() };
+                    let conv_response = ui.interact(
+                        toggle_rects.conversation,
+                        ui.make_persistent_id(("panel_view_conv", panel_id.0)),
+                        sense,
+                    );
+                    let term_response = ui.interact(
+                        toggle_rects.terminal,
+                        ui.make_persistent_id(("panel_view_term", panel_id.0)),
+                        sense,
+                    );
+                    let conv_hovered = conv_response.hovered();
+                    let term_hovered = term_response.hovered();
+                    let conv_clicked = interactive && conv_response.clicked();
+                    let term_clicked = interactive && term_response.clicked();
+                    if conv_hovered {
+                        let tip = segment_tooltip(
+                            PanelView::Conversation,
+                            fallback,
+                            self.shortcuts.toggle_conversation_view,
+                        );
+                        conv_response.on_hover_text(tip);
+                    }
+                    if term_hovered {
+                        let tip =
+                            segment_tooltip(PanelView::Terminal, fallback, self.shortcuts.toggle_conversation_view);
+                        term_response.on_hover_text(tip);
+                    }
+                    if conv_clicked {
+                        outcome.set_view = Some(PanelView::Conversation);
+                        outcome.request_focus();
+                    } else if term_clicked {
+                        outcome.set_view = Some(PanelView::Terminal);
+                        outcome.request_focus();
+                    }
+                    paint_view_toggle(
+                        &ui.painter_at(rects.titlebar),
+                        toggle_rects,
+                        ViewToggleChrome {
+                            active_view,
+                            fallback,
+                            conv_hovered,
+                            term_hovered,
+                        },
+                    );
+                }
 
                 self.paint_sync_panel_overlays(
                     ui,
@@ -471,11 +548,16 @@ impl HorizonApp {
                         let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
                         let predictive_echo = self.mirror_predictive_echo_frame(panel_id, input_blocked);
                         let mut input_blocked_triggered = false;
+                        let conversation_enabled = self.template_config.features.conversation_view;
+                        let conversation_repaint =
+                            conversation_enabled.then(|| self.ensure_conversation_repaint_hook(ui.ctx()));
                         let board = &mut self.board;
                         let terminal_grid_cache = &mut self.panel_render_caches.terminal_grid_cache;
+                        let conversation_views = &mut self.panel_render_caches.conversation_views;
                         let browser_ui_state = &mut self.panel_render_caches.browser_ui_state;
                         let device_ui_state = &mut self.panel_render_caches.device_ui_state;
                         let terminal_selection_drag = &mut self.terminal_selection_drag;
+                        let conversation_worker = &self.conversation_worker;
                         if let Some(panel) = board.panel_mut(panel_id) {
                             let grid_cache = if panel.terminal().is_some() {
                                 Some(terminal_grid_cache.entry(panel_id).or_default())
@@ -489,6 +571,17 @@ impl HorizonApp {
                             };
                             let device_state = (panel.kind == PanelKind::Device && panel.device().is_some())
                                 .then(|| device_ui_state.entry(panel_id).or_default());
+                            let conversation = conversation_repaint.as_ref().and_then(|repaint_hook| {
+                                (panel.effective_view(true) == PanelView::Conversation).then(|| {
+                                    ConversationBodyContext {
+                                        view: conversation_views
+                                            .entry(panel_id)
+                                            .or_insert_with(|| ConversationView::new(panel_id.0)),
+                                        worker: conversation_worker,
+                                        repaint_hook,
+                                    }
+                                })
+                            });
                             if show_panel_body_contents(
                                 ui,
                                 panel,
@@ -515,6 +608,7 @@ impl HorizonApp {
                                     input_blocked,
                                     input_blocked_triggered: &mut input_blocked_triggered,
                                     predictive_echo,
+                                    conversation,
                                 },
                             ) {
                                 outcome.request_focus();
@@ -547,5 +641,9 @@ impl HorizonApp {
     }
 }
 
+#[cfg(test)]
+mod conversation_tests;
+#[cfg(test)]
+mod conversation_view_prefs_tests;
 #[cfg(test)]
 mod tests;

@@ -5,8 +5,12 @@ use crate::theme;
 
 mod badges;
 mod titlebar;
+pub(super) mod view_toggle;
 
-pub(super) use titlebar::{panel_title_content_rect, show_inline_rename_editor};
+pub(super) use titlebar::{panel_title_content_rect, show_inline_rename_editor, view_toggle_bounds};
+pub(super) use view_toggle::{
+    ViewToggleChrome, ViewToggleGalleyCache, layout_view_toggle, paint_view_toggle, segment_tooltip,
+};
 
 #[derive(Clone, Copy)]
 pub(super) struct PanelChrome<'a> {
@@ -27,6 +31,9 @@ pub(super) struct PanelChrome<'a> {
     /// Current agent session id; when `Some` a short-id badge is painted in
     /// the titlebar so the panel can be matched against rebind/resume lists.
     pub session_id: Option<&'a str>,
+    /// Reserved width for the Conversation | Terminal toggle, including its
+    /// right gap, or `0.0` when the toggle is not shown.
+    pub view_toggle_width: f32,
 }
 
 impl PanelChrome<'_> {
@@ -210,6 +217,7 @@ mod tests {
             ssh_status: None,
             ssh_status_attempt: None,
             session_id: None,
+            view_toggle_width: 0.0,
         }
     }
 

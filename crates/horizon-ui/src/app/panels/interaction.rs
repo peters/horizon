@@ -183,6 +183,9 @@ impl HorizonApp {
             }
             PanelFocusRequest::None => {}
         }
+        if let Some(view) = outcome.set_view {
+            self.set_panel_conversation_view(ctx, panel_id, view);
+        }
         match outcome.command {
             Some(PanelCommand::CreateWorkspace) => self.workspace_creates.push(panel_id),
             Some(PanelCommand::ToggleSyncFit) => {

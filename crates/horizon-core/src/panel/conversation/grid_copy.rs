@@ -178,7 +178,7 @@ pub(super) struct RawGridCopy {
 }
 
 impl RawGridCopy {
-    fn alternate_screen() -> Self {
+    pub(super) fn alternate_screen() -> Self {
         Self {
             mode: CopyMode::AlternateScreen,
             rows: 0,

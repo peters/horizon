@@ -24,7 +24,7 @@ use self::layout::{
 };
 #[cfg(test)]
 pub(crate) use self::open_target::put_home_file_click_for_test;
-pub(crate) use self::open_target::{is_file_url, take_home_file_click};
+pub(crate) use self::open_target::{is_file_url, open_terminal_target, take_home_file_click};
 pub(crate) use self::render::TerminalGridCache;
 use self::render::{render_cursor, render_grid, render_predictions};
 use self::resize_budget::resize_within_frame_budget;
@@ -258,6 +258,91 @@ impl<'a> TerminalView<'a> {
         }
 
         interaction.body.clicked()
+    }
+
+    /// Keep the underlying PTY sized to `available` and forward keyboard/paste/Ctrl+C
+    /// input to the terminal while the panel displays its conversation view.
+    ///
+    /// When `preserve_copy_for_selection` is `true`, `egui::Event::Copy` is left
+    /// for the conversation view's text selection instead of sending `\x03`.
+    #[profiling::function]
+    pub fn sync_for_conversation_view(
+        &mut self,
+        ui: &mut egui::Ui,
+        available: Vec2,
+        is_active_panel: bool,
+        interactive: bool,
+        preserve_copy_for_selection: bool,
+        mut keyboard: TerminalKeyboardContext<'_>,
+    ) {
+        clipboard_paste::keep_frames(ui.ctx());
+        let _ = self.resolve_viewport(ui.ctx(), available);
+
+        let kbd_id = ui.make_persistent_id(("terminal", self.panel.id.0));
+        let kbd_rect = egui::Rect::from_min_size(ui.min_rect().min, egui::Vec2::ZERO);
+        let kbd_response = ui.interact(kbd_rect, kbd_id, egui::Sense::focusable_noninteractive());
+        if !is_active_panel && kbd_response.has_focus() {
+            kbd_response.surrender_focus();
+        }
+        let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));
+        let other_widget_has_focus = ui
+            .memory(egui::Memory::focused)
+            .is_some_and(|focused| focused != kbd_id);
+        let has_terminal_focus =
+            window_focused && (kbd_response.has_focus() || (is_active_panel && !other_widget_has_focus));
+        self.panel.set_focused(has_terminal_focus);
+
+        if interactive && has_terminal_focus {
+            let target_id = egui::Id::unique(("native_image_paste_target", ui.ctx().viewport_id()));
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(target_id, (self.panel.id, kbd_id)));
+            if !kbd_response.has_focus() {
+                kbd_response.request_focus();
+            }
+            let focus_lock_ready = ui.memory(|mem| mem.had_focus_last_frame(kbd_id));
+            ui.memory_mut(|mem| {
+                mem.set_focus_lock_filter(
+                    kbd_id,
+                    egui::EventFilter {
+                        tab: true,
+                        horizontal_arrows: true,
+                        vertical_arrows: true,
+                        escape: true,
+                    },
+                );
+            });
+            if !focus_lock_ready {
+                ui.ctx().request_repaint();
+            }
+            if preserve_copy_for_selection
+                && keyboard
+                    .keyboard_events
+                    .iter()
+                    .any(|ev| matches!(ev.event, egui::Event::Copy))
+            {
+                let filtered: Vec<_> = keyboard
+                    .keyboard_events
+                    .iter()
+                    .filter(|ev| !matches!(ev.event, egui::Event::Copy))
+                    .cloned()
+                    .collect();
+                let mut filtered_kbd = TerminalKeyboardContext {
+                    keyboard_events: &filtered,
+                    primary_selection: keyboard.primary_selection,
+                    clipboard_images: keyboard.clipboard_images,
+                    local_ssh_reconnect_enabled: keyboard.local_ssh_reconnect_enabled,
+                    reconnect_requested: keyboard.reconnect_requested,
+                    input_blocked: keyboard.input_blocked,
+                    input_blocked_triggered: keyboard.input_blocked_triggered,
+                    predictive_echo_now: None,
+                };
+                let reconnect_requested = handle_terminal_keyboard_input(ui, kbd_id, self.panel, &mut filtered_kbd);
+                *filtered_kbd.reconnect_requested |= reconnect_requested;
+            } else {
+                let reconnect_requested = handle_terminal_keyboard_input(ui, kbd_id, self.panel, &mut keyboard);
+                *keyboard.reconnect_requested |= reconnect_requested;
+            }
+        }
     }
 
     fn resolve_viewport(&mut self, ctx: &Context, available: Vec2) -> (GridMetrics, u16, u16) {

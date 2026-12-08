@@ -27,6 +27,33 @@ pub fn render_question_card(ui: &mut Ui, question: &Question, ctx: &mut BlockRen
         // Keep item_spacing at zero so egui does not expand option hit rects into the gap.
         ui.spacing_mut().item_spacing = Vec2::ZERO;
 
+        // Optional multi-question tabs.
+        if !question.tabs.is_empty() {
+            let tab_line = question
+                .tabs
+                .iter()
+                .map(|tab| {
+                    if tab.answered {
+                        format!("[x] {}", tab.title)
+                    } else {
+                        format!("[ ] {}", tab.title)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("  ·  ");
+            let tab_font = FontId::proportional(11.5 * ctx.metrics.zoom);
+            let tab_cached = ctx.pool.next_or_layout(ui, || {
+                let mut job = egui::text::LayoutJob::single_section(
+                    tab_line.clone(),
+                    typeface::format(&tab_font, theme::FG_DIM(), Weight::Regular),
+                );
+                job.wrap.max_width = inner_w;
+                (job, Vec::new())
+            });
+            paint_selectable_galley(ui, &tab_cached);
+            ui.add_space(gap);
+        }
+
         // Title.
         let title_font = FontId::proportional(13.5 * ctx.metrics.zoom);
         let title_cached = ctx.pool.next_or_layout(ui, || {
@@ -56,6 +83,22 @@ pub fn render_question_card(ui: &mut Ui, question: &Question, ctx: &mut BlockRen
             paint_selectable_galley(ui, &prompt_cached);
         }
 
+        // Optional review answers.
+        for item in &question.review {
+            ui.add_space(gap);
+            let review_font = FontId::proportional(12.0 * ctx.metrics.zoom);
+            let review_line = format!("{}: {}", item.question, item.answer);
+            let review_cached = ctx.pool.next_or_layout(ui, || {
+                let mut job = egui::text::LayoutJob::single_section(
+                    review_line.clone(),
+                    typeface::format(&review_font, theme::FG_SOFT(), Weight::Regular),
+                );
+                job.wrap.max_width = inner_w;
+                (job, Vec::new())
+            });
+            paint_selectable_galley(ui, &review_cached);
+        }
+
         // Selectable options.
         for (option_index, option) in question.options.iter().enumerate() {
             ui.add_space(gap);
@@ -66,7 +109,29 @@ pub fn render_question_card(ui: &mut Ui, question: &Question, ctx: &mut BlockRen
                 });
             }
         }
+
+        render_question_hint(ui, question, inner_w, gap, ctx);
     });
+}
+
+fn render_question_hint(ui: &mut Ui, question: &Question, inner_w: f32, gap: f32, ctx: &mut BlockRenderCtx<'_, '_>) {
+    ui.add_space(gap);
+    let hint = match (question.multi_select, question.allow_free_text) {
+        (true, true) => "Space to toggle · Enter to submit · ↑/↓ to navigate · Type to answer · Esc to cancel",
+        (true, false) => "Space to toggle · Enter to submit · ↑/↓ to navigate · Esc to cancel",
+        (false, true) => "Enter to select · ↑/↓ to navigate · Type to answer · Esc to cancel",
+        (false, false) => "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    };
+    let hint_font = FontId::proportional(11.5 * ctx.metrics.zoom);
+    let hint_cached = ctx.pool.next_or_layout(ui, || {
+        let mut job = egui::text::LayoutJob::single_section(
+            hint.to_owned(),
+            typeface::format(&hint_font, theme::FG_DIM(), Weight::Regular),
+        );
+        job.wrap.max_width = inner_w;
+        (job, Vec::new())
+    });
+    paint_selectable_galley(ui, &hint_cached);
 }
 
 fn render_question_option(
