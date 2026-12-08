@@ -183,12 +183,8 @@ impl HorizonApp {
             }
             PanelFocusRequest::None => {}
         }
-        if let Some(view) = outcome.set_view
-            && let Some(panel) = self.board.panel_mut(panel_id)
-            && panel.set_view(view)
-        {
-            self.mark_runtime_dirty();
-            ctx.request_repaint();
+        if let Some(view) = outcome.set_view {
+            self.set_panel_conversation_view(ctx, panel_id, view);
         }
         match outcome.command {
             Some(PanelCommand::CreateWorkspace) => self.workspace_creates.push(panel_id),

@@ -39,6 +39,9 @@ impl HorizonApp {
         let started = Instant::now();
         let kind = options.kind;
         normalize_new_panel_resume(&mut options);
+        if options.view.is_none() {
+            options.view = self.template_config.features.initial_panel_view(options.kind);
+        }
         options.transcript_root.clone_from(&self.transcript_root);
         let options = self.placed_options(options, workspace_id).inspect_err(|_| {
             crate::desktop_profile::panel(kind, started.elapsed(), std::time::Duration::ZERO, false);
@@ -66,10 +69,13 @@ impl HorizonApp {
 
     pub(in crate::app) fn create_agent_child_panel(
         &mut self,
-        options: PanelOptions,
+        mut options: PanelOptions,
         workspace: WorkspaceId,
         _actor: PanelId,
     ) -> horizon_core::Result<PanelId> {
+        if options.view.is_none() {
+            options.view = self.template_config.features.initial_panel_view(options.kind);
+        }
         let options = self.placed_options(options, workspace)?;
         let result = self.board.create_panel_waiting(options, workspace);
         self.queue_panel_starts();

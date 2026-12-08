@@ -66,17 +66,13 @@ impl Panel {
 
     /// Record an explicit view choice for an agent panel.
     ///
-    /// Returns `true` if the stored choice changed. Non-agent panels ignore
-    /// the request and return `false`.
+    /// Returns `true` if the panel's active view changed. Non-agent panels and
+    /// no-op requests that match the panel's current view return `false`.
     pub fn set_view(&mut self, view: PanelView) -> bool {
-        if self.kind.conversation_agent_kind().is_none() {
+        if self.kind.conversation_agent_kind().is_none() || self.effective_view(true) == view {
             return false;
         }
-        let next = Some(view);
-        if self.view_override == next {
-            return false;
-        }
-        self.view_override = next;
+        self.view_override = Some(view);
         true
     }
 

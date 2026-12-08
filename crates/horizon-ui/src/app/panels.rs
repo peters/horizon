@@ -644,4 +644,6 @@ impl HorizonApp {
 #[cfg(test)]
 mod conversation_tests;
 #[cfg(test)]
+mod conversation_view_prefs_tests;
+#[cfg(test)]
 mod tests;

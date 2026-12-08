@@ -84,16 +84,22 @@ that names the design.
   Record the terminal size (`stty size` in a shell panel is not enough; read the
   size from the panel debug overlay) before and after. Result: the view changes
   each time. The size is the same. The agent got no input.
-- **CV-03** Set a Claude Code panel to Terminal. Restart the candidate. Open a
-  new Claude Code panel. Result: it opens in Terminal. A Codex panel opens in
-  Conversation.
+- **CV-03** Open two Claude Code panels. Set the second Claude Code panel to
+  Terminal. Result: the first Claude Code panel stays in Conversation and the
+  second shows Terminal. Restart the candidate. Result: the first Claude Code
+  panel restores in Conversation and the second restores in Terminal. Open a new
+  Claude Code panel and a new Codex panel. Result: the new Claude Code panel
+  opens in Terminal and the new Codex panel opens in Conversation.
 - **CV-04** Set the flag to off and restart. Result: no panel has a view
   control. Each panel shows the terminal. **Toggle conversation view** is not in
   the command palette or **Settings > Shortcuts**, and a key bound earlier
-  reaches the focused panel as before.
+  reaches the focused panel as before. Set the flag back to on and open a new
+  Claude Code panel. Result: the stored per-kind choice stayed unchanged and the
+  new Claude Code panel opens in Terminal.
 - **CV-05** In an agent panel, start a full-screen program from the agent
   (for example its file viewer) that the reader does not know. Result: the
-  panel shows the terminal and one line with the reason.
+  panel shows the terminal and one line in the view control tooltip with the
+  reason, and the stored view of that agent kind does not change.
 
 ### 6.2 Reader with real agents
 

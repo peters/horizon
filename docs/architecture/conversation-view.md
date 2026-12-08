@@ -39,11 +39,22 @@ key binding; you can bind a key in **Settings > Shortcuts**.
 - Conversation is the default view for the agent kinds Claude Code, Codex,
   OpenCode, Agy, Kilo Code, Pi and Grok. Terminal is the only view of a shell
   panel, an SSH panel and a command panel.
-- Horizon keeps the view of the person for each agent kind.
+- Each agent panel has its own view, kept across a restart in the runtime state.
+- When a person changes the view of an agent panel, that choice also becomes the
+  remembered view for that agent kind in the settings store (one entry for each
+  agent kind; an absent entry means Conversation).
+- A new agent panel of a kind opens in the remembered view of that kind.
+  Existing panels do not change when another panel of the same kind is switched.
+- With `features.conversation_view` off, Horizon reads and shows none of these
+  views, and the remembered choices stay stored unchanged.
+- A fallback (alternate screen or no conversation form) never changes a
+  remembered choice, and a programmatic default never writes one.
+- Agent kinds without a reader and non-agent panels have no entry.
 - The terminal continues to run in the two views. A change of view does not
   change the size of the terminal and sends nothing to the agent.
 - If the reader finds no conversation in the terminal, the panel shows the
-  terminal and one line that gives the reason. No text is lost.
+  terminal and one line in the view control tooltip that gives the reason. No
+  text is lost.
 
 ### 2. One reader crate, at the home workstation
 

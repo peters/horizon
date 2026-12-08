@@ -1,4 +1,5 @@
 use egui::Context;
+use horizon_core::{PanelId, PanelKind, PanelView};
 
 use crate::app::HorizonApp;
 use crate::app::shortcuts::shortcut_pressed;
@@ -208,6 +209,22 @@ impl HorizonApp {
         }
     }
 
+    pub(in crate::app) fn set_panel_conversation_view(&mut self, ctx: &Context, panel_id: PanelId, view: PanelView) {
+        if !self.template_config.features.conversation_view {
+            return;
+        }
+        let Some(kind) = self
+            .board
+            .panel_mut(panel_id)
+            .and_then(|panel| panel.set_view(view).then_some(panel.kind))
+        else {
+            return;
+        };
+        self.mark_runtime_dirty();
+        self.remember_conversation_view_for_kind(kind, view);
+        ctx.request_repaint();
+    }
+
     pub(in crate::app) fn toggle_focused_panel_conversation_view(&mut self, ctx: &Context) {
         if !self.template_config.features.conversation_view {
             return;
@@ -215,11 +232,27 @@ impl HorizonApp {
         let Some(panel_id) = self.board.focused else {
             return;
         };
-        if let Some(panel) = self.board.panel_mut(panel_id)
-            && panel.toggle_view(true).is_some()
-        {
-            self.mark_runtime_dirty();
-            ctx.request_repaint();
+        let Some((kind, next_view)) = self
+            .board
+            .panel_mut(panel_id)
+            .and_then(|panel| panel.toggle_view(true).map(|view| (panel.kind, view)))
+        else {
+            return;
+        };
+        self.mark_runtime_dirty();
+        self.remember_conversation_view_for_kind(kind, next_view);
+        ctx.request_repaint();
+    }
+
+    fn remember_conversation_view_for_kind(&mut self, kind: PanelKind, view: PanelView) {
+        if !self.template_config.features.conversation_view || kind.conversation_agent_kind().is_none() {
+            return;
         }
+        if self.template_config.features.conversation_views.get(&kind).copied() == Some(view) {
+            return;
+        }
+        let _ = self.persist_config_change("features.conversation_views", |config| {
+            let _ = config.features.remember_conversation_view(kind, view);
+        });
     }
 }

@@ -573,3 +573,118 @@ shortcuts:
         );
     }
 }
+
+#[test]
+fn conversation_view_preferences_round_trip_migrate_and_filter_non_agents() {
+    use crate::panel::{PanelKind, PanelView};
+    use crate::runtime_state::RuntimeState;
+
+    // 1. Existing store without conversation_views migrates cleanly to empty map.
+    let home = Home::new();
+    let legacy_yaml = format!(
+        "\
+version: {CURRENT_CONFIG_VERSION}
+features:
+  conversation_view: true
+workspaces:
+  - name: tide-pool
+    terminals:
+      - name: Claude Code
+        kind: claude
+      - name: Codex
+        kind: codex
+      - name: Shell
+        kind: shell
+"
+    );
+    home.write_copy(&legacy_yaml);
+    let mut loaded = home.load().expect("import store without conversation_views");
+    assert!(loaded.features.conversation_views.is_empty());
+    assert_eq!(loaded.features.initial_panel_view(PanelKind::Claude), None);
+
+    // 2. Non-agent kinds are refused and never stored.
+    for non_agent in [
+        PanelKind::Shell,
+        PanelKind::Ssh,
+        PanelKind::Command,
+        PanelKind::Browser,
+        PanelKind::Device,
+    ] {
+        assert!(
+            !loaded
+                .features
+                .remember_conversation_view(non_agent, PanelView::Terminal)
+        );
+        assert!(!loaded.features.conversation_views.contains_key(&non_agent));
+        assert_eq!(loaded.features.initial_panel_view(non_agent), None);
+    }
+
+    // 3. Agent kinds are stored per kind, round-trip through settings.sqlite, and
+    //    apply to RuntimeState::from_config only when the flag is on.
+    assert!(
+        loaded
+            .features
+            .remember_conversation_view(PanelKind::Claude, PanelView::Terminal)
+    );
+    assert!(
+        !loaded
+            .features
+            .remember_conversation_view(PanelKind::Claude, PanelView::Terminal),
+        "re-recording the same view is a no-op"
+    );
+    Config::save(&home.config_path(), &loaded).expect("save updated preferences");
+
+    let reloaded = home.load().expect("reload from settings.sqlite");
+    assert_eq!(
+        reloaded.features.conversation_views.get(&PanelKind::Claude).copied(),
+        Some(PanelView::Terminal)
+    );
+    assert_eq!(reloaded.features.conversation_views.len(), 1);
+    assert_eq!(
+        reloaded.features.initial_panel_view(PanelKind::Claude),
+        Some(PanelView::Terminal)
+    );
+    assert_eq!(reloaded.features.initial_panel_view(PanelKind::Codex), None);
+
+    let state_on = RuntimeState::from_config(&reloaded);
+    assert_eq!(state_on.workspaces[0].panels[0].view, Some(PanelView::Terminal));
+    assert_eq!(state_on.workspaces[0].panels[1].view, None);
+    assert_eq!(state_on.workspaces[0].panels[2].view, None);
+
+    // 4. With the flag off, initial_panel_view never reads the map and
+    //    remembered choices stay untouched in the store.
+    let mut flag_off = reloaded;
+    flag_off.features.conversation_view = false;
+    Config::save(&home.config_path(), &flag_off).expect("save flag-off config");
+    let reloaded_off = home.load().expect("reload flag-off config");
+    assert_eq!(
+        reloaded_off
+            .features
+            .conversation_views
+            .get(&PanelKind::Claude)
+            .copied(),
+        Some(PanelView::Terminal)
+    );
+    assert_eq!(reloaded_off.features.initial_panel_view(PanelKind::Claude), None);
+    let state_off = RuntimeState::from_config(&reloaded_off);
+    assert_eq!(state_off.workspaces[0].panels[0].view, None);
+
+    // 5. Deserialization filters out non-agent entries if present in raw YAML.
+    let with_non_agent = format!(
+        "\
+version: {CURRENT_CONFIG_VERSION}
+features:
+  conversation_view: true
+  conversation_views:
+    claude: terminal
+    shell: conversation
+    ssh: terminal
+"
+    );
+    let parsed = Config::from_yaml(&with_non_agent).expect("parse config");
+    assert_eq!(parsed.features.conversation_views.len(), 1);
+    assert_eq!(
+        parsed.features.conversation_views.get(&PanelKind::Claude).copied(),
+        Some(PanelView::Terminal)
+    );
+}
