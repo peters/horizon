@@ -115,6 +115,20 @@ impl Panel {
         }
     }
 
+    /// Deterministic variant of [`Self::update_conversation`] using an explicit `now` clock.
+    pub fn update_conversation_at(
+        &mut self,
+        worker: &ConversationWorker,
+        visible: bool,
+        in_conversation_view: bool,
+        now: Instant,
+    ) {
+        if let Some(terminal) = self.content.terminal() {
+            self.conversation
+                .update_at(terminal, worker, visible, in_conversation_view, now);
+        }
+    }
+
     /// Record a local file path that the person dropped or pasted into this panel.
     ///
     /// Bounded by [`MAX_PANEL_ATTACHED_FILES`]; older entries drop off the front
