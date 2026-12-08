@@ -1,4 +1,5 @@
 mod bar;
+mod developer;
 mod general;
 mod menu;
 mod presets;
@@ -56,6 +57,7 @@ pub(super) struct SettingsEditor {
     portable_profile: remote_browsers::PortableProfilePanel,
     provider_usage: remote_usage::UsagePanels,
     secret_inputs: secrets::SecretInputs,
+    developer: developer::DeveloperPanel,
     #[cfg(target_os = "linux")]
     remote_devices: remote_devices::RemoteDevicesPanel,
 }
@@ -113,6 +115,7 @@ impl HorizonApp {
                 portable_profile: remote_browsers::PortableProfilePanel::new(&self.config_path),
                 provider_usage: remote_usage::UsagePanels::default(),
                 secret_inputs: secrets::SecretInputs::default(),
+                developer: developer::DeveloperPanel::default(),
                 #[cfg(target_os = "linux")]
                 remote_devices: remote_devices::RemoteDevicesPanel::default(),
             });
@@ -221,6 +224,11 @@ impl HorizonApp {
                 })
                 .collect();
         }
+        let has_away = self.has_away_sync_connection();
+        let active_sim = self.away_simulated_link();
+        if let Some(editor) = self.settings.as_mut() {
+            editor.developer.sync_runtime(has_away, active_sim);
+        }
         if let Some(editor) = self.settings.as_mut() {
             let action = shell::render_settings_panel(
                 ui,
@@ -233,8 +241,25 @@ impl HorizonApp {
             // A press in the panel or bar is applied after the panel drew it.
             self.apply_settings_action(action);
         }
+        self.apply_developer_action(ui.ctx());
         #[cfg(target_os = "linux")]
         self.apply_remote_device_action(ui.ctx());
+    }
+
+    fn apply_developer_action(&mut self, ctx: &egui::Context) {
+        let action = self.settings.as_mut().and_then(|editor| editor.developer.action.take());
+        let Some(action) = action else {
+            return;
+        };
+        match action {
+            developer::Action::Start { profile, duration } => {
+                let _ = self.start_simulated_link(profile, duration);
+            }
+            developer::Action::Stop => {
+                let _ = self.stop_simulated_link();
+            }
+        }
+        ctx.request_repaint();
     }
 
     #[cfg(target_os = "linux")]

@@ -198,6 +198,9 @@ fn render_content_pane(
                     #[cfg(not(target_os = "linux"))]
                     render_non_linux_devices_card(ui);
                 }
+                SettingsTab::Developer => {
+                    editor.developer.render(ui);
+                }
                 tab => render_gui_tab(
                     ui,
                     tab,
@@ -256,7 +259,7 @@ fn render_gui_tab(
             allocations,
         ),
         SettingsTab::Secrets => secrets::render(ui, config, named_secrets, secret_inputs),
-        SettingsTab::Advanced | SettingsTab::RemoteDevices => return,
+        SettingsTab::Advanced | SettingsTab::Developer | SettingsTab::RemoteDevices => return,
     };
     if changed && let Ok(yaml) = config.to_yaml() {
         *buffer = yaml;

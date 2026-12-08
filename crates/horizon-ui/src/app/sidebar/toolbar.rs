@@ -18,7 +18,8 @@ impl HorizonApp {
         let mut layout = root_toolbar_layout(viewport);
         let sync_slots = self.sync_toolbar_visible().then(|| {
             let sync_width = self.sync_toolbar_width(ctx);
-            crate::app::sync::ui::reserve_toolbar_sync_slots_with_width(viewport, &mut layout, sync_width)
+            let sim_width = self.sync_sim_badge_width(ctx);
+            crate::app::sync::ui::reserve_toolbar_sync_slots_with_sim(viewport, &mut layout, sync_width, sim_width)
         });
 
         egui::Area::new(Id::unique("toolbar"))

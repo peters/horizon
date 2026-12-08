@@ -94,6 +94,7 @@ enum AwayAction {
     ConfirmLocalHome,
     Board(BoardChoice),
     TogglePredictiveEcho,
+    StopSimulatedLink,
     ReopenAll,
     ReopenOne(String, String),
     Unpair(String),
@@ -135,10 +136,19 @@ pub(super) fn show_connected_away_popover(app: &mut HorizonApp, ctx: &Context) {
     let mut action: Option<AwayAction> = None;
     let now_ms = now_unix_ms();
     let home_restart = app.away_home_restart();
+    let simulated_link = app.away_simulated_link();
+    if simulated_link.is_some() {
+        ctx.request_repaint_after(crate::app::sync::ui::toolbar::SIMULATED_LINK_REDRAW);
+    }
 
     let popover_rect = show_guided_popover_frame(ctx, |ui| {
         render_away_header(ui, pill_text, pill_state);
         scroll_popover_body(ui, |ui| {
+            if let Some(status) = simulated_link
+                && crate::app::sync::ui::banners::render_simulated_link_banner(ui, status)
+            {
+                action = Some(AwayAction::StopSimulatedLink);
+            }
             if let Some(message) = away_error_message(raw_err.as_deref(), active_snap.as_ref(), failure.as_ref())
                 && render_away_error_banner(ui, &message, !is_auth_failure)
             {
@@ -241,6 +251,10 @@ fn apply_away_action(app: &mut HorizonApp, ctx: &Context, local_nid: &str, confi
             app.sync.cfg_gen.1 = Some(next.sync.fingerprint());
             app.template_config = next.clone();
             app.settings_io.save_config(app.config_path.clone(), next);
+        }
+        AwayAction::StopSimulatedLink => {
+            let _ = app.stop_simulated_link();
+            ctx.request_repaint();
         }
         AwayAction::ReopenAll => app.reopen_all_dismissed_mirrors(ctx),
         AwayAction::ReopenOne(nid, pid) => app.reopen_dismissed_mirror(&nid, &pid, ctx),
