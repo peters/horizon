@@ -252,6 +252,7 @@ fn all_block_kinds_render_without_panic_in_dark_and_light() {
                 zoom: 1.0,
                 expand_tool_runs_by_default: expand,
                 show_status_line: true,
+                hide_trailing_question: false,
             };
             let out = run_frame(&ctx, Vec2::new(1280.0, 900.0), &mut view, &doc, options);
             assert!(out.visible_block_count > 0);
@@ -398,7 +399,7 @@ fn scroll_position_compensates_when_block_above_viewport_grows() {
     };
 
     let mut list = VirtualListState::default();
-    list.sync_document(&doc, 720, 100, &metrics);
+    list.sync_document(&doc, 720, 100, false, &metrics);
     let old_h = list.slots()[0].height;
     let delta = list.record_measured_height(0, old_h + 60.0, 200.0);
     assert!((delta - 60.0).abs() < 0.01);

@@ -49,6 +49,9 @@ pub struct ConversationViewOptions {
     pub expand_tool_runs_by_default: bool,
     /// Whether to render the pinned status line at the bottom when present.
     pub show_status_line: bool,
+    /// Whether to omit a trailing active `Question` block because the mounted
+    /// composer renders it directly above the input field.
+    pub hide_trailing_question: bool,
 }
 
 impl Default for ConversationViewOptions {
@@ -57,6 +60,7 @@ impl Default for ConversationViewOptions {
             zoom: 1.0,
             expand_tool_runs_by_default: false,
             show_status_line: true,
+            hide_trailing_question: false,
         }
     }
 }
@@ -206,6 +210,16 @@ impl ConversationView {
         self.last_layout
     }
 
+    #[cfg(test)]
+    pub(crate) const fn last_scroll_rect(&self) -> Rect {
+        self.last_layout.scroll_rect
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn last_jump_to_live_rect(&self) -> Option<Rect> {
+        self.last_layout.jump_to_live_rect
+    }
+
     /// Return cumulative layout cache hit/miss/eviction counters.
     #[allow(dead_code)]
     #[must_use]
@@ -299,7 +313,8 @@ impl ConversationView {
         let width_px = quantize_width_key(column_width);
         let zoom_key = quantize_zoom_key(metrics.zoom);
 
-        self.virtual_list.sync_document(doc, width_px, zoom_key, &metrics);
+        self.virtual_list
+            .sync_document(doc, width_px, zoom_key, options.hide_trailing_question, &metrics);
 
         let mut actions = Vec::new();
         let mut visible_block_count = 0usize;
@@ -307,6 +322,7 @@ impl ConversationView {
         let mut first_column_rect: Option<Rect> = None;
         let viewport_height = scroll_rect.height().max(1.0);
         let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
+        self.virtual_list.sync_viewport_height(viewport_height);
         let scroll_override = self.virtual_list.take_scroll_override(viewport_height, content_pad_y);
 
         let scroll_out = ui.scope_builder(
@@ -318,6 +334,7 @@ impl ConversationView {
                 let mut scroll = ScrollArea::vertical()
                     .id_salt(("horizon_conversation_scroll", self.id_salt))
                     .auto_shrink([false, false])
+                    .animated(false)
                     .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL);
                 if let Some(offset) = scroll_override {
                     scroll = scroll.vertical_scroll_offset(offset);
@@ -492,6 +509,13 @@ impl ConversationView {
             let Some(slot) = self.virtual_list.slots().get(idx).copied() else {
                 continue;
             };
+            if options.hide_trailing_question
+                && idx + 1 == doc.blocks.len()
+                && matches!(block.body, horizon_conversation::BlockBody::Question(_))
+            {
+                rendered_bottom = slot.y_start;
+                continue;
+            }
             if idx > 0 && rendered_bottom > top_spacer {
                 ui.allocate_exact_size(Vec2::new(full_w, metrics.block_gap), Sense::hover());
             }

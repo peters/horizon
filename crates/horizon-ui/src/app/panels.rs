@@ -551,9 +551,13 @@ impl HorizonApp {
                         let conversation_enabled = self.template_config.features.conversation_view;
                         let conversation_repaint =
                             conversation_enabled.then(|| self.ensure_conversation_repaint_hook(ui.ctx()));
+                        let file_drop_hovered =
+                            self.file_drop_highlight == Some(super::file_drop::FileDropHighlight::Panel(panel_id));
+                        let mut pending_composer_actions = None;
                         let board = &mut self.board;
                         let terminal_grid_cache = &mut self.panel_render_caches.terminal_grid_cache;
                         let conversation_views = &mut self.panel_render_caches.conversation_views;
+                        let conversation_composers = &mut self.panel_render_caches.conversation_composers;
                         let browser_ui_state = &mut self.panel_render_caches.browser_ui_state;
                         let device_ui_state = &mut self.panel_render_caches.device_ui_state;
                         let terminal_selection_drag = &mut self.terminal_selection_drag;
@@ -577,8 +581,11 @@ impl HorizonApp {
                                         view: conversation_views
                                             .entry(panel_id)
                                             .or_insert_with(|| ConversationView::new(panel_id.0)),
+                                        composer: conversation_composers.entry(panel_id).or_default(),
+                                        file_drop_hovered,
                                         worker: conversation_worker,
                                         repaint_hook,
+                                        pending_actions: &mut pending_composer_actions,
                                     }
                                 })
                             });
@@ -614,6 +621,15 @@ impl HorizonApp {
                                 outcome.request_focus();
                             }
                         }
+                        if let Some(pending) = pending_composer_actions {
+                            self.execute_composer_actions(
+                                ui.ctx(),
+                                panel_id,
+                                pending.actions,
+                                pending.agent_state,
+                                pending.active_question.as_ref(),
+                            );
+                        }
                         if input_blocked_triggered {
                             self.sync.show_view_and_approve_notice();
                         }
@@ -641,6 +657,8 @@ impl HorizonApp {
     }
 }
 
+#[cfg(test)]
+mod conversation_composer_tests;
 #[cfg(test)]
 mod conversation_tests;
 #[cfg(test)]

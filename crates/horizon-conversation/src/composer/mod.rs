@@ -49,6 +49,10 @@ pub enum ComposerError {
     UploadInProgress,
     #[error("cannot submit an empty message")]
     EmptySubmission,
+    #[error("wait for the agent to finish or press Stop before sending")]
+    AgentBusy,
+    #[error("this agent ended")]
+    AgentExited,
 }
 
 /// Return the longest valid UTF-8 prefix of `text` whose byte length is at most
@@ -79,10 +83,24 @@ pub enum AgentState {
 pub enum ForwardedKey {
     /// Escape (`0x1B`).
     Esc,
+    /// Tab (`0x09`).
+    Tab,
     /// Shift+Tab (`CSI Z`).
     ShiftTab,
     /// Control+C (`0x03`).
     CtrlC,
+    /// Enter / Carriage Return (`0x0D`).
+    Enter,
+    /// Space (`0x20`), used to toggle multi-select question options.
+    Space,
+    /// Arrow Up (`CSI A`).
+    ArrowUp,
+    /// Arrow Down (`CSI B`).
+    ArrowDown,
+    /// Arrow Left (`CSI D`).
+    ArrowLeft,
+    /// Arrow Right (`CSI C`).
+    ArrowRight,
 }
 
 impl ForwardedKey {
@@ -91,8 +109,15 @@ impl ForwardedKey {
     pub const fn terminal_bytes(self) -> &'static [u8] {
         match self {
             Self::Esc => b"\x1b",
+            Self::Tab => b"\t",
             Self::ShiftTab => b"\x1b[Z",
             Self::CtrlC => b"\x03",
+            Self::Enter => b"\r",
+            Self::Space => b" ",
+            Self::ArrowUp => b"\x1b[A",
+            Self::ArrowDown => b"\x1b[B",
+            Self::ArrowLeft => b"\x1b[D",
+            Self::ArrowRight => b"\x1b[C",
         }
     }
 }
@@ -310,8 +335,12 @@ pub enum ComposerAction {
     HistoryPrev,
     /// Load the next prompt (or stashed draft) from panel history.
     HistoryNext,
-    /// Select a zero-based option on an active question or permission card.
+    /// Select or toggle a zero-based option on an active question or permission card.
     AnswerQuestion { option: usize },
+    /// Submit the current multi-select question card selections.
+    SubmitQuestion,
+    /// Skip or cancel the current multi-select question card.
+    SkipQuestion,
 }
 
 /// Key identifier accepted by [`resolve_key_action`].
@@ -322,6 +351,8 @@ pub enum ComposerKey {
     Tab,
     Up,
     Down,
+    Left,
+    Right,
     Char(char),
 }
 
@@ -387,39 +418,23 @@ pub fn resolve_key_action(input: KeyInput, draft: &ComposerDraft, agent_state: A
     }
 
     match input.key {
-        ComposerKey::Enter => {
-            if input.shift && !input.ctrl && !input.alt && !input.command {
-                Some(ComposerAction::InsertNewline)
-            } else if input.no_modifiers() && draft.can_submit() {
-                Some(ComposerAction::Submit {
-                    text: draft.text.clone(),
-                    attachments: draft.asset_refs(),
-                })
-            } else {
-                None
-            }
-        }
+        ComposerKey::Enter => resolve_enter_key(input, draft, agent_state),
         ComposerKey::Escape => {
-            if input.no_modifiers() && draft.is_empty() {
-                Some(ComposerAction::ForwardKey(ForwardedKey::Esc))
-            } else {
-                None
-            }
+            (input.no_modifiers() && draft.is_empty()).then_some(ComposerAction::ForwardKey(ForwardedKey::Esc))
         }
         ComposerKey::Tab => {
             if input.shift && !input.ctrl && !input.alt && !input.command && draft.is_empty() {
                 Some(ComposerAction::ForwardKey(ForwardedKey::ShiftTab))
+            } else if input.no_modifiers() && draft.is_empty() && agent_state == AgentState::Asking {
+                Some(ComposerAction::ForwardKey(ForwardedKey::Tab))
             } else {
                 None
             }
         }
-        ComposerKey::Char('c' | 'C') => {
-            if input.ctrl && !input.alt && !input.shift && draft.is_empty() {
-                Some(ComposerAction::ForwardKey(ForwardedKey::CtrlC))
-            } else {
-                None
-            }
-        }
+        ComposerKey::Char('c' | 'C') => (input.ctrl && !input.alt && !input.shift && draft.is_empty())
+            .then_some(ComposerAction::ForwardKey(ForwardedKey::CtrlC)),
+        ComposerKey::Char(' ') => (agent_state == AgentState::Asking && input.no_modifiers() && draft.is_empty())
+            .then_some(ComposerAction::ForwardKey(ForwardedKey::Space)),
         ComposerKey::Char(ch @ '1'..='9') => {
             if agent_state == AgentState::Asking && input.no_modifiers() && draft.is_empty() {
                 let option = usize::from(u8::try_from(ch).ok()?.saturating_sub(b'1'));
@@ -428,21 +443,57 @@ pub fn resolve_key_action(input: KeyInput, draft: &ComposerDraft, agent_state: A
                 None
             }
         }
-        ComposerKey::Up => {
-            if input.no_modifiers() && input.cursor_on_first_line {
-                Some(ComposerAction::HistoryPrev)
-            } else {
-                None
-            }
-        }
-        ComposerKey::Down => {
-            if input.no_modifiers() && input.cursor_on_last_line {
-                Some(ComposerAction::HistoryNext)
-            } else {
-                None
-            }
-        }
+        ComposerKey::Up => resolve_vertical_arrow(input, draft, agent_state, true),
+        ComposerKey::Down => resolve_vertical_arrow(input, draft, agent_state, false),
+        ComposerKey::Left => (agent_state == AgentState::Asking && input.no_modifiers() && draft.is_empty())
+            .then_some(ComposerAction::ForwardKey(ForwardedKey::ArrowLeft)),
+        ComposerKey::Right => (agent_state == AgentState::Asking && input.no_modifiers() && draft.is_empty())
+            .then_some(ComposerAction::ForwardKey(ForwardedKey::ArrowRight)),
         ComposerKey::Char(_) => None,
+    }
+}
+
+fn resolve_enter_key(input: KeyInput, draft: &ComposerDraft, agent_state: AgentState) -> Option<ComposerAction> {
+    if input.shift && !input.ctrl && !input.alt && !input.command {
+        return Some(ComposerAction::InsertNewline);
+    }
+    if !input.no_modifiers() || agent_state == AgentState::Working {
+        return None;
+    }
+    if draft.can_submit() {
+        Some(ComposerAction::Submit {
+            text: draft.text.clone(),
+            attachments: draft.asset_refs(),
+        })
+    } else if agent_state == AgentState::Asking && draft.is_empty() {
+        Some(ComposerAction::ForwardKey(ForwardedKey::Enter))
+    } else {
+        None
+    }
+}
+
+fn resolve_vertical_arrow(
+    input: KeyInput,
+    draft: &ComposerDraft,
+    agent_state: AgentState,
+    up: bool,
+) -> Option<ComposerAction> {
+    if !input.no_modifiers() {
+        return None;
+    }
+    if agent_state == AgentState::Asking && draft.is_empty() {
+        return Some(ComposerAction::ForwardKey(if up {
+            ForwardedKey::ArrowUp
+        } else {
+            ForwardedKey::ArrowDown
+        }));
+    }
+    if up && input.cursor_on_first_line {
+        Some(ComposerAction::HistoryPrev)
+    } else if !up && input.cursor_on_last_line {
+        Some(ComposerAction::HistoryNext)
+    } else {
+        None
     }
 }
 

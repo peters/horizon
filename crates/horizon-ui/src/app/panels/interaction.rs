@@ -177,11 +177,8 @@ impl HorizonApp {
             .or_else(|| released_arranged_preview.map(|p| [p.x, p.y]))
             .or_else(|| self.board.panel(panel_id).map(|p| p.layout.position));
         self.sync_mirror_panel_geometry(panel_id, snapshot.current_workspace_id, outcome, drop_position);
-        match outcome.focus {
-            PanelFocusRequest::Focus => {
-                self.board.focus(panel_id);
-            }
-            PanelFocusRequest::None => {}
+        if matches!(outcome.focus, PanelFocusRequest::Focus) {
+            self.focus_panel_and_sync_composer(panel_id);
         }
         if let Some(view) = outcome.set_view {
             self.set_panel_conversation_view(ctx, panel_id, view);

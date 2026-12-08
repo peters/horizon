@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/file_drop.rs"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -223,3 +223,42 @@ When a home workstation streams a `ConversationDocument` over Device Sync,
 `crates/horizon-sync-protocol/src/conversation/` enforces the same
 `DocumentLimits` and `is_allowed_link_target` rules on both sides of the wire.
 See `docs/review/trust-boundaries/sync-protocol.md` and `sync-hub.md`.
+
+See `docs/review/trust-boundaries/sync-protocol.md`.
+
+## Untrusted: composer input, dropped file names, and clipboard images
+
+The composer widget (`crates/horizon-ui/src/conversation_composer/`) and its
+panel integration (`crates/horizon-core/src/panel/conversation/composer.rs`,
+`crates/horizon-ui/src/app/conversation_composer.rs`, and
+`crates/horizon-ui/src/app/file_drop.rs`) accept pasted text, dropped or picked
+file paths, and clipboard image payloads. Each of these inputs is untrusted
+until validated.
+
+## What the composer integration guarantees
+
+- **No PTY write during paint.** The composer widget emits `ComposerAction`
+  values as pure data. Only `HorizonApp::execute_composer_actions` writes
+  planned bytes to the panel PTY after paint finishes.
+- **Sanitized paste and delayed Enter.** Every submission passes through
+  `plan_panel_submit` and `plan_submit_bytes`, which strip C0, DEL, and C1
+  control bytes (keeping only `\n` and `\t`), enforce `ComposerLimits::MAX_DRAFT_BYTES`,
+  wrap in bracketed paste when the terminal has `BRACKETED_PASTE` enabled, and
+  schedule `\r` on `DelayedTerminalWrites` after `PROMPT_SUBMIT_ENTER_DELAY`.
+  Pending delayed writes are cancelled when the panel closes or restarts.
+- **Untrusted file names and bounded attachments.** File paths from drops or
+  the file picker have control characters stripped and shell-significant paths
+  single-quoted by `format_attachment_ref`. At most 10 files of at most 20 MiB
+  each are accepted, and file size checks run off the UI thread. Clipboard
+  images reuse `ClipboardImages` to write private PNGs off the UI thread.
+- **State-gated actions.** Sending is refused while the agent is working, in
+  alternate screen, or exited, keeping the draft and showing the reason. Stop
+  and question-card actions emit only the fixed control bytes defined in
+  `horizon_core::panel::conversation::composer`.
+
+## What the composer integration does not guarantee
+
+- It does not inspect the contents of attached files or restrict which local
+  files the user chooses to attach.
+- It does not prevent a user from deliberately typing a command into the
+  composer and sending it to the agent.

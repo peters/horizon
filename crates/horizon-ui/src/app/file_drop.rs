@@ -189,6 +189,9 @@ impl HorizonApp {
         }
 
         if let Some(target) = self.terminal_drop_target(fullscreen_panel, screen_pos, scope, true) {
+            if self.deliver_files_to_conversation_composer(ctx, target.panel_id(), dropped, true) {
+                return;
+            }
             self.deliver_files_to_terminal(target.panel_id(), dropped, ctx.viewport_id(), true);
         }
     }
@@ -350,16 +353,19 @@ impl HorizonApp {
     /// The path is what the program in the shell can use; Horizon does not send
     /// image bytes to a terminal stream that cannot carry them. A remote panel
     /// gets the file first, because a local path names nothing on its host.
-    pub(super) fn apply_clipboard_image_pastes(&mut self) {
+    pub(super) fn apply_clipboard_image_pastes(&mut self, ctx: &Context) {
         for paste in self.clipboard_images.take_finished() {
             let Some(path) = paste.path else { continue };
+            if self.deliver_clipboard_image_to_conversation_composer(ctx, paste.panel, path.clone()) {
+                continue;
+            }
             let files = [std::sync::Arc::new(ClipboardFile(path)) as egui::DroppedFileHandle];
             self.deliver_files_to_terminal(paste.panel, &files, paste.viewport, false);
         }
     }
 
     #[cfg(target_os = "linux")]
-    pub(super) fn handle_native_image_pastes(&mut self) {
+    pub(super) fn handle_native_image_pastes(&mut self, ctx: &Context) {
         for paste in self.observed_keyboard_inputs.take_native_pastes() {
             if let Some(text) = paste.text {
                 self.paste_native_text_into_terminal(paste.panel, &text, false);
@@ -370,6 +376,9 @@ impl HorizonApp {
                 .into_iter()
                 .map(|path| std::sync::Arc::new(ClipboardFile(path)) as egui::DroppedFileHandle)
                 .collect();
+            if self.deliver_files_to_conversation_composer(ctx, paste.panel, &files, false) {
+                continue;
+            }
             self.deliver_files_to_terminal(paste.panel, &files, paste.viewport, false);
         }
     }

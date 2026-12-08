@@ -1,10 +1,13 @@
 use std::sync::Arc;
 
 use egui::{Align, Layout, UiBuilder};
+use horizon_conversation::{ComposerAction, Question};
 use horizon_core::{
-    AppShortcuts, ConversationWorker, Panel, PanelId, PanelKind, PanelView, RepaintHook, ShortcutBinding, Terminal,
+    AppShortcuts, ConversationWorker, Panel, PanelAgentState, PanelId, PanelKind, PanelView, RepaintHook,
+    ShortcutBinding, Terminal,
 };
 
+use crate::conversation_composer::ComposerWidgetState;
 use crate::conversation_view::ConversationView;
 use crate::input::TerminalInputEvent;
 use crate::primary_selection::PrimarySelection;
@@ -45,10 +48,19 @@ pub(super) struct PanelBodyContext<'a> {
     pub(super) conversation: Option<ConversationBodyContext<'a>>,
 }
 
+pub(super) struct PendingComposerFrameActions {
+    pub(super) actions: Vec<ComposerAction>,
+    pub(super) agent_state: PanelAgentState,
+    pub(super) active_question: Option<Question>,
+}
+
 pub(super) struct ConversationBodyContext<'a> {
     pub(super) view: &'a mut ConversationView,
+    pub(super) composer: &'a mut ComposerWidgetState,
+    pub(super) file_drop_hovered: bool,
     pub(super) worker: &'a ConversationWorker,
     pub(super) repaint_hook: &'a RepaintHook,
+    pub(super) pending_actions: &'a mut Option<PendingComposerFrameActions>,
 }
 
 fn show_sync_placeholder_body(ui: &mut egui::Ui, panel_name: &str, placeholder: &horizon_core::SyncPlaceholderState) {
@@ -112,12 +124,19 @@ pub(super) fn show_panel_body_contents(
         _ => {
             if let Some(conv) = body_context.conversation
                 && panel.effective_view(true) == PanelView::Conversation
-                && let ConversationBodyOutcome::Rendered { clicked } = show_conversation_body(
+                && let ConversationBodyOutcome::Rendered {
+                    clicked,
+                    composer_actions,
+                    agent_state,
+                    active_question,
+                } = show_conversation_body(
                     ui,
                     panel,
                     is_focused,
                     interactive,
                     conv.view,
+                    conv.composer,
+                    conv.file_drop_hovered,
                     conv.worker,
                     conv.repaint_hook,
                     body_context.terminal_scrollbar_bottom_clearance,
@@ -134,6 +153,13 @@ pub(super) fn show_panel_body_contents(
                     },
                 )
             {
+                if !composer_actions.is_empty() {
+                    *conv.pending_actions = Some(PendingComposerFrameActions {
+                        actions: composer_actions,
+                        agent_state,
+                        active_question,
+                    });
+                }
                 return clicked;
             }
             TerminalView::new(
@@ -269,6 +295,9 @@ impl HorizonApp {
                         let conversation_enabled = self.template_config.features.conversation_view;
                         let conversation_repaint =
                             conversation_enabled.then(|| self.ensure_conversation_repaint_hook(ui.ctx()));
+                        let file_drop_hovered = self.file_drop_highlight
+                            == Some(super::super::file_drop::FileDropHighlight::Panel(panel_id));
+                        let mut pending_composer_actions = None;
                         if let Some(panel) = self.board.panel_mut(panel_id) {
                             let browser_state = if panel.kind == PanelKind::Browser {
                                 Some(self.panel_render_caches.browser_ui_state.entry(panel_id).or_default())
@@ -285,8 +314,15 @@ impl HorizonApp {
                                             .conversation_views
                                             .entry(panel_id)
                                             .or_insert_with(|| ConversationView::new(panel_id.0)),
+                                        composer: self
+                                            .panel_render_caches
+                                            .conversation_composers
+                                            .entry(panel_id)
+                                            .or_default(),
+                                        file_drop_hovered,
                                         worker: &self.conversation_worker,
                                         repaint_hook,
+                                        pending_actions: &mut pending_composer_actions,
                                     }
                                 })
                             });
@@ -318,6 +354,15 @@ impl HorizonApp {
                                     predictive_echo,
                                     conversation,
                                 },
+                            );
+                        }
+                        if let Some(pending) = pending_composer_actions {
+                            self.execute_composer_actions(
+                                ui.ctx(),
+                                panel_id,
+                                pending.actions,
+                                pending.agent_state,
+                                pending.active_question.as_ref(),
                             );
                         }
                         if input_blocked_triggered {

@@ -94,6 +94,9 @@ impl HorizonApp {
         self.poll_remote_hosts_refresh(ctx);
         self.poll_reconnects(ctx, Instant::now());
         self.poll_pending_prompt_submits(ctx);
+        self.poll_delayed_composer_writes(ctx);
+        self.poll_composer_attachments();
+        self.apply_clipboard_image_pastes(ctx);
         self.poll_ssh_upload_flow();
         self.poll_config_reload();
 
@@ -267,6 +270,8 @@ impl HorizonApp {
             self.terminal_body_screen_rects.remove(&panel_id);
             self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
             self.panel_render_caches.conversation_views.remove(&panel_id);
+            self.panel_render_caches.conversation_composers.remove(&panel_id);
+            self.delayed_composer_writes.cancel_panel(panel_id);
             self.panel_render_caches.browser_ui_state.remove(&panel_id);
             self.panel_render_caches.device_ui_state.remove(&panel_id);
             if self.renaming_panel == Some(panel_id) {
@@ -463,6 +468,7 @@ impl HorizonApp {
         self.render_recent_agent_sessions(ctx);
         self.render_ssh_upload_flow(ctx);
         self.render_browser_file_chooser(ctx, None);
+        self.render_composer_file_picker(ctx);
         self.show_close_ask(ctx);
         self.show_close_workspace_panels_ask(ctx);
         self.dispatch_session_kills();

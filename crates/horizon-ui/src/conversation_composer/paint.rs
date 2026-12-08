@@ -55,6 +55,22 @@ pub(super) fn show_question_card(
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 8.0;
 
+        if !question.tabs.is_empty() {
+            let tab_line = question
+                .tabs
+                .iter()
+                .map(|tab| {
+                    if tab.answered {
+                        format!("[x] {}", tab.title)
+                    } else {
+                        format!("[ ] {}", tab.title)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("  ·  ");
+            ui.label(RichText::new(tab_line).size(11.5).color(theme::FG_DIM()));
+        }
+
         let title_job = egui::text::LayoutJob::single_section(
             question.title.clone(),
             typeface_format(&FontId::proportional(13.5), theme::FG(), Weight::Bold),
@@ -67,20 +83,126 @@ pub(super) fn show_question_card(
             ui.label(RichText::new(prompt).size(12.5).color(theme::FG_SOFT()));
         }
 
+        for item in &question.review {
+            ui.label(
+                RichText::new(format!("{}: {}", item.question, item.answer))
+                    .size(12.0)
+                    .color(theme::FG_SOFT()),
+            );
+        }
+
         for (index, option) in question.options.iter().enumerate() {
-            let is_selected = selected.map_or(option.selected, |sel| sel == index);
-            if show_question_option(ui, index, &option.label, is_selected, enabled) {
-                *selected = Some(index);
+            let is_selected = if question.multi_select {
+                option.selected
+            } else {
+                selected.map_or(option.selected, |sel| sel == index)
+            };
+            if show_question_option(
+                ui,
+                index,
+                &option.label,
+                option.description.as_deref(),
+                is_selected,
+                question.multi_select,
+                enabled,
+            ) {
+                if !question.multi_select {
+                    *selected = Some(index);
+                }
                 actions.push(ComposerAction::AnswerQuestion { option: index });
             }
         }
+
+        if question.multi_select {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if show_question_action_button(ui, "Submit", true, enabled) {
+                    actions.push(ComposerAction::SubmitQuestion);
+                }
+                if show_question_action_button(ui, "Skip", false, enabled) {
+                    actions.push(ComposerAction::SkipQuestion);
+                }
+            });
+        }
+
+        let hint = match (question.multi_select, question.allow_free_text) {
+            (true, true) => "Space to toggle · Enter to submit · ↑/↓ to navigate · Type to answer · Esc to cancel",
+            (true, false) => "Space to toggle · Enter to submit · ↑/↓ to navigate · Esc to cancel",
+            (false, true) => "Enter to select · ↑/↓ to navigate · Type to answer · Esc to cancel",
+            (false, false) => "Enter to select · ↑/↓ to navigate · Esc to cancel",
+        };
+        ui.label(RichText::new(hint).size(11.5).color(theme::FG_DIM()));
     });
 }
 
-fn show_question_option(ui: &mut Ui, index: usize, label: &str, selected: bool, enabled: bool) -> bool {
+fn show_question_action_button(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> bool {
+    let fg = if !enabled {
+        theme::FG_DIM()
+    } else if primary {
+        theme::BG()
+    } else {
+        theme::FG()
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), FontId::proportional(12.5), fg);
+    let width = galley.size().x + 24.0;
+    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, CTRL_SIZE), sense);
+    if ui.is_rect_visible(rect) {
+        let (fill, border) = if primary && enabled {
+            let base = if response.hovered() {
+                theme::blend(theme::ACCENT(), theme::FG(), 0.12)
+            } else {
+                theme::ACCENT()
+            };
+            (base, base)
+        } else {
+            let base = if enabled && response.hovered() {
+                theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06)
+            } else {
+                theme::PANEL_BG_ALT()
+            };
+            (base, theme::BORDER_STRONG())
+        };
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            CornerRadius::same(10),
+            fill,
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
+        painter.galley(
+            pos2(
+                rect.center().x - galley.size().x * 0.5,
+                rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            fg,
+        );
+    }
+    enabled && response.clicked()
+}
+
+fn show_question_option(
+    ui: &mut Ui,
+    index: usize,
+    label: &str,
+    description: Option<&str>,
+    selected: bool,
+    multi_select: bool,
+    enabled: bool,
+) -> bool {
     let width = ui.available_width();
+    let has_desc = description.is_some_and(|d| !d.is_empty());
+    let row_height = if has_desc {
+        QUESTION_OPT_HEIGHT + 16.0
+    } else {
+        QUESTION_OPT_HEIGHT
+    };
     let (rect, response) = ui.allocate_exact_size(
-        vec2(width, QUESTION_OPT_HEIGHT),
+        vec2(width, row_height),
         if enabled { Sense::click() } else { Sense::hover() },
     );
 
@@ -106,17 +228,25 @@ fn show_question_option(ui: &mut Ui, index: usize, label: &str, selected: bool, 
             StrokeKind::Inside,
         );
 
-        let radio_center = pos2(rect.left() + 16.5, rect.center().y);
-        if selected {
-            painter.circle_stroke(radio_center, 4.5, Stroke::new(4.0, theme::ACCENT()));
-        } else {
-            painter.circle_stroke(radio_center, 5.75, Stroke::new(1.5, theme::FG_DIM()));
-        }
+        let indicator_center = pos2(rect.left() + 16.5, rect.center().y);
+        paint_option_indicator(painter, indicator_center, selected, multi_select);
 
         let text_color = if enabled { theme::FG() } else { theme::FG_DIM() };
         let galley = painter.layout_no_wrap(label.to_owned(), FontId::proportional(12.5), text_color);
-        let text_pos = pos2(rect.left() + 32.0, rect.center().y - galley.size().y * 0.5);
-        painter.galley(text_pos, galley, text_color);
+        if let Some(desc) = description.filter(|d| !d.is_empty()) {
+            let desc_galley = painter.layout_no_wrap(desc.to_owned(), FontId::proportional(11.0), theme::FG_SOFT());
+            let total_h = galley.size().y + 1.0 + desc_galley.size().y;
+            let top_y = rect.center().y - total_h * 0.5;
+            painter.galley(pos2(rect.left() + 32.0, top_y), galley.clone(), text_color);
+            painter.galley(
+                pos2(rect.left() + 32.0, top_y + galley.size().y + 1.0),
+                desc_galley,
+                theme::FG_SOFT(),
+            );
+        } else {
+            let text_pos = pos2(rect.left() + 32.0, rect.center().y - galley.size().y * 0.5);
+            painter.galley(text_pos, galley, text_color);
+        }
 
         if index < 9 {
             let key_text = (index + 1).to_string();
@@ -146,6 +276,41 @@ fn show_question_option(ui: &mut Ui, index: usize, label: &str, selected: bool, 
     }
 
     enabled && response.clicked()
+}
+
+fn paint_option_indicator(painter: &egui::Painter, center: Pos2, selected: bool, multi_select: bool) {
+    if multi_select {
+        let box_rect = Rect::from_center_size(center, vec2(13.0, 13.0));
+        if selected {
+            painter.rect_filled(box_rect, CornerRadius::same(3), theme::ACCENT());
+            let check = Stroke::new(1.6, theme::BG());
+            painter.line_segment(
+                [
+                    pos2(box_rect.left() + 3.0, box_rect.center().y + 0.5),
+                    pos2(box_rect.center().x - 0.5, box_rect.bottom() - 3.0),
+                ],
+                check,
+            );
+            painter.line_segment(
+                [
+                    pos2(box_rect.center().x - 0.5, box_rect.bottom() - 3.0),
+                    pos2(box_rect.right() - 2.5, box_rect.top() + 3.0),
+                ],
+                check,
+            );
+        } else {
+            painter.rect_stroke(
+                box_rect,
+                CornerRadius::same(3),
+                Stroke::new(1.5, theme::FG_DIM()),
+                StrokeKind::Inside,
+            );
+        }
+    } else if selected {
+        painter.circle_stroke(center, 4.5, Stroke::new(4.0, theme::ACCENT()));
+    } else {
+        painter.circle_stroke(center, 5.75, Stroke::new(1.5, theme::FG_DIM()));
+    }
 }
 
 /// Render the staged attachment tiles row.
@@ -334,7 +499,7 @@ pub(super) fn show_action_row(
                     actions.push(ComposerAction::Interrupt);
                 }
             } else {
-                let (clicked, rect) = paint_send_button(ui, enabled && can_submit);
+                let (clicked, rect) = paint_send_button(ui, enabled, can_submit);
                 primary_button_rect = Some(rect);
                 if clicked {
                     send_clicked = true;
@@ -406,7 +571,8 @@ fn paint_model_chip(ui: &mut Ui, label: &str, enabled: bool) {
     let _ = response;
 }
 
-fn paint_send_button(ui: &mut Ui, active: bool) -> (bool, Rect) {
+fn paint_send_button(ui: &mut Ui, enabled: bool, can_submit: bool) -> (bool, Rect) {
+    let active = enabled && can_submit;
     let sense = if active { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(SEND_WIDTH, CTRL_SIZE), sense);
     if ui.is_rect_visible(rect) {
@@ -431,7 +597,14 @@ fn paint_send_button(ui: &mut Ui, active: bool) -> (bool, Rect) {
         }
     }
     let clicked = active && response.clicked();
-    response.on_hover_text("Send");
+    let tooltip = if active {
+        "Send"
+    } else if !enabled {
+        "This agent ended"
+    } else {
+        "Type a message or attach a file to send"
+    };
+    response.on_hover_text(tooltip);
     (clicked, rect)
 }
 

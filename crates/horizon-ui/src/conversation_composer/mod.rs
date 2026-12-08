@@ -34,11 +34,12 @@ mod paint;
 mod tests;
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use egui::{CornerRadius, Event, FontId, Id, ImeEvent, Key, Margin, Rect, ScrollArea, TextEdit, Ui};
 use horizon_conversation::{
     AgentState, ComposerAction, ComposerDraft, ComposerError, ComposerKey, ComposerLimits, DocumentLimits,
-    ImageAttachmentData, KeyInput, PromptHistory, Question, resolve_key_action,
+    ForwardedKey, ImageAttachmentData, KeyInput, PromptHistory, Question, resolve_key_action,
 };
 use thiserror::Error;
 
@@ -58,6 +59,11 @@ use self::paint::{
 const DEFAULT_PLACEHOLDER: &str = "Message the agent";
 const ASKING_PLACEHOLDER: &str = "Or write your own answer";
 const ENDED_PLACEHOLDER: &str = "This agent ended.";
+/// Half-period of the composer caret blink (~1.9 toggles/s while focused).
+const CARET_BLINK_HALF_CYCLE_SECS: f64 = 0.53;
+/// Lead margin above egui's predicted frame subtraction (~16.7 ms) so a
+/// scheduled caret blink never collapses into an immediate-repaint burst.
+const CARET_BLINK_LEAD_SECS: f64 = 0.035;
 
 /// Description of a dropped file offered to the composer by the host's
 /// file-drop router (for example `app/file_drop.rs` after resolving the native
@@ -131,6 +137,7 @@ pub struct ComposerWidgetState {
     last_text_edit_id: Option<Id>,
     last_drop_rect: Option<Rect>,
     accepts_input: bool,
+    last_caret_activity: Option<f64>,
 }
 
 impl Default for ComposerWidgetState {
@@ -153,6 +160,7 @@ impl ComposerWidgetState {
             last_text_edit_id: None,
             last_drop_rect: None,
             accepts_input: true,
+            last_caret_activity: None,
         }
     }
 
@@ -160,6 +168,23 @@ impl ComposerWidgetState {
     #[must_use]
     pub fn submit_error(&self) -> Option<&str> {
         self.submit_error.as_deref()
+    }
+
+    /// Record an inline refusal or submit error message to display in the composer.
+    pub fn set_submit_error(&mut self, message: impl Into<String>) {
+        self.submit_error = Some(message.into());
+    }
+
+    /// Clear any displayed inline refusal or submit error message.
+    pub fn clear_submit_error(&mut self) {
+        self.submit_error = None;
+    }
+
+    /// Whether this composer's text field currently holds egui keyboard focus.
+    #[must_use]
+    pub fn has_focus(&self, ctx: &egui::Context) -> bool {
+        self.last_text_edit_id
+            .is_some_and(|id| ctx.memory(|mem| mem.has_focus(id)))
     }
 
     /// Last rendered composer drop target rectangle in viewport-local egui
@@ -245,6 +270,12 @@ impl ComposerWidgetState {
         }
         clear_error_if_valid(self);
         Ok(actions)
+    }
+
+    /// Whether the composer has a pending focus request for the next active frame.
+    #[must_use]
+    pub const fn wants_focus(&self) -> bool {
+        self.wants_initial_focus
     }
 
     /// Ask the composer to claim keyboard focus on the next active frame.
@@ -339,6 +370,10 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     state.accepts_input = enabled;
     let text_edit_id = ui.make_persistent_id((props.id_salt, "conversation_composer_input"));
     state.last_text_edit_id = Some(text_edit_id);
+
+    if props.agent_state != AgentState::Asking {
+        state.selected_question_option = None;
+    }
 
     if enabled && props.active && state.wants_initial_focus {
         ui.memory_mut(|mem| mem.request_focus(text_edit_id));
@@ -587,7 +622,11 @@ fn handle_keyboard_events(
                 let Some(action) = resolve_key_action(key_input, &state.draft, props.agent_state) else {
                     if plain_enter && !state.draft.is_empty() {
                         consume_key_event(ui.ctx(), key);
-                        commit_submit(state, &mut output.actions);
+                        if props.agent_state == AgentState::Working {
+                            state.submit_error = Some(ComposerError::AgentBusy.to_string());
+                        } else {
+                            commit_submit(state, &mut output.actions);
+                        }
                     }
                     continue;
                 };
@@ -665,6 +704,9 @@ fn apply_resolved_key_action(
         }
         ComposerAction::ForwardKey(forwarded) => {
             consume_key_event(ctx, key_ctx.key);
+            if forwarded == ForwardedKey::Space {
+                consume_text_event(ctx, ' ');
+            }
             actions.push(ComposerAction::ForwardKey(forwarded));
         }
         ComposerAction::AnswerQuestion { option } => {
@@ -674,7 +716,9 @@ fn apply_resolved_key_action(
                 if let ComposerKey::Char(ch) = key_ctx.composer_key {
                     consume_text_event(ctx, ch);
                 }
-                state.selected_question_option = Some(option);
+                if props.question.is_some_and(|q| !q.multi_select) {
+                    state.selected_question_option = Some(option);
+                }
                 actions.push(ComposerAction::AnswerQuestion { option });
             }
         }
@@ -736,6 +780,21 @@ fn show_multiline_field(
         .id_salt((text_edit_id, "scroll"))
         .max_height(cap_height)
         .show(ui, |ui| {
+            let has_focus = ui.memory(|mem| mem.has_focus(text_edit_id));
+            let viewport_focused = ui.input(|i| i.focused);
+            let now = ui.input(|i| i.time);
+            ui.visuals_mut().text_cursor.blink = false;
+            if enabled && has_focus && viewport_focused {
+                let last_interaction = *state.last_caret_activity.get_or_insert(now);
+                let (caret_visible, wake_in) = caret_blink_schedule(now, last_interaction);
+                if !caret_visible {
+                    ui.visuals_mut().text_cursor.stroke.width = 0.0;
+                }
+                ui.ctx().request_repaint_after(wake_in);
+            } else {
+                state.last_caret_activity = None;
+            }
+
             let mut buffer = ByteLimitedBuffer::new(&mut state.draft.text, ComposerLimits::MAX_DRAFT_BYTES);
             let edit = TextEdit::multiline(&mut buffer)
                 .id(text_edit_id)
@@ -757,6 +816,9 @@ fn show_multiline_field(
             let response = ui.add(edit);
             truncated = buffer.was_truncated();
             changed = response.changed();
+            if changed || response.gained_focus() {
+                state.last_caret_activity = Some(now);
+            }
         });
 
     if changed && state.draft.text.len() != previous_len {
@@ -810,6 +872,19 @@ fn collect_clipboard_image_pastes(
             );
         }
     }
+}
+
+fn caret_blink_schedule(now: f64, last_interaction: f64) -> (bool, Duration) {
+    let elapsed = (now - last_interaction).max(0.0);
+    let full_cycle = 2.0 * CARET_BLINK_HALF_CYCLE_SECS;
+    let phase = (elapsed + CARET_BLINK_LEAD_SECS) % full_cycle;
+    let visible = phase < CARET_BLINK_HALF_CYCLE_SECS;
+    let remaining = if visible {
+        CARET_BLINK_HALF_CYCLE_SECS - phase
+    } else {
+        full_cycle - phase
+    };
+    (visible, Duration::from_secs_f64(remaining + CARET_BLINK_LEAD_SECS))
 }
 
 /// Expose the maximum composer text-field height (8 lines) for callers and layout.

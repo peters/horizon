@@ -206,6 +206,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   Do the task again with **Deny**.
 - **CV-39** In Claude Code, ask for a question with choices. Result: the
   question card shows the choices. Your answer arrives at the agent.
+- **CV-39b** For offline composer smoke without signed-in agent accounts, run
+  the candidate binary in an isolated desktop with a synthetic agent script on
+  `PATH` that enables bracketed paste and logs every received byte with a
+  timestamp. Type and send a single-line prompt and a multi-line prompt, verify
+  that the byte log records the bracketed paste followed by `\r` after
+  `PROMPT_SUBMIT_ENTER_DELAY`, answer a question card by click and by digit
+  key, trigger a working turn and click Stop, and switch to Terminal view.
+  Result: every byte matches the expected sequence and Terminal view shows the
+  same session state.
 
 ### 6.5 Images and embeds
 
