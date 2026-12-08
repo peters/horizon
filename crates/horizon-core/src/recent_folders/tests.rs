@@ -5,12 +5,14 @@ use std::time::Duration;
 use tempfile::TempDir;
 
 use crate::board::{Board, MAX_PENDING_RECENT_FOLDER_EVENTS, RecentFolderEvent};
+use crate::dir_search::{Checkout, RemoteName};
 use crate::horizon_home::HorizonHome;
 
 use super::git_head::MAX_GIT_HEAD_BYTES;
 use super::sections::{
-    FolderCandidate, MAX_RECENT_EMPTY_QUERY, PickerRow, build_workspace_picker_sections, format_recent_meta,
-    format_relative_time,
+    FolderCandidate, MAX_CHECKOUT_ROWS, MAX_RECENT_EMPTY_QUERY, PickerRow, build_workspace_picker_sections,
+    build_workspace_picker_sections_for_home, format_checkout_meta, format_recent_meta, format_relative_time,
+    is_workspace_path_query,
 };
 use super::{
     MAX_RECENT_FOLDERS, MAX_RECENT_FOLDERS_BYTES, RecentFolder, RecentFolderSnapshot, RecentFoldersError,
@@ -320,7 +322,7 @@ fn sections_cover_empty_name_path_dedupe_and_open_now() {
     let open = vec![PathBuf::from("/work/repo-0")];
 
     // Empty query: RECENT capped at 8, FOLDERS deduped against shown recents.
-    let empty_sections = build_workspace_picker_sections("", &recents, &folders, &open, now);
+    let empty_sections = build_workspace_picker_sections("", &recents, &[], &folders, &open, now);
     assert_eq!(empty_sections.len(), 2);
     assert_eq!(empty_sections[0].label, Some("RECENT"));
     assert_eq!(empty_sections[0].rows.len(), MAX_RECENT_EMPTY_QUERY);
@@ -333,11 +335,11 @@ fn sections_cover_empty_name_path_dedupe_and_open_now() {
             assert!(*is_open);
             assert_eq!(meta, "main · open now");
         }
-        PickerRow::Folder { .. } => panic!("expected recent row"),
+        PickerRow::Checkout { .. } | PickerRow::Folder { .. } => panic!("expected recent row"),
     }
 
     // Name query: matches all words across name/path and dedupes FOLDERS.
-    let name_sections = build_workspace_picker_sections("work repo-0", &recents, &folders, &open, now);
+    let name_sections = build_workspace_picker_sections("work repo-0", &recents, &[], &folders, &open, now);
     assert_eq!(name_sections.len(), 2);
     assert_eq!(name_sections[0].label, Some("RECENT"));
     assert_eq!(name_sections[0].rows.len(), 1);
@@ -347,10 +349,183 @@ fn sections_cover_empty_name_path_dedupe_and_open_now() {
     assert_eq!(name_sections[1].rows[0].path(), Path::new("/work/extra-dir"));
 
     // Path query: single untitled section with folder results only.
-    let path_sections = build_workspace_picker_sections("/work/", &recents, &folders, &open, now);
+    let path_sections = build_workspace_picker_sections("/work/", &recents, &[], &folders, &open, now);
     assert_eq!(path_sections.len(), 1);
     assert_eq!(path_sections[0].label, None);
     assert_eq!(path_sections[0].rows.len(), 2);
+}
+
+fn sample_checkout(path: &str, name: &str, remote: Option<(&str, &str)>, branch: Option<&str>) -> Checkout {
+    Checkout {
+        path: PathBuf::from(path),
+        name: name.to_string(),
+        remote: remote.map(|(owner, repo)| RemoteName {
+            host: "github.com".to_string(),
+            owner: owner.to_string(),
+            repo: repo.to_string(),
+        }),
+        branch: branch.map(str::to_string),
+    }
+}
+
+#[test]
+fn sections_place_on_this_computer_between_recent_and_folders_with_cap_and_dedup() {
+    let home = Path::new("/home/dev");
+    let now = 10_000_000_u64;
+    let recents = vec![RecentFolderSnapshot {
+        entry: RecentFolder {
+            path: PathBuf::from("/home/dev/code/park-recent"),
+            name: "park-recent".to_string(),
+            last_used_secs: now - 120,
+        },
+        branch: Some("main".to_string()),
+    }];
+
+    // 10 matching checkouts, plus one duplicate of the RECENT entry (with trailing slash).
+    let mut checkouts = vec![sample_checkout(
+        "/home/dev/code/park-recent/",
+        "park-recent",
+        Some(("acme", "park-recent")),
+        Some("main"),
+    )];
+    for index in 0..10_usize {
+        checkouts.push(sample_checkout(
+            &format!("/home/dev/code/park-{index:02}"),
+            &format!("park-{index:02}"),
+            Some(("acme", &format!("parking-{index:02}"))),
+            Some("main"),
+        ));
+    }
+
+    let folders = vec![
+        FolderCandidate {
+            path: PathBuf::from("/home/dev/code/park-recent"),
+            is_project: true,
+        },
+        FolderCandidate {
+            path: PathBuf::from("/home/dev/code/park-00"),
+            is_project: true,
+        },
+        FolderCandidate {
+            path: PathBuf::from("/home/dev/docs/park-notes"),
+            is_project: false,
+        },
+    ];
+
+    // Empty field hides ON THIS COMPUTER even when checkouts exist.
+    let empty = build_workspace_picker_sections_for_home("", &recents, &checkouts, &folders, &[], Some(home), now);
+    let empty_labels: Vec<Option<&str>> = empty.iter().map(|s| s.label).collect();
+    assert_eq!(empty_labels, vec![Some("RECENT"), Some("FOLDERS")]);
+
+    // Bare-name query: RECENT -> ON THIS COMPUTER (capped at 8, deduped against RECENT) -> FOLDERS (deduped against both).
+    let sections =
+        build_workspace_picker_sections_for_home("park", &recents, &checkouts, &folders, &[], Some(home), now);
+    let labels: Vec<Option<&str>> = sections.iter().map(|s| s.label).collect();
+    assert_eq!(labels, vec![Some("RECENT"), Some("ON THIS COMPUTER"), Some("FOLDERS")]);
+    assert_eq!(sections[0].rows.len(), 1);
+    assert_eq!(sections[0].rows[0].path(), Path::new("/home/dev/code/park-recent"));
+    assert_eq!(sections[1].rows.len(), MAX_CHECKOUT_ROWS);
+    assert!(
+        sections[1]
+            .rows
+            .iter()
+            .all(|row| row.path() != Path::new("/home/dev/code/park-recent/")),
+        "RECENT folder must not be repeated in ON THIS COMPUTER"
+    );
+    assert_eq!(sections[2].rows.len(), 1);
+    assert_eq!(sections[2].rows[0].path(), Path::new("/home/dev/docs/park-notes"));
+
+    match &sections[1].rows[0] {
+        PickerRow::Checkout {
+            name,
+            display_path,
+            meta,
+            ..
+        } => {
+            assert_eq!(name, "park-00");
+            assert_eq!(display_path, "~/code/park-00");
+            assert_eq!(meta, "acme/parking-00 · main");
+        }
+        PickerRow::Recent { .. } | PickerRow::Folder { .. } => panic!("expected checkout row"),
+    }
+}
+
+#[test]
+fn owner_repo_query_rule_distinguishes_remote_matches_from_paths() {
+    let home = Path::new("/home/dev");
+    let now = 10_000_000_u64;
+    let checkouts = vec![sample_checkout(
+        "/home/dev/code/clients/pw-site",
+        "pw-site",
+        Some(("acme", "parking-web")),
+        Some("main"),
+    )];
+    let folders = vec![FolderCandidate {
+        path: PathBuf::from("/home/dev/github/some-folder"),
+        is_project: false,
+    }];
+
+    // Matching owner/repo query is treated as a name query and finds the checkout.
+    assert!(!is_workspace_path_query("acme/park", &checkouts, Some(home)));
+    let matched =
+        build_workspace_picker_sections_for_home("acme/park", &[], &checkouts, &folders, &[], Some(home), now);
+    assert_eq!(matched[0].label, Some("ON THIS COMPUTER"));
+    assert_eq!(matched[0].rows.len(), 1);
+    assert_eq!(matched[0].rows[0].path(), Path::new("/home/dev/code/clients/pw-site"));
+
+    // Non-matching owner/repo query falls back to unlabeled path completion.
+    assert!(is_workspace_path_query("acme/missing", &checkouts, Some(home)));
+    let no_match =
+        build_workspace_picker_sections_for_home("acme/missing", &[], &checkouts, &folders, &[], Some(home), now);
+    assert_eq!(no_match.len(), 1);
+    assert_eq!(no_match[0].label, None);
+
+    // A match in the path of a checkout, and not in its remote, stays a path query: the typed
+    // folder `work/billing` is not replaced by the checkout `~/work/billing-service`.
+    let by_path = vec![
+        sample_checkout(
+            "/home/dev/work/billing-service",
+            "billing-service",
+            Some(("acme", "invoices")),
+            Some("main"),
+        ),
+        sample_checkout("/home/dev/work/billing-tools", "billing-tools", None, None),
+    ];
+    assert!(is_workspace_path_query("work/billing", &by_path, Some(home)));
+    let typed = build_workspace_picker_sections_for_home("work/billing", &[], &by_path, &folders, &[], Some(home), now);
+    assert_eq!(typed.len(), 1);
+    assert_eq!(typed[0].label, None);
+    // The remote of the same checkout still makes a name query, in any letter case.
+    assert!(!is_workspace_path_query("Acme/Inv", &by_path, Some(home)));
+
+    // Trailing slash (e.g. `github/`), leading `~`, `/`, `.`, or multiple slashes remain path queries.
+    for path_query in ["github/", "~/acme/park", "/acme/park", "./acme/park", "a/b/c"] {
+        assert!(
+            is_workspace_path_query(path_query, &checkouts, Some(home)),
+            "expected path query for {path_query:?}"
+        );
+        let sections =
+            build_workspace_picker_sections_for_home(path_query, &[], &checkouts, &folders, &[], Some(home), now);
+        assert_eq!(sections.len(), 1, "expected unlabeled section for {path_query:?}");
+        assert_eq!(sections[0].label, None, "expected None label for {path_query:?}");
+    }
+}
+
+#[test]
+fn checkout_meta_formats_only_existing_parts() {
+    let remote = RemoteName {
+        host: "github.com".to_string(),
+        owner: "acme".to_string(),
+        repo: "parking-web".to_string(),
+    };
+    assert_eq!(
+        format_checkout_meta(Some(&remote), Some("main")),
+        "acme/parking-web · main"
+    );
+    assert_eq!(format_checkout_meta(Some(&remote), None), "acme/parking-web");
+    assert_eq!(format_checkout_meta(None, Some("main")), "main");
+    assert_eq!(format_checkout_meta(None, Some("   ")), "");
+    assert_eq!(format_checkout_meta(None, None), "");
 }
 
 #[test]

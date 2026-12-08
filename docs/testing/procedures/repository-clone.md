@@ -81,6 +81,17 @@ worker thread.
    only the folder that the job made while a folder that was there before stays,
    and that error texts are cleaned.
 
+### 5.5 RC-05: the picker clone flow model
+
+No window uses the flow model in this build.
+
+1. Run `cargo nextest run -p horizon-core repo_clone::tests::flow`.
+
+   Result: all tests pass. The tests show remote identity comparison, GitHub
+   row deduplication and cap, the pasted source shorthand rule, each GitHub
+   section status, each state transition and wrong-order event, each display
+   text, and the default clone root choice.
+
 ## 6. Pass criteria
 
 - Each task passes on Linux and on macOS.

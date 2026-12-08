@@ -79,8 +79,7 @@ fn collect_shape_texts(shape: &egui::epaint::Shape, out: &mut Vec<String>) {
     }
 }
 
-fn render_overlay_texts(app: &mut HorizonApp, panel_id: PanelId) -> Vec<String> {
-    let ctx = egui::Context::default();
+fn render_overlay_texts_in(ctx: &egui::Context, app: &mut HorizonApp, panel_id: PanelId) -> Vec<String> {
     let panel_rect = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(620.0, 360.0));
     let head = crate::app::panel_chrome::PanelHead::for_rect(panel_rect, false);
     let output = ctx
@@ -95,6 +94,11 @@ fn render_overlay_texts(app: &mut HorizonApp, panel_id: PanelId) -> Vec<String> 
         collect_shape_texts(&clipped.shape, &mut texts);
     }
     texts
+}
+
+fn render_overlay_texts(app: &mut HorizonApp, panel_id: PanelId) -> Vec<String> {
+    let ctx = egui::Context::default();
+    render_overlay_texts_in(&ctx, app, panel_id)
 }
 
 fn owned_panel(
@@ -366,24 +370,38 @@ fn away_owner_links_cache_updates_on_create_rename_and_removal_and_reuses_galley
         Some("→ 2 linked")
     );
 
-    // Steady-state frames lay out the pill galley once and reuse the exact Arc<Galley>.
-    let _ = render_overlay_texts(&mut app, a_br2);
+    // Steady-state frames on the same context lay out the pill galley once and reuse the exact Arc<Galley>.
+    let ctx = egui::Context::default();
+    ctx.set_fonts(crate::app::bootstrap::configure_fonts());
+    let _ = render_overlay_texts_in(&ctx, &mut app, a_br2);
     let galley_first = app
         .sync
         .owner_links
         .get(&a_br2)
         .and_then(|e| e.cached_galley.as_ref())
-        .map(|(_, _, g)| std::sync::Arc::clone(g))
+        .map(|(_, _, _, g)| std::sync::Arc::clone(g))
         .expect("cached galley after first render");
-    let _ = render_overlay_texts(&mut app, a_br2);
+    let _ = render_overlay_texts_in(&ctx, &mut app, a_br2);
     let galley_second = app
         .sync
         .owner_links
         .get(&a_br2)
         .and_then(|e| e.cached_galley.as_ref())
-        .map(|(_, _, g)| std::sync::Arc::clone(g))
+        .map(|(_, _, _, g)| std::sync::Arc::clone(g))
         .expect("cached galley after second render");
     assert!(std::sync::Arc::ptr_eq(&galley_first, &galley_second));
+
+    // Resetting the font atlas must invalidate the cached pill galley.
+    ctx.set_fonts(egui::FontDefinitions::default());
+    let _ = render_overlay_texts_in(&ctx, &mut app, a_br2);
+    let galley_after_reset = app
+        .sync
+        .owner_links
+        .get(&a_br2)
+        .and_then(|e| e.cached_galley.as_ref())
+        .map(|(_, _, _, g)| std::sync::Arc::clone(g))
+        .expect("cached galley after font atlas reset");
+    assert!(!std::sync::Arc::ptr_eq(&galley_second, &galley_after_reset));
 
     // Renaming the owning agent invalidates and updates the child's cached label/tooltip.
     sum.board_rev = 2;

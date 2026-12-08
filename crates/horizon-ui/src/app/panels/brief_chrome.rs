@@ -130,6 +130,7 @@ struct CachedLineGalley {
 /// pointer-only frames avoid per-frame string building and text layout.
 #[derive(Default)]
 pub(in crate::app) struct PanelBriefGalleyCache {
+    atlas_epoch: u64,
     entries: HashMap<(PanelId, BriefLineSlot), CachedLineGalley>,
     goal_label: Option<((u32, u32, Color32), Arc<egui::Galley>)>,
 }
@@ -146,12 +147,22 @@ pub(in crate::app) struct BriefLineSpec<'a> {
 }
 
 impl PanelBriefGalleyCache {
+    fn sync_atlas_epoch(&mut self, ctx: &egui::Context) {
+        let epoch = crate::typeface::font_atlas_epoch(ctx);
+        if self.atlas_epoch != epoch {
+            self.entries.clear();
+            self.goal_label = None;
+            self.atlas_epoch = epoch;
+        }
+    }
+
     pub(in crate::app) fn remove_panel(&mut self, panel_id: PanelId) {
         self.entries.remove(&(panel_id, BriefLineSlot::Goal));
         self.entries.remove(&(panel_id, BriefLineSlot::PromptText));
     }
 
     fn goal_label_galley(&mut self, ui: &Ui, color: Color32) -> Arc<egui::Galley> {
+        self.sync_atlas_epoch(ui.ctx());
         let ppp_bits = ui.ctx().pixels_per_point().to_bits();
         let size_bits = GOAL_FONT_SIZE.to_bits();
         if let Some(((cached_ppp, cached_size, cached_color), galley)) = &self.goal_label
@@ -168,6 +179,7 @@ impl PanelBriefGalleyCache {
     }
 
     pub(in crate::app) fn layout_line(&mut self, ui: &Ui, spec: BriefLineSpec<'_>) -> Arc<egui::Galley> {
+        self.sync_atlas_epoch(ui.ctx());
         let max_width_px = quantize_width_px(spec.max_width);
         let ppp_bits = ui.ctx().pixels_per_point().to_bits();
         let font_size_bits = spec.font_size.to_bits();
@@ -802,5 +814,51 @@ mod tests {
         let both_rows = terminal_viewport_size(with_both.size(), char_w, line_h).rows;
         assert!(goal_rows < base_rows);
         assert!(both_rows < goal_rows);
+    }
+
+    #[test]
+    fn panel_brief_galley_cache_invalidates_when_font_atlas_resets() {
+        use std::sync::Arc;
+
+        use super::{BriefLineSlot, BriefLineSpec, PanelBriefGalleyCache};
+        use crate::app::bootstrap::configure_fonts;
+        use crate::test_egui::DiscardTextures as _;
+
+        let ctx = egui::Context::default();
+        ctx.set_fonts(configure_fonts());
+        let mut cache = PanelBriefGalleyCache::default();
+        let panel_id = horizon_core::PanelId(1);
+
+        let sample = |cache: &mut PanelBriefGalleyCache| -> (Arc<egui::Galley>, Arc<egui::Galley>) {
+            let mut label = None;
+            let mut line = None;
+            let _ = ctx
+                .run_ui(egui::RawInput::default(), |ui| {
+                    label = Some(cache.goal_label_galley(ui, Color32::WHITE));
+                    line = Some(cache.layout_line(
+                        ui,
+                        BriefLineSpec {
+                            panel_id,
+                            slot: BriefLineSlot::Goal,
+                            text: "Ship theme switch fix",
+                            font_size: 12.0,
+                            color: Color32::WHITE,
+                            max_width: 320.0,
+                        },
+                    ));
+                })
+                .discard_textures();
+            (label.expect("label galley"), line.expect("line galley"))
+        };
+
+        let (label_1, line_1) = sample(&mut cache);
+        let (label_2, line_2) = sample(&mut cache);
+        assert!(Arc::ptr_eq(&label_1, &label_2));
+        assert!(Arc::ptr_eq(&line_1, &line_2));
+
+        ctx.set_fonts(egui::FontDefinitions::default());
+        let (label_3, line_3) = sample(&mut cache);
+        assert!(!Arc::ptr_eq(&label_2, &label_3));
+        assert!(!Arc::ptr_eq(&line_2, &line_3));
     }
 }

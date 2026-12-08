@@ -156,7 +156,7 @@ impl SyncBrowserMirrorHandle {
     }
 
     /// Current picture format status for this mirrored browser panel, or `None` when not watched
-    /// or while browser H.264 status reporting is disabled.
+    /// or not connected.
     #[must_use]
     pub fn picture(&self) -> Option<AwayBrowserPicture> {
         *self.0.picture.lock().unwrap_or_else(PoisonError::into_inner)
@@ -170,6 +170,11 @@ impl SyncBrowserMirrorHandle {
             drop(guard);
             self.wake();
         }
+    }
+
+    #[doc(hidden)]
+    pub fn set_picture_for_tests(&self, picture: Option<AwayBrowserPicture>) {
+        self.set_picture(picture);
     }
 
     #[must_use]

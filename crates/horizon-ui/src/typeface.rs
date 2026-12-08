@@ -9,6 +9,8 @@
 //! the same glyphs in the strong colour of the visuals. Text that must look
 //! heavier goes through [`format`] instead.
 
+use std::sync::Arc;
+
 use egui::epaint::text::VariationCoords;
 use egui::text::TextFormat;
 use egui::{Color32, FontId};
@@ -51,6 +53,51 @@ pub(crate) fn format(font: &FontId, color: Color32, weight: Weight) -> TextForma
         coords: weight.coords(),
         ..TextFormat::default()
     }
+}
+
+#[derive(Clone)]
+struct FontAtlasSentinel {
+    pass_nr: u64,
+    galley: Arc<egui::Galley>,
+}
+
+/// Return a generation counter for the fonts of `ctx`. It advances when the
+/// font atlas or the galley cache of any viewport is reset (a theme switch
+/// that changes `TextOptions`, `set_fonts` / `add_font`, atlas fill above 80%,
+/// or a `pixels_per_point` change).
+///
+/// The counter belongs to the context, not to one viewport: the root window
+/// and the detached windows share their text caches, so a counter for each
+/// viewport would make those caches clear on every frame.
+///
+/// Each viewport checks at most once per egui pass, with a 1-character
+/// sentinel in epaint's `GalleyCache`. The previous sentinel stays alive
+/// across the lookup, so `Arc::ptr_eq` cannot match a newly allocated galley.
+#[must_use]
+pub(crate) fn font_atlas_epoch(ctx: &egui::Context) -> u64 {
+    let pass_nr = ctx.cumulative_pass_nr();
+    let epoch_id = egui::Id::unique("horizon_font_atlas_epoch");
+    let sentinel_id = epoch_id.with(ctx.viewport_id());
+
+    let epoch = ctx.data(|data| data.get_temp::<u64>(epoch_id)).unwrap_or(0);
+    let previous = ctx.data(|data| data.get_temp::<FontAtlasSentinel>(sentinel_id));
+    if let Some(sentinel) = &previous
+        && sentinel.pass_nr == pass_nr
+    {
+        return epoch;
+    }
+
+    let fresh = ctx.fonts_mut(|fonts| fonts.layout_no_wrap("a".to_owned(), FontId::proportional(10.0), Color32::WHITE));
+    let unchanged = previous
+        .as_ref()
+        .is_some_and(|sentinel| Arc::ptr_eq(&sentinel.galley, &fresh));
+    let epoch = if unchanged { epoch } else { epoch + 1 };
+
+    ctx.data_mut(|data| {
+        data.insert_temp(epoch_id, epoch);
+        data.insert_temp(sentinel_id, FontAtlasSentinel { pass_nr, galley: fresh });
+    });
+    epoch
 }
 
 #[cfg(test)]
@@ -114,6 +161,82 @@ mod tests {
         assert_ne!(
             regular_picture.min, bold_picture.min,
             "the two weights should be rasterised apart, not share one atlas slot"
+        );
+    }
+
+    #[test]
+    fn font_atlas_epoch_is_shared_by_the_viewports_of_one_context() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(configure_fonts());
+        let detached = egui::ViewportId::from_hash_of("detached workspace");
+        let sample = |viewport_id: egui::ViewportId| -> u64 {
+            let mut epoch = 0;
+            let input = egui::RawInput {
+                viewport_id,
+                viewports: std::iter::once((viewport_id, egui::ViewportInfo::default())).collect(),
+                ..Default::default()
+            };
+            let _ = ctx
+                .run_ui(input, |ui| {
+                    epoch = super::font_atlas_epoch(ui.ctx());
+                })
+                .discard_textures();
+            epoch
+        };
+
+        // The first pass of each viewport has no sentinel to compare with.
+        let _ = sample(egui::ViewportId::ROOT);
+        let settled = sample(detached);
+        for _ in 0..3 {
+            assert_eq!(sample(egui::ViewportId::ROOT), settled);
+            assert_eq!(sample(detached), settled);
+        }
+
+        ctx.set_fonts(egui::FontDefinitions::default());
+        let after_reset = sample(detached);
+        assert_ne!(
+            after_reset, settled,
+            "a reset seen in one viewport advances the shared epoch"
+        );
+    }
+
+    #[test]
+    fn font_atlas_epoch_stays_stable_across_steady_passes_and_advances_on_reset() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(configure_fonts());
+        ctx.set_theme(egui::Theme::Dark);
+
+        let sample = |ctx: &egui::Context| -> u64 {
+            let mut epoch = 0;
+            let _ = ctx
+                .run_ui(egui::RawInput::default(), |ui| {
+                    epoch = super::font_atlas_epoch(ui.ctx());
+                })
+                .discard_textures();
+            epoch
+        };
+
+        let first = sample(&ctx);
+        let second = sample(&ctx);
+        assert_eq!(first, second, "steady frames must keep the same atlas epoch");
+
+        ctx.set_fonts(egui::FontDefinitions::default());
+        let after_set_fonts = sample(&ctx);
+        assert_ne!(
+            after_set_fonts, second,
+            "replacing font definitions must advance the atlas epoch"
+        );
+        assert_eq!(
+            sample(&ctx),
+            after_set_fonts,
+            "steady frames after set_fonts must stay on the new epoch"
+        );
+
+        ctx.set_theme(egui::Theme::Light);
+        let after_theme_switch = sample(&ctx);
+        assert_ne!(
+            after_theme_switch, after_set_fonts,
+            "switching Dark to Light changes TextOptions and rebuilds the font atlas"
         );
     }
 }

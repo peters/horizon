@@ -319,6 +319,7 @@ impl ConversationView {
     ) -> ConversationViewOutput {
         self.frame_counter = self.frame_counter.saturating_add(1);
         let frame = self.frame_counter;
+        self.cache.sync_atlas_epoch(crate::typeface::font_atlas_epoch(ui.ctx()));
         let resolved_theme = theme::current_theme();
         let metrics = ConversationMetrics::for_zoom(options.zoom, resolved_theme);
         let full_rect = ui.available_rect_before_wrap();

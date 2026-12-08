@@ -262,7 +262,7 @@ An away device and a home can also declare `panel-file-discard-v1` (`SYNC-105`).
 
 An away desktop uses the upload when the person drops a file on a mirrored terminal panel, or pastes an image into it (`SYNC-93`). A path of the away desktop names nothing on the home, so the away desktop never types one into a mirrored panel. A worker thread checks each file of the drop (a regular file, 20 MiB or less, an allowed type) before the first send. The subscriber thread then sends the files in order, one chunk for each reply. A card in the lower right corner of the panel shows each file with its state, and a chip and a line in the title bar of the panel show the progress of the drop. The card and the chip are paint only: they repaint at a frame rate only while a drop is in progress, and only in the window that shows the panel. When the home saved all files, the away desktop types their paths on the home into the panel, with the quotes and the last space of a local drop. When all files are on the home, the card says so and closes after a short time. If a file fails, the away desktop types nothing and the card gives the cause (the sync notice gives it when no window shows the card, because the panel is not on the screen or is too narrow for it): the file, the access role, a home with panel files off, a home or hub without the capability, or a full home. One drop holds at most 8 files. A file that the home saved before a later file failed stays in the panel folder. A mirrored browser panel accepts no file drop, because its page runs on the home.
 
-An away desktop uses the fetch when the person opens a file path in a mirrored terminal panel with Ctrl+click or Cmd+click (`SYNC-94`). The path names a file on the home, so the away desktop does not give it to a program of its own. It sends the path that the panel shows to the home. A coding agent wraps a long path in its own text, so the path can be on 2 to 8 rows with the indentation of the agent before each subsequent row; the away desktop joins those rows, and the home accepts the joined path when the panel shows it in that shape (`SYNC-104`). The home applies its rules for a fetch: the setting, the **Full access** role, the full path in the output of that panel, an allowed type, 20 MiB or less, and a place in the home folder of the user or in the temporary folder. Below the home folder, the home refuses the paths of its refuse list: the folders of keys and passwords, cloud accounts, browser and mail profiles, the state of Horizon and the trash. It serves a different hidden folder, for example `~/.config/app` or the folder of a coding agent such as `~/.claude`, and the uploads of the panel that the request names. The click opens a preview window above the board, and the board under it gets no input. The subscriber thread receives the file and the window shows the progress. A worker thread then keeps the file in a private folder of the away desktop and decodes a picture for the window. The local name has only letters, digits, `-` and `_` from the name on the home, and the suffix of the type that the subscriber checked against the first bytes. The folder holds the 16 newest files and goes away when Horizon exits. The decode (`horizon_core::picture`) accepts a picture of at most 16384 pixels on a side, has a memory limit, and makes the result at most 4096 pixels on a side for the texture; an animated picture shows its first frame. The person can zoom and pan the picture. A PDF, and a picture that does not decode, show as a card without a picture: Horizon has no PDF renderer. The window has three actions, and each runs on a worker thread. **Save to Downloads** writes the file to the Downloads folder of the person (the folder that `user-dirs.dirs` records on Linux, or `Downloads` in the home folder) under the safe name and the checked suffix, with a number in brackets when a file has that name. **Open in the image viewer** or **Open in the PDF viewer** gives the private copy to the program that the desktop uses for its type. **Copy the home path** puts the path on the clipboard. Horizon starts no program for a home file until the person clicks a button of the window. If the fetch fails, the window gives the cause. The home gives one answer for each refusal of a path, so the window lists the rules of the home and cannot name the one that failed. A `file://` link opens nothing, because the home sends only a path that the panel shows as text. The mirror terminal does not record where the terminal of the home soft-wrapped a line. To read a path that the home wrapped, the away desktop continues a path after each row that has text in its last column, for at most 64 rows in each direction. If a program fills a row and starts different text on the next row, the path is too long and the home refuses it.
+An away desktop uses the fetch when the person opens a file path in a mirrored terminal panel with Ctrl+click or Cmd+click (`SYNC-94`). The path names a file on the home, so the away desktop does not give it to a program of its own. It sends the path that the panel shows to the home. A coding agent wraps a long path in its own text, so the path can be on 2 to 8 rows with the indentation of the agent before each subsequent row; the away desktop joins those rows, and the home accepts the joined path when the panel shows it in that shape (`SYNC-104`). The home applies its rules for a fetch: the setting, the **Full access** role, the full path in the output of that panel, an allowed type, 20 MiB or less, and a place in the home folder of the user or in the temporary folder. Below the home folder, the home refuses the paths of its refuse list: the folders of keys and passwords, cloud accounts, browser and mail profiles, the state of Horizon and the trash. It serves a different hidden folder, for example `~/.config/app` or the folder of a coding agent such as `~/.claude`, and the uploads of the panel that the request names. The click opens a preview window above the board, and the board under it gets no input. The subscriber thread receives the file and the window shows the progress. A worker thread then keeps the file in a private folder of the away desktop and decodes a picture for the window. The local name has only letters, digits, `-` and `_` from the name on the home, and the suffix of the type that the subscriber checked against the first bytes. The folder holds the 16 newest files and goes away when Horizon exits. The decode (`horizon_core::picture`) accepts a picture of at most 16384 pixels on a side, has a memory limit, and makes the result at most 4096 pixels on a side for the texture; an animated picture shows its first frame. The window follows the size of the picture: a small picture shows at two screen pixels for each pixel of the file, and a large picture fills at most 90 % of the Horizon window in each direction. The body of the window is 0.6 to 2.4 times as wide as it is high, so an extreme picture does not make an extreme window. The person can zoom and pan the picture. A PDF, and a picture that does not decode, show as a card without a picture: Horizon has no PDF renderer. The window has three actions, and each runs on a worker thread. **Save to Downloads** writes the file to the Downloads folder of the person (the folder that `user-dirs.dirs` records on Linux, or `Downloads` in the home folder) under the safe name and the checked suffix, with a number in brackets when a file has that name. **Open in the image viewer** or **Open in the PDF viewer** gives the private copy to the program that the desktop uses for its type. **Copy the home path** puts the path on the clipboard. Horizon starts no program for a home file until the person clicks a button of the window. If the fetch fails, the window gives the cause. The home gives one answer for each refusal of a path, so the window lists the rules of the home and cannot name the one that failed. A `file://` link opens nothing, because the home sends only a path that the panel shows as text. The mirror terminal does not record where the terminal of the home soft-wrapped a line. To read a path that the home wrapped, the away desktop continues a path after each row that has text in its last column, for at most 64 rows in each direction. If a program fills a row and starts different text on the next row, the path is too long and the home refuses it.
 
 ### 9. On-demand RAM-only VNC device mirroring with View only default
 
@@ -468,35 +468,35 @@ browser quality presets (`MirrorPictureQuality`), this gives: **Data saver**
 and `75` -> `750` kbit/s; **Sharp** `70` -> `700` kbit/s and `85` -> `1,250`
 kbit/s. The curve stays at or below `quality_to_bitrate_bps` and at or above
 `MIN_H264_BITRATE_BPS`. Frame pacing uses the existing `frame_pacing` module
-with `MAX_BROWSER_FPS = 20`. A
-compile-time switch (`BROWSER_VIDEO_ADVERTISED = false`) keeps `browser-video-v1`
-off in `Hello` for every user until the away-device decoder lands in the final
-change of the series; when enabled, `browser_video_codec_allows_h264` checks
-`sync.device_mirror.video_codec` and the publisher reconnects once when the
-shared library state changes. Three consecutive encode failures on one panel
-mark the shared library manager failed and fall back to JPEG until the home
-starts again. On an away desktop, `SyncSubscriber` owns one
+with `MAX_BROWSER_FPS = 20`. The
+compile-time kill switch (`BROWSER_VIDEO_ADVERTISED`) is `true` by default, so
+both home and away sides negotiate `browser-video-v1` when
+`browser_video_codec_allows_h264` (`sync.device_mirror.video_codec == auto`, the
+default) permits H.264 and the shared library is ready; the publisher reconnects
+once when the shared library state changes. Three consecutive encode failures on
+one panel mark the shared library manager failed and fall back to JPEG until the
+home starts again. On an away desktop, `SyncSubscriber` owns one
 `DeviceVideoLibraryManager` and decodes inbound H.264 browser frames on
 `horizon-sync-sub` through `OpenH264DeviceDecoder` and `H264PanelDecodeStream`
 (`crates/horizon-core/src/sync/device_video/decoder.rs`) and
 `SessionBrowserVideo` (`crates/horizon-core/src/sync/subscriber/browser_video.rs`)
-(`SYNC-117`, `SYNC-118`). It requests the runtime library off the UI thread only when
-`BROWSER_VIDEO_ADVERTISED` is on, `browser_video_codec_allows_h264` permits
+(`SYNC-117`, `SYNC-118`). It requests the runtime library off the UI thread when
+`BROWSER_VIDEO_ADVERTISED` is `true`, `browser_video_codec_allows_h264` permits
 H.264, and a browser panel is watched, advertises `browser-video-v1` in `Hello`
-and asks for `BrowserFrameFormat::H264` only when the library is ready,
+and asks for `BrowserFrameFormat::H264` once the library is ready,
 reconnects once without backoff when that capability changes, bounds decoded
 dimensions to browser viewport limits before allocating one RGB8 buffer,
 requests a key frame through a non-decreasing `key_frame_epoch` at most once per
 second per panel on stream gaps or errors while acknowledging every frame, drops
 decoder state when a panel stops being watched or the connection ends, and marks
 the library failed and reconnects to JPEG after `3` consecutive decode failures
-on one panel. With `BROWSER_VIDEO_ADVERTISED = false`, nothing changes for a
-user.
+on one panel. Setting `sync.device_mirror.video_codec` to `jpeg` on either side
+keeps that side on JPEG and prevents the library download there.
 
 #### Picture format status
 
 Both sides observe which picture format each watched browser panel uses and why
-it is JPEG when it is JPEG (`SYNC-126`, `SYNC-127`, `SYNC-128`). Shared types
+it is JPEG when it is JPEG (`SYNC-126`, `SYNC-127`, `SYNC-128`, `SYNC-130`). Shared types
 and plain-English reason strings live in
 `crates/horizon-core/src/sync/browser/picture_status.rs` so each interface
 that shows the status uses the same wording. One mapping helper converts
@@ -527,9 +527,24 @@ codec setting check.
   to a home that runs as `horizon home`; a desktop home has no control socket.
   The home does **not** know which away device watches which panel, only the
   aggregated watcher count and demanded format from the hub.
-- **Compile-time switch:** While `BROWSER_VIDEO_ADVERTISED` is `false`, every
-  public getter returns `None` or an empty list, and the output of
-  `horizon home devices` does not change.
+- **Away desktop view menu (`SYNC-129`):** While the view menu of a mirrored
+  browser panel is open (`crates/horizon-ui/src/browser_widget/mirror_menu.rs`),
+  the **PICTURE QUALITY** section reads `BrowserPanelState::sync_mirror_picture`
+  and shows `Format: H.264` or `Format: JPEG` (plus one wrapped hint line with
+  `AwayJpegReason::description` and a period for JPEG). When `picture()` is
+  `None`, no format line is shown.
+- **Compile-time kill switch:** `BROWSER_VIDEO_ADVERTISED` is `true` by default.
+  If it is set to `false` in code, every public getter returns `None` or an
+  empty list, and `horizon home devices` prints no browser panel block.
+
+On a desktop home and on `horizon home`, the host also stamps each watched
+browser panel's `HomeBrowserPicture` onto that panel's browser manifest off the
+UI thread on the 500 ms host tick (`SYNC-130`). `browser_list` and
+`browser_panel` show that stamp as `mirror` with `watchers`, `picture_format`,
+and optional `reason`, using the same labels as `horizon home devices`. When no
+away device watches a panel, the host clears `mirror` from its manifest. Only
+the host that runs the panel's browser can stamp or clear the field, and the
+status can be up to one tick old.
 
 The browser H.264 bitrate map comes from one loopback measurement on a Linux
 machine with a test build of `main` (`BROWSER_VIDEO_ADVERTISED` on), a home and
@@ -981,16 +996,37 @@ active `stream_epoch`, and a `10` updates per second rate limit on every send
 path including resync replies where the newest state wins). The source builds
 for subscribed panels even when hidden on the home screen, when the home uses
 Terminal view, or when running headless, and stops when no subscriber remains.
+
+Before a home workstation publishes its first board catalog,
+`handle_conversation_subscribe` holds each valid `ConversationSubscribe` in
+`DeferredSubscribes`. `DeferredSubscribes` ignores a wrong `node_id` or zero
+`subscriber_id` and replaces a duplicate `(subscriber_id, panel_id)` entry with
+no count change. It limits held entries to
+`MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER` (`64`) per subscriber and
+`MAX_DEFERRED_TOTAL` (`4_096`) in total, and returns
+`ConversationFallback::Unavailable` (`stream_epoch = 0`) above either limit.
+`ConversationUnsubscribe` removes a held entry (also when the hub unsubscribes a
+disconnected or revoked device), and `ConversationPublisher::reset` clears the
+buffer. When the first catalog arrives, `flush_deferred_subscribes` drains held
+entries in `(subscriber_id, panel_id)` order through `handle_subscribe`. Live
+agent panels then activate, and each panel that is still absent returns
+`ConversationFallback::PanelClosed`.
+
 On an away device, `RemoteConversationState` subscribes only when local
 conversation sync is enabled and `Welcome.capabilities` carries both
 `conversation-v1` and `conversation-epoch-v1` (a hub without
 `conversation-epoch-v1` gives the terminal mirror with zero conversation frames
-and zero retries), accepts a valid full of any new `stream_epoch`
-unconditionally, drops stale full or delta frames of the same epoch without a
-reply, reassembles chunked full documents, applies deltas in ascending block-ID
-order only when both `stream_epoch` and `base_revision` match, requests
-`ConversationResync` once per gap with bounded exponential backoff (`1 s` to
-`30 s`, max `5` attempts), and records typed fallbacks. Composer submissions
+and zero retries), reassembles chunked full documents where chunk `0` always
+clears any prior incomplete assembly and starts a new assembly regardless of
+epoch or revision, applies the stale-document rule when an assembled full
+completes (accepting a valid full of any new `stream_epoch` unconditionally and
+dropping stale or duplicate fulls of the same epoch without a reply), clears
+partial assembly state on reassembly errors before requesting resync and on
+disconnect, reconnect, fallback, or unsubscribe, drops stale deltas of the same
+epoch without a reply, applies deltas in ascending block-ID order only when both
+`stream_epoch` and `base_revision` match, requests `ConversationResync` once per
+gap with bounded exponential backoff (`1 s` to `30 s`, max `5` attempts), and
+records typed fallbacks. Composer submissions
 planned by `horizon_conversation::composer::plan_submit_bytes` travel over
 existing `ClientInputPayload::RawBytes` with `PROMPT_SUBMIT_ENTER_DELAY`
 preserved.

@@ -66,6 +66,7 @@ pub struct LayoutCacheStats {
 /// Bounded LRU-evicting layout cache for conversation blocks.
 pub struct BlockLayoutCache {
     capacity: usize,
+    atlas_epoch: u64,
     entries: HashMap<LayoutCacheKey, CachedBlockLayout>,
     stats: LayoutCacheStats,
 }
@@ -83,8 +84,18 @@ impl BlockLayoutCache {
         let cap = capacity.max(1);
         Self {
             capacity: cap,
+            atlas_epoch: 0,
             entries: HashMap::with_capacity(cap.min(256)),
             stats: LayoutCacheStats::default(),
+        }
+    }
+
+    /// Drop cached galleys if the underlying font atlas has been reset since
+    /// the last frame.
+    pub fn sync_atlas_epoch(&mut self, epoch: u64) {
+        if self.atlas_epoch != epoch {
+            self.entries.clear();
+            self.atlas_epoch = epoch;
         }
     }
 

@@ -68,6 +68,8 @@ pub(super) struct BrowserCreateHostState {
     /// Panels whose visibility request runs on the coordination worker, with
     /// the visibility it sets; until it ends, a stamp keeps their manifest's.
     pub(super) visibility_in_flight: Vec<super::browser_visibility_requests::VisibilityInFlight>,
+    /// Browser panels whose manifest this host stamped with a mirror status.
+    pub(super) mirror_stamp: super::browser_mirror_stamp::MirrorStampState,
     /// Does the coordination file work in order, off the UI thread.
     pub(super) io: HostIo,
 }
@@ -116,6 +118,7 @@ impl HorizonApp {
             self.browser_create_host.last_request_poll = Some(now);
             changed |= self.close_ended_browser_panels();
             changed |= self.poll_host_requests(ctx);
+            self.stamp_browser_mirror_status();
             self.browser_create_host.forget_stamped_placement();
         }
         changed

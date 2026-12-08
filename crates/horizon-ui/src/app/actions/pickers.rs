@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::time::Duration;
 
 use egui::{Context, Id, Margin, Order, Pos2, Rect, Stroke};
 use horizon_core::WorkspaceId;
@@ -9,6 +10,8 @@ use crate::theme;
 
 use super::PresetPickerAction;
 use super::support::{preset_panel_options, preset_picker_heading, render_grouped_preset_rows};
+
+const CHECKOUT_CACHE_TTL: Duration = Duration::from_secs(60);
 
 impl HorizonApp {
     pub(in crate::app) fn flush_recent_folder_events(&mut self) {
@@ -44,7 +47,12 @@ impl HorizonApp {
             return;
         };
 
-        match picker.show(ctx) {
+        let action = picker.show(ctx);
+        if let Some(result) = picker.take_completed_checkout_search() {
+            self.checkout_cache.update(result);
+        }
+
+        match action {
             DirPickerAction::None => {}
             DirPickerAction::Cancelled => self.dir_picker = None,
             DirPickerAction::Selected(path, purpose) => {
@@ -59,18 +67,32 @@ impl HorizonApp {
             return;
         }
         self.switch_to_local_for_created_workspace(ctx);
+        self.open_workspace_dir_picker(ctx, DirPickerPurpose::WorkspaceFolder);
+        ctx.request_repaint();
+    }
+
+    fn open_workspace_dir_picker(&mut self, ctx: &Context, purpose: DirPickerPurpose) {
         let repaint = ctx.clone();
         let recents_rx = self
             .recent_folders
             .request_snapshot(Some(Box::new(move || repaint.request_repaint())));
         let open_dirs = self.board.open_workspace_directories();
+        let cached_checkouts = if self.checkout_cache.is_stale(CHECKOUT_CACHE_TTL) {
+            Vec::new()
+        } else {
+            self.checkout_cache.checkouts().to_vec()
+        };
+        let checkout_repaint = ctx.clone();
+        let checkout_search =
+            horizon_core::dir_search::spawn_checkout_search_notifying(move || checkout_repaint.request_repaint());
         self.dir_picker = Some(DirPicker::new_workspace(
-            DirPickerPurpose::WorkspaceFolder,
+            purpose,
             recents_rx,
             open_dirs,
+            cached_checkouts,
+            checkout_search,
             Some(ctx.clone()),
         ));
-        ctx.request_repaint();
     }
 
     fn execute_dir_picker_result(&mut self, ctx: &Context, path: Option<&PathBuf>, purpose: DirPickerPurpose) {
@@ -259,17 +281,7 @@ impl HorizonApp {
             }
             PresetPickerAction::CreateWorkspace { canvas_pos, preset } => {
                 self.switch_to_local_for_created_workspace(ctx);
-                let repaint = ctx.clone();
-                let recents_rx = self
-                    .recent_folders
-                    .request_snapshot(Some(Box::new(move || repaint.request_repaint())));
-                let open_dirs = self.board.open_workspace_directories();
-                self.dir_picker = Some(DirPicker::new_workspace(
-                    DirPickerPurpose::NewWorkspace { canvas_pos, preset },
-                    recents_rx,
-                    open_dirs,
-                    Some(ctx.clone()),
-                ));
+                self.open_workspace_dir_picker(ctx, DirPickerPurpose::NewWorkspace { canvas_pos, preset });
             }
             PresetPickerAction::CreateWorkspaceDirect { canvas_pos, preset } => {
                 let name = format!("Workspace {}", self.board.workspaces.len() + 1);

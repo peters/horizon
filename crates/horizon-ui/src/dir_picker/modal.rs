@@ -74,6 +74,15 @@ impl PickerModalState {
         self.selected
     }
 
+    pub fn set_selected_index(&mut self, index: usize) {
+        self.selected = index;
+    }
+
+    pub fn reset_selected(&mut self) {
+        self.selected = 0;
+        self.scroll_to_selected = true;
+    }
+
     pub fn clamp_selected(&mut self, len: usize) {
         if self.selected >= len {
             self.selected = 0;

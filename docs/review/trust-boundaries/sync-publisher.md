@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/browser_mirror_stamp.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -88,15 +88,26 @@ input.
   `key_frame_epoch` (also on an unchanged page), on a format switch from JPEG,
   and at least every `90` frames, a new `stream_id` on restart or size change,
   and bounded retries so no access unit exceeds `MAX_BROWSER_FRAME_BYTES`.
-  `BROWSER_VIDEO_ADVERTISED` stays `false` until the away decoder lands, so the
-  home does not advertise `browser-video-v1` or fetch the runtime library for
-  browser panels yet. Picture format status (`SYNC-127`,
+  `BROWSER_VIDEO_ADVERTISED` is `true` by default (a compile-time kill switch),
+  so a home with `sync.device_mirror.video_codec == auto` fetches the verified
+  runtime library on the first watched browser panel and advertises
+  `browser-video-v1` once ready; setting `video_codec: jpeg` prevents the
+  download and keeps the home on JPEG. Picture format status (`SYNC-127`,
   `crates/horizon-core/src/sync/browser/picture_status.rs`) is read-only
   observation derived from local settings, local library state, local failure
   counters, and already-validated `BrowserWatchDemand`; reason texts are fixed
   static strings, the snapshot is written only on change and cleared on
-  disconnect or stop, and the list stays empty while `BROWSER_VIDEO_ADVERTISED`
-  is `false`. H.264 browser panels share the single
+  disconnect or stop, and the list stays empty if `BROWSER_VIDEO_ADVERTISED`
+  is set to `false`. On a home, `HorizonApp::stamp_browser_mirror_status`
+  (`crates/horizon-ui/src/app/browser_mirror_stamp.rs`, `SYNC-130`) stamps each
+  watched panel's status onto that panel's browser manifest through
+  `manifest::sync_host_mirror_in` on the coordination worker thread. The texts
+  in `mirror` (`picture_format` and optional `reason`) come from Horizon's own
+  fixed labels in `crates/horizon-core/src/sync/browser/picture_status.rs`,
+  never from a page, a peer or an away device. `watchers` is a count from the
+  hub. Only the host that runs the panel's browser can stamp or clear the
+  field, and `browserctl` checks length and control characters again when it
+  reads the file. H.264 browser panels share the single
   `EncodeBudgetController` (`crates/horizon-core/src/sync/device_video/budget.rs`)
   with device panels on `horizon-sync-pub` under
   `sync.device_mirror.encode_budget_percent`. An encode error drops the stream
@@ -557,3 +568,33 @@ home`) only when `features.conversation_view` is enabled.
   second per `(panel, subscriber)` with newest-state coalescing, round-robin
   panel order, fallbacks emitted ahead of data frames, and immediate full
   document replies to `ConversationResync`.
+- **Untrusted subscribes held before the first catalog.** Each
+  `ConversationSubscribe` from an away device is untrusted input. Before the
+  home publishes its first catalog, `handle_conversation_subscribe` holds valid
+  subscribes in `DeferredSubscribes`
+  (`crates/horizon-core/src/sync/conversation/publisher/deferred.rs`).
+  `DeferredSubscribes` ignores a wrong `node_id` or zero `subscriber_id` and
+  replaces a duplicate `(subscriber_id, panel_id)` entry with no count change.
+  It bounds memory to `MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER` (`64`)
+  per subscriber and `MAX_DEFERRED_TOTAL` (`4_096`) in total, and returns
+  `ConversationFallback::Unavailable` (`stream_epoch = 0`) above either limit.
+- **Removal and catalog-time checks for held subscribes.**
+  `ConversationUnsubscribe` removes a held entry, also when the hub
+  unsubscribes a disconnected or revoked subscriber, and
+  `ConversationPublisher::reset` clears the buffer. When the first catalog
+  arrives, `flush_deferred_subscribes` drains held entries in
+  `(subscriber_id, panel_id)` order through `handle_subscribe`.
+  `handle_subscribe` checks access against the live catalog (panel presence,
+  agent kind, live terminal, and active limits) before it allocates state. A
+  panel that is still absent returns `ConversationFallback::PanelClosed`, and a
+  non-agent panel returns `ConversationFallback::NotAnAgent`.
+- **Not guaranteed for held subscribes.** No timer expires a held subscribe
+  while the home stays connected without a catalog; it stays until the first
+  catalog, `ConversationUnsubscribe`, or session reset. The home trusts the hub
+  to authenticate devices, assign `subscriber_id`, and send
+  `ConversationUnsubscribe` on disconnect or revocation. When
+  `MAX_DEFERRED_TOTAL` (`4_096`) entries fill the buffer, a new subscribe from
+  another subscriber receives `ConversationFallback::Unavailable` until
+  capacity frees or the catalog arrives. A subscribe for a panel that never
+  appears returns `ConversationFallback::PanelClosed` only after the first
+  catalog arrives.

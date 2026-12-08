@@ -3,9 +3,9 @@
 `horizon_core::dir_search` finds Git checkouts on this computer by folder name
 and by `origin` remote name (`spawn_checkout_search`, `checkouts`,
 `match_checkouts`), and lists the folders of a typed path (`lookup`,
-`spawn_lookup`). The folder picker will use the checkout search in a follow-up
-change; the folder picker and the file chooser already use the typed-path
-lookup.
+`spawn_lookup`). The **New workspace** picker uses the checkout search for the
+**ON THIS COMPUTER** section; the folder picker and the file chooser use the
+typed-path lookup.
 
 ## Untrusted input
 

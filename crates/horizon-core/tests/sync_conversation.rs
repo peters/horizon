@@ -1526,3 +1526,176 @@ fn sync_conversation_streams_full_deltas_and_forced_resync_through_simulated_lin
     assert!(publisher2.shutdown(ms(1_500)));
     assert!(term.shutdown_with_timeout(ms(1_500)));
 }
+
+#[test]
+fn sync_conversation_home_restart_before_first_catalog_defers_subscribe() {
+    let dir = tempdir().expect("tempdir");
+    let hub = start_hub(&test_hub_config(dir.path().join("hub.sqlite"))).expect("start hub");
+    let url = format!("ws://{}/sync", hub.local_addr());
+    let tok_home = issue_tok(&hub, "dev-home", SyncDeviceRole::Full, "node-home");
+    let tok_away = issue_tok(&hub, "dev-away", SyncDeviceRole::Full, "");
+
+    let mut term = spawn_cat_terminal(dir.path());
+    write_and_wait_text(
+        &mut term,
+        b"\x1b[2J\x1b[H\xe2\x9d\xaf Before restart\r\n\r\n\xe2\x8f\xba Reply before restart.\r\n",
+        "Reply before restart.",
+    );
+    let mut tracker = ConversationScrollTracker::default();
+    let expected1 = home_doc_for(&term, AgentKind::Claude, &mut tracker, None);
+
+    let mut pub1 = SyncPublisher::start(fast_pub_cfg(&url, &tok_home, true)).expect("pub1");
+    pub1.set_catalog(catalog_for(vec![("p-defer", SyncPanelKind::Claude, &term)]));
+
+    let mut sub = SyncSubscriber::start(fast_sub_cfg(
+        &url,
+        &tok_away,
+        dir.path().join("away.sqlite"),
+        "dev-away",
+        SyncDeviceRole::Full,
+        true,
+    ))
+    .expect("sub");
+    wait_until(ms(4_000), || {
+        let has_panel = sub
+            .board_summary()
+            .is_some_and(|b| b.panels.iter().any(|p| p.panel_id == "p-defer"));
+        (sub.is_online() && has_panel).then_some(())
+    });
+
+    sub.set_conversation_subscriptions(vec![panel_ref("p-defer")]);
+    let away1 = wait_doc(&sub, "p-defer", |d| {
+        doc_with_revision(d, 0) == doc_with_revision(&expected1, 0)
+    });
+    assert_eq!(doc_with_revision(&away1, 0), doc_with_revision(&expected1, 0));
+    let epoch_before = sub
+        .remote_conversation("node-home", "p-defer")
+        .expect("snapshot before restart")
+        .stream_epoch;
+
+    // Restart home and let SyncPublisher connect to the hub BEFORE set_catalog is called,
+    // reproducing real desktop startup where the hub replays ConversationSubscribe before
+    // the first UI frame publishes the restored board catalog.
+    assert!(pub1.shutdown(ms(1_500)));
+    write_and_wait_text(
+        &mut term,
+        b"\r\n\xe2\x8f\xba Reply after deferred catalog.\r\n",
+        "Reply after deferred catalog.",
+    );
+    let mut fresh_tracker = ConversationScrollTracker::default();
+    let expected2 = home_doc_for(&term, AgentKind::Claude, &mut fresh_tracker, None);
+
+    let mut pub2 = SyncPublisher::start(fast_pub_cfg(&url, &tok_home, true)).expect("pub2");
+    wait_until(ms(3_000), || pub2.is_online().then_some(()));
+    sleep(ms(150));
+
+    // Must not have prematurely rejected the replayed subscription with PanelClosed.
+    let snap_while_loading = sub.remote_conversation("node-home", "p-defer").expect("snap");
+    assert_ne!(
+        snap_while_loading.status,
+        RemoteConversationStatus::Fallback(SyncConversationFallbackReason::PanelClosed),
+        "replayed subscribe before first catalog must not emit premature PanelClosed"
+    );
+
+    // Once the first catalog arrives, the deferred subscribe activates and converges cleanly.
+    pub2.set_catalog(catalog_for(vec![("p-defer", SyncPanelKind::Claude, &term)]));
+    let away2 = wait_doc(&sub, "p-defer", |d| {
+        let ep_changed = sub
+            .remote_conversation("node-home", "p-defer")
+            .is_some_and(|s| s.stream_epoch != 0 && s.stream_epoch != epoch_before);
+        ep_changed && doc_with_revision(d, 0) == doc_with_revision(&expected2, 0)
+    });
+    assert_eq!(doc_with_revision(&away2, 0), doc_with_revision(&expected2, 0));
+
+    assert!(sub.shutdown(ms(1_500)));
+    assert!(pub2.shutdown(ms(1_500)));
+    assert!(term.shutdown_with_timeout(ms(1_500)));
+}
+
+#[test]
+fn sync_conversation_disconnected_and_revoked_while_deferred_do_not_subscribe_at_flush() {
+    let dir = tempdir().expect("tempdir");
+    let hub = start_hub(&test_hub_config(dir.path().join("hub.sqlite"))).expect("start hub");
+    let url = format!("ws://{}/sync", hub.local_addr());
+    let tok_home = issue_tok(&hub, "dev-home", SyncDeviceRole::Full, "node-home");
+    let tok_a = issue_tok(&hub, "dev-away-a", SyncDeviceRole::Full, "");
+    let tok_b = issue_tok(&hub, "dev-away-b", SyncDeviceRole::Full, "");
+
+    let mut term = spawn_cat_terminal(dir.path());
+    write_and_wait_text(
+        &mut term,
+        b"\x1b[2J\x1b[H\xe2\x9d\xaf Before defer\r\n\r\n\xe2\x8f\xba Reply before defer.\r\n",
+        "Reply before defer.",
+    );
+    let mut tracker = ConversationScrollTracker::default();
+    let expected1 = home_doc_for(&term, AgentKind::Claude, &mut tracker, None);
+
+    let mut pub1 = SyncPublisher::start(fast_pub_cfg(&url, &tok_home, true)).expect("pub1");
+    pub1.set_catalog(catalog_for(vec![("p-defer", SyncPanelKind::Claude, &term)]));
+
+    let mut sub_a = SyncSubscriber::start(fast_sub_cfg(
+        &url,
+        &tok_a,
+        dir.path().join("away-a.sqlite"),
+        "dev-away-a",
+        SyncDeviceRole::Full,
+        true,
+    ))
+    .expect("sub_a");
+    let mut sub_b = SyncSubscriber::start(fast_sub_cfg(
+        &url,
+        &tok_b,
+        dir.path().join("away-b.sqlite"),
+        "dev-away-b",
+        SyncDeviceRole::Full,
+        true,
+    ))
+    .expect("sub_b");
+    for sub in [&sub_a, &sub_b] {
+        wait_until(ms(4_000), || {
+            let has_panel = sub
+                .board_summary()
+                .is_some_and(|b| b.panels.iter().any(|p| p.panel_id == "p-defer"));
+            (sub.is_online() && has_panel).then_some(())
+        });
+        sub.set_conversation_subscriptions(vec![panel_ref("p-defer")]);
+        let doc = wait_doc(sub, "p-defer", |d| {
+            doc_with_revision(d, 0) == doc_with_revision(&expected1, 0)
+        });
+        assert_eq!(doc_with_revision(&doc, 0), doc_with_revision(&expected1, 0));
+    }
+
+    // Restart home and connect before publishing the first catalog so the hub replays both
+    // ConversationSubscribe frames into the deferred buffer.
+    assert!(pub1.shutdown(ms(1_500)));
+    let mut pub2 = SyncPublisher::start(fast_pub_cfg(&url, &tok_home, true)).expect("pub2");
+    wait_until(ms(3_000), || pub2.is_online().then_some(()));
+    sleep(ms(150));
+
+    // Disconnect sub_a and revoke sub_b while their subscribes are still deferred.
+    assert!(sub_a.shutdown(ms(1_500)));
+    assert!(hub.revoke_device("dev-away-b").expect("revoke b"));
+    wait_until(ms(3_000), || (!sub_b.is_online()).then_some(()));
+    sleep(ms(150));
+
+    let home_frames_before = hub.received_home_conversation_frame_count();
+
+    // Publish the first catalog and advance terminal output: neither gone subscriber may
+    // receive an active subscription at flush, so the home must emit zero conversation frames.
+    pub2.set_catalog(catalog_for(vec![("p-defer", SyncPanelKind::Claude, &term)]));
+    write_and_wait_text(
+        &mut term,
+        b"\r\n\xe2\x8f\xba Reply after gone subscribers.\r\n",
+        "Reply after gone subscribers.",
+    );
+    sleep(ms(300));
+    assert_eq!(
+        hub.received_home_conversation_frame_count(),
+        home_frames_before,
+        "disconnected and revoked subscribers must not activate deferred subscriptions at flush"
+    );
+
+    assert!(sub_b.shutdown(ms(1_500)));
+    assert!(pub2.shutdown(ms(1_500)));
+    assert!(term.shutdown_with_timeout(ms(1_500)));
+}

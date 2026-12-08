@@ -559,4 +559,11 @@ that browser's route), `panel_outside_workspace`, `owned_by_other_agent`,
 `user_active` and `teach_mode`. `browser_duplicate` keeps the source panel's
 route.
 
+On a Device Sync home, `browser_list` and `browser_panel` report `mirror` on
+each panel that an away device watches now. `mirror` carries `watchers`,
+`picture_format` (`H.264` or `JPEG`), and, for JPEG, `reason` in plain words.
+No `mirror` means that no away device watches the panel. The field is read-only
+and can be up to one second old. It appears on the home side only (a mirrored
+panel on an away device is not in `browser_list`).
+
 Native VNC Device panels use `horizon-device`; Apple TV casting uses `horizon-cast`.

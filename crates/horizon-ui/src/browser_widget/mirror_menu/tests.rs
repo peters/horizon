@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 use egui::{Popup, Pos2};
 use horizon_core::browser::{BackendKind, BrowserPanelState, MirrorEngineOffer};
 use horizon_core::sync::{
-    MirrorPictureQuality, SyncBrowserEngine, SyncBrowserPanelMeta, SyncDeviceRole, SyncInputOutcome,
+    AwayBrowserPicture, AwayJpegReason, MirrorPictureQuality, SyncBrowserEngine, SyncBrowserPanelMeta, SyncDeviceRole,
+    SyncInputOutcome,
 };
 
 use super::{
@@ -216,12 +217,12 @@ fn the_engine_section_lists_only_the_engines_of_the_home() {
 #[test]
 fn a_click_on_a_quality_preset_selects_it() {
     let mut view = MirrorViewState::default();
-    assert!(click_choice("Sharp", |ui| quality_rows(ui, &mut view)));
+    assert!(click_choice("Sharp", |ui| quality_rows(ui, &mut view, None)));
     assert_eq!(view.picture_quality(), MirrorPictureQuality::Sharp);
-    assert!(click_choice("Data saver", |ui| quality_rows(ui, &mut view)));
+    assert!(click_choice("Data saver", |ui| quality_rows(ui, &mut view, None)));
     assert_eq!(view.picture_quality(), MirrorPictureQuality::DataSaver);
     assert!(
-        !click_choice("Data saver", |ui| quality_rows(ui, &mut view)),
+        !click_choice("Data saver", |ui| quality_rows(ui, &mut view, None)),
         "a click on the selected preset changes nothing"
     );
 }
@@ -731,4 +732,134 @@ fn a_taken_back_notice_appears_under_the_toolbar_and_in_the_menu_on_a_mirror_onl
         !local_labels.iter().any(|label| label == notice),
         "a local panel must never show a mirror notice: {local_labels:?}"
     );
+}
+
+fn render_open_menu(browser: &BrowserPanelState, view: &mut MirrorViewState) -> egui::FullOutput {
+    let panel_id = horizon_core::PanelId(7);
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let mut last = None;
+    for _ in 0..4 {
+        let output = ctx
+            .run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen()),
+                    ..egui::RawInput::default()
+                },
+                |ui| {
+                    Popup::open_id(ui.ctx(), menu_id(panel_id));
+                    super::show(ui, panel_id, browser, view, true);
+                },
+            )
+            .discard_textures();
+        last = Some(output);
+    }
+    last.expect("menu pass")
+}
+
+#[test]
+fn the_view_menu_shows_h264_format_without_a_reason_line() {
+    let meta = meta(
+        SyncBrowserEngine::Chromium,
+        &[SyncBrowserEngine::Chromium, SyncBrowserEngine::Firefox],
+    );
+    let (browser, handle) = BrowserPanelState::synced_mirror("mirror-h264", Some(&meta), SyncDeviceRole::Full);
+    handle.set_picture_for_tests(Some(AwayBrowserPicture::h264()));
+    let mut view = MirrorViewState::default();
+
+    let output = render_open_menu(&browser, &mut view);
+    let texts = painted_texts(&output);
+    assert!(texts.iter().any(|text| text == "Format: H.264"), "{texts:?}");
+    assert!(!texts.iter().any(|text| text == "Format: JPEG"), "{texts:?}");
+    for reason in [
+        AwayJpegReason::CodecSetting,
+        AwayJpegReason::LibraryLoading,
+        AwayJpegReason::LibraryFailed,
+        AwayJpegReason::LibraryUnsupported,
+        AwayJpegReason::HomeHasNoH264,
+        AwayJpegReason::HomeSendsJpeg,
+    ] {
+        let line = format!("{}.", reason.description());
+        assert!(!texts.iter().any(|text| text == &line), "unexpected reason: {texts:?}");
+    }
+    let update = output.platform_output.accesskit_update.expect("accesskit tree");
+    let has_label = update
+        .nodes
+        .iter()
+        .any(|(_, node)| node.role() == egui::Role::Label && node.value() == Some("Format: H.264"));
+    assert!(has_label, "expected Format: H.264 as an accessible label");
+}
+
+#[test]
+fn the_view_menu_shows_jpeg_format_and_reason_and_hides_when_none() {
+    let meta = meta(
+        SyncBrowserEngine::Chromium,
+        &[SyncBrowserEngine::Chromium, SyncBrowserEngine::Firefox],
+    );
+    let (browser, handle) = BrowserPanelState::synced_mirror("mirror-jpeg", Some(&meta), SyncDeviceRole::Full);
+    let mut view = MirrorViewState::default();
+
+    // None: no format line at all.
+    let none_output = render_open_menu(&browser, &mut view);
+    let none_texts = painted_texts(&none_output);
+    assert!(
+        !none_texts.iter().any(|text| text.starts_with("Format:")),
+        "unexpected format line when picture is None: {none_texts:?}"
+    );
+
+    // JPEG with multiple reasons: shows Format: JPEG and the core reason description with a period.
+    for reason in [
+        AwayJpegReason::CodecSetting,
+        AwayJpegReason::HomeSendsJpeg,
+        AwayJpegReason::LibraryFailed,
+    ] {
+        handle.set_picture_for_tests(Some(AwayBrowserPicture::jpeg(reason)));
+        let output = render_open_menu(&browser, &mut view);
+        let texts = painted_texts(&output);
+        let expected_reason = format!("{}.", reason.description());
+        assert!(texts.iter().any(|text| text == "Format: JPEG"), "{texts:?}");
+        assert!(texts.iter().any(|text| text == &expected_reason), "{texts:?}");
+
+        let update = output.platform_output.accesskit_update.expect("accesskit tree");
+        let has_reason_label = update
+            .nodes
+            .iter()
+            .any(|(_, node)| node.role() == egui::Role::Label && node.value() == Some(expected_reason.as_str()));
+        assert!(
+            has_reason_label,
+            "expected reason as accessible label: {expected_reason}"
+        );
+    }
+}
+
+#[test]
+fn the_view_menu_fits_within_menu_width_with_the_longest_jpeg_reason() {
+    let meta = meta(
+        SyncBrowserEngine::Chromium,
+        &[SyncBrowserEngine::Chromium, SyncBrowserEngine::Firefox],
+    );
+    let (browser, handle) = BrowserPanelState::synced_mirror("mirror-width", Some(&meta), SyncDeviceRole::Full);
+    let longest_reason = AwayJpegReason::LibraryUnsupported;
+    handle.set_picture_for_tests(Some(AwayBrowserPicture::jpeg(longest_reason)));
+    let mut view = MirrorViewState::default();
+
+    let output = render_open_menu(&browser, &mut view);
+    let expected_reason = format!("{}.", longest_reason.description());
+    let mut found_reason = false;
+    for clipped in &output.shapes {
+        if let egui::Shape::Text(shape) = &clipped.shape {
+            let text_width = shape.galley.size().x;
+            assert!(
+                text_width <= super::MENU_WIDTH,
+                "painted text {:?} exceeded MENU_WIDTH ({} > {})",
+                shape.galley.job.text,
+                text_width,
+                super::MENU_WIDTH
+            );
+            if shape.galley.job.text == expected_reason {
+                found_reason = true;
+            }
+        }
+    }
+    assert!(found_reason, "expected longest reason to be painted: {expected_reason}");
 }

@@ -239,15 +239,21 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   and dropped without panicking; unwatched panels and ended connections drop their
   decoder state; and `3` consecutive decode failures on one panel mark the
   subscriber's `DeviceVideoLibraryManager` failed and reconnect once without
-  `browser-video-v1` so JPEG is used until the app starts again. With
-  `BROWSER_VIDEO_ADVERTISED = false`, `Hello` omits `browser-video-v1`, watches ask
-  for JPEG, and the subscriber never fetches the runtime library. Away-side
-  picture format status (`SYNC-126`,
+  `browser-video-v1` so JPEG is used until the app starts again. Because
+  `BROWSER_VIDEO_ADVERTISED` is `true` by default, an away desktop with
+  `sync.device_mirror.video_codec == auto` downloads and loads the pinned vendor
+  OpenH264 library off the UI thread on the first watched browser panel; setting
+  `video_codec: jpeg` (or `BROWSER_VIDEO_ADVERTISED = false`) omits
+  `browser-video-v1`, asks for JPEG, and never fetches the runtime library.
+  Away-side picture format status (`SYNC-126`,
   `crates/horizon-core/src/sync/browser/picture_status.rs`) observes only
   validated `Welcome` capabilities, local runtime state, and decoded frame
   formats; it uses fixed static reason strings, performs no allocation on read,
   never alters decode, key-frame, or ACK behavior, clears on unwatch and
-  disconnect, and returns `None` while `BROWSER_VIDEO_ADVERTISED = false`. `match_local_browser_host_ref`
+  disconnect, and returns `None` if `BROWSER_VIDEO_ADVERTISED = false`. The view
+  menu (`SYNC-129`, `crates/horizon-ui/src/browser_widget/mirror_menu.rs`) reads
+  `BrowserPanelState::sync_mirror_picture` only while open and renders the
+  format and static reason text as read-only labels. `match_local_browser_host_ref`
   accepts a remote `BrowserHostRef` only when both `ssh_target` and `profile`
   match this computer's own locally configured `BrowserHostConfig` exactly,
   never opening SSH to untrusted targets.
@@ -835,14 +841,19 @@ enabled.
   `RemoteConversationState` delegates multi-chunk `ConversationFull` reassembly
   to `ConversationFullReassembler` (`MAX_CONVERSATION_FULL_CHUNKS = 16`,
   `MAX_CONVERSATION_FULL_BYTES = 8 MiB`, `DocumentLimits::MAX_BLOCKS`, and
-  `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`), refuses out-of-order, duplicate,
-  stale, and oversized full or delta frames before allocating or mutating state,
-  updates uniquely owned documents in linear time without cloning unchanged
-  blocks, re-validates every committed full document with
-  `ConversationDocument::validate`, and queues deduplicated per-panel
-  `ConversationResync` requests (strictly bounded to
+  `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`). Chunk `0` of any
+  `ConversationFull` always clears any prior incomplete assembly and starts a
+  fresh bounded reassembly; the stale-document drop rule applies when the
+  assembled full completes without mutating the committed document or
+  requesting a resync. Out-of-order continuation chunks, mismatched chunk
+  headers, and oversized full or delta frames are refused before growing
+  buffered state and clear any partial assembly before queueing a deduplicated
+  per-panel `ConversationResync` request (strictly bounded to
   `MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE = 64` so one noisy panel cannot
-  evict another).
+  evict another). Disconnect, reconnect, fallback, and unsubscribe also clear
+  partial assembly state. Uniquely owned documents update in linear time
+  without cloning unchanged blocks, and every committed full document is
+  re-validated with `ConversationDocument::validate`.
 - **No automatic execution or network fetch, and no local file access for `agent_sent_files`.**
   Received conversation blocks are pure data; composer submissions travel only
   through explicit user actions over existing `ClientInputPayload::RawBytes`.

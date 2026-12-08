@@ -392,6 +392,7 @@ fn verify_second_home_switch_board_toggle_and_unpair(
     app.select_saved_sync_home(alpha_id, ctx);
     pump_until(ctx, app, "switched back to home-alpha", |a| {
         a.template_config.sync.active_home_id.as_deref() == Some(alpha_id)
+            && a.sync.is_online()
             && a.sync.panels.len() == 3
             && !a.sync.panels.contains_key(&("home-beta".into(), "pb-1".into()))
     });
@@ -423,7 +424,9 @@ fn verify_second_home_switch_board_toggle_and_unpair(
     assert!(!app.sync.had_live_remote_session);
     assert_eq!(app.sync_control_state().0, SyncControlState::Connecting);
     pump_until(ctx, app, "unpair alpha falls back to home-beta", |a| {
-        a.template_config.sync.active_home_id.as_deref() == Some(beta_id) && a.sync.panels.len() == 1
+        a.template_config.sync.active_home_id.as_deref() == Some(beta_id)
+            && a.sync.is_online()
+            && a.sync.panels.len() == 1
     });
     assert!(
         Config::read_home_sync_token(away_root, alpha_id)

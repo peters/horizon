@@ -1,13 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use egui::{Context, Pos2, RawInput, Rect, Shape, Vec2, ViewportId};
+use egui::{Context, Id, Pos2, RawInput, Rect, Shape, Vec2, ViewportId};
 use horizon_core::PanelId;
 use horizon_core::sync::{
     FetchedPanelFile, PanelFileFetchError, SyncDeviceRole, SyncHomeConfig, SyncHomeService, SyncSubscriber,
     SyncSubscriberAuth, SyncSubscriberConfig,
 };
 
+use super::window::{CHROME_HEIGHT, WINDOW_ID};
 use super::{
     FILE_LINK, FULL_ACCESS_ONLY, Failure, FileKind, HOME_OFFLINE, Preview, PreviewState, ReadyFile, failure, prepare,
 };
@@ -17,6 +18,7 @@ use crate::app::test_support::test_app;
 use crate::screenshot::PrivatePngStore;
 
 const HOME_IMAGE: &str = "/home/user/project/chart.png";
+const SCREEN: Vec2 = Vec2::new(1_280.0, 820.0);
 
 fn png(width: u32, height: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -41,16 +43,19 @@ fn fetched(path: &str, media_type: &str, bytes: Vec<u8>) -> FetchedPanelFile {
     }
 }
 
+fn screen(size: Vec2) -> RawInput {
+    RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+        ..Default::default()
+    }
+}
+
 /// Draw the preview window and return the text that it shows.
 fn draw(app: &mut HorizonApp, ctx: &Context) -> Vec<String> {
-    let raw = || RawInput {
-        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1_280.0, 820.0))),
-        ..Default::default()
-    };
     // The first frame of a new window only measures it.
-    let mut sizing = ctx.run_ui(raw(), |ui| app.render_home_file_preview(ui.ctx()));
+    let mut sizing = ctx.run_ui(screen(SCREEN), |ui| app.render_home_file_preview(ui.ctx()));
     sizing.textures_delta.clear();
-    let mut out = ctx.run_ui(raw(), |ui| app.render_home_file_preview(ui.ctx()));
+    let mut out = ctx.run_ui(screen(SCREEN), |ui| app.render_home_file_preview(ui.ctx()));
     let texts = out
         .shapes
         .iter()
@@ -266,7 +271,7 @@ fn sync_file_preview_shows_a_picture_and_saves_opens_and_copies_it() {
     for part in [
         "PNG",
         "PNG picture · 64 × 32 · 1 kB · /home/user/project/chart.png",
-        "Fit · 100 %",
+        "Fit · 200 %",
         "Save to Downloads",
         "Open in the image viewer",
         "Copy the home path",
@@ -411,4 +416,68 @@ fn sync_file_preview_keeps_the_file_private_and_shows_a_card_for_a_file_without_
             assert!(shows(&texts, part), "{part}: {texts:?}");
         }
     }
+}
+
+fn window_rect(ctx: &Context) -> Rect {
+    ctx.memory(|memory| memory.area_rect(Id::unique(WINDOW_ID)))
+        .expect("the preview window")
+}
+
+#[test]
+fn sync_file_preview_window_follows_the_size_of_the_picture_and_stays_on_the_screen() {
+    let (_tmp, mut app) = test_app();
+    let ctx = Context::default();
+    let near = |left: Vec2, right: Vec2| (left - right).length() < 1.0;
+
+    // A small picture shows at two pixels for each pixel of the file in a window of the least size.
+    open_ready_preview(&mut app, PanelId(1), fetched(HOME_IMAGE, "image/png", png(64, 32)));
+    let texts = draw(&mut app, &ctx);
+    assert!(shows(&texts, "Fit · 200 %"), "{texts:?}");
+    let small = window_rect(&ctx);
+    assert!(near(small.size(), Vec2::new(762.0, 340.0 + CHROME_HEIGHT)), "{small:?}");
+
+    // A larger picture makes the window larger, and the window is at the centre in its first frame.
+    open_ready_preview(&mut app, PanelId(1), fetched(HOME_IMAGE, "image/png", png(1_000, 625)));
+    let mut out = ctx.run_ui(screen(SCREEN), |ui| app.render_home_file_preview(ui.ctx()));
+    out.textures_delta.clear();
+    let large = window_rect(&ctx);
+    // The body is 90 % of the screen height without the chrome, and the picture fills it less the padding.
+    let body_height = SCREEN.y * 0.9 - CHROME_HEIGHT;
+    let picture_width = 1_000.0 * (body_height - 40.0) / 625.0;
+    assert!(
+        near(
+            large.size(),
+            Vec2::new(picture_width + 42.0, body_height + CHROME_HEIGHT)
+        ),
+        "{large:?}"
+    );
+    assert!(near(large.center().to_vec2(), SCREEN / 2.0), "{large:?}");
+    let texts = draw(&mut app, &ctx);
+    assert!(shows(&texts, "Fit · 85 %"), "{texts:?}");
+
+    // On a large screen the same picture shows at two pixels for each pixel of the file.
+    let five_k = Vec2::new(5_120.0, 2_880.0);
+    for _ in 0..2 {
+        let mut out = ctx.run_ui(screen(five_k), |ui| app.render_home_file_preview(ui.ctx()));
+        out.textures_delta.clear();
+    }
+    let window = window_rect(&ctx);
+    assert!(
+        near(window.size(), Vec2::new(2_042.0, 1_290.0 + CHROME_HEIGHT)),
+        "{window:?}"
+    );
+    assert!(near(window.center().to_vec2(), five_k / 2.0), "{window:?}");
+
+    // A very large picture stays inside the screen.
+    open_ready_preview(
+        &mut app,
+        PanelId(1),
+        fetched(HOME_IMAGE, "image/png", png(2_400, 1_600)),
+    );
+    draw(&mut app, &ctx);
+    let window = window_rect(&ctx);
+    assert!(
+        Rect::from_min_size(Pos2::ZERO, SCREEN).contains_rect(window),
+        "{window:?}"
+    );
 }

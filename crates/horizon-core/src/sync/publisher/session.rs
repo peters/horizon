@@ -179,8 +179,13 @@ pub(super) fn collect_terminal_exports(
 
 pub(super) fn handle_conversation_subscribe(ctx: &mut SessionCtx<'_>, sub: &ConversationSubscribe) -> bool {
     let cat = ctx.slot.catalog_lock().clone();
-    let panels = cat.as_ref().map_or_else(Vec::new, super::clamp_panels);
-    let immediate = ctx.rt.conversation.handle_subscribe(&ctx.cfg.node_id, sub, &panels);
+    let immediate = match cat.as_ref() {
+        Some(cat) => {
+            let panels = super::clamp_panels(cat);
+            ctx.rt.conversation.handle_subscribe(&ctx.cfg.node_id, sub, &panels)
+        }
+        None => ctx.rt.conversation.defer_subscribe(&ctx.cfg.node_id, sub),
+    };
     immediate.into_iter().all(|p| send_payload(ctx.ws, p).is_ok())
 }
 
@@ -190,7 +195,15 @@ pub(super) fn publish_conversation_step(
     now: Instant,
     next_wake: &mut Option<Instant>,
 ) -> bool {
-    if !ctx.rt.conversation_usable || !ctx.rt.conversation.has_active_subscriptions() {
+    if !ctx.rt.conversation_usable {
+        return true;
+    }
+    for payload in ctx.rt.conversation.flush_deferred_subscribes(&ctx.cfg.node_id, panels) {
+        if send_payload(ctx.ws, payload).is_err() {
+            return false;
+        }
+    }
+    if !ctx.rt.conversation.has_active_subscriptions() {
         return true;
     }
     let (convo_out, convo_wake) = ctx.rt.conversation.step(&ctx.cfg.node_id, panels, ctx.sync_wake, now);

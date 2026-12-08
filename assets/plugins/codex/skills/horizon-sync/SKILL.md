@@ -264,9 +264,10 @@ Notes:
   get a note in place of the choice. A home that is older than the page size
   section still takes the size, but the menu cannot show the size of the page:
   update Horizon on the home. **Picture quality** (**Data saver**,
-  **Balanced**, **Sharp**) sets the frame rate and the JPEG quality that this
+  **Balanced**, **Sharp**) sets the frame rate and the picture quality that this
   device requests for that panel; it is not stored, and a lower quality starts
-  when the page changes next.
+  when the page changes next. The section also shows the picture format
+  (`Format: H.264` or `Format: JPEG`) and, when the format is JPEG, the reason.
 - **Restart** (agent panel) and **Reconnect** (SSH panel) of a mirror panel run
   on the home: a **Full access** device asks the home, the home restarts the
   program in the same panel, and an agent resumes its saved conversation. The
@@ -741,6 +742,7 @@ Switching homes or restarting Horizon starts a new history.
 | `sync input outbox is full` | The away device has 64 inputs without a final result. | Reconnect to the same home to recover retained results. If an old input shows an unknown outcome, check the home terminal before repeating it. |
 | Ctrl+Enter or Shift+Enter in an agent on a home panel works as Enter from an away device | The home, the away device or a separate `horizon-hub` is older than `SYNC-73`, so the mirror does not get the keyboard modes of the home program | Update Horizon on the home and on each away device, and update a separate `horizon-hub` if one is used. An older home sends no modes, an older hub drops them, and an older away device ignores them. |
 | A home panel jumps back while it is dragged or resized on an away device, or its text is small after a resize | The home or the away device is older than `SYNC-74` and `SYNC-75` | Update Horizon on the home and on each away device. A headless home then fits the terminal grid to the new panel size, in canvas points, so the rows and columns are the same on each screen resolution. |
+| A mirrored browser panel shows JPEG | `sync.device_mirror.video_codec` is `jpeg`, the OpenH264 library is loading or failed, the other side does not offer H.264, another watcher asks for JPEG, or the encoder fell back after errors | On the away desktop, open the view menu of the mirrored browser panel and read the `Format: JPEG` reason under **Picture quality**. On a `horizon home` host, run `horizon home devices` and check `Browser panels watched now:`. See [Picture format of mirrored browser panels](#picture-format-of-mirrored-browser-panels). |
 
 ## Safety and limits
 
@@ -819,3 +821,29 @@ On an away desktop, a developer can route the active Device Sync connection thro
 - **Always-visible indicator and one-click stop:** While a simulated link is active, the toolbar shows a warning badge (`Simulated: <profile> <N> min`) next to the Device Sync chip and the Device Sync popover shows a warning banner with a **Stop** button. Click the toolbar badge or **Stop** to reconnect directly at once.
 - **MCP tool:** `sync_simulated_link` routes to the live Horizon host. `sync_simulated_link` operations are `start`, `stop`, and `status`. `start` takes `profile` (one of the six canonical names) and optional `duration_secs` (default `3600`, allowed range `60` to `28800`; values outside that range return `duration_out_of_bounds`). `start` and `stop` return `no_away_connection` when this Horizon window has no active away subscriber; `status` always returns `away_connected`, `active`, `profile`, and `remaining_secs`.
 - **Limits:** Away side only, memory only (never written to `settings.sqlite`), automatic turn-off when the timer expires or Horizon restarts, and loopback-only single-accept proxy per session.
+
+## Picture format of mirrored browser panels
+
+Mirrored browser panels use `auto` by default: Horizon sends H.264 when both the home and the away device support it, and JPEG otherwise.
+
+- **One shared setting per side:** `sync.device_mirror.video_codec` (`auto` default, or `jpeg`) is shared with mirrored device panels and is read on each side for that side. Horizon reads settings only from `settings.sqlite` (not from an exported `config.yaml`). Change `sync.device_mirror.video_codec` in the Settings window (Advanced) or directly in `settings.sqlite`, then restart Horizon on that side.
+- **Verified runtime library download:** On first use of a watched browser panel when `sync.device_mirror.video_codec` is `auto`, both the home and an away desktop download the pinned OpenH264 `2.7.0` archive over HTTPS from `https://ciscobinary.openh264.org/` with no redirects (30 s timeout, 2 MiB archive limit, 4 MiB library limit), verify both the archive SHA-256 and the decompressed library SHA-256 before writing `<horizon_root>/codecs/openh264/<file>` with folder mode `0700` and file mode `0600`, and verify the SHA-256 again on each load. Horizon never falls back to an unpinned or system library. Setting `sync.device_mirror.video_codec` to `jpeg` prevents the download on that side.
+- **Where to check status:** On an away desktop, open the view menu of the mirrored browser panel to read `Format: H.264` or `Format: JPEG` with its reason under **Picture quality**. On a `horizon home` host, run `horizon home devices` to see the `Browser panels watched now:` block with watcher counts, format, and reason for each watched browser panel. On a home, an agent can also call `browser_list` or `browser_panel` and read `mirror` on the panel.
+
+| Side | Reason shown | What to do |
+|---|---|---|
+| Away desktop | `This device is set to JPEG.` | Set `sync.device_mirror.video_codec` to `auto` on the away desktop and restart Horizon. |
+| Away desktop | `Horizon is getting the H.264 library.` | Wait a few seconds. Horizon reconnects once automatically when the library is ready. |
+| Away desktop | `The H.264 library did not load on this device.` | The download or the check of the library failed, or three H.264 pictures in a row did not decode. Check HTTPS access to `ciscobinary.openh264.org` and the Horizon log on the away desktop, then restart Horizon. |
+| Away desktop | `There is no H.264 library for this type of device.` | No pinned OpenH264 library exists for this OS and architecture; the panel stays on JPEG. |
+| Away desktop | `The home does not offer H.264.` | The home or its hub is an older Horizon version without H.264 for browser panels. Update Horizon on the home. |
+| Away desktop | `The home sends JPEG now.` | Run `horizon home devices` on the home to see why (for example the home is set to JPEG, its library did not load, or another watcher asks for JPEG). |
+| Home (`horizon home devices`) | `Not every watching device asked for H.264` | Check each away device that watches the panel. If one watcher asks for JPEG or cannot use H.264, the home sends JPEG to all watchers of that panel. |
+| Home (`horizon home devices`) | `This home is set to JPEG` | Set `sync.device_mirror.video_codec` to `auto` on the home and restart Horizon. |
+| Home (`horizon home devices`) | `Horizon is getting the H.264 library` | Wait a few seconds. The home reconnects once automatically when the library is ready. |
+| Home (`horizon home devices`) | `The H.264 library did not load on this home` | The download or the check of the library failed, or the encoder failed three times in a row. Check HTTPS access to `ciscobinary.openh264.org` and the home log, then restart Horizon. |
+| Home (`horizon home devices`) | `There is no H.264 library for this type of machine` | No pinned OpenH264 library exists for this OS and architecture; the panel stays on JPEG. |
+| Home (`horizon home devices`) | `The H.264 encoder failed for this panel` | Three H.264 encode errors in a row for this panel. The home then stops H.264 for all panels until Horizon starts again, and the reason changes to `The H.264 library did not load on this home`. Check the home log, then restart Horizon on the home. |
+
+- **MCP on the home:** `browser_list` and `browser_panel` show `mirror` on each browser panel that an away device watches now: `watchers`, `picture_format` (`H.264` or `JPEG`) and, for JPEG, `reason` with the same words as `horizon home devices`. No `mirror` means that no away device watches the panel. This works on a desktop home and on `horizon home`; the status can be up to one second old.
+- **Not available:** A mirrored browser panel on an away device is not in `browser_list`, so MCP does not report the away side; use the view menu there. `horizon home devices` works only with a home that runs as `horizon home`; a desktop window home has no control socket.

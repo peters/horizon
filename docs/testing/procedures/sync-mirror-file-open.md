@@ -170,7 +170,9 @@ Linux machine with Xvfb. Use synthetic files only.
    Result: A window opens above the board. Its header shows the tag `PNG`,
    the name `chart.png` and a line that starts with
    `PNG picture · 320 × 200 ·` and ends with `~/pictures/chart.png`. The
-   body shows the picture and the text `Fit · 100 %`. The buttons are
+   body shows the picture and the text `Fit · 200 %`: a small picture shows
+   at two screen pixels for each pixel of the file. On a display with two
+   pixels for each point, the text is `Fit · 100 %`. The buttons are
    **Save to Downloads**, **Open in the image viewer** and
    **Copy the home path**. The last line says that the copy is temporary.
    `$T/opened.log` does not exist: Horizon started no program.
@@ -180,7 +182,8 @@ Linux machine with Xvfb. Use synthetic files only.
 
    Result: The picture becomes larger and the text shows a percentage
    without `Fit`. The drag moves the picture in the body. The double click
-   shows `Fit · 100 %` again. The board under the window does not move.
+   shows the `Fit` text of step 2 again. The board under the window does not
+   move.
 
 4. Click **Open in the image viewer**. Then compare the file that the
    opener got with the file on the home:
@@ -224,36 +227,47 @@ Linux machine with Xvfb. Use synthetic files only.
    Result: The window opens with the line `Getting the file from the home…`.
    The body can show a progress bar and a percentage of the file. Then the
    header line shows `PNG picture · 3000 × 2000 ·` and the body shows the
-   picture with a percentage below 100. Push Esc.
+   picture with a percentage below 100. The window becomes larger than the
+   window of step 2. It is at the centre of the Horizon window and its height
+   is approximately 90 % of the height of the Horizon window. The picture
+   fills the body from the top to the bottom, with a small space at the two
+   edges.
 
-10. Hold Ctrl and click the path of `report.pdf`.
+10. Make the Horizon window smaller with the window manager, then make it
+    larger again.
+
+    Result: The preview window becomes smaller and larger with the Horizon
+    window. All of the preview window stays in the Horizon window, at the
+    centre. The picture keeps its shape. Push Esc.
+
+11. Hold Ctrl and click the path of `report.pdf`.
 
     Result: The header shows the tag `PDF`. The body shows `PDF document`
     and says that Horizon shows no preview of a PDF. The buttons are
     **Save to Downloads**, **Open in the PDF viewer** and
     **Copy the home path**.
 
-11. Click **Open in the PDF viewer**. Then click the board outside the
+12. Click **Open in the PDF viewer**. Then click the board outside the
     window.
 
     Result: The last line of `$T/opened.log` ends with `.pdf`. The click
     outside the window closes it.
 
-12. Hold Ctrl and click the path of `broken.png`.
+13. Hold Ctrl and click the path of `broken.png`.
 
     Result: The body shows `Picture without a preview`. The buttons
     **Save to Downloads** and **Open in the image viewer** show. Push Esc.
 
-13. Run `ls -d ~/pictures/a-long*/diagram.png` in the home panel.
+14. Run `ls -d ~/pictures/a-long*/diagram.png` in the home panel.
 
     Result: The panel shows one absolute path that continues on a second row.
 
-14. Hold Ctrl and click the part of the path on the second row.
+15. Hold Ctrl and click the part of the path on the second row.
 
     Result: The window opens with the name `diagram.png` and the buttons
     **Save to Downloads** and **Open in the image viewer**. Push Esc.
 
-15. Run this command in the home panel. The shell must be `bash` or `zsh`.
+16. Run this command in the home panel. The shell must be `bash` or `zsh`.
     The command prints the path as a program that wraps its own text prints
     it: the first row stops 2 columns before the right edge, and the second
     row starts after 2 blank columns.
@@ -265,7 +279,7 @@ Linux machine with Xvfb. Use synthetic files only.
     Result: The panel shows the path on two rows. The second row starts
     with 2 blank columns and ends with ` is the picture`.
 
-16. Hold Ctrl and click the part of the path on the second row. Then push
+17. Hold Ctrl and click the part of the path on the second row. Then push
     Esc, hold Ctrl and click the part of the path on the first row.
 
     Result: Each click opens the window with the name `diagram.png` and the

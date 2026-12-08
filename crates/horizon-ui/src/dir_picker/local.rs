@@ -3,11 +3,11 @@ use std::sync::mpsc;
 use std::time::Instant;
 
 use egui::{Context, CornerRadius, Pos2, Sense, Vec2};
-use horizon_core::dir_search;
+use horizon_core::dir_search::{self, Checkout, CheckoutSearch, CheckoutSearchEvent, CheckoutSearchResult};
 use horizon_core::recent_folders::{
     FolderCandidate, PickerRow, PickerSection, RecentFolderSnapshot, build_workspace_picker_sections, current_unix_secs,
 };
-use horizon_core::{PresetConfig, WorkspaceId};
+use horizon_core::{PresetConfig, WorkspaceId, lexical_folder_identity};
 
 use super::chrome::WORKSPACE_PICKER_WIDTH;
 use super::rows::{render_picker_row, render_section_header, render_workspace_footer};
@@ -45,6 +45,9 @@ pub struct DirPicker {
     pub(super) recents: Vec<RecentFolderSnapshot>,
     pub(super) recents_rx: Option<mpsc::Receiver<Vec<RecentFolderSnapshot>>>,
     pub(super) recents_loaded: bool,
+    pub(super) checkouts: Vec<Checkout>,
+    pub(super) checkout_search: Option<CheckoutSearch>,
+    pub(super) completed_checkout_search: Option<CheckoutSearchResult>,
     pub(super) folder_candidates: Vec<FolderCandidate>,
     pub(super) candidate_rx: Option<mpsc::Receiver<Vec<FolderCandidate>>>,
     open_directories: Vec<PathBuf>,
@@ -68,6 +71,8 @@ impl DirPicker {
         purpose: DirPickerPurpose,
         recents_rx: mpsc::Receiver<Vec<RecentFolderSnapshot>>,
         open_directories: Vec<PathBuf>,
+        cached_checkouts: Vec<Checkout>,
+        checkout_search: Option<CheckoutSearch>,
         repaint_ctx: Option<Context>,
     ) -> Self {
         let candidate_rx = Some(spawn_folder_candidates(String::new(), repaint_ctx.clone()));
@@ -83,6 +88,9 @@ impl DirPicker {
             recents: Vec::new(),
             recents_rx: Some(recents_rx),
             recents_loaded: false,
+            checkouts: cached_checkouts,
+            checkout_search,
+            completed_checkout_search: None,
             folder_candidates: Vec::new(),
             candidate_rx,
             open_directories,
@@ -90,6 +98,10 @@ impl DirPicker {
             last_section_query: String::new(),
             repaint_ctx,
         }
+    }
+
+    pub fn take_completed_checkout_search(&mut self) -> Option<CheckoutSearchResult> {
+        self.completed_checkout_search.take()
     }
 
     pub fn with_seed(purpose: DirPickerPurpose, path: Option<&Path>) -> Self {
@@ -120,6 +132,9 @@ impl DirPicker {
             recents: Vec::new(),
             recents_rx: None,
             recents_loaded: !workspace_mode,
+            checkouts: Vec::new(),
+            checkout_search: None,
+            completed_checkout_search: None,
             folder_candidates: Vec::new(),
             candidate_rx,
             open_directories: Vec::new(),
@@ -241,6 +256,14 @@ impl DirPicker {
         self.selected_purpose.as_ref()
     }
 
+    #[cfg(test)]
+    pub(super) fn set_query_for_test(&mut self, query: &str) {
+        self.modal.set_query(query);
+        self.last_section_query = query.to_string();
+        self.last_query_sent = query.to_string();
+        self.rebuild_sections();
+    }
+
     fn is_home_workspace(&self) -> bool {
         matches!(self.selected_purpose, Some(DirPickerPurpose::HomeWorkspace { .. }))
     }
@@ -313,7 +336,22 @@ impl DirPicker {
             }
         }
 
-        if self.modal.query() != self.last_section_query {
+        while let Some(search) = &self.checkout_search {
+            match search.try_recv() {
+                Ok(event) => {
+                    self.apply_checkout_event(event);
+                    needs_rebuild = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.checkout_search = None;
+                    break;
+                }
+            }
+        }
+
+        let query_changed = self.modal.query() != self.last_section_query;
+        if query_changed {
             self.last_section_query.clear();
             self.last_section_query.push_str(self.modal.query());
             needs_rebuild = true;
@@ -330,19 +368,74 @@ impl DirPicker {
         }
 
         if needs_rebuild {
-            self.rebuild_sections();
+            self.rebuild_sections_preserving_selection(!query_changed);
         }
     }
 
+    pub(super) fn apply_checkout_event(&mut self, event: CheckoutSearchEvent) {
+        match event {
+            CheckoutSearchEvent::Batch(batch) => {
+                for incoming in batch {
+                    let id = lexical_folder_identity(&incoming.path);
+                    if !self
+                        .checkouts
+                        .iter()
+                        .any(|existing| lexical_folder_identity(&existing.path) == id)
+                    {
+                        self.checkouts.push(incoming);
+                    }
+                }
+            }
+            CheckoutSearchEvent::Done(result) => {
+                self.checkouts.clone_from(&result.checkouts);
+                self.completed_checkout_search = Some(result);
+                self.checkout_search = None;
+            }
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn rebuild_sections(&mut self) {
+        self.rebuild_sections_preserving_selection(false);
+    }
+
+    pub(super) fn rebuild_sections_preserving_selection(&mut self, preserve_selected: bool) {
+        let selected_id = preserve_selected
+            .then(|| self.section_row(self.modal.selected_index()))
+            .flatten()
+            .map(|row| lexical_folder_identity(row.path()));
         self.sections = build_workspace_picker_sections(
             self.modal.query(),
             &self.recents,
+            &self.checkouts,
             &self.folder_candidates,
             &self.open_directories,
             current_unix_secs(),
         );
-        self.modal.clamp_selected(self.section_row_count());
+        if let Some(target_id) = selected_id
+            && let Some(new_index) = self.find_section_row_index(&target_id)
+        {
+            self.modal.set_selected_index(new_index);
+            return;
+        }
+        if preserve_selected {
+            self.modal.clamp_selected(self.section_row_count());
+        } else {
+            self.modal.reset_selected();
+        }
+    }
+
+    fn find_section_row_index(&self, target_id: &Path) -> Option<usize> {
+        let mut flat_index = 0;
+        for section in &self.sections {
+            for row in &section.rows {
+                if lexical_folder_identity(row.path()) == target_id {
+                    return Some(flat_index);
+                }
+                flat_index += 1;
+            }
+        }
+        None
     }
 
     fn section_row_count(&self) -> usize {
@@ -380,7 +473,12 @@ impl DirPicker {
             let query = self.modal.query().trim();
             return self.select((!query.is_empty()).then(|| PathBuf::from(query)));
         }
-        if let Some(typed) = dir_search::resolve_query_path(self.modal.query()).filter(|path| path.is_dir()) {
+        let is_path_mode = !self.workspace_mode
+            || self.sections.first().is_some_and(|section| section.label.is_none())
+            || self.sections.is_empty();
+        if is_path_mode
+            && let Some(typed) = dir_search::resolve_query_path(self.modal.query()).filter(|path| path.is_dir())
+        {
             return self.select(Some(typed));
         }
 
