@@ -75,4 +75,4 @@ same rules. Machine registration and `machines.json` file checks stay under
   response rendered inside the Browser panel sandbox.
 - **Atomic port handoff before `ssh` binds.** A port-bind race between
   `pick_local_port` and `ssh` stops through `ExitOnForwardFailure=yes` and
-  retries one time on an ephemeral `127.0.0.1` port.
+  retries up to three times on an ephemeral `127.0.0.1` port.

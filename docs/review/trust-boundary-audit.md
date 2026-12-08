@@ -279,7 +279,7 @@ guarantee that the code gives, and what the code does not guarantee.
   - Does not guarantee: loopback access isolation from other local processes on
     this computer, safety of remote HTTP content inside the Browser sandbox, or
     lock-free port reservation between `pick_local_port` and `ssh` bind beyond
-    `ExitOnForwardFailure=yes` and one ephemeral retry.
+    `ExitOnForwardFailure=yes` and up to three ephemeral retries.
 - [`machine-watch`](trust-boundaries/machine-watch.md)
   - Untrusted: every stdout and stderr byte returned by the per-machine `ssh`
     watcher child, including `tmux` session names, pane commands, folders,

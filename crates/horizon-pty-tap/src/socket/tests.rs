@@ -358,10 +358,17 @@ fn close_called_concurrently_with_large_input_writes_never_interleaves_frames() 
     // both Linux (~212 KiB) and macOS (~8 KiB) before the peer starts draining.
     let chunk = vec![b'x'; 256 * 1024];
 
-    // Start writing a large Input frame while nobody reads peer yet, so
-    // LinkWriter is guaranteed to hold a partial frame in progress.
-    let first = link.write(&chunk).expect("first write of large input");
-    assert!(first < chunk.len(), "expected partial write to leave frame in progress");
+    // Write large Input frames while nobody reads peer yet until the socket
+    // buffer fills and LinkWriter holds a partial frame in progress.
+    let mut partial = false;
+    for _ in 0..64 {
+        let wrote = link.write(&chunk).expect("write of large input");
+        if wrote < chunk.len() {
+            partial = true;
+            break;
+        }
+    }
+    assert!(partial, "expected partial write to leave frame in progress");
 
     let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
     let reader = thread::spawn(move || {
@@ -389,10 +396,12 @@ fn close_called_concurrently_with_large_input_writes_never_interleaves_frames() 
             .expect("close finishes in-progress frame then sends Close");
     });
 
-    // Concurrently pump more writes from LinkWriter while close runs.
+    // Concurrently pump more writes from LinkWriter while close runs. Pass a
+    // full `chunk` slice so if the in-progress frame completes before `closer`
+    // acquires the lock, any newly started Input frame also has `chunk.len()`.
     let deadline = Instant::now() + HANG_GUARD;
     while !closer.is_finished() {
-        let _ = link.write(&chunk[first..]);
+        let _ = link.write(&chunk);
         assert!(Instant::now() < deadline, "closer timed out");
         thread::sleep(Duration::from_millis(1));
     }
