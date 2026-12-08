@@ -19,6 +19,7 @@ pub mod destination;
 pub mod github;
 pub mod job;
 mod progress;
+mod prompts;
 pub mod source;
 
 pub use child::resolve_program;

@@ -57,8 +57,12 @@ UI thread.
 - **Non-interactive clones and non-blocking drop.** `CloneJob` runs on a worker
   thread in its own process group with null standard input and prompt-disabling
   environment variables (`GIT_TERMINAL_PROMPT=0`, `GIT_ASKPASS=""`,
-  `SSH_ASKPASS=""`, `SSH_ASKPASS_REQUIRE=never`, `GCM_INTERACTIVE=never`). When
-  `GIT_SSH_COMMAND` is unset, it sets `GIT_SSH_COMMAND="ssh -o BatchMode=yes"`.
+  `SSH_ASKPASS=""`, `SSH_ASKPASS_REQUIRE=never`, `GCM_INTERACTIVE=never`). The job
+  sets `GIT_SSH_COMMAND="ssh -o BatchMode=yes"` only when the person chose no
+  SSH command: `GIT_SSH_COMMAND` and `GIT_SSH` are not set, and
+  `git config --get core.sshCommand` reports no value. If the person chose an
+  SSH command, the job does not change it, and a prompt from that command shows
+  as a stalled clone that the person can cancel.
   `cancel()` and `Drop` only set the cancellation flag and detach so the UI
   thread never blocks; the worker thread kills the process group, waits for it,
   removes any destination folder created by this job, and sends

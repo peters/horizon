@@ -23,6 +23,7 @@ use super::child::{configure_process_group, kill_child_process_group, resolve_pr
 use super::destination::{DestinationState, check_destination, validate_destination_path};
 pub use super::progress::{CloneError, ClonePhase, CloneProgress, parse_progress_line};
 use super::progress::{classify_clone_error, sanitize_clone_error};
+use super::prompts::configure_non_interactive_env;
 use super::source::{CloneSource, DEFAULT_GITHUB_HOST};
 
 /// Default inactivity window before emitting [`CloneEvent::Stalled`].
@@ -283,7 +284,8 @@ fn run_clone_worker(
         }
     };
 
-    configure_non_interactive_env(&mut command);
+    let git = options.git_program.clone().or_else(|| resolve_program("git"));
+    configure_non_interactive_env(&mut command, git.as_deref(), cancel);
     command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -469,22 +471,6 @@ fn build_clone_command(
                 .arg(destination);
             Ok(command)
         }
-    }
-}
-
-fn configure_non_interactive_env(command: &mut Command) {
-    command
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_ASKPASS", "")
-        .env("SSH_ASKPASS", "")
-        .env("SSH_ASKPASS_REQUIRE", "never")
-        .env("GCM_INTERACTIVE", "never");
-
-    // Preserve a user's explicit GIT_SSH_COMMAND; otherwise enable SSH batch
-    // mode so OpenSSH still reads ~/.ssh/config without ever blocking on a
-    // prompt.
-    if std::env::var_os("GIT_SSH_COMMAND").is_none() {
-        command.env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
     }
 }
 

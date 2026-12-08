@@ -77,8 +77,9 @@ fn extract_percent(rest: &str) -> Option<u8> {
 /// [`CloneError`], sanitizing any fallback message.
 #[must_use]
 pub(crate) fn classify_clone_error(raw_stderr: &str) -> CloneError {
-    let sanitized = sanitize_clone_error(raw_stderr);
-    let lower = sanitized.to_ascii_lowercase();
+    // Look for the patterns in the full text: progress lines can fill the start, and the
+    // message for the person has a length limit.
+    let lower = raw_stderr.to_ascii_lowercase();
 
     if lower.contains("already exists and is not an empty directory") {
         return CloneError::DestinationExists;
@@ -130,9 +131,25 @@ pub(crate) fn classify_clone_error(raw_stderr: &str) -> CloneError {
         return CloneError::Network;
     }
 
+    let sanitized = sanitize_clone_error(&error_lines(raw_stderr));
     if sanitized.is_empty() {
         CloneError::Other("clone failed".to_owned())
     } else {
         CloneError::Other(sanitized)
+    }
+}
+
+/// The lines of `raw_stderr` that are not progress lines. When each line is a progress
+/// line, the full text is the result.
+fn error_lines(raw_stderr: &str) -> String {
+    let lines: Vec<&str> = raw_stderr
+        .split(['\n', '\r'])
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && parse_progress_line(line).is_none())
+        .collect();
+    if lines.is_empty() {
+        raw_stderr.to_owned()
+    } else {
+        lines.join("\n")
     }
 }

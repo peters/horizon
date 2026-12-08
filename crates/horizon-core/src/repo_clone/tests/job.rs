@@ -86,6 +86,64 @@ fn classifies_and_sanitizes_clone_stderr() {
 }
 
 #[test]
+fn classifies_an_error_that_comes_after_many_progress_lines() {
+    let progress = "Receiving objects:  40% (40/100), 1.00 MiB | 1.00 MiB/s\r".repeat(60);
+    let mut stderr = format!("Cloning into 'web'...\n{progress}");
+    stderr.push_str("\nerror: RPC failed; curl 56 Recv failure: Connection reset by peer\n");
+    stderr.push_str("fatal: early EOF\n");
+    assert_eq!(classify_clone_error(&stderr), CloneError::Network);
+
+    let unknown = format!("{progress}\nfatal: fetch-pack: invalid index-pack output\n");
+    match classify_clone_error(&unknown) {
+        CloneError::Other(msg) => {
+            assert!(msg.contains("invalid index-pack output"), "msg: {msg}");
+            assert!(!msg.contains("Receiving objects"), "msg: {msg}");
+        }
+        other => panic!("expected Other, got {other:?}"),
+    }
+}
+
+#[test]
+fn batch_mode_ssh_is_used_only_when_the_person_chose_no_ssh_command() {
+    use std::ffi::OsString;
+
+    use crate::repo_clone::prompts::person_chose_ssh_command;
+
+    let none = |_: &str| None;
+    assert!(!person_chose_ssh_command(none, || false));
+    assert!(person_chose_ssh_command(none, || true));
+    for name in ["GIT_SSH_COMMAND", "GIT_SSH"] {
+        let env = |asked: &str| (asked == name).then(|| OsString::from("my-ssh"));
+        assert!(person_chose_ssh_command(env, || panic!(
+            "the configuration is not read"
+        )));
+    }
+    let empty = |_: &str| Some(OsString::new());
+    assert!(!person_chose_ssh_command(empty, || false));
+}
+
+#[cfg(unix)]
+#[test]
+fn core_ssh_command_probe_tells_set_unset_and_unknown_apart() {
+    use std::sync::atomic::AtomicBool;
+
+    use crate::repo_clone::prompts::{ConfigState, core_ssh_command_state};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let cancel = AtomicBool::new(false);
+    let set = write_executable_script(dir.path(), "git-set", "#!/bin/sh\necho 'ssh -i key'\nexit 0\n");
+    let unset = write_executable_script(dir.path(), "git-unset", "#!/bin/sh\nexit 1\n");
+    let broken = write_executable_script(dir.path(), "git-broken", "#!/bin/sh\necho bad >&2\nexit 128\n");
+    assert_eq!(core_ssh_command_state(&set, &cancel), ConfigState::Set);
+    assert_eq!(core_ssh_command_state(&unset, &cancel), ConfigState::Unset);
+    assert_eq!(core_ssh_command_state(&broken, &cancel), ConfigState::Unknown);
+    assert_eq!(
+        core_ssh_command_state(&dir.path().join("no-such-git"), &cancel),
+        ConfigState::Unknown
+    );
+}
+
+#[test]
 fn clones_local_bare_repository_through_test_constructor() {
     let Some(git) = resolve_program("git") else {
         eprintln!("skipping local git clone test: git is not installed");
