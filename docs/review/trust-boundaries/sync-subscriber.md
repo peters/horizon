@@ -30,6 +30,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/subscriber/connection.rs`,
 `crates/horizon-core/src/sync/subscriber/dead_link.rs`,
 `crates/horizon-core/src/sync/subscriber/panel_files.rs`,
+`crates/horizon-core/src/sync/subscriber/simulated_link.rs`,
 `crates/horizon-core/src/sync/device_video/decoder.rs`, and
 `crates/horizon-core/src/sync/ws_poll.rs`),
 `crates/horizon-core/src/terminal/mirror.rs`, and the Sync v2 UI
@@ -155,7 +156,15 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   session map with zero SQLite I/O on the UI thread.
   `connect_sub_ws` caps frames at
   `MAX_FRAME_BYTES + 4_096` and sets bounded timeouts and `socket2` TCP
-  keepalive (`15` s idle, `5` s interval).
+  keepalive (`15` s idle, `5` s interval). When a developer turns on an
+  in-process simulated link (`SyncSubscriber::set_simulated_link`, `SYNC-122`),
+  `connect_sub_ws` starts a loopback-only single-accept `horizon_netsim::LinkProxy`
+  (`127.0.0.1:0`) for that session, connects the TCP stream through it while
+  keeping the WebSocket URL, `Host` header, and auth headers unchanged, and
+  drops the proxy when the session ends. Simulated link state stays in memory
+  only (clamped to `1` minute through `8` hours, default `1` hour), never
+  writes to disk, and clears itself on expiry to reconnect directly. See
+  `docs/review/trust-boundaries/sync-link-simulator.md`.
 - **Private per-row SQLite cache enforces `0600` permissions, `store_id` resets, and TTLs.**
   `SyncSubscriberCache::open` refuses symlinks, non-regular files, and Unix file
   modes wider than `0600` (creating parent directories with `0700` and new cache
