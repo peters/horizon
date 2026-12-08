@@ -24,6 +24,27 @@ const RESTART_NEEDS_FULL_ACCESS: &str =
     "This device can only view. The home restarts a panel for a device with full access.";
 /// The notice of a restart that cannot reach the home of the panel now.
 const RESTART_NEEDS_HOME: &str = "The home is not connected. Restart the panel when the home is connected again.";
+/// The notice of a restart through a hub that does not know the restart action.
+const RESTART_NEEDS_NEWER_HUB: &str = "The hub of this home cannot restart a panel. Update Horizon on the hub.";
+
+/// The reason that this device does not send the restart of a mirror panel to
+/// its home. An older hub closes the session of a device on an action that it
+/// does not know, so the action goes only to a hub that names the capability.
+pub(super) fn mirror_restart_refusal(
+    full_access: bool,
+    home_reachable: bool,
+    hub_supports_restart: bool,
+) -> Option<&'static str> {
+    if !full_access {
+        Some(RESTART_NEEDS_FULL_ACCESS)
+    } else if !home_reachable {
+        Some(RESTART_NEEDS_HOME)
+    } else if !hub_supports_restart {
+        Some(RESTART_NEEDS_NEWER_HUB)
+    } else {
+        None
+    }
+}
 
 impl HorizonApp {
     pub(super) fn resolve_create_panel_options(
@@ -451,9 +472,13 @@ impl HorizonApp {
     /// it is and tells the person why.
     pub(in crate::app) fn restart_mirror_panel_on_home(&mut self, panel_id: PanelId) {
         let full_access = self.template_config.sync.device_role() == SyncDeviceRole::Full;
-        let refusal = match self.sync.remote_panel_key(panel_id) {
-            _ if !full_access => Some(RESTART_NEEDS_FULL_ACCESS),
-            Some((node_id, remote_panel_id)) if self.sync.home_node_reachable(&node_id) => {
+        let target = self
+            .sync
+            .remote_panel_key(panel_id)
+            .filter(|(node_id, _)| self.sync.home_node_reachable(node_id));
+        let refusal = mirror_restart_refusal(full_access, target.is_some(), self.hub_supports_panel_restart());
+        match (refusal, target) {
+            (None, Some((node_id, remote_panel_id))) => {
                 // A send that fails leaves its own notice.
                 let _ = self.send_sync_board_action(
                     &node_id,
@@ -461,13 +486,20 @@ impl HorizonApp {
                         panel_id: remote_panel_id,
                     }),
                 );
-                None
             }
-            _ => Some(RESTART_NEEDS_HOME),
-        };
-        if let Some(text) = refusal {
-            self.sync.notice = Some((text.to_owned(), Instant::now() + NOTICE_TTL));
+            (refusal, _) => {
+                let text = refusal.unwrap_or(RESTART_NEEDS_HOME);
+                self.sync.notice = Some((text.to_owned(), Instant::now() + NOTICE_TTL));
+            }
         }
+    }
+
+    fn hub_supports_panel_restart(&self) -> bool {
+        self.sync
+            .pub_sub
+            .1
+            .as_ref()
+            .is_some_and(horizon_core::sync::SyncSubscriber::hub_supports_panel_restart)
     }
 
     pub(in crate::app) fn try_remote_close_panel_on_home(&mut self, panel_id: PanelId) -> bool {

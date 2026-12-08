@@ -262,6 +262,8 @@ and **Reconnect** of an SSH panel thus run on the home, not on this device.
   restart the panel when the home is connected again.
 - A home with an older Horizon version refuses the command. Update Horizon on
   the home.
+- When the hub has an older Horizon version, the command changes nothing. A
+  notice tells you to update Horizon on the hub.
 
 ### Answer prompts with View & approve
 

@@ -70,6 +70,7 @@ struct SubscriberMem {
     node_publish_grant: Option<bool>,
     panel_files: panel_files::PanelFileTransfers,
     hub_device_frames: bool,
+    hub_panel_restart: bool,
     mirrors: HashMap<PanelKey, PanelMirrorState>,
     attached: HashMap<PanelKey, Vec<WeakMirrorHandle>>,
     browser_mirrors: HashMap<PanelKey, Vec<WeakBrowserMirrorHandle>>,
@@ -178,6 +179,11 @@ impl SyncSubscriber {
     #[must_use]
     pub fn hub_supports_device_frames(&self) -> bool {
         self.0.lock().hub_device_frames
+    }
+    /// A hub without this capability closes the session on a panel restart action.
+    #[must_use]
+    pub fn hub_supports_panel_restart(&self) -> bool {
+        self.0.lock().hub_panel_restart
     }
     #[must_use]
     pub fn redeemed_bearer_token(&self) -> Option<Zeroizing<String>> {
@@ -607,7 +613,7 @@ fn run_subscriber_worker(
                         m.hub_pings.disconnected(Instant::now());
                     }
                     m.input_latency.disconnected(Instant::now());
-                    (m.core.0, m.hub_device_frames) = (false, false);
+                    (m.core.0, m.hub_device_frames, m.hub_panel_restart) = (false, false, false);
                     m.panel_files.disconnected();
                 }
                 if matches!(session_end, connection::SessionEnd::DeadLink(_)) {

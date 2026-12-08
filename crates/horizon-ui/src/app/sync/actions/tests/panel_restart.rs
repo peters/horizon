@@ -147,3 +147,26 @@ fn away_restart_of_a_mirror_on_a_view_only_device_starts_nothing_here_and_says_w
     let notice = app.sync.notice.as_ref().expect("notice").0.as_str();
     assert!(notice.starts_with("This device can only view."), "{notice}");
 }
+
+#[test]
+fn away_restart_goes_only_to_a_reachable_home_through_a_hub_that_knows_the_action() {
+    use super::super::board::mirror_restart_refusal;
+
+    assert_eq!(mirror_restart_refusal(true, true, true), None);
+    let older_hub = mirror_restart_refusal(true, true, false).expect("refusal");
+    assert!(
+        older_hub.starts_with("The hub of this home cannot restart a panel."),
+        "{older_hub}"
+    );
+    // The role and the connection come first: an offline hub names no capability.
+    assert!(
+        mirror_restart_refusal(true, false, false)
+            .expect("refusal")
+            .starts_with("The home is not connected.")
+    );
+    assert!(
+        mirror_restart_refusal(false, true, true)
+            .expect("refusal")
+            .starts_with("This device can only view.")
+    );
+}

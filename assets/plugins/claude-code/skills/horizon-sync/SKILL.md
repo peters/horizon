@@ -272,7 +272,8 @@ Notes:
   program in the same panel, and an agent resumes its saved conversation. The
   away device never starts a program in a mirror panel. On a **View & approve**
   device or with the home offline, the command changes nothing and a notice
-  gives the cause. A home with an older Horizon version refuses the command.
+  gives the cause. A home with an older Horizon version refuses the command,
+  and with an older hub the away device shows a notice and sends nothing.
 - Click an OSC 8 link label in a mirrored terminal to open its URI on the away
   device. This also works with **View & approve**. For a URL shown as plain
   text, use Ctrl-click on Linux or Command-click on macOS.

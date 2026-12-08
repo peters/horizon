@@ -396,7 +396,9 @@ A home that advertises `panel-restart-v1` restarts the program of an agent
 panel, or connects an SSH panel again, for `RestartPanelAction` (`SYNC-124`).
 The away device sends this action for **Restart** and **Reconnect** of a mirror
 panel and starts no program of its own, because the program and its saved
-conversation are on the home. The hub checks the capability of the target home
+conversation are on the home. It sends the action only when the hub lists
+`panel-restart-v1` in `Welcome`, because an older hub closes the session of a
+device on an action that it does not know. The hub checks the capability of the target home
 at dispatch time in the same way and refuses the action for a home without it.
 
 The away desktop is one sender of `SetBrowserEngineAction` (`SYNC-92`). The
