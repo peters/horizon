@@ -7,12 +7,14 @@ pub(crate) mod common;
 pub mod input;
 pub mod layout;
 pub mod line_format;
+pub mod model_info;
 pub(crate) mod permission;
 pub mod raw;
 
 use crate::AgentKind;
 
 pub use input::{CellAttributes, ReaderLimits, StyleRun, TerminalCell, TerminalColor, TerminalLine, TerminalLines};
+pub use model_info::{MAX_EFFORT_BYTES, MAX_MODEL_NAME_BYTES, ModelInfo, extract_model_info};
 pub use raw::{
     RawBlock, RawBlockContent, RawDocument, RawInlineRun, RawParagraph, RawParagraphRow, RawQuestionForm,
     RawQuestionOption, RawQuestionReview, RawQuestionState, RawQuestionTab, RawReviewAnswer, RawStatus,

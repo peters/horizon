@@ -22,6 +22,7 @@ mod input;
 mod linux_desktop;
 mod loading_spinner;
 mod mcp;
+mod mono_text;
 mod native_app;
 mod panel_zoom;
 mod plugin_install;

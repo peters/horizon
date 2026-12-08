@@ -5,6 +5,7 @@
 //! share the exact same key rules, size limits, and submission bytes.
 
 pub mod bytes;
+pub mod commands;
 pub mod history;
 
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,7 @@ pub use bytes::{
     BRACKETED_PASTE_END, BRACKETED_PASTE_START, DelayedWrite, PROMPT_SUBMIT_ENTER_DELAY, SUBMIT_ENTER_BYTES,
     TerminalWritePlan, format_attachment_ref, plan_submit_bytes, sanitize_for_paste,
 };
+pub use commands::{SlashCommand, filter_slash_commands, model_command_for_agent, slash_commands_for_agent};
 pub use history::PromptHistory;
 
 /// Centralized size and count bounds for the conversation composer.
@@ -538,6 +540,8 @@ pub enum ComposerAction {
     AnswerPermission { option: usize },
     /// Switch the panel to Terminal view (for example from an unrecognized prompt).
     SwitchToTerminal,
+    /// Open the agent's own model picker by sending its recorded model command.
+    OpenModelPicker,
     /// Submit the current multi-select question card selections.
     SubmitQuestion,
     /// Skip or cancel the current multi-select question card.
