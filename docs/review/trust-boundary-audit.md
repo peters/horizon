@@ -389,6 +389,21 @@ guarantee that the code gives, and what the code does not guarantee.
   - Does not guarantee: protection against another local process of the same OS
     user, behavior of the remote account's `tmux`/shell after SSH
     authentication, or remote `tmux` cleanup when the host is unreachable.
+- [`repo-clone`](trust-boundaries/repo-clone.md) (added after this audit)
+  - Untrusted: typed or pasted clone source text, the destination path, and an
+    existing `.git/config` file.
+  - Guarantees: `parse_clone_source` and `parse_clone_source_with_shorthand`
+    accept only `https` and `ssh` transports, refuse credentials, leading `-`,
+    control characters, `ext::`, `file:`, `fd::`, `..`, and empty segments
+    within `MAX_SOURCE_INPUT_LEN` (`512`), `MAX_HOST_LEN` (`253`),
+    `MAX_OWNER_LEN` (`100`), and `MAX_REPO_LEN` (`100`), and rebuild URLs from
+    validated parts; `check_destination` requires an absolute path, a plain
+    folder name, no `.git` component, and a parent that exists or is creatable
+    one level, treats symlinks as `Occupied`, and reads `.git/config` only as a
+    non-symlink regular file up to 256 KiB through `parse_clone_source`.
+  - Does not guarantee: no process is started by this module yet; entries on
+    disk can change after `check_destination` returns; an existing checkout can
+    claim any valid origin URL in `.git/config`.
 - [`sync-folder-list`](trust-boundaries/sync-folder-list.md) (added after this audit)
   - Untrusted: `FolderListRequest` from an away device (`node_id`, `request_id`,
     `path`, `show_hidden`), `FolderListReply` from a node, and home directory
