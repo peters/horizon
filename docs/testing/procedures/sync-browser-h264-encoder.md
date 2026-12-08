@@ -52,15 +52,19 @@ unavailable, and falls back to JPEG after three consecutive encode failures.
 1. Run the encoder and `Hello` capability unit tests:
 
    ```bash
-   cargo test -p horizon-core --lib browser_quality_to_bitrate_matches_device_curve_across_browser_range
+   cargo test -p horizon-core --lib browser_quality_to_bitrate_maps_presets_clamps_and_stays_bounded
    cargo test -p horizon-core --lib scale_rgb_for_h264_borrows_unchanged_and_scales_when_needed
    cargo test -p horizon-core --lib node_hello_omits_browser_video_with_shipped_constant_and_includes_when_enabled
    ```
 
    Result: All three tests pass with zero network calls. `browser_quality_to_bitrate_bps`
-   matches `quality_to_bitrate_bps` across `30..=85`. `scale_rgb_for_h264` borrows
-   unchanged buffers without a copy and scales mismatched sizes. With the shipped
-   `BROWSER_VIDEO_ADVERTISED = false`, `Hello` omits `browser-video-v1`.
+   maps every `MirrorPictureQuality` preset and focus state to its browser target
+   bitrate (`350` to `1,250` kbit/s), clamps below `30` (`300` kbit/s) and above `85`
+   (`1,250` kbit/s), is monotonic over `0..=100`, stays at or above
+   `MIN_H264_BITRATE_BPS`, and stays at or below `quality_to_bitrate_bps`.
+   `scale_rgb_for_h264` borrows unchanged buffers without a copy and scales mismatched
+   sizes. With the shipped `BROWSER_VIDEO_ADVERTISED = false`, `Hello` omits
+   `browser-video-v1`.
 
 ### 6.2 `BRENC-02`: Browser exporter H.264 state machine, byte cap, and JPEG fallback
 

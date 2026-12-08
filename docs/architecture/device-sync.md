@@ -450,8 +450,16 @@ no full-frame RGBA copy), the same `EncodeBudgetController` (owned by
 `PublisherRuntime` and shared across device and H.264 browser panels under
 `sync.device_mirror.encode_budget_percent`), and the same
 `DeviceVideoLibraryManager` (`SYNC-116`). Browser quality (`30` to `85`) maps
-to target bitrate through `browser_quality_to_bitrate_bps`, and frame pacing
-uses the existing `frame_pacing` module with `MAX_BROWSER_FPS = 20`. A
+to target bitrate through `browser_quality_to_bitrate_bps`, which uses its own
+piecewise linear curve rather than the device panel curve: `10_000` bit/s for
+each quality point up to `75` (`300` kbit/s at `30`, `750` kbit/s at `75`),
+then `750_000 + (q - 75) * 50_000` up to `1,250` kbit/s at `85`. For the
+browser quality presets (`MirrorPictureQuality`), this gives: **Data saver**
+`35` -> `350` kbit/s and `40` -> `400` kbit/s; **Balanced** `55` -> `550` kbit/s
+and `75` -> `750` kbit/s; **Sharp** `70` -> `700` kbit/s and `85` -> `1,250`
+kbit/s. The curve stays at or below `quality_to_bitrate_bps` and at or above
+`MIN_H264_BITRATE_BPS`. Frame pacing uses the existing `frame_pacing` module
+with `MAX_BROWSER_FPS = 20`. A
 compile-time switch (`BROWSER_VIDEO_ADVERTISED = false`) keeps `browser-video-v1`
 off in `Hello` for every user until the away-device decoder lands in the final
 change of the series; when enabled, `browser_video_codec_allows_h264` checks
@@ -475,6 +483,34 @@ decoder state when a panel stops being watched or the connection ends, and marks
 the library failed and reconnects to JPEG after `3` consecutive decode failures
 on one panel. With `BROWSER_VIDEO_ADVERTISED = false`, nothing changes for a
 user.
+
+The browser H.264 bitrate map comes from one loopback measurement on a Linux
+machine with a test build of `main` (`BROWSER_VIDEO_ADVERTISED` on), a home and
+an away desktop on one machine through a local hub, watch asked at 20 frames
+each second and quality 50, synthetic pages, libjpeg-turbo as the JPEG
+baseline, 45 s for each case, one run each:
+
+- Panel `1124x594`, page that scrolls by itself: JPEG `1,368` kB/s; H.264
+  target `1.0` Mbit/s `128` kB/s; `0.75` Mbit/s `97` kB/s; `0.5` Mbit/s `65`
+  kB/s; 20 frames each second in each case; no decode error.
+- Panel `1124x594`, text page that changes 5 times each second: JPEG `435`
+  kB/s; H.264 `21.5`, `20.5`, and `16.6` kB/s (the target does not limit this
+  page).
+- Panel `1904x1184`, page that scrolls by itself, while the machine also ran
+  another build (frame rates of this run are not reliable): JPEG `3,258` kB/s;
+  H.264 target `2.5` Mbit/s `231` kB/s at `15` frames each second; `1.5` Mbit/s
+  `154` kB/s at `16`; `1.0` Mbit/s `115` kB/s at `18`; `0.75` Mbit/s `97` kB/s
+  at `19.6`; `0.5` Mbit/s `90` kB/s at `20` (the encoder does not go below
+  about `0.7` Mbit/s at this size and rate).
+- Picture, judged by eye on side-by-side screenshots at 100 percent and at 2x
+  and 3x zoom: after the page stops, all H.264 targets from `0.5` to `2.5`
+  Mbit/s give the same picture, a little softer than JPEG quality 50; text
+  stays readable. During motion at `1124x594`, `0.5` Mbit/s is softer than
+  `1.0` Mbit/s on small low-contrast text and stays readable. No blocks or
+  tearing appeared in any case.
+- Limits (not measured): photo or video content, scrolling by a person, real
+  network or packet loss, macOS, and the presets at their real 2 to 10 frames
+  each second (each frame then gets at least twice the bits of this test).
 
 The **Page size** section sets the size of the page on the home (`SYNC-96`).
 The page has one size for all devices, because the home has one browser
