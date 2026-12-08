@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/file_drop.rs"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-core/src/sync/conversation/**"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -268,9 +268,23 @@ untrusted input.
 ## Device Sync (`conversation-v1`)
 
 When a home workstation streams a `ConversationDocument` over Device Sync,
-`crates/horizon-sync-protocol/src/conversation/` enforces the same
-`DocumentLimits` and `is_allowed_link_target` rules on both sides of the wire.
-See `docs/review/trust-boundaries/sync-protocol.md` and `sync-hub.md`.
+`crates/horizon-sync-protocol/src/conversation/` and
+`crates/horizon-core/src/sync/conversation/` enforce the same `DocumentLimits`,
+`is_allowed_link_target`, and `is_valid_embed_path_syntax` rules on both sides
+of the wire. `ConversationFull` (field `11` on the final chunk) and
+`ConversationDelta` (optional field `10` when changed) carry
+`ConversationDocument.agent_sent_files` so the away document stays equal to the
+home document, bounded by `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT` (`512`) and
+`DocumentLimits::MAX_ASSET_REF_BYTES` (`512`) with control, bidi,
+line-separator, and invisible characters and URL/UNC paths rejected by the
+shared rule. On the away device, `agent_sent_files` are paths of the home
+workstation's file system named by terminal text and are untrusted display data
+and opaque identifiers only: the away side must never open them as local files
+(`RemoteConversationState` offers no local file resolution for them, and
+`panel_conversation_asset_roots` returns empty `ConversationAssetRoots` for
+transient and synced-mirror panels). See
+`docs/review/trust-boundaries/sync-protocol.md`, `sync-hub.md`,
+`sync-publisher.md`, and `sync-subscriber.md`.
 
 ## Untrusted: composer input, dropped file names, and clipboard images
 

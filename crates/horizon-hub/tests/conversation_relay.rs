@@ -4,12 +4,13 @@ use std::time::{Duration, Instant};
 
 use horizon_hub::{HubConfig, HubHandle, build_bearer_ws_request, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
-    CAPABILITY_CONVERSATION_V1, ConversationBlock, ConversationBlockKind, ConversationDelta,
-    ConversationFallbackReason, ConversationFull, ConversationInline, ConversationNode, ConversationNodeKind,
-    ConversationResync, ConversationSubscribe, ConversationUnsubscribe, DeviceRole, EnvelopePayload, Hello,
-    MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW, MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION,
+    CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_V1, ConversationBlock, ConversationBlockKind,
+    ConversationDelta, ConversationFallbackReason, ConversationFull, ConversationInline, ConversationNode,
+    ConversationNodeKind, ConversationResync, ConversationSubscribe, ConversationUnsubscribe, DeviceRole,
+    EnvelopePayload, Hello, MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW, MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION,
     MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, NodePublish, PROTOCOL_VERSION, PanelKind, PanelSummary, Ping,
     SyncEnvelope, Welcome, WorkspaceSummary, decode_and_sanitize_envelope, encode_envelope,
+    has_conversation_epoch_capabilities,
 };
 use tempfile::tempdir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -22,6 +23,13 @@ fn test_hub_config(db: std::path::PathBuf) -> HubConfig {
     let mut cfg = HubConfig::loopback_default(db);
     cfg.bind = SocketAddr::from(([127, 0, 0, 1], 0));
     cfg
+}
+
+fn convo_caps() -> Vec<String> {
+    vec![
+        CAPABILITY_CONVERSATION_V1.into(),
+        CAPABILITY_CONVERSATION_EPOCH_V1.into(),
+    ]
 }
 
 fn issue_tok(hub: &HubHandle, id: &str, name: &str, role: DeviceRole, node: &str) -> String {
@@ -189,6 +197,8 @@ fn sample_full(node_id: &str, panel_id: &str, subscriber_id: u64, revision: u64)
             ..Default::default()
         }],
         status: None,
+        stream_epoch: 1,
+        agent_sent_files: Vec::new(),
     }
 }
 
@@ -200,6 +210,7 @@ fn subscribe_panel(away_ws: &mut ClientWs, home_ws: &mut ClientWs, node_id: &str
             panel_id: panel_id.into(),
             last_revision: 0,
             subscriber_id: 0,
+            stream_epoch: 0,
         }),
     );
     let sub = wait_for(home_ws, EVENT_WAIT_TIMEOUT, |p| match p {
@@ -224,14 +235,9 @@ fn hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe() {
         "dev-home",
         "node-home",
         DeviceRole::Full,
-        vec![CAPABILITY_CONVERSATION_V1.into()],
+        convo_caps(),
     );
-    assert!(
-        home_welcome
-            .capabilities
-            .iter()
-            .any(|c| c == CAPABILITY_CONVERSATION_V1)
-    );
+    assert!(has_conversation_epoch_capabilities(&home_welcome.capabilities));
     publish_agent_panel(&mut home_ws, "node-home", "panel-1", 1);
 
     let (mut away_ws, away_welcome) = connect_peer(
@@ -240,14 +246,9 @@ fn hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe() {
         "dev-away",
         "",
         DeviceRole::ViewAndApprove,
-        vec![CAPABILITY_CONVERSATION_V1.into()],
+        convo_caps(),
     );
-    assert!(
-        away_welcome
-            .capabilities
-            .iter()
-            .any(|c| c == CAPABILITY_CONVERSATION_V1)
-    );
+    assert!(has_conversation_epoch_capabilities(&away_welcome.capabilities));
     let _ = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::BoardSummary(b) if !b.panels.is_empty() => Some(b),
         _ => None,
@@ -279,6 +280,8 @@ fn hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe() {
             removed_block_ids: Vec::new(),
             upsert_blocks: Vec::new(),
             status: None,
+            stream_epoch: 1,
+            agent_sent_files: None,
         }),
     );
     let delta_at_away = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
@@ -295,6 +298,7 @@ fn hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe() {
             panel_id: "panel-1".into(),
             last_revision: 1,
             subscriber_id: 0,
+            stream_epoch: 1,
         }),
     );
     let resync_at_home = wait_for(&mut home_ws, EVENT_WAIT_TIMEOUT, |p| match p {
@@ -339,7 +343,7 @@ fn hub_isolates_old_home_without_capability_and_enforces_direction() {
         "dev-away",
         "",
         DeviceRole::Full,
-        vec![CAPABILITY_CONVERSATION_V1.into()],
+        convo_caps(),
     );
     let _ = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::BoardSummary(b) if !b.panels.is_empty() => Some(b),
@@ -354,6 +358,7 @@ fn hub_isolates_old_home_without_capability_and_enforces_direction() {
             panel_id: "panel-1".into(),
             last_revision: 0,
             subscriber_id: 0,
+            stream_epoch: 0,
         }),
     );
 
@@ -399,7 +404,7 @@ fn hub_bounds_slow_receiver_queue_and_notifies_panel_close() {
         "dev-home",
         "node-home",
         DeviceRole::Full,
-        vec![CAPABILITY_CONVERSATION_V1.into()],
+        convo_caps(),
     );
     publish_agent_panel(&mut home_ws, "node-home", "panel-1", 1);
 
@@ -409,7 +414,7 @@ fn hub_bounds_slow_receiver_queue_and_notifies_panel_close() {
         "dev-away",
         "",
         DeviceRole::Full,
-        vec![CAPABILITY_CONVERSATION_V1.into()],
+        convo_caps(),
     );
     let _ = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::BoardSummary(b) if !b.panels.is_empty() => Some(b),
@@ -424,6 +429,7 @@ fn hub_bounds_slow_receiver_queue_and_notifies_panel_close() {
             panel_id: "panel-1".into(),
             last_revision: 0,
             subscriber_id: 0,
+            stream_epoch: 0,
         }),
     );
     let sub = wait_for(&mut home_ws, EVENT_WAIT_TIMEOUT, |p| match p {
@@ -448,6 +454,8 @@ fn hub_bounds_slow_receiver_queue_and_notifies_panel_close() {
                 removed_block_ids: Vec::new(),
                 upsert_blocks: Vec::new(),
                 status: None,
+                stream_epoch: 1,
+                agent_sent_files: None,
             }),
         );
     }
@@ -512,6 +520,8 @@ fn send_delta(ws: &mut ClientWs, node_id: &str, panel_id: &str, subscriber_id: u
             removed_block_ids: Vec::new(),
             upsert_blocks: Vec::new(),
             status: None,
+            stream_epoch: 1,
+            agent_sent_files: None,
         }),
     );
 }
@@ -571,7 +581,7 @@ fn hub_overflow_preserves_idle_panel_and_panel_closed_and_emits_one_resync() {
         "dev-home",
         "node-home",
         DeviceRole::Full,
-        vec![CAPABILITY_CONVERSATION_V1.into()],
+        convo_caps(),
     );
     publish_agent_panels(
         &mut home_ws,
@@ -586,7 +596,7 @@ fn hub_overflow_preserves_idle_panel_and_panel_closed_and_emits_one_resync() {
         "dev-away",
         "",
         DeviceRole::Full,
-        vec![CAPABILITY_CONVERSATION_V1.into()],
+        convo_caps(),
     );
     let _ = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::BoardSummary(b) if b.panels.len() == 3 => Some(b),
@@ -690,22 +700,8 @@ fn verify_per_device_rate_limit(
     b1: &mut ClientWs,
     b1_panel: &str,
 ) {
-    let (mut c1, _) = connect_peer(
-        addr,
-        tok_dev_c,
-        "dev-c",
-        "",
-        DeviceRole::ViewAndApprove,
-        vec![CAPABILITY_CONVERSATION_V1.into()],
-    );
-    let (mut c2, _) = connect_peer(
-        addr,
-        tok_dev_c,
-        "dev-c",
-        "",
-        DeviceRole::ViewAndApprove,
-        vec![CAPABILITY_CONVERSATION_V1.into()],
-    );
+    let (mut c1, _) = connect_peer(addr, tok_dev_c, "dev-c", "", DeviceRole::ViewAndApprove, convo_caps());
+    let (mut c2, _) = connect_peer(addr, tok_dev_c, "dev-c", "", DeviceRole::ViewAndApprove, convo_caps());
     let _ = subscribe_panel(&mut c1, home_ws, "node-home", "p-0");
     let _ = subscribe_panel(&mut c2, home_ws, "node-home", "p-0");
 
@@ -719,6 +715,7 @@ fn verify_per_device_rate_limit(
                 panel_id: "p-0".into(),
                 last_revision: i as u64,
                 subscriber_id: 0,
+                stream_epoch: 1,
             }),
         );
     }
@@ -730,6 +727,7 @@ fn verify_per_device_rate_limit(
                 panel_id: "p-0".into(),
                 last_revision: i as u64,
                 subscriber_id: 0,
+                stream_epoch: 1,
             }),
         );
     }
@@ -754,6 +752,7 @@ fn verify_per_device_rate_limit(
             panel_id: "p-0".into(),
             last_revision: 999,
             subscriber_id: 0,
+            stream_epoch: 1,
         }),
     );
     ping_pong_barrier(&mut c2, 4, |_| {});
@@ -771,6 +770,7 @@ fn verify_per_device_rate_limit(
             panel_id: b1_panel.into(),
             last_revision: 777,
             subscriber_id: 0,
+            stream_epoch: 1,
         }),
     );
     let b1_resync = wait_for(home_ws, EVENT_WAIT_TIMEOUT, |p| match p {
@@ -781,15 +781,7 @@ fn verify_per_device_rate_limit(
 }
 
 fn connect_away(addr: SocketAddr, token: &str, device_id: &str) -> ClientWs {
-    connect_peer(
-        addr,
-        token,
-        device_id,
-        "",
-        DeviceRole::ViewAndApprove,
-        vec![CAPABILITY_CONVERSATION_V1.into()],
-    )
-    .0
+    connect_peer(addr, token, device_id, "", DeviceRole::ViewAndApprove, convo_caps()).0
 }
 
 #[test]
@@ -807,7 +799,7 @@ fn hub_enforces_subscription_and_rate_limits_per_device_across_sessions() {
         "dev-home",
         "node-home",
         DeviceRole::Full,
-        vec![CAPABILITY_CONVERSATION_V1.into()],
+        convo_caps(),
     );
 
     // 40 panels fits comfortably within one node's panel cap; a1 subscribes to all 40 and a2
@@ -844,6 +836,7 @@ fn hub_enforces_subscription_and_rate_limits_per_device_across_sessions() {
             panel_id: extra_panel.clone(),
             last_revision: 0,
             subscriber_id: 0,
+            stream_epoch: 0,
         }),
     );
     ping_pong_barrier(&mut a2, 1, |_| {});
@@ -887,4 +880,166 @@ fn hub_enforces_subscription_and_rate_limits_per_device_across_sessions() {
     });
 
     verify_per_device_rate_limit(hub.local_addr(), &tok_dev_c, &mut home_ws, &mut b1, extra_panel);
+}
+
+#[test]
+fn hub_stores_and_replays_stream_epoch_with_last_revision_on_home_reconnect() {
+    let dir = tempdir().expect("tempdir");
+    let hub = start_hub(&test_hub_config(dir.path().join("hub.sqlite"))).expect("start hub");
+    let tok_home = issue_tok(&hub, "dev-home", "Home", DeviceRole::Full, "node-home");
+    let tok_away = issue_tok(&hub, "dev-away", "Away", DeviceRole::ViewAndApprove, "");
+
+    let (mut home_ws, _) = connect_peer(
+        hub.local_addr(),
+        &tok_home,
+        "dev-home",
+        "node-home",
+        DeviceRole::Full,
+        convo_caps(),
+    );
+    publish_agent_panel(&mut home_ws, "node-home", "panel-1", 1);
+
+    let (mut away_ws, _) = connect_peer(
+        hub.local_addr(),
+        &tok_away,
+        "dev-away",
+        "",
+        DeviceRole::ViewAndApprove,
+        convo_caps(),
+    );
+    let _ = wait_for(&mut away_ws, Duration::from_secs(3), |p| match p {
+        EnvelopePayload::BoardSummary(b) if !b.panels.is_empty() => Some(b),
+        _ => None,
+    })
+    .expect("board summary");
+
+    let sub_id = subscribe_panel(&mut away_ws, &mut home_ws, "node-home", "panel-1");
+    let mut full = sample_full("node-home", "panel-1", sub_id, 40);
+    full.stream_epoch = 0x1234_5678_9abc_def0;
+    send_env(&mut home_ws, EnvelopePayload::ConversationFull(full));
+    let got = wait_for(&mut away_ws, Duration::from_secs(3), |p| match p {
+        EnvelopePayload::ConversationFull(f) => Some(f),
+        _ => None,
+    })
+    .expect("away receives full");
+    assert_eq!(got.stream_epoch, 0x1234_5678_9abc_def0);
+    assert_eq!(got.revision, 40);
+
+    // Home disconnects and reconnects; hub must replay BOTH stream_epoch and last_revision.
+    drop(home_ws);
+    let (mut home_ws2, _) = connect_peer(
+        hub.local_addr(),
+        &tok_home,
+        "dev-home",
+        "node-home",
+        DeviceRole::Full,
+        convo_caps(),
+    );
+    let replayed = wait_for(&mut home_ws2, Duration::from_secs(3), |p| match p {
+        EnvelopePayload::ConversationSubscribe(s) => Some(s),
+        _ => None,
+    })
+    .expect("reconnected home receives replayed subscribe");
+    assert_eq!(replayed.panel_id, "panel-1");
+    assert_eq!(replayed.stream_epoch, 0x1234_5678_9abc_def0);
+    assert_eq!(replayed.last_revision, 40);
+}
+
+#[test]
+fn hub_isolates_v1_only_peer_without_epoch_capability() {
+    let dir = tempdir().expect("tempdir");
+    let hub = start_hub(&test_hub_config(dir.path().join("hub.sqlite"))).expect("start hub");
+    let tok_home = issue_tok(&hub, "dev-home", "Home", DeviceRole::Full, "node-home");
+    let tok_away_new = issue_tok(&hub, "dev-away-new", "Away New", DeviceRole::Full, "");
+    let tok_away_v1 = issue_tok(&hub, "dev-away-v1", "Away V1", DeviceRole::Full, "");
+
+    // 1. Home with only `conversation-v1` (no `conversation-epoch-v1`): hub returns Unavailable and never forwards.
+    let (mut home_v1, _) = connect_peer(
+        hub.local_addr(),
+        &tok_home,
+        "dev-home",
+        "node-home",
+        DeviceRole::Full,
+        vec![CAPABILITY_CONVERSATION_V1.into()],
+    );
+    publish_agent_panel(&mut home_v1, "node-home", "panel-1", 1);
+
+    let (mut away_new, _) = connect_peer(
+        hub.local_addr(),
+        &tok_away_new,
+        "dev-away-new",
+        "",
+        DeviceRole::Full,
+        convo_caps(),
+    );
+    let _ = wait_for(&mut away_new, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::BoardSummary(b) if !b.panels.is_empty() => Some(b),
+        _ => None,
+    })
+    .expect("board summary");
+
+    send_env(
+        &mut away_new,
+        EnvelopePayload::ConversationSubscribe(ConversationSubscribe {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            last_revision: 0,
+            subscriber_id: 0,
+            stream_epoch: 0,
+        }),
+    );
+    let fb = wait_for(&mut away_new, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::ConversationFallback(f) => Some(f),
+        _ => None,
+    })
+    .expect("fallback unavailable for v1-only home");
+    assert_eq!(fb.reason, ConversationFallbackReason::Unavailable as i32);
+    ping_pong_barrier(&mut home_v1, 1, |p| {
+        assert!(
+            !matches!(p, EnvelopePayload::ConversationSubscribe(_)),
+            "v1-only home without epoch capability must never receive ConversationSubscribe"
+        );
+    });
+    drop(home_v1);
+    drop(away_new);
+
+    // 2. Away with only `conversation-v1` (no `conversation-epoch-v1`): hub ignores subscribe and never forwards.
+    let (mut home_new, _) = connect_peer(
+        hub.local_addr(),
+        &tok_home,
+        "dev-home",
+        "node-home",
+        DeviceRole::Full,
+        convo_caps(),
+    );
+    publish_agent_panel(&mut home_new, "node-home", "panel-1", 2);
+    let (mut away_v1, _) = connect_peer(
+        hub.local_addr(),
+        &tok_away_v1,
+        "dev-away-v1",
+        "",
+        DeviceRole::Full,
+        vec![CAPABILITY_CONVERSATION_V1.into()],
+    );
+    let _ = wait_for(&mut away_v1, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::BoardSummary(b) if !b.panels.is_empty() => Some(b),
+        _ => None,
+    })
+    .expect("board summary");
+    send_env(
+        &mut away_v1,
+        EnvelopePayload::ConversationSubscribe(ConversationSubscribe {
+            node_id: "node-home".into(),
+            panel_id: "panel-1".into(),
+            last_revision: 0,
+            subscriber_id: 0,
+            stream_epoch: 0,
+        }),
+    );
+    ping_pong_barrier(&mut home_new, 2, |p| {
+        assert!(
+            !matches!(p, EnvelopePayload::ConversationSubscribe(_)),
+            "home must never receive ConversationSubscribe from v1-only away"
+        );
+    });
 }

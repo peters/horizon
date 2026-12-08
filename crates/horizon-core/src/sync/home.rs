@@ -98,6 +98,7 @@ pub struct SyncHomeConfig {
     pub network_proxy_port: Option<u16>,
     pub network_proxy_half_close_idle_timeout: Duration,
     pub device_mirror: DeviceMirrorConfig,
+    pub enable_conversation_sync: bool,
 }
 
 impl SyncHomeConfig {
@@ -126,6 +127,7 @@ impl SyncHomeConfig {
             network_proxy_port: None,
             network_proxy_half_close_idle_timeout: HALF_CLOSE_IDLE_TIMEOUT,
             device_mirror: DeviceMirrorConfig::default(),
+            enable_conversation_sync: false,
         }
     }
 
@@ -262,6 +264,7 @@ impl SyncHomeService {
         pub_cfg.read_agent_models = cfg.read_agent_models;
         pub_cfg.device_mirror = cfg.device_mirror;
         pub_cfg.horizon_root = Some(cfg.horizon_root.clone());
+        pub_cfg.enable_conversation_sync = cfg.enable_conversation_sync;
         let publisher = SyncPublisher::start(pub_cfg)?;
         let network_proxy = NetworkProxy::start_with_half_close_idle_timeout(
             cfg.network_proxy_port,

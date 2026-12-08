@@ -150,7 +150,7 @@ pub use extract::{
 pub use scroll_tracker::ConversationScrollTracker;
 pub use worker::{CONVERSATION_WORKER_QUEUE_LIMIT, ConversationWorker, RepaintHook};
 
-use worker::{BuildOutcome, BuildRequest};
+pub(crate) use worker::{BuildOutcome, BuildRequest};
 
 /// Minimum interval between conversation rebuilds for a single panel while
 /// terminal output is streaming.

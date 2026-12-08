@@ -174,6 +174,18 @@ impl HubHandle {
         &self.shared
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn received_conversation_frame_count(&self) -> usize {
+        self.shared.lock().conversations.received_frame_count()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn received_home_conversation_frame_count(&self) -> usize {
+        self.shared.lock().conversations.received_home_frame_count()
+    }
+
     #[must_use]
     pub fn tracked_cursor_count(&self) -> usize {
         self.shared.lock().sessions.values().map(|s| s.cursors.len()).sum()

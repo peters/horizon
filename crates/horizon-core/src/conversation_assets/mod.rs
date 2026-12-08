@@ -86,11 +86,18 @@ impl ConversationAssetRoots {
 ///
 /// Agent panels keep their original `launch_cwd` even if the agent changes directory,
 /// so `panel_cwd` stays anchored to the directory the panel was launched in.
+///
+/// Transient or synced-mirror panels represent remote home panels whose
+/// `agent_sent_files` name home-filesystem paths; this function always returns
+/// empty roots for them so an away device never opens remote paths locally.
 #[must_use]
 pub fn panel_conversation_asset_roots(
     panel: &crate::Panel,
     doc: &horizon_conversation::ConversationDocument,
 ) -> ConversationAssetRoots {
+    if panel.transient || panel.terminal().is_some_and(crate::Terminal::is_synced_mirror) {
+        return ConversationAssetRoots::default();
+    }
     ConversationAssetRoots {
         panel_cwd: panel.launch_cwd.clone(),
         attached_files: panel.attached_files().to_vec(),

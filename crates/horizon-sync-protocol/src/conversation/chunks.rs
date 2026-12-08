@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use horizon_conversation::{Block, BlockDelta, ConversationDocument, DocumentLimits};
+use horizon_conversation::{AssetRef, Block, BlockDelta, ConversationDocument, DocumentLimits};
 use prost::Message as _;
 
 use super::convert::{
@@ -8,20 +8,35 @@ use super::convert::{
     conversation_status_into_model,
 };
 use super::validate::{
-    check_bytes, check_count, ensure, sanitize_block, sanitize_conversation_full_with_stats, validate_panel_ids,
+    check_bytes, check_count, ensure, sanitize_block, sanitize_conversation_full_with_stats, validate_agent_sent_files,
+    validate_panel_ids,
 };
 use super::{MAX_CONVERSATION_FULL_BYTES, MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES};
-use crate::{ConversationBlock, ConversationDelta, ConversationFull, ProtocolValidationError};
+use crate::{
+    ConversationAgentSentFiles, ConversationBlock, ConversationDelta, ConversationFull, ProtocolValidationError,
+};
 
 use ProtocolValidationError as VErr;
 
 const CONVERSATION_FULL_CHUNK_INDEX_TAG: u32 = 5;
 const CONVERSATION_FULL_BLOCKS_TAG: u32 = 8;
+const CONVERSATION_FULL_AGENT_SENT_FILES_TAG: u32 = 11;
 const CONVERSATION_DELTA_UPSERT_BLOCKS_TAG: u32 = 7;
 
 fn encoded_block_field_len(tag: u32, block: &ConversationBlock) -> usize {
     let len = block.encoded_len();
     prost::encoding::key_len(tag) + prost::encoding::encoded_len_varint(len as u64) + len
+}
+
+fn encoded_agent_sent_files_len(files: &[String]) -> usize {
+    files.iter().fold(0usize, |acc, path| {
+        let len = path.len();
+        acc.saturating_add(
+            prost::encoding::key_len(CONVERSATION_FULL_AGENT_SENT_FILES_TAG)
+                + prost::encoding::encoded_len_varint(len as u64)
+                + len,
+        )
+    })
 }
 
 fn chunk_header_len(chunk0_header_len: usize, chunk_index: u32) -> usize {
@@ -38,47 +53,100 @@ fn chunk_header_len(chunk0_header_len: usize, chunk_index: u32) -> usize {
 /// chunks in linear time, each bounded by [`MAX_CONVERSATION_MESSAGE_BYTES`].
 ///
 /// # Errors
-/// Returns [`ProtocolValidationError`] if identifiers are invalid, the document has `revision == 0`,
-/// any document limit or invariant fails, a single block exceeds [`MAX_CONVERSATION_MESSAGE_BYTES`],
-/// or more than [`MAX_CONVERSATION_FULL_CHUNKS`] chunks are required.
+/// Returns [`ProtocolValidationError`] if identifiers are invalid, `stream_epoch == 0`,
+/// the document has `revision == 0`, any document limit or invariant fails, a single block
+/// exceeds [`MAX_CONVERSATION_MESSAGE_BYTES`], or more than [`MAX_CONVERSATION_FULL_CHUNKS`]
+/// chunks are required.
 pub fn conversation_full_chunks_from_document(
     node_id: &str,
     panel_id: &str,
     subscriber_id: u64,
+    stream_epoch: u64,
     doc: &ConversationDocument,
 ) -> Result<Vec<ConversationFull>, ProtocolValidationError> {
+    // Exhaustive destructuring: adding a field to `ConversationDocument` breaks
+    // compilation here so full-document wire encoding, limits, and chunk
+    // placement are decided explicitly for the new field.
+    let ConversationDocument {
+        has_conversation_form,
+        blocks,
+        status,
+        revision,
+        agent_sent_files,
+    } = doc;
+
     validate_panel_ids(node_id, panel_id, "conversation_full")?;
-    ensure(doc.revision > 0, VErr::InvalidPayload("conversation_full.revision"))?;
-    check_count(doc.blocks.len(), DocumentLimits::MAX_BLOCKS, "conversation_full.blocks")?;
-    if let Some(status) = &doc.status {
+    ensure(stream_epoch > 0, VErr::InvalidPayload("conversation_full.stream_epoch"))?;
+    ensure(*revision > 0, VErr::InvalidPayload("conversation_full.revision"))?;
+    check_count(blocks.len(), DocumentLimits::MAX_BLOCKS, "conversation_full.blocks")?;
+    if let Some(status) = status {
         check_bytes(&status.text, DocumentLimits::MAX_STATUS_BYTES, "conversation.status")?;
     }
+    let wire_agent_sent_files: Vec<String> = agent_sent_files.iter().map(|a| a.as_str().to_owned()).collect();
+    validate_agent_sent_files(&wire_agent_sent_files)?;
+    let agent_sent_files_len = encoded_agent_sent_files_len(&wire_agent_sent_files);
 
     let template = ConversationFull {
         node_id: node_id.to_owned(),
         panel_id: panel_id.to_owned(),
         subscriber_id,
-        revision: doc.revision,
+        revision: *revision,
         chunk_index: 0,
         chunk_count: MAX_CONVERSATION_FULL_CHUNKS,
-        has_conversation_form: doc.has_conversation_form,
+        has_conversation_form: *has_conversation_form,
         blocks: Vec::new(),
-        status: conversation_status_from_model(doc.status.as_ref()),
+        status: conversation_status_from_model(status.as_ref()),
+        stream_epoch,
+        agent_sent_files: Vec::new(),
     };
     let chunk0_header_len = template.encoded_len();
     ensure(
-        chunk0_header_len <= MAX_CONVERSATION_MESSAGE_BYTES,
+        chunk0_header_len.saturating_add(agent_sent_files_len) <= MAX_CONVERSATION_MESSAGE_BYTES,
         VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES),
     )?;
     let status = template.status;
 
+    let (mut chunk_blocks, last_chunk_bytes) = pack_full_blocks_into_chunks(blocks, chunk0_header_len)?;
+    if last_chunk_bytes.saturating_add(agent_sent_files_len) > MAX_CONVERSATION_MESSAGE_BYTES {
+        if chunk_blocks.len() >= MAX_CONVERSATION_FULL_CHUNKS as usize {
+            return Err(VErr::CountExceeded(
+                "conversation_full.chunks",
+                chunk_blocks.len() + 1,
+                MAX_CONVERSATION_FULL_CHUNKS as usize,
+            ));
+        }
+        let next_idx = u32::try_from(chunk_blocks.len()).unwrap_or(u32::MAX);
+        ensure(
+            chunk_header_len(chunk0_header_len, next_idx).saturating_add(agent_sent_files_len)
+                <= MAX_CONVERSATION_MESSAGE_BYTES,
+            VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES),
+        )?;
+        chunk_blocks.push(Vec::new());
+    }
+    Ok(finalize_full_chunks(
+        node_id,
+        panel_id,
+        subscriber_id,
+        stream_epoch,
+        *revision,
+        *has_conversation_form,
+        chunk_blocks,
+        status,
+        wire_agent_sent_files,
+    ))
+}
+
+fn pack_full_blocks_into_chunks(
+    blocks: &[Block],
+    chunk0_header_len: usize,
+) -> Result<(Vec<Vec<ConversationBlock>>, usize), ProtocolValidationError> {
     let mut chunk_blocks: Vec<Vec<ConversationBlock>> = Vec::new();
     let mut current: Vec<ConversationBlock> = Vec::new();
     let mut current_bytes = chunk0_header_len;
-    let mut seen_ids = HashSet::with_capacity(doc.blocks.len());
+    let mut seen_ids = HashSet::with_capacity(blocks.len());
     let mut total_embeds = 0usize;
 
-    for model_block in &doc.blocks {
+    for model_block in blocks {
         let mut block = conversation_block_from_model(model_block);
         ensure(
             seen_ids.insert(block.id),
@@ -122,25 +190,20 @@ pub fn conversation_full_chunks_from_document(
     if !current.is_empty() || chunk_blocks.is_empty() {
         chunk_blocks.push(current);
     }
-    Ok(finalize_full_chunks(
-        node_id,
-        panel_id,
-        subscriber_id,
-        doc.revision,
-        doc.has_conversation_form,
-        chunk_blocks,
-        status,
-    ))
+    Ok((chunk_blocks, current_bytes))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finalize_full_chunks(
     node_id: &str,
     panel_id: &str,
     subscriber_id: u64,
+    stream_epoch: u64,
     revision: u64,
     has_conversation_form: bool,
     chunk_blocks: Vec<Vec<ConversationBlock>>,
     mut status: Option<crate::ConversationStatusLine>,
+    mut agent_sent_files: Vec<String>,
 ) -> Vec<ConversationFull> {
     let total = u32::try_from(chunk_blocks.len()).unwrap_or(u32::MAX);
     let mut out = Vec::with_capacity(chunk_blocks.len());
@@ -157,6 +220,12 @@ fn finalize_full_chunks(
             has_conversation_form,
             blocks,
             status: if is_last { status.take() } else { None },
+            stream_epoch,
+            agent_sent_files: if is_last {
+                std::mem::take(&mut agent_sent_files)
+            } else {
+                Vec::new()
+            },
         };
         debug_assert!(msg.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES);
         out.push(msg);
@@ -176,13 +245,30 @@ pub fn conversation_delta_from_diff(
     node_id: &str,
     panel_id: &str,
     subscriber_id: u64,
-    base_revision: u64,
+    stream_epoch: u64,
+    base_doc: &ConversationDocument,
     new_doc: &ConversationDocument,
     delta: &BlockDelta,
 ) -> Result<Option<ConversationDelta>, ProtocolValidationError> {
+    // Exhaustive destructuring: adding a field to `ConversationDocument` breaks
+    // compilation here so delta wire encoding and change detection are decided
+    // explicitly for the new field.
+    let ConversationDocument {
+        has_conversation_form: _,
+        blocks: _,
+        status,
+        revision,
+        agent_sent_files,
+    } = new_doc;
+    let base_revision = base_doc.revision;
+
     validate_panel_ids(node_id, panel_id, "conversation_delta")?;
     ensure(
-        base_revision > 0 && new_doc.revision > base_revision,
+        stream_epoch > 0,
+        VErr::InvalidPayload("conversation_delta.stream_epoch"),
+    )?;
+    ensure(
+        base_revision > 0 && *revision > base_revision,
         VErr::InvalidPayload("conversation_delta.revision"),
     )?;
     check_count(
@@ -195,9 +281,16 @@ pub fn conversation_delta_from_diff(
         DocumentLimits::MAX_BLOCKS,
         "conversation_delta.upsert_blocks",
     )?;
-    if let Some(status) = &new_doc.status {
+    if let Some(status) = status {
         check_bytes(&status.text, DocumentLimits::MAX_STATUS_BYTES, "conversation.status")?;
     }
+    let wire_agent_sent_files = if base_doc.agent_sent_files == *agent_sent_files {
+        None
+    } else {
+        let files: Vec<String> = agent_sent_files.iter().map(|a| a.as_str().to_owned()).collect();
+        validate_agent_sent_files(&files)?;
+        Some(ConversationAgentSentFiles { files })
+    };
 
     let mut removed_block_ids = Vec::with_capacity(delta.remove.len());
     let mut seen_removed = HashSet::with_capacity(delta.remove.len());
@@ -215,10 +308,12 @@ pub fn conversation_delta_from_diff(
         panel_id: panel_id.to_owned(),
         subscriber_id,
         base_revision,
-        revision: new_doc.revision,
+        revision: *revision,
         removed_block_ids,
         upsert_blocks: Vec::new(),
-        status: conversation_status_from_model(new_doc.status.as_ref()),
+        status: conversation_status_from_model(status.as_ref()),
+        stream_epoch,
+        agent_sent_files: wire_agent_sent_files,
     };
     let mut running_bytes = msg.encoded_len();
     if running_bytes > MAX_CONVERSATION_MESSAGE_BYTES {
@@ -257,6 +352,7 @@ pub fn conversation_delta_from_diff(
 struct InProgressFull {
     node_id: String,
     panel_id: String,
+    stream_epoch: u64,
     revision: u64,
     chunk_count: u32,
     next_chunk_index: u32,
@@ -337,6 +433,10 @@ impl ConversationFullReassembler {
 
     fn validate_incoming_chunk_header(&self, chunk: &ConversationFull) -> Result<(), ProtocolValidationError> {
         ensure(
+            chunk.stream_epoch > 0,
+            VErr::InvalidPayload("conversation_full.stream_epoch"),
+        )?;
+        ensure(
             (1..=self.max_chunks).contains(&chunk.chunk_count),
             VErr::InvalidPayload("conversation_full.chunk_count"),
         )?;
@@ -348,6 +448,7 @@ impl ConversationFullReassembler {
         if let Some(state) = &self.active {
             let header_matches = chunk.node_id == state.node_id
                 && chunk.panel_id == state.panel_id
+                && chunk.stream_epoch == state.stream_epoch
                 && chunk.revision == state.revision
                 && chunk.chunk_count == state.chunk_count
                 && chunk.has_conversation_form == state.has_conversation_form;
@@ -410,18 +511,20 @@ impl ConversationFullReassembler {
 
         if chunk.chunk_count == 1 {
             let status = conversation_status_into_model(chunk.status)?;
-            return Ok(Some(ConversationDocument {
-                has_conversation_form: chunk.has_conversation_form,
-                blocks: converted_blocks,
+            let agent_sent_files = chunk.agent_sent_files.into_iter().map(AssetRef::new).collect();
+            return Ok(Some(ConversationDocument::from_parts(
+                chunk.has_conversation_form,
+                converted_blocks,
                 status,
-                revision: chunk.revision,
-                agent_sent_files: Vec::new(),
-            }));
+                chunk.revision,
+                agent_sent_files,
+            )));
         }
 
         let state = self.active.get_or_insert_with(|| InProgressFull {
             node_id: chunk.node_id,
             panel_id: chunk.panel_id,
+            stream_epoch: chunk.stream_epoch,
             revision: chunk.revision,
             chunk_count: chunk.chunk_count,
             next_chunk_index: 0,
@@ -441,14 +544,15 @@ impl ConversationFullReassembler {
 
         if state.next_chunk_index == state.chunk_count {
             let status = conversation_status_into_model(chunk.status)?;
+            let agent_sent_files = chunk.agent_sent_files.into_iter().map(AssetRef::new).collect();
             if let Some(done) = self.active.take() {
-                return Ok(Some(ConversationDocument {
-                    has_conversation_form: done.has_conversation_form,
-                    blocks: done.blocks,
+                return Ok(Some(ConversationDocument::from_parts(
+                    done.has_conversation_form,
+                    done.blocks,
                     status,
-                    revision: done.revision,
-                    agent_sent_files: Vec::new(),
-                }));
+                    done.revision,
+                    agent_sent_files,
+                )));
             }
         }
 

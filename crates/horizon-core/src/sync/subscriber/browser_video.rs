@@ -3,10 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    BrowserFrame, BrowserFrameAck, BrowserFrameFormat, BrowserWatch, BrowserWatchTarget, CAPABILITY_BOARD_ACTIONS_V1,
-    CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
-    CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1,
-    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, EnvelopePayload,
+    BrowserFrame, BrowserFrameAck, BrowserFrameFormat, BrowserWatch, BrowserWatchTarget, EnvelopePayload,
 };
 
 use super::{PanelKey, SharedSub, SubRun, send_payload};
@@ -20,23 +17,9 @@ use crate::sync::device_video::{
 
 /// Build the subscriber `Hello` capability list, including `browser-video-v1` only when
 /// `browser_video` is true.
+#[cfg(test)]
 pub(crate) fn subscriber_hello_capabilities(browser_video: bool) -> Vec<String> {
-    let mut caps = vec![
-        CAPABILITY_INPUT_STATUS_RECONCILE_V1.into(),
-        "line_log_v2".into(),
-        "paged_scrollback_v2".into(),
-        CAPABILITY_BOARD_ACTIONS_V1.into(),
-        CAPABILITY_BROWSER_ENGINE_V1.into(),
-        CAPABILITY_BROWSER_FRAMES_V1.into(),
-        CAPABILITY_BROWSER_HOST_REF_V1.into(),
-        CAPABILITY_DEVICE_FRAMES_V1.into(),
-        CAPABILITY_PANEL_FILE_FETCH_V1.into(),
-        CAPABILITY_PANEL_FILE_TRANSFER_V1.into(),
-    ];
-    if browser_video {
-        caps.push(CAPABILITY_BROWSER_VIDEO_V1.into());
-    }
-    caps
+    crate::sync::capabilities::sub_hello_capabilities(browser_video, false)
 }
 
 /// Minimum interval between key frame requests (`key_frame_epoch` bumps) for one panel.

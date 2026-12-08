@@ -3,6 +3,8 @@ mod agent_models;
 mod away_pair;
 mod browser;
 mod cache;
+mod capabilities;
+mod conversation;
 mod device;
 pub mod device_video;
 mod discover;
@@ -51,6 +53,11 @@ pub use self::browser::{
     browser_command_to_action, browser_video_codec_allows_h264, decode_browser_frame_rgb, match_local_browser_host_ref,
 };
 pub use self::cache::{SyncInputRecord, SyncSubscriberCache};
+pub use self::conversation::{
+    CONVERSATION_MIN_UPDATE_INTERVAL, DeltaApplyOutcome, MAX_CONVERSATION_REVISION_HISTORY,
+    MAX_CONVERSATION_SUBSCRIBERS_PER_PANEL, MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER, RemoteConversationSnapshot,
+    RemoteConversationState, RemoteConversationStatus,
+};
 pub use self::device::{DeviceFrameDecodeError, SyncDeviceHandle, decode_device_frame_rgb, dispatch_device_action};
 pub use self::device_video::{
     DeviceVideoError, DeviceVideoLibraryState, OPENH264_LIBRARY_VERSION, OPENH264_VENDOR_HOST, OpenH264LibraryError,
@@ -112,11 +119,12 @@ pub use horizon_sync_protocol::{
     BrowserHostRef as SyncBrowserHostRef, BrowserPanelMeta as SyncBrowserPanelMeta,
     BrowserViewportControl as SyncBrowserViewportControl, BrowserWatchTarget as SyncBrowserWatchTarget,
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
-    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_DEVICE_FRAMES_V1,
-    CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
-    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
-    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1, ClosePanelAction as SyncClosePanelAction,
-    CloseWorkspaceAction as SyncCloseWorkspaceAction, CreatePanelAction as SyncCreatePanelAction,
+    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_CONVERSATION_EPOCH_V1,
+    CAPABILITY_CONVERSATION_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1,
+    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
+    CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1,
+    ClosePanelAction as SyncClosePanelAction, CloseWorkspaceAction as SyncCloseWorkspaceAction,
+    ConversationFallbackReason as SyncConversationFallbackReason, CreatePanelAction as SyncCreatePanelAction,
     CreateWorkspaceAction as SyncCreateWorkspaceAction, DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction as SyncDeviceAction,
     DeviceActionKind as SyncDeviceActionKind, DeviceFrame as SyncDeviceFrame, DeviceFrameAck as SyncDeviceFrameAck,
     DeviceFrameFormat as SyncDeviceFrameFormat, DeviceKeyAction as SyncDeviceKeyAction,
@@ -273,6 +281,8 @@ pub struct SyncPublisherConfig {
     pub device_mirror: DeviceMirrorConfig,
     /// Optional Horizon home root where verified runtime codec libraries are stored.
     pub horizon_root: Option<PathBuf>,
+    /// Advertise `conversation-v1` and stream agent conversations to subscribed away devices.
+    pub enable_conversation_sync: bool,
 }
 
 impl fmt::Debug for SyncPublisherConfig {
@@ -308,6 +318,7 @@ impl SyncPublisherConfig {
             read_agent_models: false,
             device_mirror: DeviceMirrorConfig::default(),
             horizon_root: None,
+            enable_conversation_sync: false,
         }
     }
 
@@ -379,6 +390,8 @@ pub struct SyncSubscriberConfig {
     pub horizon_root: Option<PathBuf>,
     /// Run-time codec gate for away-side browser H.264 decoding (`browser_video_codec_allows_h264`).
     pub allow_browser_video_h264: bool,
+    /// Advertise `conversation-v1` and subscribe to agent conversations when supported.
+    pub enable_conversation_sync: bool,
 }
 
 impl fmt::Debug for SyncSubscriberConfig {
@@ -410,6 +423,7 @@ impl SyncSubscriberConfig {
             reconnect_max: Duration::from_secs(30),
             horizon_root: None,
             allow_browser_video_h264: browser::browser_video_codec_allows_h264(DeviceMirrorConfig::default()),
+            enable_conversation_sync: false,
         }
     }
 
@@ -791,29 +805,8 @@ pub(crate) fn send_payload(ws: &mut WebSocket<TcpStream>, payload: EnvelopePaylo
         .map_err(|e| SyncPublisherError::WebSocket(Box::new(e)))
 }
 
-pub(crate) fn node_hello_capabilities(video: device_video::VideoCapabilities) -> Vec<String> {
-    let mut caps = vec![
-        "line_log_v2".into(),
-        "paged_scrollback_v2".into(),
-        CAPABILITY_BOARD_ACTIONS_V1.into(),
-        CAPABILITY_BROWSER_ENGINE_V1.into(),
-        CAPABILITY_BROWSER_FRAMES_V1.into(),
-        CAPABILITY_BROWSER_HOST_REF_V1.into(),
-        CAPABILITY_DEVICE_FRAMES_V1.into(),
-        CAPABILITY_FOLDER_LIST_V1.into(),
-        CAPABILITY_PANEL_FILE_DISCARD_V1.into(),
-        CAPABILITY_PANEL_FILE_FETCH_V1.into(),
-        CAPABILITY_PANEL_FILE_TRANSFER_V1.into(),
-        CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1.into(),
-        CAPABILITY_PANEL_RESTART_V1.into(),
-    ];
-    if video.device_video {
-        caps.push(CAPABILITY_DEVICE_VIDEO_V1.into());
-    }
-    if video.browser_video {
-        caps.push(CAPABILITY_BROWSER_VIDEO_V1.into());
-    }
-    caps
+pub(crate) fn node_hello_capabilities(video: device_video::VideoCapabilities, conversation_sync: bool) -> Vec<String> {
+    capabilities::node_hello_capabilities(video, conversation_sync)
 }
 
 pub(crate) fn connect_node_ws(
@@ -850,7 +843,7 @@ pub(crate) fn connect_node_ws(
     (hello.protocol_version, hello.role, hello.color_idx) = (PROTOCOL_VERSION, DeviceRole::Full as i32, cfg.color_idx);
     (hello.device_id, hello.node_id, hello.known_store_id) = (cfg.device_id.clone(), cfg.node_id.clone(), known.into());
     hello.display_name = if clean.is_empty() { cfg.node_id.clone() } else { clean };
-    hello.capabilities = node_hello_capabilities(video_caps);
+    hello.capabilities = node_hello_capabilities(video_caps, cfg.enable_conversation_sync);
     send_payload(&mut ws, EnvelopePayload::Hello(hello))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, DeviceRole::Full)?;
 
@@ -912,7 +905,7 @@ pub(crate) fn connect_sub_ws(
     let mut h = Hello::default();
     (h.protocol_version, h.role) = (PROTOCOL_VERSION, cfg.role as i32);
     (h.device_id, h.display_name, h.known_store_id) = (cfg.device_id.clone(), eff_name, opts.known.into());
-    h.capabilities = subscriber::subscriber_hello_capabilities(opts.browser_video);
+    h.capabilities = capabilities::sub_hello_capabilities(opts.browser_video, cfg.enable_conversation_sync);
     send_payload(&mut ws, EnvelopePayload::Hello(h))?;
     let welcome = await_welcome(&mut ws, cfg.hello_timeout, cfg.role)?;
     let (ms, sock) = (Duration::from_millis, ws.get_ref());
@@ -1054,12 +1047,17 @@ mod tests {
             !browser::can_advertise_browser_video(cfg, true, browser::BROWSER_VIDEO_ADVERTISED),
             "shipped constant must keep browser-video-v1 off"
         );
-        let shipped_caps = node_hello_capabilities(device_video::VideoCapabilities {
-            device_video: true,
-            browser_video: browser::can_advertise_browser_video(cfg, true, browser::BROWSER_VIDEO_ADVERTISED),
-        });
+        let shipped_caps = node_hello_capabilities(
+            device_video::VideoCapabilities {
+                device_video: true,
+                browser_video: browser::can_advertise_browser_video(cfg, true, browser::BROWSER_VIDEO_ADVERTISED),
+            },
+            false,
+        );
         assert!(shipped_caps.iter().any(|c| c == CAPABILITY_DEVICE_VIDEO_V1));
         assert!(!shipped_caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1));
+        assert!(!shipped_caps.iter().any(|c| c == CAPABILITY_CONVERSATION_V1));
+        assert!(!shipped_caps.iter().any(|c| c == CAPABILITY_CONVERSATION_EPOCH_V1));
 
         assert!(browser::can_advertise_browser_video(cfg, true, true));
         assert!(!browser::can_advertise_browser_video(cfg, false, true));
@@ -1069,11 +1067,16 @@ mod tests {
         };
         assert!(!browser::can_advertise_browser_video(jpeg_cfg, true, true));
 
-        let enabled_caps = node_hello_capabilities(device_video::VideoCapabilities {
-            device_video: true,
-            browser_video: true,
-        });
+        let enabled_caps = node_hello_capabilities(
+            device_video::VideoCapabilities {
+                device_video: true,
+                browser_video: true,
+            },
+            true,
+        );
         assert!(enabled_caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1));
+        assert!(enabled_caps.iter().any(|c| c == CAPABILITY_CONVERSATION_V1));
+        assert!(enabled_caps.iter().any(|c| c == CAPABILITY_CONVERSATION_EPOCH_V1));
 
         let off = device_video::VideoCapabilities::default();
         let both = device_video::VideoCapabilities {

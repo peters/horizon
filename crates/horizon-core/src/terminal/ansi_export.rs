@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use alacritty_terminal::event_loop::{EventLoopSender, Msg};
 use alacritty_terminal::grid::{Dimensions as _, Grid, Row};
@@ -110,6 +111,10 @@ impl GridScrollTracker {
     }
 }
 
+/// Observer invoked with each byte slice and monotonic instant right after [`SyncTerminalHandle::write_input`]
+/// enqueues bytes to the terminal PTY.
+pub type SyncInputObserver = Arc<dyn Fn(&[u8], Instant) + Send + Sync>;
+
 /// Cloneable, thread-safe handle to a live [`Terminal`] for off-UI-thread sync export and input.
 #[derive(Clone)]
 pub struct SyncTerminalHandle {
@@ -119,9 +124,16 @@ pub struct SyncTerminalHandle {
     shutdown_complete: Arc<AtomicBool>,
     work_owner: Option<Arc<crate::agent_work::WorkOwner>>,
     scrollback_limit: usize,
+    input_observer: Option<SyncInputObserver>,
 }
 
 impl SyncTerminalHandle {
+    #[must_use]
+    pub fn with_input_observer(mut self, observer: SyncInputObserver) -> Self {
+        self.input_observer = Some(observer);
+        self
+    }
+
     #[must_use]
     pub fn export_count(&self) -> u64 {
         self.output_wake.export_count()
@@ -147,11 +159,23 @@ impl SyncTerminalHandle {
             owner.note_input(bytes);
         }
         let guard = sender.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.send(Msg::Input(Cow::Owned(bytes.to_vec()))).is_ok()
+        let ok = guard.send(Msg::Input(Cow::Owned(bytes.to_vec()))).is_ok();
+        if ok && let Some(observer) = &self.input_observer {
+            observer(bytes, Instant::now());
+        }
+        ok
     }
 
     pub(crate) fn refresh_tracker(&self, tracker: &mut GridScrollTracker) {
         let _ = sync_grid_locked(&self.term.lock(), tracker);
+    }
+
+    pub(crate) fn extract_conversation_snapshot(
+        &self,
+        tracker: &mut crate::ConversationScrollTracker,
+    ) -> crate::GridSnapshot {
+        let term = self.term.lock();
+        crate::extract_grid_snapshot_from_term(&term, tracker)
     }
 
     /// Return whether `needle` occurs as a whole path token in this terminal's retained scrollback or
@@ -234,6 +258,7 @@ impl Terminal {
             shutdown_complete: Arc::clone(&self.shutdown_complete),
             work_owner: self.work_owner.clone(),
             scrollback_limit: self.scrollback_limit,
+            input_observer: None,
         }
     }
 }

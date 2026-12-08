@@ -60,3 +60,88 @@ and 3 unit/property tests in `src/conversation/outbound.rs`):
   shared across multiple sessions of one device, released on session close and
   immediate device revocation (with delivery stopping at once), and isolated
   between independent devices.
+
+Run the home publisher and away receiver automated suite before the
+two-machine checks:
+
+```bash
+cargo nextest run --locked -p horizon-core --test sync_conversation
+cargo nextest run --locked -p horizon-core --lib -- sync::conversation
+cargo nextest run --locked -p horizon-core --lib -- sync::subscriber::conversation
+```
+
+## Two-machine checks
+
+These tasks verify `conversation-v1` across two real computers over a private
+network (one Linux computer and one macOS computer). Do not record private host
+names, tailnet names, IP addresses, or local paths in any report.
+
+### Prerequisites
+
+- Two computers on the same private network (for example Linux as the home
+  workstation and macOS as the away device, then repeat with roles swapped if
+  needed).
+- The same candidate Horizon build on both computers (and on any separate
+  `horizon-hub` if used).
+- One supported coding agent installed on the home workstation (for example
+  Claude Code, Codex, OpenCode, or Agy).
+- An isolated `HORIZON_HOME` directory on each computer so user settings stay
+  untouched.
+
+### CONVO-SYNC-03: Initial full document and live streaming across machines
+
+1. On the home workstation, set `features.conversation_view = true` in the
+   isolated settings store and start Horizon in Home mode (or `horizon home`
+   headless).
+2. Open one agent panel on the home workstation and start a short conversation.
+   Keep the panel hidden or in Terminal view on the home workstation to verify
+   that the away subscription drives the reader independently.
+3. On the away device, set `features.conversation_view = true`, pair with the
+   home workstation using an eight-character pairing code, and connect.
+4. Confirm that `Welcome.capabilities` includes `conversation-v1` and that the
+   away device receives `ConversationFull` with the same blocks and order as the
+   home workstation.
+5. Send a follow-up prompt to the agent so it streams an answer. Confirm that
+   subsequent updates arrive as `ConversationDelta` frames and converge to the
+   exact document on the home workstation.
+
+### CONVO-SYNC-04: Reconnect and resume
+
+1. While the agent panel is subscribed on the away device, pause or drop the
+   network link on the away device for 5 seconds while the agent prints one new
+   reply on the home workstation.
+2. Restore the network link on the away device.
+3. Confirm that the away device reconnects, sends `ConversationSubscribe` with
+   its last applied revision, receives a `ConversationDelta` (without a full
+   document resend when within the 16-revision window), and matches the home
+   document.
+
+### CONVO-SYNC-05: Capability off and fallback states
+
+1. On the home workstation, enter an alternate-screen program in the agent
+   terminal (for example `less` or `vim`). Confirm the away device receives
+   `ConversationFallback::AlternateScreen` and falls back to the terminal
+   mirror. Exit the alternate-screen program and confirm the conversation
+   document resumes.
+2. Close the agent panel on the home workstation. Confirm the away device
+   receives `ConversationFallback::PanelClosed`.
+3. Restart the home workstation with `features.conversation_view = false`.
+   Confirm that the home does not advertise `conversation-v1`, the away device
+   receives `ConversationFallback::Unavailable`, and the terminal mirror works
+   unchanged (colors, Unicode, box drawing, and live input).
+
+### CONVO-SYNC-06: Composer bytes and Enter delay
+
+1. From the away device with **Full access**, submit a multi-line message with
+   an attached home path through the composer path (`plan_submit_bytes` over
+   `ClientInputPayload::RawBytes` followed by `\r` after `250 ms`).
+2. Confirm that the agent on the home workstation receives the exact bracketed
+   paste bytes in order and submits only after the delayed carriage return.
+
+### CONVO-SYNC-07: Revocation during active subscription
+
+1. With the away device subscribed to a live agent panel, run **Revoke** (or
+   `horizon home revoke <device_id>`) on the home workstation.
+2. Confirm that the away device disconnects at once, receives no further
+   conversation updates, and the home workstation stops building conversation
+   updates for the unsubscribed panel.

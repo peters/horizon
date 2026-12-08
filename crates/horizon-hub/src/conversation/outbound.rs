@@ -48,6 +48,7 @@ enum PanelOutbound {
     Fallback(ConversationFallback),
     /// Latest full document (single- or multi-chunk) and any continuous deltas after it.
     Full {
+        stream_epoch: u64,
         revision: u64,
         chunk_count: u32,
         next_expected_chunk: u32,
@@ -256,6 +257,7 @@ impl ConversationOutboundQueue {
         if let Some(prev) = self.panels.remove(key) {
             self.subtract_state(&prev);
         }
+        let stream_epoch = msg.stream_epoch;
         let revision = msg.revision;
         let chunk_count = msg.chunk_count;
         let mut chunks = VecDeque::with_capacity(1);
@@ -265,6 +267,7 @@ impl ConversationOutboundQueue {
         self.panels.insert(
             key.clone(),
             PanelOutbound::Full {
+                stream_epoch,
                 revision,
                 chunk_count,
                 next_expected_chunk: 1,
@@ -280,12 +283,14 @@ impl ConversationOutboundQueue {
         let matches_active = matches!(
             self.panels.get(key),
             Some(PanelOutbound::Full {
+                stream_epoch,
                 revision,
                 chunk_count,
                 next_expected_chunk,
                 trailing_deltas,
                 ..
-            }) if *revision == msg.revision
+            }) if *stream_epoch == msg.stream_epoch
+                && *revision == msg.revision
                 && *chunk_count == msg.chunk_count
                 && *next_expected_chunk == msg.chunk_index
                 && trailing_deltas.is_empty()
@@ -333,6 +338,7 @@ impl ConversationOutboundQueue {
             Some(PanelOutbound::NeedsResync { .. }) => false,
             Some(PanelOutbound::Fallback(_)) => self.transition_to_needs_resync(key),
             Some(PanelOutbound::Full {
+                stream_epoch,
                 revision,
                 chunk_count,
                 next_expected_chunk,
@@ -341,6 +347,7 @@ impl ConversationOutboundQueue {
             }) => {
                 let expected_base = trailing_deltas.back().map_or(*revision, |d| d.msg.revision);
                 if *next_expected_chunk < *chunk_count
+                    || *stream_epoch != msg.stream_epoch
                     || msg.base_revision != expected_base
                     || trailing_deltas.len() >= self.limits.deltas_per_panel
                     || !fits_session
@@ -354,7 +361,9 @@ impl ConversationOutboundQueue {
                 false
             }
             Some(PanelOutbound::Deltas(deltas)) => {
-                let continuous = deltas.back().is_none_or(|d| d.msg.revision == msg.base_revision);
+                let continuous = deltas
+                    .back()
+                    .is_none_or(|d| d.msg.stream_epoch == msg.stream_epoch && d.msg.revision == msg.base_revision);
                 if !continuous || deltas.len() >= self.limits.deltas_per_panel || !fits_session {
                     return self.transition_to_needs_resync(key);
                 }
@@ -430,9 +439,9 @@ impl ConversationOutboundQueue {
     /// Drain up to `max` frames in fair round-robin order across panels (with fallbacks
     /// scheduled ahead of data frames).
     ///
-    /// Returns `(key, completed_revision)` pairs for delivered frames so the caller can update
-    /// the last delivered revision per subscription.
-    pub(crate) fn drain_outbound(&mut self, max: usize, out: &mut Vec<SyncEnvelope>) -> Vec<(PanelKey, u64)> {
+    /// Returns `(key, stream_epoch, completed_revision)` tuples for delivered frames so the caller
+    /// can update the last delivered `(stream_epoch, revision)` per subscription.
+    pub(crate) fn drain_outbound(&mut self, max: usize, out: &mut Vec<SyncEnvelope>) -> Vec<(PanelKey, u64, u64)> {
         let mut delivered_revs = Vec::new();
         for _ in 0..max {
             let Some(key) = self.ready_order.pop_front() else {
@@ -468,7 +477,7 @@ impl ConversationOutboundQueue {
         key: &PanelKey,
         state: &mut PanelOutbound,
         out: &mut Vec<SyncEnvelope>,
-        delivered_revs: &mut Vec<(PanelKey, u64)>,
+        delivered_revs: &mut Vec<(PanelKey, u64, u64)>,
     ) -> bool {
         match state {
             PanelOutbound::Fallback(_) | PanelOutbound::NeedsResync { .. } => false,
@@ -481,14 +490,14 @@ impl ConversationOutboundQueue {
                     self.total_frames = self.total_frames.saturating_sub(1);
                     self.total_bytes = self.total_bytes.saturating_sub(chunk.bytes);
                     if chunk.msg.chunk_index + 1 == chunk.msg.chunk_count {
-                        delivered_revs.push((key.clone(), chunk.msg.revision));
+                        delivered_revs.push((key.clone(), chunk.msg.stream_epoch, chunk.msg.revision));
                     }
                     out.push(env_of(EnvelopePayload::ConversationFull(chunk.msg)));
                     true
                 } else if let Some(delta) = trailing_deltas.pop_front() {
                     self.total_frames = self.total_frames.saturating_sub(1);
                     self.total_bytes = self.total_bytes.saturating_sub(delta.bytes);
-                    delivered_revs.push((key.clone(), delta.msg.revision));
+                    delivered_revs.push((key.clone(), delta.msg.stream_epoch, delta.msg.revision));
                     out.push(env_of(EnvelopePayload::ConversationDelta(delta.msg)));
                     true
                 } else {
@@ -499,7 +508,7 @@ impl ConversationOutboundQueue {
                 if let Some(delta) = deltas.pop_front() {
                     self.total_frames = self.total_frames.saturating_sub(1);
                     self.total_bytes = self.total_bytes.saturating_sub(delta.bytes);
-                    delivered_revs.push((key.clone(), delta.msg.revision));
+                    delivered_revs.push((key.clone(), delta.msg.stream_epoch, delta.msg.revision));
                     out.push(env_of(EnvelopePayload::ConversationDelta(delta.msg)));
                     true
                 } else {
@@ -594,6 +603,8 @@ mod tests {
                 ..Default::default()
             }],
             status: None,
+            stream_epoch: 1,
+            agent_sent_files: Vec::new(),
         }
     }
 
@@ -607,6 +618,8 @@ mod tests {
             removed_block_ids: Vec::new(),
             upsert_blocks: Vec::new(),
             status: None,
+            stream_epoch: 1,
+            agent_sent_files: None,
         }
     }
 
@@ -616,6 +629,7 @@ mod tests {
             panel_id: panel.into(),
             subscriber_id: 0,
             reason: reason as i32,
+            stream_epoch: 0,
         }
     }
 
@@ -690,6 +704,42 @@ mod tests {
             Some(EnvelopePayload::ConversationFallback(f))
                 if f.reason == ConversationFallbackReason::AlternateScreen as i32
         ));
+    }
+
+    #[test]
+    fn outbound_never_compares_revisions_across_stream_epochs() {
+        let mut q = ConversationOutboundQueue::default();
+        let key = mk_key("panel-1");
+
+        let mut full_e1 = mk_full("panel-1", 5, "epoch 1");
+        full_e1.stream_epoch = 100;
+        assert!(!q.enqueue_full(&key, full_e1));
+
+        // Delta with matching base_revision (5) but DIFFERENT stream_epoch (200) must trigger NeedsResync.
+        let mut cross_epoch_delta = mk_delta("panel-1", 5, 6);
+        cross_epoch_delta.stream_epoch = 200;
+        assert!(q.enqueue_delta(&key, cross_epoch_delta));
+        assert!(q.is_needs_resync(&key));
+
+        // Fresh full of epoch 200 clears NeedsResync and starts a new chain.
+        let mut full_e2 = mk_full("panel-1", 1, "epoch 2");
+        full_e2.stream_epoch = 200;
+        assert!(!q.enqueue_full(&key, full_e2));
+        assert!(!q.is_needs_resync(&key));
+
+        // Multi-chunk continuation with mismatched stream_epoch must also trigger NeedsResync.
+        let mut c0 = mk_full("panel-1", 2, "chunk 0");
+        c0.stream_epoch = 300;
+        c0.chunk_count = 2;
+        c0.chunk_index = 0;
+        assert!(!q.enqueue_full(&key, c0));
+
+        let mut c1_wrong_epoch = mk_full("panel-1", 2, "chunk 1");
+        c1_wrong_epoch.stream_epoch = 301;
+        c1_wrong_epoch.chunk_count = 2;
+        c1_wrong_epoch.chunk_index = 1;
+        assert!(q.enqueue_full(&key, c1_wrong_epoch));
+        assert!(q.is_needs_resync(&key));
     }
 
     /// Deterministic PRNG (xorshift64*) for reproducible property tests.

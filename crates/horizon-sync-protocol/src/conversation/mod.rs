@@ -49,3 +49,42 @@ pub const CONVERSATION_CONTROL_RATE_WINDOW_SECS: u64 = 10;
 
 /// Maximum queued RAM-only conversation envelopes buffered per away session in the hub.
 pub const MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION: usize = 32;
+
+/// Returns `true` when `capabilities` carries both [`crate::CAPABILITY_CONVERSATION_V1`] and
+/// [`crate::CAPABILITY_CONVERSATION_EPOCH_V1`].
+#[must_use]
+pub fn has_conversation_epoch_capabilities<I, S>(capabilities: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut has_v1 = false;
+    let mut has_epoch = false;
+    for cap in capabilities {
+        match cap.as_ref() {
+            crate::CAPABILITY_CONVERSATION_V1 => has_v1 = true,
+            crate::CAPABILITY_CONVERSATION_EPOCH_V1 => has_epoch = true,
+            _ => {}
+        }
+        if has_v1 && has_epoch {
+            return true;
+        }
+    }
+    false
+}
+
+/// Decides whether the epoch-aware conversation stream is usable on a connection.
+///
+/// Both the local peer (`peer_has_conversation`) and the hub's `Welcome.capabilities` must carry
+/// [`crate::CAPABILITY_CONVERSATION_V1`] and [`crate::CAPABILITY_CONVERSATION_EPOCH_V1`].
+/// A hub that advertises only `conversation-v1` (without `conversation-epoch-v1`) strips unknown
+/// `stream_epoch` fields when re-encoding, so both home and away fall back to the terminal mirror
+/// and emit zero conversation frames.
+#[must_use]
+pub fn conversation_usable_on_connection<I, S>(peer_has_conversation: bool, welcome_capabilities: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    peer_has_conversation && has_conversation_epoch_capabilities(welcome_capabilities)
+}

@@ -459,13 +459,9 @@ pub(super) fn start_away_configured_pair(root: &Path, cfg: &Config) -> StartPair
         active.role.to_device_role(),
     );
     let gates = (role, sc.device_mirror);
-    match SyncSubscriber::start(away_subscriber_config(
-        (root, &url),
-        auth,
-        id,
-        gates,
-        AWAY_SUBSCRIBER_TIMING,
-    )) {
+    let mut sub_cfg = away_subscriber_config((root, &url), auth, id, gates, AWAY_SUBSCRIBER_TIMING);
+    sub_cfg.enable_conversation_sync = cfg.features.conversation_view;
+    match SyncSubscriber::start(sub_cfg) {
         Ok(sub) => {
             super::reopen_hidden_mirrors_on_full_device(&sub, role);
             ((None, Some(sub)), true, None, None)

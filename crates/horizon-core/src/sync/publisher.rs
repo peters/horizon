@@ -2,6 +2,8 @@ mod panel_input;
 mod session;
 mod workspace_folder;
 
+use self::session::{clamp_coord, clamp_size, clean_or};
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
 use std::net::TcpStream;
@@ -11,10 +13,10 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     Attention, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, FolderListRequest, InputOutcome,
-    InputStatus, MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES,
-    MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary,
-    NodePublish, PanelFileChunk, PanelFileChunkAck, PanelFileDiscard, PanelFileRequest, PanelKind, PanelSummary,
-    PanelSyncCursor, PendingRestart, Pong, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms,
+    InputStatus, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_SYNC_PANELS_PER_WORKSPACE,
+    MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary, NodePublish, PanelFileChunk,
+    PanelFileChunkAck, PanelFileDiscard, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart,
+    Pong, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms, conversation_usable_on_connection,
     decode_and_sanitize_envelope, effective_client_input_ttl_ms, evaluate_node_input, sanitize_brief_field,
     sanitize_label, sanitize_path_display, sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name,
     validate_machine_session, validate_sync_id,
@@ -24,6 +26,7 @@ use tungstenite::{Error as WsErr, Message, WebSocket};
 use self::panel_input::{HOLD_FULL_DETAIL, HeldPanelInputs, Hold, evaluate_panel_input};
 use super::agent_models::AgentModelCache;
 use super::browser::{BROWSER_VIDEO_ADVERTISED, BrowserFrameExporter, can_advertise_browser_video};
+use super::conversation::ConversationPublisher;
 use super::device::DeviceFrameExporter;
 use super::device_video::VideoCapabilities;
 use super::device_video::budget::EncodeBudgetController;
@@ -102,6 +105,8 @@ struct PublisherRuntime {
     encode_budget: EncodeBudgetController,
     browser_exporter: BrowserFrameExporter,
     device_exporter: DeviceFrameExporter,
+    conversation: ConversationPublisher,
+    conversation_usable: bool,
     panel_files: PanelFileNodeService,
     folder_lists: FolderListNodeService,
     hub_epochs: HashMap<String, u64>,
@@ -112,11 +117,13 @@ struct PublisherRuntime {
 }
 
 impl PublisherRuntime {
-    fn on_welcome(&mut self, welcome: &Welcome) {
+    fn on_welcome(&mut self, welcome: &Welcome, enable_conversation_sync: bool) {
         let store_changed = self.store_id.as_deref().is_some_and(|prev| prev != welcome.store_id);
         (self.store_id, self.last_sig, self.initial_synced) = (Some(welcome.store_id.clone()), None, false);
         self.browser_exporter.reset(&mut self.encode_budget);
         self.device_exporter.reset(&mut self.encode_budget);
+        self.conversation.reset();
+        self.conversation_usable = conversation_usable_on_connection(enable_conversation_sync, &welcome.capabilities);
         self.encode_budget.reset();
         self.panel_files.clear();
         self.folder_lists.clear();
@@ -238,7 +245,7 @@ impl PublisherRuntime {
         }
     }
 
-    fn prune_missing_panels(&mut self, live: &HashSet<&str>) {
+    fn prune_missing_panels(&mut self, node_id: &str, live: &HashSet<&str>) -> Vec<EnvelopePayload> {
         let all: Vec<_> = self.panels.iter().map(|(k, t)| (k.clone(), t.grid.epoch)).collect();
         self.panels.retain(|id, _| live.contains(id.as_str()));
         self.browser_exporter.prune_missing(live, &mut self.encode_budget);
@@ -248,12 +255,13 @@ impl PublisherRuntime {
                 self.record_epoch(&id, ep);
             }
         }
+        self.conversation.prune_missing(node_id, live)
     }
 
     fn refresh_offline_grids(&mut self, catalog: Option<&SyncNodeCatalog>) {
         let Some(cat) = catalog else { return };
         let live: HashSet<&str> = cat.panels.iter().map(|p| p.summary.panel_id.as_str()).collect();
-        self.prune_missing_panels(&live);
+        let _ = self.prune_missing_panels("", &live);
         for p in &cat.panels {
             let Some(term) = &p.terminal else { continue };
             let cur_gen = term.output_wake.generation();
@@ -318,10 +326,12 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
             Ok((mut ws, welcome)) => {
                 let connected_at = Instant::now();
                 slot.set_status(true, None);
-                rt.on_welcome(&welcome);
+                rt.on_welcome(&welcome, cfg.enable_conversation_sync);
                 let reconnect_now = session::run_session(&mut ws, cfg, slot, &mut rt, &sync_wake, video_caps);
                 rt.browser_exporter.reset(&mut rt.encode_budget);
                 rt.device_exporter.reset(&mut rt.encode_budget);
+                rt.conversation.reset();
+                rt.conversation_usable = false;
                 rt.encode_budget.reset();
                 slot.set_online(false);
                 let _ = ws.close(None);
@@ -381,7 +391,11 @@ impl SessionCtx<'_> {
         let workspaces = build_workspace_summaries(&self.cfg.node_id, &cat.workspaces);
         let panels = clamp_panels(&cat);
         let live: HashSet<&str> = panels.iter().map(|p| p.summary.panel_id.as_str()).collect();
-        self.rt.prune_missing_panels(&live);
+        for payload in self.rt.prune_missing_panels(&self.cfg.node_id, &live) {
+            if send_payload(self.ws, payload).is_err() {
+                return (false, None);
+            }
+        }
         let all_panels = cat.panels.iter().map(|p| p.summary.panel_id.as_str());
         let now = Instant::now();
         self.rt.panel_files.keep_uploads(&self.cfg.node_id, all_panels, now);
@@ -461,6 +475,9 @@ impl SessionCtx<'_> {
                 return (false, None);
             }
         }
+        if !session::publish_conversation_step(self, &panels, now, &mut next_wake) {
+            return (false, None);
+        }
         (true, next_wake)
     }
 
@@ -523,6 +540,17 @@ impl SessionCtx<'_> {
                         Some(EnvelopePayload::PanelFileDiscard(req)) => self.handle_panel_discard(&req),
                         Some(EnvelopePayload::PanelFileChunkAck(ack)) => self.handle_panel_file_chunk_ack(&ack),
                         Some(EnvelopePayload::FolderListRequest(req)) => self.handle_folder_list_request(req),
+                        Some(EnvelopePayload::ConversationSubscribe(sub)) if self.rt.conversation_usable => {
+                            session::handle_conversation_subscribe(self, &sub)
+                        }
+                        Some(EnvelopePayload::ConversationUnsubscribe(unsub)) if self.rt.conversation_usable => {
+                            self.rt.conversation.handle_unsubscribe(&self.cfg.node_id, &unsub);
+                            true
+                        }
+                        Some(EnvelopePayload::ConversationResync(resync)) if self.rt.conversation_usable => {
+                            self.rt.conversation.handle_resync(&self.cfg.node_id, &resync);
+                            true
+                        }
                         Some(EnvelopePayload::Error(err)) => {
                             let is_mismatch = err.code == "identity_mismatch";
                             self.slot.set_error(Some(format!("{}: {}", err.code, err.message)));
@@ -556,8 +584,12 @@ impl SessionCtx<'_> {
     }
 
     fn flush_board_action_results(&mut self) -> bool {
-        let overdue = self.rt.held_inputs.take_overdue(Instant::now());
-        if !self.deliver_held_inputs(overdue) {
+        let now = Instant::now();
+        self.rt.held_inputs.take_overdue_and_queue(now);
+        for ready in self.rt.held_inputs.take_ready_board_actions(now) {
+            self.slot.board_actions_lock().push_back(ready);
+        }
+        if !self.deliver_due_held_inputs(now) {
             return false;
         }
         let mut pending = self.slot.sweep_expired_board_actions(now_ms());
@@ -574,17 +606,24 @@ impl SessionCtx<'_> {
             if send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_err() {
                 return false;
             }
-            let released = self.rt.held_inputs.finish(&key);
-            if !self.deliver_held_inputs(released) {
+            let release_now = Instant::now();
+            self.rt.held_inputs.finish_and_queue(&key, release_now);
+            if !self.deliver_due_held_inputs(release_now) {
                 return false;
             }
         }
         true
     }
 
-    fn deliver_held_inputs(&mut self, held: Vec<panel_input::HeldInput>) -> bool {
-        held.into_iter()
-            .all(|held| self.deliver_panel_input(held.input, now_ms()))
+    fn deliver_due_held_inputs(&mut self, now: Instant) -> bool {
+        let mut cursor = now;
+        while let Some(held) = self.rt.held_inputs.pop_next_due_release(cursor) {
+            if !self.deliver_panel_input(held.input, now_ms()) {
+                return false;
+            }
+            cursor = Instant::now();
+        }
+        true
     }
 
     fn record_recent_input(&mut self, device_id: String, input_seq: u64, status: InputStatus) {
@@ -622,7 +661,9 @@ impl SessionCtx<'_> {
                 self.record_recent_input(inp.device_id, inp.input_seq, status.clone());
                 return send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_ok();
             }
-            if self.slot.board_actions_lock().len() >= MAX_INBOUND_BOARD_ACTIONS {
+            if self.slot.board_actions_lock().len() + self.rt.held_inputs.deferred_board_actions_len()
+                >= MAX_INBOUND_BOARD_ACTIONS
+            {
                 let status = InputStatus {
                     device_id: inp.device_id.clone(),
                     input_seq: inp.input_seq,
@@ -642,12 +683,17 @@ impl SessionCtx<'_> {
                 input_seq: inp.input_seq,
                 action,
             };
-            self.rt.held_inputs.begin(key.clone(), &item.action, Instant::now());
-            self.slot.board_actions_lock().push_back((item, expires_at_ms));
+            if let Some(queued) = self
+                .rt
+                .held_inputs
+                .begin_or_defer(key.clone(), item, expires_at_ms, Instant::now())
+            {
+                self.slot.board_actions_lock().push_back(queued);
+            }
             self.rt.in_flight_board_actions.insert(key, folder_notice);
             return true;
         }
-        match self.rt.held_inputs.try_hold(inp) {
+        match self.rt.held_inputs.try_hold_at(inp, Instant::now()) {
             Hold::Deliver(inp) => self.deliver_panel_input(inp, now_ms()),
             Hold::Held => true,
             Hold::Full(inp) => {
@@ -671,6 +717,11 @@ impl SessionCtx<'_> {
             .as_ref()
             .and_then(|c| c.panels.iter().find(|p| p.summary.panel_id == inp.target_panel_id));
         let (outcome, delayed_submit) = evaluate_panel_input(&inp, panel, at_ms);
+        if outcome == InputOutcome::Delivered {
+            for ready in self.rt.held_inputs.note_delivered(&inp, Instant::now()) {
+                self.slot.board_actions_lock().push_back(ready);
+            }
+        }
         if let Some((prompt_id, terminal, bytes)) = delayed_submit {
             self.rt.queue_prompt_submit(
                 inp.target_panel_id.clone(),
@@ -928,28 +979,6 @@ fn build_machine_summaries(node_id: &str, machines: &[MachineSummary]) -> Vec<Ma
             }
         })
         .collect()
-}
-
-fn clean_or(raw: &str, fallback: &str) -> String {
-    let clean = sanitize_label(raw, MAX_LABEL_CHARS);
-    if clean.is_empty() { fallback.into() } else { clean }
-}
-
-fn clamp_coord(val: f32) -> f32 {
-    let lim = MAX_COORDINATE_MAGNITUDE;
-    if !val.is_finite() {
-        return 0.0;
-    }
-    let clamped = val.clamp(-lim, lim);
-    if clamped == 0.0 { 0.0 } else { clamped }
-}
-
-fn clamp_size(val: f32) -> f32 {
-    let lim = MAX_COORDINATE_MAGNITUDE;
-    if !val.is_finite() || val <= 0.0 {
-        return 0.0;
-    }
-    val.min(lim)
 }
 
 #[cfg(test)]

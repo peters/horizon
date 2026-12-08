@@ -91,6 +91,7 @@ fn start_and_drive_home_daemon(
 
     let allow_files = config.sync.allow_panel_file_fetch;
     let device_mirror = config.sync.device_mirror;
+    let enable_conversation_sync = config.features.conversation_view;
     let session_store = SessionStore::new(horizon_home.clone(), config_path.clone());
     // This start fulfils a restart that an earlier process of this home announced.
     // The restore can start the relaunched panels inside the bootstrap, so the
@@ -110,6 +111,7 @@ fn start_and_drive_home_daemon(
         .with_network_proxy_port(config.sync.network_proxy_port)
         .with_agent_models(true)
         .with_device_mirror(device_mirror);
+    home_cfg.enable_conversation_sync = enable_conversation_sync;
     if let Some(ips) = options.tailnet_ips {
         home_cfg = home_cfg.with_tailnet_ips(ips);
     }
