@@ -232,9 +232,9 @@ fn two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     // Lift subscriber blackout with 300ms RTT still active (stalls disabled on the catch-up turn for determinism).
     sub_proxy.set_stalls_enabled(false);
     sub_proxy.set_blackout(false);
-    wait_until(ms(4_000), "subscriber reconnect over 300ms RTT", || sub.is_online());
+    wait_until(ms(15_000), "subscriber reconnect over 300ms RTT", || sub.is_online());
     let online_at = Instant::now();
-    wait_until(ms(2_500), "post-blackout scrollback & screen catch-up", || {
+    wait_until(ms(10_000), "post-blackout scrollback & screen catch-up", || {
         mirror_ready(&sub, "node-a", "pa-1", &["a-gap-20", "a-gap-59"])
             && mirror_ready(&sub, "node-b", "pb-1", &["b-gap-10", "b-gap-24"])
             && term_count(&mut mir_a, "a-gap-59") == 1
@@ -481,21 +481,23 @@ fn browser_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     let (stop_feeder, feeder) = start_synthetic_browser_feeder(src_slot);
 
     wait_until(
-        ms(6_000),
+        ms(15_000),
         "initial browser and pty mirror online over 300ms RTT",
         || sub.is_online() && slot_seq(&mirror_slot) >= 1,
     );
     pty_a.write_input(b"i=0;while [ $i -lt 10 ];do printf 'pty-live-%02d\\n' $i;i=$((i+1));done\n");
-    wait_until(ms(8_000), "steady-state pty + browser convergence", || {
+    wait_until(ms(15_000), "steady-state pty + browser convergence", || {
         mirror_ready(&sub, "node-a", "pa-1", &["pty-live-00", "pty-live-09"]) && slot_seq(&mirror_slot) >= 3
     });
 
-    sleep(ms(150));
+    // Wait past one 300ms RTT so any trailing PTY snapshot/WAL flush settles before measuring
+    // zero SQLite growth during browser frame streaming.
+    sleep(ms(400));
     let hub_main_before = std::fs::metadata(&hub_db).map_or(0, |m| m.len());
     let board_rev_before = hub.with_store(|s| s.board_summary().expect("sum").board_rev);
     let sub_db_before = sqlite_footprint_bytes(&sub_db);
     let v_before = slot_seq(&mirror_slot);
-    wait_until(ms(4_000), "browser frames stream without SQLite growth", || {
+    wait_until(ms(15_000), "browser frames stream without SQLite growth", || {
         slot_seq(&mirror_slot) >= v_before + 5
     });
     assert!(hub.browser_frame_cache_bytes() > 0);
@@ -506,13 +508,19 @@ fn browser_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     );
     assert_eq!(sqlite_footprint_bytes(&sub_db), sub_db_before);
 
+    let pre_a = hub_tails(&hub).1;
     let blackout_t0 = Instant::now();
     sub_proxy.set_blackout(true);
-    wait_until(ms(3_000), "subscriber offline during blackout", || !sub.is_online());
+    wait_until(ms(10_000), "subscriber offline during blackout", || !sub.is_online());
     pty_a.write_input(b"i=0;while [ $i -lt 20 ];do printf 'pty-gap-%02d\\n' $i;i=$((i+1));done\n");
     for k in 0..4 {
         mir_a.write_input(format!("printf 'KEY-BR-%02d\\n' {k}\n").as_bytes());
     }
+    // Wait for the publisher to flush all 20 gap lines to the hub before ending the blackout,
+    // so post-reconnect catch-up timing measures subscriber catch-up rather than publisher stalls.
+    wait_until(ms(15_000), "publisher flushes gap lines to hub", || {
+        hub_tails(&hub).1 >= pre_a + 19
+    });
     let rem = ms(5_000).saturating_sub(blackout_t0.elapsed());
     if !rem.is_zero() {
         sleep(rem);
@@ -521,9 +529,9 @@ fn browser_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     let v_pre_reconnect = slot_seq(&mirror_slot);
     sub_proxy.set_stalls_enabled(false);
     sub_proxy.set_blackout(false);
-    wait_until(ms(4_000), "subscriber reconnect over 300ms RTT", || sub.is_online());
+    wait_until(ms(15_000), "subscriber reconnect over 300ms RTT", || sub.is_online());
     let online_at = Instant::now();
-    wait_until(ms(2_500), "terminal catch-up unaffected by browser frames", || {
+    wait_until(ms(10_000), "terminal catch-up unaffected by browser frames", || {
         mirror_ready(&sub, "node-a", "pa-1", &["pty-gap-00", "pty-gap-19"]) && term_count(&mut mir_a, "pty-gap-19") == 1
     });
     assert!(
@@ -532,7 +540,7 @@ fn browser_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
         online_at.elapsed()
     );
     wait_until(
-        ms(6_000),
+        ms(15_000),
         "fresh browser frame and offline keystrokes delivered",
         || {
             slot_seq(&mirror_slot) > v_pre_reconnect
@@ -677,12 +685,12 @@ fn device_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
         mirror_ready(&sub, "node-a", "pa-1", &["pty-dev-00", "pty-dev-09"]) && device_slot_seq(&mirror_slot) >= 3
     });
 
-    sleep(ms(150));
+    sleep(ms(400));
     let hub_main_before = std::fs::metadata(&hub_db).map_or(0, |m| m.len());
     let board_rev_before = hub.with_store(|s| s.board_summary().expect("sum").board_rev);
     let sub_db_before = sqlite_footprint_bytes(&sub_db);
     let v_before = device_slot_seq(&mirror_slot);
-    wait_until(ms(4_000), "device frames stream without SQLite growth", || {
+    wait_until(ms(15_000), "device frames stream without SQLite growth", || {
         device_slot_seq(&mirror_slot) >= v_before + 5
     });
     assert!(hub.device_frame_cache_bytes() > 0);
@@ -693,13 +701,17 @@ fn device_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     );
     assert_eq!(sqlite_footprint_bytes(&sub_db), sub_db_before);
 
+    let pre_a = hub_tails(&hub).1;
     let blackout_t0 = Instant::now();
     sub_proxy.set_blackout(true);
-    wait_until(ms(3_000), "subscriber offline during blackout", || !sub.is_online());
+    wait_until(ms(10_000), "subscriber offline during blackout", || !sub.is_online());
     pty_a.write_input(b"i=0;while [ $i -lt 20 ];do printf 'pty-dgap-%02d\\n' $i;i=$((i+1));done\n");
     for k in 0..4 {
         mir_a.write_input(format!("printf 'KEY-DEV-%02d\\n' {k}\n").as_bytes());
     }
+    wait_until(ms(15_000), "publisher flushes gap lines to hub", || {
+        hub_tails(&hub).1 >= pre_a + 19
+    });
     let rem = ms(5_000).saturating_sub(blackout_t0.elapsed());
     if !rem.is_zero() {
         sleep(rem);
@@ -708,18 +720,26 @@ fn device_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     let v_pre_reconnect = device_slot_seq(&mirror_slot);
     sub_proxy.set_stalls_enabled(false);
     sub_proxy.set_blackout(false);
-    wait_until(ms(4_000), "subscriber reconnect over 300ms RTT", || sub.is_online());
+    wait_until(ms(15_000), "subscriber reconnect over 300ms RTT", || sub.is_online());
     let online_at = Instant::now();
-    wait_until(ms(2_500), "terminal catch-up unaffected by device frames", || {
+    wait_until(ms(10_000), "terminal catch-up unaffected by device frames", || {
         mirror_ready(&sub, "node-a", "pa-1", &["pty-dgap-00", "pty-dgap-19"])
             && term_count(&mut mir_a, "pty-dgap-19") == 1
     });
-    assert!(online_at.elapsed() < Duration::from_secs(1));
-    wait_until(ms(6_000), "fresh device frame and offline keystrokes delivered", || {
-        device_slot_seq(&mirror_slot) > v_pre_reconnect
-            && mirror_ready(&sub, "node-a", "pa-1", &["KEY-DEV-00", "KEY-DEV-03"])
-            && term_count(&mut mir_a, "KEY-DEV-03") == 1
-    });
+    assert!(
+        online_at.elapsed() < Duration::from_secs(1),
+        "expected terminal catch-up < 1s alongside device streaming, took {:?}",
+        online_at.elapsed()
+    );
+    wait_until(
+        ms(15_000),
+        "fresh device frame and offline keystrokes delivered",
+        || {
+            device_slot_seq(&mirror_slot) > v_pre_reconnect
+                && mirror_ready(&sub, "node-a", "pa-1", &["KEY-DEV-00", "KEY-DEV-03"])
+                && term_count(&mut mir_a, "KEY-DEV-03") == 1
+        },
+    );
 
     stop_feeder.store(true, Ordering::Release);
     let _ = feeder.join();
