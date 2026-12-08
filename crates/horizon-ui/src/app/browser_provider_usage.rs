@@ -91,7 +91,8 @@ impl HorizonApp {
 
     /// Claims the agents' usage and catalog requests on the
     /// coordination worker, then starts what they ask for. One claim runs at a
-    /// time, so a slow disk never queues one per tick.
+    /// time, so a slow disk never queues one per tick. A claim that takes
+    /// nothing does not wake the UI; a later frame or tick applies it.
     fn claim_provider_usage(&mut self, queue: &UsageQueue, _ctx: &egui::Context) {
         if self.browser_create_host.provider_usage.claiming {
             return;
@@ -99,8 +100,9 @@ impl HorizonApp {
         self.browser_create_host.provider_usage.claiming = true;
         let claiming = queue.clone();
         let host = manifest::host_instance().to_string();
-        self.browser_create_host.io.then(
+        self.browser_create_host.io.then_if_wake(
             move || claim_usage(&claiming, &host),
+            |claimed| !claimed.is_empty(),
             move |app, requests| {
                 app.browser_create_host.provider_usage.claiming = false;
                 app.dispatch_usage_requests(requests.unwrap_or_default());

@@ -62,6 +62,8 @@ impl CastClaimState {
 impl HorizonApp {
     /// Claims waiting cast requests for this host on the coordination worker,
     /// at most one claim in flight and at most once per [`CAST_REQUEST_POLL`].
+    /// A claim that takes nothing does not wake the UI; a later frame or tick
+    /// applies it.
     pub(super) fn claim_cast_requests(&mut self, root: Option<&Path>) {
         let now = Instant::now();
         if self.casting.claim.claiming
@@ -77,8 +79,9 @@ impl HorizonApp {
         self.casting.claim.claiming = true;
         let claiming = root.map(Path::to_path_buf);
         let board = self.browser_create_host.io.board_fence();
-        self.browser_create_host.io.then(
+        self.browser_create_host.io.then_if_wake(
             move || board.holds().then(|| claim_requests(claiming.as_deref())),
+            |claimed| claimed.as_ref().is_some_and(|claimed| !claimed.is_empty()),
             |app, claimed| app.apply_cast_claim(claimed.flatten()),
         );
     }

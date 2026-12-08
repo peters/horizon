@@ -27,14 +27,28 @@ struct JobOutcome {
 
 type Job = Box<dyn FnOnce() -> JobOutcome + Send>;
 
+struct QueuedJob {
+    run: Job,
+    quiet: bool,
+}
+
+struct FinishedOutcome {
+    then: Then,
+    wake: bool,
+}
+
 pub(super) struct HostIo {
-    jobs: Option<Sender<Job>>,
+    jobs: Option<Sender<QueuedJob>>,
     /// Says that the worker ran every job and ended.
     drained: Option<Receiver<()>>,
-    finish: Sender<Then>,
-    finished: Receiver<Then>,
+    finish: Sender<FinishedOutcome>,
+    finished: Receiver<FinishedOutcome>,
     /// Jobs asked for whose outcome is not yet queued for the UI.
     outstanding: Arc<AtomicUsize>,
+    /// Non-quiet jobs asked for whose outcome is not yet queued for the UI.
+    active_jobs: Arc<AtomicUsize>,
+    /// Whether an applied outcome asked for a wake since the last check.
+    applied_news: bool,
     wake: Arc<OnceLock<egui::Context>>,
     /// Until when an exit waits for the jobs asked for.
     exit_deadline: Option<Instant>,
@@ -56,6 +70,8 @@ impl Default for HostIo {
             finish,
             finished,
             outstanding: Arc::default(),
+            active_jobs: Arc::default(),
+            applied_news: false,
             wake: Arc::default(),
             exit_deadline: None,
             replaced: Arc::default(),
@@ -86,13 +102,16 @@ impl HostIo {
 
     /// Does `work` after every job asked for before it; nothing waits for it.
     pub(super) fn write(&mut self, work: impl FnOnce() + Send + 'static) {
-        self.submit(Box::new(move || {
-            let _ = settle(work);
-            JobOutcome {
-                then: None,
-                wake: false,
-            }
-        }));
+        self.submit(
+            Box::new(move || {
+                let _ = settle(work);
+                JobOutcome {
+                    then: None,
+                    wake: false,
+                }
+            }),
+            false,
+        );
     }
 
     /// Like [`Self::write`], for work that writes the board's placement: a
@@ -118,7 +137,7 @@ impl HostIo {
         work: impl FnOnce() -> T + Send + 'static,
         apply: impl FnOnce(&mut HorizonApp, Option<T>) + Send + 'static,
     ) {
-        self.then_if_wake(work, |_| true, apply);
+        self.submit_then(work, |_| true, apply, false);
     }
 
     /// Like [`Self::then`], but skips the immediate `ctx.request_repaint()`
@@ -132,19 +151,32 @@ impl HostIo {
         should_wake: impl FnOnce(&T) -> bool + Send + 'static,
         apply: impl FnOnce(&mut HorizonApp, Option<T>) + Send + 'static,
     ) {
+        self.submit_then(work, should_wake, apply, true);
+    }
+
+    fn submit_then<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce() -> T + Send + 'static,
+        should_wake: impl FnOnce(&T) -> bool + Send + 'static,
+        apply: impl FnOnce(&mut HorizonApp, Option<T>) + Send + 'static,
+        quiet: bool,
+    ) {
         let board = self.board_fence();
-        self.submit(Box::new(move || {
-            let outcome = settle(work);
-            let wake = outcome.as_ref().is_none_or(should_wake);
-            JobOutcome {
-                then: Some(Box::new(move |app: &mut HorizonApp| {
-                    app.browser_create_host.io.stale = !board.holds();
-                    apply(app, outcome);
-                    app.browser_create_host.io.stale = false;
-                }) as Then),
-                wake,
-            }
-        }));
+        self.submit(
+            Box::new(move || {
+                let outcome = settle(work);
+                let wake = outcome.as_ref().is_none_or(should_wake);
+                JobOutcome {
+                    then: Some(Box::new(move |app: &mut HorizonApp| {
+                        app.browser_create_host.io.stale = !board.holds();
+                        apply(app, outcome);
+                        app.browser_create_host.io.stale = false;
+                    }) as Then),
+                    wake,
+                }
+            }),
+            quiet,
+        );
     }
 
     /// Every place that replaces the board says so here.
@@ -180,18 +212,33 @@ impl HostIo {
         self.outstanding.load(Ordering::Acquire) > 0
     }
 
-    fn submit(&mut self, job: Job) {
+    /// Whether a job that always wakes the UI with its outcome has not reached the UI yet.
+    /// A job of [`Self::then_if_wake`] does not count: its outcome wakes the UI only when it has news.
+    pub(super) fn work_in_flight(&self) -> bool {
+        self.active_jobs.load(Ordering::Acquire) > 0
+    }
+
+    /// Whether an applied outcome asked for a wake since the last check.
+    pub(super) fn take_applied_news(&mut self) -> bool {
+        std::mem::take(&mut self.applied_news)
+    }
+
+    fn submit(&mut self, job: Job, quiet: bool) {
+        if !quiet {
+            self.active_jobs.fetch_add(1, Ordering::AcqRel);
+        }
         self.outstanding.fetch_add(1, Ordering::AcqRel);
-        let job = match &self.jobs {
-            Some(jobs) => match jobs.send(job) {
+        let queued = QueuedJob { run: job, quiet };
+        let queued = match &self.jobs {
+            Some(jobs) => match jobs.send(queued) {
                 Ok(()) => return,
                 Err(returned) => returned.0,
             },
-            None => job,
+            None => queued,
         };
         match self.start() {
             Ok((jobs, drained)) => {
-                if let Err(returned) = jobs.send(job) {
+                if let Err(returned) = jobs.send(queued) {
                     self.run_here(returned.0);
                 }
                 self.jobs = Some(jobs);
@@ -204,26 +251,33 @@ impl HostIo {
             // would not.
             Err(error) => {
                 tracing::warn!(%error, "could not start the browser coordination worker");
-                self.run_here(job);
+                self.run_here(queued);
             }
         }
     }
 
-    fn start(&self) -> std::io::Result<(Sender<Job>, Receiver<()>)> {
-        let (jobs, received) = channel::<Job>();
+    fn start(&self) -> std::io::Result<(Sender<QueuedJob>, Receiver<()>)> {
+        let (jobs, received) = channel::<QueuedJob>();
         let (done, drained) = channel();
         let finish = self.finish.clone();
         let outstanding = Arc::clone(&self.outstanding);
+        let active_jobs = Arc::clone(&self.active_jobs);
         let wake = Arc::clone(&self.wake);
         std::thread::Builder::new()
             .name("browser-coordination".into())
             .spawn(move || {
                 for job in received {
-                    let outcome = job();
+                    let outcome = (job.run)();
                     if let Some(then) = outcome.then {
-                        let _ = finish.send(then);
+                        let _ = finish.send(FinishedOutcome {
+                            then,
+                            wake: outcome.wake,
+                        });
                     }
                     // Queued before it counts as done, so an idle worker has nothing left to apply.
+                    if !job.quiet {
+                        active_jobs.fetch_sub(1, Ordering::AcqRel);
+                    }
                     outstanding.fetch_sub(1, Ordering::AcqRel);
                     if outcome.wake
                         && let Some(ctx) = wake.get()
@@ -236,15 +290,21 @@ impl HostIo {
         Ok((jobs, drained))
     }
 
-    fn run_here(&self, job: Job) {
-        let outcome = job();
+    fn run_here(&self, job: QueuedJob) {
+        let outcome = (job.run)();
         if let Some(then) = outcome.then {
-            let _ = self.finish.send(then);
+            let _ = self.finish.send(FinishedOutcome {
+                then,
+                wake: outcome.wake,
+            });
+        }
+        if !job.quiet {
+            self.active_jobs.fetch_sub(1, Ordering::AcqRel);
         }
         self.outstanding.fetch_sub(1, Ordering::AcqRel);
     }
 
-    fn take_finished(&self) -> Vec<Then> {
+    fn take_finished(&self) -> Vec<FinishedOutcome> {
         self.finished.try_iter().collect()
     }
 }
@@ -283,8 +343,11 @@ impl HorizonApp {
     pub(super) fn apply_browser_host_io(&mut self) -> bool {
         let finished = self.browser_create_host.io.take_finished();
         let applied = !finished.is_empty();
-        for then in finished {
-            then(self);
+        for item in finished {
+            if item.wake {
+                self.browser_create_host.io.applied_news = true;
+            }
+            (item.then)(self);
         }
         applied
     }
@@ -581,5 +644,66 @@ mod tests {
             1,
             "coordination work with changes must still wake the UI immediately"
         );
+    }
+
+    #[test]
+    fn quiet_then_if_wake_does_not_count_as_work_in_flight_or_applied_news() {
+        let (_home, mut app) = super::super::test_support::test_app();
+        let (entered_tx, entered_rx) = channel::<()>();
+        let (release_tx, release_rx) = channel::<()>();
+        let (seen, applied) = channel();
+
+        app.browser_create_host.io.then_if_wake(
+            move || {
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv();
+                false
+            },
+            |changed| *changed,
+            move |_app, outcome| {
+                seen.send(outcome).unwrap();
+            },
+        );
+
+        entered_rx.recv_timeout(Duration::from_secs(5)).expect("worker started");
+        assert!(app.browser_create_host.io.busy());
+        assert!(!app.browser_create_host.io.work_in_flight());
+
+        release_tx.send(()).unwrap();
+        wait_idle(&app.browser_create_host.io);
+        assert!(app.apply_browser_host_io());
+        assert_eq!(applied.try_recv().unwrap(), Some(false));
+        assert!(!app.browser_create_host.io.take_applied_news());
+    }
+
+    #[test]
+    fn then_job_counts_as_work_in_flight_and_records_applied_news_once() {
+        let (_home, mut app) = super::super::test_support::test_app();
+        let (entered_tx, entered_rx) = channel::<()>();
+        let (release_tx, release_rx) = channel::<()>();
+        let (seen, applied) = channel();
+
+        app.browser_create_host.io.then(
+            move || {
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv();
+                42_u8
+            },
+            move |_app, outcome| {
+                seen.send(outcome).unwrap();
+            },
+        );
+
+        entered_rx.recv_timeout(Duration::from_secs(5)).expect("worker started");
+        assert!(app.browser_create_host.io.busy());
+        assert!(app.browser_create_host.io.work_in_flight());
+
+        release_tx.send(()).unwrap();
+        wait_idle(&app.browser_create_host.io);
+        assert!(!app.browser_create_host.io.work_in_flight());
+        assert!(app.apply_browser_host_io());
+        assert_eq!(applied.try_recv().unwrap(), Some(42_u8));
+        assert!(app.browser_create_host.io.take_applied_news());
+        assert!(!app.browser_create_host.io.take_applied_news());
     }
 }

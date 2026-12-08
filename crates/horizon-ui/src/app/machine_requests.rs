@@ -86,7 +86,9 @@ impl HorizonApp {
     }
 
     /// Claims waiting `machine` requests for this host on `HostIo`, at most one
-    /// claim in flight and at most once per [`MACHINE_REQUEST_POLL`].
+    /// claim in flight and at most once per [`MACHINE_REQUEST_POLL`]. A claim
+    /// that takes nothing does not wake the UI; a later frame or tick applies
+    /// it.
     fn claim_machine_requests(&mut self, root: Option<&Path>) {
         let now = Instant::now();
         if self.machine_claim.claiming
@@ -101,8 +103,9 @@ impl HorizonApp {
         self.machine_claim.claiming = true;
         let claiming = root.map(Path::to_path_buf);
         let board = self.browser_create_host.io.board_fence();
-        self.browser_create_host.io.then(
+        self.browser_create_host.io.then_if_wake(
             move || board.holds().then(|| claim_requests(claiming.as_deref())),
+            |claimed| claimed.as_ref().is_some_and(|claimed| !claimed.is_empty()),
             |app, claimed| app.apply_machine_claim(claimed.flatten()),
         );
     }

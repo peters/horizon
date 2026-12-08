@@ -27,8 +27,11 @@ Each iteration runs `HorizonApp::step_headless_tick` inside `Context::run_logic`
 with an unfocused root viewport. Between iterations, the thread waits on the
 `Condvar` until a wake arrives, a scheduled timer expires, or the stop handle
 signals an exit. The maximum wait is `50 ms` while work is active and `200 ms`
-while the board is quiet. A credit bucket lets eight immediate wakes run with
-no delay and bounds continuous output to about sixty passes per second.
+while the board is quiet. A claim poll of the coordination worker that takes no
+request does not wake the loop and is not active work. The next pass applies it,
+so a quiet home runs one pass for each wait. A credit bucket lets eight
+immediate wakes run with no delay and bounds continuous output to about sixty
+passes per second.
 
 ## What each pass runs
 

@@ -47,7 +47,7 @@ idle `Condvar` waits, and bounded `RuntimeState` saves.
    env -u DISPLAY -u WAYLAND_DISPLAY cargo test -p horizon-ui app::headless::tests -- --nocapture
    ```
 
-   Result: All four tests in `app::headless::tests` pass.
+   Result: All tests in `app::headless::tests` pass.
 
 ### 5.2 HL-02 — Examine `undrawn` parity
 
@@ -99,7 +99,8 @@ idle `Condvar` waits, and bounded `RuntimeState` saves.
   - PTY output and `DSR` cursor queries settle into the `Terminal` grid.
   - `next_sync_catalog` exports the workspace, panel, `SyncTerminalHandle`, and
     `NeedsYou` attention state.
-  - The idle loop blocks on its `Condvar` instead of a busy loop.
+  - The idle loop runs one pass for each idle wait of `200 ms`: at most the time
+    of the window divided by `200 ms`, plus 2.
   - `HeadlessStopHandle::stop` and `run_headless_home_loop` stop within `2 s`,
     save `RuntimeState`, and release both `LiveHostLease` and `SessionLease`.
 - `HL-03` passes with `DISPLAY` and `WAYLAND_DISPLAY` unset:
