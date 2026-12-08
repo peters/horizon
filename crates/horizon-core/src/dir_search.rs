@@ -2,6 +2,20 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
+mod checkouts;
+mod guard;
+mod matching;
+mod remote;
+
+pub use checkouts::{
+    BoundHit, Checkout, CheckoutCache, CheckoutSearch, CheckoutSearchCancel, CheckoutSearchEvent, CheckoutSearchResult,
+    DEPTH, LIMIT, VISITS, WalkLimits, checkout_in, checkouts, checkouts_with_limits, spawn_checkout_search,
+    spawn_checkout_search_in,
+};
+pub use guard::may_look_in;
+pub use matching::{match_checkouts, match_checkouts_for_home};
+pub use remote::{RemoteName, parse_remote_url};
+
 /// Directories that are never useful to enter.
 const SKIP_NAMES: &[&str] = &[
     "node_modules",
