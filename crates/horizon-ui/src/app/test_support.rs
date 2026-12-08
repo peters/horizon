@@ -165,6 +165,27 @@ pub(super) fn wait_for_lease_writes(app: &mut HorizonApp) {
     }
 }
 
+/// Waits until a stand-in process has written its PID as one complete line.
+#[cfg(unix)]
+pub(super) fn wait_for_pid_file(pid_file: &std::path::Path) -> u32 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let last = std::fs::read_to_string(pid_file).ok();
+        if let Some(content) = &last
+            && content.ends_with('\n')
+            && let Ok(pid) = content.trim().parse::<u32>()
+        {
+            return pid;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for a PID in {}: last content {last:?}",
+            pid_file.display(),
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 /// Ends the program of every panel on `app`'s board so dropped whole-app test
 /// fixtures do not leave `script` recorders or stand-in programs running.
 pub(super) fn end_board_programs(app: &mut HorizonApp) {

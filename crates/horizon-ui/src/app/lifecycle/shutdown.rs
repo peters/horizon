@@ -314,7 +314,7 @@ mod tests {
         use horizon_core::{RuntimeState, StartupDecision};
 
         use crate::app::HorizonApp;
-        use crate::app::test_support::{editor_workspace_state, test_app_with_startup};
+        use crate::app::test_support::{editor_workspace_state, test_app_with_startup, wait_for_pid_file};
 
         fn persistent_app() -> (tempfile::TempDir, HorizonApp, String, std::path::PathBuf) {
             let state = RuntimeState {
@@ -462,12 +462,7 @@ mod tests {
                     .unwrap();
                 let local_id = app.board.panel(panel_id).unwrap().local_id.clone();
 
-                let deadline = Instant::now() + Duration::from_secs(5);
-                while !pid_file.is_file() {
-                    assert!(Instant::now() < deadline, "fake claude did not start");
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                let child_pid: u32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+                let child_pid = wait_for_pid_file(&pid_file);
                 std::fs::write(
                     sessions_dir.join(format!("{child_pid}.json")),
                     serde_json::json!({"pid": child_pid, "sessionId": s_new, "cwd": repo}).to_string(),
