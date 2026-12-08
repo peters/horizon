@@ -16,6 +16,7 @@
 
 mod child;
 pub mod destination;
+pub mod flow;
 pub mod github;
 pub mod job;
 mod progress;
@@ -24,6 +25,13 @@ pub mod source;
 
 pub use child::resolve_program;
 pub use destination::{DestinationError, DestinationState, check_destination, default_destination, suggest_clone_root};
+pub use flow::{
+    CloneEffect, CloneStep, CloneStepEvent, ConfirmAction, DestinationCheckState, GitHubRepoRow, GitHubSectionStatus,
+    MAX_GITHUB_ROWS, PastedCloneRow, can_retry_clone_error, choose_clone_root, clone_error_line,
+    clone_root_from_destination, confirm_action_label, default_clone_destination, destination_reason,
+    github_section_rows, github_section_status, pasted_clone_row, progress_label, same_clone_source, same_remote_repo,
+    source_matches_remote, step_title,
+};
 pub use github::{
     DEFAULT_GH_MAX_OUTPUT_BYTES, DEFAULT_GH_MAX_PAGES, DEFAULT_GH_MAX_REPOS, DEFAULT_GH_PAGE_SIZE, DEFAULT_GH_TIMEOUT,
     GhClient, GhError, GhListResult, GhRepo, GhStatus, RepoList, match_repos, spawn_repo_list,
