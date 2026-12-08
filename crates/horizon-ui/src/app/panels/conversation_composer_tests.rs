@@ -96,21 +96,37 @@ fn take_writes(writes: &CapturedWrites) -> Vec<Vec<u8>> {
     std::mem::take(&mut *writes.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
 }
 
-fn wait_for_doc(ctx: &egui::Context, app: &mut HorizonApp, panel_id: PanelId) -> FullOutput {
+fn wait_for_conversation(
+    ctx: &egui::Context,
+    app: &mut HorizonApp,
+    panel_id: PanelId,
+    label: &str,
+    mut ready: impl FnMut(&horizon_core::ConversationSource) -> bool,
+) -> FullOutput {
     let deadline = Instant::now() + Duration::from_secs(30);
+    let mut clock = Instant::now();
+    let _ = frame(ctx, app, Vec::new());
     loop {
-        let _ = frame(ctx, app, Vec::new());
-        if app
-            .board
-            .panel(panel_id)
-            .is_some_and(|panel| panel.conversation().current().is_some())
-        {
-            let _ = frame(ctx, app, Vec::new());
-            return frame(ctx, app, Vec::new());
+        assert!(Instant::now() < deadline, "timed out waiting for {label}");
+        if let Some(panel) = app.board.panel_mut(panel_id) {
+            let _ = panel.conversation_mut().poll();
+            if ready(panel.conversation()) {
+                let _ = frame(ctx, app, Vec::new());
+                return frame(ctx, app, Vec::new());
+            }
+            if let Some(delay) = panel.conversation().next_rebuild_delay(clock) {
+                clock += delay.max(Duration::from_millis(1));
+            }
+            panel.update_conversation_at(&app.conversation_worker, true, true, clock);
         }
-        assert!(Instant::now() < deadline, "timed out waiting for conversation document");
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::yield_now();
     }
+}
+
+fn wait_for_doc(ctx: &egui::Context, app: &mut HorizonApp, panel_id: PanelId) -> FullOutput {
+    wait_for_conversation(ctx, app, panel_id, "initial conversation document", |conv| {
+        conv.current().is_some()
+    })
 }
 
 fn collect_texts(output: &FullOutput) -> Vec<(String, Rect)> {
@@ -525,22 +541,12 @@ fn assert_single_select_and_free_text_question_card() {
         .terminal()
         .expect("terminal")
         .feed_static_bytes(transitional_ansi.as_bytes());
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let _ = frame(&ctx, &mut app, Vec::new());
-        let doc = app.board.panel(panel_id).and_then(|p| p.conversation().current());
-        let is_fallback = horizon_core::active_question(doc.as_deref()).is_some_and(|q| {
+    let _ = wait_for_conversation(&ctx, &mut app, panel_id, "transitional Fallback card", |conv| {
+        let doc = conv.current();
+        horizon_core::active_question(doc.as_deref()).is_some_and(|q| {
             horizon_conversation::QuestionCardForm::from_question(q) == horizon_conversation::QuestionCardForm::Fallback
-        });
-        if is_fallback {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for transitional Fallback card"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
+        })
+    });
 
     app.poll_delayed_composer_writes_at(&ctx, t_submit + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(20));
     assert_eq!(
@@ -632,7 +638,7 @@ fn wait_for_attachment_count(ctx: &egui::Context, app: &mut HorizonApp, panel_id
             Instant::now() < deadline,
             "timed out waiting for {expected} attachments (got {count})"
         );
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::yield_now();
     }
 }
 
@@ -873,20 +879,10 @@ fn delayed_enter_drops_with_reason_when_terminal_state_changes_after_paste() {
             .terminal()
             .expect("terminal")
             .feed_static_bytes(review_ansi.as_bytes());
-        let deadline = Instant::now() + Duration::from_secs(30);
-        loop {
-            let _ = frame(&ctx, &mut app, Vec::new());
-            if app
-                .board
-                .panel(panel_id)
-                .and_then(|p| p.conversation().current())
+        let _ = wait_for_conversation(&ctx, &mut app, panel_id, "question card", |conv| {
+            conv.current()
                 .is_some_and(|d| horizon_core::active_question(Some(&d)).is_some())
-            {
-                break;
-            }
-            assert!(Instant::now() < deadline, "timed out waiting for question card");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        });
 
         // Now the delayed Enter fires: it MUST be dropped with a visible reason.
         app.poll_delayed_composer_writes_at(&ctx, t_submit + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(20));

@@ -2,7 +2,8 @@ use egui::{Event, Key, Modifiers, PointerButton};
 use horizon_core::{PanelKind, PanelView, active_permission};
 
 use super::{
-    IDLE_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, collect_texts, frame, take_writes, wait_for_doc,
+    IDLE_CLAUDE_TRANSCRIPT, add_capturing_panel, app_with_flag, collect_texts, frame, take_writes,
+    wait_for_conversation, wait_for_doc,
 };
 
 const CLAUDE_CMD_PERMISSION: &[u8] = concat!(
@@ -148,6 +149,7 @@ fn permission_card_writes_option_bytes_blocks_non_option_keys_and_leaves_after_a
     assert_eq!(take_writes(&writes), vec![b"2".to_vec()]);
 
     // After the agent clears the screen and returns to idle, the card leaves.
+    let prev_rev = app.board.panel(panel_id).expect("panel").conversation().revision();
     app.board
         .panel(panel_id)
         .expect("panel")
@@ -160,7 +162,13 @@ fn permission_card_writes_option_bytes_blocks_non_option_keys_and_leaves_after_a
         .terminal()
         .expect("terminal")
         .feed_static_bytes(IDLE_CLAUDE_TRANSCRIPT);
-    let after = wait_for_doc(&ctx, &mut app, panel_id);
+    let after = wait_for_conversation(
+        &ctx,
+        &mut app,
+        panel_id,
+        "conversation document after permission answer",
+        |conv| conv.current().is_some() && conv.revision() > prev_rev,
+    );
     assert!(
         active_permission(
             app.board
