@@ -112,6 +112,8 @@ pub struct HubConfig {
     pub folder_list_timeout: Duration,
     pub folder_list_rate_window: Duration,
     pub folder_list_max_requests_per_window: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    pub welcome_capabilities_override: Option<Vec<String>>,
 }
 
 impl HubConfig {
@@ -133,6 +135,8 @@ impl HubConfig {
             folder_list_timeout: Duration::from_millis(DEFAULT_FOLDER_LIST_TIMEOUT_MS),
             folder_list_rate_window: Duration::from_millis(DEFAULT_FOLDER_LIST_RATE_WINDOW_MS),
             folder_list_max_requests_per_window: DEFAULT_FOLDER_LIST_MAX_REQUESTS_PER_WINDOW,
+            #[cfg(any(test, feature = "test-support"))]
+            welcome_capabilities_override: None,
         }
     }
 
@@ -150,6 +154,13 @@ impl HubConfig {
     #[must_use]
     pub fn with_home_name(mut self, home_name: impl Into<String>) -> Self {
         self.home_name = home_name.into();
+        self
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn with_welcome_capabilities_override(mut self, capabilities: Vec<String>) -> Self {
+        self.welcome_capabilities_override = Some(capabilities);
         self
     }
 

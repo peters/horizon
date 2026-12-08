@@ -6,16 +6,18 @@ use horizon_conversation::{
     TokenClass, ToolCall,
 };
 use horizon_sync_protocol::{
-    CAPABILITY_CONVERSATION_V1, ConversationBlock, ConversationBlockKind, ConversationCodeToken, ConversationDelta,
-    ConversationEmbed, ConversationFallback, ConversationFallbackReason, ConversationFull, ConversationFullReassembler,
-    ConversationInline, ConversationListItem, ConversationNode, ConversationNodeKind, ConversationQuestion,
-    ConversationQuestionOption, ConversationQuestionReviewAnswer, ConversationQuestionTab, ConversationResync,
-    ConversationStatusLine, ConversationSubscribe, ConversationTableCell, ConversationTableRow, ConversationTokenClass,
-    ConversationToolCall, ConversationUnsubscribe, DeviceRole, EnvelopePayload, Hello, MAX_CONVERSATION_FULL_BYTES,
+    CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_V1, ConversationAgentSentFiles, ConversationBlock,
+    ConversationBlockKind, ConversationCodeToken, ConversationDelta, ConversationEmbed, ConversationFallback,
+    ConversationFallbackReason, ConversationFull, ConversationFullReassembler, ConversationInline,
+    ConversationListItem, ConversationNode, ConversationNodeKind, ConversationQuestion, ConversationQuestionOption,
+    ConversationQuestionReviewAnswer, ConversationQuestionTab, ConversationResync, ConversationStatusLine,
+    ConversationSubscribe, ConversationTableCell, ConversationTableRow, ConversationTokenClass, ConversationToolCall,
+    ConversationUnsubscribe, DeviceRole, EnvelopePayload, Hello, MAX_CONVERSATION_FULL_BYTES,
     MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES, MAX_FRAME_BYTES, PROTOCOL_VERSION,
     ProtocolValidationError, SyncEnvelope, Welcome, WireCodecError, conversation_block_from_model,
     conversation_block_to_model, conversation_delta_from_diff, conversation_full_chunks_from_document,
-    decode_and_sanitize_envelope, decode_envelope, encode_envelope,
+    conversation_usable_on_connection, decode_and_sanitize_envelope, decode_envelope, encode_envelope,
+    has_conversation_epoch_capabilities,
 };
 use prost::Message as _;
 
@@ -172,6 +174,8 @@ fn base_full() -> ConversationFull {
         has_conversation_form: true,
         blocks: Vec::new(),
         status: None,
+        stream_epoch: 7,
+        agent_sent_files: Vec::new(),
     }
 }
 
@@ -191,6 +195,7 @@ fn conversation_messages_roundtrip_and_convert_losslessly() {
         panel_id: "panel-1".into(),
         last_revision: 4,
         subscriber_id: 9,
+        stream_epoch: 42,
     };
     assert_eq!(
         roundtrip(EnvelopePayload::ConversationSubscribe(sub.clone())).payload,
@@ -212,6 +217,7 @@ fn conversation_messages_roundtrip_and_convert_losslessly() {
         panel_id: "panel-1".into(),
         last_revision: 3,
         subscriber_id: 9,
+        stream_epoch: 42,
     };
     assert_eq!(
         roundtrip(EnvelopePayload::ConversationResync(resync.clone())).payload,
@@ -231,6 +237,7 @@ fn conversation_messages_roundtrip_and_convert_losslessly() {
             panel_id: "panel-1".into(),
             subscriber_id: 0,
             reason: reason as i32,
+            stream_epoch: 42,
         };
         assert_eq!(
             roundtrip(EnvelopePayload::ConversationFallback(fb.clone())).payload,
@@ -239,7 +246,7 @@ fn conversation_messages_roundtrip_and_convert_losslessly() {
     }
 
     let doc = rich_document();
-    let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 0, &doc).expect("full chunks");
+    let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 0, 42, &doc).expect("full chunks");
     assert_eq!(chunks.len(), 1);
     let rt_full = match roundtrip(EnvelopePayload::ConversationFull(chunks[0].clone())).payload {
         Some(EnvelopePayload::ConversationFull(f)) => f,
@@ -261,7 +268,11 @@ fn conversation_messages_roundtrip_and_convert_losslessly() {
         upsert: vec![doc.blocks[0].clone()],
         remove: vec![BlockId::new(99)],
     };
-    let wire_delta = conversation_delta_from_diff("node-home", "panel-1", 0, 6, &doc, &delta)
+    let base_doc = ConversationDocument {
+        revision: 6,
+        ..doc.clone()
+    };
+    let wire_delta = conversation_delta_from_diff("node-home", "panel-1", 0, 42, &base_doc, &doc, &delta)
         .expect("delta valid")
         .expect("delta fits");
     assert_eq!(
@@ -278,6 +289,36 @@ fn assert_golden(name: &str, payload: EnvelopePayload, expected: &[u8]) {
     assert_eq!(decoded, env, "decoded golden mismatch for {name}");
 }
 
+fn golden_full_payload() -> EnvelopePayload {
+    EnvelopePayload::ConversationFull(ConversationFull {
+        node_id: "n1".into(),
+        panel_id: "p1".into(),
+        subscriber_id: 0,
+        revision: 1,
+        chunk_index: 0,
+        chunk_count: 1,
+        has_conversation_form: true,
+        blocks: vec![ConversationBlock {
+            id: 1,
+            kind: ConversationBlockKind::Agent as i32,
+            nodes: vec![ConversationNode {
+                kind: ConversationNodeKind::Paragraph as i32,
+                inlines: vec![ConversationInline {
+                    text: "hi".into(),
+                    style_bits: 1,
+                    link: None,
+                }],
+                ..Default::default()
+            }],
+            tool_calls: Vec::new(),
+            question: None,
+        }],
+        status: Some(ConversationStatusLine { text: "ok".into() }),
+        stream_epoch: 7,
+        agent_sent_files: Vec::new(),
+    })
+}
+
 #[test]
 fn conversation_messages_match_golden_bytes() {
     assert_golden(
@@ -287,9 +328,10 @@ fn conversation_messages_match_golden_bytes() {
             panel_id: "p1".into(),
             last_revision: 5,
             subscriber_id: 2,
+            stream_epoch: 7,
         }),
         &[
-            0xd2, 0x05, 0x0c, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x18, 0x05, 0x20, 0x02,
+            0xd2, 0x05, 0x0e, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x18, 0x05, 0x20, 0x02, 0x28, 0x07,
         ],
     );
     assert_golden(
@@ -310,42 +352,19 @@ fn conversation_messages_match_golden_bytes() {
             panel_id: "p1".into(),
             last_revision: 3,
             subscriber_id: 2,
+            stream_epoch: 7,
         }),
         &[
-            0xe2, 0x05, 0x0c, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x18, 0x03, 0x20, 0x02,
+            0xe2, 0x05, 0x0e, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x18, 0x03, 0x20, 0x02, 0x28, 0x07,
         ],
     );
     assert_golden(
         "full",
-        EnvelopePayload::ConversationFull(ConversationFull {
-            node_id: "n1".into(),
-            panel_id: "p1".into(),
-            subscriber_id: 0,
-            revision: 1,
-            chunk_index: 0,
-            chunk_count: 1,
-            has_conversation_form: true,
-            blocks: vec![ConversationBlock {
-                id: 1,
-                kind: ConversationBlockKind::Agent as i32,
-                nodes: vec![ConversationNode {
-                    kind: ConversationNodeKind::Paragraph as i32,
-                    inlines: vec![ConversationInline {
-                        text: "hi".into(),
-                        style_bits: 1,
-                        link: None,
-                    }],
-                    ..Default::default()
-                }],
-                tool_calls: Vec::new(),
-                question: None,
-            }],
-            status: Some(ConversationStatusLine { text: "ok".into() }),
-        }),
+        golden_full_payload(),
         &[
-            0xea, 0x05, 0x26, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x30, 0x01, 0x38, 0x01, 0x42,
+            0xea, 0x05, 0x28, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x30, 0x01, 0x38, 0x01, 0x42,
             0x10, 0x08, 0x01, 0x10, 0x02, 0x1a, 0x0a, 0x08, 0x01, 0x12, 0x06, 0x0a, 0x02, 0x68, 0x69, 0x10, 0x01, 0x4a,
-            0x04, 0x0a, 0x02, 0x6f, 0x6b,
+            0x04, 0x0a, 0x02, 0x6f, 0x6b, 0x50, 0x07,
         ],
     );
     assert_golden(
@@ -359,9 +378,12 @@ fn conversation_messages_match_golden_bytes() {
             removed_block_ids: vec![1],
             upsert_blocks: Vec::new(),
             status: None,
+            stream_epoch: 7,
+            agent_sent_files: None,
         }),
         &[
-            0xf2, 0x05, 0x0f, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
+            0xf2, 0x05, 0x11, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
+            0x48, 0x07,
         ],
     );
     assert_golden(
@@ -371,9 +393,67 @@ fn conversation_messages_match_golden_bytes() {
             panel_id: "p1".into(),
             subscriber_id: 0,
             reason: ConversationFallbackReason::AlternateScreen as i32,
+            stream_epoch: 7,
         }),
         &[
-            0xfa, 0x05, 0x0a, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x02,
+            0xfa, 0x05, 0x0c, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x02, 0x28, 0x07,
+        ],
+    );
+}
+
+#[test]
+fn conversation_agent_sent_files_match_golden_bytes() {
+    let EnvelopePayload::ConversationFull(mut full) = golden_full_payload() else {
+        unreachable!()
+    };
+    full.agent_sent_files = vec!["out/a.png".into()];
+    assert_golden(
+        "full_with_agent_sent_files",
+        EnvelopePayload::ConversationFull(full),
+        &[
+            0xea, 0x05, 0x33, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x30, 0x01, 0x38, 0x01, 0x42,
+            0x10, 0x08, 0x01, 0x10, 0x02, 0x1a, 0x0a, 0x08, 0x01, 0x12, 0x06, 0x0a, 0x02, 0x68, 0x69, 0x10, 0x01, 0x4a,
+            0x04, 0x0a, 0x02, 0x6f, 0x6b, 0x50, 0x07, 0x5a, 0x09, 0x6f, 0x75, 0x74, 0x2f, 0x61, 0x2e, 0x70, 0x6e, 0x67,
+        ],
+    );
+    assert_golden(
+        "delta_with_agent_sent_files",
+        EnvelopePayload::ConversationDelta(ConversationDelta {
+            node_id: "n1".into(),
+            panel_id: "p1".into(),
+            subscriber_id: 0,
+            base_revision: 1,
+            revision: 2,
+            removed_block_ids: vec![1],
+            upsert_blocks: Vec::new(),
+            status: None,
+            stream_epoch: 7,
+            agent_sent_files: Some(ConversationAgentSentFiles {
+                files: vec!["out/a.png".into()],
+            }),
+        }),
+        &[
+            0xf2, 0x05, 0x1e, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
+            0x48, 0x07, 0x52, 0x0b, 0x0a, 0x09, 0x6f, 0x75, 0x74, 0x2f, 0x61, 0x2e, 0x70, 0x6e, 0x67,
+        ],
+    );
+    assert_golden(
+        "delta_clear_agent_sent_files",
+        EnvelopePayload::ConversationDelta(ConversationDelta {
+            node_id: "n1".into(),
+            panel_id: "p1".into(),
+            subscriber_id: 0,
+            base_revision: 1,
+            revision: 2,
+            removed_block_ids: vec![1],
+            upsert_blocks: Vec::new(),
+            status: None,
+            stream_epoch: 7,
+            agent_sent_files: Some(ConversationAgentSentFiles { files: Vec::new() }),
+        }),
+        &[
+            0xf2, 0x05, 0x13, 0x0a, 0x02, 0x6e, 0x31, 0x12, 0x02, 0x70, 0x31, 0x20, 0x01, 0x28, 0x02, 0x32, 0x01, 0x01,
+            0x48, 0x07, 0x52, 0x00,
         ],
     );
 }
@@ -397,7 +477,7 @@ fn conversation_full_splits_across_chunks_and_oversized_delta_falls_back() {
         agent_sent_files: Vec::new(),
     };
 
-    let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 4, &doc).expect("chunked full");
+    let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 4, 42, &doc).expect("chunked full");
     assert!(chunks.len() >= 2, "expected multiple chunks, got {}", chunks.len());
     let mut reassembled = Vec::new();
     for (idx, chunk) in chunks.iter().enumerate() {
@@ -427,8 +507,12 @@ fn conversation_full_splits_across_chunks_and_oversized_delta_falls_back() {
         upsert: blocks,
         remove: Vec::new(),
     };
-    let delta_opt =
-        conversation_delta_from_diff("node-home", "panel-1", 4, 2, &doc, &big_delta).expect("should not error");
+    let base_doc = ConversationDocument {
+        revision: 2,
+        ..doc.clone()
+    };
+    let delta_opt = conversation_delta_from_diff("node-home", "panel-1", 4, 42, &base_doc, &doc, &big_delta)
+        .expect("should not error");
     assert!(delta_opt.is_none(), "oversized delta must return None to trigger full");
 }
 
@@ -744,6 +828,25 @@ fn conversation_limits_embeds_and_unused_fields() {
 
 #[test]
 fn conversation_limits_deltas_fallback_and_styles() {
+    let mut m = base_full();
+    m.stream_epoch = 0;
+    assert_invalid(EnvelopePayload::ConversationFull(m), "full stream_epoch 0");
+
+    assert_invalid(
+        EnvelopePayload::ConversationDelta(ConversationDelta {
+            node_id: "n1".into(),
+            panel_id: "p1".into(),
+            subscriber_id: 0,
+            base_revision: 1,
+            revision: 2,
+            removed_block_ids: Vec::new(),
+            upsert_blocks: Vec::new(),
+            status: None,
+            stream_epoch: 0,
+            agent_sent_files: None,
+        }),
+        "delta stream_epoch 0",
+    );
     assert_invalid(
         EnvelopePayload::ConversationDelta(ConversationDelta {
             node_id: "n1".into(),
@@ -754,6 +857,8 @@ fn conversation_limits_deltas_fallback_and_styles() {
             removed_block_ids: Vec::new(),
             upsert_blocks: Vec::new(),
             status: None,
+            stream_epoch: 7,
+            agent_sent_files: None,
         }),
         "delta base_revision 0",
     );
@@ -767,6 +872,8 @@ fn conversation_limits_deltas_fallback_and_styles() {
             removed_block_ids: Vec::new(),
             upsert_blocks: Vec::new(),
             status: None,
+            stream_epoch: 7,
+            agent_sent_files: None,
         }),
         "delta revision <= base_revision",
     );
@@ -780,6 +887,8 @@ fn conversation_limits_deltas_fallback_and_styles() {
             removed_block_ids: vec![7, 7],
             upsert_blocks: Vec::new(),
             status: None,
+            stream_epoch: 7,
+            agent_sent_files: None,
         }),
         "delta duplicate removed_block_ids",
     );
@@ -789,6 +898,7 @@ fn conversation_limits_deltas_fallback_and_styles() {
             panel_id: "p1".into(),
             subscriber_id: 0,
             reason: ConversationFallbackReason::Unspecified as i32,
+            stream_epoch: 0,
         }),
         "fallback unspecified reason",
     );
@@ -821,7 +931,7 @@ fn conversation_limits_deltas_fallback_and_styles() {
 #[test]
 fn fuzz_truncated_oversized_and_random_payloads_never_panic() {
     let doc = rich_document();
-    let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 0, &doc).expect("chunks");
+    let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 0, 42, &doc).expect("chunks");
     let valid_bytes = encode_envelope(&SyncEnvelope {
         payload: Some(EnvelopePayload::ConversationFull(chunks[0].clone())),
     })
@@ -885,7 +995,10 @@ fn capability_negotiation_and_old_peer_unknown_field_behavior() {
         display_name: "Away".into(),
         color_idx: 0,
         role: DeviceRole::Full as i32,
-        capabilities: vec![CAPABILITY_CONVERSATION_V1.into()],
+        capabilities: vec![
+            CAPABILITY_CONVERSATION_V1.into(),
+            CAPABILITY_CONVERSATION_EPOCH_V1.into(),
+        ],
         known_store_id: String::new(),
     };
     assert_eq!(
@@ -897,7 +1010,10 @@ fn capability_negotiation_and_old_peer_unknown_field_behavior() {
         protocol_version: PROTOCOL_VERSION,
         store_id: "store-1".into(),
         role: DeviceRole::Full as i32,
-        capabilities: vec![CAPABILITY_CONVERSATION_V1.into()],
+        capabilities: vec![
+            CAPABILITY_CONVERSATION_V1.into(),
+            CAPABILITY_CONVERSATION_EPOCH_V1.into(),
+        ],
         server_time_ms: 1_000,
         acked_input_seq: 0,
     };
@@ -905,6 +1021,23 @@ fn capability_negotiation_and_old_peer_unknown_field_behavior() {
         roundtrip(EnvelopePayload::Welcome(welcome.clone())).payload,
         Some(EnvelopePayload::Welcome(welcome))
     );
+
+    // Single decision function requires local enablement AND both hub tokens.
+    let none: &[&str] = &["line_log_v2"];
+    let v1_only: &[&str] = &[CAPABILITY_CONVERSATION_V1];
+    let epoch_only: &[&str] = &[CAPABILITY_CONVERSATION_EPOCH_V1];
+    let both: &[&str] = &[CAPABILITY_CONVERSATION_V1, CAPABILITY_CONVERSATION_EPOCH_V1];
+    assert!(!has_conversation_epoch_capabilities(none));
+    assert!(!has_conversation_epoch_capabilities(v1_only));
+    assert!(!has_conversation_epoch_capabilities(epoch_only));
+    assert!(has_conversation_epoch_capabilities(both));
+    for caps in [none, v1_only, epoch_only, both] {
+        assert!(!conversation_usable_on_connection(false, caps));
+    }
+    assert!(!conversation_usable_on_connection(true, none));
+    assert!(!conversation_usable_on_connection(true, v1_only));
+    assert!(!conversation_usable_on_connection(true, epoch_only));
+    assert!(conversation_usable_on_connection(true, both));
 
     // Unknown SyncEnvelope field number (simulating an old peer that does not know a newer field)
     // decodes to EmptyEnvelope rather than panicking or silently succeeding.
@@ -934,7 +1067,7 @@ fn best_pack_duration(doc: &ConversationDocument, samples: usize) -> (Duration, 
     let mut last_chunks = Vec::new();
     for _ in 0..samples {
         let start = Instant::now();
-        let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 7, doc).expect("pack");
+        let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 7, 42, doc).expect("pack");
         let elapsed = start.elapsed();
         if elapsed < best {
             best = elapsed;
@@ -1004,19 +1137,20 @@ fn conversation_full_chunk_boundaries_exact_at_size_limit() {
     // Base length >= 16_384 keeps protobuf length varints at a fixed 3 bytes when adjusting.
     let probe_len = 150_000usize;
     let probe_doc = make_two_block_doc(probe_len);
-    let probe_chunks = conversation_full_chunks_from_document("n1", "p1", 1, &probe_doc).expect("probe fits");
+    let probe_chunks = conversation_full_chunks_from_document("n1", "p1", 1, 7, &probe_doc).expect("probe fits");
     assert_eq!(probe_chunks.len(), 1);
     let slack = MAX_CONVERSATION_MESSAGE_BYTES - probe_chunks[0].encoded_len();
     let exact_len = probe_len + slack;
 
     let exact_doc = make_two_block_doc(exact_len);
-    let exact_chunks = conversation_full_chunks_from_document("n1", "p1", 1, &exact_doc).expect("exact fit");
+    let exact_chunks = conversation_full_chunks_from_document("n1", "p1", 1, 7, &exact_doc).expect("exact fit");
     assert_eq!(exact_chunks.len(), 1, "exact-fit document must stay in 1 chunk");
     assert_eq!(exact_chunks[0].encoded_len(), MAX_CONVERSATION_MESSAGE_BYTES);
 
     // 2) One byte over splits cleanly into 2 chunks and round-trips to the same document.
     let over_doc = make_two_block_doc(exact_len + 1);
-    let over_chunks = conversation_full_chunks_from_document("n1", "p1", 1, &over_doc).expect("one byte over splits");
+    let over_chunks =
+        conversation_full_chunks_from_document("n1", "p1", 1, 7, &over_doc).expect("one byte over splits");
     assert_eq!(over_chunks.len(), 2, "one byte over must split into 2 chunks");
     assert_eq!(over_chunks[0].blocks.len(), 1);
     assert_eq!(over_chunks[1].blocks.len(), 1);
@@ -1044,15 +1178,16 @@ fn conversation_full_chunk_boundaries_exact_at_size_limit() {
         agent_sent_files: Vec::new(),
     };
     let solo_probe =
-        conversation_full_chunks_from_document("n1", "p1", 1, &make_solo_block_doc(100_000)).expect("solo probe");
+        conversation_full_chunks_from_document("n1", "p1", 1, 7, &make_solo_block_doc(100_000)).expect("solo probe");
     assert_eq!(solo_probe.len(), 1);
     let solo_exact_len = 100_000 + (MAX_CONVERSATION_MESSAGE_BYTES - solo_probe[0].encoded_len());
-    let solo_exact = conversation_full_chunks_from_document("n1", "p1", 1, &make_solo_block_doc(solo_exact_len))
+    let solo_exact = conversation_full_chunks_from_document("n1", "p1", 1, 7, &make_solo_block_doc(solo_exact_len))
         .expect("solo exact fit");
     assert_eq!(solo_exact.len(), 1);
     assert_eq!(solo_exact[0].encoded_len(), MAX_CONVERSATION_MESSAGE_BYTES);
 
-    let solo_too_big = conversation_full_chunks_from_document("n1", "p1", 1, &make_solo_block_doc(solo_exact_len + 1));
+    let solo_too_big =
+        conversation_full_chunks_from_document("n1", "p1", 1, 7, &make_solo_block_doc(solo_exact_len + 1));
     assert_eq!(
         solo_too_big,
         Err(ProtocolValidationError::FieldTooLong(
@@ -1076,7 +1211,7 @@ fn conversation_full_chunk_boundaries_exact_at_size_limit() {
         agent_sent_files: Vec::new(),
     };
     assert!(matches!(
-        conversation_full_chunks_from_document("n1", "p1", 1, &too_many_chunks_doc),
+        conversation_full_chunks_from_document("n1", "p1", 1, 7, &too_many_chunks_doc),
         Err(ProtocolValidationError::CountExceeded("conversation_full.chunks", _, max))
             if max == MAX_CONVERSATION_FULL_CHUNKS as usize
     ));
@@ -1093,7 +1228,7 @@ fn conversation_full_chunked_roundtrip_via_reassembler() {
         });
     }
 
-    let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 42, &doc).expect("pack");
+    let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 42, 7, &doc).expect("pack");
     assert!(chunks.len() >= 3, "expected at least 3 chunks, got {}", chunks.len());
 
     let mut reassembler = ConversationFullReassembler::new();
@@ -1134,7 +1269,7 @@ fn three_chunk_doc_and_chunks() -> (ConversationDocument, Vec<ConversationFull>)
         revision: 9,
         agent_sent_files: Vec::new(),
     };
-    let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 3, &doc).expect("pack");
+    let chunks = conversation_full_chunks_from_document("node-home", "panel-1", 3, 7, &doc).expect("pack");
     assert_eq!(chunks.len(), 3);
     (doc, chunks)
 }
@@ -1172,6 +1307,17 @@ fn conversation_full_reassembler_rejects_bad_order_and_headers_without_growing_m
     bad_rev.revision += 1;
     assert_eq!(
         r.push(bad_rev),
+        Err(ProtocolValidationError::IdentityConflict(
+            "conversation_full.chunk_header"
+        ))
+    );
+    assert_eq!((r.buffered_chunks(), r.buffered_bytes(), r.buffered_blocks()), snap);
+
+    // Mismatched stream_epoch refused without growing memory.
+    let mut bad_epoch = chunks[1].clone();
+    bad_epoch.stream_epoch += 1;
+    assert_eq!(
+        r.push(bad_epoch),
         Err(ProtocolValidationError::IdentityConflict(
             "conversation_full.chunk_header"
         ))
@@ -1248,6 +1394,8 @@ fn conversation_full_reassembler_enforces_chunk_byte_and_block_limits() {
         has_conversation_form: true,
         blocks: c0_blocks,
         status: None,
+        stream_epoch: 7,
+        agent_sent_files: Vec::new(),
     };
     let c1 = ConversationFull {
         node_id: "n1".into(),
@@ -1263,6 +1411,8 @@ fn conversation_full_reassembler_enforces_chunk_byte_and_block_limits() {
             ..Default::default()
         }],
         status: None,
+        stream_epoch: 7,
+        agent_sent_files: Vec::new(),
     };
     assert!(block_limit.push(c0).expect("chunk 0").is_none());
     let blocks_before = block_limit.buffered_blocks();
@@ -1275,4 +1425,145 @@ fn conversation_full_reassembler_enforces_chunk_byte_and_block_limits() {
         ))
     );
     assert_eq!(block_limit.buffered_blocks(), blocks_before);
+}
+
+#[test]
+fn conversation_agent_sent_files_roundtrip_and_chunk_spill() {
+    // Multi-chunk full document carries agent_sent_files on the final chunk and reassembles identically.
+    let chunk_text = "x".repeat(120_000);
+    let doc = ConversationDocument {
+        has_conversation_form: true,
+        blocks: (1..=6u64)
+            .map(|id| Block {
+                id: BlockId::new(id),
+                body: BlockBody::Agent(vec![Node::Paragraph(vec![plain_inline(&chunk_text)])]),
+            })
+            .collect(),
+        status: Some(StatusLine { text: "Done".into() }),
+        revision: 4,
+        agent_sent_files: vec![
+            AssetRef::new("/home/demo/out/chart.png"),
+            AssetRef::new("~/work/out/report.webp"),
+        ],
+    };
+    let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 9, &doc).expect("pack");
+    assert!(chunks.len() >= 2);
+    for (idx, chunk) in chunks.iter().enumerate() {
+        if idx + 1 == chunks.len() {
+            assert_eq!(chunk.agent_sent_files.len(), 2);
+        } else {
+            assert!(chunk.agent_sent_files.is_empty());
+        }
+    }
+    let mut reassembler = ConversationFullReassembler::new();
+    let mut completed = None;
+    for chunk in chunks {
+        completed = reassembler.push(chunk).expect("push");
+    }
+    assert_eq!(completed.as_ref(), Some(&doc));
+
+    // Full document where agent_sent_files does not fit alongside the last block chunk spills to a trailing chunk.
+    let max_sent: Vec<AssetRef> = (0..DocumentLimits::MAX_EMBEDS_PER_DOCUMENT)
+        .map(|i| AssetRef::new(format!("/home/demo/out/{:04}-{}.png", i, "p".repeat(480))))
+        .collect();
+    let big_block_text = "b".repeat(250_000);
+    let spill_doc = ConversationDocument {
+        has_conversation_form: true,
+        blocks: vec![
+            Block {
+                id: BlockId::new(1),
+                body: BlockBody::Agent(vec![Node::Paragraph(vec![plain_inline(&big_block_text)])]),
+            },
+            Block {
+                id: BlockId::new(2),
+                body: BlockBody::Agent(vec![Node::Paragraph(vec![plain_inline(&big_block_text)])]),
+            },
+        ],
+        status: Some(StatusLine { text: "Ready".into() }),
+        revision: 8,
+        agent_sent_files: max_sent,
+    };
+    let spill_chunks = conversation_full_chunks_from_document("n1", "p1", 0, 9, &spill_doc).expect("spill pack");
+    assert!(spill_chunks.len() >= 2);
+    let mut spill_reassembler = ConversationFullReassembler::new();
+    let mut spill_done = None;
+    for chunk in spill_chunks {
+        spill_done = spill_reassembler.push(chunk).expect("spill push");
+    }
+    assert_eq!(spill_done.as_ref(), Some(&spill_doc));
+}
+
+#[test]
+fn conversation_agent_sent_files_limits_and_sanitization() {
+    let delta_with_files = |files: Vec<String>| {
+        EnvelopePayload::ConversationDelta(ConversationDelta {
+            node_id: "n1".into(),
+            panel_id: "p1".into(),
+            subscriber_id: 0,
+            base_revision: 1,
+            revision: 2,
+            removed_block_ids: Vec::new(),
+            upsert_blocks: Vec::new(),
+            status: None,
+            stream_epoch: 7,
+            agent_sent_files: Some(ConversationAgentSentFiles { files }),
+        })
+    };
+
+    // 1. Non-final chunk carrying agent_sent_files is rejected.
+    let mut non_final = base_full();
+    non_final.chunk_count = 2;
+    non_final.chunk_index = 0;
+    non_final.agent_sent_files = vec!["out/a.png".into()];
+    assert_invalid(
+        EnvelopePayload::ConversationFull(non_final),
+        "non-final full chunk with agent_sent_files",
+    );
+
+    // 2. Count limit (MAX_EMBEDS_PER_DOCUMENT + 1) rejected on both full and delta.
+    let too_many: Vec<String> = (0..=DocumentLimits::MAX_EMBEDS_PER_DOCUMENT)
+        .map(|i| format!("out/f-{i}.png"))
+        .collect();
+    let mut over_full = base_full();
+    over_full.agent_sent_files = too_many.clone();
+    assert_invalid(
+        EnvelopePayload::ConversationFull(over_full),
+        "full agent_sent_files over max count",
+    );
+    assert_invalid(delta_with_files(too_many), "delta agent_sent_files over max count");
+
+    // 3. Length limit (MAX_ASSET_REF_BYTES + 1) rejected on both full and delta.
+    let too_long = "a".repeat(DocumentLimits::MAX_ASSET_REF_BYTES + 1);
+    let mut long_full = base_full();
+    long_full.agent_sent_files = vec![too_long.clone()];
+    assert_invalid(
+        EnvelopePayload::ConversationFull(long_full),
+        "full agent_sent_file over max bytes",
+    );
+    assert_invalid(delta_with_files(vec![too_long]), "delta agent_sent_file over max bytes");
+
+    // 4. Empty, control, bidi, line-separator, invisible, URL, and UNC entries rejected on both full and delta.
+    for bad in [
+        "",
+        "out/a\0.png",
+        "out/a\n.png",
+        "out/a\u{202E}gnp.exe",
+        "out/a\u{2028}.png",
+        "out/a\u{200B}.png",
+        "out/a\u{FEFF}.png",
+        "https://example.com/a.png",
+        "file:///etc/passwd",
+        "//server/share/a.png",
+    ] {
+        let mut bad_full = base_full();
+        bad_full.agent_sent_files = vec![bad.into()];
+        assert_invalid(
+            EnvelopePayload::ConversationFull(bad_full),
+            &format!("full bad agent_sent_file {bad:?}"),
+        );
+        assert_invalid(
+            delta_with_files(vec![bad.into()]),
+            &format!("delta bad agent_sent_file {bad:?}"),
+        );
+    }
 }

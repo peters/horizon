@@ -5,9 +5,10 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CAPABILITY_CONVERSATION_V1, CONVERSATION_CONTROL_RATE_WINDOW_SECS, ConversationDelta, ConversationFallback,
-    ConversationFallbackReason, ConversationFull, ConversationResync, ConversationSubscribe, ConversationUnsubscribe,
-    EnvelopePayload, MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW, MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, SyncEnvelope,
+    CONVERSATION_CONTROL_RATE_WINDOW_SECS, ConversationDelta, ConversationFallback, ConversationFallbackReason,
+    ConversationFull, ConversationResync, ConversationSubscribe, ConversationUnsubscribe, EnvelopePayload,
+    MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW, MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, SyncEnvelope,
+    has_conversation_epoch_capabilities,
 };
 
 use self::outbound::{ConversationOutboundQueue, PanelKey};
@@ -16,6 +17,7 @@ use crate::server::HubState;
 
 #[derive(Clone, Copy, Default)]
 struct SubscriptionEntry {
+    stream_epoch: u64,
     last_revision: u64,
     needs_home_subscribe: bool,
 }
@@ -31,9 +33,31 @@ pub(crate) struct ConversationRelayState {
     rate_windows: HashMap<String, VecDeque<Instant>>,
     pending_unsubscribes: VecDeque<(String, String, u64)>,
     pending_unsub_set: HashSet<(String, String, u64)>,
+    #[cfg(any(test, feature = "test-support"))]
+    received_frames: usize,
+    #[cfg(any(test, feature = "test-support"))]
+    received_home_frames: usize,
 }
 
 impl ConversationRelayState {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn record_inbound_frame(&mut self, from_home: bool) {
+        self.received_frames = self.received_frames.saturating_add(1);
+        if from_home {
+            self.received_home_frames = self.received_home_frames.saturating_add(1);
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn received_frame_count(&self) -> usize {
+        self.received_frames
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn received_home_frame_count(&self) -> usize {
+        self.received_home_frames
+    }
+
     pub(crate) fn device_subscription_count(&self, device_id: &str) -> usize {
         self.subscriptions_per_device.get(device_id).copied().unwrap_or(0)
     }
@@ -129,8 +153,9 @@ impl ConversationSlotState {
 
     pub(crate) fn drain_outbound(&mut self, max: usize, out: &mut Vec<SyncEnvelope>) {
         let delivered = self.outbound.drain_outbound(max, out);
-        for (key, rev) in delivered {
+        for (key, epoch, rev) in delivered {
             if let Some(entry) = self.subscriptions.get_mut(&key) {
+                entry.stream_epoch = epoch;
                 entry.last_revision = rev;
             }
         }
@@ -145,7 +170,7 @@ impl ConversationSlotState {
 fn node_supports_conversation(st: &HubState, node_id: &str) -> Option<u64> {
     let &conn_id = st.active_node_conn.get(node_id)?;
     let slot = st.sessions.get(&conn_id)?;
-    if slot.disconnect.load(Ordering::Acquire) || !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1) {
+    if slot.disconnect.load(Ordering::Acquire) || !has_conversation_epoch_capabilities(&slot.capabilities) {
         return None;
     }
     Some(conn_id)
@@ -161,6 +186,10 @@ fn push_fallback_to_client(
 ) {
     if let Some(slot) = st.sessions.get_mut(&cid) {
         let key = (node_id.clone(), panel_id.clone());
+        if let Some(entry) = slot.conversation.subscriptions.get_mut(&key) {
+            entry.stream_epoch = 0;
+            entry.last_revision = 0;
+        }
         slot.conversation.outbound.enqueue_fallback(
             key,
             ConversationFallback {
@@ -168,6 +197,7 @@ fn push_fallback_to_client(
                 panel_id,
                 subscriber_id: 0,
                 reason: reason as i32,
+                stream_epoch: 0,
             },
             guaranteed,
         );
@@ -200,7 +230,7 @@ pub(crate) fn flush_pending_resyncs_for_session(st: &mut HubState, cid: u64) {
         };
         if slot.node_id.is_some()
             || slot.disconnect.load(Ordering::Acquire)
-            || !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1)
+            || !has_conversation_epoch_capabilities(&slot.capabilities)
             || !slot.conversation.outbound.has_pending_resyncs()
             || !slot.conversation.outbound.has_resync_headroom()
         {
@@ -224,11 +254,13 @@ pub(crate) fn flush_pending_resyncs_for_session(st: &mut HubState, cid: u64) {
                 panel_id: key.1.clone(),
                 last_revision: 0,
                 subscriber_id: cid,
+                stream_epoch: 0,
             }))
         });
         if queued && let Some(slot) = st.sessions.get_mut(&cid) {
             slot.conversation.outbound.mark_resync_sent(&key);
             if let Some(entry) = slot.conversation.subscriptions.get_mut(&key) {
+                entry.stream_epoch = 0;
                 entry.last_revision = 0;
             }
         }
@@ -268,27 +300,28 @@ pub(crate) fn flush_pending_node_control(st: &mut HubState, node_id: &str) {
     st.conversations.pending_unsubscribes = deferred_remaining;
 
     // 2. Flush any deferred ConversationSubscribe entries for this node.
-    let mut pending_subs: Vec<(u64, PanelKey, u64)> = Vec::new();
+    let mut pending_subs: Vec<(u64, PanelKey, u64, u64)> = Vec::new();
     for (&cid, slot) in &st.sessions {
         if slot.node_id.is_some()
             || slot.disconnect.load(Ordering::Acquire)
-            || !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1)
+            || !has_conversation_epoch_capabilities(&slot.capabilities)
         {
             continue;
         }
         for (key, entry) in &slot.conversation.subscriptions {
             if key.0 == node_id && entry.needs_home_subscribe {
-                pending_subs.push((cid, key.clone(), entry.last_revision));
+                pending_subs.push((cid, key.clone(), entry.stream_epoch, entry.last_revision));
             }
         }
     }
-    for (cid, key, last_revision) in pending_subs {
+    for (cid, key, stream_epoch, last_revision) in pending_subs {
         let queued = st.sessions.get_mut(&target_conn).is_some_and(|node_slot| {
             node_slot.try_push_control(EnvelopePayload::ConversationSubscribe(ConversationSubscribe {
                 node_id: key.0.clone(),
                 panel_id: key.1.clone(),
                 last_revision,
                 subscriber_id: cid,
+                stream_epoch,
             }))
         });
         if queued {
@@ -336,6 +369,8 @@ pub(crate) fn handle_conversation_subscribe(
     mut sub: ConversationSubscribe,
     now: Instant,
 ) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    st.conversations.record_inbound_frame(false);
     let key = (sub.node_id.clone(), sub.panel_id.clone());
     let (dev_id, is_existing) = {
         let Some(slot) = st.sessions.get(&cid) else {
@@ -344,7 +379,7 @@ pub(crate) fn handle_conversation_subscribe(
         if slot.node_id.is_some() {
             return false;
         }
-        if !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1) {
+        if !has_conversation_epoch_capabilities(&slot.capabilities) {
             return true;
         }
         (
@@ -401,6 +436,7 @@ pub(crate) fn handle_conversation_subscribe(
         slot.conversation.subscriptions.insert(
             key,
             SubscriptionEntry {
+                stream_epoch: sub.stream_epoch,
                 last_revision: sub.last_revision,
                 needs_home_subscribe,
             },
@@ -415,6 +451,8 @@ pub(crate) fn handle_conversation_unsubscribe(
     unsub: ConversationUnsubscribe,
     now: Instant,
 ) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    st.conversations.record_inbound_frame(false);
     let key = (unsub.node_id.clone(), unsub.panel_id.clone());
     let dev_id = {
         let Some(slot) = st.sessions.get(&cid) else {
@@ -447,6 +485,8 @@ pub(crate) fn handle_conversation_resync(
     mut resync: ConversationResync,
     now: Instant,
 ) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    st.conversations.record_inbound_frame(false);
     let key = (resync.node_id.clone(), resync.panel_id.clone());
     let dev_id = {
         let Some(slot) = st.sessions.get(&cid) else {
@@ -455,7 +495,7 @@ pub(crate) fn handle_conversation_resync(
         if slot.node_id.is_some() {
             return false;
         }
-        if !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1) {
+        if !has_conversation_epoch_capabilities(&slot.capabilities) {
             return true;
         }
         slot.device_id.clone()
@@ -465,6 +505,7 @@ pub(crate) fn handle_conversation_resync(
     }
     let subscribed = if let Some(slot) = st.sessions.get_mut(&cid) {
         if let Some(entry) = slot.conversation.subscriptions.get_mut(&key) {
+            entry.stream_epoch = resync.stream_epoch;
             entry.last_revision = resync.last_revision;
             slot.conversation.outbound.drop_panel(&key);
             true
@@ -501,6 +542,8 @@ pub(crate) fn handle_conversation_resync(
 }
 
 pub(crate) fn handle_conversation_full(st: &mut HubState, owned: Option<&str>, mut msg: ConversationFull) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    st.conversations.record_inbound_frame(owned.is_some());
     if owned != Some(msg.node_id.as_str()) {
         return false;
     }
@@ -514,7 +557,7 @@ pub(crate) fn handle_conversation_full(st: &mut HubState, owned: Option<&str>, m
             return true;
         };
         if slot.disconnect.load(Ordering::Acquire)
-            || !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1)
+            || !has_conversation_epoch_capabilities(&slot.capabilities)
             || !slot.conversation.subscriptions.contains_key(&key)
         {
             return true;
@@ -522,6 +565,7 @@ pub(crate) fn handle_conversation_full(st: &mut HubState, owned: Option<&str>, m
         msg.subscriber_id = 0;
         let resync = slot.conversation.outbound.enqueue_full(&key, msg);
         if resync && let Some(entry) = slot.conversation.subscriptions.get_mut(&key) {
+            entry.stream_epoch = 0;
             entry.last_revision = 0;
         }
         slot.wake();
@@ -534,6 +578,8 @@ pub(crate) fn handle_conversation_full(st: &mut HubState, owned: Option<&str>, m
 }
 
 pub(crate) fn handle_conversation_delta(st: &mut HubState, owned: Option<&str>, mut msg: ConversationDelta) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    st.conversations.record_inbound_frame(owned.is_some());
     if owned != Some(msg.node_id.as_str()) {
         return false;
     }
@@ -547,7 +593,7 @@ pub(crate) fn handle_conversation_delta(st: &mut HubState, owned: Option<&str>, 
             return true;
         };
         if slot.disconnect.load(Ordering::Acquire)
-            || !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1)
+            || !has_conversation_epoch_capabilities(&slot.capabilities)
             || !slot.conversation.subscriptions.contains_key(&key)
         {
             return true;
@@ -555,6 +601,7 @@ pub(crate) fn handle_conversation_delta(st: &mut HubState, owned: Option<&str>, 
         msg.subscriber_id = 0;
         let resync = slot.conversation.outbound.enqueue_delta(&key, msg);
         if resync && let Some(entry) = slot.conversation.subscriptions.get_mut(&key) {
+            entry.stream_epoch = 0;
             entry.last_revision = 0;
         }
         slot.wake();
@@ -571,6 +618,8 @@ pub(crate) fn handle_conversation_fallback(
     owned: Option<&str>,
     mut msg: ConversationFallback,
 ) -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    st.conversations.record_inbound_frame(owned.is_some());
     if owned != Some(msg.node_id.as_str()) {
         return false;
     }
@@ -580,29 +629,33 @@ pub(crate) fn handle_conversation_fallback(
         return true;
     };
     if slot.disconnect.load(Ordering::Acquire)
-        || !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1)
+        || !has_conversation_epoch_capabilities(&slot.capabilities)
         || !slot.conversation.subscriptions.contains_key(&key)
     {
         return true;
     }
     msg.subscriber_id = 0;
+    if let Some(entry) = slot.conversation.subscriptions.get_mut(&key) {
+        entry.stream_epoch = 0;
+        entry.last_revision = 0;
+    }
     slot.conversation.outbound.enqueue_fallback(key, msg, true);
     slot.wake();
     true
 }
 
 pub(crate) fn sync_node_conversation_subscriptions(st: &mut HubState, node_id: &str) {
-    let mut active: Vec<(u64, String, u64)> = Vec::new();
+    let mut active: Vec<(u64, String, u64, u64)> = Vec::new();
     for (&cid, slot) in &st.sessions {
         if slot.node_id.is_some()
             || slot.disconnect.load(Ordering::Acquire)
-            || !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1)
+            || !has_conversation_epoch_capabilities(&slot.capabilities)
         {
             continue;
         }
         for ((nid, pid), entry) in &slot.conversation.subscriptions {
             if nid == node_id {
-                active.push((cid, pid.clone(), entry.last_revision));
+                active.push((cid, pid.clone(), entry.stream_epoch, entry.last_revision));
             }
         }
     }
@@ -610,13 +663,14 @@ pub(crate) fn sync_node_conversation_subscriptions(st: &mut HubState, node_id: &
         return;
     }
     if let Some(node_cid) = node_supports_conversation(st, node_id) {
-        for (cid, panel_id, last_revision) in active {
+        for (cid, panel_id, stream_epoch, last_revision) in active {
             let queued = st.sessions.get_mut(&node_cid).is_some_and(|node_slot| {
                 node_slot.try_push_control(EnvelopePayload::ConversationSubscribe(ConversationSubscribe {
                     node_id: node_id.to_owned(),
                     panel_id: panel_id.clone(),
                     last_revision,
                     subscriber_id: cid,
+                    stream_epoch,
                 }))
             });
             if let Some(slot) = st.sessions.get_mut(&cid)
@@ -626,7 +680,7 @@ pub(crate) fn sync_node_conversation_subscriptions(st: &mut HubState, node_id: &
             }
         }
     } else {
-        for (cid, panel_id, _) in active {
+        for (cid, panel_id, _, _) in active {
             push_fallback_to_client(
                 st,
                 cid,
@@ -648,6 +702,7 @@ pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
         let reset_keys = slot.conversation.outbound.on_node_disconnect(node_id);
         for key in reset_keys {
             if let Some(entry) = slot.conversation.subscriptions.get_mut(&key) {
+                entry.stream_epoch = 0;
                 entry.last_revision = 0;
             }
         }

@@ -1,0 +1,508 @@
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant};
+
+use horizon_sync_protocol::{
+    ConversationDelta, ConversationFallback, ConversationFallbackReason, ConversationFull, ConversationResync,
+    ConversationSubscribe, ConversationUnsubscribe, EnvelopePayload, MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE,
+    PanelRef, conversation_usable_on_connection, validate_sync_id,
+};
+
+use super::{PanelKey, SubRun, SyncSubscriber, send_payload};
+use crate::sync::conversation::{DeltaApplyOutcome, RemoteConversationSnapshot, RemoteConversationState};
+
+/// Initial backoff before retrying an unanswered `ConversationResync` for a panel.
+pub const CONVERSATION_RESYNC_INITIAL_BACKOFF: Duration = Duration::from_secs(1);
+
+/// Maximum backoff between retries of an unanswered `ConversationResync` for a panel.
+pub const CONVERSATION_RESYNC_MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+/// Maximum total `ConversationResync` attempts sent per gap episode before waiting for a
+/// fresh full document, fallback, or reconnect.
+pub const CONVERSATION_RESYNC_MAX_RETRIES: u32 = 5;
+
+#[derive(Clone, Copy, Debug)]
+struct ResyncWaitState {
+    stream_epoch: u64,
+    last_revision: u64,
+    attempts: u32,
+    next_retry_at: Instant,
+}
+
+fn resync_backoff_for_attempt(attempt: u32) -> Duration {
+    let shift = attempt.saturating_sub(1).min(16);
+    CONVERSATION_RESYNC_INITIAL_BACKOFF
+        .saturating_mul(1u32 << shift)
+        .min(CONVERSATION_RESYNC_MAX_BACKOFF)
+}
+
+fn merge_resync_base(existing: (u64, u64), incoming: (u64, u64)) -> (u64, u64) {
+    if existing.0 == 0 || incoming.0 == 0 || existing.0 != incoming.0 {
+        (0, 0)
+    } else {
+        (existing.0, existing.1.min(incoming.1))
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ConversationSubState {
+    hub_supported: bool,
+    desired: Vec<PanelRef>,
+    sent: HashSet<PanelKey>,
+    dirty: bool,
+    states: HashMap<PanelKey, RemoteConversationState>,
+    /// Deduplicated per-panel resync queue (`key -> (stream_epoch, last_revision)`), strictly
+    /// bounded by `MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE` so one noisy panel can never evict another.
+    pending_resyncs: HashMap<PanelKey, (u64, u64)>,
+    resync_order: VecDeque<PanelKey>,
+    /// Per-panel in-flight resync backoff tracker so each gap asks ONCE and waits.
+    in_flight_resyncs: HashMap<PanelKey, ResyncWaitState>,
+}
+
+impl ConversationSubState {
+    pub(super) fn hub_supported(&self) -> bool {
+        self.hub_supported
+    }
+
+    pub(super) fn has_pending_outbound(&self, now: Instant) -> bool {
+        self.hub_supported
+            && (self.dirty
+                || !self.resync_order.is_empty()
+                || self
+                    .in_flight_resyncs
+                    .values()
+                    .any(|w| w.attempts < CONVERSATION_RESYNC_MAX_RETRIES && now >= w.next_retry_at))
+    }
+
+    pub(super) fn next_resync_wait(&self, now: Instant) -> Option<Duration> {
+        if !self.hub_supported {
+            return None;
+        }
+        self.in_flight_resyncs
+            .values()
+            .filter(|w| w.attempts < CONVERSATION_RESYNC_MAX_RETRIES)
+            .map(|w| w.next_retry_at.saturating_duration_since(now))
+            .min()
+    }
+
+    pub(super) fn connected(&mut self, local_enabled: bool, caps: &[String], store_changed: bool) {
+        self.hub_supported = conversation_usable_on_connection(local_enabled, caps);
+        self.sent.clear();
+        self.clear_pending_resyncs();
+        if store_changed {
+            self.states.clear();
+        }
+        self.dirty = self.hub_supported && !self.desired.is_empty();
+    }
+
+    pub(super) fn disconnected(&mut self) {
+        self.hub_supported = false;
+        self.sent.clear();
+        self.clear_pending_resyncs();
+    }
+
+    pub(super) fn set_desired(&mut self, clean: Vec<PanelRef>) -> bool {
+        if self.desired == clean {
+            return false;
+        }
+        let wanted: HashSet<PanelKey> = clean.iter().map(|r| (r.node_id.clone(), r.panel_id.clone())).collect();
+        self.states.retain(|k, _| wanted.contains(k));
+        self.pending_resyncs.retain(|k, _| wanted.contains(k));
+        self.resync_order.retain(|k| wanted.contains(k));
+        self.in_flight_resyncs.retain(|k, _| wanted.contains(k));
+        self.desired = clean;
+        self.dirty = true;
+        true
+    }
+
+    pub(super) fn take_outbound(&mut self, now: Instant) -> Vec<EnvelopePayload> {
+        if !self.hub_supported {
+            self.dirty = false;
+            self.clear_pending_resyncs();
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        if std::mem::take(&mut self.dirty) {
+            let wanted: HashSet<PanelKey> = self
+                .desired
+                .iter()
+                .map(|r| (r.node_id.clone(), r.panel_id.clone()))
+                .collect();
+            let removed: Vec<PanelKey> = self.sent.iter().filter(|k| !wanted.contains(*k)).cloned().collect();
+            for key in removed {
+                self.sent.remove(&key);
+                self.clear_panel_resync(&key);
+                out.push(EnvelopePayload::ConversationUnsubscribe(ConversationUnsubscribe {
+                    node_id: key.0,
+                    panel_id: key.1,
+                    subscriber_id: 0,
+                }));
+            }
+            for r in &self.desired {
+                let key = (r.node_id.clone(), r.panel_id.clone());
+                if self.sent.insert(key.clone()) {
+                    let state = self.states.entry(key).or_default();
+                    let stream_epoch = state.stream_epoch();
+                    let last_revision = state.last_revision();
+                    out.push(EnvelopePayload::ConversationSubscribe(ConversationSubscribe {
+                        node_id: r.node_id.clone(),
+                        panel_id: r.panel_id.clone(),
+                        last_revision,
+                        subscriber_id: 0,
+                        stream_epoch,
+                    }));
+                }
+            }
+        }
+        self.promote_due_resync_retries(now);
+        while let Some(key) = self.resync_order.pop_front() {
+            if let Some((stream_epoch, last_revision)) = self.pending_resyncs.remove(&key) {
+                out.push(EnvelopePayload::ConversationResync(ConversationResync {
+                    node_id: key.0,
+                    panel_id: key.1,
+                    last_revision,
+                    subscriber_id: 0,
+                    stream_epoch,
+                }));
+            }
+        }
+        out
+    }
+
+    fn promote_due_resync_retries(&mut self, now: Instant) {
+        let mut due_keys: Vec<PanelKey> = self
+            .in_flight_resyncs
+            .iter()
+            .filter_map(|(k, w)| {
+                (w.attempts < CONVERSATION_RESYNC_MAX_RETRIES
+                    && now >= w.next_retry_at
+                    && !self.pending_resyncs.contains_key(k))
+                .then_some(k.clone())
+            })
+            .collect();
+        due_keys.sort();
+        for key in due_keys {
+            if self.pending_resyncs.len() >= MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE {
+                break;
+            }
+            if let Some(wait) = self.in_flight_resyncs.get_mut(&key) {
+                wait.attempts = wait.attempts.saturating_add(1);
+                wait.next_retry_at = now + resync_backoff_for_attempt(wait.attempts);
+                self.pending_resyncs
+                    .insert(key.clone(), (wait.stream_epoch, wait.last_revision));
+                self.resync_order.push_back(key);
+            }
+        }
+    }
+
+    fn clear_pending_resyncs(&mut self) {
+        self.pending_resyncs.clear();
+        self.resync_order.clear();
+        self.in_flight_resyncs.clear();
+    }
+
+    fn clear_panel_resync(&mut self, key: &PanelKey) {
+        if self.pending_resyncs.remove(key).is_some() {
+            self.resync_order.retain(|k| k != key);
+        }
+        self.in_flight_resyncs.remove(key);
+    }
+
+    fn queue_resync(&mut self, key: PanelKey, stream_epoch: u64, last_revision: u64, now: Instant) {
+        let incoming = (stream_epoch, last_revision);
+        if let Some(existing) = self.pending_resyncs.get_mut(&key) {
+            *existing = merge_resync_base(*existing, incoming);
+            if let Some(wait) = self.in_flight_resyncs.get_mut(&key) {
+                (wait.stream_epoch, wait.last_revision) = *existing;
+            }
+            return;
+        }
+        if let Some(wait) = self.in_flight_resyncs.get_mut(&key) {
+            let merged = merge_resync_base((wait.stream_epoch, wait.last_revision), incoming);
+            wait.stream_epoch = merged.0;
+            wait.last_revision = merged.1;
+            return;
+        }
+        if self.pending_resyncs.len() >= MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE
+            || self.in_flight_resyncs.len() >= MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE
+        {
+            return;
+        }
+        self.in_flight_resyncs.insert(
+            key.clone(),
+            ResyncWaitState {
+                stream_epoch,
+                last_revision,
+                attempts: 1,
+                next_retry_at: now + resync_backoff_for_attempt(1),
+            },
+        );
+        self.pending_resyncs.insert(key.clone(), incoming);
+        self.resync_order.push_back(key);
+    }
+
+    pub(super) fn apply_full(&mut self, msg: ConversationFull, now: Instant) {
+        let key = (msg.node_id.clone(), msg.panel_id.clone());
+        if !self.sent.contains(&key) {
+            return;
+        }
+        let entry = self.states.entry(key.clone()).or_default();
+        match entry.apply_full(msg) {
+            Ok(true) => self.clear_panel_resync(&key),
+            Ok(false) => {}
+            Err(_) => {
+                self.queue_resync(key, 0, 0, now);
+            }
+        }
+    }
+
+    pub(super) fn apply_delta(&mut self, msg: ConversationDelta, now: Instant) {
+        let key = (msg.node_id.clone(), msg.panel_id.clone());
+        if !self.sent.contains(&key) {
+            return;
+        }
+        let entry = self.states.entry(key.clone()).or_default();
+        match entry.apply_delta(msg) {
+            Ok(DeltaApplyOutcome::NeedsResync {
+                stream_epoch,
+                last_revision,
+            }) => {
+                self.queue_resync(key, stream_epoch, last_revision, now);
+            }
+            Err(_) => {
+                self.queue_resync(key, 0, 0, now);
+            }
+            Ok(DeltaApplyOutcome::Applied) => self.clear_panel_resync(&key),
+            Ok(DeltaApplyOutcome::Duplicate) => {}
+        }
+    }
+
+    pub(super) fn apply_fallback(&mut self, msg: &ConversationFallback) {
+        let key = (msg.node_id.clone(), msg.panel_id.clone());
+        if !self.sent.contains(&key) {
+            return;
+        }
+        let reason =
+            ConversationFallbackReason::try_from(msg.reason).unwrap_or(ConversationFallbackReason::Unavailable);
+        self.states.entry(key.clone()).or_default().apply_fallback(reason);
+        self.clear_panel_resync(&key);
+    }
+
+    pub(super) fn snapshot(&self, node_id: &str, panel_id: &str) -> Option<RemoteConversationSnapshot> {
+        self.states
+            .get(&(node_id.to_owned(), panel_id.to_owned()))
+            .map(RemoteConversationState::snapshot)
+    }
+}
+
+impl SyncSubscriber {
+    /// Whether conversation streaming is usable on the current connection (local feature enabled and
+    /// the hub advertised both `conversation-v1` and `conversation-epoch-v1` in `Welcome`).
+    #[must_use]
+    pub fn hub_supports_conversation(&self) -> bool {
+        self.0.lock().conversation.hub_supported()
+    }
+
+    /// Replace the active set of remote panels subscribed for `conversation-v1` updates.
+    pub fn set_conversation_subscriptions(&self, panels: Vec<PanelRef>) {
+        let cap = MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE;
+        let (mut seen, mut clean) = (HashSet::with_capacity(panels.len().min(cap)), Vec::new());
+        for r in panels {
+            if clean.len() >= cap {
+                break;
+            }
+            let valid = validate_sync_id(&r.node_id, "id").is_ok() && validate_sync_id(&r.panel_id, "id").is_ok();
+            if valid && seen.insert((r.node_id.clone(), r.panel_id.clone())) {
+                clean.push(r);
+            }
+        }
+        let mut st = self.0.lock();
+        if st.conversation.set_desired(clean) {
+            self.0.wake(st);
+        }
+    }
+
+    /// Snapshot of the synchronized conversation state for `(node_id, panel_id)`, if subscribed.
+    #[must_use]
+    pub fn remote_conversation(&self, node_id: &str, panel_id: &str) -> Option<RemoteConversationSnapshot> {
+        self.0.lock().conversation.snapshot(node_id, panel_id)
+    }
+}
+
+pub(super) fn flush_conversation_outbound(ctx: &mut SubRun<'_>) -> (bool, bool) {
+    let payloads = ctx.2.lock().conversation.take_outbound(Instant::now());
+    if payloads.is_empty() {
+        return (true, false);
+    }
+    for payload in payloads {
+        if send_payload(ctx.0, payload).is_err() {
+            return (false, true);
+        }
+    }
+    (true, true)
+}
+
+pub(super) fn apply_conversation_full(ctx: &mut SubRun<'_>, msg: ConversationFull) -> bool {
+    ctx.2.lock().conversation.apply_full(msg, Instant::now());
+    true
+}
+
+pub(super) fn apply_conversation_delta(ctx: &mut SubRun<'_>, msg: ConversationDelta) -> bool {
+    ctx.2.lock().conversation.apply_delta(msg, Instant::now());
+    true
+}
+
+pub(super) fn apply_conversation_fallback(ctx: &mut SubRun<'_>, msg: &ConversationFallback) -> bool {
+    ctx.2.lock().conversation.apply_fallback(msg);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use horizon_sync_protocol::{CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_V1};
+
+    use super::*;
+
+    #[test]
+    fn old_hub_without_capability_never_emits_conversation_frames() {
+        let now = Instant::now();
+        let mut st = ConversationSubState::default();
+        assert!(st.set_desired(vec![PanelRef {
+            node_id: "node-home".into(),
+            panel_id: "pa-1".into(),
+        }]));
+
+        // 1. Hub omits both conversation tokens.
+        st.connected(true, &["line_log_v2".into(), "paged_scrollback_v2".into()], false);
+        assert!(!st.hub_supported());
+        assert!(!st.has_pending_outbound(now));
+        assert!(st.take_outbound(now).is_empty());
+
+        // 2. Deployed pre-epoch hub advertises only `conversation-v1` (no `conversation-epoch-v1`).
+        st.disconnected();
+        st.connected(true, &[CAPABILITY_CONVERSATION_V1.into()], false);
+        assert!(!st.hub_supported());
+        assert!(!st.has_pending_outbound(now));
+        assert!(st.take_outbound(now).is_empty());
+
+        // 3. Hub has both tokens, but local peer has conversation disabled.
+        st.disconnected();
+        st.connected(
+            false,
+            &[
+                CAPABILITY_CONVERSATION_V1.into(),
+                CAPABILITY_CONVERSATION_EPOCH_V1.into(),
+            ],
+            false,
+        );
+        assert!(!st.hub_supported());
+        assert!(!st.has_pending_outbound(now));
+        assert!(st.take_outbound(now).is_empty());
+
+        // 4. Reconnect to an upgraded hub advertising BOTH tokens with local peer enabled: subscribe is emitted.
+        st.disconnected();
+        st.connected(
+            true,
+            &[
+                CAPABILITY_CONVERSATION_V1.into(),
+                CAPABILITY_CONVERSATION_EPOCH_V1.into(),
+            ],
+            false,
+        );
+        assert!(st.hub_supported());
+        assert!(st.has_pending_outbound(now));
+        let out = st.take_outbound(now);
+        assert_eq!(out.len(), 1);
+        assert!(matches!(
+            &out[0],
+            EnvelopePayload::ConversationSubscribe(sub)
+                if sub.node_id == "node-home"
+                    && sub.panel_id == "pa-1"
+                    && sub.stream_epoch == 0
+                    && sub.last_revision == 0
+        ));
+    }
+
+    #[test]
+    fn noisy_panel_resyncs_deduplicate_and_never_evict_other_panels() {
+        let mut now = Instant::now();
+        let mut st = ConversationSubState::default();
+        st.connected(
+            true,
+            &[
+                CAPABILITY_CONVERSATION_V1.into(),
+                CAPABILITY_CONVERSATION_EPOCH_V1.into(),
+            ],
+            false,
+        );
+        assert!(st.set_desired(vec![
+            PanelRef {
+                node_id: "node-home".into(),
+                panel_id: "quiet".into(),
+            },
+            PanelRef {
+                node_id: "node-home".into(),
+                panel_id: "noisy".into(),
+            },
+        ]));
+        let _ = st.take_outbound(now);
+
+        let gap_delta = |panel_id: &str, base_revision: u64, revision: u64| ConversationDelta {
+            node_id: "node-home".into(),
+            panel_id: panel_id.into(),
+            subscriber_id: 0,
+            base_revision,
+            revision,
+            removed_block_ids: Vec::new(),
+            upsert_blocks: Vec::new(),
+            status: None,
+            stream_epoch: 10,
+            agent_sent_files: None,
+        };
+
+        // Trigger one resync on quiet panel, then 200 gap deltas on noisy panel.
+        st.apply_delta(gap_delta("quiet", 5, 6), now);
+        for rev in 1..=200u64 {
+            st.apply_delta(gap_delta("noisy", rev, rev + 1), now);
+        }
+
+        let out = st.take_outbound(now);
+        assert_eq!(out.len(), 2, "each panel gets exactly one deduplicated resync");
+        assert!(out.iter().any(|p| matches!(
+            p,
+            EnvelopePayload::ConversationResync(r) if r.panel_id == "quiet"
+        )));
+        assert!(out.iter().any(|p| matches!(
+            p,
+            EnvelopePayload::ConversationResync(r) if r.panel_id == "noisy"
+        )));
+
+        // Further gap deltas while waiting for the resync reply must NOT emit another resync immediately.
+        st.apply_delta(gap_delta("noisy", 300, 301), now);
+        assert!(
+            st.take_outbound(now).is_empty(),
+            "receiver must ask ONCE and wait before retrying"
+        );
+
+        // Bounded retry with exponential backoff up to CONVERSATION_RESYNC_MAX_RETRIES, then silent.
+        let mut total_sent = 1u32;
+        for attempt in 2..=CONVERSATION_RESYNC_MAX_RETRIES + 3 {
+            let step = resync_backoff_for_attempt(attempt - 1);
+            now += step;
+            let retry_out = st.take_outbound(now);
+            let noisy_retries = retry_out
+                .iter()
+                .filter(|p| matches!(p, EnvelopePayload::ConversationResync(r) if r.panel_id == "noisy"))
+                .count();
+            if attempt <= CONVERSATION_RESYNC_MAX_RETRIES {
+                assert_eq!(noisy_retries, 1, "attempt {attempt} must emit one backoff retry");
+                total_sent += 1;
+            } else {
+                assert_eq!(
+                    noisy_retries, 0,
+                    "retries must stop after CONVERSATION_RESYNC_MAX_RETRIES"
+                );
+            }
+        }
+        assert_eq!(total_sent, CONVERSATION_RESYNC_MAX_RETRIES);
+    }
+}

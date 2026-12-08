@@ -1,6 +1,9 @@
 use std::time::{Duration, Instant};
 
-use horizon_sync_protocol::{EnvelopePayload, LineLogBatch, Ping, ScreenSnapshot};
+use horizon_sync_protocol::{
+    ConversationSubscribe, EnvelopePayload, LineLogBatch, MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, Ping,
+    ScreenSnapshot, sanitize_label,
+};
 
 use super::super::device_video::{VideoCapabilities, video_capabilities_are_stale};
 use super::super::frame_pacing::{publisher_read_poll, read_wait};
@@ -102,6 +105,9 @@ fn next_poll_timeout(
     for entry in &ctx.rt.pending_prompt_submits {
         wait = wait.min(entry.due_at.saturating_duration_since(now));
     }
+    if let Some(due) = ctx.rt.held_inputs.next_wake() {
+        wait = wait.min(due.saturating_duration_since(now));
+    }
     if ctx.rt.browser_exporter.has_active_watchers()
         || ctx.rt.device_exporter.has_active_watchers()
         || ctx.rt.folder_lists.has_in_flight()
@@ -169,4 +175,54 @@ pub(super) fn collect_terminal_exports(
         }
     }
     (exports, next_wake)
+}
+
+pub(super) fn handle_conversation_subscribe(ctx: &mut SessionCtx<'_>, sub: &ConversationSubscribe) -> bool {
+    let cat = ctx.slot.catalog_lock().clone();
+    let panels = cat.as_ref().map_or_else(Vec::new, super::clamp_panels);
+    let immediate = ctx.rt.conversation.handle_subscribe(&ctx.cfg.node_id, sub, &panels);
+    immediate.into_iter().all(|p| send_payload(ctx.ws, p).is_ok())
+}
+
+pub(super) fn publish_conversation_step(
+    ctx: &mut SessionCtx<'_>,
+    panels: &[&SyncPanelRegistration],
+    now: Instant,
+    next_wake: &mut Option<Instant>,
+) -> bool {
+    if !ctx.rt.conversation_usable || !ctx.rt.conversation.has_active_subscriptions() {
+        return true;
+    }
+    let (convo_out, convo_wake) = ctx.rt.conversation.step(&ctx.cfg.node_id, panels, ctx.sync_wake, now);
+    for payload in convo_out {
+        if send_payload(ctx.ws, payload).is_err() {
+            return false;
+        }
+    }
+    if let Some(due) = convo_wake {
+        *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
+    }
+    true
+}
+
+pub(super) fn clean_or(raw: &str, fallback: &str) -> String {
+    let clean = sanitize_label(raw, MAX_LABEL_CHARS);
+    if clean.is_empty() { fallback.into() } else { clean }
+}
+
+pub(super) fn clamp_coord(val: f32) -> f32 {
+    let lim = MAX_COORDINATE_MAGNITUDE;
+    if !val.is_finite() {
+        return 0.0;
+    }
+    let clamped = val.clamp(-lim, lim);
+    if clamped == 0.0 { 0.0 } else { clamped }
+}
+
+pub(super) fn clamp_size(val: f32) -> f32 {
+    let lim = MAX_COORDINATE_MAGNITUDE;
+    if !val.is_finite() || val <= 0.0 {
+        return 0.0;
+    }
+    val.min(lim)
 }

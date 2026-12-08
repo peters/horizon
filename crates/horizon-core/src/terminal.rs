@@ -30,10 +30,10 @@ use alacritty_terminal::vte::ansi::Rgb;
 
 use crate::error::{Error, Result};
 
-pub use self::ansi_export::SyncTerminalHandle;
 pub(crate) use self::ansi_export::{
     GridScrollTracker, is_trailing_blank_cell, map_cell_attributes, map_cell_color, row_ptr_token,
 };
+pub use self::ansi_export::{SyncInputObserver, SyncTerminalHandle};
 use self::events::PendingClipboard;
 pub use self::events::{ClipboardTarget, ClipboardWrite};
 pub(crate) use self::mirror::WeakMirrorHandle;

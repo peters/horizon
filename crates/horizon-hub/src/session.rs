@@ -9,14 +9,14 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
-    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_CONVERSATION_V1,
-    CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_SELF_REVOKE_V1, CAPABILITY_DEVICE_VIDEO_V1,
-    CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_NETWORK_SHARE_V1,
-    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
-    CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1, DeviceRole,
-    EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk,
-    PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome,
-    decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
+    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_CONVERSATION_EPOCH_V1,
+    CAPABILITY_CONVERSATION_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_SELF_REVOKE_V1,
+    CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1,
+    CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1,
+    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
+    CAPABILITY_PANEL_RESTART_V1, DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION,
+    PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError,
+    ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
@@ -286,6 +286,7 @@ fn negotiate_capabilities(
     hello: &Hello,
     store_id: &str,
     node_opt: Option<&str>,
+    #[cfg(any(test, feature = "test-support"))] welcome_override: Option<&[String]>,
 ) -> (Vec<String>, HashSet<String>) {
     let mut caps = vec![
         "line_log_v2".into(),
@@ -296,6 +297,7 @@ fn negotiate_capabilities(
         CAPABILITY_BROWSER_HOST_REF_V1.into(),
         CAPABILITY_BROWSER_VIDEO_V1.into(),
         CAPABILITY_CONVERSATION_V1.into(),
+        CAPABILITY_CONVERSATION_EPOCH_V1.into(),
         CAPABILITY_DEVICE_FRAMES_V1.into(),
         CAPABILITY_DEVICE_SELF_REVOKE_V1.into(),
         CAPABILITY_DEVICE_VIDEO_V1.into(),
@@ -321,6 +323,10 @@ fn negotiate_capabilities(
     }
     if peer_caps.contains(CAPABILITY_PANEL_FILE_DISCARD_V1) {
         caps.push(CAPABILITY_PANEL_FILE_DISCARD_V1.into());
+    }
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(override_caps) = welcome_override {
+        caps = override_caps.to_vec();
     }
     (caps, peer_caps)
 }
@@ -369,7 +375,14 @@ fn register_session(
     };
     let acked_seq = st.store.acked_input_seq(&dev.device_id).unwrap_or(0);
     let _ = st.store.touch_device_seen(&dev.device_id, now_ms);
-    let (caps, peer_caps) = negotiate_capabilities(dev, hello, st.store.store_id(), node_opt.as_deref());
+    let (caps, peer_caps) = negotiate_capabilities(
+        dev,
+        hello,
+        st.store.store_id(),
+        node_opt.as_deref(),
+        #[cfg(any(test, feature = "test-support"))]
+        st.config.welcome_capabilities_override.as_deref(),
+    );
     let display_name = if dev.display_name.is_empty() {
         hello.display_name.clone()
     } else {

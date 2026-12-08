@@ -69,5 +69,6 @@ secret-service.workspace = true
 
 [dev-dependencies]
 browserctl-core = { workspace = true, features = ["test-support"] }
+horizon-hub = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
 rqrr.workspace = true

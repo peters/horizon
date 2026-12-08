@@ -6,18 +6,21 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
-    CAPABILITY_PANEL_RESTART_V1, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputStatus,
-    LogApplyOutcome, MAX_PENDING_INPUTS_PER_DEVICE, PRUNED_INPUT_STATUS_DETAIL, PanelMirrorState, Ping, Pong,
-    ScreenApplyOutcome, Welcome, decode_and_sanitize_envelope,
+    CAPABILITY_PANEL_RESTART_V1, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputOutcome,
+    InputStatus, LogApplyOutcome, MAX_PENDING_INPUTS_PER_DEVICE, PRUNED_INPUT_STATUS_DETAIL, PanelMirrorState, Ping,
+    Pong, ScreenApplyOutcome, Welcome, decode_and_sanitize_envelope, is_input_expired,
 };
 use tungstenite::{Error as WsErr, Message};
 
 use super::browser_video::{BrowserVideoRuntime, SessionBrowserVideo, apply_browser_frame};
+use super::conversation::{
+    apply_conversation_delta, apply_conversation_fallback, apply_conversation_full, flush_conversation_outbound,
+};
 use super::dead_link::{DeadLinkAction, DeadLinkProbe, DeadLinkReason, ack_probe_after};
 use super::{
-    PanelKey, SharedSub, SubRun, SyncConnectionFailure, SyncSubscriber, SyncSubscriberCache, SyncSubscriberConfig, Ws,
-    apply_board_summary, apply_device_frame, classify_protocol_error, flush_outbound, live_handles, now_ms,
-    panel_files, send_payload, sync_view, update_panel,
+    PanelKey, SharedSub, SubRun, SyncConnectionFailure, SyncInputRecord, SyncSubscriber, SyncSubscriberCache,
+    SyncSubscriberConfig, Ws, apply_board_summary, apply_device_frame, classify_protocol_error, flush_outbound,
+    live_handles, now_ms, panel_files, record_from_input, send_payload, update_panel,
 };
 use crate::sync::latency::{InputLatencyTracker, is_tracked_browser_action, log_latency_snapshot};
 use crate::sync::ws_poll::WsPoll;
@@ -37,6 +40,26 @@ impl SyncSubscriber {
     pub fn input_latency(&self) -> Arc<InputLatencySnapshot> {
         self.0.lock().input_latency.snapshot_arc()
     }
+}
+
+pub(super) fn expire_records(recs: &mut [SyncInputRecord], now: u64) {
+    for r in recs {
+        if r.outcome.is_none() && !r.acked && is_input_expired(r.created_at_ms, r.ttl_ms, now) {
+            (r.outcome, r.detail) = (Some(InputOutcome::Expired), "expired before delivery".into());
+        }
+    }
+}
+
+pub(super) fn sync_view(cache: &SyncSubscriberCache, sh: &SharedSub) -> bool {
+    let v = cache.outbox_view();
+    let Ok((next_seq, mut recs)) = v else { return false };
+    let mut m = sh.lock();
+    let max_db = recs.last().map_or(0, |r| r.input_seq);
+    for inp in m.outbox.1.iter().filter(|i| i.input_seq > max_db) {
+        recs.push(record_from_input(inp));
+    }
+    (m.outbox.2, m.outbox.0) = (recs, m.outbox.0.max(next_seq));
+    true
 }
 
 pub(super) fn apply_panel_payload(state: &mut PanelMirrorState, payload: &EnvelopePayload) -> bool {
@@ -128,6 +151,8 @@ pub(super) fn run_connected(
                 (m.granted_role, m.hub_device_frames, m.retry_requested) = (granted_role, has_dev, false);
                 m.hub_panel_restart = caps.iter().any(|c| c == CAPABILITY_PANEL_RESTART_V1);
                 m.panel_files.connected(caps);
+                m.conversation
+                    .connected(args.cfg.enable_conversation_sync, caps, changed);
                 m.device_watches_dirty = has_dev && !m.device_watches.is_empty();
                 (
                     m.core.0,
@@ -242,10 +267,15 @@ pub(super) fn run(
             }
         }
         ctx.3.browser_video.flush_deferred_key_frame_requests(Instant::now());
-        let (out_ok, sent_any) = flush_outbound(&mut ctx, params.video_rt, &mut last_sweep);
+        let (out_ok, mut sent_any) = flush_outbound(&mut ctx, params.video_rt, &mut last_sweep);
         if !out_ok {
             break;
         }
+        let (convo_ok, convo_sent) = flush_conversation_outbound(&mut ctx);
+        if !convo_ok {
+            break;
+        }
+        sent_any |= convo_sent;
         let (in_ok, hit_would_block) = read_inbound(&mut ctx, params.video_rt, &mut rx);
         if !in_ok {
             break;
@@ -340,7 +370,8 @@ fn next_sub_poll_timeout(
     last_prune: Instant,
     session: &Session,
 ) -> Duration {
-    let (has_pending, has_unacked, has_file_transfer, rtt_p95, ping_in_flight, sim_expires_at) = {
+    let now = Instant::now();
+    let (has_pending, has_unacked, has_file_transfer, rtt_p95, ping_in_flight, sim_expires_at, convo_resync_wait) = {
         let m = shared.lock();
         let pending = m.dirty.0
             || m.dirty.1
@@ -350,7 +381,8 @@ fn next_sub_poll_timeout(
             || !m.outbox.1.is_empty()
             || !m.pages.1.is_empty()
             || !m.dismissed_ops.is_empty()
-            || m.simulated_link.generation() != session.simulated_link_gen;
+            || m.simulated_link.generation() != session.simulated_link_gen
+            || m.conversation.has_pending_outbound(now);
         let unacked = m.outbox.2.iter().any(|r| r.outcome.is_none() && !r.acked);
         let files = m.panel_files.has_active();
         (
@@ -360,12 +392,12 @@ fn next_sub_poll_timeout(
             m.hub_pings.rtt_p95(),
             m.hub_pings.in_flight_sent_at(),
             m.simulated_link.active_expires_at(),
+            m.conversation.next_resync_wait(now),
         )
     };
     if has_pending {
         return Duration::ZERO;
     }
-    let now = Instant::now();
     let mut wait = IDLE_POLL_CAP
         .min(cfg.silence_timeout.saturating_sub(rx.elapsed()))
         .min(Duration::from_secs(1).saturating_sub(last_prune.elapsed()));
@@ -380,6 +412,9 @@ fn next_sub_poll_timeout(
     }
     if let Some(kf_wait) = session.browser_video.next_key_frame_wait(now) {
         wait = wait.min(kf_wait);
+    }
+    if let Some(resync_wait) = convo_resync_wait {
+        wait = wait.min(resync_wait);
     }
     if has_file_transfer {
         wait = wait.min(FILE_TRANSFER_POLL_CAP);
@@ -421,6 +456,9 @@ fn read_inbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, rx: &mut I
                     Some(EnvelopePayload::DeviceFrame(frame)) => apply_device_frame(ctx, &frame),
                     Some(EnvelopePayload::PanelFileChunk(chunk)) => panel_files::apply_chunk(ctx, &chunk),
                     Some(EnvelopePayload::PanelFileUploadReply(r)) => panel_files::apply_upload_reply(ctx, &r),
+                    Some(EnvelopePayload::ConversationFull(msg)) => apply_conversation_full(ctx, msg),
+                    Some(EnvelopePayload::ConversationDelta(msg)) => apply_conversation_delta(ctx, msg),
+                    Some(EnvelopePayload::ConversationFallback(msg)) => apply_conversation_fallback(ctx, &msg),
                     Some(EnvelopePayload::Error(err)) => {
                         let mut m = ctx.2.lock();
                         m.last_failure = Some(classify_protocol_error(&err.code, &err.message));
@@ -480,4 +518,117 @@ pub(super) fn apply_status(ctx: &mut SubRun<'_>, status: &InputStatus) -> bool {
         log_latency_snapshot(&snap);
     }
     ok
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::{Condvar, Mutex};
+
+    use horizon_netsim::ProfileName;
+    use horizon_sync_protocol::{
+        CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_V1, ConversationDelta, PanelRef, RetentionPolicy,
+    };
+
+    use super::*;
+    use crate::sync::subscriber::simulated_link::SimulatedLinkRequest;
+    use crate::sync::subscriber::{SharedSub, SubscriberMem};
+    use crate::sync::ws_poll::WsWakeSlot;
+    use crate::sync::{SyncSubscriberAuth, SyncSubscriberConfig};
+
+    fn gap_delta(base_revision: u64, revision: u64) -> ConversationDelta {
+        ConversationDelta {
+            node_id: "node-home".into(),
+            panel_id: "pa-1".into(),
+            subscriber_id: 0,
+            base_revision,
+            revision,
+            removed_block_ids: Vec::new(),
+            upsert_blocks: Vec::new(),
+            status: None,
+            stream_epoch: 1,
+            agent_sent_files: None,
+        }
+    }
+
+    #[test]
+    fn poll_timeout_fires_conversation_resync_and_simulated_link_timers_together() {
+        let pol = ("dev-away".to_string(), DeviceRole::Full, RetentionPolicy::default());
+        let shared = SharedSub(
+            pol,
+            Mutex::new(SubscriberMem::default()),
+            std::sync::atomic::AtomicBool::new(false),
+            Condvar::new(),
+            WsWakeSlot::default(),
+        );
+        let cfg = SyncSubscriberConfig::new(
+            "ws://127.0.0.1:9/sync",
+            SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef"),
+            PathBuf::from("/tmp/sub.sqlite"),
+            "dev-away",
+            "Away",
+            DeviceRole::Full,
+        );
+        let now = Instant::now();
+        let armed_at = now.checked_sub(Duration::from_millis(800)).unwrap_or(now);
+        {
+            let mut m = shared.lock();
+            m.simulated_link.set(
+                Some(SimulatedLinkRequest::new(ProfileName::MidHaul).with_duration(Duration::from_secs(300))),
+                now,
+            );
+            m.conversation.connected(
+                true,
+                &[
+                    CAPABILITY_CONVERSATION_V1.into(),
+                    CAPABILITY_CONVERSATION_EPOCH_V1.into(),
+                ],
+                false,
+            );
+            m.conversation.set_desired(vec![PanelRef {
+                node_id: "node-home".into(),
+                panel_id: "pa-1".into(),
+            }]);
+            let _ = m.conversation.take_outbound(armed_at);
+            m.conversation.apply_delta(gap_delta(5, 6), armed_at);
+            assert_eq!(m.conversation.take_outbound(armed_at).len(), 1);
+        }
+
+        let sim_gen = shared.lock().simulated_link.generation();
+        let session = Session {
+            simulated_link_gen: sim_gen,
+            ..Default::default()
+        };
+        let wait = next_sub_poll_timeout(&shared, &cfg, Some(now), now, now, now, &session);
+        assert!(
+            wait <= Duration::from_millis(350),
+            "poll timeout must clamp to conversation resync wait even with 300s simulated link: {wait:?}"
+        );
+
+        // Once the resync retry is due, has_pending_outbound wakes the loop immediately.
+        let past = now.checked_sub(Duration::from_secs(2)).unwrap_or(now);
+        {
+            let mut m = shared.lock();
+            m.conversation.disconnected();
+            m.conversation.connected(
+                true,
+                &[
+                    CAPABILITY_CONVERSATION_V1.into(),
+                    CAPABILITY_CONVERSATION_EPOCH_V1.into(),
+                ],
+                false,
+            );
+            let _ = m.conversation.take_outbound(past);
+            m.conversation.apply_delta(gap_delta(5, 6), past);
+            assert_eq!(m.conversation.take_outbound(past).len(), 1);
+        }
+        let due = next_sub_poll_timeout(&shared, &cfg, Some(now), now, now, now, &session);
+        assert_eq!(due, Duration::ZERO);
+
+        // Changing simulated link generation also wakes the loop immediately.
+        shared.lock().conversation.disconnected();
+        shared.lock().simulated_link.set(None, now);
+        let sim_wake = next_sub_poll_timeout(&shared, &cfg, Some(now), now, now, now, &session);
+        assert_eq!(sim_wake, Duration::ZERO);
+    }
 }

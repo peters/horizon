@@ -131,7 +131,8 @@ pub use session_store::{
 pub use shortcuts::{AppShortcuts, ShortcutBinding, ShortcutKey, ShortcutModifiers};
 pub use ssh::{DiscoveredSshHost, SshConnection, SshConnectionStatus, discover_ssh_hosts};
 pub use terminal::{
-    ClipboardTarget, ClipboardWrite, OutputWake, SyncTerminalHandle, Terminal, TerminalSpawnOptions, Wake, open_url,
+    ClipboardTarget, ClipboardWrite, OutputWake, SyncInputObserver, SyncTerminalHandle, Terminal, TerminalSpawnOptions,
+    Wake, open_url,
 };
 pub use thread_list::{
     NOT_OPEN_PREVIEW_LIMIT, NotOpenThread, OpenPanelThread, OpenThreadInput, THREADS_CAPTION, ThreadFact, ThreadGroup,

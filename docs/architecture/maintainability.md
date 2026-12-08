@@ -804,4 +804,9 @@ owning model conversions), and `chunks.rs` (linear-time chunk packing, delta
 building, and bounded in-order chunk reassembly). `horizon-hub::conversation` splits into
 `mod.rs` (RAM-only relay, per-device subscription and rate limits, and deferred node control) and
 `outbound.rs` (loss-free per-panel bounded outbound state and round-robin drain).
+`horizon-core::sync::capabilities` centralizes node and subscriber capability lists,
+`horizon-core::sync::conversation` splits the home `ConversationPublisher`
+(`publisher.rs`) from the away `RemoteConversationState` (`receiver.rs`), and
+`horizon-core::sync::subscriber::conversation` integrates subscriptions and
+resync handling into `SyncSubscriber` without growing `subscriber.rs`.
 

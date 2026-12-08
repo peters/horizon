@@ -99,7 +99,7 @@ update its status here.
 
 | ID | Requirement | Check | Status |
 |---|---|---|---|
-| CONV-40 | A home workstation with `conversation-v1` sends the blocks of a panel to an away device that asks for them. The away device shows the same blocks in the same order. | `CV-60` | Not built |
-| CONV-41 | A change at the home workstation arrives as the changed blocks only. | `CV-61`, unit tests | Not built |
-| CONV-42 | If one side does not have the capability, the away device shows the terminal mirror as before. | `CV-62` | Not built |
-| CONV-43 | A message from the composer of an away device arrives at the agent as the same bytes as from the desktop. | `CV-63`, unit tests | Not built |
+| CONV-40 | A home workstation with `conversation-v1` sends the blocks of a panel to an away device that asks for them. The away device shows the same blocks in the same order. | `CV-60`, [`CONVO-SYNC-03`](../testing/procedures/sync-conversation.md), `sync_conversation_streams_full_and_deltas_matching_home_for_all_reader_families`, `sync_conversation_handles_2000_lines_two_receivers_and_revoke`, `sync_conversation_works_on_headless_home_service_and_hidden_panel` | Not tested |
+| CONV-41 | A change at the home workstation arrives as the changed blocks only. | `CV-61`, [`CONVO-SYNC-04`](../testing/procedures/sync-conversation.md), `sync_conversation_streams_full_and_deltas_matching_home_for_all_reader_families`, `sync_conversation_measure_wire_bytes_cpu_and_latency`, `receiver_applies_full_deltas_detects_gap_and_handles_fallback` | Pass |
+| CONV-42 | If one side does not have the capability, the away device shows the terminal mirror as before. | `CV-62`, [`CONVO-SYNC-05`](../testing/procedures/sync-conversation.md), `sync_conversation_fallbacks_alt_screen_panel_close_flag_off_and_old_peer`, `hub_isolates_old_home_without_capability_and_enforces_direction`, `old_hub_without_capability_never_emits_conversation_frames` | Not tested |
+| CONV-43 | A message from the composer of an away device arrives at the agent as the same bytes as from the desktop. | `CV-63`, [`CONVO-SYNC-06`](../testing/procedures/sync-conversation.md), `sync_conversation_composer_submit_bytes_arrive_identical_in_order_with_enter_delay`, `sync_conversation_composer_submit_preserves_bytes_order_and_enter_delay_across_model_change_hold` | Pass |

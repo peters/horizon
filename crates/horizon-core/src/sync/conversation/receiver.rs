@@ -1,0 +1,1064 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use horizon_conversation::{AssetRef, Block, BlockBody, BlockId, ConversationDocument, DocumentLimits, Node};
+use horizon_sync_protocol::{
+    ConversationDelta, ConversationFallbackReason, ConversationFull, ConversationFullReassembler,
+    MAX_CONVERSATION_FULL_CHUNKS, ProtocolValidationError, conversation_block_into_model,
+    conversation_status_into_model, sanitize_conversation_delta,
+};
+
+/// Current conversation state held by an away device for one remote panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteConversationStatus {
+    /// Subscribed and waiting for the initial full document or fallback from the home.
+    Loading,
+    /// Active validated conversation document synchronized from the home.
+    Document(Arc<ConversationDocument>),
+    /// The panel has no conversation and must fall back to the terminal mirror.
+    Fallback(ConversationFallbackReason),
+}
+
+/// Immutable snapshot of a remote panel's conversation state for UI or tests.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteConversationSnapshot {
+    pub status: RemoteConversationStatus,
+    pub stream_epoch: u64,
+    pub needs_resync: bool,
+}
+
+/// Outcome of applying an incremental [`ConversationDelta`] to [`RemoteConversationState`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeltaApplyOutcome {
+    /// Delta applied cleanly to the current document revision in the active stream epoch.
+    Applied,
+    /// Delta carried an older or already-applied revision of the SAME stream epoch and was ignored without a reply.
+    Duplicate,
+    /// Delta's `stream_epoch` or `base_revision` did not match our current state; caller must send `ConversationResync`.
+    NeedsResync { stream_epoch: u64, last_revision: u64 },
+}
+
+/// Bounded per-panel receiver state for `conversation-v1` on an away device.
+///
+/// Uses [`ConversationFullReassembler`] to reassemble single- and multi-chunk
+/// [`ConversationFull`] frames without growing memory on invalid, out-of-order,
+/// duplicate, or oversized input, applies [`ConversationDelta`] updates in
+/// linear time in ascending [`BlockId`] order (mutating in place when uniquely
+/// owned), detects missed epochs or base revisions, and tracks fallback states.
+pub struct RemoteConversationState {
+    status: RemoteConversationStatus,
+    stream_epoch: Option<u64>,
+    reassembler: ConversationFullReassembler,
+    pending_full: Option<(u64, u64)>,
+    total_embeds: usize,
+    needs_resync: bool,
+}
+
+impl Default for RemoteConversationState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RemoteConversationState {
+    /// Create a fresh receiver state in [`RemoteConversationStatus::Loading`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            status: RemoteConversationStatus::Loading,
+            stream_epoch: None,
+            reassembler: ConversationFullReassembler::new(),
+            pending_full: None,
+            total_embeds: 0,
+            needs_resync: false,
+        }
+    }
+
+    /// Current immutable snapshot of this panel's conversation state.
+    #[must_use]
+    pub fn snapshot(&self) -> RemoteConversationSnapshot {
+        RemoteConversationSnapshot {
+            status: self.status.clone(),
+            stream_epoch: self.stream_epoch.unwrap_or(0),
+            needs_resync: self.needs_resync,
+        }
+    }
+
+    /// Latest applied conversation document, if active.
+    #[must_use]
+    pub fn document(&self) -> Option<Arc<ConversationDocument>> {
+        match &self.status {
+            RemoteConversationStatus::Document(doc) => Some(Arc::clone(doc)),
+            _ => None,
+        }
+    }
+
+    /// Fallback reason if the panel is currently in fallback state.
+    #[must_use]
+    pub const fn fallback_reason(&self) -> Option<ConversationFallbackReason> {
+        match self.status {
+            RemoteConversationStatus::Fallback(reason) => Some(reason),
+            _ => None,
+        }
+    }
+
+    /// Last applied document revision, or `0` when no document is held.
+    #[must_use]
+    pub fn last_revision(&self) -> u64 {
+        match &self.status {
+            RemoteConversationStatus::Document(doc) => doc.revision,
+            _ => 0,
+        }
+    }
+
+    /// Active stream epoch of the currently held document, or `0` when no document is held.
+    #[must_use]
+    pub const fn stream_epoch(&self) -> u64 {
+        match self.stream_epoch {
+            Some(epoch) => epoch,
+            None => 0,
+        }
+    }
+
+    /// Whether the receiver has detected a revision gap or invalid input and is waiting for resync.
+    #[must_use]
+    pub const fn needs_resync(&self) -> bool {
+        self.needs_resync
+    }
+
+    /// Number of chunks currently buffered in the in-progress full-document reassembler.
+    #[must_use]
+    pub fn buffered_chunks(&self) -> u32 {
+        self.reassembler.buffered_chunks()
+    }
+
+    /// Cumulative encoded bytes currently buffered in the in-progress full-document reassembler.
+    #[must_use]
+    pub fn buffered_bytes(&self) -> usize {
+        self.reassembler.buffered_bytes()
+    }
+
+    /// Number of blocks currently buffered in the in-progress full-document reassembler.
+    #[must_use]
+    pub fn buffered_blocks(&self) -> usize {
+        self.reassembler.buffered_blocks()
+    }
+
+    /// Apply one [`ConversationFull`] message (or chunk of a multi-chunk full document).
+    ///
+    /// A valid full document of a NEW `stream_epoch` is always accepted and replaces the held
+    /// state. Within the SAME `stream_epoch`, a stale full (`revision < current`) or duplicate
+    /// full is dropped without a reply (`Ok(false)` without setting `needs_resync`).
+    ///
+    /// # Errors
+    /// Returns [`ProtocolValidationError`] without growing buffered state if any chunk order,
+    /// header, epoch, or document limit check fails. Marks `needs_resync` so the caller
+    /// requests a fresh full document.
+    pub fn apply_full(&mut self, msg: ConversationFull) -> Result<bool, ProtocolValidationError> {
+        if msg.stream_epoch == 0 {
+            self.needs_resync = true;
+            return Err(ProtocolValidationError::InvalidPayload(
+                "conversation_full.stream_epoch",
+            ));
+        }
+        if msg.revision == 0 || msg.chunk_count == 0 || msg.chunk_count > MAX_CONVERSATION_FULL_CHUNKS {
+            self.needs_resync = true;
+            return Err(ProtocolValidationError::InvalidPayload("conversation_full.chunks"));
+        }
+        if msg.chunk_index >= msg.chunk_count {
+            self.needs_resync = true;
+            return Err(ProtocolValidationError::InvalidPayload("conversation_full.chunk_index"));
+        }
+
+        let incoming_epoch = msg.stream_epoch;
+        let incoming_rev = msg.revision;
+        let same_epoch = self.stream_epoch == Some(incoming_epoch);
+
+        if same_epoch {
+            let cur_rev = self.last_revision();
+            // Stale or already-applied full of the SAME epoch: drop without a reply.
+            if incoming_rev < cur_rev {
+                return Ok(false);
+            }
+            if incoming_rev == cur_rev && !self.needs_resync && self.reassembler.is_empty() {
+                return Ok(false);
+            }
+        }
+
+        // A valid new chunk 0 for a new epoch OR a strictly newer revision in the same epoch
+        // supersedes any stale incomplete assembly without losing buffered state if the new chunk
+        // is invalid. A duplicate chunk 0 for the same (epoch, revision) falls through to
+        // `reassembler.push` and is refused without growth.
+        let supersedes_pending = msg.chunk_index == 0
+            && self
+                .pending_full
+                .is_some_and(|(prev_ep, prev_rev)| prev_ep != incoming_epoch || incoming_rev > prev_rev);
+        if supersedes_pending {
+            let mut fresh = ConversationFullReassembler::new();
+            match fresh.push(msg) {
+                Ok(Some(doc)) => {
+                    self.reassembler.reset();
+                    self.pending_full = None;
+                    return self.commit_full_document(incoming_epoch, doc);
+                }
+                Ok(None) => {
+                    self.reassembler = fresh;
+                    self.pending_full = Some((incoming_epoch, incoming_rev));
+                    return Ok(false);
+                }
+                Err(err) => {
+                    self.needs_resync = true;
+                    return Err(err);
+                }
+            }
+        }
+
+        match self.reassembler.push(msg) {
+            Ok(Some(doc)) => {
+                self.pending_full = None;
+                self.commit_full_document(incoming_epoch, doc)
+            }
+            Ok(None) => {
+                self.pending_full = Some((incoming_epoch, incoming_rev));
+                Ok(false)
+            }
+            Err(err) => {
+                self.needs_resync = true;
+                Err(err)
+            }
+        }
+    }
+
+    fn commit_full_document(
+        &mut self,
+        stream_epoch: u64,
+        doc: ConversationDocument,
+    ) -> Result<bool, ProtocolValidationError> {
+        doc.validate().map_err(|_| {
+            self.needs_resync = true;
+            ProtocolValidationError::InvalidPayload("conversation_full.validate")
+        })?;
+        self.total_embeds = doc.blocks.iter().map(count_block_embeds).sum();
+        self.stream_epoch = Some(stream_epoch);
+        self.status = RemoteConversationStatus::Document(Arc::new(doc));
+        self.needs_resync = false;
+        Ok(true)
+    }
+
+    /// Apply an incremental [`ConversationDelta`] onto the currently held document.
+    ///
+    /// Applies only when both `stream_epoch` and `base_revision` match the held document.
+    /// Stale or duplicate deltas of the SAME epoch are dropped without a reply.
+    ///
+    /// # Errors
+    /// Returns [`ProtocolValidationError`] without modifying or growing held state if the delta
+    /// or the resulting document violates any [`DocumentLimits`] bound.
+    pub fn apply_delta(&mut self, msg: ConversationDelta) -> Result<DeltaApplyOutcome, ProtocolValidationError> {
+        if msg.stream_epoch == 0 {
+            self.needs_resync = true;
+            return Err(ProtocolValidationError::InvalidPayload(
+                "conversation_delta.stream_epoch",
+            ));
+        }
+        if msg.base_revision == 0 || msg.revision == 0 || msg.revision <= msg.base_revision {
+            self.needs_resync = true;
+            return Err(ProtocolValidationError::InvalidPayload("conversation_delta.revision"));
+        }
+        let (RemoteConversationStatus::Document(doc), Some(current_epoch)) = (&self.status, self.stream_epoch) else {
+            self.needs_resync = true;
+            return Ok(DeltaApplyOutcome::NeedsResync {
+                stream_epoch: 0,
+                last_revision: 0,
+            });
+        };
+        if msg.stream_epoch != current_epoch {
+            self.needs_resync = true;
+            return Ok(DeltaApplyOutcome::NeedsResync {
+                stream_epoch: 0,
+                last_revision: 0,
+            });
+        }
+        let current_rev = doc.revision;
+        if msg.revision <= current_rev {
+            return Ok(DeltaApplyOutcome::Duplicate);
+        }
+        if msg.base_revision != current_rev {
+            self.needs_resync = true;
+            return Ok(DeltaApplyOutcome::NeedsResync {
+                stream_epoch: current_epoch,
+                last_revision: current_rev,
+            });
+        }
+
+        let msg = sanitize_conversation_delta(msg).inspect_err(|_| {
+            self.needs_resync = true;
+        })?;
+        let mut upserts: Vec<Block> = msg
+            .upsert_blocks
+            .into_iter()
+            .map(conversation_block_into_model)
+            .collect::<Result<Vec<_>, _>>()
+            .inspect_err(|_| {
+                self.needs_resync = true;
+            })?;
+        if !upserts.windows(2).all(|w| w[0].id < w[1].id) {
+            upserts.sort_by_key(|b| b.id);
+        }
+        let status = conversation_status_into_model(msg.status).inspect_err(|_| {
+            self.needs_resync = true;
+        })?;
+        let next_agent_sent_files = msg
+            .agent_sent_files
+            .map(|sent| sent.files.into_iter().map(AssetRef::new).collect::<Vec<_>>());
+
+        let removed: HashSet<BlockId> = msg.removed_block_ids.into_iter().map(BlockId::new).collect();
+        let next_revision = msg.revision;
+
+        let RemoteConversationStatus::Document(doc_arc) = &mut self.status else {
+            self.needs_resync = true;
+            return Ok(DeltaApplyOutcome::NeedsResync {
+                stream_epoch: 0,
+                last_revision: 0,
+            });
+        };
+
+        // Pre-check resulting block and embed limits BEFORE mutating or cloning anything.
+        let (next_count, next_embeds) =
+            check_delta_result_bounds(&doc_arc.blocks, self.total_embeds, &removed, &upserts).inspect_err(|_| {
+                self.needs_resync = true;
+            })?;
+
+        if let Some(doc) = Arc::get_mut(doc_arc) {
+            // Exhaustive destructuring: adding a field to `ConversationDocument`
+            // breaks compilation here so the wire protocol, delta semantics, and
+            // away-side trust boundary are decided explicitly for the new field.
+            let ConversationDocument {
+                has_conversation_form: _,
+                blocks,
+                status: doc_status,
+                revision: doc_revision,
+                agent_sent_files: doc_agent_sent_files,
+            } = doc;
+            apply_blocks_in_place(blocks, &removed, upserts, next_count);
+            *doc_status = status;
+            *doc_revision = next_revision;
+            if let Some(files) = next_agent_sent_files {
+                *doc_agent_sent_files = files;
+            }
+        } else {
+            let merged = merge_blocks_cloned(&doc_arc.blocks, &removed, upserts, next_count);
+            let agent_sent_files = next_agent_sent_files.unwrap_or_else(|| doc_arc.agent_sent_files.clone());
+            *doc_arc = Arc::new(ConversationDocument::from_parts(
+                doc_arc.has_conversation_form,
+                merged,
+                status,
+                next_revision,
+                agent_sent_files,
+            ));
+        }
+
+        self.total_embeds = next_embeds;
+        self.reassembler.reset();
+        self.pending_full = None;
+        self.needs_resync = false;
+        Ok(DeltaApplyOutcome::Applied)
+    }
+
+    /// Record a fallback state from the home or hub.
+    pub fn apply_fallback(&mut self, reason: ConversationFallbackReason) {
+        self.reassembler.reset();
+        self.pending_full = None;
+        self.stream_epoch = None;
+        self.total_embeds = 0;
+        self.needs_resync = false;
+        self.status = RemoteConversationStatus::Fallback(reason);
+    }
+}
+
+fn check_delta_result_bounds(
+    existing: &[Block],
+    existing_embeds: usize,
+    removed: &HashSet<BlockId>,
+    upserts: &[Block],
+) -> Result<(usize, usize), ProtocolValidationError> {
+    let mut removed_count = 0usize;
+    let mut removed_embeds = 0usize;
+    for id in removed {
+        if let Ok(idx) = existing.binary_search_by_key(id, |b| b.id) {
+            removed_count += 1;
+            removed_embeds = removed_embeds.saturating_add(count_block_embeds(&existing[idx]));
+        }
+    }
+
+    let mut replaced_count = 0usize;
+    let mut replaced_embeds = 0usize;
+    let mut added_embeds = 0usize;
+    for up in upserts {
+        added_embeds = added_embeds.saturating_add(count_block_embeds(up));
+        if !removed.contains(&up.id)
+            && let Ok(idx) = existing.binary_search_by_key(&up.id, |b| b.id)
+        {
+            replaced_count += 1;
+            replaced_embeds = replaced_embeds.saturating_add(count_block_embeds(&existing[idx]));
+        }
+    }
+
+    let next_count = existing
+        .len()
+        .saturating_sub(removed_count)
+        .saturating_add(upserts.len().saturating_sub(replaced_count));
+    if next_count > DocumentLimits::MAX_BLOCKS {
+        return Err(ProtocolValidationError::CountExceeded(
+            "conversation_delta.blocks",
+            next_count,
+            DocumentLimits::MAX_BLOCKS,
+        ));
+    }
+
+    let next_embeds = existing_embeds
+        .saturating_sub(removed_embeds)
+        .saturating_sub(replaced_embeds)
+        .saturating_add(added_embeds);
+    if next_embeds > DocumentLimits::MAX_EMBEDS_PER_DOCUMENT {
+        return Err(ProtocolValidationError::CountExceeded(
+            "conversation.embeds_per_document",
+            next_embeds,
+            DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+        ));
+    }
+    Ok((next_count, next_embeds))
+}
+
+fn apply_blocks_in_place(
+    existing: &mut Vec<Block>,
+    removed: &HashSet<BlockId>,
+    upserts: Vec<Block>,
+    next_count: usize,
+) {
+    // O(K) fast path for streaming tail updates: no removals and all upserts >= last existing ID.
+    if removed.is_empty()
+        && existing
+            .last()
+            .is_none_or(|last| upserts.first().is_none_or(|u| u.id >= last.id))
+    {
+        for up in upserts {
+            if let Some(last) = existing.last_mut()
+                && last.id == up.id
+            {
+                *last = up;
+            } else {
+                existing.push(up);
+            }
+        }
+        return;
+    }
+
+    // General linear O(N + K) two-pointer merge moving existing blocks without cloning.
+    let old = std::mem::take(existing);
+    let mut merged = Vec::with_capacity(next_count);
+    let mut old_iter = old.into_iter().peekable();
+    let mut up_iter = upserts.into_iter().peekable();
+
+    while let (Some(o), Some(u)) = (old_iter.peek(), up_iter.peek()) {
+        if removed.contains(&o.id) {
+            let _ = old_iter.next();
+            continue;
+        }
+        match o.id.cmp(&u.id) {
+            std::cmp::Ordering::Less => {
+                if let Some(block) = old_iter.next() {
+                    merged.push(block);
+                }
+            }
+            std::cmp::Ordering::Equal => {
+                let _ = old_iter.next();
+                if let Some(block) = up_iter.next() {
+                    merged.push(block);
+                }
+            }
+            std::cmp::Ordering::Greater => {
+                if let Some(block) = up_iter.next() {
+                    merged.push(block);
+                }
+            }
+        }
+    }
+    for block in old_iter {
+        if !removed.contains(&block.id) {
+            merged.push(block);
+        }
+    }
+    merged.extend(up_iter);
+    *existing = merged;
+}
+
+fn merge_blocks_cloned(
+    existing: &[Block],
+    removed: &HashSet<BlockId>,
+    upserts: Vec<Block>,
+    next_count: usize,
+) -> Vec<Block> {
+    let mut merged = Vec::with_capacity(next_count);
+    let mut old_iter = existing.iter().peekable();
+    let mut up_iter = upserts.into_iter().peekable();
+
+    while let (Some(&o), Some(u)) = (old_iter.peek(), up_iter.peek()) {
+        if removed.contains(&o.id) {
+            let _ = old_iter.next();
+            continue;
+        }
+        match o.id.cmp(&u.id) {
+            std::cmp::Ordering::Less => {
+                if let Some(block) = old_iter.next() {
+                    merged.push(block.clone());
+                }
+            }
+            std::cmp::Ordering::Equal => {
+                let _ = old_iter.next();
+                if let Some(block) = up_iter.next() {
+                    merged.push(block);
+                }
+            }
+            std::cmp::Ordering::Greater => {
+                if let Some(block) = up_iter.next() {
+                    merged.push(block);
+                }
+            }
+        }
+    }
+    for block in old_iter {
+        if !removed.contains(&block.id) {
+            merged.push(block.clone());
+        }
+    }
+    merged.extend(up_iter);
+    merged
+}
+
+fn count_block_embeds(block: &Block) -> usize {
+    match &block.body {
+        BlockBody::Person(nodes) | BlockBody::Agent(nodes) => count_nodes_embeds(nodes),
+        BlockBody::ToolRun(_) | BlockBody::Question(_) => 0,
+    }
+}
+
+fn count_nodes_embeds(nodes: &[Node]) -> usize {
+    let mut total = 0usize;
+    for node in nodes {
+        match node {
+            Node::Embed(_) => total = total.saturating_add(1),
+            Node::Quote(children) => total = total.saturating_add(count_nodes_embeds(children)),
+            Node::List { items, .. } => {
+                for item in items {
+                    total = total.saturating_add(count_nodes_embeds(&item.nodes));
+                }
+            }
+            Node::Paragraph(_) | Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } => {}
+        }
+    }
+    total
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use horizon_conversation::{BlockDelta, Embed, EmbedKind, Inline, InlineStyle, StatusLine};
+    use horizon_sync_protocol::{
+        ConversationBlock, ConversationBlockKind, ConversationInline, ConversationNode, ConversationNodeKind,
+        MAX_CONVERSATION_MESSAGE_BYTES, conversation_delta_from_diff, conversation_full_chunks_from_document,
+    };
+
+    fn text_block(id: u64, text: &str) -> Block {
+        Block {
+            id: BlockId::new(id),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
+                text: text.to_owned(),
+                style: InlineStyle::NONE,
+                link: None,
+            }])]),
+        }
+    }
+
+    fn embed_block(id: u64, count: usize) -> Block {
+        Block {
+            id: BlockId::new(id),
+            body: BlockBody::Agent(
+                (0..count)
+                    .map(|idx| {
+                        Node::Embed(Embed {
+                            kind: EmbedKind::Image,
+                            asset: horizon_conversation::AssetRef::new(format!("/home/demo/img-{id}-{idx}.png")),
+                            width: 0,
+                            height: 0,
+                            fallback: "img".into(),
+                        })
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    #[test]
+    fn receiver_applies_full_deltas_detects_gap_and_handles_fallback() {
+        let mut rx = RemoteConversationState::new();
+        assert_eq!(rx.last_revision(), 0);
+        assert!(rx.document().is_none());
+
+        let doc1 = ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![text_block(1, "hello"), text_block(10, "streaming")],
+            status: Some(StatusLine { text: "Working".into() }),
+            revision: 1,
+            agent_sent_files: vec![AssetRef::new("/home/demo/out/chart.png")],
+        };
+        let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc1).expect("chunks");
+        assert!(rx.apply_full(chunks[0].clone()).expect("apply full"));
+        assert_eq!(rx.stream_epoch(), 100);
+        assert_eq!(rx.document().as_deref(), Some(&doc1));
+
+        let doc2 = ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![text_block(1, "hello"), text_block(10, "done"), text_block(20, "next")],
+            status: None,
+            revision: 2,
+            agent_sent_files: vec![
+                AssetRef::new("/home/demo/out/chart.png"),
+                AssetRef::new("~/work/out/summary.webp"),
+            ],
+        };
+        let diff = horizon_conversation::changed_blocks(&doc1, &doc2);
+        let wire_delta = conversation_delta_from_diff("n1", "p1", 0, 100, &doc1, &doc2, &diff)
+            .expect("delta valid")
+            .expect("delta fits");
+        assert_eq!(rx.apply_delta(wire_delta.clone()), Ok(DeltaApplyOutcome::Applied));
+        assert_eq!(rx.document().as_deref(), Some(&doc2));
+
+        // Duplicate revision of the same epoch is ignored without reply or needs_resync.
+        assert_eq!(rx.apply_delta(wire_delta), Ok(DeltaApplyOutcome::Duplicate));
+        assert!(!rx.needs_resync());
+
+        // Delta of a DIFFERENT epoch with matching base_revision is refused with NeedsResync(0, 0).
+        let wrong_epoch_delta = conversation_delta_from_diff(
+            "n1",
+            "p1",
+            0,
+            200,
+            &doc2,
+            &ConversationDocument {
+                revision: 3,
+                ..doc2.clone()
+            },
+            &BlockDelta::default(),
+        )
+        .expect("valid")
+        .expect("fits");
+        assert_eq!(
+            rx.apply_delta(wrong_epoch_delta),
+            Ok(DeltaApplyOutcome::NeedsResync {
+                stream_epoch: 0,
+                last_revision: 0
+            })
+        );
+        assert!(rx.needs_resync());
+
+        // Missed base revision in the SAME epoch triggers NeedsResync with (100, 2).
+        let gap_base = ConversationDocument {
+            revision: 5,
+            ..doc2.clone()
+        };
+        let gap_delta = conversation_delta_from_diff(
+            "n1",
+            "p1",
+            0,
+            100,
+            &gap_base,
+            &ConversationDocument {
+                revision: 6,
+                ..doc2.clone()
+            },
+            &BlockDelta::default(),
+        )
+        .expect("valid")
+        .expect("fits");
+        assert_eq!(
+            rx.apply_delta(gap_delta),
+            Ok(DeltaApplyOutcome::NeedsResync {
+                stream_epoch: 100,
+                last_revision: 2
+            })
+        );
+        assert!(rx.needs_resync());
+
+        // Full of a NEW epoch with LOWER revision (1 < 2) is ALWAYS accepted and replaces state.
+        let new_epoch_doc = ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![text_block(1, "after restart")],
+            status: None,
+            revision: 1,
+            agent_sent_files: Vec::new(),
+        };
+        let new_chunks = conversation_full_chunks_from_document("n1", "p1", 0, 200, &new_epoch_doc).expect("chunks");
+        assert!(rx.apply_full(new_chunks[0].clone()).expect("new epoch full accepted"));
+        assert_eq!(rx.stream_epoch(), 200);
+        assert_eq!(rx.document().as_deref(), Some(&new_epoch_doc));
+        assert!(!rx.needs_resync());
+
+        // Fallback clears document, epoch, and resync flag.
+        rx.apply_fallback(ConversationFallbackReason::AlternateScreen);
+        assert_eq!(rx.fallback_reason(), Some(ConversationFallbackReason::AlternateScreen));
+        assert!(!rx.needs_resync());
+        assert_eq!(rx.stream_epoch(), 0);
+        assert_eq!(rx.last_revision(), 0);
+    }
+
+    #[test]
+    fn receiver_reassembles_multi_chunk_full_and_rejects_out_of_order_chunk() {
+        let chunk_text = "k".repeat(120_000);
+        let doc = ConversationDocument {
+            has_conversation_form: true,
+            blocks: (1..=8u64).map(|id| text_block(id, &chunk_text)).collect(),
+            status: Some(StatusLine { text: "Ready".into() }),
+            revision: 4,
+            agent_sent_files: vec![AssetRef::new("/home/demo/out/multi-chunk.png")],
+        };
+        let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc).expect("chunks");
+        assert!(chunks.len() >= 2);
+
+        let mut rx = RemoteConversationState::new();
+        // Out-of-order second chunk before first is refused with zero buffer growth and sets needs_resync.
+        assert!(rx.apply_full(chunks[1].clone()).is_err());
+        assert!(rx.needs_resync());
+        assert_eq!(rx.buffered_chunks(), 0);
+        assert_eq!(rx.buffered_bytes(), 0);
+        assert_eq!(rx.buffered_blocks(), 0);
+
+        // Duplicate chunk 0 while expecting chunk 1 is refused without growth.
+        assert!(!rx.apply_full(chunks[0].clone()).expect("chunk 0"));
+        let bytes_after_c0 = rx.buffered_bytes();
+        let blocks_after_c0 = rx.buffered_blocks();
+        assert!(rx.apply_full(chunks[0].clone()).is_err());
+        assert!(rx.needs_resync());
+        assert_eq!(rx.buffered_chunks(), 1);
+        assert_eq!(rx.buffered_bytes(), bytes_after_c0);
+        assert_eq!(rx.buffered_blocks(), blocks_after_c0);
+
+        for (idx, chunk) in chunks.into_iter().enumerate().skip(1) {
+            let committed = rx.apply_full(chunk).expect("chunk applies");
+            assert_eq!(committed, idx + 1 == 2 || rx.document().is_some());
+        }
+        assert_eq!(rx.document().as_deref(), Some(&doc));
+        assert!(!rx.needs_resync());
+        assert_eq!(rx.buffered_chunks(), 0);
+        assert_eq!(rx.buffered_bytes(), 0);
+    }
+
+    #[test]
+    fn receiver_refuses_oversized_and_stale_inputs_without_growth_and_requests_resync() {
+        let mut rx = RemoteConversationState::new();
+        let doc = ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![text_block(1, "base")],
+            status: None,
+            revision: 5,
+            agent_sent_files: Vec::new(),
+        };
+        let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc).expect("chunks");
+        assert!(rx.apply_full(chunks[0].clone()).expect("commit rev 5"));
+
+        // Stale full of the SAME epoch (revision < current) is dropped without a reply (needs_resync stays false).
+        let mut stale_full = chunks[0].clone();
+        stale_full.revision = 4;
+        assert_eq!(rx.apply_full(stale_full), Ok(false));
+        assert!(!rx.needs_resync());
+        assert_eq!(rx.last_revision(), 5);
+
+        // Oversized chunk (> MAX_CONVERSATION_MESSAGE_BYTES) is refused without growth.
+        let mut huge_full = chunks[0].clone();
+        huge_full.revision = 6;
+        huge_full.blocks = vec![ConversationBlock {
+            id: 2,
+            kind: ConversationBlockKind::Agent as i32,
+            nodes: vec![ConversationNode {
+                kind: ConversationNodeKind::Paragraph as i32,
+                inlines: vec![ConversationInline {
+                    text: "x".repeat(MAX_CONVERSATION_MESSAGE_BYTES + 128),
+                    style_bits: 0,
+                    link: None,
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }];
+        assert!(rx.apply_full(huge_full).is_err());
+        assert!(rx.needs_resync());
+        assert_eq!(rx.buffered_bytes(), 0);
+        assert_eq!(rx.last_revision(), 5);
+
+        // Delta that would push total embeds over MAX_EMBEDS_PER_DOCUMENT is refused without mutating doc.
+        let mut embed_blocks = Vec::new();
+        let per_block = DocumentLimits::MAX_EMBEDS_PER_BLOCK;
+        let full_blocks = DocumentLimits::MAX_EMBEDS_PER_DOCUMENT / per_block;
+        for i in 0..full_blocks {
+            embed_blocks.push(embed_block(i as u64 + 1, per_block));
+        }
+        let doc_at_limit = ConversationDocument {
+            has_conversation_form: true,
+            blocks: embed_blocks,
+            status: None,
+            revision: 10,
+            agent_sent_files: Vec::new(),
+        };
+        let limit_chunks = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc_at_limit).expect("chunks");
+        for chunk in limit_chunks {
+            let _ = rx.apply_full(chunk).expect("commit limit doc");
+        }
+        assert_eq!(rx.last_revision(), 10);
+
+        let extra_embed_delta = conversation_delta_from_diff(
+            "n1",
+            "p1",
+            0,
+            100,
+            &doc_at_limit,
+            &ConversationDocument {
+                has_conversation_form: true,
+                blocks: vec![],
+                status: None,
+                revision: 11,
+                agent_sent_files: Vec::new(),
+            },
+            &BlockDelta {
+                upsert: vec![embed_block(999, 1)],
+                remove: vec![],
+            },
+        )
+        .expect("valid wire delta")
+        .expect("fits");
+        assert!(rx.apply_delta(extra_embed_delta).is_err());
+        assert!(rx.needs_resync());
+        assert_eq!(rx.last_revision(), 10);
+        assert_eq!(rx.document().expect("doc").blocks.len(), full_blocks);
+    }
+
+    #[test]
+    fn receiver_applies_delta_in_place_without_cloning_whole_document_at_max_blocks() {
+        let mut rx = RemoteConversationState::new();
+        let blocks: Vec<Block> = (1..=DocumentLimits::MAX_BLOCKS as u64)
+            .map(|id| text_block(id, "steady block"))
+            .collect();
+        let doc1 = ConversationDocument {
+            has_conversation_form: true,
+            blocks,
+            status: None,
+            revision: 1,
+            agent_sent_files: Vec::new(),
+        };
+        let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 100, &doc1).expect("chunks");
+        for chunk in chunks {
+            let _ = rx.apply_full(chunk).expect("apply full");
+        }
+
+        // Capture raw Arc pointer while keeping strong_count == 1 (no extra clone retained).
+        let ptr_before = match &rx.status {
+            RemoteConversationStatus::Document(arc) => Arc::as_ptr(arc),
+            _ => panic!("expected document"),
+        };
+
+        // Best of 5 samples applying a 1-block tail update to a MAX_BLOCKS document.
+        let mut best = Duration::MAX;
+        for rev in 2..=6u64 {
+            let updated_tail = text_block(DocumentLimits::MAX_BLOCKS as u64, &format!("stream rev {rev}"));
+            let base = ConversationDocument {
+                has_conversation_form: true,
+                blocks: vec![],
+                status: None,
+                revision: rev - 1,
+                agent_sent_files: Vec::new(),
+            };
+            let delta = conversation_delta_from_diff(
+                "n1",
+                "p1",
+                0,
+                100,
+                &base,
+                &ConversationDocument {
+                    has_conversation_form: true,
+                    blocks: vec![],
+                    status: None,
+                    revision: rev,
+                    agent_sent_files: Vec::new(),
+                },
+                &BlockDelta {
+                    upsert: vec![updated_tail],
+                    remove: vec![],
+                },
+            )
+            .expect("valid")
+            .expect("fits");
+
+            let t0 = Instant::now();
+            assert_eq!(rx.apply_delta(delta), Ok(DeltaApplyOutcome::Applied));
+            best = best.min(t0.elapsed());
+        }
+
+        let ptr_after = match &rx.status {
+            RemoteConversationStatus::Document(arc) => Arc::as_ptr(arc),
+            _ => panic!("expected document"),
+        };
+        assert_eq!(
+            ptr_before, ptr_after,
+            "uniquely owned Arc<ConversationDocument> must update in place without cloning the document"
+        );
+        assert!(
+            best < Duration::from_millis(50),
+            "in-place tail delta on MAX_BLOCKS took {best:?}"
+        );
+    }
+
+    #[test]
+    fn receiver_updates_and_clears_agent_sent_files_both_in_place_and_when_shared() {
+        let mut rx = RemoteConversationState::new();
+        let doc1 = ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![text_block(1, "intro")],
+            status: None,
+            revision: 1,
+            agent_sent_files: vec![AssetRef::new("/home/demo/out/a.png")],
+        };
+        let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 55, &doc1).expect("chunks");
+        assert!(rx.apply_full(chunks[0].clone()).expect("full"));
+        assert_eq!(rx.document().as_deref(), Some(&doc1));
+
+        // Delta with unchanged agent_sent_files omits field on wire and preserves existing list.
+        let doc2 = ConversationDocument {
+            blocks: vec![text_block(1, "intro"), text_block(2, "streaming")],
+            revision: 2,
+            ..doc1.clone()
+        };
+        let diff12 = horizon_conversation::changed_blocks(&doc1, &doc2);
+        let d12 = conversation_delta_from_diff("n1", "p1", 0, 55, &doc1, &doc2, &diff12)
+            .expect("valid")
+            .expect("fits");
+        assert!(d12.agent_sent_files.is_none());
+        assert_eq!(rx.apply_delta(d12), Ok(DeltaApplyOutcome::Applied));
+        assert_eq!(rx.document().as_deref(), Some(&doc2));
+
+        // Delta updating agent_sent_files while Arc is shared (cloned path).
+        let held_snapshot = rx.document().expect("held snapshot");
+        let doc3 = ConversationDocument {
+            revision: 3,
+            agent_sent_files: vec![
+                AssetRef::new("/home/demo/out/a.png"),
+                AssetRef::new("~/work/out/b.webp"),
+            ],
+            ..doc2.clone()
+        };
+        let d23 = conversation_delta_from_diff("n1", "p1", 0, 55, &doc2, &doc3, &BlockDelta::default())
+            .expect("valid")
+            .expect("fits");
+        assert!(d23.agent_sent_files.is_some());
+        assert_eq!(rx.apply_delta(d23), Ok(DeltaApplyOutcome::Applied));
+        assert_eq!(rx.document().as_deref(), Some(&doc3));
+        assert_eq!(held_snapshot.as_ref(), &doc2);
+        drop(held_snapshot);
+
+        // Delta clearing agent_sent_files to empty while Arc is uniquely owned (in-place path).
+        let doc4 = ConversationDocument {
+            revision: 4,
+            agent_sent_files: Vec::new(),
+            ..doc3.clone()
+        };
+        let d34 = conversation_delta_from_diff("n1", "p1", 0, 55, &doc3, &doc4, &BlockDelta::default())
+            .expect("valid")
+            .expect("fits");
+        assert!(d34.agent_sent_files.as_ref().is_some_and(|s| s.files.is_empty()));
+        assert_eq!(rx.apply_delta(d34), Ok(DeltaApplyOutcome::Applied));
+        assert_eq!(rx.document().as_deref(), Some(&doc4));
+
+        // Invalid agent_sent_files (bidi override) in delta is refused without mutating state.
+        let mut bad_delta = ConversationDelta {
+            node_id: "n1".into(),
+            panel_id: "p1".into(),
+            subscriber_id: 0,
+            base_revision: 4,
+            revision: 5,
+            removed_block_ids: Vec::new(),
+            upsert_blocks: Vec::new(),
+            status: None,
+            stream_epoch: 55,
+            agent_sent_files: Some(horizon_sync_protocol::ConversationAgentSentFiles {
+                files: vec!["/home/demo/\u{202E}gnp.exe".into()],
+            }),
+        };
+        assert!(rx.apply_delta(bad_delta.clone()).is_err());
+        assert!(rx.needs_resync());
+        assert_eq!(rx.document().as_deref(), Some(&doc4));
+
+        // Control character is also refused.
+        bad_delta.agent_sent_files = Some(horizon_sync_protocol::ConversationAgentSentFiles {
+            files: vec!["/home/demo/bad\n.png".into()],
+        });
+        assert!(rx.apply_delta(bad_delta).is_err());
+        assert_eq!(rx.document().as_deref(), Some(&doc4));
+    }
+
+    #[test]
+    fn receiver_treats_agent_sent_files_as_untrusted_display_data_with_no_local_file_resolution() {
+        use crate::conversation_assets::{AssetResolveError, panel_conversation_asset_roots, resolve_asset};
+        use crate::{Panel, PanelContent, PanelId, PanelKind, Terminal, WorkspaceId};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let local_file = dir.path().join("secret-on-away.png");
+        std::fs::write(&local_file, b"\x89PNG\r\n\x1a\n").expect("write local file");
+        let local_path_str = local_file.to_string_lossy().into_owned();
+
+        let home_doc = ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![Block {
+                id: BlockId::new(1),
+                body: BlockBody::Agent(vec![Node::Embed(Embed {
+                    kind: EmbedKind::Image,
+                    asset: AssetRef::new(local_path_str.clone()),
+                    width: 0,
+                    height: 0,
+                    fallback: "secret-on-away.png".into(),
+                })]),
+            }],
+            status: None,
+            revision: 1,
+            agent_sent_files: vec![AssetRef::new(local_path_str.clone())],
+        };
+
+        let mut rx = RemoteConversationState::new();
+        let chunks = conversation_full_chunks_from_document("n1", "p1", 0, 77, &home_doc).expect("chunks");
+        assert!(rx.apply_full(chunks[0].clone()).expect("apply full"));
+
+        // Receiver keeps the home path string verbatim as display data / opaque identifier only.
+        let away_doc = rx.document().expect("away document");
+        assert_eq!(away_doc.as_ref(), &home_doc);
+
+        // Even if a synced mirror panel on the away device is passed to `panel_conversation_asset_roots`,
+        // it must return empty roots so `resolve_asset` never opens any path on the away filesystem.
+        let (mirror, _mirror_handle) = Terminal::spawn_synced_mirror(24, 80, 1_000);
+        let mut mirror_panel = Panel::from_content(
+            PanelId(1),
+            WorkspaceId(1),
+            PanelKind::Claude,
+            PanelContent::Terminal(mirror),
+        );
+        mirror_panel.transient = true;
+        mirror_panel.launch_cwd = Some(dir.path().to_path_buf());
+
+        let roots = panel_conversation_asset_roots(&mirror_panel, &away_doc);
+        assert!(roots.panel_cwd.is_none());
+        assert!(roots.attached_files.is_empty());
+        assert!(roots.agent_output_dirs.is_empty());
+        assert!(roots.agent_sent_files.is_empty());
+        assert_eq!(
+            resolve_asset(&away_doc.agent_sent_files[0], &roots),
+            Err(AssetResolveError::OutsideAllowedRoots)
+        );
+    }
+}

@@ -23,19 +23,19 @@ pub type RepaintHook = Arc<dyn Fn() + Send + Sync>;
 type BuildFn =
     Arc<dyn Fn(AgentKind, &TerminalLines, Option<&ConversationDocument>) -> ConversationDocument + Send + Sync>;
 
-pub(super) struct BuildRequest {
-    pub(super) panel_id: PanelId,
-    pub(super) request_seq: u64,
-    pub(super) agent_kind: AgentKind,
-    pub(super) snapshot: GridSnapshot,
-    pub(super) reply_tx: Sender<BuildOutcome>,
-    pub(super) repaint: Option<RepaintHook>,
+pub(crate) struct BuildRequest {
+    pub(crate) panel_id: PanelId,
+    pub(crate) request_seq: u64,
+    pub(crate) agent_kind: AgentKind,
+    pub(crate) snapshot: GridSnapshot,
+    pub(crate) reply_tx: Sender<BuildOutcome>,
+    pub(crate) repaint: Option<RepaintHook>,
 }
 
-pub(super) struct BuildOutcome {
-    pub(super) request_seq: u64,
-    pub(super) document: Arc<ConversationDocument>,
-    pub(super) changed: bool,
+pub(crate) struct BuildOutcome {
+    pub(crate) request_seq: u64,
+    pub(crate) document: Arc<ConversationDocument>,
+    pub(crate) changed: bool,
 }
 
 #[derive(Default)]
@@ -111,7 +111,7 @@ impl ConversationWorker {
     /// If a request for the same panel is already queued, it is replaced in
     /// place without growing the queue. Returns `false` if the worker has shut
     /// down or the bounded queue is full for a new panel.
-    pub(super) fn submit(&self, req: BuildRequest) -> bool {
+    pub(crate) fn submit(&self, req: BuildRequest) -> bool {
         let mut state = self.shared.lock();
         if state.shutdown {
             return false;
