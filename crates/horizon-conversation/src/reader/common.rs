@@ -569,6 +569,7 @@ impl ActiveBlock {
         } else {
             line
         };
+        let was_in_fence = in_fence.is_some();
         if !quoted {
             update_fence(in_fence, raw_text.strip_prefix(CODE_MARK).unwrap_or(raw_text));
         }
@@ -617,8 +618,13 @@ impl ActiveBlock {
             let ends_sent = last.text.chars().last().is_some_and(|ch| matches!(ch, '.' | '!' | '?'));
             let prev_is_dash = *last_len == 1 && last.text.ends_with('-');
             let hard_break = quoted && *last_len < 50;
-            let use_newline =
-                !prev_is_dash && (is_standalone(text) || *last_table || hard_break || (ends_sent && *last_len < 72));
+            let use_newline = !prev_is_dash
+                && (was_in_fence
+                    || in_fence.is_some()
+                    || is_standalone(text)
+                    || *last_table
+                    || hard_break
+                    || (ends_sent && *last_len < 72));
             let continuation = table
                 .cloned()
                 .unwrap_or_else(|| RawParagraph::new(text, terminal_line, false, last.prose_color()));
@@ -784,4 +790,32 @@ pub(crate) fn update_fence(in_fence: &mut Option<(char, usize)>, line: &str) {
 
 fn ch_eq_and_closes(first: char, count: usize, fence_ch: char, fence_len: usize, rest: &str) -> bool {
     first == fence_ch && count >= fence_len && rest.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fenced_prose_preserves_line_breaks_instead_of_joining_with_spaces() {
+        let mut block = ActiveBlock::Prose {
+            is_person: false,
+            paragraphs: vec![RawParagraph::new("```rust", None, false, None)],
+            new_para: false,
+            last_table: false,
+            table_rows: 0,
+            last_len: 7,
+            in_fence: Some(('`', 3)),
+        };
+        block.append_prose("pub fn offset_minutes() -> i32 { 60 }", None, false, None, None);
+        block.append_prose("```", None, false, None, None);
+        let ActiveBlock::Prose { paragraphs, .. } = block else {
+            panic!("expected prose block");
+        };
+        assert_eq!(paragraphs.len(), 1);
+        assert_eq!(
+            paragraphs[0].text,
+            "```rust\npub fn offset_minutes() -> i32 { 60 }\n```"
+        );
+    }
 }

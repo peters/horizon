@@ -1,0 +1,714 @@
+mod outbound;
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use horizon_sync_protocol::{
+    CAPABILITY_CONVERSATION_V1, CONVERSATION_CONTROL_RATE_WINDOW_SECS, ConversationDelta, ConversationFallback,
+    ConversationFallbackReason, ConversationFull, ConversationResync, ConversationSubscribe, ConversationUnsubscribe,
+    EnvelopePayload, MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW, MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, SyncEnvelope,
+};
+
+use self::outbound::{ConversationOutboundQueue, PanelKey};
+use crate::MAX_REGISTERED_DEVICES;
+use crate::server::HubState;
+
+#[derive(Clone, Copy, Default)]
+struct SubscriptionEntry {
+    last_revision: u64,
+    needs_home_subscribe: bool,
+}
+
+/// Hub-wide RAM-only per-device conversation limits and deferred node control queue.
+///
+/// Mirrors [`crate::folder_list::FolderListRelayState`] and [`crate::panel_file::PanelFileRelayState`]:
+/// subscription counts and control rate limits are tracked per authenticated `device_id` across all
+/// of that device's sessions, and zero conversation state is written to SQLite.
+#[derive(Default)]
+pub(crate) struct ConversationRelayState {
+    subscriptions_per_device: HashMap<String, usize>,
+    rate_windows: HashMap<String, VecDeque<Instant>>,
+    pending_unsubscribes: VecDeque<(String, String, u64)>,
+    pending_unsub_set: HashSet<(String, String, u64)>,
+}
+
+impl ConversationRelayState {
+    pub(crate) fn device_subscription_count(&self, device_id: &str) -> usize {
+        self.subscriptions_per_device.get(device_id).copied().unwrap_or(0)
+    }
+
+    fn record_subscribe(&mut self, device_id: &str) {
+        let entry = self.subscriptions_per_device.entry(device_id.to_owned()).or_insert(0);
+        *entry = entry.saturating_add(1);
+    }
+
+    fn record_unsubscribe(&mut self, device_id: &str, count: usize) {
+        if count == 0 {
+            return;
+        }
+        if let Some(entry) = self.subscriptions_per_device.get_mut(device_id) {
+            *entry = entry.saturating_sub(count);
+            if *entry == 0 {
+                self.subscriptions_per_device.remove(device_id);
+            }
+        }
+    }
+
+    fn remove_device(&mut self, device_id: &str) {
+        self.subscriptions_per_device.remove(device_id);
+        self.rate_windows.remove(device_id);
+    }
+
+    fn check_and_record_rate(&mut self, device_id: &str, now: Instant) -> bool {
+        let window = Duration::from_secs(CONVERSATION_CONTROL_RATE_WINDOW_SECS);
+        self.rate_windows.retain(|_, hits| {
+            while hits
+                .front()
+                .is_some_and(|&t| now.saturating_duration_since(t) >= window)
+            {
+                hits.pop_front();
+            }
+            !hits.is_empty()
+        });
+        if !self.rate_windows.contains_key(device_id) && self.rate_windows.len() >= MAX_REGISTERED_DEVICES {
+            return false;
+        }
+        let hits = self.rate_windows.entry(device_id.to_owned()).or_default();
+        if hits.len() >= MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW {
+            return false;
+        }
+        hits.push_back(now);
+        true
+    }
+
+    fn defer_unsubscribe(&mut self, node_id: String, panel_id: String, subscriber_id: u64) {
+        let item = (node_id, panel_id, subscriber_id);
+        if self.pending_unsub_set.insert(item.clone()) {
+            self.pending_unsubscribes.push_back(item);
+        }
+    }
+
+    fn clear_deferred_unsubscribes_for_node(&mut self, node_id: &str) {
+        self.pending_unsubscribes.retain(|item| {
+            if item.0 == node_id {
+                self.pending_unsub_set.remove(item);
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    pub(crate) fn has_pending_unsubscribes(&self) -> bool {
+        !self.pending_unsubscribes.is_empty()
+    }
+}
+
+/// Per-session RAM-only conversation subscription map and loss-free bounded outbound state.
+///
+/// The hub writes zero conversation state to SQLite.
+#[derive(Default)]
+pub(crate) struct ConversationSlotState {
+    subscriptions: HashMap<PanelKey, SubscriptionEntry>,
+    outbound: ConversationOutboundQueue,
+}
+
+impl ConversationSlotState {
+    pub(crate) fn has_outbound(&self) -> bool {
+        self.outbound.has_outbound()
+    }
+
+    pub(crate) fn has_pending_resyncs(&self) -> bool {
+        self.outbound.has_pending_resyncs()
+    }
+
+    pub(crate) fn has_pending_home_subscribes(&self) -> bool {
+        self.subscriptions.values().any(|e| e.needs_home_subscribe)
+    }
+
+    pub(crate) fn drain_outbound(&mut self, max: usize, out: &mut Vec<SyncEnvelope>) {
+        let delivered = self.outbound.drain_outbound(max, out);
+        for (key, rev) in delivered {
+            if let Some(entry) = self.subscriptions.get_mut(&key) {
+                entry.last_revision = rev;
+            }
+        }
+    }
+
+    pub(crate) fn take_subscriptions(&mut self) -> Vec<PanelKey> {
+        self.outbound.clear();
+        self.subscriptions.drain().map(|(k, _)| k).collect()
+    }
+}
+
+fn node_supports_conversation(st: &HubState, node_id: &str) -> Option<u64> {
+    let &conn_id = st.active_node_conn.get(node_id)?;
+    let slot = st.sessions.get(&conn_id)?;
+    if slot.disconnect.load(Ordering::Acquire) || !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1) {
+        return None;
+    }
+    Some(conn_id)
+}
+
+fn push_fallback_to_client(
+    st: &mut HubState,
+    cid: u64,
+    node_id: String,
+    panel_id: String,
+    reason: ConversationFallbackReason,
+    guaranteed: bool,
+) {
+    if let Some(slot) = st.sessions.get_mut(&cid) {
+        let key = (node_id.clone(), panel_id.clone());
+        slot.conversation.outbound.enqueue_fallback(
+            key,
+            ConversationFallback {
+                node_id,
+                panel_id,
+                subscriber_id: 0,
+                reason: reason as i32,
+            },
+            guaranteed,
+        );
+        slot.wake();
+    }
+}
+
+fn send_or_defer_unsubscribe(st: &mut HubState, node_id: String, panel_id: String, subscriber_id: u64) {
+    let Some(target_conn) = node_supports_conversation(st, &node_id) else {
+        return;
+    };
+    let queued = st.sessions.get_mut(&target_conn).is_some_and(|node_slot| {
+        node_slot.try_push_control(EnvelopePayload::ConversationUnsubscribe(ConversationUnsubscribe {
+            node_id: node_id.clone(),
+            panel_id: panel_id.clone(),
+            subscriber_id,
+        }))
+    });
+    if !queued {
+        st.conversations.defer_unsubscribe(node_id, panel_id, subscriber_id);
+    }
+}
+
+/// Flush pending `ConversationResync` signals for one away session when its outbound queue
+/// has headroom and the owning home node's control queue has room.
+pub(crate) fn flush_pending_resyncs_for_session(st: &mut HubState, cid: u64) {
+    let candidates: Vec<PanelKey> = {
+        let Some(slot) = st.sessions.get(&cid) else {
+            return;
+        };
+        if slot.node_id.is_some()
+            || slot.disconnect.load(Ordering::Acquire)
+            || !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1)
+            || !slot.conversation.outbound.has_pending_resyncs()
+            || !slot.conversation.outbound.has_resync_headroom()
+        {
+            return;
+        }
+        slot.conversation
+            .outbound
+            .pending_resync_keys()
+            .into_iter()
+            .filter(|k| slot.conversation.subscriptions.contains_key(k))
+            .collect()
+    };
+
+    for key in candidates {
+        let Some(node_cid) = node_supports_conversation(st, &key.0) else {
+            continue;
+        };
+        let queued = st.sessions.get_mut(&node_cid).is_some_and(|node_slot| {
+            node_slot.try_push_control(EnvelopePayload::ConversationResync(ConversationResync {
+                node_id: key.0.clone(),
+                panel_id: key.1.clone(),
+                last_revision: 0,
+                subscriber_id: cid,
+            }))
+        });
+        if queued && let Some(slot) = st.sessions.get_mut(&cid) {
+            slot.conversation.outbound.mark_resync_sent(&key);
+            if let Some(entry) = slot.conversation.subscriptions.get_mut(&key) {
+                entry.last_revision = 0;
+            }
+        }
+    }
+}
+
+/// Flush deferred conversation control frames (unsubscribes, subscribes, resyncs) toward `node_id`.
+pub(crate) fn flush_pending_node_control(st: &mut HubState, node_id: &str) {
+    let Some(target_conn) = node_supports_conversation(st, node_id) else {
+        return;
+    };
+
+    // 1. Drain deferred unsubscribes for this node first so the home stops streaming stale sessions.
+    let mut deferred_remaining = VecDeque::new();
+    while let Some(item) = st.conversations.pending_unsubscribes.pop_front() {
+        if item.0 != node_id {
+            deferred_remaining.push_back(item);
+            continue;
+        }
+        let queued = st.sessions.get_mut(&target_conn).is_some_and(|node_slot| {
+            node_slot.try_push_control(EnvelopePayload::ConversationUnsubscribe(ConversationUnsubscribe {
+                node_id: item.0.clone(),
+                panel_id: item.1.clone(),
+                subscriber_id: item.2,
+            }))
+        });
+        if queued {
+            st.conversations.pending_unsub_set.remove(&item);
+        } else {
+            deferred_remaining.push_back(item);
+            break;
+        }
+    }
+    while let Some(item) = st.conversations.pending_unsubscribes.pop_front() {
+        deferred_remaining.push_back(item);
+    }
+    st.conversations.pending_unsubscribes = deferred_remaining;
+
+    // 2. Flush any deferred ConversationSubscribe entries for this node.
+    let mut pending_subs: Vec<(u64, PanelKey, u64)> = Vec::new();
+    for (&cid, slot) in &st.sessions {
+        if slot.node_id.is_some()
+            || slot.disconnect.load(Ordering::Acquire)
+            || !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1)
+        {
+            continue;
+        }
+        for (key, entry) in &slot.conversation.subscriptions {
+            if key.0 == node_id && entry.needs_home_subscribe {
+                pending_subs.push((cid, key.clone(), entry.last_revision));
+            }
+        }
+    }
+    for (cid, key, last_revision) in pending_subs {
+        let queued = st.sessions.get_mut(&target_conn).is_some_and(|node_slot| {
+            node_slot.try_push_control(EnvelopePayload::ConversationSubscribe(ConversationSubscribe {
+                node_id: key.0.clone(),
+                panel_id: key.1.clone(),
+                last_revision,
+                subscriber_id: cid,
+            }))
+        });
+        if queued {
+            if let Some(slot) = st.sessions.get_mut(&cid)
+                && let Some(entry) = slot.conversation.subscriptions.get_mut(&key)
+            {
+                entry.needs_home_subscribe = false;
+            }
+        } else {
+            return;
+        }
+    }
+
+    // 3. Flush any pending resyncs for sessions subscribed to this node.
+    let cids: Vec<u64> = st
+        .sessions
+        .iter()
+        .filter_map(|(&cid, slot)| (slot.node_id.is_none() && slot.conversation.has_pending_resyncs()).then_some(cid))
+        .collect();
+    for cid in cids {
+        flush_pending_resyncs_for_session(st, cid);
+    }
+}
+
+/// Periodic sweep called from `flush_and_distribute` to retry any conversation control frames
+/// that were deferred while a node's control queue was full.
+pub(crate) fn flush_all_pending_conversation_control(st: &mut HubState) {
+    let any_pending = st.conversations.has_pending_unsubscribes()
+        || st.sessions.values().any(|s| {
+            s.node_id.is_none()
+                && (s.conversation.has_pending_resyncs() || s.conversation.has_pending_home_subscribes())
+        });
+    if !any_pending {
+        return;
+    }
+    let node_ids: Vec<String> = st.active_node_conn.keys().cloned().collect();
+    for nid in node_ids {
+        flush_pending_node_control(st, &nid);
+    }
+}
+
+pub(crate) fn handle_conversation_subscribe(
+    st: &mut HubState,
+    cid: u64,
+    mut sub: ConversationSubscribe,
+    now: Instant,
+) -> bool {
+    let key = (sub.node_id.clone(), sub.panel_id.clone());
+    let (dev_id, is_existing) = {
+        let Some(slot) = st.sessions.get(&cid) else {
+            return true;
+        };
+        if slot.node_id.is_some() {
+            return false;
+        }
+        if !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1) {
+            return true;
+        }
+        (
+            slot.device_id.clone(),
+            slot.conversation.subscriptions.contains_key(&key),
+        )
+    };
+
+    if !st.conversations.check_and_record_rate(&dev_id, now) {
+        return true;
+    }
+    if !is_existing && st.conversations.device_subscription_count(&dev_id) >= MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE
+    {
+        return true;
+    }
+    let allowed = is_existing || st.panel_heads.contains_key(&key);
+    if !allowed {
+        push_fallback_to_client(
+            st,
+            cid,
+            sub.node_id,
+            sub.panel_id,
+            ConversationFallbackReason::PanelClosed,
+            false,
+        );
+        return true;
+    }
+
+    if !is_existing {
+        st.conversations.record_subscribe(&dev_id);
+    }
+
+    let mut needs_home_subscribe = false;
+    if let Some(node_cid) = node_supports_conversation(st, &sub.node_id) {
+        sub.subscriber_id = cid;
+        let queued = st
+            .sessions
+            .get_mut(&node_cid)
+            .is_some_and(|node_slot| node_slot.try_push_control(EnvelopePayload::ConversationSubscribe(sub.clone())));
+        needs_home_subscribe = !queued;
+    } else if st.active_node_conn.contains_key(&sub.node_id) {
+        // Home node is online without `conversation-v1`: never forward unknown frames to it.
+        push_fallback_to_client(
+            st,
+            cid,
+            sub.node_id.clone(),
+            sub.panel_id.clone(),
+            ConversationFallbackReason::Unavailable,
+            true,
+        );
+    }
+
+    if let Some(slot) = st.sessions.get_mut(&cid) {
+        slot.conversation.subscriptions.insert(
+            key,
+            SubscriptionEntry {
+                last_revision: sub.last_revision,
+                needs_home_subscribe,
+            },
+        );
+    }
+    true
+}
+
+pub(crate) fn handle_conversation_unsubscribe(
+    st: &mut HubState,
+    cid: u64,
+    unsub: ConversationUnsubscribe,
+    now: Instant,
+) -> bool {
+    let key = (unsub.node_id.clone(), unsub.panel_id.clone());
+    let dev_id = {
+        let Some(slot) = st.sessions.get(&cid) else {
+            return true;
+        };
+        if slot.node_id.is_some() {
+            return false;
+        }
+        slot.device_id.clone()
+    };
+    if !st.conversations.check_and_record_rate(&dev_id, now) {
+        return true;
+    }
+    let removed = if let Some(slot) = st.sessions.get_mut(&cid) {
+        slot.conversation.outbound.drop_panel(&key);
+        slot.conversation.subscriptions.remove(&key).is_some()
+    } else {
+        false
+    };
+    if removed {
+        st.conversations.record_unsubscribe(&dev_id, 1);
+        send_or_defer_unsubscribe(st, unsub.node_id, unsub.panel_id, cid);
+    }
+    true
+}
+
+pub(crate) fn handle_conversation_resync(
+    st: &mut HubState,
+    cid: u64,
+    mut resync: ConversationResync,
+    now: Instant,
+) -> bool {
+    let key = (resync.node_id.clone(), resync.panel_id.clone());
+    let dev_id = {
+        let Some(slot) = st.sessions.get(&cid) else {
+            return true;
+        };
+        if slot.node_id.is_some() {
+            return false;
+        }
+        if !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1) {
+            return true;
+        }
+        slot.device_id.clone()
+    };
+    if !st.conversations.check_and_record_rate(&dev_id, now) {
+        return true;
+    }
+    let subscribed = if let Some(slot) = st.sessions.get_mut(&cid) {
+        if let Some(entry) = slot.conversation.subscriptions.get_mut(&key) {
+            entry.last_revision = resync.last_revision;
+            slot.conversation.outbound.drop_panel(&key);
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if !subscribed {
+        return true;
+    }
+
+    if let Some(node_cid) = node_supports_conversation(st, &resync.node_id) {
+        resync.subscriber_id = cid;
+        let queued = st
+            .sessions
+            .get_mut(&node_cid)
+            .is_some_and(|node_slot| node_slot.try_push_control(EnvelopePayload::ConversationResync(resync)));
+        if !queued && let Some(slot) = st.sessions.get_mut(&cid) {
+            slot.conversation.outbound.mark_needs_resync(&key);
+        }
+    } else if st.active_node_conn.contains_key(&resync.node_id) {
+        push_fallback_to_client(
+            st,
+            cid,
+            resync.node_id,
+            resync.panel_id,
+            ConversationFallbackReason::Unavailable,
+            true,
+        );
+    }
+    true
+}
+
+pub(crate) fn handle_conversation_full(st: &mut HubState, owned: Option<&str>, mut msg: ConversationFull) -> bool {
+    if owned != Some(msg.node_id.as_str()) {
+        return false;
+    }
+    let key = (msg.node_id.clone(), msg.panel_id.clone());
+    if !st.panel_heads.contains_key(&key) {
+        return true;
+    }
+    let target_cid = msg.subscriber_id;
+    let needs_resync = {
+        let Some(slot) = st.sessions.get_mut(&target_cid) else {
+            return true;
+        };
+        if slot.disconnect.load(Ordering::Acquire)
+            || !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1)
+            || !slot.conversation.subscriptions.contains_key(&key)
+        {
+            return true;
+        }
+        msg.subscriber_id = 0;
+        let resync = slot.conversation.outbound.enqueue_full(&key, msg);
+        if resync && let Some(entry) = slot.conversation.subscriptions.get_mut(&key) {
+            entry.last_revision = 0;
+        }
+        slot.wake();
+        resync
+    };
+    if needs_resync {
+        flush_pending_resyncs_for_session(st, target_cid);
+    }
+    true
+}
+
+pub(crate) fn handle_conversation_delta(st: &mut HubState, owned: Option<&str>, mut msg: ConversationDelta) -> bool {
+    if owned != Some(msg.node_id.as_str()) {
+        return false;
+    }
+    let key = (msg.node_id.clone(), msg.panel_id.clone());
+    if !st.panel_heads.contains_key(&key) {
+        return true;
+    }
+    let target_cid = msg.subscriber_id;
+    let needs_resync = {
+        let Some(slot) = st.sessions.get_mut(&target_cid) else {
+            return true;
+        };
+        if slot.disconnect.load(Ordering::Acquire)
+            || !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1)
+            || !slot.conversation.subscriptions.contains_key(&key)
+        {
+            return true;
+        }
+        msg.subscriber_id = 0;
+        let resync = slot.conversation.outbound.enqueue_delta(&key, msg);
+        if resync && let Some(entry) = slot.conversation.subscriptions.get_mut(&key) {
+            entry.last_revision = 0;
+        }
+        slot.wake();
+        resync
+    };
+    if needs_resync {
+        flush_pending_resyncs_for_session(st, target_cid);
+    }
+    true
+}
+
+pub(crate) fn handle_conversation_fallback(
+    st: &mut HubState,
+    owned: Option<&str>,
+    mut msg: ConversationFallback,
+) -> bool {
+    if owned != Some(msg.node_id.as_str()) {
+        return false;
+    }
+    let key = (msg.node_id.clone(), msg.panel_id.clone());
+    let target_cid = msg.subscriber_id;
+    let Some(slot) = st.sessions.get_mut(&target_cid) else {
+        return true;
+    };
+    if slot.disconnect.load(Ordering::Acquire)
+        || !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1)
+        || !slot.conversation.subscriptions.contains_key(&key)
+    {
+        return true;
+    }
+    msg.subscriber_id = 0;
+    slot.conversation.outbound.enqueue_fallback(key, msg, true);
+    slot.wake();
+    true
+}
+
+pub(crate) fn sync_node_conversation_subscriptions(st: &mut HubState, node_id: &str) {
+    let mut active: Vec<(u64, String, u64)> = Vec::new();
+    for (&cid, slot) in &st.sessions {
+        if slot.node_id.is_some()
+            || slot.disconnect.load(Ordering::Acquire)
+            || !slot.capabilities.contains(CAPABILITY_CONVERSATION_V1)
+        {
+            continue;
+        }
+        for ((nid, pid), entry) in &slot.conversation.subscriptions {
+            if nid == node_id {
+                active.push((cid, pid.clone(), entry.last_revision));
+            }
+        }
+    }
+    if active.is_empty() {
+        return;
+    }
+    if let Some(node_cid) = node_supports_conversation(st, node_id) {
+        for (cid, panel_id, last_revision) in active {
+            let queued = st.sessions.get_mut(&node_cid).is_some_and(|node_slot| {
+                node_slot.try_push_control(EnvelopePayload::ConversationSubscribe(ConversationSubscribe {
+                    node_id: node_id.to_owned(),
+                    panel_id: panel_id.clone(),
+                    last_revision,
+                    subscriber_id: cid,
+                }))
+            });
+            if let Some(slot) = st.sessions.get_mut(&cid)
+                && let Some(entry) = slot.conversation.subscriptions.get_mut(&(node_id.to_owned(), panel_id))
+            {
+                entry.needs_home_subscribe = !queued;
+            }
+        }
+    } else {
+        for (cid, panel_id, _) in active {
+            push_fallback_to_client(
+                st,
+                cid,
+                node_id.to_owned(),
+                panel_id,
+                ConversationFallbackReason::Unavailable,
+                true,
+            );
+        }
+    }
+}
+
+pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
+    st.conversations.clear_deferred_unsubscribes_for_node(node_id);
+    for slot in st.sessions.values_mut() {
+        if slot.node_id.is_some() {
+            continue;
+        }
+        let reset_keys = slot.conversation.outbound.on_node_disconnect(node_id);
+        for key in reset_keys {
+            if let Some(entry) = slot.conversation.subscriptions.get_mut(&key) {
+                entry.last_revision = 0;
+            }
+        }
+        for (key, entry) in &mut slot.conversation.subscriptions {
+            if key.0 == node_id {
+                entry.needs_home_subscribe = false;
+            }
+        }
+    }
+}
+
+pub(crate) fn on_client_disconnect(st: &mut HubState, cid: u64, device_id: &str, subs: Vec<PanelKey>) {
+    st.conversations.record_unsubscribe(device_id, subs.len());
+    for (node_id, panel_id) in subs {
+        send_or_defer_unsubscribe(st, node_id, panel_id, cid);
+    }
+}
+
+pub(crate) fn on_device_revoked(st: &mut HubState, dev_id: &str) {
+    st.conversations.remove_device(dev_id);
+    let mut revoked_subs: Vec<(u64, Vec<PanelKey>)> = Vec::new();
+    for (&cid, slot) in &mut st.sessions {
+        if slot.device_id == dev_id {
+            let subs = slot.conversation.take_subscriptions();
+            if !subs.is_empty() {
+                revoked_subs.push((cid, subs));
+            }
+        }
+    }
+    for (cid, subs) in revoked_subs {
+        for (node_id, panel_id) in subs {
+            send_or_defer_unsubscribe(st, node_id, panel_id, cid);
+        }
+    }
+}
+
+pub(crate) fn prune_conversation_state(st: &mut HubState) {
+    let mut closed: Vec<(u64, String, PanelKey)> = Vec::new();
+    for (&cid, slot) in &mut st.sessions {
+        if slot.node_id.is_some() {
+            continue;
+        }
+        let dev_id = slot.device_id.clone();
+        slot.conversation.subscriptions.retain(|key, _| {
+            if st.panel_heads.contains_key(key) {
+                true
+            } else {
+                closed.push((cid, dev_id.clone(), key.clone()));
+                false
+            }
+        });
+    }
+    for (cid, dev_id, (node_id, panel_id)) in closed {
+        st.conversations.record_unsubscribe(&dev_id, 1);
+        push_fallback_to_client(
+            st,
+            cid,
+            node_id,
+            panel_id,
+            ConversationFallbackReason::PanelClosed,
+            true,
+        );
+    }
+}

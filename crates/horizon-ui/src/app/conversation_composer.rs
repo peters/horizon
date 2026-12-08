@@ -1,0 +1,594 @@
+//! Panel-level execution of conversation composer actions, delayed Enter writes,
+//! off-UI-thread attachment validation, and the in-app composer file picker.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Instant;
+
+use alacritty_terminal::term::TermMode;
+use egui::{Color32, ColorImage, Context};
+use horizon_conversation::{
+    AssetRef, ComposerAction, ComposerAttachment, ComposerError, ComposerLimits, DocumentLimits, ImageAttachmentData,
+    SUPPORTED_IMAGE_EXTENSIONS,
+};
+use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
+use horizon_core::{
+    ComposerWriteOutcome, PanelAgentState, PanelId, PanelView, StepAdvanceOutcome, derive_agent_state,
+    plan_composer_action, user_home_dir,
+};
+
+use crate::conversation_composer::{ComposerWidgetState, DroppedFileOffer};
+use crate::dir_picker::{PickerEmptyState, PickerModalAction, PickerModalConfig, PickerModalState};
+use crate::theme;
+
+use super::HorizonApp;
+
+/// Result of off-UI-thread attachment sizing for one dropped or picked file.
+pub(in crate::app) struct StagedAttachmentResult {
+    panel_id: PanelId,
+    path: PathBuf,
+    outcome: Result<usize, String>,
+}
+
+/// Non-blocking file-size validator for composer attachments so the UI thread
+/// never performs `std::fs::metadata`.
+pub(in crate::app) struct ComposerAttachmentStager {
+    tx: Sender<StagedAttachmentResult>,
+    rx: Receiver<StagedAttachmentResult>,
+}
+
+impl Default for ComposerAttachmentStager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ComposerAttachmentStager {
+    pub(in crate::app) fn new() -> Self {
+        let (tx, rx) = mpsc::channel();
+        Self { tx, rx }
+    }
+
+    pub(in crate::app) fn enqueue(&self, ctx: &Context, panel_id: PanelId, path: PathBuf) {
+        let tx = self.tx.clone();
+        let repaint_ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("horizon-composer-attach".to_owned())
+            .spawn(move || {
+                let outcome = match std::fs::metadata(&path) {
+                    Ok(meta) if meta.is_file() => usize::try_from(meta.len()).map_err(|_| {
+                        format!(
+                            "attachment size exceeds limit of {} bytes",
+                            ComposerLimits::MAX_ATTACHMENT_BYTES
+                        )
+                    }),
+                    Ok(_) => Err("only regular files can be attached".to_owned()),
+                    Err(err) => Err(format!("cannot read attachment: {err}")),
+                };
+                let _ = tx.send(StagedAttachmentResult {
+                    panel_id,
+                    path,
+                    outcome,
+                });
+                repaint_ctx.request_repaint();
+            });
+        if let Err(err) = spawned {
+            tracing::warn!(%err, "failed to spawn composer attachment worker");
+            let _ = self.tx.send(StagedAttachmentResult {
+                panel_id,
+                path: PathBuf::new(),
+                outcome: Err(format!("cannot validate attachment: {err}")),
+            });
+            ctx.request_repaint();
+        }
+    }
+
+    pub(in crate::app) fn take_finished(&self) -> Vec<StagedAttachmentResult> {
+        self.rx.try_iter().collect()
+    }
+}
+
+/// Lightweight in-app file picker modal opened by the composer's `+` button.
+pub(in crate::app) struct ComposerFilePicker {
+    panel_id: PanelId,
+    modal: PickerModalState,
+    files: FilePickerState,
+    listing: Option<DirectoryListing>,
+    loading: Option<Receiver<Result<DirectoryListing, String>>>,
+    error: Option<String>,
+}
+
+impl ComposerFilePicker {
+    fn open(panel_id: PanelId, start_dir: PathBuf, ctx: &Context) -> Self {
+        let query = directory_query(&start_dir);
+        let mut picker = Self {
+            panel_id,
+            modal: PickerModalState::new(query),
+            files: FilePickerState::new(start_dir, true, "*/*"),
+            listing: None,
+            loading: None,
+            error: None,
+        };
+        picker.load(ctx);
+        picker
+    }
+
+    fn load(&mut self, ctx: &Context) {
+        self.listing = None;
+        self.error = None;
+        let repaint_ctx = ctx.clone();
+        self.loading = Some(read_directory(self.files.directory.clone(), move || {
+            repaint_ctx.request_repaint();
+        }));
+    }
+
+    fn update(&mut self, ctx: &Context) -> String {
+        let (directory, filter) = self.files.query_location(self.modal.query());
+        if directory != self.files.directory {
+            self.files.directory = directory;
+            self.load(ctx);
+        }
+        if let Some(result) = self.loading.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.loading = None;
+            match result {
+                Ok(listing) => self.listing = Some(listing),
+                Err(err) => self.error = Some(err),
+            }
+        }
+        filter
+    }
+}
+
+fn directory_query(dir: &Path) -> String {
+    let mut text = dir.to_string_lossy().into_owned();
+    if !text.ends_with(std::path::MAIN_SEPARATOR) {
+        text.push(std::path::MAIN_SEPARATOR);
+    }
+    text
+}
+
+pub(in crate::app) fn stage_ready_attachment(
+    state: &mut ComposerWidgetState,
+    path: &Path,
+    byte_size: usize,
+) -> Result<(), ComposerError> {
+    let path_str = path.to_string_lossy();
+    if path_str.len() > DocumentLimits::MAX_ASSET_REF_BYTES {
+        let err = ComposerError::InvalidAttachmentRef {
+            len: path_str.len(),
+            max: DocumentLimits::MAX_ASSET_REF_BYTES,
+        };
+        state.set_submit_error(err.to_string());
+        return Err(err);
+    }
+    let name = path
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or("attachment")
+        .to_owned();
+    let is_image = path.extension().and_then(std::ffi::OsStr::to_str).is_some_and(|ext| {
+        SUPPORTED_IMAGE_EXTENSIONS
+            .iter()
+            .any(|allowed| ext.eq_ignore_ascii_case(allowed))
+    });
+    let attachment = ComposerAttachment {
+        asset: AssetRef::new(path_str.into_owned()),
+        name,
+        byte_size,
+        is_image,
+        upload_percent: None,
+    };
+    if let Err(err) = state.draft.push_attachment(attachment) {
+        state.set_submit_error(err.to_string());
+        return Err(err);
+    }
+    state.clear_submit_error();
+    Ok(())
+}
+
+fn rgba_to_color_image(width: u32, height: u32, pixels: &[u8]) -> Option<Arc<ColorImage>> {
+    let w = usize::try_from(width).ok()?;
+    let h = usize::try_from(height).ok()?;
+    let expected = w.checked_mul(h)?.checked_mul(4)?;
+    if w == 0 || h == 0 || pixels.len() != expected {
+        return None;
+    }
+    let color_pixels: Vec<Color32> = pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|rgba| Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]))
+        .collect();
+    Some(Arc::new(ColorImage::new([w, h], color_pixels)))
+}
+
+impl HorizonApp {
+    pub(in crate::app) fn focus_panel_and_sync_composer(&mut self, panel_id: PanelId) {
+        let was_focused = self.board.focused == Some(panel_id);
+        self.board.focus(panel_id);
+        if !was_focused
+            && self.template_config.features.conversation_view
+            && self
+                .board
+                .panel(panel_id)
+                .is_some_and(|panel| panel.effective_view(true) == PanelView::Conversation)
+        {
+            self.panel_render_caches
+                .conversation_composers
+                .entry(panel_id)
+                .or_default()
+                .request_focus();
+        }
+    }
+
+    pub(in crate::app) fn sync_composer_focus_for_view(&mut self, ctx: &Context, panel_id: PanelId, view: PanelView) {
+        match view {
+            PanelView::Conversation => {
+                self.panel_render_caches
+                    .conversation_composers
+                    .entry(panel_id)
+                    .or_default()
+                    .request_focus();
+            }
+            PanelView::Terminal => {
+                if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                    composer.release_focus(ctx);
+                }
+            }
+        }
+    }
+
+    pub(in crate::app) fn panel_accepts_conversation_composer_drops(&self, panel_id: PanelId) -> bool {
+        self.template_config.features.conversation_view
+            && self.board.panel(panel_id).is_some_and(|panel| {
+                panel.effective_view(true) == PanelView::Conversation && panel.conversation().current().is_some()
+            })
+    }
+
+    pub(in crate::app) fn execute_composer_actions(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        actions: Vec<ComposerAction>,
+        agent_state: PanelAgentState,
+    ) {
+        if actions.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        for action in actions {
+            match action {
+                ComposerAction::RemoveAttachment { index } => {
+                    if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                        let _ = composer.draft.remove_attachment(index);
+                        if composer.draft.is_empty() || composer.draft.validate_submit().is_ok() {
+                            composer.clear_submit_error();
+                        }
+                    }
+                }
+                ComposerAction::AttachImage(data) => {
+                    self.handle_composer_attach_action(ctx, panel_id, data);
+                }
+                ComposerAction::InsertNewline | ComposerAction::HistoryPrev | ComposerAction::HistoryNext => {}
+                other => {
+                    let Some((kind, bracketed_paste)) = self.board.panel(panel_id).and_then(|panel| {
+                        let kind = panel.kind.conversation_agent_kind()?;
+                        let bp = panel
+                            .terminal()
+                            .is_some_and(|t| t.mode().contains(TermMode::BRACKETED_PASTE));
+                        Some((kind, bp))
+                    }) else {
+                        continue;
+                    };
+
+                    let submitted_draft = if matches!(other, ComposerAction::Submit { .. }) {
+                        self.panel_render_caches
+                            .conversation_composers
+                            .get_mut(&panel_id)
+                            .and_then(ComposerWidgetState::take_last_submitted_draft)
+                    } else {
+                        None
+                    };
+
+                    match plan_composer_action(&other, kind, agent_state, bracketed_paste) {
+                        ComposerWriteOutcome::Write(plan) => {
+                            if let Some(panel) = self.board.panel_mut(panel_id) {
+                                panel.write_input(&plan.initial);
+                            }
+                            if let Some(follow_up) = plan.follow_up {
+                                let delay = follow_up.delay;
+                                self.delayed_composer_writes.schedule_submit_with_draft(
+                                    panel_id,
+                                    agent_state,
+                                    now,
+                                    follow_up,
+                                    submitted_draft,
+                                );
+                                ctx.request_repaint_after(delay);
+                            }
+                            ctx.request_repaint();
+                        }
+                        ComposerWriteOutcome::Refused(err) => {
+                            if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                                if let Some(draft) = submitted_draft {
+                                    composer.restore_draft_if_empty(draft);
+                                } else if let ComposerAction::Submit { text, .. } = &other
+                                    && composer.draft.is_empty()
+                                    && !text.is_empty()
+                                {
+                                    let _ = composer.draft.set_text(text.clone());
+                                }
+                                composer.set_submit_error(err.to_string());
+                            }
+                        }
+                        ComposerWriteOutcome::NoWrite => {}
+                    }
+                }
+            }
+        }
+    }
+
+    fn handle_composer_attach_action(&mut self, ctx: &Context, panel_id: PanelId, data: ImageAttachmentData) {
+        match data {
+            ImageAttachmentData::Rgba { width, height, pixels } => {
+                if let Some(image) = rgba_to_color_image(width, height, &pixels) {
+                    self.clipboard_images.persist(ctx, panel_id, image);
+                }
+            }
+            ImageAttachmentData::DroppedPath { path } => {
+                self.composer_attachments.enqueue(ctx, panel_id, PathBuf::from(path));
+            }
+            ImageAttachmentData::PickFile => {
+                let start_dir = self
+                    .board
+                    .panel(panel_id)
+                    .and_then(|panel| self.board.workspace(panel.workspace_id))
+                    .and_then(|ws| ws.cwd.clone())
+                    .or_else(user_home_dir)
+                    .unwrap_or_else(|| PathBuf::from(std::path::MAIN_SEPARATOR_STR));
+                self.composer_file_picker = Some(ComposerFilePicker::open(panel_id, start_dir, ctx));
+                ctx.request_repaint();
+            }
+            ImageAttachmentData::Encoded { .. } => {}
+        }
+    }
+
+    pub(in crate::app) fn poll_delayed_composer_writes(&mut self, ctx: &Context) {
+        self.poll_delayed_composer_writes_at(ctx, Instant::now());
+    }
+
+    pub(in crate::app) fn poll_delayed_composer_writes_at(&mut self, ctx: &Context, now: Instant) {
+        if self.delayed_composer_writes.is_empty() {
+            return;
+        }
+        let outcomes = self.delayed_composer_writes.advance_due(now, |panel_id| {
+            let panel = self.board.panel(panel_id)?;
+            let current_doc = panel.conversation().current();
+            let process_alive = panel
+                .terminal()
+                .map_or_else(|| panel.conversation().is_process_alive(), |t| !t.child_exited());
+            let alternate_screen = panel.terminal().map_or_else(
+                || panel.conversation().is_alternate_screen(),
+                |t| t.mode().contains(TermMode::ALT_SCREEN),
+            );
+            Some(derive_agent_state(
+                current_doc.as_deref(),
+                process_alive,
+                alternate_screen,
+            ))
+        });
+        for (panel_id, outcome) in outcomes {
+            match outcome {
+                StepAdvanceOutcome::Write { bytes, .. } => {
+                    if let Some(panel) = self.board.panel_mut(panel_id) {
+                        panel.write_input(&bytes);
+                        ctx.request_repaint();
+                    }
+                }
+                StepAdvanceOutcome::Aborted { reason, restore_draft } => {
+                    if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                        if let Some(draft) = restore_draft {
+                            composer.restore_draft_if_empty(draft);
+                        }
+                        composer.set_submit_error(reason.to_string());
+                    }
+                    ctx.request_repaint();
+                }
+            }
+        }
+        if let Some(delay) = self.delayed_composer_writes.next_due_delay(now) {
+            ctx.request_repaint_after(delay);
+        }
+    }
+
+    pub(in crate::app) fn poll_composer_attachments(&mut self) {
+        for result in self.composer_attachments.take_finished() {
+            let Some(composer) = self
+                .panel_render_caches
+                .conversation_composers
+                .get_mut(&result.panel_id)
+            else {
+                continue;
+            };
+            match result.outcome {
+                Ok(byte_size) => {
+                    let _ = stage_ready_attachment(composer, &result.path, byte_size);
+                }
+                Err(message) => {
+                    composer.set_submit_error(message);
+                }
+            }
+        }
+    }
+
+    pub(in crate::app) fn deliver_files_to_conversation_composer(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        dropped: &[egui::DroppedFileHandle],
+        focus: bool,
+    ) -> bool {
+        if !self.panel_accepts_conversation_composer_drops(panel_id) {
+            return false;
+        }
+        let offers: Vec<DroppedFileOffer> = dropped
+            .iter()
+            .map(|file| DroppedFileOffer::from_path(file.path()))
+            .collect();
+        let composer = self
+            .panel_render_caches
+            .conversation_composers
+            .entry(panel_id)
+            .or_default();
+        if let Ok(actions) = composer.offer_dropped_files(&offers) {
+            for action in actions {
+                if let ComposerAction::AttachImage(data) = action {
+                    self.handle_composer_attach_action(ctx, panel_id, data);
+                }
+            }
+            if focus {
+                self.board.focus(panel_id);
+                self.panel_render_caches
+                    .conversation_composers
+                    .entry(panel_id)
+                    .or_default()
+                    .request_focus();
+            }
+        }
+        ctx.request_repaint();
+        true
+    }
+
+    pub(in crate::app) fn deliver_clipboard_image_to_conversation_composer(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        path: PathBuf,
+    ) -> bool {
+        if !self.panel_accepts_conversation_composer_drops(panel_id) {
+            return false;
+        }
+        let composer = self
+            .panel_render_caches
+            .conversation_composers
+            .entry(panel_id)
+            .or_default();
+        if composer.draft.attachments.len() >= ComposerLimits::MAX_ATTACHMENTS {
+            composer.set_submit_error(
+                ComposerError::TooManyAttachments {
+                    count: composer.draft.attachments.len() + 1,
+                    max: ComposerLimits::MAX_ATTACHMENTS,
+                }
+                .to_string(),
+            );
+            ctx.request_repaint();
+            return true;
+        }
+        self.composer_attachments.enqueue(ctx, panel_id, path);
+        ctx.request_repaint();
+        true
+    }
+
+    pub(in crate::app) fn composer_file_picker_open(&self) -> bool {
+        self.composer_file_picker.is_some()
+    }
+
+    pub(in crate::app) fn render_composer_file_picker(&mut self, ctx: &Context) {
+        let Some(mut picker) = self.composer_file_picker.take() else {
+            return;
+        };
+        if self.board.panel(picker.panel_id).is_none() {
+            return;
+        }
+        let filter = picker.update(ctx);
+        let results: Vec<&DirectoryEntry> = picker
+            .listing
+            .as_ref()
+            .map(|listing| picker.files.visible_entries(listing, &filter))
+            .unwrap_or_default();
+        picker.modal.clamp_selected(results.len());
+        let empty = if picker.loading.is_some() {
+            "Loading files…"
+        } else {
+            "No matching files."
+        };
+        let mut keep_open = true;
+        let mut chosen_file: Option<(PathBuf, Option<usize>)> = None;
+
+        let action = picker.modal.show(
+            ctx,
+            &PickerModalConfig {
+                id_source: "conversation_composer_file_picker",
+                heading: "Attach file",
+                hint_text: "Search files or enter a path…",
+                status_text: Some(picker.error.as_deref().unwrap_or("Select a file to attach")),
+                empty_state: PickerEmptyState {
+                    message: empty,
+                    color: theme::FG_DIM(),
+                },
+                footer_action_label: None,
+            },
+            &results,
+            |ui, _row_width, _index, entry, selected| {
+                let name = entry
+                    .path
+                    .file_name()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .unwrap_or("file");
+                let label = if entry.directory {
+                    format!("{name}/")
+                } else {
+                    name.to_owned()
+                };
+                ui.selectable_label(selected, label).clicked()
+            },
+        );
+
+        match action {
+            PickerModalAction::Cancelled => keep_open = false,
+            PickerModalAction::Submit | PickerModalAction::CompleteSelection => {
+                let index = picker.modal.selected_index();
+                if let Some(entry) = results.get(index) {
+                    if entry.directory {
+                        picker.modal.set_query(directory_query(&entry.path));
+                    } else {
+                        let size = usize::try_from(entry.size).ok();
+                        chosen_file = Some((entry.path.clone(), size));
+                        keep_open = false;
+                    }
+                }
+            }
+            PickerModalAction::ClickedRow(index) => {
+                if let Some(entry) = results.get(index) {
+                    if entry.directory {
+                        picker.modal.set_query(directory_query(&entry.path));
+                    } else {
+                        let size = usize::try_from(entry.size).ok();
+                        chosen_file = Some((entry.path.clone(), size));
+                        keep_open = false;
+                    }
+                }
+            }
+            PickerModalAction::FooterAction | PickerModalAction::None => {}
+        }
+
+        if let Some((path, size)) = chosen_file {
+            let panel_id = picker.panel_id;
+            let composer = self
+                .panel_render_caches
+                .conversation_composers
+                .entry(panel_id)
+                .or_default();
+            if let Some(byte_size) = size {
+                let _ = stage_ready_attachment(composer, &path, byte_size);
+            } else {
+                self.composer_attachments.enqueue(ctx, panel_id, path);
+            }
+            ctx.request_repaint();
+        }
+        if keep_open {
+            self.composer_file_picker = Some(picker);
+        }
+    }
+}

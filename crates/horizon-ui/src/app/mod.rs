@@ -31,6 +31,7 @@ mod canvas_gesture;
 mod canvas_scroll;
 #[cfg(target_os = "linux")]
 mod casting;
+mod conversation_composer;
 mod detached_viewports;
 mod device_presentation;
 mod device_request_pump;
@@ -227,6 +228,7 @@ pub struct PanelRenderCaches {
     awaiting_device_reveals: Vec<device_reveal_wait::AwaitingDeviceReveal>,
     pub(crate) terminal_grid_cache: HashMap<PanelId, TerminalGridCache>,
     pub(crate) conversation_views: HashMap<PanelId, crate::conversation_view::ConversationView>,
+    pub(crate) conversation_composers: HashMap<PanelId, crate::conversation_composer::ComposerWidgetState>,
     pub(crate) browser_ui_state: HashMap<PanelId, crate::browser_widget::BrowserUiState>,
     pub(crate) device_ui_state: HashMap<PanelId, crate::device_widget::DeviceUiState>,
     pub(in crate::app) brief_galleys: panels::PanelBriefGalleyCache,
@@ -393,6 +395,12 @@ pub struct HorizonApp {
     conversation_worker: horizon_core::ConversationWorker,
     /// Cached repaint hook handed to panel conversation sources so new documents wake the UI.
     conversation_repaint_hook: Option<horizon_core::RepaintHook>,
+    /// Delayed trailing Enter writes for conversation composer submissions.
+    delayed_composer_writes: horizon_core::DelayedTerminalWrites,
+    /// Off-UI-thread attachment validator for dropped and picked composer files.
+    composer_attachments: conversation_composer::ComposerAttachmentStager,
+    /// Active in-app file picker modal opened by a panel's conversation composer.
+    composer_file_picker: Option<conversation_composer::ComposerFilePicker>,
 }
 
 fn resolve_shortcuts(config: &Config) -> AppShortcuts {
@@ -593,9 +601,9 @@ impl eframe::App for HorizonApp {
                     self.observed_keyboard_inputs.is_wayland_backend(),
                 )
             });
-            self.handle_native_image_pastes();
+            self.handle_native_image_pastes(ctx);
         }
-        self.apply_clipboard_image_pastes();
+        self.apply_clipboard_image_pastes(ctx);
         if raw_input.viewport_id == egui::ViewportId::ROOT && self.press_frame.split(&mut raw_input.events) {
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         }

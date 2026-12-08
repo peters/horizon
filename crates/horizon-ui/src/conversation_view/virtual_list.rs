@@ -25,11 +25,14 @@ pub struct VirtualListState {
     synced_revision: Option<u64>,
     last_width_px: u32,
     last_zoom_key: u32,
+    last_viewport_height: f32,
+    last_hide_trailing_question: bool,
     total_height: f32,
     follow_tail: bool,
     scroll_offset_y: f32,
     pending_scroll_offset: Option<f32>,
     pending_scroll_to_bottom: bool,
+    applied_scroll_to_bottom_this_frame: bool,
     offsets_dirty: bool,
 }
 
@@ -40,11 +43,14 @@ impl Default for VirtualListState {
             synced_revision: None,
             last_width_px: 0,
             last_zoom_key: 0,
+            last_viewport_height: 0.0,
+            last_hide_trailing_question: false,
             total_height: 0.0,
             follow_tail: true,
             scroll_offset_y: 0.0,
             pending_scroll_offset: None,
             pending_scroll_to_bottom: false,
+            applied_scroll_to_bottom_this_frame: false,
             offsets_dirty: false,
         }
     }
@@ -94,17 +100,35 @@ impl VirtualListState {
         self.pending_scroll_to_bottom = false;
     }
 
+    /// Keep tail-follow anchored when the scroll viewport changes height (for
+    /// example when the composer grows or a question card opens below the list).
+    pub fn sync_viewport_height(&mut self, viewport_height: f32) {
+        if self.last_viewport_height > 0.0
+            && (viewport_height - self.last_viewport_height).abs() > 0.5
+            && self.follow_tail
+        {
+            self.pending_scroll_to_bottom = true;
+        }
+        self.last_viewport_height = viewport_height;
+    }
+
     /// Synchronize slot metadata with `doc`, reusing existing hashes and measured
-    /// heights whenever `(revision, block_count, width, zoom)` are unchanged.
+    /// heights whenever `(revision, block_count, width, zoom, hide_trailing_question)` are unchanged.
     pub fn sync_document(
         &mut self,
         doc: &ConversationDocument,
         width_px: u32,
         zoom_key: u32,
+        hide_trailing_question: bool,
         metrics: &ConversationMetrics,
     ) {
         let geometry_changed = self.last_width_px != width_px || self.last_zoom_key != zoom_key;
-        if !geometry_changed && self.synced_revision == Some(doc.revision) && self.slots.len() == doc.blocks.len() {
+        let hide_changed = self.last_hide_trailing_question != hide_trailing_question;
+        if !geometry_changed
+            && !hide_changed
+            && self.synced_revision == Some(doc.revision)
+            && self.slots.len() == doc.blocks.len()
+        {
             if self.offsets_dirty {
                 self.recompute_offsets(metrics.block_gap);
             }
@@ -136,8 +160,19 @@ impl VirtualListState {
 
         for (idx, block) in doc.blocks.iter().enumerate() {
             let content_hash = hash_block_body(&block.body);
-            if let Some(prev) = previous.get(&block.id)
+            let hidden_trailing_question =
+                hide_trailing_question && idx + 1 == doc.blocks.len() && matches!(block.body, BlockBody::Question(_));
+            if hidden_trailing_question {
+                next_slots.push(BlockSlot {
+                    id: block.id,
+                    content_hash,
+                    y_start: 0.0,
+                    height: 0.0,
+                    measured: true,
+                });
+            } else if let Some(prev) = previous.get(&block.id)
                 && prev.content_hash == content_hash
+                && (!hide_changed || prev.height > 0.0)
             {
                 next_slots.push(*prev);
             } else {
@@ -159,6 +194,7 @@ impl VirtualListState {
         self.synced_revision = Some(doc.revision);
         self.last_width_px = width_px;
         self.last_zoom_key = zoom_key;
+        self.last_hide_trailing_question = hide_trailing_question;
         self.recompute_offsets(metrics.block_gap);
 
         let grew = self.slots.len() > prev_len || self.total_height > prev_total + 0.5 || tail_changed;
@@ -228,8 +264,10 @@ impl VirtualListState {
     /// Return the scroll offset override to pass into `ScrollArea::vertical_scroll_offset` this frame.
     pub fn take_scroll_override(&mut self, viewport_height: f32, content_pad_y: f32) -> Option<f32> {
         let content_height = self.total_height + content_pad_y;
+        self.applied_scroll_to_bottom_this_frame = false;
         if self.pending_scroll_to_bottom {
             self.pending_scroll_to_bottom = false;
+            self.applied_scroll_to_bottom_this_frame = true;
             self.pending_scroll_offset = None;
             let max_scroll = (content_height - viewport_height).max(0.0);
             self.scroll_offset_y = max_scroll;
@@ -258,6 +296,16 @@ impl VirtualListState {
         let actual_max_scroll = (actual_content_height - viewport_height).max(0.0);
         let prev_scroll = self.scroll_offset_y;
 
+        if self.applied_scroll_to_bottom_this_frame {
+            self.applied_scroll_to_bottom_this_frame = false;
+            self.follow_tail = true;
+            if actual_max_scroll > 1.0 && actual_scroll_y + 1.0 < actual_max_scroll {
+                self.pending_scroll_to_bottom = true;
+            }
+            self.scroll_offset_y = actual_scroll_y;
+            return;
+        }
+
         if max_scroll <= 1.0 || actual_scroll_y + tail_threshold >= max_scroll {
             self.follow_tail = true;
         } else if actual_scroll_y + 1.0 < prev_scroll
@@ -280,7 +328,7 @@ impl VirtualListState {
     fn recompute_offsets(&mut self, block_gap: f32) {
         let mut y = 0.0_f32;
         for (idx, slot) in self.slots.iter_mut().enumerate() {
-            if idx > 0 {
+            if idx > 0 && slot.height > 0.0 {
                 y += block_gap;
             }
             slot.y_start = y;

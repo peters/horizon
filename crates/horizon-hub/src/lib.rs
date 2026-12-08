@@ -13,6 +13,7 @@
 
 mod auth;
 mod browser;
+mod conversation;
 mod device;
 mod folder_list;
 mod frame_relay;

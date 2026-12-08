@@ -220,6 +220,7 @@ impl HorizonApp {
         else {
             return;
         };
+        self.sync_composer_focus_for_view(ctx, panel_id, view);
         self.mark_runtime_dirty();
         self.remember_conversation_view_for_kind(kind, view);
         ctx.request_repaint();
@@ -239,6 +240,7 @@ impl HorizonApp {
         else {
             return;
         };
+        self.sync_composer_focus_for_view(ctx, panel_id, next_view);
         self.mark_runtime_dirty();
         self.remember_conversation_view_for_kind(kind, next_view);
         ctx.request_repaint();

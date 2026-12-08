@@ -118,11 +118,15 @@ impl HorizonApp {
         scope: FileDropScope,
     ) {
         let viewport_id = ctx.viewport_id();
-        let (hovered, dropped, pointer_pos) = ctx.input(|input| {
+        let (hovered, dropped, pointer_pos, frame_has_pointer_move) = ctx.input(|input| {
             (
                 !input.raw.hovered_files.is_empty(),
                 input.raw.dropped_files.clone(),
                 input.pointer.hover_pos().or(input.pointer.latest_pos()),
+                input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::PointerMoved(_))),
             )
         });
 
@@ -144,9 +148,11 @@ impl HorizonApp {
             remaining
         };
 
-        // Only query the native cursor during an active drag; on Linux this
-        // opens an X11 connection each call, so skip it when idle.
-        let native_pointer_pos = if hovered || !dropped.is_empty() {
+        // Only query the native cursor during an active drag when the frame
+        // did not already receive a fresh viewport-local PointerMoved event;
+        // on Linux this opens an X11 connection each call, and on macOS/X11
+        // querying the OS cursor would otherwise override a fresh frame event.
+        let native_pointer_pos = if (hovered || !dropped.is_empty()) && !frame_has_pointer_move {
             native_file_drop_position(ctx)
         } else {
             None
@@ -189,6 +195,9 @@ impl HorizonApp {
         }
 
         if let Some(target) = self.terminal_drop_target(fullscreen_panel, screen_pos, scope, true) {
+            if self.deliver_files_to_conversation_composer(ctx, target.panel_id(), dropped, true) {
+                return;
+            }
             self.deliver_files_to_terminal(target.panel_id(), dropped, ctx.viewport_id(), true);
         }
     }
@@ -350,16 +359,19 @@ impl HorizonApp {
     /// The path is what the program in the shell can use; Horizon does not send
     /// image bytes to a terminal stream that cannot carry them. A remote panel
     /// gets the file first, because a local path names nothing on its host.
-    pub(super) fn apply_clipboard_image_pastes(&mut self) {
+    pub(super) fn apply_clipboard_image_pastes(&mut self, ctx: &Context) {
         for paste in self.clipboard_images.take_finished() {
             let Some(path) = paste.path else { continue };
+            if self.deliver_clipboard_image_to_conversation_composer(ctx, paste.panel, path.clone()) {
+                continue;
+            }
             let files = [std::sync::Arc::new(ClipboardFile(path)) as egui::DroppedFileHandle];
             self.deliver_files_to_terminal(paste.panel, &files, paste.viewport, false);
         }
     }
 
     #[cfg(target_os = "linux")]
-    pub(super) fn handle_native_image_pastes(&mut self) {
+    pub(super) fn handle_native_image_pastes(&mut self, ctx: &Context) {
         for paste in self.observed_keyboard_inputs.take_native_pastes() {
             if let Some(text) = paste.text {
                 self.paste_native_text_into_terminal(paste.panel, &text, false);
@@ -370,6 +382,9 @@ impl HorizonApp {
                 .into_iter()
                 .map(|path| std::sync::Arc::new(ClipboardFile(path)) as egui::DroppedFileHandle)
                 .collect();
+            if self.deliver_files_to_conversation_composer(ctx, paste.panel, &files, false) {
+                continue;
+            }
             self.deliver_files_to_terminal(paste.panel, &files, paste.viewport, false);
         }
     }

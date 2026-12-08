@@ -1,0 +1,449 @@
+//! Checked multi-step terminal write state machine for the conversation
+//! composer.
+//!
+//! Every multi-step composer write (plain prompt paste then Enter; free-text
+//! question digit + paste then Enter; multi-select Space/digit then Submit) is
+//! represented as an explicit sequence of [`CheckedWriteStep`]s. Each step
+//! names the exact [`ExpectedPanelStates`] that must hold in the live terminal
+//! when that step fires.
+//!
+//! When a delayed step fires and the live state matches `expected_states`, the
+//! step writes its bytes and advances the sequence. When the live state does
+//! not match, the remaining steps are dropped with a visible [`ComposerError`]
+//! and any snapshotted [`ComposerDraft`] is returned so typed text and
+//! attachments are never lost silently.
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use horizon_conversation::{ComposerDraft, ComposerError, DelayedWrite, QuestionCardForm, TerminalWritePlan};
+
+use crate::panel::PanelId;
+
+use super::composer::PanelAgentState;
+
+/// Explicit set of [`PanelAgentState`]s expected to hold before a checked
+/// write step fires.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ExpectedPanelStates {
+    /// Plain prompt submission: the agent is still idle and waiting for input
+    /// (including while pasted text sits in the agent's input box).
+    WaitingForInput,
+    /// Free-text answer to a parsed question card: accepts either the original
+    /// parsed card form (before the terminal echoes the edit) or the named
+    /// transitional [`QuestionCardForm::Fallback`] form produced by the Claude
+    /// reader once the typed text replaces the `"Type something."` row while
+    /// the card footer and cursor remain visible.
+    ///
+    /// Keeping the reader's strict parser unchanged avoids misclassifying
+    /// genuine choice-only cards without `"Type something."` as free-text
+    /// cards; `Fallback` is accepted only for the follow-up step of a
+    /// free-text submit that was already validated against `initial_form`.
+    FreeTextQuestionEdit { initial_form: QuestionCardForm },
+    /// Multi-select question interaction (for example toggling options with
+    /// Space/digits and then submitting with Enter): the same multi-select
+    /// card shape remains open while checkbox states update.
+    MultiSelectQuestion {
+        option_count: usize,
+        free_text_option: Option<usize>,
+        tab_count: usize,
+    },
+    /// Exact single state match.
+    Exact(PanelAgentState),
+}
+
+impl ExpectedPanelStates {
+    /// Whether `current` is one of the expected states for this step.
+    #[must_use]
+    pub fn matches(self, current: PanelAgentState) -> bool {
+        match self {
+            Self::WaitingForInput => matches!(current, PanelAgentState::WaitingForInput),
+            Self::FreeTextQuestionEdit { initial_form } => match current {
+                PanelAgentState::QuestionOpen(form) => form == initial_form || form == QuestionCardForm::Fallback,
+                PanelAgentState::WaitingForInput
+                | PanelAgentState::Working
+                | PanelAgentState::Exited
+                | PanelAgentState::AlternateScreen => false,
+            },
+            Self::MultiSelectQuestion {
+                option_count,
+                free_text_option,
+                tab_count,
+            } => match current {
+                PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
+                    option_count: oc,
+                    free_text_option: ft,
+                    tab_count: tc,
+                }) => oc == option_count && ft == free_text_option && tc == tab_count,
+                PanelAgentState::QuestionOpen(
+                    QuestionCardForm::SingleSelect { .. }
+                    | QuestionCardForm::Review { .. }
+                    | QuestionCardForm::Fallback,
+                )
+                | PanelAgentState::WaitingForInput
+                | PanelAgentState::Working
+                | PanelAgentState::Exited
+                | PanelAgentState::AlternateScreen => false,
+            },
+            Self::Exact(expected) => current == expected,
+        }
+    }
+
+    /// Derive the fire-time expectation for the delayed Enter of a submit
+    /// initiated in `initial_state`.
+    #[must_use]
+    pub const fn for_submit_enter(initial_state: PanelAgentState) -> Self {
+        match initial_state {
+            PanelAgentState::WaitingForInput => Self::WaitingForInput,
+            PanelAgentState::QuestionOpen(form) => Self::FreeTextQuestionEdit { initial_form: form },
+            PanelAgentState::Working | PanelAgentState::Exited | PanelAgentState::AlternateScreen => {
+                Self::Exact(initial_state)
+            }
+        }
+    }
+}
+
+/// One checked step in a multi-step terminal write sequence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckedWriteStep {
+    /// Delay after the previous step completes (`Duration::ZERO` for immediate).
+    pub delay: Duration,
+    /// Exact bytes to write to the panel PTY when this step fires.
+    pub bytes: Vec<u8>,
+    /// Terminal states that must hold when this step fires.
+    pub expected_states: ExpectedPanelStates,
+}
+
+/// Ordered sequence of checked write steps plus an optional [`ComposerDraft`]
+/// snapshot to restore if any step is aborted before completion.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckedWriteSequence {
+    steps: VecDeque<CheckedWriteStep>,
+    restore_draft: Option<ComposerDraft>,
+}
+
+impl CheckedWriteSequence {
+    /// Build a checked sequence from explicit steps and an optional draft
+    /// snapshot to restore on abort.
+    #[must_use]
+    pub fn from_steps(steps: Vec<CheckedWriteStep>, restore_draft: Option<ComposerDraft>) -> Self {
+        Self {
+            steps: VecDeque::from(steps),
+            restore_draft,
+        }
+    }
+
+    /// Build a checked sequence for the delayed follow-up step(s) of a submit
+    /// whose initial bytes have already been written in `initial_state`.
+    #[must_use]
+    pub fn from_delayed_submit(
+        initial_state: PanelAgentState,
+        write: DelayedWrite,
+        restore_draft: Option<ComposerDraft>,
+    ) -> Self {
+        let mut steps = VecDeque::new();
+        if !write.bytes.is_empty() {
+            steps.push_back(CheckedWriteStep {
+                delay: write.delay,
+                bytes: write.bytes,
+                expected_states: ExpectedPanelStates::for_submit_enter(initial_state),
+            });
+        }
+        Self { steps, restore_draft }
+    }
+
+    /// Build a full checked sequence (initial write + optional delayed Enter)
+    /// from a [`TerminalWritePlan`] planned in `initial_state`.
+    #[must_use]
+    pub fn from_submit_plan(
+        initial_state: PanelAgentState,
+        plan: TerminalWritePlan,
+        restore_draft: Option<ComposerDraft>,
+    ) -> Self {
+        let mut steps = VecDeque::with_capacity(2);
+        if !plan.initial.is_empty() {
+            steps.push_back(CheckedWriteStep {
+                delay: Duration::ZERO,
+                bytes: plan.initial,
+                expected_states: ExpectedPanelStates::Exact(initial_state),
+            });
+        }
+        if let Some(follow_up) = plan.follow_up
+            && !follow_up.bytes.is_empty()
+        {
+            steps.push_back(CheckedWriteStep {
+                delay: follow_up.delay,
+                bytes: follow_up.bytes,
+                expected_states: ExpectedPanelStates::for_submit_enter(initial_state),
+            });
+        }
+        Self { steps, restore_draft }
+    }
+
+    /// Whether no steps remain in this sequence.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+
+    /// Delay of the next pending step, if any.
+    #[must_use]
+    pub fn next_delay(&self) -> Option<Duration> {
+        self.steps.front().map(|step| step.delay)
+    }
+
+    /// Validate and advance the next step against `current_state`.
+    ///
+    /// Returns `None` if the sequence has no remaining steps.
+    pub fn advance(&mut self, current_state: PanelAgentState) -> Option<StepAdvanceOutcome> {
+        let step = self.steps.pop_front()?;
+        match validate_step(step.expected_states, current_state, step.bytes) {
+            DelayedWriteDecision::Write(bytes) => {
+                let next_delay = self.steps.front().map(|next| next.delay);
+                if next_delay.is_none() {
+                    self.restore_draft = None;
+                }
+                Some(StepAdvanceOutcome::Write { bytes, next_delay })
+            }
+            DelayedWriteDecision::Dropped { reason } => {
+                self.steps.clear();
+                let restore_draft = self.restore_draft.take();
+                Some(StepAdvanceOutcome::Aborted { reason, restore_draft })
+            }
+        }
+    }
+}
+
+/// Result of validating one step against the panel's current [`PanelAgentState`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DelayedWriteDecision {
+    /// The state permits the write; send `bytes` to the PTY.
+    Write(Vec<u8>),
+    /// The terminal state did not match the expected states; drop the bytes
+    /// and display `reason` to the person.
+    Dropped { reason: ComposerError },
+}
+
+/// Outcome of advancing one due step in a [`CheckedWriteSequence`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepAdvanceOutcome {
+    /// Write `bytes` to the PTY. `next_delay` is `Some(d)` when another step
+    /// remains in the sequence, or `None` when the sequence is complete.
+    Write {
+        bytes: Vec<u8>,
+        next_delay: Option<Duration>,
+    },
+    /// The live terminal state did not match the step's expected states.
+    /// Remaining steps were dropped; display `reason` and restore
+    /// `restore_draft` (if present) so typed text is never lost silently.
+    Aborted {
+        reason: ComposerError,
+        restore_draft: Option<ComposerDraft>,
+    },
+}
+
+/// Validate a checked write step against `current_state`.
+#[must_use]
+pub fn validate_step(
+    expected: ExpectedPanelStates,
+    current_state: PanelAgentState,
+    bytes: Vec<u8>,
+) -> DelayedWriteDecision {
+    if expected.matches(current_state) {
+        return DelayedWriteDecision::Write(bytes);
+    }
+    let reason = match current_state {
+        PanelAgentState::Exited => ComposerError::AgentExited,
+        PanelAgentState::Working => ComposerError::AgentBusy,
+        PanelAgentState::AlternateScreen => ComposerError::AlternateScreenActive,
+        PanelAgentState::QuestionOpen(_) | PanelAgentState::WaitingForInput => ComposerError::SubmitStateChanged,
+    };
+    DelayedWriteDecision::Dropped { reason }
+}
+
+/// Re-validate a delayed submit write (such as the trailing `\r`) at fire time
+/// using [`ExpectedPanelStates::for_submit_enter`].
+#[must_use]
+pub fn validate_delayed_submit_write(
+    expected_state: PanelAgentState,
+    current_state: PanelAgentState,
+    bytes: Vec<u8>,
+) -> DelayedWriteDecision {
+    validate_step(
+        ExpectedPanelStates::for_submit_enter(expected_state),
+        current_state,
+        bytes,
+    )
+}
+
+/// One due delayed write returned by [`DelayedTerminalWrites::poll_due`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DueDelayedWrite {
+    /// Target panel for the write.
+    pub panel_id: PanelId,
+    /// Expected terminal states that must hold when this step fires.
+    pub expected_states: ExpectedPanelStates,
+    /// Raw bytes to write if validation succeeds.
+    pub bytes: Vec<u8>,
+    /// Draft snapshot to restore if validation fails.
+    pub restore_draft: Option<ComposerDraft>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PendingSequence {
+    panel_id: PanelId,
+    next_due_at: Instant,
+    sequence: CheckedWriteSequence,
+}
+
+/// Non-blocking, cancellable queue of checked multi-step terminal writes (such
+/// as the trailing Enter after `PROMPT_SUBMIT_ENTER_DELAY`).
+///
+/// Uses an injected [`Instant`] clock so tests verify exact byte order,
+/// timing, transitional-state re-validation, draft restoration, and
+/// cancellation on panel close without sleeping.
+#[derive(Clone, Debug, Default)]
+pub struct DelayedTerminalWrites {
+    entries: Vec<PendingSequence>,
+}
+
+impl DelayedTerminalWrites {
+    /// Create an empty delayed-write queue.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { entries: Vec::new() }
+    }
+
+    /// Whether there are no pending delayed writes.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Schedule a checked multi-step `sequence` for `panel_id` starting at `now`.
+    pub fn schedule_sequence(&mut self, panel_id: PanelId, now: Instant, sequence: CheckedWriteSequence) {
+        let Some(delay) = sequence.next_delay() else {
+            return;
+        };
+        self.entries.push(PendingSequence {
+            panel_id,
+            next_due_at: now + delay,
+            sequence,
+        });
+    }
+
+    /// Schedule a delayed submit `write` for `panel_id` relative to `now`,
+    /// recording `expected_state` and an optional `restore_draft` snapshot.
+    pub fn schedule_submit_with_draft(
+        &mut self,
+        panel_id: PanelId,
+        expected_state: PanelAgentState,
+        now: Instant,
+        write: DelayedWrite,
+        restore_draft: Option<ComposerDraft>,
+    ) {
+        let sequence = CheckedWriteSequence::from_delayed_submit(expected_state, write, restore_draft);
+        self.schedule_sequence(panel_id, now, sequence);
+    }
+
+    /// Schedule `write` for `panel_id` relative to `now`, recording the
+    /// `expected_state` whose follow-up expectations must hold when it fires.
+    pub fn schedule(&mut self, panel_id: PanelId, expected_state: PanelAgentState, now: Instant, write: DelayedWrite) {
+        self.schedule_submit_with_draft(panel_id, expected_state, now, write, None);
+    }
+
+    /// Cancel all pending delayed writes belonging to `panel_id` (for example
+    /// when the panel closes or restarts).
+    pub fn cancel_panel(&mut self, panel_id: PanelId) {
+        self.entries.retain(|entry| entry.panel_id != panel_id);
+    }
+
+    /// Advance every due step whose deadline is at or before `now`, validating
+    /// each step against the live [`PanelAgentState`] returned by
+    /// `state_for_panel`.
+    ///
+    /// If a sequence has further steps after a successful write, the remaining
+    /// steps are re-scheduled relative to `now`. If a step fails validation,
+    /// its remaining steps are dropped and [`StepAdvanceOutcome::Aborted`]
+    /// carries the visible reason and draft snapshot to restore.
+    pub fn advance_due(
+        &mut self,
+        now: Instant,
+        mut state_for_panel: impl FnMut(PanelId) -> Option<PanelAgentState>,
+    ) -> Vec<(PanelId, StepAdvanceOutcome)> {
+        if self.entries.is_empty() {
+            return Vec::new();
+        }
+        let mut outcomes = Vec::new();
+        let mut remaining = Vec::with_capacity(self.entries.len());
+        for mut entry in self.entries.drain(..) {
+            if now < entry.next_due_at {
+                remaining.push(entry);
+                continue;
+            }
+            let panel_id = entry.panel_id;
+            let Some(current_state) = state_for_panel(panel_id) else {
+                continue;
+            };
+            if let Some(outcome) = entry.sequence.advance(current_state) {
+                if let StepAdvanceOutcome::Write {
+                    next_delay: Some(delay),
+                    ..
+                } = &outcome
+                {
+                    entry.next_due_at = now + *delay;
+                    remaining.push(entry);
+                }
+                outcomes.push((panel_id, outcome));
+            }
+        }
+        self.entries = remaining;
+        outcomes
+    }
+
+    /// Drain and return the next due step of every entry whose deadline is at
+    /// or before `now`, preserving insertion order.
+    pub fn poll_due(&mut self, now: Instant) -> Vec<DueDelayedWrite> {
+        if self.entries.is_empty() {
+            return Vec::new();
+        }
+        let mut due = Vec::new();
+        let mut remaining = Vec::with_capacity(self.entries.len());
+        for mut entry in self.entries.drain(..) {
+            if now >= entry.next_due_at
+                && let Some(step) = entry.sequence.steps.pop_front()
+            {
+                let restore_draft = if entry.sequence.steps.is_empty() {
+                    entry.sequence.restore_draft.take()
+                } else {
+                    entry.sequence.restore_draft.clone()
+                };
+                due.push(DueDelayedWrite {
+                    panel_id: entry.panel_id,
+                    expected_states: step.expected_states,
+                    bytes: step.bytes,
+                    restore_draft,
+                });
+                if let Some(next_delay) = entry.sequence.next_delay() {
+                    entry.next_due_at = now + next_delay;
+                    remaining.push(entry);
+                }
+            } else if now < entry.next_due_at {
+                remaining.push(entry);
+            }
+        }
+        self.entries = remaining;
+        due
+    }
+
+    /// Remaining duration until the earliest pending write is due, or `None`
+    /// when the queue is empty (so an idle window requests no repaint).
+    #[must_use]
+    pub fn next_due_delay(&self, now: Instant) -> Option<Duration> {
+        self.entries
+            .iter()
+            .map(|entry| entry.next_due_at)
+            .min()
+            .map(|earliest| earliest.saturating_duration_since(now))
+    }
+}

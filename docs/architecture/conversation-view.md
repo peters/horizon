@@ -139,6 +139,31 @@ The conversation view has a text field below the conversation.
 - A prompt that waits for permission shows as a card above the field, with the
   full command and the keys `1`, `2` and `3`.
 
+#### Composer PTY write table
+
+One total function (`plan_composer_action`) decides every byte that the
+composer writes to the panel PTY from `(AgentKind, PanelAgentState,
+QuestionCardForm, draft, attachments)`. Every match over state and card form is
+exhaustive with no wildcard fallthrough. If a state does not permit free text,
+a submit is refused with an inline reason and the draft stays in the field.
+When a delayed `\r` timer fires after a paste, `validate_delayed_submit_write`
+checks the live terminal state again and drops the `\r` with an inline reason
+if the state changed (a question card opened, the card form changed, the agent
+started working or exited, or an alternate screen started).
+
+| Panel state / card form | Submit text | Stop button | Digits `1`..`9` (empty) | `Esc` / `Ctrl+C` (empty) | `Shift+Tab` (empty) | `Tab` / `Left` / `Right` (empty) | `Enter` (empty) | `Space` (empty) | `Up` / `Down` (empty) |
+|---|---|---|---|---|---|---|---|---|---|
+| `WaitingForInput` | Paste + delayed `\r` | `\x03` | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) |
+| `Working` | Refused (`AgentBusy`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) |
+| `SingleSelect` (`free_text` `1`..`9`) | Digit + paste + delayed `\r` | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | No write | `\x1b[A` / `\x1b[B` |
+| `SingleSelect` (no free text or `> 9`) | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | No write | `\x1b[A` / `\x1b[B` |
+| `MultiSelect` (`free_text` `1`..`9`) | Digit + paste + delayed `\r` | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | Space | `\x1b[A` / `\x1b[B` |
+| `MultiSelect` (no free text or `> 9`) | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | Space | `\x1b[A` / `\x1b[B` |
+| `Review` | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | Option digit (`1`..`n`) | `\x1b` / `\x03` | `\x1b[Z` | If `tabs > 1` | `\r` | No write | `\x1b[A` / `\x1b[B` |
+| `Fallback` | Refused (`QuestionRequiresChoice`) | `\x1b` (Grok: `\x03`) | No write | `\x1b` / `\x03` | No write | No write | No write | No write | No write |
+| `Exited` | Refused (`AgentExited`) | No write | No write | No write | No write | No write | No write | No write | No write |
+| `AlternateScreen` | Refused (`AlternateScreenActive`) | No write | No write | No write | No write | No write | No write | No write | No write |
+
 ### 7. Embeds are the extension point
 
 An embed is a block with a kind, an asset reference, a size and a fallback
