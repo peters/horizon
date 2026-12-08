@@ -18,7 +18,9 @@ use horizon_core::{Config, PanelId, SyncConfig};
 use zeroize::Zeroizing;
 
 pub(super) use self::popover::{PairingQrCache, SyncPopoverView};
-pub(in crate::app) use self::toolbar::{ToolbarSyncSlots, reserve_toolbar_sync_slots_with_width};
+pub(in crate::app) use self::toolbar::{
+    SIMULATED_LINK_REDRAW, ToolbarSyncSlots, format_simulated_link_remaining, reserve_toolbar_sync_slots_with_sim,
+};
 use super::{CtrlOp, NOTICE_TTL, SUMMARY_POLL, SyncController};
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};
 use crate::theme;
@@ -424,8 +426,9 @@ impl HorizonApp {
 
     pub(super) fn sync_visible_and_paged_mirrors(&mut self) {
         let Some(sub) = &self.sync.pub_sub.1 else { return };
-        let (mut vis_in, mut pages, mut next_br, mut next_dev) = (
+        let (mut vis_in, mut pages, mut next_br, mut next_dev, mut next_convo) = (
             Vec::with_capacity(self.sync.panels.len()),
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -447,6 +450,15 @@ impl HorizonApp {
                 .is_some_and(horizon_core::DevicePanelState::is_sync_mirror);
             if is_terminal {
                 vis_in.push(((nid.clone(), pid.clone()), drawn, *fresh));
+                if self.template_config.features.conversation_view
+                    && drawn
+                    && panel.is_some_and(|p| p.kind.conversation_agent_kind().is_some())
+                {
+                    next_convo.push(horizon_core::sync::SyncPanelRef {
+                        node_id: nid.clone(),
+                        panel_id: pid.clone(),
+                    });
+                }
             }
             if drawn {
                 *fresh = false;
@@ -496,24 +508,53 @@ impl HorizonApp {
                 }
             }
         }
-        next_br.sort_by(|a, b| (&a.node_id, &a.panel_id).cmp(&(&b.node_id, &b.panel_id)));
-        next_dev.sort_by(|a, b| (&a.node_id, &a.panel_id).cmp(&(&b.node_id, &b.panel_id)));
-        let next_vis = Config::compute_visible_sync_panels(&vis_in);
-        if next_vis != self.sync.visible {
-            self.sync.visible.clone_from(&next_vis);
-            sub.set_visible_panels(next_vis);
+        apply_sync_subscriptions(
+            &mut self.sync,
+            &vis_in,
+            next_br,
+            next_dev,
+            self.template_config.features.conversation_view.then_some(next_convo),
+        );
+        if let Some(sub) = &self.sync.pub_sub.1 {
+            for (nid, pid, ep, base) in pages {
+                let _ = sub.request_scrollback_page(&nid, &pid, ep, base, 200);
+            }
         }
-        if next_br != self.sync.browser_watches {
-            self.sync.browser_watches.clone_from(&next_br);
-            sub.set_browser_watches(next_br);
+    }
+}
+
+fn apply_sync_subscriptions(
+    sync: &mut super::SyncController,
+    vis_in: &[((String, String), bool, bool)],
+    mut next_br: Vec<horizon_core::sync::SyncBrowserWatchTarget>,
+    mut next_dev: Vec<horizon_core::sync::SyncDeviceWatchTarget>,
+    next_convo: Option<Vec<horizon_core::sync::SyncPanelRef>>,
+) {
+    let Some(sub) = &sync.pub_sub.1 else { return };
+    next_br.sort_by(|a, b| (&a.node_id, &a.panel_id).cmp(&(&b.node_id, &b.panel_id)));
+    next_dev.sort_by(|a, b| (&a.node_id, &a.panel_id).cmp(&(&b.node_id, &b.panel_id)));
+    let next_vis = Config::compute_visible_sync_panels(vis_in);
+    if next_vis != sync.visible {
+        sync.visible.clone_from(&next_vis);
+        sub.set_visible_panels(next_vis);
+    }
+    if next_br != sync.browser_watches {
+        sync.browser_watches.clone_from(&next_br);
+        sub.set_browser_watches(next_br);
+    }
+    if next_dev != sync.device_watches {
+        sync.device_watches.clone_from(&next_dev);
+        sub.set_device_watches(next_dev);
+    }
+    if let Some(mut convo) = next_convo {
+        convo.sort_by(|a, b| (&a.node_id, &a.panel_id).cmp(&(&b.node_id, &b.panel_id)));
+        if convo != sync.conversation_subs && sub.hub_supports_conversation() {
+            sync.conversation_subs.clone_from(&convo);
+            sub.set_conversation_subscriptions(convo);
         }
-        if next_dev != self.sync.device_watches {
-            self.sync.device_watches.clone_from(&next_dev);
-            sub.set_device_watches(next_dev);
-        }
-        for (nid, pid, ep, base) in pages {
-            let _ = sub.request_scrollback_page(&nid, &pid, ep, base, 200);
-        }
+    } else if !sync.conversation_subs.is_empty() {
+        sync.conversation_subs.clear();
+        sub.set_conversation_subscriptions(Vec::new());
     }
 }
 

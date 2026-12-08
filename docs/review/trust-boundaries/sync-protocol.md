@@ -178,7 +178,9 @@ input.
   `BoardAction`) validates `panel_id` with `validate_sync_id` and accepts only
   explicit `BrowserEngine` targets (`Chromium`, `Firefox`), rejecting
   `Unspecified` and unknown values with
-  `ProtocolValidationError::InvalidPayload`; `CreatePanel.browser_engine`
+  `ProtocolValidationError::InvalidPayload`; `RestartPanel` (field `14` of
+  `BoardAction`) validates `panel_id` with `validate_sync_id` and carries no
+  other field; `CreatePanel.browser_engine`
   (field `6`) maps unknown `BrowserEngine` values to `Unspecified`; an older
   peer that does not know field `11` or `13` decodes an empty `BoardAction`
   oneof and rejects it cleanly.
@@ -375,13 +377,21 @@ conversions for `ConversationSubscribe` (field `90`), `ConversationUnsubscribe`
 protocol version `2` capability `conversation-v1`.
 
 - **Shared bounds from one source.** Every structural document limit comes
-  directly from `horizon_conversation::DocumentLimits` and link validation calls
-  `horizon_conversation::is_allowed_link_target` with no copied literals.
+  directly from `horizon_conversation::DocumentLimits`, link validation calls
+  `horizon_conversation::is_allowed_link_target`, and `agent_sent_files` syntax
+  validation calls `horizon_conversation::is_valid_embed_path_syntax` (which
+  uses `is_forbidden_asset_char` and `is_network_or_url_ref`) with no copied
+  literals.
 - **Per-frame size and chunking caps.** `ConversationFull` and
   `ConversationDelta` are bounded at `MAX_CONVERSATION_MESSAGE_BYTES`
   (`524_288` bytes) inside `MAX_FRAME_BYTES` (`1 MiB`), and chunked full
   documents are capped at `MAX_CONVERSATION_FULL_CHUNKS` (`16`) and
-  `MAX_CONVERSATION_FULL_BYTES` (`8_388_608` bytes). `ConversationFullReassembler`
+  `MAX_CONVERSATION_FULL_BYTES` (`8_388_608` bytes). `ConversationFull` carries
+  `agent_sent_files` (field `11`) only on the final chunk, and
+  `ConversationDelta` carries an optional `ConversationAgentSentFiles`
+  submessage (field `10`) only when the list changed from `base_revision` (an
+  empty `files` list inside a present submessage clears the list; an absent
+  field leaves the receiver's list unchanged). `ConversationFullReassembler`
   enforces strict chunk ordering, header equality, cumulative byte/block/embed
   limits, and cross-chunk block-ID uniqueness before growing buffered state,
   refusing out-of-order, duplicate, or over-limit chunks without allocating.
@@ -389,9 +399,13 @@ protocol version `2` capability `conversation-v1`.
   chunk-index, and collection-count limits before computing encoded lengths or
   allocating deduplication sets. It rejects invalid identifiers,
   `revision == 0`, `base_revision == 0`, `revision <= base_revision`, invalid
-  chunk indices, `status` on non-final chunks, duplicate block or removed IDs,
-  unused fields on block or node variants, out-of-range heading levels,
-  out-of-bounds or mid-UTF-8 code token ranges, disallowed link targets, excess
-  embeds, excess nesting depth, and unspecified enum values with typed
-  `ProtocolValidationError` values. Unknown inline style bits are truncated to
-  known `InlineStyle` flags.
+  chunk indices, `status` or `agent_sent_files` on non-final chunks,
+  `agent_sent_files` entries above `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`
+  (`512`) count or `DocumentLimits::MAX_ASSET_REF_BYTES` (`512`) bytes or
+  failing `is_valid_embed_path_syntax` (empty, control, bidi, line-separator,
+  or invisible characters, URL schemes, or UNC paths), duplicate block or
+  removed IDs, unused fields on block or node variants, out-of-range heading
+  levels, out-of-bounds or mid-UTF-8 code token ranges, disallowed link
+  targets, excess embeds, excess nesting depth, and unspecified enum values
+  with typed `ProtocolValidationError` values. Unknown inline style bits are
+  truncated to known `InlineStyle` flags.

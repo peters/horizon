@@ -2219,6 +2219,7 @@ dependencies = [
  "mio",
  "openh264",
  "profiling",
+ "proptest",
  "qrcodegen",
  "rqrr",
  "rusqlite",
@@ -2287,6 +2288,7 @@ name = "horizon-sync-protocol"
 version = "0.2.7"
 dependencies = [
  "horizon-conversation",
+ "proptest",
  "prost",
  "prost-build",
  "protox",

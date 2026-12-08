@@ -1,10 +1,11 @@
 mod browser_video;
 mod connection;
+mod conversation;
 mod dead_link;
 mod panel_files;
 mod simulated_link;
 
-pub(crate) use self::browser_video::subscriber_hello_capabilities;
+use self::connection::{expire_records, sync_view};
 pub use self::dead_link::{
     DEAD_LINK_PROBE_RTT_MULTIPLIER, DEAD_LINK_REASON_MESSAGE, DeadLinkReason, MAX_ACK_PROBE_AFTER, MIN_ACK_PROBE_AFTER,
 };
@@ -21,12 +22,11 @@ use std::time::{Duration, Instant};
 use horizon_sync_protocol::{
     Attention, BROWSER_ACTION_MAX_TTL_MS, BoardSummary, BrowserWatchTarget, ClientInput, ClientInputPayload,
     DEFAULT_DEVICE_ACTION_TTL_MS, DEFAULT_INPUT_TTL_MS, DeviceAction, DeviceFrame, DeviceRole, DeviceWatch,
-    DeviceWatchTarget, EnvelopePayload, InputOutcome, MAX_BROWSER_FPS, MAX_BROWSER_QUALITY,
-    MAX_BROWSER_VIEWPORT_HEIGHT, MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MAX_PENDING_INPUTS_PER_DEVICE,
-    MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY,
-    MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState, PanelRef, PanelSyncRequest,
-    ProtocolValidationError, RetentionPolicy, ScrollbackPageRequest, SetSubscription, is_input_expired,
-    validate_sync_id,
+    DeviceWatchTarget, EnvelopePayload, MAX_BROWSER_FPS, MAX_BROWSER_QUALITY, MAX_BROWSER_VIEWPORT_HEIGHT,
+    MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MAX_PENDING_INPUTS_PER_DEVICE, MAX_SCROLLBACK_PAGE_LIMIT,
+    MAX_SUBSCRIBED_PANELS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT,
+    MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState, PanelRef, PanelSyncRequest, ProtocolValidationError, RetentionPolicy,
+    ScrollbackPageRequest, SetSubscription, validate_sync_id,
 };
 use tungstenite::WebSocket;
 use zeroize::Zeroizing;
@@ -80,7 +80,9 @@ struct SubscriberMem {
     simulated_link: simulated_link::SimulatedLinkState,
     node_publish_grant: Option<bool>,
     panel_files: panel_files::PanelFileTransfers,
+    conversation: conversation::ConversationSubState,
     hub_device_frames: bool,
+    hub_panel_restart: bool,
     mirrors: HashMap<PanelKey, PanelMirrorState>,
     attached: HashMap<PanelKey, Vec<WeakMirrorHandle>>,
     browser_mirrors: HashMap<PanelKey, Vec<WeakBrowserMirrorHandle>>,
@@ -204,6 +206,11 @@ impl SyncSubscriber {
     #[must_use]
     pub fn hub_supports_device_frames(&self) -> bool {
         self.0.lock().hub_device_frames
+    }
+    /// A hub without this capability closes the session on a panel restart action.
+    #[must_use]
+    pub fn hub_supports_panel_restart(&self) -> bool {
+        self.0.lock().hub_panel_restart
     }
     #[must_use]
     pub fn redeemed_bearer_token(&self) -> Option<Zeroizing<String>> {
@@ -554,26 +561,6 @@ fn enqueue_mem_raw_chunks(sh: &SharedSub, dst: (&str, &str), bytes: &[u8], ttl_m
     Ok(())
 }
 
-fn expire_records(recs: &mut [SyncInputRecord], now: u64) {
-    for r in recs {
-        if r.outcome.is_none() && !r.acked && is_input_expired(r.created_at_ms, r.ttl_ms, now) {
-            (r.outcome, r.detail) = (Some(InputOutcome::Expired), "expired before delivery".into());
-        }
-    }
-}
-
-fn sync_view(cache: &SyncSubscriberCache, sh: &SharedSub) -> bool {
-    let v = cache.outbox_view();
-    let Ok((next_seq, mut recs)) = v else { return false };
-    let mut m = sh.lock();
-    let max_db = recs.last().map_or(0, |r| r.input_seq);
-    for inp in m.outbox.1.iter().filter(|i| i.input_seq > max_db) {
-        recs.push(record_from_input(inp));
-    }
-    (m.outbox.2, m.outbox.0) = (recs, m.outbox.0.max(next_seq));
-    true
-}
-
 fn flush_staged(cache: &mut SyncSubscriberCache, sh: &SharedSub, force_exp: bool) -> Result<bool, ()> {
     let (batch, dis_ops): (Vec<_>, Vec<_>) = {
         let mut m = sh.lock();
@@ -648,8 +635,9 @@ fn run_subscriber_worker(
                         m.hub_pings.disconnected(Instant::now());
                     }
                     m.input_latency.disconnected(Instant::now());
-                    (m.core.0, m.hub_device_frames) = (false, false);
+                    (m.core.0, m.hub_device_frames, m.hub_panel_restart) = (false, false, false);
                     m.panel_files.disconnected();
+                    m.conversation.disconnected();
                 }
                 if matches!(session_end, connection::SessionEnd::DeadLink(_)) {
                     let _ = ws.get_ref().shutdown(std::net::Shutdown::Both);

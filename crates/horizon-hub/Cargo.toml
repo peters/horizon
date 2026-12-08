@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 description = "Multi-node binary WebSocket and SQLite persistence hub for Horizon Sync v2"
 
+[features]
+default = []
+test-support = []
+
 [lints]
 workspace = true
 

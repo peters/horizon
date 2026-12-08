@@ -1,0 +1,990 @@
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+use horizon_conversation::{AgentKind, ConversationDocument, changed_blocks};
+use horizon_sync_protocol::{
+    Attention as SyncAttention, CONVERSATION_MIN_UPDATE_INTERVAL_MS, ConversationFallback, ConversationFallbackReason,
+    ConversationResync, ConversationSubscribe, ConversationUnsubscribe, EnvelopePayload,
+    MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, PanelKind as SyncPanelKind, conversation_delta_from_diff,
+    conversation_full_chunks_from_document,
+};
+
+use crate::panel::PanelId;
+use crate::panel::conversation::{
+    BuildOutcome, BuildRequest, CONVERSATION_MIN_BUILD_INTERVAL, ConversationScrollTracker, ConversationWorker,
+    RepaintHook,
+};
+use crate::sync::SyncPanelRegistration;
+
+/// Number of recent [`ConversationDocument`] revisions retained per subscribed panel
+/// so reconnecting away devices can resume with a delta instead of a full resend.
+pub const MAX_CONVERSATION_REVISION_HISTORY: usize = 16;
+
+/// Minimum interval between conversation messages sent to one `(panel, subscriber)`.
+pub const CONVERSATION_MIN_UPDATE_INTERVAL: Duration = Duration::from_millis(CONVERSATION_MIN_UPDATE_INTERVAL_MS);
+
+/// Maximum concurrent away subscriber sessions tracked for one panel on the home workstation.
+pub const MAX_CONVERSATION_SUBSCRIBERS_PER_PANEL: usize = 64;
+
+/// Maximum concurrent subscribed panels tracked for one away subscriber session on the home workstation.
+pub const MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER: usize = MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE;
+
+fn agent_kind_from_sync_panel(kind: i32) -> Option<AgentKind> {
+    match SyncPanelKind::try_from(kind).ok()? {
+        SyncPanelKind::Claude => Some(AgentKind::Claude),
+        SyncPanelKind::Codex => Some(AgentKind::Codex),
+        SyncPanelKind::OpenCode => Some(AgentKind::OpenCode),
+        SyncPanelKind::Agy => Some(AgentKind::Agy),
+        SyncPanelKind::KiloCode => Some(AgentKind::KiloCode),
+        SyncPanelKind::Pi => Some(AgentKind::Pi),
+        SyncPanelKind::Grok => Some(AgentKind::Grok),
+        SyncPanelKind::Unspecified
+        | SyncPanelKind::Shell
+        | SyncPanelKind::Ssh
+        | SyncPanelKind::Command
+        | SyncPanelKind::Browser
+        | SyncPanelKind::Device => None,
+    }
+}
+
+fn blocks_are_strictly_ascending(doc: &ConversationDocument) -> bool {
+    doc.blocks.windows(2).all(|w| w[0].id < w[1].id)
+}
+
+fn generate_stream_epoch(previous: Option<u64>) -> u64 {
+    loop {
+        let bytes = uuid::Uuid::new_v4().into_bytes();
+        let hi = u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+        ]);
+        let lo = u64::from_le_bytes([
+            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15],
+        ]);
+        let epoch = hi ^ lo;
+        if epoch != 0 && previous != Some(epoch) {
+            return epoch;
+        }
+    }
+}
+
+#[derive(Default)]
+struct SubscriberSendState {
+    last_sent_revision: u64,
+    last_sent_fallback: Option<ConversationFallbackReason>,
+    needs_full: bool,
+    force_reply: bool,
+    resume_base: Option<(u64, u64)>,
+    last_sent_at: Option<Instant>,
+}
+
+struct PanelConversationState {
+    worker_id: PanelId,
+    agent_kind: AgentKind,
+    term_id: u64,
+    stream_epoch: u64,
+    scroll_tracker: ConversationScrollTracker,
+    last_submitted_gen: Option<u64>,
+    last_build_submitted_at: Option<Instant>,
+    next_request_seq: u64,
+    last_applied_seq: u64,
+    alternate_screen: bool,
+    current_doc: Option<Arc<ConversationDocument>>,
+    history: VecDeque<Arc<ConversationDocument>>,
+    reply_tx: Sender<BuildOutcome>,
+    reply_rx: Receiver<BuildOutcome>,
+    subscribers: HashMap<u64, SubscriberSendState>,
+}
+
+impl PanelConversationState {
+    fn new(worker_id: PanelId, agent_kind: AgentKind, term_id: u64) -> Self {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        Self {
+            worker_id,
+            agent_kind,
+            term_id,
+            stream_epoch: generate_stream_epoch(None),
+            scroll_tracker: ConversationScrollTracker::default(),
+            last_submitted_gen: None,
+            last_build_submitted_at: None,
+            next_request_seq: 0,
+            last_applied_seq: 0,
+            alternate_screen: false,
+            current_doc: None,
+            history: VecDeque::new(),
+            reply_tx,
+            reply_rx,
+            subscribers: HashMap::new(),
+        }
+    }
+
+    fn rotate_epoch(&mut self) {
+        self.stream_epoch = generate_stream_epoch(Some(self.stream_epoch));
+        self.history.clear();
+        for sub in self.subscribers.values_mut() {
+            sub.last_sent_revision = 0;
+            sub.needs_full = true;
+            sub.force_reply = false;
+            sub.resume_base = None;
+        }
+    }
+
+    fn reset_terminal(&mut self, term_id: u64, agent_kind: AgentKind, worker: Option<&ConversationWorker>) {
+        self.term_id = term_id;
+        self.agent_kind = agent_kind;
+        self.scroll_tracker.reset();
+        self.last_submitted_gen = None;
+        self.last_build_submitted_at = None;
+        self.alternate_screen = false;
+        self.current_doc = None;
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.reply_tx = reply_tx;
+        self.reply_rx = reply_rx;
+        self.rotate_epoch();
+        if let Some(worker) = worker {
+            worker.cancel_panel(self.worker_id);
+        }
+    }
+
+    fn record_document(&mut self, doc: Arc<ConversationDocument>) {
+        if let Some(prev) = &self.current_doc
+            && doc.revision < prev.revision
+        {
+            // Source revision reset: start a new revision chain epoch so no peer compares old and new revisions.
+            self.rotate_epoch();
+        }
+        let is_new_rev = self
+            .current_doc
+            .as_ref()
+            .is_none_or(|prev| prev.revision != doc.revision);
+        if is_new_rev {
+            if self.history.len() >= MAX_CONVERSATION_REVISION_HISTORY {
+                self.history.pop_front();
+            }
+            self.history.push_back(Arc::clone(&doc));
+        }
+        self.current_doc = Some(doc);
+    }
+
+    fn poll_worker_results(&mut self) {
+        while let Ok(outcome) = self.reply_rx.try_recv() {
+            if outcome.request_seq >= self.last_applied_seq {
+                self.last_applied_seq = outcome.request_seq;
+                self.record_document(outcome.document);
+            }
+        }
+    }
+
+    fn find_history(&self, revision: u64) -> Option<&Arc<ConversationDocument>> {
+        self.history.iter().find(|doc| doc.revision == revision)
+    }
+}
+
+/// Home-side conversation publisher shared by the desktop application and the headless home.
+///
+/// Runs off the UI thread inside `SyncPublisher` and delegates all terminal-to-document
+/// parsing to one lazily started [`ConversationWorker`].
+#[derive(Default)]
+pub(crate) struct ConversationPublisher {
+    worker: Option<ConversationWorker>,
+    next_worker_id: u64,
+    panels: HashMap<String, PanelConversationState>,
+    panel_order: VecDeque<String>,
+    subscriptions_per_subscriber: HashMap<u64, usize>,
+}
+
+impl ConversationPublisher {
+    fn ensure_worker(&mut self) -> &ConversationWorker {
+        self.worker.get_or_insert_with(ConversationWorker::new)
+    }
+
+    fn alloc_worker_id(&mut self) -> PanelId {
+        self.next_worker_id = self.next_worker_id.saturating_add(1);
+        PanelId(self.next_worker_id)
+    }
+
+    pub(crate) fn has_active_subscriptions(&self) -> bool {
+        !self.panels.is_empty()
+    }
+
+    fn record_sub(&mut self, subscriber_id: u64) {
+        let count = self.subscriptions_per_subscriber.entry(subscriber_id).or_insert(0);
+        *count = count.saturating_add(1);
+    }
+
+    fn release_sub(&mut self, subscriber_id: u64) {
+        if let Some(count) = self.subscriptions_per_subscriber.get_mut(&subscriber_id) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.subscriptions_per_subscriber.remove(&subscriber_id);
+            }
+        }
+    }
+
+    fn shutdown_worker_if_idle(&mut self) {
+        if self.panels.is_empty()
+            && let Some(worker) = self.worker.take()
+        {
+            worker.shutdown();
+        }
+    }
+
+    fn remove_panel_and_notify(&mut self, node_id: &str, pid: &str, out: &mut Vec<EnvelopePayload>) {
+        if let Some(removed) = self.panels.remove(pid) {
+            self.panel_order.retain(|id| id != pid);
+            if let Some(worker) = &self.worker {
+                worker.cancel_panel(removed.worker_id);
+            }
+            for &subscriber_id in removed.subscribers.keys() {
+                self.release_sub(subscriber_id);
+                out.push(fallback_payload(
+                    node_id,
+                    pid,
+                    subscriber_id,
+                    removed.stream_epoch,
+                    ConversationFallbackReason::PanelClosed,
+                ));
+            }
+        }
+    }
+
+    pub(crate) fn reset(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            worker.shutdown();
+        }
+        self.panels.clear();
+        self.panel_order.clear();
+        self.subscriptions_per_subscriber.clear();
+    }
+
+    pub(crate) fn handle_subscribe(
+        &mut self,
+        node_id: &str,
+        sub: &ConversationSubscribe,
+        panels: &[&SyncPanelRegistration],
+    ) -> Vec<EnvelopePayload> {
+        if sub.node_id != node_id || sub.subscriber_id == 0 {
+            return Vec::new();
+        }
+        let Some(reg) = panels.iter().find(|p| p.summary.panel_id == sub.panel_id) else {
+            return vec![fallback_payload(
+                node_id,
+                &sub.panel_id,
+                sub.subscriber_id,
+                0,
+                ConversationFallbackReason::PanelClosed,
+            )];
+        };
+        let Some(agent_kind) = agent_kind_from_sync_panel(reg.summary.kind) else {
+            return vec![fallback_payload(
+                node_id,
+                &sub.panel_id,
+                sub.subscriber_id,
+                0,
+                ConversationFallbackReason::NotAnAgent,
+            )];
+        };
+        let Some(term) = &reg.terminal else {
+            return vec![fallback_payload(
+                node_id,
+                &sub.panel_id,
+                sub.subscriber_id,
+                0,
+                ConversationFallbackReason::NotAnAgent,
+            )];
+        };
+
+        let is_existing = self
+            .panels
+            .get(&sub.panel_id)
+            .is_some_and(|st| st.subscribers.contains_key(&sub.subscriber_id));
+        if !is_existing {
+            let sub_count = self
+                .subscriptions_per_subscriber
+                .get(&sub.subscriber_id)
+                .copied()
+                .unwrap_or(0);
+            if sub_count >= MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER {
+                return vec![fallback_payload(
+                    node_id,
+                    &sub.panel_id,
+                    sub.subscriber_id,
+                    0,
+                    ConversationFallbackReason::Unavailable,
+                )];
+            }
+            if let Some(st) = self.panels.get(&sub.panel_id)
+                && st.subscribers.len() >= MAX_CONVERSATION_SUBSCRIBERS_PER_PANEL
+            {
+                return vec![fallback_payload(
+                    node_id,
+                    &sub.panel_id,
+                    sub.subscriber_id,
+                    0,
+                    ConversationFallbackReason::Unavailable,
+                )];
+            }
+        }
+
+        let term_id = term.output_wake.instance_id();
+        if !self.panels.contains_key(&sub.panel_id) {
+            let wid = self.alloc_worker_id();
+            self.panels.insert(
+                sub.panel_id.clone(),
+                PanelConversationState::new(wid, agent_kind, term_id),
+            );
+            self.panel_order.push_back(sub.panel_id.clone());
+        }
+        if !is_existing {
+            self.record_sub(sub.subscriber_id);
+        }
+        if let Some(state) = self.panels.get_mut(&sub.panel_id) {
+            let prev_sent_at = state.subscribers.get(&sub.subscriber_id).and_then(|s| s.last_sent_at);
+            let resume_base =
+                (sub.stream_epoch > 0 && sub.last_revision > 0).then_some((sub.stream_epoch, sub.last_revision));
+            state.subscribers.insert(
+                sub.subscriber_id,
+                SubscriberSendState {
+                    last_sent_revision: 0,
+                    last_sent_fallback: None,
+                    needs_full: resume_base.is_none(),
+                    force_reply: false,
+                    resume_base,
+                    last_sent_at: prev_sent_at,
+                },
+            );
+        }
+        Vec::new()
+    }
+
+    pub(crate) fn handle_unsubscribe(&mut self, node_id: &str, unsub: &ConversationUnsubscribe) {
+        if unsub.node_id != node_id || unsub.subscriber_id == 0 {
+            return;
+        }
+        let (removed_sub, remove_panel) = if let Some(state) = self.panels.get_mut(&unsub.panel_id) {
+            let removed_sub = state.subscribers.remove(&unsub.subscriber_id).is_some();
+            (removed_sub, state.subscribers.is_empty())
+        } else {
+            (false, false)
+        };
+        if removed_sub {
+            self.release_sub(unsub.subscriber_id);
+        }
+        if remove_panel && let Some(removed) = self.panels.remove(&unsub.panel_id) {
+            self.panel_order.retain(|id| id != &unsub.panel_id);
+            if let Some(worker) = &self.worker {
+                worker.cancel_panel(removed.worker_id);
+            }
+            self.shutdown_worker_if_idle();
+        }
+    }
+
+    pub(crate) fn handle_resync(&mut self, node_id: &str, resync: &ConversationResync) {
+        if resync.node_id != node_id || resync.subscriber_id == 0 {
+            return;
+        }
+        let Some(state) = self.panels.get_mut(&resync.panel_id) else {
+            return;
+        };
+        let Some(sub) = state.subscribers.get_mut(&resync.subscriber_id) else {
+            return;
+        };
+        // Preserve `last_sent_at` so resync replies are always rate limited like every other send path.
+        sub.force_reply = true;
+        if resync.stream_epoch > 0 && resync.last_revision > 0 {
+            sub.needs_full = false;
+            sub.resume_base = Some((resync.stream_epoch, resync.last_revision));
+        } else {
+            sub.needs_full = true;
+            sub.resume_base = None;
+        }
+    }
+
+    pub(crate) fn prune_missing(&mut self, node_id: &str, live: &HashSet<&str>) -> Vec<EnvelopePayload> {
+        let missing: Vec<String> = self
+            .panels
+            .keys()
+            .filter(|pid| !live.contains(pid.as_str()))
+            .cloned()
+            .collect();
+        let mut out = Vec::new();
+        for pid in missing {
+            self.remove_panel_and_notify(node_id, &pid, &mut out);
+        }
+        self.shutdown_worker_if_idle();
+        out
+    }
+
+    pub(crate) fn step(
+        &mut self,
+        node_id: &str,
+        panels: &[&SyncPanelRegistration],
+        wake: &RepaintHook,
+        now: Instant,
+    ) -> (Vec<EnvelopePayload>, Option<Instant>) {
+        if self.panels.is_empty() {
+            return (Vec::new(), None);
+        }
+        let _ = self.ensure_worker();
+        let panel_map: HashMap<&str, &SyncPanelRegistration> =
+            panels.iter().map(|p| (p.summary.panel_id.as_str(), *p)).collect();
+
+        // Rotate round-robin order by one panel per step so one busy panel cannot starve another.
+        if let Some(first) = self.panel_order.pop_front() {
+            self.panel_order.push_back(first);
+        }
+        let order: Vec<String> = self.panel_order.iter().cloned().collect();
+
+        let mut fallbacks_out = Vec::new();
+        let mut data_out = Vec::new();
+        let mut next_wake: Option<Instant> = None;
+        let mut closed_panels = Vec::new();
+
+        for pid in &order {
+            let Some(state) = self.panels.get_mut(pid) else {
+                continue;
+            };
+            let Some(&reg) = panel_map.get(pid.as_str()) else {
+                closed_panels.push(pid.clone());
+                continue;
+            };
+            step_panel(
+                node_id,
+                pid,
+                state,
+                reg,
+                self.worker.as_ref(),
+                wake,
+                now,
+                &mut fallbacks_out,
+                &mut data_out,
+                &mut next_wake,
+            );
+        }
+
+        for pid in closed_panels {
+            self.remove_panel_and_notify(node_id, &pid, &mut fallbacks_out);
+        }
+        self.shutdown_worker_if_idle();
+
+        // Emit terminal fallbacks (including PanelClosed) ahead of data frames.
+        fallbacks_out.extend(data_out);
+        (fallbacks_out, next_wake)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn step_panel(
+    node_id: &str,
+    pid: &str,
+    state: &mut PanelConversationState,
+    reg: &SyncPanelRegistration,
+    worker: Option<&ConversationWorker>,
+    wake: &RepaintHook,
+    now: Instant,
+    fallbacks_out: &mut Vec<EnvelopePayload>,
+    data_out: &mut Vec<EnvelopePayload>,
+    next_wake: &mut Option<Instant>,
+) {
+    let Some(agent_kind) = agent_kind_from_sync_panel(reg.summary.kind) else {
+        emit_fallback_to_all(
+            node_id,
+            pid,
+            state,
+            ConversationFallbackReason::NotAnAgent,
+            now,
+            fallbacks_out,
+            next_wake,
+        );
+        return;
+    };
+    let Some(term) = &reg.terminal else {
+        emit_fallback_to_all(
+            node_id,
+            pid,
+            state,
+            ConversationFallbackReason::NotAnAgent,
+            now,
+            fallbacks_out,
+            next_wake,
+        );
+        return;
+    };
+    if reg.summary.attention == SyncAttention::Exited as i32 || !term.is_live() {
+        emit_fallback_to_all(
+            node_id,
+            pid,
+            state,
+            ConversationFallbackReason::AgentExited,
+            now,
+            fallbacks_out,
+            next_wake,
+        );
+        return;
+    }
+    let term_id = term.output_wake.instance_id();
+    if state.term_id != term_id || state.agent_kind != agent_kind {
+        state.reset_terminal(term_id, agent_kind, worker);
+    }
+
+    state.poll_worker_results();
+    submit_panel_build_if_due(state, term, worker, wake, now, next_wake);
+
+    if state.alternate_screen {
+        emit_fallback_to_all(
+            node_id,
+            pid,
+            state,
+            ConversationFallbackReason::AlternateScreen,
+            now,
+            fallbacks_out,
+            next_wake,
+        );
+        return;
+    }
+
+    let Some(doc) = state.current_doc.clone() else {
+        return;
+    };
+    if !doc.has_conversation_form {
+        emit_fallback_to_all(
+            node_id,
+            pid,
+            state,
+            ConversationFallbackReason::NoConversationForm,
+            now,
+            fallbacks_out,
+            next_wake,
+        );
+        return;
+    }
+
+    emit_document_updates(node_id, pid, state, &doc, now, fallbacks_out, data_out, next_wake);
+}
+
+fn submit_panel_build_if_due(
+    state: &mut PanelConversationState,
+    term: &crate::terminal::SyncTerminalHandle,
+    worker: Option<&ConversationWorker>,
+    wake: &RepaintHook,
+    now: Instant,
+    next_wake: &mut Option<Instant>,
+) {
+    let cur_gen = term.output_wake.generation();
+    if state.last_submitted_gen == Some(cur_gen) {
+        return;
+    }
+    let build_due = state
+        .last_build_submitted_at
+        .map(|last| last + CONVERSATION_MIN_BUILD_INTERVAL);
+    if let Some(due) = build_due
+        && now < due
+    {
+        *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
+        return;
+    }
+    let snapshot = term.extract_conversation_snapshot(&mut state.scroll_tracker);
+    state.alternate_screen = snapshot.is_alternate_screen();
+    state.last_submitted_gen = Some(cur_gen);
+    if state.alternate_screen {
+        return;
+    }
+    let Some(worker) = worker else {
+        return;
+    };
+    state.next_request_seq = state.next_request_seq.saturating_add(1);
+    let req = BuildRequest {
+        panel_id: state.worker_id,
+        request_seq: state.next_request_seq,
+        agent_kind: state.agent_kind,
+        snapshot,
+        reply_tx: state.reply_tx.clone(),
+        repaint: Some(Arc::clone(wake)),
+    };
+    if worker.submit(req) {
+        state.last_build_submitted_at = Some(now);
+    } else {
+        state.last_submitted_gen = None;
+        let retry = now + CONVERSATION_MIN_BUILD_INTERVAL;
+        *next_wake = Some(next_wake.map_or(retry, |prev| prev.min(retry)));
+    }
+}
+
+fn fallback_payload(
+    node_id: &str,
+    panel_id: &str,
+    subscriber_id: u64,
+    stream_epoch: u64,
+    reason: ConversationFallbackReason,
+) -> EnvelopePayload {
+    EnvelopePayload::ConversationFallback(ConversationFallback {
+        node_id: node_id.to_owned(),
+        panel_id: panel_id.to_owned(),
+        subscriber_id,
+        reason: reason as i32,
+        stream_epoch,
+    })
+}
+
+fn emit_fallback_to_all(
+    node_id: &str,
+    panel_id: &str,
+    state: &mut PanelConversationState,
+    reason: ConversationFallbackReason,
+    now: Instant,
+    out: &mut Vec<EnvelopePayload>,
+    next_wake: &mut Option<Instant>,
+) {
+    let stream_epoch = state.stream_epoch;
+    for (&subscriber_id, sub) in &mut state.subscribers {
+        let state_changed = sub.last_sent_fallback != Some(reason);
+        if !state_changed && !sub.force_reply {
+            continue;
+        }
+        if let Some(last_at) = sub.last_sent_at {
+            let due = last_at + CONVERSATION_MIN_UPDATE_INTERVAL;
+            if now < due {
+                *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
+                continue;
+            }
+        }
+        out.push(fallback_payload(node_id, panel_id, subscriber_id, stream_epoch, reason));
+        sub.last_sent_fallback = Some(reason);
+        sub.last_sent_revision = 0;
+        sub.needs_full = true;
+        sub.force_reply = false;
+        sub.resume_base = None;
+        sub.last_sent_at = Some(now);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_document_updates(
+    node_id: &str,
+    panel_id: &str,
+    state: &mut PanelConversationState,
+    doc: &ConversationDocument,
+    now: Instant,
+    fallbacks_out: &mut Vec<EnvelopePayload>,
+    data_out: &mut Vec<EnvelopePayload>,
+    next_wake: &mut Option<Instant>,
+) {
+    let mut sub_ids: Vec<u64> = state.subscribers.keys().copied().collect();
+    sub_ids.sort_unstable();
+    for subscriber_id in sub_ids {
+        let Some(sub) = state.subscribers.get(&subscriber_id) else {
+            continue;
+        };
+        let needs_send = sub.needs_full
+            || sub.force_reply
+            || sub.last_sent_fallback.is_some()
+            || sub.resume_base.is_some()
+            || sub.last_sent_revision != doc.revision;
+        if !needs_send {
+            continue;
+        }
+        if let Some(last_at) = sub.last_sent_at {
+            let due = last_at + CONVERSATION_MIN_UPDATE_INTERVAL;
+            if now < due {
+                *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
+                continue;
+            }
+        }
+
+        let force_reply = sub.force_reply;
+        let base_rev = if sub.needs_full || sub.last_sent_fallback.is_some() {
+            None
+        } else {
+            sub.resume_base
+                .or_else(|| (sub.last_sent_revision > 0).then_some((state.stream_epoch, sub.last_sent_revision)))
+        };
+
+        let sent = try_build_delta(node_id, panel_id, subscriber_id, base_rev, force_reply, state, doc)
+            .or_else(|| build_full_payloads(node_id, panel_id, subscriber_id, state.stream_epoch, doc));
+
+        if let Some(payloads) = sent {
+            let emitted = !payloads.is_empty();
+            data_out.extend(payloads);
+            if let Some(sub_mut) = state.subscribers.get_mut(&subscriber_id) {
+                sub_mut.last_sent_revision = doc.revision;
+                sub_mut.last_sent_fallback = None;
+                sub_mut.needs_full = false;
+                sub_mut.force_reply = false;
+                sub_mut.resume_base = None;
+                if emitted {
+                    sub_mut.last_sent_at = Some(now);
+                }
+            }
+        } else if let Some(sub_mut) = state.subscribers.get_mut(&subscriber_id)
+            && (sub_mut.last_sent_fallback != Some(ConversationFallbackReason::Unavailable) || sub_mut.force_reply)
+        {
+            fallbacks_out.push(fallback_payload(
+                node_id,
+                panel_id,
+                subscriber_id,
+                state.stream_epoch,
+                ConversationFallbackReason::Unavailable,
+            ));
+            sub_mut.last_sent_fallback = Some(ConversationFallbackReason::Unavailable);
+            sub_mut.last_sent_revision = 0;
+            sub_mut.needs_full = true;
+            sub_mut.force_reply = false;
+            sub_mut.resume_base = None;
+            sub_mut.last_sent_at = Some(now);
+        }
+    }
+}
+
+fn try_build_delta(
+    node_id: &str,
+    panel_id: &str,
+    subscriber_id: u64,
+    base: Option<(u64, u64)>,
+    force_reply: bool,
+    state: &PanelConversationState,
+    doc: &ConversationDocument,
+) -> Option<Vec<EnvelopePayload>> {
+    let (base_epoch, base_rev) = base?;
+    if base_epoch != state.stream_epoch {
+        return None;
+    }
+    if base_rev == doc.revision {
+        // Reconnecting subscriber already has the latest revision in this epoch; explicit resync still sends full.
+        return (!force_reply).then(Vec::new);
+    }
+    if base_rev > doc.revision || !blocks_are_strictly_ascending(doc) {
+        return None;
+    }
+    let base_doc = state.find_history(base_rev)?;
+    let diff = changed_blocks(base_doc, doc);
+    let wire_delta = conversation_delta_from_diff(
+        node_id,
+        panel_id,
+        subscriber_id,
+        state.stream_epoch,
+        base_doc,
+        doc,
+        &diff,
+    )
+    .ok()??;
+    Some(vec![EnvelopePayload::ConversationDelta(wire_delta)])
+}
+
+fn build_full_payloads(
+    node_id: &str,
+    panel_id: &str,
+    subscriber_id: u64,
+    stream_epoch: u64,
+    doc: &ConversationDocument,
+) -> Option<Vec<EnvelopePayload>> {
+    let chunks = conversation_full_chunks_from_document(node_id, panel_id, subscriber_id, stream_epoch, doc).ok()?;
+    Some(chunks.into_iter().map(EnvelopePayload::ConversationFull).collect())
+}
+
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) enum SyntheticPanelState {
+    Doc(Arc<ConversationDocument>),
+    AlternateScreen,
+    AgentExited,
+}
+
+#[cfg(test)]
+impl ConversationPublisher {
+    pub(crate) fn worker_is_running(&self) -> bool {
+        self.worker.as_ref().is_some_and(ConversationWorker::is_running)
+    }
+
+    pub(crate) fn panel_count(&self) -> usize {
+        self.panels.len()
+    }
+
+    pub(crate) fn subscriber_subscription_count(&self, subscriber_id: u64) -> usize {
+        self.subscriptions_per_subscriber
+            .get(&subscriber_id)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub(crate) fn panel_history_len(&self, panel_id: &str) -> usize {
+        self.panels.get(panel_id).map_or(0, |st| st.history.len())
+    }
+
+    pub(crate) fn panel_subscriber_count(&self, panel_id: &str) -> usize {
+        self.panels.get(panel_id).map_or(0, |st| st.subscribers.len())
+    }
+
+    pub(crate) fn panel_stream_epoch(&self, panel_id: &str) -> Option<u64> {
+        self.panels.get(panel_id).map(|st| st.stream_epoch)
+    }
+
+    pub(crate) fn reset_panel_chain_synthetic(&mut self, panel_id: &str) {
+        if let Some(state) = self.panels.get_mut(panel_id) {
+            state.current_doc = None;
+            state.rotate_epoch();
+        }
+    }
+
+    pub(crate) fn step_synthetic(
+        &mut self,
+        node_id: &str,
+        live_panels: &HashMap<String, SyntheticPanelState>,
+        now: Instant,
+    ) -> (Vec<EnvelopePayload>, Option<Instant>) {
+        if self.panels.is_empty() {
+            return (Vec::new(), None);
+        }
+        if let Some(first) = self.panel_order.pop_front() {
+            self.panel_order.push_back(first);
+        }
+        let order: Vec<String> = self.panel_order.iter().cloned().collect();
+        let mut fallbacks_out = Vec::new();
+        let mut data_out = Vec::new();
+        let mut next_wake: Option<Instant> = None;
+        let mut closed_panels = Vec::new();
+
+        for pid in &order {
+            let Some(state) = self.panels.get_mut(pid) else {
+                continue;
+            };
+            let Some(synth) = live_panels.get(pid) else {
+                closed_panels.push(pid.clone());
+                continue;
+            };
+            match synth {
+                SyntheticPanelState::AgentExited => {
+                    emit_fallback_to_all(
+                        node_id,
+                        pid,
+                        state,
+                        ConversationFallbackReason::AgentExited,
+                        now,
+                        &mut fallbacks_out,
+                        &mut next_wake,
+                    );
+                }
+                SyntheticPanelState::AlternateScreen => {
+                    state.alternate_screen = true;
+                    emit_fallback_to_all(
+                        node_id,
+                        pid,
+                        state,
+                        ConversationFallbackReason::AlternateScreen,
+                        now,
+                        &mut fallbacks_out,
+                        &mut next_wake,
+                    );
+                }
+                SyntheticPanelState::Doc(doc) => {
+                    state.alternate_screen = false;
+                    state.record_document(Arc::clone(doc));
+                    if doc.has_conversation_form {
+                        emit_document_updates(
+                            node_id,
+                            pid,
+                            state,
+                            doc,
+                            now,
+                            &mut fallbacks_out,
+                            &mut data_out,
+                            &mut next_wake,
+                        );
+                    } else {
+                        emit_fallback_to_all(
+                            node_id,
+                            pid,
+                            state,
+                            ConversationFallbackReason::NoConversationForm,
+                            now,
+                            &mut fallbacks_out,
+                            &mut next_wake,
+                        );
+                    }
+                }
+            }
+        }
+        for pid in closed_panels {
+            self.remove_panel_and_notify(node_id, &pid, &mut fallbacks_out);
+        }
+        self.shutdown_worker_if_idle();
+        fallbacks_out.extend(data_out);
+        (fallbacks_out, next_wake)
+    }
+
+    pub(crate) fn subscribe_synthetic(
+        &mut self,
+        node_id: &str,
+        panel_id: &str,
+        subscriber_id: u64,
+        stream_epoch: u64,
+        last_revision: u64,
+        panel_exists: bool,
+    ) -> Vec<EnvelopePayload> {
+        if subscriber_id == 0 {
+            return Vec::new();
+        }
+        if !panel_exists {
+            return vec![fallback_payload(
+                node_id,
+                panel_id,
+                subscriber_id,
+                0,
+                ConversationFallbackReason::PanelClosed,
+            )];
+        }
+        let is_existing = self
+            .panels
+            .get(panel_id)
+            .is_some_and(|st| st.subscribers.contains_key(&subscriber_id));
+        if !is_existing {
+            if self.subscriber_subscription_count(subscriber_id) >= MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER {
+                return vec![fallback_payload(
+                    node_id,
+                    panel_id,
+                    subscriber_id,
+                    0,
+                    ConversationFallbackReason::Unavailable,
+                )];
+            }
+            if let Some(st) = self.panels.get(panel_id)
+                && st.subscribers.len() >= MAX_CONVERSATION_SUBSCRIBERS_PER_PANEL
+            {
+                return vec![fallback_payload(
+                    node_id,
+                    panel_id,
+                    subscriber_id,
+                    0,
+                    ConversationFallbackReason::Unavailable,
+                )];
+            }
+        }
+        if !self.panels.contains_key(panel_id) {
+            let wid = self.alloc_worker_id();
+            self.panels.insert(
+                panel_id.to_owned(),
+                PanelConversationState::new(wid, AgentKind::Claude, 1),
+            );
+            self.panel_order.push_back(panel_id.to_owned());
+        }
+        if !is_existing {
+            self.record_sub(subscriber_id);
+        }
+        if let Some(state) = self.panels.get_mut(panel_id) {
+            let prev_sent_at = state.subscribers.get(&subscriber_id).and_then(|s| s.last_sent_at);
+            let resume_base = (stream_epoch > 0 && last_revision > 0).then_some((stream_epoch, last_revision));
+            state.subscribers.insert(
+                subscriber_id,
+                SubscriberSendState {
+                    last_sent_revision: 0,
+                    last_sent_fallback: None,
+                    needs_full: resume_base.is_none(),
+                    force_reply: false,
+                    resume_base,
+                    last_sent_at: prev_sent_at,
+                },
+            );
+        }
+        Vec::new()
+    }
+}

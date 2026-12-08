@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use horizon_conversation::{DocumentLimits, InlineStyle, is_allowed_link_target};
+use horizon_conversation::{DocumentLimits, InlineStyle, is_allowed_link_target, is_valid_embed_path_syntax};
 use prost::Message as _;
 
 use super::{MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES};
@@ -76,6 +76,10 @@ pub(crate) fn sanitize_conversation_full_with_stats(
     mut msg: ConversationFull,
 ) -> VResult<(ConversationFull, usize, usize)> {
     validate_panel_ids(&msg.node_id, &msg.panel_id, "conversation_full")?;
+    ensure(
+        msg.stream_epoch > 0,
+        VErr::InvalidPayload("conversation_full.stream_epoch"),
+    )?;
     ensure(msg.revision > 0, VErr::InvalidPayload("conversation_full.revision"))?;
     ensure(
         (1..=MAX_CONVERSATION_FULL_CHUNKS).contains(&msg.chunk_count),
@@ -87,10 +91,15 @@ pub(crate) fn sanitize_conversation_full_with_stats(
     )?;
     if msg.chunk_index + 1 < msg.chunk_count {
         ensure(msg.status.is_none(), VErr::InvalidPayload("conversation_full.status"))?;
+        ensure(
+            msg.agent_sent_files.is_empty(),
+            VErr::InvalidPayload("conversation_full.agent_sent_files"),
+        )?;
     }
     if let Some(status) = &msg.status {
         validate_status(status)?;
     }
+    validate_agent_sent_files(&msg.agent_sent_files)?;
     check_count(msg.blocks.len(), DocumentLimits::MAX_BLOCKS, "conversation_full.blocks")?;
     let encoded_len = msg.encoded_len();
     ensure(
@@ -105,6 +114,10 @@ pub(crate) fn sanitize_conversation_full_with_stats(
 /// Returns [`ProtocolValidationError`] when identifiers, revision order, message size, or document limits fail.
 pub fn sanitize_conversation_delta(mut msg: ConversationDelta) -> VResult<ConversationDelta> {
     validate_panel_ids(&msg.node_id, &msg.panel_id, "conversation_delta")?;
+    ensure(
+        msg.stream_epoch > 0,
+        VErr::InvalidPayload("conversation_delta.stream_epoch"),
+    )?;
     ensure(
         msg.base_revision > 0 && msg.revision > msg.base_revision,
         VErr::InvalidPayload("conversation_delta.revision"),
@@ -121,6 +134,9 @@ pub fn sanitize_conversation_delta(mut msg: ConversationDelta) -> VResult<Conver
     )?;
     if let Some(status) = &msg.status {
         validate_status(status)?;
+    }
+    if let Some(sent) = &msg.agent_sent_files {
+        validate_agent_sent_files(&sent.files)?;
     }
     ensure(
         msg.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES,
@@ -139,6 +155,26 @@ pub fn sanitize_conversation_delta(mut msg: ConversationDelta) -> VResult<Conver
 
 fn validate_status(status: &ConversationStatusLine) -> VResult {
     check_bytes(&status.text, DocumentLimits::MAX_STATUS_BYTES, "conversation.status")
+}
+
+pub(crate) fn validate_agent_sent_files(files: &[String]) -> VResult {
+    check_count(
+        files.len(),
+        DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+        "conversation.agent_sent_files",
+    )?;
+    for path in files {
+        check_bytes(
+            path,
+            DocumentLimits::MAX_ASSET_REF_BYTES,
+            "conversation.agent_sent_file",
+        )?;
+        ensure(
+            is_valid_embed_path_syntax(path),
+            VErr::InvalidPayload("conversation.agent_sent_file"),
+        )?;
+    }
+    Ok(())
 }
 
 fn sanitize_blocks(blocks: &mut [ConversationBlock], field: &'static str) -> VResult<usize> {

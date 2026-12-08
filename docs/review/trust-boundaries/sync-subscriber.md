@@ -590,7 +590,14 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   mirror can still be closed, and each subscriber start on a `Full` device
   reopens every local dismiss; a view-only
   device still dismisses locally, and **Close on home** / **Close Workspace on
-  Home** are shown only on `DeviceRole::Full` devices), and local
+  Home** are shown only on `DeviceRole::Full` devices; **Restart** and
+  **Reconnect** of a mirror panel go through `restart_mirror_panel_on_home`
+  from `queue_panel_restart`, which sends `RestartPanel` on a `Full` device with
+  an online home through a hub that lists `panel-restart-v1` in `Welcome`
+  (`mirror_restart_refusal`; an older hub closes the session on the unknown
+  action) and otherwise only shows a notice, so this device never tears
+  down a mirror terminal or starts a local program in a mirror panel
+  (`SYNC-124`)), and local
   or hub input rejections (`Expired`, `PromptStale`, `RoleDenied`,
   `TargetMissing`, outbox full) surface as explicit dismissible notices.
 
@@ -810,3 +817,37 @@ redraws once a second only while a value is present.
   focus navigation and never grants input or control authority. `DeviceRole::Full`
   mirror input forwarding sends user keystrokes to the target `(node_id, panel_id)`
   named by that board.
+
+## Conversation stream receiver (`conversation-v1`)
+
+`crates/horizon-core/src/sync/conversation/receiver.rs` and
+`crates/horizon-core/src/sync/subscriber/conversation.rs` hold synchronized
+remote conversation documents in RAM only when `features.conversation_view` is
+enabled.
+
+- **Bounded assembly, zero-growth refusal, and re-validation.**
+  `RemoteConversationState` delegates multi-chunk `ConversationFull` reassembly
+  to `ConversationFullReassembler` (`MAX_CONVERSATION_FULL_CHUNKS = 16`,
+  `MAX_CONVERSATION_FULL_BYTES = 8 MiB`, `DocumentLimits::MAX_BLOCKS`, and
+  `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`), refuses out-of-order, duplicate,
+  stale, and oversized full or delta frames before allocating or mutating state,
+  updates uniquely owned documents in linear time without cloning unchanged
+  blocks, re-validates every committed full document with
+  `ConversationDocument::validate`, and queues deduplicated per-panel
+  `ConversationResync` requests (strictly bounded to
+  `MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE = 64` so one noisy panel cannot
+  evict another).
+- **No automatic execution or network fetch, and no local file access for `agent_sent_files`.**
+  Received conversation blocks are pure data; composer submissions travel only
+  through explicit user actions over existing `ClientInputPayload::RawBytes`.
+  `ConversationDocument.agent_sent_files` holds paths of the home workstation's
+  file system named by terminal text; on the away device they are untrusted
+  display data and opaque identifiers only. The away side must never open them
+  as local files: `RemoteConversationState` offers no local file resolution for
+  them, and `panel_conversation_asset_roots` returns empty
+  `ConversationAssetRoots` for transient and synced-mirror panels. Each entry is
+  bounded by `DocumentLimits::MAX_EMBEDS_PER_DOCUMENT` (`512`) count and
+  `DocumentLimits::MAX_ASSET_REF_BYTES` (`512`) bytes and checked against
+  `horizon_conversation::is_valid_embed_path_syntax` (rejecting empty values,
+  control, bidi, line-separator, and invisible characters, URL schemes, and UNC
+  paths).

@@ -3,10 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    BrowserFrame, BrowserFrameAck, BrowserFrameFormat, BrowserWatch, BrowserWatchTarget, CAPABILITY_BOARD_ACTIONS_V1,
-    CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1,
-    CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1,
-    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, EnvelopePayload,
+    BrowserFrame, BrowserFrameAck, BrowserFrameFormat, BrowserWatch, BrowserWatchTarget, EnvelopePayload,
 };
 
 use super::{PanelKey, SharedSub, SubRun, send_payload};
@@ -20,23 +17,9 @@ use crate::sync::device_video::{
 
 /// Build the subscriber `Hello` capability list, including `browser-video-v1` only when
 /// `browser_video` is true.
+#[cfg(test)]
 pub(crate) fn subscriber_hello_capabilities(browser_video: bool) -> Vec<String> {
-    let mut caps = vec![
-        CAPABILITY_INPUT_STATUS_RECONCILE_V1.into(),
-        "line_log_v2".into(),
-        "paged_scrollback_v2".into(),
-        CAPABILITY_BOARD_ACTIONS_V1.into(),
-        CAPABILITY_BROWSER_ENGINE_V1.into(),
-        CAPABILITY_BROWSER_FRAMES_V1.into(),
-        CAPABILITY_BROWSER_HOST_REF_V1.into(),
-        CAPABILITY_DEVICE_FRAMES_V1.into(),
-        CAPABILITY_PANEL_FILE_FETCH_V1.into(),
-        CAPABILITY_PANEL_FILE_TRANSFER_V1.into(),
-    ];
-    if browser_video {
-        caps.push(CAPABILITY_BROWSER_VIDEO_V1.into());
-    }
-    caps
+    crate::sync::capabilities::sub_hello_capabilities(browser_video, false)
 }
 
 /// Minimum interval between key frame requests (`key_frame_epoch` bumps) for one panel.
@@ -503,7 +486,7 @@ mod tests {
             viewport_height: 2,
             format: BrowserFrameFormat::H264 as i32,
             data: vec![0x00, 0x00, 0x00, 0x01, if key_frame { 0x65 } else { 0x41 }, 0x99],
-            captured_at_ms: rev * 50,
+            captured_at_ms: rev.saturating_mul(50),
             dirty_rect: None,
             key_frame,
             stream_id,
@@ -524,7 +507,7 @@ mod tests {
             viewport_height: 8,
             format: BrowserFrameFormat::Jpeg as i32,
             data,
-            captured_at_ms: rev * 50,
+            captured_at_ms: rev.saturating_mul(50),
             dirty_rect: None,
             key_frame: false,
             stream_id: 0,
@@ -1075,5 +1058,229 @@ mod tests {
 
         assert!(sub.shutdown(Duration::from_secs(2)));
         assert!(publisher.shutdown(Duration::from_secs(2)));
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum PropReply {
+        Frame([u8; 3]),
+        NoPicture,
+        DecodeError,
+        FactoryError,
+    }
+
+    #[derive(Clone, Debug)]
+    enum PropFrameKind {
+        ValidJpeg,
+        InvalidJpeg(Vec<u8>),
+        H264 {
+            stream_id: u64,
+            frame_rev: u64,
+            key_frame: bool,
+            reply: PropReply,
+        },
+        UnknownFormat {
+            format: i32,
+            data: Vec<u8>,
+        },
+    }
+
+    #[derive(Clone, Debug)]
+    struct PropSessionStep {
+        panel: usize,
+        dt_ms: u64,
+        kind: PropFrameKind,
+        flush_deferred: bool,
+    }
+
+    struct PropDecoderFactory {
+        reply: Arc<Mutex<PropReply>>,
+        created: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl PropDecoderFactory {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                reply: Arc::new(Mutex::new(PropReply::Frame([1, 2, 3]))),
+                created: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            })
+        }
+        fn set_reply(&self, reply: PropReply) {
+            *self.reply.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = reply;
+        }
+        fn created_count(&self) -> usize {
+            self.created.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    struct PropDecoder(Arc<Mutex<PropReply>>);
+
+    impl DeviceH264DecoderFactory for PropDecoderFactory {
+        fn create(&self) -> Result<Box<dyn DeviceH264Decoder>, DeviceVideoError> {
+            self.created.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if matches!(
+                *self.reply.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+                PropReply::FactoryError
+            ) {
+                return Err(DeviceVideoError::DecoderInit("synthetic init error".into()));
+            }
+            Ok(Box::new(PropDecoder(Arc::clone(&self.reply))))
+        }
+    }
+
+    impl DeviceH264Decoder for PropDecoder {
+        fn decode(&mut self, _access_unit: &[u8]) -> Result<Option<DecodedRgbFrame>, DeviceVideoError> {
+            match *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+                PropReply::Frame(px) => Ok(Some(DecodedRgbFrame {
+                    width: 4,
+                    height: 2,
+                    rgb: px.repeat(8),
+                })),
+                PropReply::NoPicture => Ok(None),
+                PropReply::DecodeError | PropReply::FactoryError => {
+                    Err(DeviceVideoError::DecodeFailed("synthetic decode error".into()))
+                }
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct PanelEpochTracker {
+        last_epoch: u64,
+        last_rise_at: Option<Instant>,
+    }
+
+    fn prop_session_step_strategy() -> impl proptest::strategy::Strategy<Value = PropSessionStep> {
+        use proptest::prelude::*;
+        let reply = prop_oneof![
+            3 => Just(PropReply::Frame([10, 20, 30])),
+            1 => Just(PropReply::NoPicture),
+            2 => Just(PropReply::DecodeError),
+            1 => Just(PropReply::FactoryError),
+        ];
+        let h264 = (
+            prop_oneof![Just(0u64), Just(1), Just(2), Just(u64::MAX)],
+            prop_oneof![Just(0u64), 1u64..=8, Just(u64::MAX)],
+            any::<bool>(),
+            reply,
+        )
+            .prop_map(|(stream_id, frame_rev, key_frame, reply)| PropFrameKind::H264 {
+                stream_id,
+                frame_rev,
+                key_frame,
+                reply,
+            });
+        let kind = prop_oneof![
+            2 => Just(PropFrameKind::ValidJpeg),
+            2 => proptest::collection::vec(any::<u8>(), 0..=32).prop_map(PropFrameKind::InvalidJpeg),
+            5 => h264,
+            1 => (prop_oneof![Just(0i32), Just(-1), Just(99), any::<i32>()], proptest::collection::vec(any::<u8>(), 0..=16))
+                .prop_map(|(format, data)| PropFrameKind::UnknownFormat { format, data }),
+        ];
+        (0usize..2, 0u64..=1_500, kind, any::<bool>()).prop_map(|(panel, dt_ms, kind, flush_deferred)| {
+            PropSessionStep {
+                panel,
+                dt_ms,
+                kind,
+                flush_deferred,
+            }
+        })
+    }
+
+    fn build_prop_frame(panel_id: &str, step_idx: usize, valid_jpeg: &[u8], kind: &PropFrameKind) -> BrowserFrame {
+        let rev = u64::try_from(step_idx + 1).expect("rev");
+        let (format, data) = match kind {
+            PropFrameKind::ValidJpeg => (BrowserFrameFormat::Jpeg as i32, valid_jpeg.to_vec()),
+            PropFrameKind::InvalidJpeg(bytes) => (BrowserFrameFormat::Jpeg as i32, bytes.clone()),
+            PropFrameKind::H264 {
+                stream_id,
+                frame_rev,
+                key_frame,
+                ..
+            } => {
+                return h264_frame(panel_id, *frame_rev, *stream_id, *key_frame);
+            }
+            PropFrameKind::UnknownFormat { format, data } => (*format, data.clone()),
+        };
+        BrowserFrame {
+            node_id: "node-a".into(),
+            panel_id: panel_id.into(),
+            frame_rev: rev,
+            viewport_width: 8,
+            viewport_height: 8,
+            format,
+            data,
+            captured_at_ms: rev.saturating_mul(50),
+            dirty_rect: None,
+            key_frame: false,
+            stream_id: 0,
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(128))]
+
+        #[test]
+        fn session_browser_video_property_invariants(
+            steps in proptest::collection::vec(prop_session_step_strategy(), 1..=48)
+        ) {
+            use std::sync::LazyLock;
+            static VALID_JPEG: LazyLock<Vec<u8>> = LazyLock::new(|| jpeg_frame("br-1", 1, [40, 120, 200]).data);
+
+            let ready_lib = Arc::new(DeviceVideoLibraryManager::ready_for_test(None));
+            let factory = PropDecoderFactory::new();
+            let runtime = BrowserVideoRuntime::with_test_factory(
+                true, true, Arc::clone(&ready_lib), Some(Arc::clone(&factory) as Arc<dyn DeviceH264DecoderFactory>),
+            );
+            let mut session = SessionBrowserVideo::new(true, true);
+            let handles = [[test_handle()], [test_handle()]];
+            let targets = [watch_target("br-1"), watch_target("br-2")];
+            let panel_ids = ["br-1", "br-2"];
+            let mut trackers = [PanelEpochTracker::default(), PanelEpochTracker::default()];
+            let mut now = Instant::now();
+            let _ = session.prepare_browser_watch(&runtime, &targets);
+
+            for (idx, step) in steps.iter().enumerate() {
+                now += Duration::from_millis(step.dt_ms);
+                let was_failed = matches!(ready_lib.state(), DeviceVideoLibraryState::Failed(_));
+                let created_before = factory.created_count();
+                if let PropFrameKind::H264 { reply, .. } = step.kind {
+                    factory.set_reply(reply);
+                }
+                let frame = build_prop_frame(panel_ids[step.panel], idx, &VALID_JPEG, &step.kind);
+                session.decode_browser_frame(&runtime, &frame, &handles[step.panel], now);
+                if step.flush_deferred {
+                    session.flush_deferred_key_frame_requests(now);
+                }
+                let watch = session.prepare_browser_watch(&runtime, &targets);
+                if was_failed {
+                    proptest::prop_assert!(matches!(ready_lib.state(), DeviceVideoLibraryState::Failed(_)));
+                    proptest::prop_assert_eq!(factory.created_count(), created_before);
+                }
+                for (p, tracker) in trackers.iter_mut().enumerate() {
+                    let epoch = watch.targets[p].key_frame_epoch;
+                    proptest::prop_assert!(epoch >= tracker.last_epoch);
+                    if epoch > tracker.last_epoch {
+                        proptest::prop_assert_eq!(epoch, tracker.last_epoch + 1);
+                        if let Some(prev) = tracker.last_rise_at {
+                            proptest::prop_assert!(now.saturating_duration_since(prev) >= KEY_FRAME_REQUEST_INTERVAL);
+                        }
+                        tracker.last_rise_at = Some(now);
+                        tracker.last_epoch = epoch;
+                    }
+                }
+            }
+
+            if !matches!(ready_lib.state(), DeviceVideoLibraryState::Failed(_)) {
+                factory.set_reply(PropReply::DecodeError);
+                for rev in 1..=u64::from(MAX_CONSECUTIVE_DECODE_FAILURES) {
+                    session.decode_browser_frame(&runtime, &h264_frame("br-1", rev, 77, true), &handles[0], now);
+                }
+                proptest::prop_assert!(matches!(ready_lib.state(), DeviceVideoLibraryState::Failed(_)));
+                let created_after_fail = factory.created_count();
+                factory.set_reply(PropReply::Frame([1, 2, 3]));
+                session.decode_browser_frame(&runtime, &h264_frame("br-2", 1, 88, true), &handles[1], now);
+                proptest::prop_assert_eq!(factory.created_count(), created_after_fail);
+            }
+        }
     }
 }

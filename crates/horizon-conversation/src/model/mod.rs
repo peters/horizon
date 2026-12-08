@@ -27,6 +27,32 @@ pub struct ConversationDocument {
 }
 
 impl ConversationDocument {
+    /// Construct a [`ConversationDocument`] from every one of its fields.
+    ///
+    /// Sync wire reassembly and away-side delta application use this function
+    /// instead of a struct literal so that adding a field to
+    /// [`ConversationDocument`] causes a single obvious compile error at each
+    /// wire boundary, forcing an explicit decision on:
+    /// 1. whether `ConversationFull` and `ConversationDelta` must carry the field,
+    /// 2. how wire validation bounds and sanitizes it, and
+    /// 3. whether the away side may only display it or act on it.
+    #[must_use]
+    pub const fn from_parts(
+        has_conversation_form: bool,
+        blocks: Vec<Block>,
+        status: Option<StatusLine>,
+        revision: u64,
+        agent_sent_files: Vec<AssetRef>,
+    ) -> Self {
+        Self {
+            has_conversation_form,
+            blocks,
+            status,
+            revision,
+            agent_sent_files,
+        }
+    }
+
     /// Validate that the document obeys every bound in [`DocumentLimits`].
     ///
     /// # Errors

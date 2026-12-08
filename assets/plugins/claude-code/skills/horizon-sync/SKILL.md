@@ -267,6 +267,13 @@ Notes:
   **Balanced**, **Sharp**) sets the frame rate and the JPEG quality that this
   device requests for that panel; it is not stored, and a lower quality starts
   when the page changes next.
+- **Restart** (agent panel) and **Reconnect** (SSH panel) of a mirror panel run
+  on the home: a **Full access** device asks the home, the home restarts the
+  program in the same panel, and an agent resumes its saved conversation. The
+  away device never starts a program in a mirror panel. On a **View & approve**
+  device or with the home offline, the command changes nothing and a notice
+  gives the cause. A home with an older Horizon version refuses the command,
+  and with an older hub the away device shows a notice and sends nothing.
 - Click an OSC 8 link label in a mirrored terminal to open its URI on the away
   device. This also works with **View & approve**. For a URL shown as plain
   text, use Ctrl-click on Linux or Command-click on macOS.
@@ -803,3 +810,12 @@ When a local agent panel waits in `NeedsYou` with an active prompt, the home pub
 ## Predictive typing
 
 On an away desktop over slow links (typing echo p50 or hub round-trip time of 40 ms or higher), the person can turn on **Predict typing** in the Device Sync popover (`sync.predictive_echo`, default `false`, saved in `settings.sqlite`). Mirrored terminal panels then draw printable typed characters at once with a theme accent underline and remove each underline when the home echoes that character. After Enter, Tab, Escape, any control or modifier key, a paste, a cursor move, or a focus change, the first character stays hidden until the home echoes it, so password prompts and other no-echo input never appear. Predictions are off in full-screen programs (alternate screen), when the cursor is hidden, or on view-only devices.
+
+## Simulate network
+
+On an away desktop, a developer can route the active Device Sync connection through an in-process loopback proxy to test slow or unstable links without root or `tc netem`.
+
+- **Settings UI:** Open **Settings -> Developer -> Simulate network**, choose a profile (`clean`, `mid-haul`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`) and a duration (`15 min`, `1 h` default, `4 h`), and click **Start**. When no away connection is active, the controls are disabled.
+- **Always-visible indicator and one-click stop:** While a simulated link is active, the toolbar shows a warning badge (`Simulated: <profile> <N> min`) next to the Device Sync chip and the Device Sync popover shows a warning banner with a **Stop** button. Click the toolbar badge or **Stop** to reconnect directly at once.
+- **MCP tool:** `sync_simulated_link` routes to the live Horizon host. `sync_simulated_link` operations are `start`, `stop`, and `status`. `start` takes `profile` (one of the six canonical names) and optional `duration_secs` (default `3600`, allowed range `60` to `28800`; values outside that range return `duration_out_of_bounds`). `start` and `stop` return `no_away_connection` when this Horizon window has no active away subscriber; `status` always returns `away_connected`, `active`, `profile`, and `remaining_secs`.
+- **Limits:** Away side only, memory only (never written to `settings.sqlite`), automatic turn-off when the timer expires or Horizon restarts, and loopback-only single-accept proxy per session.

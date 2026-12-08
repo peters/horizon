@@ -106,6 +106,7 @@ pub(super) struct SyncController {
     visible: Vec<SyncPanelRef>,
     browser_watches: Vec<SyncBrowserWatchTarget>,
     device_watches: Vec<SyncDeviceWatchTarget>,
+    conversation_subs: Vec<SyncPanelRef>,
     inputs: (Option<String>, HashSet<u64>),
     notice: Option<(String, Instant)>,
     status_error: Option<String>,
@@ -320,7 +321,13 @@ impl SyncController {
         (self.cfg_gen.1, self.flags[2], self.cursors.1) = (Some(cfg.sync.fingerprint()), false, None);
         self.fallback_pub_dispatched = false;
         self.pending_identity_persist = None;
-        (self.dismissed, self.visible, self.browser_watches, self.device_watches) = Default::default();
+        (
+            self.dismissed,
+            self.visible,
+            self.browser_watches,
+            self.device_watches,
+            self.conversation_subs,
+        ) = Default::default();
         self.dismissed_hydrated = false;
         actions::release_away_fit_leases_with_sub(self.pub_sub.1.as_ref(), &mut self.away_fitted_panels);
         self.had_live_remote_session = false;
@@ -384,6 +391,7 @@ impl SyncController {
             self.visible,
             self.browser_watches,
             self.device_watches,
+            self.conversation_subs,
         ) = Default::default();
         self.remote_owner_link_count = 0;
         self.owner_links.clear();
@@ -637,6 +645,7 @@ fn start_publisher_for_config(
     p_cfg.stop_on_identity_mismatch = stop_on_identity_mismatch;
     p_cfg.device_mirror = sc.device_mirror;
     p_cfg.horizon_root = Some(root.to_path_buf());
+    p_cfg.enable_conversation_sync = cfg.features.conversation_view;
     SyncPublisher::start(p_cfg).map_err(|e| e.to_string())
 }
 
@@ -719,6 +728,7 @@ fn start_pair(root: &Path, cfg: &Config, code: Option<Zeroizing<String>>) -> Sta
                 s_cfg.node_id.clone_from(&nid);
             }
             (s_cfg.poll_interval, s_cfg.reconnect_min, s_cfg.reconnect_max) = (POLL_STEP, RECONN_MIN, RECONN_MAX);
+            s_cfg.enable_conversation_sync = eff_cfg.features.conversation_view;
             let r = SyncSubscriber::start(s_cfg);
             s_out = r.inspect_err(|e| err = Some(e.to_string())).ok();
             if let Some(sub) = &s_out {
@@ -843,6 +853,7 @@ impl HorizonApp {
             self.sync.visible,
             self.sync.browser_watches,
             self.sync.device_watches,
+            self.sync.conversation_subs,
             self.sync.cursors.2,
         ) = Default::default();
     }

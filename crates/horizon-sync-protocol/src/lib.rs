@@ -73,6 +73,8 @@ pub const CAPABILITY_BROWSER_VIDEO_V1: &str = "browser-video-v1";
 pub const CAPABILITY_BROWSER_HOST_REF_V1: &str = "browser-host-ref-v1";
 /// A home workstation sends structured conversation documents and deltas for subscribed agent panels.
 pub const CAPABILITY_CONVERSATION_V1: &str = "conversation-v1";
+/// Conversation messages carry and preserve non-zero `stream_epoch` values across relay hops.
+pub const CAPABILITY_CONVERSATION_EPOCH_V1: &str = "conversation-epoch-v1";
 pub const CAPABILITY_DEVICE_FRAMES_V1: &str = "device-frames-v1";
 pub const CAPABILITY_DEVICE_VIDEO_V1: &str = "device-video-v1";
 /// The hub lets an authenticated away device revoke its own pairing with `DeviceSelfRevoke`.
@@ -86,6 +88,8 @@ pub const CAPABILITY_NODE_PUBLISH_GRANT_V1: &str = "node_publish_grant_v1";
 /// An away device with Full access can share its local private network over TCP streams.
 pub const CAPABILITY_NETWORK_SHARE_V1: &str = "network-share-v1";
 pub const CAPABILITY_PANEL_FILE_DISCARD_V1: &str = "panel-file-discard-v1";
+/// A home node with this capability restarts a panel for a `RestartPanelAction`.
+pub const CAPABILITY_PANEL_RESTART_V1: &str = "panel-restart-v1";
 pub const CAPABILITY_PANEL_FILE_TRANSFER_V1: &str = "panel-file-transfer-v1";
 pub const CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1: &str = "panel-file-upload-window-v1";
 pub const CAPABILITY_PANEL_FILE_FETCH_V1: &str = "panel-file-fetch-v1";

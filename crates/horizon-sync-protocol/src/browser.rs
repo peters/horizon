@@ -396,3 +396,125 @@ fn clamp_fps(fps: u32) -> u32 {
 fn clamp_quality(q: u32) -> u32 {
     q.clamp(MIN_BROWSER_QUALITY, MAX_BROWSER_QUALITY)
 }
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    fn h264_frame(stream_id: u64, key_frame: bool, data: Vec<u8>) -> BrowserFrame {
+        BrowserFrame {
+            node_id: "node-a".into(),
+            panel_id: "br-1".into(),
+            frame_rev: 1,
+            viewport_width: 640,
+            viewport_height: 360,
+            format: BrowserFrameFormat::H264 as i32,
+            data,
+            captured_at_ms: 100,
+            dirty_rect: None,
+            key_frame,
+            stream_id,
+        }
+    }
+
+    fn arb_frame() -> impl Strategy<Value = BrowserFrame> {
+        let dims = (
+            prop_oneof![Just(0u32), 1..=MAX_BROWSER_VIEWPORT_WIDTH, any::<u32>()],
+            prop_oneof![Just(0u32), 1..=MAX_BROWSER_VIEWPORT_HEIGHT, any::<u32>()],
+        );
+        let fmt = prop_oneof![Just(0i32), Just(1), Just(2), Just(3), Just(-1), any::<i32>()];
+        let rect = proptest::option::of(
+            (any::<u32>(), any::<u32>(), any::<u32>(), any::<u32>())
+                .prop_map(|(x, y, width, height)| BrowserDirtyRect { x, y, width, height }),
+        );
+        let payload = prop_oneof![
+            proptest::collection::vec(any::<u8>(), 0..=64),
+            proptest::collection::vec(any::<u8>(), 0..=32).prop_map(|t| [&[0, 0, 0, 1][..], &t].concat()),
+            proptest::collection::vec(any::<u8>(), 0..=32).prop_map(|t| [&[0xFF, 0xD8, 0xFF][..], &t].concat()),
+        ];
+        (
+            (".{0,32}", ".{0,32}"),
+            any::<u64>(),
+            dims,
+            fmt,
+            payload,
+            any::<u64>(),
+            rect,
+            any::<bool>(),
+            any::<u64>(),
+        )
+            .prop_map(
+                |(
+                    (node_id, panel_id),
+                    frame_rev,
+                    (viewport_width, viewport_height),
+                    format,
+                    data,
+                    captured_at_ms,
+                    dirty_rect,
+                    key_frame,
+                    stream_id,
+                )| {
+                    BrowserFrame {
+                        node_id,
+                        panel_id,
+                        frame_rev,
+                        viewport_width,
+                        viewport_height,
+                        format,
+                        data,
+                        captured_at_ms,
+                        dirty_rect,
+                        key_frame,
+                        stream_id,
+                    }
+                },
+            )
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        #[test]
+        fn sanitize_browser_frame_never_panics_on_arbitrary_fields(frame in arb_frame()) {
+            let _ = sanitize_browser_frame(frame);
+        }
+
+        #[test]
+        fn sanitize_browser_frame_refuses_invalid_h264_frames(
+            stream_id in 1..=u64::MAX,
+            key_frame in any::<bool>(),
+            extra_bytes in 1..=64usize,
+            three_byte_sc in any::<bool>(),
+            tail in proptest::collection::vec(any::<u8>(), 0..=64),
+            bad_data in proptest::collection::vec(any::<u8>(), 0..=64)
+                .prop_filter("no start code", |d| !d.starts_with(&[0, 0, 1]) && !d.starts_with(&[0, 0, 0, 1])),
+            rect in (any::<u32>(), any::<u32>(), any::<u32>(), any::<u32>())
+                .prop_map(|(x, y, width, height)| BrowserDirtyRect { x, y, width, height }),
+        ) {
+            let prefix: &[u8] = if three_byte_sc { &[0, 0, 1] } else { &[0, 0, 0, 1] };
+            let valid_data = [prefix, &tail].concat();
+            prop_assert!(sanitize_browser_frame(h264_frame(stream_id, key_frame, valid_data.clone())).is_ok());
+
+            let mut oversized = vec![0, 0, 0, 1];
+            oversized.resize(MAX_BROWSER_FRAME_BYTES + extra_bytes, 0x41);
+            prop_assert!(matches!(
+                sanitize_browser_frame(h264_frame(stream_id, key_frame, oversized)),
+                Err(ProtocolValidationError::FieldTooLong("browser_frame.data", MAX_BROWSER_FRAME_BYTES))
+            ));
+            prop_assert!(sanitize_browser_frame(h264_frame(stream_id, key_frame, bad_data)).is_err());
+            prop_assert!(matches!(
+                sanitize_browser_frame(h264_frame(0, key_frame, valid_data.clone())),
+                Err(ProtocolValidationError::InvalidPayload("browser_frame.stream_id"))
+            ));
+            let mut with_rect = h264_frame(stream_id, key_frame, valid_data);
+            with_rect.dirty_rect = Some(rect);
+            prop_assert!(matches!(
+                sanitize_browser_frame(with_rect),
+                Err(ProtocolValidationError::InvalidPayload("browser_frame.dirty_rect"))
+            ));
+        }
+    }
+}

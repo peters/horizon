@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -171,7 +171,13 @@ input.
   `InputOutcome::Refused` with a detail. Other panels, browser and device
   actions, and board actions do not wait. The hold keeps the keys of the model
   command and the keys of the person apart; it does not order input that reached
-  the publisher before the action. `build_machine_summaries`
+  the publisher before the action. When a bracketed paste
+  (`\x1b[200~`...`\x1b[201~`) is already in flight on a panel, a new
+  `SetAgentModel` action waits at most `PASTE_ENTER_GRACE` (`1` s) for the
+  remaining paste chunks and single follow-up `\r` to finish so the hold does
+  not split a paste from its Enter key; when a held paste and its follow-up
+  `\r` release together, the publisher paces `\r` (and any inputs queued behind
+  it) by `PROMPT_SUBMIT_ENTER_DELAY` (`250` ms) in FIFO order. `build_machine_summaries`
   publishes only validated non-secret `MachineSummary` metadata (`MAX_SYNC_MACHINES`
   = `32`, `MAX_SYNC_MACHINE_SESSIONS` = `32`), clamps future `started_at_ms`
   and `last_agent_activity_ms` values beyond `MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS`
@@ -299,6 +305,16 @@ input.
   creates the workspace, it returns `Delivered` with a fixed reason in
   `InputStatus.detail`. The reason contains no path. An empty path uses the
   default folder with an empty detail.
+- **A remote panel restart runs only the restart of the home on a local agent or SSH panel.**
+  `RestartPanelAction` carries one untrusted `panel_id` and no command, argument
+  or path. The home resolves `panel_id` to a local panel that is not transient,
+  returns `TargetMissing` for an unknown id and for a panel that it mirrors from
+  another home (a mirror is transient), and refuses a panel that is not an agent
+  or SSH panel. For an
+  accepted panel it calls `queue_panel_restart`, the same entry as **Restart**
+  and **Reconnect** on the home, so the program, its arguments, its folder and
+  the resumed conversation come from the stored panel of the home only. The home
+  advertises `panel-restart-v1` in its `Hello`.
 - **Remote browser engine switches accept only live local browser panels and available engines.**
   `SetBrowserEngineAction` carries an untrusted `panel_id` and `engine`.
   The home requires a concrete engine (`Chromium` or `Firefox`) whose backend
@@ -511,3 +527,27 @@ output and can hold secrets.
   file one time stops a path swap or symlink swap from serving another file, but
   a same-user process that modifies the same open file in place can still change
   bytes before the node reads later chunks.
+
+## Conversation stream publisher (`conversation-v1`)
+
+`crates/horizon-core/src/sync/conversation/publisher.rs` streams conversation
+documents from the home workstation (shared by desktop and headless `horizon
+home`) only when `features.conversation_view` is enabled.
+
+- **Off the UI thread and bounded lock hold.** `ConversationPublisher` runs on
+  `horizon-sync-pub`, copies a bounded grid snapshot under the terminal lock via
+  `extract_conversation_snapshot` (the same `CONVERSATION_MAX_SNAPSHOT_ROWS` /
+  `CONVERSATION_MAX_LOCK_CELLS` bounds as local conversation views), and runs
+  all parsing on one lazily started `ConversationWorker` thread. Unsubscribing
+  the last away device cancels the panel and shuts down the worker.
+- **Per-subscriber bounds, fairness, and rate limit.** Before allocating panel
+  or subscriber state, `ConversationPublisher` enforces
+  `MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER` (`64`) and
+  `MAX_CONVERSATION_SUBSCRIBERS_PER_PANEL` (`64`) (returning
+  `ConversationFallback::Unavailable` above either cap and releasing counts on
+  unsubscribe, panel close, and session reset). Each subscribed panel retains at
+  most `MAX_CONVERSATION_REVISION_HISTORY` (`16`) recent document revisions in
+  RAM and emits at most `MAX_CONVERSATION_UPDATES_PER_SEC` (`10`) updates per
+  second per `(panel, subscriber)` with newest-state coalescing, round-robin
+  panel order, fallbacks emitted ahead of data frames, and immediate full
+  document replies to `ConversationResync`.

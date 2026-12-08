@@ -122,3 +122,215 @@ fn a_model_change_without_an_outcome_releases_its_input_after_the_hold_limit() {
     assert_eq!(seqs(&inputs.take_overdue(start + MAX_HOLD)), [2]);
     assert!(matches!(inputs.try_hold(text("p-1", 3)), Hold::Deliver(_)));
 }
+
+#[test]
+fn held_composer_paste_and_enter_release_in_order_with_enter_delay_and_no_reordering() {
+    use horizon_conversation::composer::{
+        BRACKETED_PASTE_END, BRACKETED_PASTE_START, PROMPT_SUBMIT_ENTER_DELAY, SUBMIT_ENTER_BYTES,
+    };
+
+    let mut inputs = HeldPanelInputs::default();
+    let t0 = Instant::now();
+    let key = ("away-1".to_string(), 1);
+    inputs.begin(key.clone(), &change_for("p-1"), t0);
+
+    let mut chunk1 = BRACKETED_PASTE_START.to_vec();
+    chunk1.extend_from_slice(b"first part ");
+    let mut chunk2 = b"second part".to_vec();
+    chunk2.extend_from_slice(BRACKETED_PASTE_END);
+
+    assert!(held(&inputs.try_hold_at(
+        input("p-1", 2, ClientInputPayload::RawBytes(chunk1)),
+        t0 + Duration::from_millis(10)
+    )));
+    assert!(held(&inputs.try_hold_at(
+        input("p-1", 3, ClientInputPayload::RawBytes(chunk2)),
+        t0 + Duration::from_millis(12)
+    )));
+    assert!(held(&inputs.try_hold_at(
+        input("p-1", 4, ClientInputPayload::RawBytes(SUBMIT_ENTER_BYTES.to_vec())),
+        t0 + Duration::from_millis(260)
+    )));
+    assert!(held(
+        &inputs.try_hold_at(text("p-1", 5), t0 + Duration::from_millis(300))
+    ));
+
+    let release_t = t0 + Duration::from_millis(500);
+    inputs.finish_and_queue(&key, release_t);
+
+    // Paste chunks pop immediately in order; Enter and anything behind it wait PROMPT_SUBMIT_ENTER_DELAY.
+    let p1 = inputs.pop_next_due_release(release_t).expect("chunk1");
+    assert_eq!(p1.input.input_seq, 2);
+    let _ = inputs.note_delivered(&p1.input, release_t);
+
+    let p2 = inputs.pop_next_due_release(release_t).expect("chunk2");
+    assert_eq!(p2.input.input_seq, 3);
+    let _ = inputs.note_delivered(&p2.input, release_t);
+
+    assert!(
+        inputs
+            .pop_next_due_release(release_t + PROMPT_SUBMIT_ENTER_DELAY.saturating_sub(Duration::from_millis(1)))
+            .is_none(),
+        "delayed Enter must wait PROMPT_SUBMIT_ENTER_DELAY after bracketed paste end"
+    );
+
+    // A new input arriving during the Enter delay must queue behind Enter, never jump ahead.
+    assert!(held(
+        &inputs.try_hold_at(text("p-1", 6), release_t + Duration::from_millis(100))
+    ));
+    assert!(
+        inputs
+            .pop_next_due_release(release_t + Duration::from_millis(100))
+            .is_none()
+    );
+
+    let enter_t = release_t + PROMPT_SUBMIT_ENTER_DELAY;
+    let p3 = inputs.pop_next_due_release(enter_t).expect("enter");
+    assert_eq!(p3.input.input_seq, 4);
+    let _ = inputs.note_delivered(&p3.input, enter_t);
+
+    let p4 = inputs.pop_next_due_release(enter_t).expect("after");
+    assert_eq!(p4.input.input_seq, 5);
+    let p5 = inputs.pop_next_due_release(enter_t).expect("late");
+    assert_eq!(p5.input.input_seq, 6);
+    assert!(inputs.pop_next_due_release(enter_t).is_none());
+}
+
+#[test]
+fn hold_starting_between_paste_and_delayed_enter_does_not_split_them() {
+    use horizon_conversation::composer::{
+        BRACKETED_PASTE_END, BRACKETED_PASTE_START, PROMPT_SUBMIT_ENTER_DELAY, SUBMIT_ENTER_BYTES,
+    };
+
+    let mut inputs = HeldPanelInputs::default();
+    let t0 = Instant::now();
+
+    let mut paste = BRACKETED_PASTE_START.to_vec();
+    paste.extend_from_slice(b"hello agent");
+    paste.extend_from_slice(BRACKETED_PASTE_END);
+    let paste_in = input("p-1", 1, ClientInputPayload::RawBytes(paste));
+    assert!(matches!(inputs.try_hold_at(paste_in.clone(), t0), Hold::Deliver(_)));
+    assert!(inputs.note_delivered(&paste_in, t0).is_empty());
+
+    // A SetAgentModel arrives between paste and its delayed Enter: it is deferred until Enter lands.
+    let model_key = ("away-1".to_string(), 2);
+    let model_item = crate::sync::SyncInboundBoardAction {
+        device_id: "away-1".into(),
+        input_seq: 2,
+        action: change_for("p-1"),
+    };
+    assert!(
+        inputs
+            .begin_or_defer(model_key.clone(), model_item, 999_999, t0 + Duration::from_millis(50))
+            .is_none()
+    );
+    assert_eq!(inputs.deferred_board_actions_len(), 1);
+
+    // An unrelated input sent after SetAgentModel is still held.
+    assert!(held(
+        &inputs.try_hold_at(text("p-1", 3), t0 + Duration::from_millis(100))
+    ));
+
+    // The paste's delayed Enter arrives and is delivered immediately (not split behind SetAgentModel).
+    let enter_t = t0 + PROMPT_SUBMIT_ENTER_DELAY;
+    let enter_in = input("p-1", 4, ClientInputPayload::RawBytes(SUBMIT_ENTER_BYTES.to_vec()));
+    assert!(matches!(
+        inputs.try_hold_at(enter_in.clone(), enter_t),
+        Hold::Deliver(_)
+    ));
+    let ready_actions = inputs.note_delivered(&enter_in, enter_t);
+    assert_eq!(ready_actions.len(), 1);
+    assert_eq!(ready_actions[0].0.input_seq, 2);
+    assert_eq!(inputs.deferred_board_actions_len(), 0);
+
+    // Unrelated input stays held until SetAgentModel finishes.
+    assert_eq!(seqs(&inputs.finish(&model_key)), [3]);
+}
+
+#[test]
+fn paste_without_enter_releases_deferred_model_change_after_grace() {
+    use horizon_conversation::composer::{BRACKETED_PASTE_END, BRACKETED_PASTE_START};
+
+    let mut inputs = HeldPanelInputs::default();
+    let t0 = Instant::now();
+    let mut paste = BRACKETED_PASTE_START.to_vec();
+    paste.extend_from_slice(b"no enter");
+    paste.extend_from_slice(BRACKETED_PASTE_END);
+    let paste_in = input("p-1", 1, ClientInputPayload::RawBytes(paste));
+    assert!(inputs.note_delivered(&paste_in, t0).is_empty());
+
+    let model_item = crate::sync::SyncInboundBoardAction {
+        device_id: "away-1".into(),
+        input_seq: 2,
+        action: change_for("p-1"),
+    };
+    assert!(
+        inputs
+            .begin_or_defer(
+                ("away-1".into(), 2),
+                model_item,
+                999_999,
+                t0 + Duration::from_millis(20)
+            )
+            .is_none()
+    );
+    assert!(
+        inputs
+            .take_ready_board_actions(t0 + super::PASTE_ENTER_GRACE.saturating_sub(Duration::from_millis(1)))
+            .is_empty()
+    );
+    let ready = inputs.take_ready_board_actions(t0 + super::PASTE_ENTER_GRACE);
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0].0.input_seq, 2);
+}
+
+#[test]
+fn held_paste_enter_delay_measures_from_actual_write_not_pop_time() {
+    use horizon_conversation::composer::{
+        BRACKETED_PASTE_END, BRACKETED_PASTE_START, PROMPT_SUBMIT_ENTER_DELAY, SUBMIT_ENTER_BYTES,
+    };
+
+    let mut inputs = HeldPanelInputs::default();
+    let t0 = Instant::now();
+    let key = ("away-1".to_string(), 1);
+    inputs.begin(key.clone(), &change_for("p-1"), t0);
+
+    let mut paste = BRACKETED_PASTE_START.to_vec();
+    paste.extend_from_slice(b"held payload");
+    paste.extend_from_slice(BRACKETED_PASTE_END);
+
+    assert!(held(&inputs.try_hold_at(
+        input("p-1", 2, ClientInputPayload::RawBytes(paste)),
+        t0 + Duration::from_millis(10)
+    )));
+    assert!(held(&inputs.try_hold_at(
+        input("p-1", 3, ClientInputPayload::RawBytes(SUBMIT_ENTER_BYTES.to_vec())),
+        t0 + Duration::from_millis(20)
+    )));
+
+    let pop_t = t0 + Duration::from_millis(100);
+    inputs.finish_and_queue(&key, pop_t);
+
+    // Pop paste at `pop_t`, then simulate a slow PTY write completing 100 ms later at `written_t`.
+    let popped = inputs.pop_next_due_release(pop_t).expect("paste");
+    assert_eq!(popped.input.input_seq, 2);
+    let written_t = pop_t + Duration::from_millis(100);
+    let _ = inputs.note_delivered(&popped.input, written_t);
+
+    // Enter must NOT be due at `pop_t + PROMPT_SUBMIT_ENTER_DELAY` or even 1 ms before `written_t + delay`.
+    assert!(
+        inputs.pop_next_due_release(pop_t + PROMPT_SUBMIT_ENTER_DELAY).is_none(),
+        "Enter delay must be anchored to the actual paste write instant, not the earlier pop instant"
+    );
+    assert!(
+        inputs
+            .pop_next_due_release(written_t + PROMPT_SUBMIT_ENTER_DELAY.saturating_sub(Duration::from_millis(1)))
+            .is_none(),
+        "Enter must wait the full PROMPT_SUBMIT_ENTER_DELAY after the paste write completes"
+    );
+
+    let enter_t = written_t + PROMPT_SUBMIT_ENTER_DELAY;
+    assert_eq!(inputs.next_wake(), Some(enter_t));
+    let enter = inputs.pop_next_due_release(enter_t).expect("enter");
+    assert_eq!(enter.input.input_seq, 3);
+}

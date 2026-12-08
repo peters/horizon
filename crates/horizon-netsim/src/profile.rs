@@ -285,6 +285,45 @@ impl NetworkProfile {
         }
     }
 
+    /// Formats a short one-line numeric summary derived from this profile's canonical fields.
+    #[must_use]
+    pub fn one_line_summary(self) -> String {
+        if self.delay_ms == 0
+            && self.jitter_ms == 0
+            && self.loss_permille == 0
+            && self.rate_down_kbit.is_none()
+            && self.rate_up_kbit.is_none()
+            && self.gap.is_none()
+        {
+            return "0 ms delay, 0% loss".to_owned();
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if self.delay_ms > 0 || self.jitter_ms > 0 {
+            if self.jitter_ms > 0 {
+                parts.push(format!("{} ms +- {} ms each way", self.delay_ms, self.jitter_ms));
+            } else {
+                parts.push(format!("{} ms each way", self.delay_ms));
+            }
+        }
+        if self.loss_permille > 0 {
+            parts.push(format!("{} loss", self.loss_percent_string()));
+        }
+        match (self.rate_down_kbit, self.rate_up_kbit) {
+            (Some(down), Some(up)) => parts.push(format!("{} down / {} up", format_rate(down), format_rate(up))),
+            (Some(down), None) => parts.push(format!("{} down", format_rate(down))),
+            (None, Some(up)) => parts.push(format!("{} up", format_rate(up))),
+            (None, None) => {}
+        }
+        if let Some(gap) = self.gap {
+            parts.push(format!(
+                "{} s gap every {} s",
+                gap.duration_ms / 1_000,
+                gap.interval_ms / 1_000
+            ));
+        }
+        parts.join(", ")
+    }
+
     /// Formats the `tc qdisc ... netem` arguments for the given direction.
     #[must_use]
     pub fn tc_netem_args(self, direction: Direction) -> String {
@@ -329,6 +368,14 @@ impl NetworkProfile {
         let _ = writeln!(out, "NETEM_UP='{}'", self.tc_netem_args(Direction::Up));
         let _ = writeln!(out, "NETEM_DOWN='{}'", self.tc_netem_args(Direction::Down));
         out
+    }
+}
+
+fn format_rate(kbit: u64) -> String {
+    if kbit >= 1_000 && kbit.is_multiple_of(1_000) {
+        format!("{} Mbit/s", kbit / 1_000)
+    } else {
+        format!("{kbit} kbit/s")
     }
 }
 
@@ -447,6 +494,31 @@ mod tests {
         for name in ProfileName::ALL {
             assert!(table.contains(name.as_str()), "missing {} in table", name.as_str());
         }
+    }
+
+    #[test]
+    fn one_line_summary_derives_from_canonical_numbers() {
+        assert_eq!(ProfileName::Clean.profile().one_line_summary(), "0 ms delay, 0% loss");
+        assert_eq!(
+            ProfileName::MidHaul.profile().one_line_summary(),
+            "50 ms +- 10 ms each way, 0.5% loss"
+        );
+        assert_eq!(
+            ProfileName::LongHaul.profile().one_line_summary(),
+            "150 ms +- 20 ms each way, 0.5% loss"
+        );
+        assert_eq!(
+            ProfileName::Satellite.profile().one_line_summary(),
+            "25 ms +- 15 ms each way, 1% loss, 1 s gap every 15 s"
+        );
+        assert_eq!(
+            ProfileName::LossyMobile.profile().one_line_summary(),
+            "150 ms +- 50 ms each way, 4% loss, 3 Mbit/s down / 1 Mbit/s up, 3 s gap every 60 s"
+        );
+        assert_eq!(
+            ProfileName::Blackout.profile().one_line_summary(),
+            "150 ms +- 20 ms each way, 2% loss, 5 s gap every 30 s"
+        );
     }
 
     #[test]

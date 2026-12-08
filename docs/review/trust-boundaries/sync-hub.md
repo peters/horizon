@@ -261,6 +261,14 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   offers that status to the submitting device so the action is not dispatched again.
   `CreatePanel` with `BrowserEngine::Unspecified` still dispatches to nodes without the
   capability.
+- **Panel restart actions are gated at dispatch time on the target node's capability.**
+  `required_node_capability` names the capability that a queued input needs. A
+  `BoardAction::RestartPanel` needs `CAPABILITY_PANEL_RESTART_V1` (`"panel-restart-v1"`)
+  on the node session. For a node without it, the hub does not forward the action, records
+  `InputOutcome::Refused` with detail `"home does not support panel restart"`, and offers
+  that status to the submitting device, so an older home never gets a board action that it
+  cannot read and the action is not dispatched again. The role check for board actions
+  (`DeviceRole::Full`) applies before this gate.
 - **The hub keeps input results until the subscriber confirms receipt.**
   On upgrade, the hub clears the delivery flags that the earlier hub set on enqueue.
   On reconnect, it offers retained results for the authenticated device in sequence order.

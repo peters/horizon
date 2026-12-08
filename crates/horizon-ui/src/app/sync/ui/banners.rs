@@ -7,8 +7,10 @@ use egui::{
 };
 
 use super::state::SyncBannerKind;
+use super::toolbar::format_simulated_link_remaining;
 use super::{SyncVisualState, sync_state_color};
 use crate::theme;
+use horizon_core::sync::SimulatedLinkStatus;
 
 /// Action emitted by [`render_sync_banner`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +58,48 @@ pub(in crate::app::sync) fn render_status_pill(ui: &mut Ui, label: &str, state: 
         font,
         text_color,
     );
+}
+
+/// Render a warning banner for an active simulated network link with a one-click Stop button.
+/// Returns `true` when the Stop button is clicked.
+pub(in crate::app::sync) fn render_simulated_link_banner(ui: &mut Ui, status: SimulatedLinkStatus) -> bool {
+    let mut stop_clicked = false;
+    let tint = theme::PALETTE_YELLOW();
+    let title = format!(
+        "Simulated: {} ({} left)",
+        status.profile.as_str(),
+        format_simulated_link_remaining(status.remaining)
+    );
+    let body = status.profile.profile().one_line_summary();
+    Frame::new()
+        .fill(theme::alpha(tint, 24))
+        .corner_radius(CornerRadius::same(10))
+        .stroke(Stroke::new(1.0, theme::alpha(tint, 100)))
+        .inner_margin(Margin::symmetric(12, 9))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                paint_warning_triangle(ui, tint);
+                let text_width = (ui.available_width() - 68.0).max(120.0);
+                ui.allocate_ui_with_layout(Vec2::new(text_width, 0.0), Layout::top_down(Align::LEFT), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add(Label::new(RichText::new(title).size(12.0).strong().color(tint)).wrap());
+                    ui.add(Label::new(RichText::new(body).size(11.0).color(theme::FG_SOFT())).wrap());
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let btn = egui::Button::new(RichText::new("Stop").size(11.5).color(theme::FG()))
+                        .fill(theme::PANEL_BG_ALT())
+                        .stroke(Stroke::new(1.0, theme::alpha(theme::BORDER_SUBTLE(), 210)))
+                        .corner_radius(CornerRadius::same(7))
+                        .min_size(Vec2::new(52.0, 26.0));
+                    if ui.add(btn).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        stop_clicked = true;
+                    }
+                });
+            });
+        });
+    stop_clicked
 }
 
 /// Render one of the three `A4` banners (or an inline error notice) below the popover header.

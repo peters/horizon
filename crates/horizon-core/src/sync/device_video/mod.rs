@@ -3,6 +3,8 @@
 
 pub(crate) mod budget;
 pub(crate) mod decoder;
+#[cfg(test)]
+mod decoder_hostile_input_tests;
 pub(crate) mod encoder;
 pub(crate) mod library;
 

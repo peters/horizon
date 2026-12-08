@@ -20,3 +20,6 @@ zeroize.workspace = true
 [build-dependencies]
 prost-build.workspace = true
 protox.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

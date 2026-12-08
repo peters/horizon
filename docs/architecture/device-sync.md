@@ -392,6 +392,15 @@ home's capabilities at dispatch time: when a connected home did not advertise
 `browser_engine` (and `SetBrowserEngineAction`) with `InputOutcome::Refused`
 instead of forwarding them, while `Unspecified` still reaches the home.
 
+A home that advertises `panel-restart-v1` restarts the program of an agent
+panel, or connects an SSH panel again, for `RestartPanelAction` (`SYNC-124`).
+The away device sends this action for **Restart** and **Reconnect** of a mirror
+panel and starts no program of its own, because the program and its saved
+conversation are on the home. It sends the action only when the hub lists
+`panel-restart-v1` in `Welcome`, because an older hub closes the session of a
+device on an action that it does not know. The hub checks the capability of the target home
+at dispatch time in the same way and refuses the action for a home without it.
+
 The away desktop is one sender of `SetBrowserEngineAction` (`SYNC-92`). The
 toolbar of a mirrored browser panel has a view menu with three sections. The
 **Browser engine** section reads `engine` and `available_engines` from the
@@ -869,39 +878,84 @@ offered ranges, open streams, bytes in each direction, and the proxy address or
 why the proxy is off. `horizon home network stop` stops the active share from
 the home or reports that no share is active.
 
-### 18. Conversation stream for agent panels (`conversation-v1`)
+### 18. Conversation stream for agent panels (`conversation-v1` + `conversation-epoch-v1`)
 
-Protocol version 2 adds capability `conversation-v1` (`SYNC-119`, `SYNC-120`)
-and six `SyncEnvelope` variants (fields `90` to `95`): `ConversationSubscribe`,
-`ConversationUnsubscribe`, `ConversationResync`, `ConversationFull`,
-`ConversationDelta`, and `ConversationFallback`. The protocol crate depends on
-`horizon-conversation` so every document bound comes from `DocumentLimits` and
-`is_allowed_link_target` in one place without copied literals. Single
-conversation frames are capped at `524_288` encoded bytes
-(`MAX_CONVERSATION_MESSAGE_BYTES`); larger full documents split across up to
-`16` ordered `ConversationFull` chunks, and oversized deltas fall back to a
-chunked full document.
+Protocol version 2 adds capabilities `conversation-v1` and `conversation-epoch-v1`
+(`SYNC-119`, `SYNC-120`, `SYNC-121`) and six `SyncEnvelope` variants (fields `90` to `95`):
+`ConversationSubscribe`, `ConversationUnsubscribe`, `ConversationResync`, `ConversationFull`,
+`ConversationDelta`, and `ConversationFallback`. Subscribe, resync, full, delta,
+and fallback carry an optional proto3 `uint64 stream_epoch` field that identifies
+each revision chain (non-zero on `ConversationFull` and `ConversationDelta` and
+matched across multi-chunk headers). Because an older hub built with `conversation-v1`
+only decodes and re-encodes frames without `stream_epoch`, a hub without the
+`conversation-epoch-v1` token gives the terminal mirror: both the home workstation
+and the away device activate conversation streaming only when `conversation_usable_on_connection`
+sees local enablement plus both `conversation-v1` and `conversation-epoch-v1` in
+`Welcome.capabilities`, and emit zero conversation frames otherwise. The protocol crate depends on `horizon-conversation` so every document bound
+comes from `DocumentLimits`, `is_allowed_link_target`, and
+`is_valid_embed_path_syntax` in one place without copied literals.
+`ConversationFull` carries `agent_sent_files` (field `11`) on its final chunk,
+and `ConversationDelta` carries an optional `ConversationAgentSentFiles`
+submessage (field `10`) only when the list changed from `base_revision` (empty
+`files` inside a present submessage clears the list; an absent field leaves the
+receiver's list unchanged). On the away device, `agent_sent_files` are home
+filesystem paths treated as untrusted display data and identifiers only and are
+never opened as local files. Single conversation frames are capped at `524_288`
+encoded bytes (`MAX_CONVERSATION_MESSAGE_BYTES`); larger full documents split
+across up to `16` ordered `ConversationFull` chunks, and oversized deltas fall
+back to a chunked full document.
 
-The hub advertises `conversation-v1` in `Welcome.capabilities` and relays
-messages in RAM only with zero SQLite writes. Both **Full access** and
-**View & approve** away devices that declare `conversation-v1` can subscribe to
-published panels, with up to `64` subscriptions and `128` control frames per
-`10` s enforced per authenticated device across all of its sessions (released on
-unsubscribe, catalog prune, session close, and immediate revocation). The hub
-assigns each away session's `subscriber_id` when forwarding to a capable home
-node, clears `subscriber_id` before delivery to the away session, enforces
-direction with fatal `policy_violation`, defers and retries node control frames
-if the home control queue is full, and never forwards conversation messages to
-an older home node without `conversation-v1` (returning
-`ConversationFallback::Unavailable` instead). Each away session keeps per-panel
-outbound state (`8` deltas per panel, `32` data frames, `8 MiB`, and `128`
-tracked panels per session): terminal `ConversationFallback` states (including
-`PanelClosed`) replace prior panel state and are never evicted, newer full
-documents replace older fulls and deltas, overflow drops only the overflowing
-panel's data and sends one `ConversationResync` (`last_revision = 0`) to the
-home as soon as there is room, and round-robin draining keeps one noisy panel
-from starving or evicting another panel. The hub sends `ConversationUnsubscribe`
-on disconnect or immediate revocation.
+The hub advertises both `conversation-v1` and `conversation-epoch-v1` in
+`Welcome.capabilities` and relays messages in RAM only with zero SQLite writes.
+Both **Full access** and **View & approve** away devices that declare both
+`conversation-v1` and `conversation-epoch-v1` can subscribe to published panels,
+with up to `64` subscriptions and `128` control frames per `10` s enforced per
+authenticated device across all of its sessions (released on unsubscribe, catalog
+prune, session close, and immediate revocation). The hub assigns each away
+session's `subscriber_id` when forwarding to a home node that declares both
+`conversation-v1` and `conversation-epoch-v1`, clears `subscriber_id` before
+delivery to the away session, stores and replays `(stream_epoch, last_revision)`
+per subscription (never comparing revisions across epochs), enforces direction
+with fatal `policy_violation`, defers and retries node control frames if the
+home control queue is full, and never forwards conversation messages to a home
+node without both tokens (returning `ConversationFallback::Unavailable` instead).
+Each away session keeps per-panel outbound state (`8` deltas per panel, `32` data
+frames, `8 MiB`, and `128` tracked panels per session): terminal
+`ConversationFallback` states (including `PanelClosed`) replace prior panel
+state and are never evicted, newer full documents replace older fulls and
+deltas, overflow drops only the overflowing panel's data and sends one
+`ConversationResync` (`stream_epoch = 0, last_revision = 0`) to the home as soon
+as there is room, and round-robin draining keeps one noisy panel from starving
+or evicting another panel. The hub sends `ConversationUnsubscribe` on disconnect
+or immediate revocation.
+
+On the home workstation (shared by the desktop application and headless
+`horizon home`), when `features.conversation_view` is enabled, `SyncPublisher`
+advertises both `conversation-v1` and `conversation-epoch-v1` in
+`Hello.capabilities` and runs `ConversationPublisher` off the UI thread with one
+lazily started `ConversationWorker`, sending conversation frames only when
+`Welcome.capabilities` carries both tokens. Each panel revision chain gets a
+random non-zero 64-bit `stream_epoch` chosen on home start or restart, source
+reset, terminal or agent restart, and panel ID reuse. Subscribing away devices
+share one panel source while keeping independent per-subscriber send state
+(`last_sent_revision`, `16`-revision resume history matched only within the
+active `stream_epoch`, and a `10` updates per second rate limit on every send
+path including resync replies where the newest state wins). The source builds
+for subscribed panels even when hidden on the home screen, when the home uses
+Terminal view, or when running headless, and stops when no subscriber remains.
+On an away device, `RemoteConversationState` subscribes only when local
+conversation sync is enabled and `Welcome.capabilities` carries both
+`conversation-v1` and `conversation-epoch-v1` (a hub without
+`conversation-epoch-v1` gives the terminal mirror with zero conversation frames
+and zero retries), accepts a valid full of any new `stream_epoch`
+unconditionally, drops stale full or delta frames of the same epoch without a
+reply, reassembles chunked full documents, applies deltas in ascending block-ID
+order only when both `stream_epoch` and `base_revision` match, requests
+`ConversationResync` once per gap with bounded exponential backoff (`1 s` to
+`30 s`, max `5` attempts), and records typed fallbacks. Composer submissions
+planned by `horizon_conversation::composer::plan_submit_bytes` travel over
+existing `ClientInputPayload::RawBytes` with `PROMPT_SUBMIT_ENTER_DELAY`
+preserved.
 
 ## Consequences
 
