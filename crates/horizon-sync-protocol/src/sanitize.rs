@@ -9,6 +9,10 @@ use crate::browser::{
     sanitize_browser_action, sanitize_browser_frame, sanitize_browser_frame_ack, sanitize_browser_panel_meta,
     sanitize_browser_watch, sanitize_browser_watch_demand,
 };
+use crate::conversation::{
+    sanitize_conversation_delta, sanitize_conversation_fallback, sanitize_conversation_full,
+    sanitize_conversation_resync, sanitize_conversation_subscribe, sanitize_conversation_unsubscribe,
+};
 use crate::device::{
     sanitize_device_action, sanitize_device_frame, sanitize_device_frame_ack, sanitize_device_panel_meta,
     sanitize_device_watch, sanitize_device_watch_demand,
@@ -336,6 +340,18 @@ fn sanitize_extension_payload(payload: EnvelopePayload) -> VResult<EnvelopePaylo
         }
         EnvelopePayload::NetworkStreamClose(m) => {
             EnvelopePayload::NetworkStreamClose(sanitize_network_stream_close(m)?)
+        }
+        EnvelopePayload::ConversationSubscribe(m) => {
+            EnvelopePayload::ConversationSubscribe(sanitize_conversation_subscribe(m)?)
+        }
+        EnvelopePayload::ConversationUnsubscribe(m) => {
+            EnvelopePayload::ConversationUnsubscribe(sanitize_conversation_unsubscribe(m)?)
+        }
+        EnvelopePayload::ConversationResync(m) => EnvelopePayload::ConversationResync(sanitize_conversation_resync(m)?),
+        EnvelopePayload::ConversationFull(m) => EnvelopePayload::ConversationFull(sanitize_conversation_full(m)?),
+        EnvelopePayload::ConversationDelta(m) => EnvelopePayload::ConversationDelta(sanitize_conversation_delta(m)?),
+        EnvelopePayload::ConversationFallback(m) => {
+            EnvelopePayload::ConversationFallback(sanitize_conversation_fallback(m)?)
         }
         other => other,
     })

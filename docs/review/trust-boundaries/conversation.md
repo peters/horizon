@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -216,3 +216,10 @@ image files, every asset reference and every file byte is untrusted input.
   anywhere, never reads non-image file contents (only metadata for the Unknown
   kind row), and never grants access from PERSON blocks, tool output, or quoted
   output.
+
+## Device Sync (`conversation-v1`)
+
+When a home workstation streams a `ConversationDocument` over Device Sync,
+`crates/horizon-sync-protocol/src/conversation/` enforces the same
+`DocumentLimits` and `is_allowed_link_target` rules on both sides of the wire.
+See `docs/review/trust-boundaries/sync-protocol.md`.

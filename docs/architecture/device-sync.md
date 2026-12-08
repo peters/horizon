@@ -833,6 +833,19 @@ offered ranges, open streams, bytes in each direction, and the proxy address or
 why the proxy is off. `horizon home network stop` stops the active share from
 the home or reports that no share is active.
 
+### 18. Conversation stream for agent panels (`conversation-v1`)
+
+Protocol version 2 adds capability `conversation-v1` (`SYNC-119`) and six
+`SyncEnvelope` variants (fields `90` to `95`): `ConversationSubscribe`,
+`ConversationUnsubscribe`, `ConversationResync`, `ConversationFull`,
+`ConversationDelta`, and `ConversationFallback`. The protocol crate depends on
+`horizon-conversation` so every document bound comes from `DocumentLimits` and
+`is_allowed_link_target` in one place without copied literals. Single
+conversation frames are capped at `524_288` encoded bytes
+(`MAX_CONVERSATION_MESSAGE_BYTES`); larger full documents split across up to
+`16` ordered `ConversationFull` chunks, and oversized deltas fall back to a
+chunked full document.
+
 ## Consequences
 
 - Every change to Device Sync must keep each contract requirement that has the

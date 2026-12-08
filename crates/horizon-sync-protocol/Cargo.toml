@@ -12,6 +12,7 @@ description = "Binary protobuf v2 wire contract, SGR sanitization, and convergen
 workspace = true
 
 [dependencies]
+horizon-conversation.workspace = true
 prost.workspace = true
 thiserror.workspace = true
 zeroize.workspace = true
