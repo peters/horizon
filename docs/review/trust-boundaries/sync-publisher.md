@@ -557,3 +557,33 @@ home`) only when `features.conversation_view` is enabled.
   second per `(panel, subscriber)` with newest-state coalescing, round-robin
   panel order, fallbacks emitted ahead of data frames, and immediate full
   document replies to `ConversationResync`.
+- **Untrusted subscribes held before the first catalog.** Each
+  `ConversationSubscribe` from an away device is untrusted input. Before the
+  home publishes its first catalog, `handle_conversation_subscribe` holds valid
+  subscribes in `DeferredSubscribes`
+  (`crates/horizon-core/src/sync/conversation/publisher/deferred.rs`).
+  `DeferredSubscribes` ignores a wrong `node_id` or zero `subscriber_id` and
+  replaces a duplicate `(subscriber_id, panel_id)` entry with no count change.
+  It bounds memory to `MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER` (`64`)
+  per subscriber and `MAX_DEFERRED_TOTAL` (`4_096`) in total, and returns
+  `ConversationFallback::Unavailable` (`stream_epoch = 0`) above either limit.
+- **Removal and catalog-time checks for held subscribes.**
+  `ConversationUnsubscribe` removes a held entry, also when the hub
+  unsubscribes a disconnected or revoked subscriber, and
+  `ConversationPublisher::reset` clears the buffer. When the first catalog
+  arrives, `flush_deferred_subscribes` drains held entries in
+  `(subscriber_id, panel_id)` order through `handle_subscribe`.
+  `handle_subscribe` checks access against the live catalog (panel presence,
+  agent kind, live terminal, and active limits) before it allocates state. A
+  panel that is still absent returns `ConversationFallback::PanelClosed`, and a
+  non-agent panel returns `ConversationFallback::NotAnAgent`.
+- **Not guaranteed for held subscribes.** No timer expires a held subscribe
+  while the home stays connected without a catalog; it stays until the first
+  catalog, `ConversationUnsubscribe`, or session reset. The home trusts the hub
+  to authenticate devices, assign `subscriber_id`, and send
+  `ConversationUnsubscribe` on disconnect or revocation. When
+  `MAX_DEFERRED_TOTAL` (`4_096`) entries fill the buffer, a new subscribe from
+  another subscriber receives `ConversationFallback::Unavailable` until
+  capacity frees or the catalog arrives. A subscribe for a panel that never
+  appears returns `ConversationFallback::PanelClosed` only after the first
+  catalog arrives.
