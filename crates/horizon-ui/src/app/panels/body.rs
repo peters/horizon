@@ -320,8 +320,12 @@ impl HorizonApp {
                             } else {
                                 None
                             };
-                            let device_state = (panel.kind == PanelKind::Device && panel.device().is_some())
-                                .then(|| self.panel_render_caches.device_ui_state.entry(panel_id).or_default());
+                            let device_state =
+                                (panel.kind == PanelKind::Device && panel.device().is_some()).then(|| {
+                                    let state = self.panel_render_caches.device_ui_state.entry(panel_id).or_default();
+                                    state.set_home_mirror_picture(self.device_mirror_status.for_panel(&panel.local_id));
+                                    state
+                                });
                             let conversation_frame_index = self.panel_render_caches.conversation_frame_index;
                             let conversation_image_caches = &mut self.panel_render_caches.conversation_image_caches;
                             let conversation_image_worker = &self.conversation_image_worker;

@@ -375,6 +375,29 @@ pub struct DeviceServerDetails {
     pub desktop_size: Option<[usize; 2]>,
 }
 
+/// Mirror status of a watched device panel as its home reports it.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+pub struct DeviceMirror {
+    pub watchers: u32,
+    /// Short display name of the picture format, for example `H.264` or `JPEG`.
+    pub picture_format: String,
+    /// Plain text reason when the format is JPEG; absent for H.264.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl DeviceMirror {
+    /// Build a device mirror status from a home picture snapshot entry.
+    #[must_use]
+    pub fn from_home_picture(picture: &crate::sync::HomePanelPicture) -> Self {
+        Self {
+            watchers: picture.watchers(),
+            picture_format: picture.format().label().to_string(),
+            reason: picture.jpeg_reason().map(|reason| reason.description().to_string()),
+        }
+    }
+}
+
 /// Host observation, separate from request dispatch or VNC handshake success.
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 pub struct PanelState {
@@ -398,6 +421,9 @@ pub struct PanelState {
     /// Absent on older hosts; lack of diagnostics is not proof of a stalled stream.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub diagnostics: Option<Diagnostics>,
+    /// Home-side Device Sync mirror status while at least one away device watches this panel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mirror: Option<DeviceMirror>,
     #[serde(flatten)]
     pub image: ImageEvidence,
 }

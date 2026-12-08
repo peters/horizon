@@ -214,7 +214,7 @@ impl HorizonApp {
             remote_hosts_refresh_in_flight: false, remote_hosts_last_refresh: None,
             machine_forwards: super::machine_forwards::MachinePortForwardsController::default(), session_kills: Vec::new(),
             machine_watch: super::machine_watch::MachineWatchController::default(), sync: super::sync::SyncController::default(),
-            reconnects: super::reconnect::ReconnectWaits::default(), panel_restarts: super::panel_restarts::PanelRestarts::default(), panel_starts: super::panel_starts::PanelStarts::default(),
+            device_mirror_status: super::device_mirror_status::DeviceMirrorSnapshot::default(), reconnects: super::reconnect::ReconnectWaits::default(), panel_restarts: super::panel_restarts::PanelRestarts::default(), panel_starts: super::panel_starts::PanelStarts::default(),
             last_panel_output_at: Some(Instant::now()), browser_create_host: BrowserCreateHostState::default(),
             settings: None, settings_io: super::settings_io::SettingsIo::new(), pending_reload_request: None,
             remote_browser_credentials: spawn_remote_browser_credentials(config),

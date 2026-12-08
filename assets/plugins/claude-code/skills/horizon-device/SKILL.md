@@ -66,6 +66,15 @@ supplied by the session creator, not verified identity. Use details for the
 actual target machine; never substitute the local tunnel endpoint or the
 viewer's own hostname. Omit unknown fields. Inspect/list return these labels.
 
+On a home while one or more away devices watch a device panel through Device
+Sync, `device_panel` panel records (`list`, `inspect`, and other operations that
+return panel state) include a read-only `mirror` object with `watchers`,
+`picture_format` (`H.264` or `JPEG`), and `reason` in plain English for `JPEG`.
+The status is home side only, refreshes on the host tick (so it can be up to one
+second old), and is absent when no away device watches the panel. Horizon on a
+desktop asks for JPEG for each mirrored device panel, so a desktop away device
+gives `JPEG` with `Not every watching device asked for H.264`.
+
 Creation returns immediately. Use `operation: "inspect"` and the returned id to
 check `connection: "connected"`. For a visible, on-screen viewer, also verify
 `image_received`, `image_displayed` and an advancing `frame_sequence` while target

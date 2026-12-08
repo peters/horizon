@@ -1,6 +1,6 @@
 ---
 procedure: sync-device-picture-format
-feature: mirrored device panel picture format status (core and CLI)
+feature: mirrored device panel picture format status (core, CLI, home UI, and MCP)
 platforms: [linux, macos]
 cost: none
 destructive: no
@@ -14,22 +14,26 @@ owner: peters
 
 This procedure makes sure that `horizon-core` reports the picture format
 (`H.264`, or `JPEG` with a reason in plain English) of watched device panels on
-a home, and that `horizon home devices` prints the `Device panels watched now:`
-block.
+a home, that `horizon home devices` prints the `Device panels watched now:`
+block, that `device_panel` reports `mirror`, and that `Connection details` on a
+desktop home shows the `Watched by` row.
 
 ## 2. Applicability
 
-- Candidate: commits that include `SYNC-131` and `SYNC-132`.
+- Candidate: commits that include `SYNC-131` to `SYNC-134`.
 - Platforms: Linux and macOS.
-- This procedure does not test: UI indicators on the home or on an away device,
-  or MCP tools.
+- This procedure tests: the home CLI output, the `device_panel` MCP `mirror`
+  field, and the home UI `Watched by` row.
+- This procedure does not test: an away-side indicator.
 
 ## 3. Equipment and preconditions
 
 - A Rust toolchain with `cargo` and `cargo-nextest` (or `cargo test`).
 - A clean checkout of the candidate commit.
-- For `DEVPIC-04`: a home that runs as `horizon home` with one device panel that
-  is connected to a VNC server, and one paired away device.
+- For `DEVPIC-04` and `DEVPIC-05`: a home that runs as `horizon home` with one
+  device panel that is connected to a VNC server, and one paired away device.
+- For `DEVPIC-06`: an isolated test desktop that runs a desktop Horizon home
+  with one connected device panel, and one paired away device.
 
 ## 4. Setup
 
@@ -124,9 +128,57 @@ that asks for H.264 gives `H.264` in step 2.
 
    Result: The home has its initial setting.
 
+### 5.5 DEVPIC-05 - Live `device_panel` MCP output on a home
+
+Use a home with one connected device panel and one paired away device. The home
+starts with `sync.device_mirror.video_codec` set to `auto`.
+
+1. Start Horizon on the away device and open the workspace that contains the
+   mirrored device panel.
+
+   Result: The away device shows the picture of the device panel.
+
+2. Wait two seconds, then call `device_panel` with `operation: "list"` on the
+   home.
+
+   Result: The panel record includes `mirror` with `watchers: 1`,
+   `picture_format`, and `reason` for JPEG (`Not every watching device asked for
+   H.264` for a desktop away device, or `H.264` without `reason` for an away
+   device that asks for H.264).
+
+3. Stop Horizon on the away device and wait two seconds.
+
+   Result: No away device watches the device panel.
+
+4. Call `device_panel` with `operation: "list"` on the home.
+
+   Result: The panel record does not include `mirror`.
+
+### 5.6 DEVPIC-06 - Home desktop UI `Watched by` row
+
+Run this check on an isolated test desktop that runs a desktop Horizon home with
+one connected device panel and one paired away device.
+
+1. Start Horizon on the away device and open the workspace that contains the
+   mirrored device panel.
+
+   Result: The away device shows the picture of the device panel.
+
+2. Wait two seconds, then open `Connection details` on the watched device panel
+   on the home.
+
+   Result: `Connection details` shows a `Watched by` row with `1 device · JPEG
+   (Not every watching device asked for H.264)` for a desktop away device, or
+   `1 device · H.264` for an away device that asks for H.264.
+
+3. Stop Horizon on the away device and wait two seconds.
+
+   Result: The `Watched by` row goes away from `Connection details`.
+
 ## 6. Pass criteria
 
-- `DEVPIC-01`, `DEVPIC-02`, `DEVPIC-03` and `DEVPIC-04` pass with zero failures.
+- `DEVPIC-01`, `DEVPIC-02`, `DEVPIC-03`, `DEVPIC-04`, `DEVPIC-05` and
+  `DEVPIC-06` pass with zero failures.
 - `./scripts/check-maintainability.sh` passes.
 
 ## 7. Cleanup
