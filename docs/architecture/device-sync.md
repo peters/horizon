@@ -1010,12 +1010,17 @@ On an away device, `RemoteConversationState` subscribes only when local
 conversation sync is enabled and `Welcome.capabilities` carries both
 `conversation-v1` and `conversation-epoch-v1` (a hub without
 `conversation-epoch-v1` gives the terminal mirror with zero conversation frames
-and zero retries), accepts a valid full of any new `stream_epoch`
-unconditionally, drops stale full or delta frames of the same epoch without a
-reply, reassembles chunked full documents, applies deltas in ascending block-ID
-order only when both `stream_epoch` and `base_revision` match, requests
-`ConversationResync` once per gap with bounded exponential backoff (`1 s` to
-`30 s`, max `5` attempts), and records typed fallbacks. Composer submissions
+and zero retries), reassembles chunked full documents where chunk `0` always
+clears any prior incomplete assembly and starts a new assembly regardless of
+epoch or revision, applies the stale-document rule when an assembled full
+completes (accepting a valid full of any new `stream_epoch` unconditionally and
+dropping stale or duplicate fulls of the same epoch without a reply), clears
+partial assembly state on reassembly errors before requesting resync and on
+disconnect, reconnect, fallback, or unsubscribe, drops stale deltas of the same
+epoch without a reply, applies deltas in ascending block-ID order only when both
+`stream_epoch` and `base_revision` match, requests `ConversationResync` once per
+gap with bounded exponential backoff (`1 s` to `30 s`, max `5` attempts), and
+records typed fallbacks. Composer submissions
 planned by `horizon_conversation::composer::plan_submit_bytes` travel over
 existing `ClientInputPayload::RawBytes` with `PROMPT_SUBMIT_ENTER_DELAY`
 preserved.
