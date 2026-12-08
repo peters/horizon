@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use egui::{Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use horizon_core::agent_work::{AgentBrief, BlockedCause};
 use horizon_core::sync::{SyncDeviceRole, SyncPanelSummary, SyncPromptAction};
 use horizon_core::{
@@ -15,6 +15,7 @@ use horizon_core::{
 
 use super::{NOTICE_TTL, SyncController};
 use crate::app::HorizonApp;
+use crate::app::panel_chrome::{PANEL_CORNER_RADIUS, PanelHead};
 use crate::theme;
 
 const ATTENTION_PILL_GAP: f32 = 6.0;
@@ -376,45 +377,33 @@ impl HorizonApp {
     }
 
     /// Paints the mirror `On <device>` origin chip, mirrored attention border accent,
-    /// titlebar attention pill, and clickable linked-panel pill for synced mirror panels (`SYNC-42`, `SYNC-58`).
+    /// upload chip, and clickable linked-panel pill for synced mirror panels (`SYNC-42`, `SYNC-58`).
     pub(in crate::app) fn paint_sync_panel_overlays(
         &mut self,
         ui: &mut Ui,
         id: PanelId,
         panel_rect: Rect,
-        bar: Rect,
-        close: Rect,
-        meter: bool,
+        head: PanelHead,
+        chips_right_edge: f32,
     ) {
-        let chip_rect = self.paint_sync_origin_chip(ui, id, bar, close, meter);
+        let chip_rect = self.paint_sync_origin_chip(ui, id, head.row1, chips_right_edge);
         let Some(remote) = self.sync.remote_state(id) else {
             return;
         };
-        let mut right_edge = chip_rect.map_or_else(
-            || {
-                let controls_left = [close.min.x, close.min.x - 26.0][usize::from(cfg!(target_os = "linux"))];
-                controls_left - 8.0
-            },
-            |chip| chip.min.x - ATTENTION_PILL_GAP,
-        );
-        if !remote.exited {
-            if let Some(border_color) = attention_border_color(remote.attention) {
-                let painter = ui.painter_at(panel_rect.expand(2.0));
-                painter.rect_stroke(
-                    panel_rect,
-                    CornerRadius::same(16),
-                    Stroke::new(2.0, theme::alpha(border_color, 210)),
-                    StrokeKind::Outside,
-                );
-            }
-            if let Some(word) = remote.attention.word()
-                && let Some(pill_rect) = paint_attention_titlebar_pill(ui, bar, right_edge, word, remote.attention)
-            {
-                right_edge = pill_rect.min.x - ATTENTION_PILL_GAP;
-            }
+        let right_edge = chip_rect.map_or(chips_right_edge, |chip| chip.min.x - ATTENTION_PILL_GAP);
+        if !remote.exited
+            && let Some(border_color) = attention_border_color(remote.attention)
+        {
+            let painter = ui.painter_at(panel_rect.expand(2.0));
+            painter.rect_stroke(
+                panel_rect,
+                CornerRadius::same(PANEL_CORNER_RADIUS),
+                Stroke::new(2.0, theme::alpha(border_color, 210)),
+                StrokeKind::Outside,
+            );
         }
-        let right_edge = self.paint_mirror_upload_chip(ui, id, bar, right_edge);
-        self.paint_sync_linked_pill(ui, id, bar, right_edge);
+        let right_edge = self.paint_mirror_upload_chip(ui, id, head, right_edge);
+        self.paint_sync_linked_pill(ui, id, head.row1, right_edge);
     }
 
     fn paint_sync_linked_pill(&mut self, ui: &mut Ui, id: PanelId, bar: Rect, right_edge: f32) {
@@ -564,50 +553,6 @@ fn attention_border_color(attention: Attention) -> Option<Color32> {
         Attention::Done => Some(theme::ACCENT()),
         Attention::Idle | Attention::Working | Attention::Background => None,
     }
-}
-
-fn attention_pill_color(attention: Attention) -> Color32 {
-    match attention {
-        Attention::NeedsYou => theme::PALETTE_YELLOW(),
-        Attention::Done => theme::ACCENT(),
-        Attention::Working | Attention::Background => theme::PALETTE_GREEN(),
-        Attention::Idle => theme::FG_DIM(),
-    }
-}
-
-fn paint_attention_titlebar_pill(
-    ui: &Ui,
-    bar: Rect,
-    right_edge: f32,
-    word: &str,
-    attention: Attention,
-) -> Option<Rect> {
-    let tint = attention_pill_color(attention);
-    let font = FontId::proportional(10.0);
-    let painter = ui.painter_at(bar);
-    let galley = painter.layout_no_wrap(word.to_owned(), font.clone(), tint);
-    let width = galley.size().x + 18.0;
-    let left = right_edge - width;
-    if left < bar.min.x + 64.0 || right_edge <= left + 18.0 {
-        return None;
-    }
-    let pill = Rect::from_min_size(
-        Pos2::new(left, bar.center().y - ATTENTION_PILL_HEIGHT * 0.5),
-        Vec2::new(width, ATTENTION_PILL_HEIGHT),
-    );
-    let fill = theme::blend(theme::PANEL_BG_ALT(), tint, 0.16);
-    let stroke = Stroke::new(1.0, theme::alpha(tint, 175));
-    painter.rect_filled(pill, CornerRadius::same(5), fill);
-    painter.rect_stroke(pill, CornerRadius::same(5), stroke, StrokeKind::Inside);
-    painter.circle_filled(Pos2::new(pill.min.x + 7.0, pill.center().y), 2.5, tint);
-    painter.text(
-        Pos2::new(pill.min.x + 13.0, pill.center().y),
-        Align2::LEFT_CENTER,
-        word,
-        font,
-        tint,
-    );
-    Some(pill)
 }
 
 pub(super) struct CachedSyncLink {

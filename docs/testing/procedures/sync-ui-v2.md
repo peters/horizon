@@ -190,7 +190,7 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
 2. On `desk-viewer`, examine the mirror panel titlebars, borders, and workspace sidebar rows.
 
-   Result: The `Needs you` mirror panel shows a yellow border accent, a `Needs you` titlebar badge, and a `Needs you` sidebar indicator; the `Working` mirror panel shows the `Working` indicator.
+   Result: The `Needs you` mirror panel shows a yellow border accent, a filled `Needs you` chip in row 1 of the panel head, and a `Needs you` sidebar indicator; the `Working` mirror panel shows the turning `Working` ring and label in row 1. No mirror panel shows two attention badges.
 
 3. On `desk-viewer`, switch the sidebar from **Workspaces** to **Threads**.
 

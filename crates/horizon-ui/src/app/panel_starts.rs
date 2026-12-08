@@ -69,11 +69,13 @@ impl HorizonApp {
                 continue;
             }
             let insets = self.panel_body_insets_for_id(id);
+            let conversation_view = self.template_config.features.conversation_view;
             let Some(panel) = self.board.panel_mut(id) else {
                 continue;
             };
             if !request.is_restore {
-                let body_size = panel_body_size_for_panel_size(panel.layout.size.into(), insets);
+                let has_row2 = super::panel_chrome::panel_shows_view_tabs(panel.kind, conversation_view);
+                let body_size = panel_body_size_for_panel_size(panel.layout.size.into(), has_row2, insets);
                 let viewport = initial_viewport_for_available_space(body_size);
                 request.size_to_panel(
                     panel,

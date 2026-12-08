@@ -1,13 +1,13 @@
 use egui::{Align, Color32, Context, Layout, Order, Pos2, Rect, Sense, UiBuilder, Vec2};
 use horizon_core::{
-    AgentSessionBinding, AgentStatus, ConversationFallback, PanelId, PanelKind, PanelView, SshConnectionStatus,
+    AgentSessionBinding, Attention, ConversationFallback, PanelId, PanelKind, PanelView, SshConnectionStatus,
     WorkspaceId,
 };
 
 use super::super::theme;
 pub(super) use super::panel_chrome::{
-    PanelChrome, ViewToggleChrome, layout_view_toggle, paint_panel_chrome, paint_view_toggle, panel_kind_icon,
-    panel_title_content_rect, segment_tooltip, show_inline_rename_editor, view_toggle_bounds,
+    PanelChrome, TITLE_FONT_SIZE, ViewToggleRects, layout_view_toggle, paint_panel_chrome, panel_chrome_accent,
+    panel_kind_icon, panel_title_content_rect, show_inline_rename_editor, show_view_toggle,
 };
 use super::shortcut_inventory::global_shortcut_bindings;
 use super::view::canvas_scene_transform;
@@ -48,12 +48,14 @@ pub(super) use session_rebind::{session_picker_panel, session_picker_panels};
 
 struct PanelSnapshot {
     screen_rect: Rect,
+    #[cfg(target_os = "linux")]
+    unclipped_screen_rect: Rect,
     terminal_body_screen_rect: Option<Rect>,
     canvas_position: Pos2,
     canvas_size: Vec2,
     current_workspace_id: WorkspaceId,
     kind: PanelKind,
-    agent_status: AgentStatus,
+    attention: Attention,
     history_size: usize,
     scrollback_limit: usize,
     workspace_accent: Option<Color32>,
@@ -124,6 +126,8 @@ impl HorizonApp {
     pub(super) fn render_panels(&mut self, ctx: &Context) {
         self.capture_root_device_presentation(self.canvas_rect(ctx));
         self.panel_screen_rects.clear();
+        #[cfg(target_os = "linux")]
+        self.panel_unclipped_screen_rects.clear();
         self.terminal_body_screen_rects.clear();
         self.panel_screen_order.clear();
         let workspace_collision_ids = self.workspace_collision_scope(None);
@@ -250,29 +254,23 @@ impl HorizonApp {
 
                 let (history_size, scrollback_limit) =
                     terminal.map_or((0, 0), horizon_core::Terminal::history_meter_counts);
-                let agent_status = match self.sync.mirror_attention_and_since(panel.id) {
-                    Some((horizon_core::Attention::Working | horizon_core::Attention::Background, _)) => {
-                        AgentStatus::Working
-                    }
-                    Some(_) => AgentStatus::Idle,
-                    None => panel.agent_status(),
-                };
-
+                let attention = self.panel_attention_of(panel);
                 let insets = self.panel_body_insets(panel);
-                let is_local_waiting = !self.sync.is_mirror_panel(panel.id)
-                    && self.panel_attention_of(panel) == horizon_core::Attention::NeedsYou;
-                let view_toggle = (self.template_config.features.conversation_view
-                    && panel.kind.conversation_agent_kind().is_some())
-                .then(|| (panel.effective_view(true), panel.conversation().fallback_reason()));
+                let is_local_waiting = !self.sync.is_mirror_panel(panel.id) && attention == Attention::NeedsYou;
+                let view_toggle = self
+                    .panel_has_row2(panel)
+                    .then(|| (panel.effective_view(true), panel.conversation().fallback_reason()));
 
                 Some(PanelSnapshot {
                     screen_rect: geometry.screen_rect,
+                    #[cfg(target_os = "linux")]
+                    unclipped_screen_rect: geometry.unclipped_screen_rect,
                     terminal_body_screen_rect: geometry.terminal_body_screen_rect,
                     canvas_position,
                     canvas_size,
                     current_workspace_id: panel.workspace_id,
                     kind: panel.kind,
-                    agent_status,
+                    attention,
                     history_size,
                     scrollback_limit,
                     workspace_accent,
@@ -354,7 +352,7 @@ impl HorizonApp {
             .show(ctx, |ui| {
                 self.apply_canvas_layer_transform(ui, canvas_rect);
                 let (panel_rect, _) = ui.allocate_exact_size(snapshot.canvas_size, Sense::hover());
-                let rects = PanelFrame::with_insets(panel_rect, snapshot.insets);
+                let rects = PanelFrame::with_insets(panel_rect, snapshot.view_toggle.is_some(), snapshot.insets);
                 let drag_response = ui.interact(
                     rects.titlebar,
                     ui.make_persistent_id(("panel_drag", panel_id.0)),
@@ -364,11 +362,13 @@ impl HorizonApp {
                         Sense::click_and_drag()
                     },
                 );
-                let close_response = ui.interact(
-                    rects.close.expand2(Vec2::splat(4.0)),
-                    ui.make_persistent_id(("panel_close", panel_id.0)),
-                    if interactive { Sense::click() } else { Sense::hover() },
-                );
+                let close_response = ui
+                    .interact(
+                        rects.close,
+                        ui.make_persistent_id(("panel_close", panel_id.0)),
+                        if interactive { Sense::click() } else { Sense::hover() },
+                    )
+                    .on_hover_text("Close panel");
                 if interactive && !snapshot.is_renaming {
                     self.show_panel_context_menu(
                         &drag_response,
@@ -392,14 +392,16 @@ impl HorizonApp {
                 };
 
                 // Update the grip layer before raw body events use topmost-layer routing.
-                let resize_response =
-                    resize::show_resize_control(ui, rects.panel, self.canvas_view.zoom, panel_id, interactive);
+                let resize_response = resize::show_resize_control(
+                    ui,
+                    rects.panel,
+                    self.canvas_view.zoom,
+                    rects.head.height,
+                    panel_id,
+                    interactive,
+                );
 
-                // Compute display_title and the session badge from the board on
-                // demand, avoiding a per-panel String clone in PanelSnapshot.
-                // The Cow is borrowed when the underlying panel title is
-                // sufficient, and only allocates when a formatted composite
-                // title is needed.
+                // Compute display_title and the session badge from the board on demand.
                 let panel = self.board.panel(panel_id);
                 let display_title = if snapshot.is_renaming {
                     None
@@ -408,13 +410,18 @@ impl HorizonApp {
                 };
                 let session_id = panel.and_then(|p| p.session_id());
 
-                let mut chrome = PanelChrome {
-                    panel_id,
+                let view_toggle_rects = snapshot.view_toggle.and_then(|_| {
+                    layout_view_toggle(
+                        ui.painter(),
+                        &mut self.panel_render_caches.view_toggle_galleys,
+                        rects.head,
+                    )
+                });
+                let chrome = PanelChrome {
                     kind: snapshot.kind,
-                    agent_status: snapshot.agent_status,
+                    attention: snapshot.attention,
                     panel_rect: rects.panel,
-                    titlebar_rect: rects.titlebar,
-                    close_rect: rects.close,
+                    head: rects.head,
                     title: display_title.as_deref(),
                     history_size: snapshot.history_size,
                     scrollback_limit: snapshot.scrollback_limit,
@@ -424,84 +431,52 @@ impl HorizonApp {
                     ssh_status: snapshot.ssh_status,
                     ssh_status_attempt: snapshot.ssh_status_attempt,
                     session_id,
-                    view_toggle_width: 0.0,
+                    row2_tabs_right: view_toggle_rects.map_or(0.0, ViewToggleRects::right_edge),
                 };
-                let view_toggle_rects = snapshot.view_toggle.and_then(|_| {
-                    let (min_left, right_edge) = view_toggle_bounds(&chrome);
-                    layout_view_toggle(
-                        ui.painter(),
-                        &mut self.panel_render_caches.view_toggle_galleys,
-                        rects.panel.width(),
-                        rects.titlebar,
-                        min_left,
-                        right_edge,
-                    )
-                });
-                if let Some(toggle_rects) = view_toggle_rects {
-                    let (_, right_edge) = view_toggle_bounds(&chrome);
-                    chrome.view_toggle_width = (right_edge - toggle_rects.outer.min.x).max(0.0);
-                }
-                paint_panel_chrome(ui, chrome);
-                let rename_rect = snapshot.is_renaming.then(|| panel_title_content_rect(&chrome));
+                let head_layout = paint_panel_chrome(ui, &chrome, &mut self.panel_render_caches.head_label_widths);
+                let rename_rect = snapshot.is_renaming.then(|| panel_title_content_rect(&head_layout));
 
                 // Release the shared board borrow before mutable sync/rename/body calls below.
                 drop(display_title);
 
-                if let (Some((active_view, fallback)), Some(toggle_rects)) = (snapshot.view_toggle, view_toggle_rects) {
-                    let sense = if interactive { Sense::click() } else { Sense::hover() };
-                    let conv_response = ui.interact(
-                        toggle_rects.conversation,
-                        ui.make_persistent_id(("panel_view_conv", panel_id.0)),
-                        sense,
-                    );
-                    let term_response = ui.interact(
-                        toggle_rects.terminal,
-                        ui.make_persistent_id(("panel_view_term", panel_id.0)),
-                        sense,
-                    );
-                    let conv_hovered = conv_response.hovered();
-                    let term_hovered = term_response.hovered();
-                    let conv_clicked = interactive && conv_response.clicked();
-                    let term_clicked = interactive && term_response.clicked();
-                    if conv_hovered {
-                        let tip = segment_tooltip(
-                            PanelView::Conversation,
-                            fallback,
-                            self.shortcuts.toggle_conversation_view,
-                        );
-                        conv_response.on_hover_text(tip);
-                    }
-                    if term_hovered {
-                        let tip =
-                            segment_tooltip(PanelView::Terminal, fallback, self.shortcuts.toggle_conversation_view);
-                        term_response.on_hover_text(tip);
-                    }
-                    if conv_clicked {
-                        outcome.set_view = Some(PanelView::Conversation);
-                        outcome.request_focus();
-                    } else if term_clicked {
-                        outcome.set_view = Some(PanelView::Terminal);
+                if snapshot.attention == Attention::NeedsYou
+                    && let Some(chip_rect) = head_layout.attention_rect
+                {
+                    let chip_resp = ui
+                        .interact(
+                            chip_rect,
+                            ui.make_persistent_id(("panel_needs_you", panel_id.0)),
+                            if interactive { Sense::click() } else { Sense::hover() },
+                        )
+                        .on_hover_text("The agent waits for you");
+                    if interactive && chip_resp.clicked() {
                         outcome.request_focus();
                     }
-                    paint_view_toggle(
-                        &ui.painter_at(rects.titlebar),
+                }
+
+                if let (Some((active_view, fallback)), Some(toggle_rects)) = (snapshot.view_toggle, view_toggle_rects)
+                    && let Some(selected) = show_view_toggle(
+                        ui,
+                        panel_id,
+                        rects.titlebar,
                         toggle_rects,
-                        ViewToggleChrome {
-                            active_view,
-                            fallback,
-                            conv_hovered,
-                            term_hovered,
-                        },
-                    );
+                        active_view,
+                        fallback,
+                        self.shortcuts.toggle_conversation_view,
+                        panel_chrome_accent(snapshot.kind, snapshot.workspace_accent),
+                        interactive,
+                    )
+                {
+                    outcome.set_view = Some(selected);
+                    outcome.request_focus();
                 }
 
                 self.paint_sync_panel_overlays(
                     ui,
                     panel_id,
                     rects.panel,
-                    rects.titlebar,
-                    rects.close,
-                    snapshot.scrollback_limit > 0,
+                    rects.head,
+                    head_layout.mirror_chips_right_edge,
                 );
                 if snapshot.is_local_waiting {
                     brief_chrome::paint_waiting_panel_outline(ui, rects.panel);
@@ -512,7 +487,7 @@ impl HorizonApp {
                         ui,
                         rect,
                         &mut self.panel_rename_buffer,
-                        egui::FontId::proportional(13.0),
+                        egui::FontId::proportional(TITLE_FONT_SIZE),
                     );
                 }
 
@@ -520,7 +495,8 @@ impl HorizonApp {
                     self.render_panel_goal_line(ui, panel_id, goal_rect);
                 }
                 if let Some(prompt_rect) = rects.prompt_bar {
-                    let right_clearance = resize::grip_canvas_span(rects.panel, self.canvas_view.zoom) + 4.0;
+                    let right_clearance =
+                        resize::grip_canvas_span(rects.panel, self.canvas_view.zoom, rects.head.height) + 4.0;
                     let prompt_bar =
                         self.render_panel_prompt_bar(ui, panel_id, prompt_rect, interactive, right_clearance, false);
                     if prompt_bar.interacted {
@@ -534,12 +510,14 @@ impl HorizonApp {
                 // The corner grip owns the panel's bottom-right square, so the
                 // terminal scrollbar stops above it and stays reachable.
                 let terminal_scrollbar_bottom_clearance = match rects.prompt_bar {
-                    Some(prompt_rect) => (resize::grip_canvas_span(rects.panel, self.canvas_view.zoom)
-                        - prompt_rect.height()
-                        - PANEL_PADDING
-                        + 1.0)
-                        .max(0.0),
-                    None => resize::scrollbar_bottom_clearance(rects.panel, self.canvas_view.zoom),
+                    Some(prompt_rect) => {
+                        (resize::grip_canvas_span(rects.panel, self.canvas_view.zoom, rects.head.height)
+                            - prompt_rect.height()
+                            - PANEL_PADDING
+                            + 1.0)
+                            .max(0.0)
+                    }
+                    None => resize::scrollbar_bottom_clearance(rects.panel, self.canvas_view.zoom, rects.head.height),
                 };
                 let terminal_resize_locked = self.sync.has_active_home_fit_lease(panel_id);
                 ui.scope_builder(

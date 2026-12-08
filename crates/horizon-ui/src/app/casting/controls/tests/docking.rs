@@ -296,3 +296,25 @@ fn a_narrow_clipped_panel_does_not_draw_a_floating_icon() {
     }
     assert!(!icon_drawn(&ctx, id));
 }
+
+#[test]
+fn a_right_clipped_panel_hides_cast_instead_of_sliding_onto_history() {
+    let (_temp, ctx, mut app) = fixture();
+    app.casting.picker = None;
+    let id = app.board.panels[0].id;
+    let canvas = app.canvas_rect(&ctx);
+    let full = Rect::from_min_size(
+        Pos2::new(canvas.right() - 280.0, canvas.top() + 120.0),
+        Vec2::new(440.0, 300.0),
+    );
+    let clipped = full.intersect(canvas);
+    app.panel_screen_rects.insert(id, clipped);
+    app.panel_unclipped_screen_rects.insert(id, full);
+    for _ in 0..2 {
+        frame(&ctx, &mut app, Vec::new());
+    }
+    assert!(
+        !icon_drawn(&ctx, id),
+        "right-clipped panel must hide Cast rather than shifting it onto the history readout"
+    );
+}

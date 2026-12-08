@@ -199,24 +199,21 @@ impl HorizonApp {
         &mut self,
         ui: &mut Ui,
         id: PanelId,
-        bar: Rect,
-        close: Rect,
-        meter: bool,
+        row1: Rect,
+        right_edge: f32,
     ) -> Option<Rect> {
         let (_, chip_text, online) = self.sync.origins.get(&id).cloned()?;
-        let controls_left = [close.min.x, close.min.x - 26.0][usize::from(cfg!(target_os = "linux"))];
-        let hist_w = [96.0, 56.0][usize::from(cfg!(target_os = "linux") && bar.width() < 380.0)];
-        let right = [controls_left - 8.0, controls_left - hist_w - 16.0][usize::from(meter)];
+        let right = right_edge;
         let tint = [theme::FG_DIM(), theme::PALETTE_GREEN()][usize::from(online)];
         let fg = [theme::FG_SOFT(), theme::FG()][usize::from(online)];
         let font = FontId::proportional(10.0);
-        let p = ui.painter_at(bar);
+        let p = ui.painter_at(row1);
         let galley = p.layout_no_wrap(chip_text.clone(), font.clone(), fg);
-        let left = (right - (galley.size().x + 22.0)).max(bar.min.x + 64.0);
+        let left = (right - (galley.size().x + 22.0)).max(row1.min.x + 64.0);
         if right <= left + 20.0 {
             return None;
         }
-        let chip = Rect::from_min_size(Pos2::new(left, bar.center().y - 9.0), Vec2::new(right - left, 18.0));
+        let chip = Rect::from_min_size(Pos2::new(left, row1.center().y - 9.0), Vec2::new(right - left, 18.0));
         let fill = theme::blend(theme::PANEL_BG_ALT(), tint, 0.14);
         let stroke = Stroke::new(1.0, theme::alpha(tint, 155));
         p.rect_filled(chip, CornerRadius::same(5), fill);
@@ -229,7 +226,7 @@ impl HorizonApp {
             font.clone(),
             fg,
         );
-        let fit_rect = self.paint_sync_fit_chip(ui, id, bar, chip, online, font);
+        let fit_rect = self.paint_sync_fit_chip(ui, id, row1, chip, online, font);
         Some(fit_rect.unwrap_or(chip))
     }
 

@@ -786,7 +786,7 @@ mod tests {
             .expect("panel screen rect");
         egui::Pos2::new(
             rect.min.x + 80.0,
-            rect.min.y + super::super::super::PANEL_TITLEBAR_HEIGHT * 0.5,
+            rect.min.y + super::super::super::panel_chrome::ROW1_HEIGHT * 0.5,
         )
     }
 
@@ -796,10 +796,13 @@ mod tests {
             .get(&panel_id)
             .copied()
             .expect("panel screen rect");
-        egui::Pos2::new(
-            rect.min.x + 80.0,
-            rect.min.y + super::super::super::PANEL_TITLEBAR_HEIGHT + 40.0,
-        )
+        let head_h = app
+            .board
+            .panel(panel_id)
+            .map_or(super::super::super::panel_chrome::ROW1_HEIGHT, |panel| {
+                super::super::super::panel_chrome::PanelHead::height_for(app.panel_has_row2(panel))
+            });
+        egui::Pos2::new(rect.min.x + 80.0, rect.min.y + head_h + 40.0)
     }
 
     fn pan_near(actual: [f32; 2], expected: [f32; 2]) -> bool {

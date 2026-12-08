@@ -251,7 +251,8 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   `features.conversation_view` on and an agent panel running
   `scripts/conversation-smoke/replay_fixture.py --fixture scripts/conversation-smoke/fixtures/claude-images.txt`
   in dark and light themes at wide and narrow panel widths. Switch the panel
-  between **Conversation** and **Terminal** with the title bar control.
+  between **Conversation** and **Terminal** with the row-2 view tabs (word-only
+  labels with a 2 px accent segment on the hairline above the active word).
   Result: the Markdown picture in the panel folder and the agent sent-file
   picture outside the folder render with rounded top corners, dimensions, and
   **Open**; the missing file and the refused path show the same `Image

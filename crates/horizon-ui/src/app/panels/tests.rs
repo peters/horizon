@@ -233,3 +233,174 @@ fn long_session_labels_leave_the_copy_action_inside_a_narrow_menu() {
     assert!(outcome.copy_rects[0].right() < 320.0, "copy action must stay on screen");
     assert!(outcome.option_rects[0].right() <= outcome.copy_rects[0].left());
 }
+
+fn step_two_row_frame(ctx: &Context, app: &mut crate::app::HorizonApp, events: Vec<Event>, time: &mut f64) {
+    use crate::app::test_support::{raw_input, run_app_frame_with_input};
+    use eframe::App as _;
+
+    *time += 0.05;
+    let mut input = raw_input([1600.0, 1000.0], None);
+    input.time = Some(*time);
+    input.events = events;
+    app.raw_input_hook(ctx, &mut input);
+    let _ = run_app_frame_with_input(ctx, app, input);
+}
+
+fn click_button(ctx: &Context, app: &mut crate::app::HorizonApp, pos: Pos2, button: PointerButton, time: &mut f64) {
+    step_two_row_frame(
+        ctx,
+        app,
+        vec![Event::PointerButton {
+            pos,
+            button,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }],
+        time,
+    );
+    step_two_row_frame(
+        ctx,
+        app,
+        vec![Event::PointerButton {
+            pos,
+            button,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }],
+        time,
+    );
+}
+
+fn drag_two_row_panel(ctx: &Context, app: &mut crate::app::HorizonApp, start: Pos2, movement: Vec2, time: &mut f64) {
+    step_two_row_frame(ctx, app, vec![Event::PointerMoved(start)], time);
+    step_two_row_frame(
+        ctx,
+        app,
+        vec![Event::PointerButton {
+            pos: start,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        }],
+        time,
+    );
+    for step in 1..=6_u8 {
+        let pos = start + movement * (f32::from(step) / 6.0);
+        step_two_row_frame(ctx, app, vec![Event::PointerMoved(pos)], time);
+    }
+    step_two_row_frame(
+        ctx,
+        app,
+        vec![Event::PointerButton {
+            pos: start + movement,
+            button: PointerButton::Primary,
+            pressed: false,
+            modifiers: Modifiers::NONE,
+        }],
+        time,
+    );
+    step_two_row_frame(ctx, app, Vec::new(), time);
+}
+
+fn assert_two_row_head_interactions_at_zoom(zoom: f32) {
+    use crate::app::panel_chrome::{PanelHead, ROW1_HEIGHT};
+    use crate::app::test_support::{fixture_config, test_app_with_config_and_startup};
+    use horizon_core::{PanelContent, PanelOptions, RuntimeState, StartupDecision, Terminal};
+
+    let mut cfg = fixture_config();
+    cfg.features.conversation_view = true;
+    let (_temp, ctx, mut app) = test_app_with_config_and_startup(
+        &cfg,
+        StartupDecision::Ephemeral {
+            runtime_state: Box::new(RuntimeState::default()),
+        },
+    );
+    app.theme_applied = true;
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+    app.canvas_view.zoom = zoom;
+    app.canvas_view.pan_offset = [0.0, 0.0];
+    let ws = app.board.create_workspace("Work");
+    app.board.workspace_mut(ws).expect("workspace").layout = None;
+    let panel_id = app.board.create_panel(PanelOptions::default(), ws).expect("shell");
+    let (term, _handle) = Terminal::spawn_synced_mirror(24, 80, 1000);
+    let mut agent = horizon_core::Panel::from_content(panel_id, ws, PanelKind::Claude, PanelContent::Terminal(term));
+    agent.layout.position = [120.0, 100.0];
+    agent.layout.size = [560.0, 360.0];
+    *app.board.panel_mut(panel_id).expect("panel") = agent;
+
+    let mut time = 1.0;
+    step_two_row_frame(&ctx, &mut app, Vec::new(), &mut time);
+    step_two_row_frame(&ctx, &mut app, Vec::new(), &mut time);
+    app.pan_target = None;
+
+    let panel_rect = app.panel_screen_rects[&panel_id];
+    let head_screen = PanelHead::for_rect(Rect::from_min_size(Pos2::ZERO, panel_rect.size() / zoom), true);
+    let drag_start = Pos2::new(
+        panel_rect.min.x + 120.0 * zoom,
+        panel_rect.min.y + ROW1_HEIGHT * 0.5 * zoom,
+    );
+
+    // 1. Drag on row 1 moves the panel.
+    let pos_before = app.board.panel(panel_id).expect("panel").layout.position;
+    drag_two_row_panel(
+        &ctx,
+        &mut app,
+        drag_start,
+        Vec2::new(40.0 * zoom, 24.0 * zoom),
+        &mut time,
+    );
+    let pos_after = app.board.panel(panel_id).expect("panel").layout.position;
+    assert!(
+        pos_after[0] > pos_before[0] + 10.0 && pos_after[1] > pos_before[1] + 5.0,
+        "zoom {zoom}: drag should move panel ({pos_before:?} -> {pos_after:?})"
+    );
+
+    // 2. Right-click opens context menu, Escape dismisses it.
+    let panel_rect = app.panel_screen_rects[&panel_id];
+    let row1_point = Pos2::new(
+        panel_rect.min.x + 120.0 * zoom,
+        panel_rect.min.y + ROW1_HEIGHT * 0.5 * zoom,
+    );
+    step_two_row_frame(&ctx, &mut app, vec![Event::PointerMoved(row1_point)], &mut time);
+    click_button(&ctx, &mut app, row1_point, PointerButton::Secondary, &mut time);
+    assert!(
+        egui::Popup::is_any_open(&ctx),
+        "zoom {zoom}: right-click on two-row head must open context menu"
+    );
+    step_two_row_frame(
+        &ctx,
+        &mut app,
+        vec![Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }],
+        &mut time,
+    );
+
+    // 3. Double-click on row 1 starts inline rename.
+    step_two_row_frame(&ctx, &mut app, vec![Event::PointerMoved(row1_point)], &mut time);
+    click_button(&ctx, &mut app, row1_point, PointerButton::Primary, &mut time);
+    click_button(&ctx, &mut app, row1_point, PointerButton::Primary, &mut time);
+    assert_eq!(app.renaming_panel, Some(panel_id));
+    app.renaming_panel = None;
+    step_two_row_frame(&ctx, &mut app, Vec::new(), &mut time);
+
+    // 4. Close button closes the panel.
+    let panel_rect = app.panel_screen_rects[&panel_id];
+    let close_center = panel_rect.min + head_screen.close_rect.center().to_vec2() * zoom;
+    step_two_row_frame(&ctx, &mut app, vec![Event::PointerMoved(close_center)], &mut time);
+    click_button(&ctx, &mut app, close_center, PointerButton::Primary, &mut time);
+    step_two_row_frame(&ctx, &mut app, Vec::new(), &mut time);
+    assert!(app.board.panel(panel_id).is_none());
+}
+
+#[test]
+fn two_row_head_supports_drag_rename_context_menu_and_close_across_zooms() {
+    for zoom in [0.75_f32, 1.0, 1.5] {
+        assert_two_row_head_interactions_at_zoom(zoom);
+    }
+}

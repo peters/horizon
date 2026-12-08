@@ -1,0 +1,116 @@
+---
+procedure: panel-title-bar
+feature: Panel title bar (horizon line)
+platforms: [linux, macos]
+cost: none
+destructive: no
+secrets: none
+owner: horizon
+---
+
+# Panel title bar test procedure
+
+## 1. Purpose
+
+This procedure proves that the panel head renders and behaves as specified in both themes, for one-row and two-row heads, for every attention and SSH state, across narrow and wide panels, across zoom levels, on mirrored panels, and with the Linux Cast button.
+
+## 2. Applicability
+
+- Candidate: desktop builds of Horizon on Linux and macOS.
+- Platforms: Linux (includes Cast control) and macOS (omits Cast control).
+- This procedure does not test: Details drawer, project labels, local Fit button, or mirror chip restyling.
+
+## 3. Equipment and preconditions
+
+- Built `horizon` binary.
+- Clean private home directory for ephemeral runs so user settings stay untouched.
+- On Linux headless hosts: `Xvfb`, `openbox`, `xdotool`, and `import`.
+
+## 4. Setup
+
+1. Start Horizon with a private home directory and `--ephemeral`.
+
+   Result: Horizon opens with a clean board and default settings.
+
+2. Open Settings and turn on **Conversation view**, then save.
+
+   Result: Agent panels show a two-row head (height 76). Shell, SSH, browser, and device panels keep a one-row head (height 40).
+
+## 5. Tasks
+
+### 5.1 `PTB-01` - Two-row head, hairline, and view tabs
+
+1. Open an agent panel and focus it in dark theme at 100 percent zoom.
+
+   Result: The panel has radius 10, a flat `PANEL_BG_ALT` head with rounded top corners and square bottom corners, a flat `PANEL_BG` body, and a 1.5 px accent-blended border with no outer glow or focus bar. A single 1 px hairline separates row 1 and row 2 inside the 16 px padding.
+
+2. Click **Terminal** in row 2, then click **Conversation** in row 2.
+
+   Result: Only the active word has a 2 px accent segment in the hairline above it and a soft glow below the segment. The segment matches the exact width of the active word. Clicking either tab switches the view and focuses the panel without changing the PTY size.
+
+3. Hover over the inactive tab and over the close button.
+
+   Result: The inactive tab text changes to primary foreground with no background fill. The close button shows a 28 x 28 hover fill (radius 6) with red cross lines and tooltip `Close panel`.
+
+### 5.2 `PTB-02` - Unfocused and light theme
+
+1. Click a different panel to unfocus the agent panel.
+
+   Result: The unfocused panel border changes to 1 px `BORDER_SUBTLE` and the title changes to `FG_SOFT`.
+
+2. Switch the appearance theme to **Light**.
+
+   Result: Both rows, the hairline, the active tab segment, the `Needs you` chip, and the tools cluster stay crisp and readable in light theme.
+
+### 5.3 `PTB-03` - One-row head (shell, SSH, and conversation setting off)
+
+1. Open a shell panel and an SSH panel.
+
+   Result: Each panel shows a 40 px one-row head with no hairline and no view tabs. The history readout and (on Linux) the Cast control sit in row 1 left of the status and close button. The SSH panel shows a 6 px status dot and frameless status text left of close.
+
+2. Turn off **Conversation view** in Settings.
+
+   Result: Agent panels drop row 2, become 40 px tall in the head, and move the tools cluster into row 1.
+
+### 5.4 `PTB-04` - Attention states
+
+1. Trigger `Working`, `Done`, `Background`, `Needs you`, and `Idle` states on agent panels.
+
+   Result: `Working` shows a 9 px turning quarter-arc ring and `Working`. `Done` shows a 6 px green dot and `Done`. `Background` shows a 6 px hollow dot and `Background`. `Needs you` shows a filled yellow pill (height 22, radius 11) with a 5 px diamond and `Needs you` in high-contrast ink; clicking it focuses the panel and hovering shows `The agent waits for you`. `Idle` shows no status mark.
+
+### 5.5 `PTB-05` - Narrow panels (320 wide) and Linux Cast
+
+1. Resize a two-row agent panel and a one-row shell panel to 320 wide.
+
+   Result: Row padding drops to 12 px. Below 420 wide, the Linux Cast control shows its 14 px glyph only. No element in row 1 or row 2 overlaps. The `Needs you` chip keeps its word while the title truncates with an ellipsis.
+
+2. Resize the panels back above 420 wide.
+
+   Result: The Linux Cast control shows both its 14 px glyph and the word `Cast`.
+
+### 5.6 `PTB-06` - Zoom levels and head interactions
+
+1. Set canvas zoom to 75 percent, 100 percent, and 150 percent.
+
+   Result: At each zoom level, dragging row 1 moves the panel, double-clicking row 1 opens inline rename, right-clicking row 1 opens the context menu, clicking close closes the panel, and the resize grip stays below the head.
+
+### 5.7 `PTB-07` - Mirrored panel
+
+1. Connect to a synced home and view a mirrored agent panel in `Needs you` and `Working` states.
+
+   Result: The mirrored panel shows one unified status element in row 1 (never two). The origin chip, Fit chip, upload chip, and linked pill sit in row 1 left of the status and never overlap it. An active upload paints its 2 px progress line along the bottom edge of the head.
+
+## 6. Pass criteria
+
+- All tasks `PTB-01` through `PTB-07` produce the stated results in dark and light themes.
+- No text, status mark, chip, or button overlaps at any width from 320 to 2000.
+
+## 7. Cleanup
+
+1. Close Horizon and delete the temporary private home directory.
+
+   Result: No test process or temporary directory remains.
+
+## 8. Record of results
+
+Put the results in the pull request or in a report under `docs/testing/reports/` using [the report template](../reports/TEMPLATE.md). Keep private evidence out of the repository.

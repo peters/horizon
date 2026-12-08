@@ -123,10 +123,14 @@ fn outside_click_dismisses_picker_without_closing_the_underlying_panel() {
         .find(|(id, _)| *id == panel)
         .expect("panel geometry")
         .1;
-    let at =
-        crate::app::panels::PanelFrame::with_insets(geometry.screen_rect, crate::app::panels::PanelBodyInsets::ZERO)
-            .close
-            .center();
+    let has_row2 = app.board.panel(panel).is_some_and(|p| app.panel_has_row2(p));
+    let at = crate::app::panels::PanelFrame::with_insets(
+        geometry.screen_rect,
+        has_row2,
+        crate::app::panels::PanelBodyInsets::ZERO,
+    )
+    .close
+    .center();
     for pressed in [true, false] {
         let _ = ctx
             .run_ui(

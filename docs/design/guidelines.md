@@ -267,8 +267,8 @@ resulting hex values below are computed from the token values above.
 | Hovered list row | `alpha(PANEL_BG_ALT, 160)` | | |
 | Danger button fill | `blend(PANEL_BG_ALT, PALETTE_RED, 0.22)` | `#473443` | `#E7BDBE` |
 | Danger button outline | `blend(BORDER_STRONG, PALETTE_RED, 0.68)` | `#BB7996` | `#C04554` |
-| Focused panel border | `blend(BORDER_STRONG, panel accent, 0.78)` (accent shown for `ACCENT`) | `#6283E0` | `#5468C6` |
-| Unfocused panel border | `alpha(blend(BORDER_SUBTLE, panel accent, 0.32), 196)` | | |
+| Focused panel border | `blend(BORDER_SUBTLE, panel accent, 0.52)` (accent shown for `ACCENT`) | `#4962A5` | `#8993CE` |
+| Unfocused panel border | `BORDER_SUBTLE` | `#273042` | `#DBD4C7` |
 | Terminal selection | `alpha(ACCENT, 76)` over `PANEL_BG`, text `FG` | | |
 | Checked checkbox fill (dialog) | solid `ACCENT`, `BG` check mark | `#6A90FF` | `#3A56D4` |
 
@@ -468,7 +468,7 @@ Terminal and code fonts:
 | Terminal grid | JetBrains Mono 13, line height 1.3 x font size |
 | Text editor panel | JetBrains Mono 14 |
 | Git changes / diff | JetBrains Mono 11 for file rows, summary and diff lines; 10 and 9.5 for meta |
-| Panel titlebar title | Inter 13; session badge JetBrains Mono 10.5 |
+| Panel titlebar title | Inter 13.5 Semibold; session id and history readout JetBrains Mono 10.5 |
 | Key hints in overlays | JetBrains Mono 10 in a `BG_ELEVATED` chip |
 | Toolbar frame-rate readout | JetBrains Mono 11.5 |
 
@@ -490,13 +490,13 @@ Rules of thumb:
 | Radius | Used for |
 |---|---|
 | 22 / 20 | Overlay cards (command palette, directory picker; 22 is the outer glow ring), workspace frames on the canvas, session manager |
-| 18 | Focus ring around a focused panel |
-| 16 | Terminal panel body and titlebar, large form dialogs' modal frame, egui windows, file-drop highlight on a panel |
+| 16 | Large form dialogs' modal frame, egui windows, file-drop highlight on a panel |
 | 14 | Search dropdown (15 for its outer ring), upload dialog, session manager card |
 | 12 | Default widget radius in the egui style, overlay input wells, summary cards |
-| 10 | Buttons (primary, chrome, danger, 40 px dialog buttons), section cards, selector cards, workspace labels, sidebar workspace rows, pills, toolbar search input shell |
+| 11 | `Needs you` status chip in a panel head |
+| 10 | Terminal panel body and head (top corners only on the head), buttons (primary, chrome, danger, 40 px dialog buttons), section cards, selector cards, workspace labels, sidebar workspace rows, pills, toolbar search input shell |
 | 8 | Tabs, chips, toggle buttons, status frames, palette rows, preset cards |
-| 6 | Search result rows |
+| 6 | Search result rows, panel head close and Cast button hover fills |
 | 4 | Key-hint chips, checkbox box |
 | 1-2 | Thin indicator bars, cursor |
 
@@ -523,7 +523,7 @@ Fixed metrics:
 | Root toolbar height | 46 |
 | Toolbar buttons | 30 high, 8 gap, 14 horizontal padding |
 | Sidebar width | 210 fixed |
-| Panel titlebar height | 34 |
+| Panel head height | 40 for one row; 76 for two rows (row 1 is 40, row 2 is 36 when view tabs are visible) |
 | Panel padding | 8 |
 | Panel resize handle | 32 screen points, independent of canvas zoom (bounded by panel extent). The painted mark is six dots in the corner. Those dots keep the same screen size when the corner can hold them. The square is the hit target and has no fill. A terminal scrollbar stops above this square, so the foot of its track stays reachable. A panel too short for both keeps a 24 point track and gives the gap up. |
 | Canvas dot grid | 22 spacing and 2.3 dot diameter at 100% zoom. Both scale with zoom; the spacing doubles until it is at least 14 on screen (so zooming out shows a coarser grid, not none) and the dot diameter is clamped to 1-5. The colour is `GRID_DOT` |
@@ -543,11 +543,10 @@ Fixed metrics:
 |---|---|
 | 0.5 | Row separators in overlays (`BORDER_SUBTLE` alpha 180) |
 | 1.0 | Default: card, input and button outlines, dividers, toolbar bottom edge |
-| 1.2 / 1.8 | Panel border, unfocused / focused |
-| 1.5 | Overlay card outline (`ACCENT` alpha 80), checkbox edge, focus ring on a checkbox |
-| 2.0 | Selected card outline (`ACCENT`), keyboard-focused card (`FG`), focus glow ring on an overlay (alpha 25), drop indicator |
+| 1.0 / 1.5 | Panel border, unfocused (`BORDER_SUBTLE`) / focused (`blend(BORDER_SUBTLE, accent, 0.52)`) |
+| 1.5 | Overlay card outline (`ACCENT` alpha 80), checkbox edge, focus ring on a checkbox, waiting panel outline (`PALETTE_YELLOW`) |
+| 2.0 | Selected card outline (`ACCENT`), keyboard-focused card (`FG`), focus glow ring on an overlay (alpha 25), drop indicator, mirrored panel attention border |
 | 2.5 | File-drop highlight outline |
-| 3.0 | Focused-panel glow (accent alpha 56, drawn outside the panel) |
 
 Strokes are drawn inside the shape for controls (`StrokeKind::Inside`) and
 outside for large frames and glows.
@@ -561,8 +560,8 @@ There are four levels, from back to front:
    The window fills `BG` under the backdrop.
 2. **Workspace frame and panels**: workspace frame at radius 20 with a faint
    accent tint (`alpha(blend(PANEL_BG, accent, 0.12), 24)` active or 14 idle)
-   and a 1 px accent outline (alpha 110 active, 55 idle); panels at radius 16
-   on `PANEL_BG`.
+   and a 1 px accent outline (alpha 110 active, 55 idle); panels at radius 10
+   on flat `PANEL_BG` with a flat `PANEL_BG_ALT` head.
 3. **Chrome**: toolbar and sidebar, drawn over the canvas.
 4. **Overlays and modals**: dimmed backdrop (`black` alpha 140 for pickers),
    then the card. Overlay cards use `PANEL_BG` with a 1.5 px `ACCENT` alpha-80
@@ -844,10 +843,36 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
 
 ### Panels and workspaces
 
-- Terminal panel: body `PANEL_BG` blended with its accent by 0.06 when
-  focused, radius 16. Titlebar: `blend(PANEL_BG_ALT, accent, 0.28)` focused or
-  0.10 unfocused. Title `FG` focused and `FG_SOFT` unfocused, 13. Focus adds a
-  short 44 x 2.5 accent bar under the title, a 1.8 px border and a 3 px glow.
+- Terminal panel: body is flat `PANEL_BG` with corner radius 10. The head is
+  flat `PANEL_BG_ALT` with rounded top corners (radius 10) and square bottom
+  corners. The head has one row (height 40) by default, and adds row 2
+  (height 36, total height 76) when the panel shows view tabs (`Conversation`
+  and `Terminal`). Horizontal padding in both rows is 16 (12 when the panel is
+  narrower than 360). An unfocused panel has a 1 px `BORDER_SUBTLE` border; a
+  focused panel has a 1.5 px `blend(BORDER_SUBTLE, accent, 0.52)` border.
+  Row 1 holds the workspace accent dot (radius 3.5), the Inter 13.5 Semibold
+  title (`FG` focused, `FG_SOFT` unfocused), an optional plain JetBrains Mono
+  10.5 `FG_DIM` session id after a 10 px gap, one unified attention or SSH
+  status element, and a 28 x 28 close button (`FG_DIM` 9 x 9 cross, `BTN_CLOSE`
+  with a `blend(PANEL_BG_ALT, FG, 0.08)` radius 6 fill on hover). When row 2
+  exists, a single 1 px pixel-snapped `BORDER_SUBTLE` hairline separates row 1
+  and row 2 inside the row padding. Row 2 holds word-only `Conversation` and
+  `Terminal` tabs (Inter 12.5 Regular, 18 px gap, `FG` active or hovered,
+  `FG_SOFT` inactive) with a 2 px accent segment on the hairline matching the
+  active word width and a 15 px vertex-colored glow mesh beneath it (44 px
+  wider than the word, 20 percent alpha at top center falling to 0). The tools
+  cluster (plain JetBrains Mono 10.5 `FG_DIM` history readout and, on Linux,
+  the Cast glyph plus word `Cast` at width 420 or more, glyph-only below 420)
+  sits right-aligned in row 2, or in row 1 left of the status when there is no
+  row 2.
+- Attention status in row 1 uses `Attention::word()` for both local and
+  mirrored panels: `Working` shows a 9 px ring (1.5 px stroke, quarter arc in
+  the panel accent over `alpha(accent, 70)`) and `Working` in `FG_SOFT`; `Done`
+  shows a 6 px `PALETTE_GREEN` dot and `Done` in `FG_SOFT`; `Background` shows
+  a 6 px hollow dot and `Background` in `FG_SOFT`; `Needs you` shows a filled
+  `PALETTE_YELLOW` chip (height 22, radius 11) with a 5 px diamond and 12
+  Semibold text in `BG` (at least 4.5:1 contrast in both themes); `Idle` shows
+  nothing.
 - Panel Goal line: when an agent panel (local or away mirror) has a non-empty
   brief `Goal`, a 26 px strip sits directly under the titlebar with a 1 px
   `BORDER_SUBTLE` bottom rule. The strip shows the `Goal` label in `FG_DIM`
@@ -1061,12 +1086,9 @@ person's input. Examples in the current UI:
   transitions.
 - The loading spinner (1.2 s per turn, repainting about every 32 ms while
   visible).
-- The three-dot "working" indicator on an agent panel (1 Hz pulse).
-- The microphone glyph in a panel titlebar: a slow pulse (about 0.8 Hz) in red
-  with an expanding ring while recording, and in `PALETTE_YELLOW` while a
-  transcription is in flight.
-- The history meter in a panel titlebar, which eases to its new fill over
-  0.16 s.
+- The `Working` ring in a panel head (9 px ring, quarter arc turning once per
+  1.1 s from frame time with no extra `request_repaint`; drawn still when
+  reduced motion is active).
 
 Motion is not decoration: a new animation needs a state to report and a redraw
 budget, and must stop repainting when that state ends.
