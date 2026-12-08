@@ -647,34 +647,42 @@ mod tests {
     }
 
     #[test]
-    fn subscriber_hello_omits_browser_video_with_shipped_constant_and_includes_when_ready() {
+    fn subscriber_hello_includes_browser_video_with_shipped_constant_and_omits_when_disabled() {
         let ready_lib = Arc::new(DeviceVideoLibraryManager::ready_for_test(None));
         let shipped = BrowserVideoRuntime::new(BROWSER_VIDEO_ADVERTISED, true, Arc::clone(&ready_lib));
         assert!(
-            !shipped.can_advertise(),
-            "shipped BROWSER_VIDEO_ADVERTISED=false must keep browser-video-v1 off"
+            shipped.can_advertise(),
+            "shipped BROWSER_VIDEO_ADVERTISED=true must advertise browser-video-v1 when ready"
         );
         let shipped_caps = subscriber_hello_capabilities(shipped.can_advertise());
-        assert!(!shipped_caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1));
+        assert!(shipped_caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1));
 
         let mut shipped_session = SessionBrowserVideo::new(shipped.can_advertise(), true);
-        let watch = shipped_session.prepare_browser_watch(&shipped, &[watch_target("br-1")]);
-        assert_eq!(watch.targets[0].preferred_format, BrowserFrameFormat::Jpeg as i32);
-        assert_eq!(watch.targets[0].key_frame_epoch, 0);
-
-        let enabled = BrowserVideoRuntime::new(true, true, Arc::clone(&ready_lib));
-        assert!(enabled.can_advertise());
-        let enabled_caps = subscriber_hello_capabilities(enabled.can_advertise());
-        assert!(enabled_caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1));
-
-        let mut enabled_session = SessionBrowserVideo::new(enabled.can_advertise(), true);
-        let h264_watch = enabled_session.prepare_browser_watch(&enabled, &[watch_target("br-1")]);
+        let h264_watch = shipped_session.prepare_browser_watch(&shipped, &[watch_target("br-1")]);
         assert_eq!(h264_watch.targets[0].preferred_format, BrowserFrameFormat::H264 as i32);
         assert_eq!(h264_watch.targets[0].key_frame_epoch, 0);
 
+        // Kill switch off keeps browser-video-v1 off and asks for JPEG even when library is ready.
+        let disabled = BrowserVideoRuntime::new(false, true, Arc::clone(&ready_lib));
+        assert!(!disabled.can_advertise());
+        let disabled_caps = subscriber_hello_capabilities(disabled.can_advertise());
+        assert!(!disabled_caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1));
+
+        let mut disabled_session = SessionBrowserVideo::new(disabled.can_advertise(), true);
+        let jpeg_watch = disabled_session.prepare_browser_watch(&disabled, &[watch_target("br-1")]);
+        assert_eq!(jpeg_watch.targets[0].preferred_format, BrowserFrameFormat::Jpeg as i32);
+        assert_eq!(jpeg_watch.targets[0].key_frame_epoch, 0);
+
         // Codec gate off disables advertisement even when library is ready.
-        let codec_off = BrowserVideoRuntime::new(true, false, ready_lib);
+        let codec_off = BrowserVideoRuntime::new(BROWSER_VIDEO_ADVERTISED, false, ready_lib);
         assert!(!codec_off.can_advertise());
+
+        // Library not ready disables advertisement even when shipped constant and codec allow H.264.
+        let idle_lib = Arc::new(DeviceVideoLibraryManager::with_state_for_test(
+            DeviceVideoLibraryState::Idle,
+        ));
+        let not_ready = BrowserVideoRuntime::new(BROWSER_VIDEO_ADVERTISED, true, idle_lib);
+        assert!(!not_ready.can_advertise());
     }
 
     #[test]
@@ -1423,17 +1431,14 @@ mod tests {
         let now = Instant::now();
 
         // Switch off gives None before and after decoding frames.
-        let shipped_rt = BrowserVideoRuntime::new(
-            BROWSER_VIDEO_ADVERTISED,
-            true,
-            Arc::new(DeviceVideoLibraryManager::ready_for_test(None)),
-        );
-        let mut shipped_session = SessionBrowserVideo::new(false, true);
-        let _ = shipped_session.prepare_browser_watch(&shipped_rt, &targets);
-        shipped_session.sync_watch_pictures(&shipped_rt, &targets, &mirrors);
+        let disabled_rt =
+            BrowserVideoRuntime::new(false, true, Arc::new(DeviceVideoLibraryManager::ready_for_test(None)));
+        let mut disabled_session = SessionBrowserVideo::new(false, true);
+        let _ = disabled_session.prepare_browser_watch(&disabled_rt, &targets);
+        disabled_session.sync_watch_pictures(&disabled_rt, &targets, &mirrors);
         assert_eq!(handle.picture(), None);
-        shipped_session.decode_browser_frame(
-            &shipped_rt,
+        disabled_session.decode_browser_frame(
+            &disabled_rt,
             &jpeg_frame("br-1", 1, [10, 20, 30]),
             std::slice::from_ref(&handle),
             now,

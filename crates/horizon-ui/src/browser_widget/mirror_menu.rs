@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Align, Layout, Popup, PopupCloseBehavior, PopupKind, RichText, Role, Stroke, Ui, WidgetInfo, vec2};
 use horizon_core::browser::{BackendKind, BrowserPanelState, MirrorEngineOffer};
-use horizon_core::sync::{MirrorPictureQuality, SyncDeviceRole, SyncInputOutcome};
+use horizon_core::sync::{AwayBrowserPicture, MirrorPictureQuality, SyncDeviceRole, SyncInputOutcome};
 
 use crate::theme;
 
@@ -359,7 +359,7 @@ pub(super) fn show(
                     section_gap(ui);
                     clicked |= super::mirror_page_size::rows(ui, &mut view.page);
                     section_gap(ui);
-                    clicked |= quality_rows(ui, view);
+                    clicked |= quality_rows(ui, view, browser.sync_mirror_picture());
                 });
             });
         });
@@ -449,7 +449,7 @@ fn engine_rows(ui: &mut Ui, view: &mut MirrorViewState, section: EngineSection) 
     clicked
 }
 
-fn quality_rows(ui: &mut Ui, view: &mut MirrorViewState) -> bool {
+fn quality_rows(ui: &mut Ui, view: &mut MirrorViewState, picture: Option<AwayBrowserPicture>) -> bool {
     caption(ui, "PICTURE QUALITY");
     let mut clicked = false;
     let width = choice_width(ui, MirrorPictureQuality::ALL.len());
@@ -463,9 +463,21 @@ fn quality_rows(ui: &mut Ui, view: &mut MirrorViewState) -> bool {
             }
         }
     });
+    if let Some(picture) = picture {
+        picture_format_rows(ui, picture);
+    }
     hint(ui, view.quality.hint());
     hint(ui, QUALITY_SCOPE_HINT);
     clicked
+}
+
+fn picture_format_rows(ui: &mut Ui, picture: AwayBrowserPicture) {
+    let format_line = format!("Format: {}", picture.format().label());
+    ui.add(egui::Label::new(RichText::new(format_line).size(11.0).color(theme::FG())).wrap());
+    if let Some(reason) = picture.jpeg_reason() {
+        let reason_line = format!("{}.", reason.description());
+        hint(ui, &reason_line);
+    }
 }
 
 fn section_gap(ui: &mut Ui) {

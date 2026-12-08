@@ -1043,11 +1043,11 @@ mod tests {
     }
 
     #[test]
-    fn node_hello_omits_browser_video_with_shipped_constant_and_includes_when_enabled() {
+    fn node_hello_includes_browser_video_with_shipped_constant_and_omits_when_disabled() {
         let cfg = DeviceMirrorConfig::default();
         assert!(
-            !browser::can_advertise_browser_video(cfg, true, browser::BROWSER_VIDEO_ADVERTISED),
-            "shipped constant must keep browser-video-v1 off"
+            browser::can_advertise_browser_video(cfg, true, browser::BROWSER_VIDEO_ADVERTISED),
+            "shipped constant must advertise browser-video-v1 with default config and ready library"
         );
         let shipped_caps = node_hello_capabilities(
             device_video::VideoCapabilities {
@@ -1057,17 +1057,35 @@ mod tests {
             false,
         );
         assert!(shipped_caps.iter().any(|c| c == CAPABILITY_DEVICE_VIDEO_V1));
-        assert!(!shipped_caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1));
+        assert!(shipped_caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1));
         assert!(!shipped_caps.iter().any(|c| c == CAPABILITY_CONVERSATION_V1));
         assert!(!shipped_caps.iter().any(|c| c == CAPABILITY_CONVERSATION_EPOCH_V1));
 
-        assert!(browser::can_advertise_browser_video(cfg, true, true));
-        assert!(!browser::can_advertise_browser_video(cfg, false, true));
+        assert!(!browser::can_advertise_browser_video(
+            cfg,
+            false,
+            browser::BROWSER_VIDEO_ADVERTISED
+        ));
         let jpeg_cfg = DeviceMirrorConfig {
             video_codec: DeviceMirrorVideoCodec::Jpeg,
             ..cfg
         };
-        assert!(!browser::can_advertise_browser_video(jpeg_cfg, true, true));
+        assert!(!browser::can_advertise_browser_video(
+            jpeg_cfg,
+            true,
+            browser::BROWSER_VIDEO_ADVERTISED
+        ));
+        assert!(!browser::can_advertise_browser_video(cfg, true, false));
+
+        let disabled_caps = node_hello_capabilities(
+            device_video::VideoCapabilities {
+                device_video: true,
+                browser_video: browser::can_advertise_browser_video(cfg, true, false),
+            },
+            false,
+        );
+        assert!(disabled_caps.iter().any(|c| c == CAPABILITY_DEVICE_VIDEO_V1));
+        assert!(!disabled_caps.iter().any(|c| c == CAPABILITY_BROWSER_VIDEO_V1));
 
         let enabled_caps = node_hello_capabilities(
             device_video::VideoCapabilities {

@@ -15,14 +15,17 @@ owner: peters
 This procedure proves that the toolbar of a mirrored browser panel on an away
 desktop changes the browser engine of the home panel and the picture quality
 of the mirror (`SYNC-92`), shows a notice when the home cannot start the chosen
-engine (`SYNC-111`), and sets the size of the page on the home from the device
-in use (`SYNC-96`). It also proves that the toolbar shows each control in words
-or with a painted mark.
+engine (`SYNC-111`), sets the size of the page on the home from the device
+in use (`SYNC-96`), and shows the picture format (`H.264` or `JPEG` with its
+reason) in the view menu (`SYNC-129`) while `horizon home devices` prints the
+watched browser panels on the home (`SYNC-128`). It also proves that the
+toolbar shows each control in words or with a painted mark.
 
 ## 2. Applicability
 
-- Candidate: a Horizon build that has `SYNC-92`, `SYNC-96`, and `SYNC-111` on
-  the away device and `SYNC-90` and `SYNC-91` on the home. `horizon home run`
+- Candidate: a Horizon build that has `SYNC-92`, `SYNC-96`, `SYNC-111`,
+  `SYNC-126`, `SYNC-127`, `SYNC-128`, and `SYNC-129` on the away device and
+  `SYNC-90`, `SYNC-91`, and `SYNC-116` on the home. `horizon home run`
   has the hub in the same process.
 - Platforms: Linux. The menu is the same on macOS.
 - This procedure does not test: the engine choice for a new browser panel, the
@@ -421,9 +424,73 @@ in the browser panel.
    Result: The toolbar button shows `Firefox · Balanced`, the fixture page shows
    in Firefox, and no red notice line appears.
 
+### 6.10 VIEW-10 - Picture format in the view menu and in `horizon home devices`
+
+> **CAUTION:** DO NOT RUN `VIEW-10` IN AN OFFLINE ENVIRONMENT OR WITHOUT
+> APPROVING AN OUTBOUND HTTPS DOWNLOAD. Step 1 downloads the pinned OpenH264
+> `2.7.0` archive from `https://ciscobinary.openh264.org/` into
+> `$T/home/codecs/openh264/` and `$T/away/codecs/openh264/` and loads the
+> verified shared library on both sides.
+
+1. With the home and away desktop running from Setup (`sync.device_mirror.video_codec`
+   at its default `auto`) and the `Docs` mirrored browser panel visible on the
+   away desktop, wait up to 15 seconds for both sides to finish fetching and
+   loading the pinned OpenH264 library, then open the view menu of `Docs`.
+
+   Result: Under **PICTURE QUALITY**, above the two quality hints, the menu
+   shows `Format: H.264` with no JPEG reason line. The page renders normally.
+
+2. On the home, run `horizon home devices` against `$T/home`:
+
+   ```sh
+   HORIZON_SYNC_NODE_ID=demo-home HORIZON_HOME="$T/home" "$CANDIDATE" home devices
+   ```
+
+   Result: Below the paired device table, the command prints a
+   `Browser panels watched now:` block with one line for `Docs` that shows
+   `1 device · H.264`.
+
+3. Close the away desktop window normally. Set `sync.device_mirror.video_codec`
+   to `jpeg` in the private away settings store `$T/away/settings.sqlite`:
+
+   ```sh
+   python3 - "$T/away/settings.sqlite" <<'PY'
+   import json, sqlite3, sys
+   conn = sqlite3.connect(sys.argv[1])
+   row = conn.execute("SELECT data FROM settings WHERE section = 'sync'").fetchone()
+   data = json.loads(row[0]) if row else {}
+   data.setdefault("device_mirror", {})["video_codec"] = "jpeg"
+   conn.execute("UPDATE settings SET data = ? WHERE section = 'sync'", (json.dumps(data),))
+   conn.commit()
+   PY
+   ```
+
+   Result: The script exits with status `0` and `$T/away/settings.sqlite` holds
+   `"video_codec": "jpeg"` under `sync.device_mirror`.
+
+4. Start the away desktop again with the same private folder `$T/away`, show
+   the `Docs` mirrored browser panel, and open its view menu:
+
+   ```sh
+   HORIZON_SYNC_NODE_ID=demo-away HORIZON_HOME="$T/away" "$CANDIDATE" > "$T/away.log" 2>&1 &
+   ```
+
+   Result: The page renders as JPEG. Under **PICTURE QUALITY**, above the two
+   quality hints, the view menu shows `Format: JPEG` and the hint line
+   `This device is set to JPEG.` without clipping.
+
+5. On the home, run `horizon home devices` again:
+
+   ```sh
+   HORIZON_SYNC_NODE_ID=demo-home HORIZON_HOME="$T/home" "$CANDIDATE" home devices
+   ```
+
+   Result: The `Browser panels watched now:` block shows `Docs` with
+   `1 device · JPEG (Not every watching device asked for H.264)`.
+
 ## 7. Pass criteria
 
-- VIEW-01 through VIEW-09 give the results above.
+- VIEW-01 through VIEW-10 give the results above.
 - `cargo test -p horizon-core --lib -- mirror_quality mirror_page_size sync_mirror`
   passes.
 - `cargo test -p horizon-core --lib -- sync::browser::tests sync::frame_pacing::tests` and

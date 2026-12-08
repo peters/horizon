@@ -21,9 +21,9 @@ use crate::sync::device_video::{DeviceH264EncoderFactory, DeviceVideoLibraryMana
 use crate::sync::frame_pacing::{due_slot, export_interval, frame_wait};
 use crate::sync::{SyncPanelRegistration, device, frame_jpeg};
 
-/// Compile-time switch gating home-side H.264 browser mirroring.
-/// The final PR of the browser H.264 series turns this on.
-pub(crate) const BROWSER_VIDEO_ADVERTISED: bool = false;
+/// Compile-time kill switch for H.264 browser mirroring on both home and away sides.
+/// Shipped on (`true`); set to `false` only to disable H.264 browser mirroring in code.
+pub(crate) const BROWSER_VIDEO_ADVERTISED: bool = true;
 
 /// Encode failures in a row for one browser panel after which the home stops H.264 and sends JPEG.
 const MAX_BROWSER_H264_FAILURES_BEFORE_JPEG: u8 = 3;
@@ -1325,7 +1325,8 @@ mod tests {
         };
 
         // Switch off always reports an empty list even with active watchers.
-        let mut disabled_exporter = BrowserFrameExporter::new(DeviceMirrorConfig::default(), Arc::clone(&ready_lib));
+        let mut disabled_exporter =
+            BrowserFrameExporter::with_test_config(DeviceMirrorConfig::default(), false, Arc::clone(&ready_lib), None);
         disabled_exporter.apply_demand(make_h264_demand("br-1", 2), &mut budget);
         assert!(disabled_exporter.picture_statuses(|_| "Docs").is_empty());
         assert!(!disabled_exporter.has_picture_status_change(&[], |_| "Docs"));
