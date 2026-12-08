@@ -33,6 +33,7 @@ pub mod place;
 mod process;
 pub mod remote_browser_credential;
 mod remote_hosts;
+pub mod repo_clone;
 pub mod restart_drain;
 mod retired_panel_kinds;
 mod runtime_state;

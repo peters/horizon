@@ -176,7 +176,12 @@ passkey button as usual, then wait for the signed-in page with `browser_wait`.
 A human approval can take up to two minutes, so wait again after a
 `wait_timeout`. Meanwhile `browser_panel` reports `passkey_pending: true`
 and the panel chip shows **passkey request waiting**. Do not retry in a
-loop: the bridge allows six requests a minute per panel. Without the setting,
+loop: the bridge allows six requests a minute per panel. While a request
+must start or is waiting, do not call `browser_evaluate` with an expression
+that awaits a promise (for example a `setTimeout` delay). On a local Chromium
+panel such a call holds the panel driver until the promise settles, so the
+driver does not handle the passkey request and `passkey_pending` stays
+`false`. Read `browser_panel` or use `browser_wait` instead. Without the setting,
 or on Safari and remote sessions, the browser's own passkey behavior applies,
 so ask the user to sign in with `browser_handoff` instead.
 
