@@ -99,11 +99,13 @@ UI thread.
   pushed repositories where the signed-in account is an owner, collaborator, or
   organization member. A repository that the person can read only through a
   public page is not listed; the person can still paste its URL.
-- **Cleanup on abrupt application exit.** Because the clone child runs in its
-  own process group and `Drop` detaches the worker thread, exiting Horizon
-  while a clone is still running may leave the clone child running until it
-  finishes or fails, and a partial folder may remain on disk. The next
-  `check_destination` reports that partial folder as `Occupied`.
+- **Cleanup on application exit.** The clone child runs in its own process
+  group and `Drop` detaches the worker thread. Thus the caller that exits the
+  process must call `CloneJob::cancel_and_wait_for` first. Horizon does this
+  with a limit of 2 seconds. If the cleanup does not finish in that time, or
+  if the process is killed, the clone child can continue and a partial folder
+  can stay on disk. The next `check_destination` reports that partial folder
+  as `Occupied`.
 
 ## Picker flow model
 
@@ -127,5 +129,25 @@ The flow model decides these items from inputs that the caller gives it:
 
 Each state transition returns an optional `CloneEffect` value
 (`CheckDestination`, `StartClone`, `CancelClone` or `OpenWorkspace`). The
-window executes those effects on worker threads and feeds each result back as a
-`CloneStepEvent`.
+**New workspace** picker in `crates/horizon-ui/src/dir_picker/` now uses the
+engine and the flow model for `WorkspaceFolder` and `NewWorkspace` pickers:
+
+- `suggested_clone_root`, the `gh` status probe, and `RepoList` run on worker
+  threads when the picker receives its first name query. The app caches the
+  list for 5 minutes and refreshes it on reopen after a clone.
+- `CheckDestination` runs on a worker thread (debounced when the person edits
+  the destination field).
+- `StartClone` starts `CloneJob::start` on a worker thread, polled with
+  `try_recv` while the step is in `Cloning`.
+- `CancelClone` calls `CloneJob::cancel` without blocking the UI thread.
+- During a clone, the person can press `Escape`, click **Cancel**, click the
+  backdrop, or close Horizon. Each action cancels the job, and the job removes
+  only a folder that it created. `Escape`, **Cancel** and the backdrop do not
+  block the UI thread. When Horizon closes, it waits for the cleanup for a
+  maximum of 2 seconds (`CloneJob::cancel_and_wait_for`), because the exit
+  stops the worker thread that does the cleanup.
+- A repository list that loaded is kept for 5 minutes. A list that failed is
+  not kept: the picker asks `gh` again the next time it opens.
+- `OpenWorkspace` opens the cloned or existing folder as a workspace at once,
+  records it in recent folders, and remembers its parent folder as the clone
+  root for the run.

@@ -6,10 +6,13 @@
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use horizon_core::recent_folders::PickerRow;
+use horizon_core::repo_clone::flow::{GitHubRepoRow, PastedCloneRow};
 
+use super::github::WorkspaceRow;
 use crate::theme;
 
 pub(super) const SECTION_HEADER_HEIGHT: f32 = 24.0;
+pub(super) const SECTION_STATUS_HEIGHT: f32 = 22.0;
 pub(super) const ROW_HEIGHT: f32 = 34.0;
 
 const ICON_SIZE: f32 = 14.0;
@@ -35,13 +38,34 @@ pub(super) fn render_section_header(ui: &mut egui::Ui, width: f32, title: &str) 
     ui.painter_at(rect).galley(pos, galley, theme::FG_DIM());
 }
 
-pub(super) fn render_picker_row(
+pub(super) fn render_section_status_line(ui: &mut egui::Ui, width: f32, text: &str) {
+    let rect = ui.allocate_space(Vec2::new(width, SECTION_STATUS_HEIGHT)).1;
+    let max_width = (width - 16.0).max(40.0);
+    let galley = single_line_galley(ui, text, FontId::proportional(11.5), theme::FG_DIM(), max_width);
+    paint_galley_vcenter(
+        &ui.painter_at(rect),
+        rect.min.x + 10.0,
+        rect.center().y,
+        galley,
+        theme::FG_DIM(),
+    );
+}
+
+pub(super) fn render_workspace_row(
     ui: &mut egui::Ui,
     width: f32,
     row_index: usize,
-    row: &PickerRow,
+    row: &WorkspaceRow,
     is_selected: bool,
 ) -> bool {
+    match row {
+        WorkspaceRow::Local(local) => render_picker_row(ui, width, row_index, local, is_selected),
+        WorkspaceRow::GitHub(repo) => render_github_row(ui, width, row_index, repo, is_selected),
+        WorkspaceRow::PastedClone(pasted) => render_pasted_clone_row(ui, width, row_index, pasted, is_selected),
+    }
+}
+
+fn render_picker_row(ui: &mut egui::Ui, width: f32, row_index: usize, row: &PickerRow, is_selected: bool) -> bool {
     match row {
         PickerRow::Recent {
             name,
@@ -233,6 +257,128 @@ fn render_folder_row(
     clicked
 }
 
+fn render_github_row(ui: &mut egui::Ui, width: f32, row_index: usize, repo: &GitHubRepoRow, is_selected: bool) -> bool {
+    let (row_rect, clicked) = allocate_interactive_row(ui, width, row_index, is_selected);
+    let center_y = row_rect.center().y;
+    let icon_rect = Rect::from_center_size(
+        Pos2::new(row_rect.min.x + ICON_LEFT_PAD + ICON_SIZE * 0.5, center_y),
+        Vec2::splat(ICON_SIZE),
+    );
+    let icon_color = if is_selected { theme::FG() } else { theme::FG_SOFT() };
+    paint_github_repo_icon(&ui.painter_at(row_rect), icon_rect, icon_color);
+
+    let flags = format_github_flags(repo);
+    let meta_color = if is_selected { theme::FG_SOFT() } else { theme::FG_DIM() };
+    let meta_galley = (!flags.is_empty())
+        .then(|| single_line_galley(ui, &flags, FontId::proportional(11.0), meta_color, width * 0.32));
+    let right_edge = match &meta_galley {
+        Some(galley) => (row_rect.max.x - RIGHT_PAD - galley.size().x).max(row_rect.min.x + NAME_LEFT_PAD),
+        None => row_rect.max.x - RIGHT_PAD,
+    };
+
+    let name_color = theme::FG();
+    let available = (right_edge - (row_rect.min.x + NAME_LEFT_PAD) - COLUMN_GAP).max(40.0);
+    let max_name_width = if repo.description.is_some() {
+        (available * 0.46).clamp(80.0, 240.0)
+    } else {
+        available
+    };
+    let name_galley = single_line_galley(
+        ui,
+        &repo.owner_repo,
+        FontId::proportional(13.0),
+        name_color,
+        max_name_width,
+    );
+    let name_x = row_rect.min.x + NAME_LEFT_PAD;
+    let desc_x = name_x + name_galley.size().x + COLUMN_GAP;
+    let desc_right_gap = if meta_galley.is_some() { COLUMN_GAP } else { 0.0 };
+    let available_desc_width = (right_edge - desc_x - desc_right_gap).max(0.0);
+
+    let painter = ui.painter_at(row_rect);
+    paint_galley_vcenter(&painter, name_x, center_y, name_galley, name_color);
+    if available_desc_width > 16.0
+        && let Some(description) = repo.description.as_deref()
+        && !description.is_empty()
+    {
+        let desc_color = if is_selected { theme::FG_SOFT() } else { theme::FG_DIM() };
+        let desc_galley = single_line_galley(
+            ui,
+            description,
+            FontId::proportional(11.5),
+            desc_color,
+            available_desc_width,
+        );
+        paint_galley_vcenter(&painter, desc_x, center_y, desc_galley, desc_color);
+    }
+    if let Some(galley) = meta_galley {
+        paint_galley_vcenter(&painter, right_edge, center_y, galley, meta_color);
+    }
+
+    clicked
+}
+
+fn render_pasted_clone_row(
+    ui: &mut egui::Ui,
+    width: f32,
+    row_index: usize,
+    pasted: &PastedCloneRow,
+    is_selected: bool,
+) -> bool {
+    let (row_rect, clicked) = allocate_interactive_row(ui, width, row_index, is_selected);
+    let center_y = row_rect.center().y;
+    let icon_rect = Rect::from_center_size(
+        Pos2::new(row_rect.min.x + ICON_LEFT_PAD + ICON_SIZE * 0.5, center_y),
+        Vec2::splat(ICON_SIZE),
+    );
+    let icon_color = if is_selected { theme::FG() } else { theme::ACCENT() };
+    paint_clone_icon(&ui.painter_at(row_rect), icon_rect, icon_color);
+
+    let host_color = if is_selected { theme::FG_SOFT() } else { theme::FG_DIM() };
+    let host_galley = single_line_galley(
+        ui,
+        &pasted.source.host,
+        FontId::monospace(11.0),
+        host_color,
+        width * 0.34,
+    );
+    let host_x = (row_rect.max.x - RIGHT_PAD - host_galley.size().x).max(row_rect.min.x + NAME_LEFT_PAD);
+    let available_label = (host_x - (row_rect.min.x + NAME_LEFT_PAD) - COLUMN_GAP).max(40.0);
+    let label_galley = single_line_galley(
+        ui,
+        &pasted.label,
+        FontId::proportional(13.0),
+        theme::FG(),
+        available_label,
+    );
+
+    let painter = ui.painter_at(row_rect);
+    paint_galley_vcenter(
+        &painter,
+        row_rect.min.x + NAME_LEFT_PAD,
+        center_y,
+        label_galley,
+        theme::FG(),
+    );
+    paint_galley_vcenter(&painter, host_x, center_y, host_galley, host_color);
+
+    clicked
+}
+
+fn format_github_flags(repo: &GitHubRepoRow) -> String {
+    let mut parts = Vec::with_capacity(3);
+    if repo.is_private {
+        parts.push("private");
+    }
+    if repo.archived {
+        parts.push("archived");
+    }
+    if repo.fork {
+        parts.push("fork");
+    }
+    parts.join(" · ")
+}
+
 fn allocate_interactive_row(ui: &mut egui::Ui, width: f32, row_index: usize, is_selected: bool) -> (Rect, bool) {
     let row_rect = ui.allocate_space(Vec2::new(width, ROW_HEIGHT)).1;
     if is_selected {
@@ -362,6 +508,64 @@ fn paint_folder_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
             se: 0,
         },
         theme::alpha(color, 180),
+    );
+}
+
+fn paint_github_repo_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(1.2, color);
+    let cover = Rect::from_min_max(
+        Pos2::new(rect.min.x + 2.0, rect.min.y + 1.5),
+        Pos2::new(rect.max.x - 2.0, rect.max.y - 1.5),
+    );
+    painter.rect_filled(cover, 2.0, theme::alpha(color, 28));
+    painter.rect_stroke(cover, 2.0, stroke, StrokeKind::Inside);
+    let spine_x = cover.min.x + 3.0;
+    painter.line_segment(
+        [
+            Pos2::new(spine_x, cover.min.y + 1.0),
+            Pos2::new(spine_x, cover.max.y - 1.0),
+        ],
+        stroke,
+    );
+    let shelf_y = cover.max.y - 3.5;
+    painter.line_segment(
+        [Pos2::new(spine_x, shelf_y), Pos2::new(cover.max.x - 1.5, shelf_y)],
+        Stroke::new(1.0, theme::alpha(color, 180)),
+    );
+}
+
+fn paint_clone_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(1.3, color);
+    let cx = rect.center().x;
+    let top_y = rect.min.y + 2.0;
+    let arrow_bottom_y = rect.max.y - 4.5;
+    painter.line_segment([Pos2::new(cx, top_y), Pos2::new(cx, arrow_bottom_y)], stroke);
+    painter.line_segment(
+        [Pos2::new(cx - 3.0, arrow_bottom_y - 3.0), Pos2::new(cx, arrow_bottom_y)],
+        stroke,
+    );
+    painter.line_segment(
+        [Pos2::new(cx + 3.0, arrow_bottom_y - 3.0), Pos2::new(cx, arrow_bottom_y)],
+        stroke,
+    );
+    let tray_y = rect.max.y - 2.0;
+    painter.line_segment(
+        [
+            Pos2::new(rect.min.x + 2.5, tray_y - 2.0),
+            Pos2::new(rect.min.x + 2.5, tray_y),
+        ],
+        stroke,
+    );
+    painter.line_segment(
+        [Pos2::new(rect.min.x + 2.5, tray_y), Pos2::new(rect.max.x - 2.5, tray_y)],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(rect.max.x - 2.5, tray_y - 2.0),
+            Pos2::new(rect.max.x - 2.5, tray_y),
+        ],
+        stroke,
     );
 }
 

@@ -222,7 +222,7 @@ impl HorizonApp {
             session_manager: None,
             canvas_gesture: super::canvas_gesture::CanvasGesture::default(), pending_preset_pick: None,
             press_frame: super::press_frame::PressFrame::default(),
-            dir_picker: None, recent_folders: horizon_core::recent_folders::RecentFoldersWorker::ephemeral(), checkout_cache: horizon_core::dir_search::CheckoutCache::new(), command_palette: None, search_overlay: None,
+            dir_picker: None, recent_folders: horizon_core::recent_folders::RecentFoldersWorker::ephemeral(), checkout_cache: horizon_core::dir_search::CheckoutCache::new(), github_repo_cache: crate::dir_picker::GitHubRepoCache::new(), command_palette: None, search_overlay: None,
             action_commands_cache,
             runtime_dirty_since: None,
             startup_workspace_organization_pending: false,

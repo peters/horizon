@@ -44,6 +44,8 @@ pub enum CloneEvent {
     Failed(CloneError),
 }
 
+const BOUNDED_WAIT_POLL: Duration = Duration::from_millis(10);
+
 /// Options controlling how a [`CloneJob`] runs.
 #[derive(Clone, Debug)]
 pub struct CloneJobOptions {
@@ -178,6 +180,32 @@ impl CloneJob {
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
         }
+    }
+}
+
+impl CloneJob {
+    /// Cancels the clone and waits at most `timeout` for the worker thread to
+    /// kill the process group and finish cleanup. Returns `true` when the
+    /// worker finished in that time.
+    ///
+    /// This blocks the caller for up to `timeout`. Use it only where a bounded
+    /// wait is permitted, such as application exit, where the process ends
+    /// before a detached worker could clean up.
+    pub fn cancel_and_wait_for(&mut self, timeout: Duration) -> bool {
+        self.cancel.store(true, Ordering::Relaxed);
+        let Some(handle) = self.worker.take() else {
+            return true;
+        };
+        let deadline = Instant::now() + timeout;
+        while !handle.is_finished() {
+            if Instant::now() >= deadline {
+                self.worker = Some(handle);
+                return false;
+            }
+            thread::sleep(BOUNDED_WAIT_POLL);
+        }
+        let _ = handle.join();
+        true
     }
 }
 
