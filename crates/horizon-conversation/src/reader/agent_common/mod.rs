@@ -348,6 +348,7 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
                 has_conversation_form: true,
                 blocks: self.blocks,
                 status: self.latest_status,
+                permission_prompt: None,
             }
         }
     }

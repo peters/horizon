@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::InlineStyle;
+use crate::{InlineStyle, PermissionPrompt};
 
 use super::input::{
     CellAttributes, ReaderLimits, StyleRun, TerminalColor, TerminalLine, clamp_utf8, find_line_runs, opt_arc_eq,
@@ -20,6 +20,8 @@ pub struct RawDocument {
     pub blocks: Vec<RawBlock>,
     /// Optional trailing transient status line.
     pub status: Option<RawStatus>,
+    /// Optional trailing permission or approval prompt waiting for a decision.
+    pub permission_prompt: Option<PermissionPrompt>,
 }
 
 impl RawDocument {
@@ -30,6 +32,7 @@ impl RawDocument {
             has_conversation_form: false,
             blocks: Vec::new(),
             status: None,
+            permission_prompt: None,
         }
     }
 }

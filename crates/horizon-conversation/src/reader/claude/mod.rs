@@ -3,14 +3,18 @@
 mod blank_marker;
 mod question;
 
+use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::common::{
     ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, hide_model_command_echoes, is_border,
-    is_empty_prompt_line, is_hint_line, parse_status, parse_tool_call, skip_leading_banner, trim_right, trim_spaces,
-    update_fence,
+    is_empty_prompt_line, is_hint_line, parse_status, parse_tool_call, skip_leading_banner, strip_embedded_banners,
+    trim_right, trim_spaces, update_fence,
 };
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::layout::tables::clamp_pipe_table_columns;
 use crate::reader::layout::{AnswerLine, LayoutColors, TABLE_RULE, collapsed_tool, mark_layout};
+use crate::reader::permission::{
+    extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus,
+};
 use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, RawQuestionState, RawStatus};
 
 pub(crate) use blank_marker::is_known_tool_name;
@@ -59,8 +63,29 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
     let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
 
-    let trailing_question = extract_trailing_question(&plain_slice);
+    let raw_question = extract_trailing_question(&plain_slice);
+    let (trailing_question, trailing_permission) = match raw_question {
+        Some((start, RawQuestionState::Parsed(form))) => (Some((start, RawQuestionState::Parsed(form))), None),
+        other_question => match extract_trailing_permission(AgentKind::Claude, terminal_slice, &plain_slice) {
+            Some((start, prompt)) if prompt.kind != PermissionPromptKind::Unknown => (None, Some((start, prompt))),
+            unknown_perm => {
+                if other_question.is_some() {
+                    (other_question, None)
+                } else {
+                    (None, unknown_perm)
+                }
+            }
+        },
+    };
+
     let body_end = if let Some((start_idx, _)) = &trailing_question {
+        (0..*start_idx)
+            .rev()
+            .find(|&i| !plain_slice[i].is_empty() && !is_border(&plain_slice[i]))
+            .map_or(0, |i| i + 1)
+    } else if let Some((start_idx, prompt)) = &trailing_permission
+        && prompt.kind != PermissionPromptKind::Unknown
+    {
         (0..*start_idx)
             .rev()
             .find(|&i| !plain_slice[i].is_empty() && !is_border(&plain_slice[i]))
@@ -69,7 +94,7 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
         drop_input_box_end(&plain_slice)
     };
 
-    if body_end == 0 && trailing_question.is_none() {
+    if body_end == 0 && trailing_question.is_none() && trailing_permission.is_none() {
         return RawDocument::no_conversation_form();
     }
 
@@ -81,6 +106,8 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
         }
     }
     hide_model_command_echoes(&mut plain_slice, body_end);
+    strip_embedded_banners(&mut plain_slice, body_end);
+    strip_embedded_prompt_menus(&mut plain_slice, body_end);
 
     for i in 1..body_end.max(1) {
         if i >= body_end {
@@ -107,7 +134,7 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
         }
     }
 
-    mark_layout(plain_slice, terminal_slice, body_end, |lines, colors, on_answer| {
+    let mut doc = mark_layout(plain_slice, terminal_slice, body_end, |lines, colors, on_answer| {
         parse_claude_body(
             terminal_slice,
             lines,
@@ -117,7 +144,17 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
             colors,
             on_answer,
         )
-    })
+    });
+    if let Some((_, prompt)) = trailing_permission {
+        let recognized = prompt.kind != PermissionPromptKind::Unknown;
+        if recognized || doc.has_conversation_form {
+            if recognized {
+                doc.has_conversation_form = true;
+            }
+            doc.permission_prompt = Some(prompt);
+        }
+    }
+    doc
 }
 
 struct ClaudeParserState {
@@ -395,7 +432,10 @@ fn parse_claude_body(
             continue;
         }
         let allow_result = !state.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
-        let detected = detect_marker(plain, allow_result);
+        let detected = detect_marker(plain, allow_result).filter(|marker| {
+            !matches!(marker, ClaudeMarker::Person(_))
+                || !is_prompt_option_line_in_list(plain_slice, idx, body_end, &['❯'])
+        });
         if state.active.is_none() && is_hint_line(plain, detected.is_some()) {
             continue;
         }
@@ -437,6 +477,7 @@ fn parse_claude_body(
             has_conversation_form: true,
             blocks: state.blocks,
             status: state.latest_status,
+            permission_prompt: None,
         }
     }
 }

@@ -38,6 +38,7 @@ fn doc_with(rev: u64, blocks: Vec<Block>, status: Option<&str>) -> Arc<Conversat
         status: status.map(|t| StatusLine { text: t.to_owned() }),
         revision: rev,
         agent_sent_files: Vec::new(),
+        permission_prompt: None,
     })
 }
 
@@ -578,4 +579,125 @@ fn home_rate_limits_every_send_path_including_resync_and_refused_full() {
         "200 resyncs in 1s must cause at most {MAX_CONVERSATION_UPDATES_PER_SEC} sends, got {sent_in_first_second}"
     );
     assert_eq!(sent_in_first_second, MAX_CONVERSATION_UPDATES_PER_SEC);
+}
+
+fn sample_permission_prompt() -> horizon_conversation::PermissionPrompt {
+    use horizon_conversation::{PermissionPrompt, PermissionPromptKind, PermissionPromptOption};
+    PermissionPrompt {
+        kind: PermissionPromptKind::Command,
+        title: "Do you want to proceed?".into(),
+        target: Some("Bash command".into()),
+        description: None,
+        code: None,
+        options: vec![
+            PermissionPromptOption {
+                key: "1".into(),
+                label: "Yes".into(),
+                send_bytes: b"1".to_vec(),
+                is_default: true,
+            },
+            PermissionPromptOption {
+                key: "3".into(),
+                label: "No".into(),
+                send_bytes: b"3".to_vec(),
+                is_default: false,
+            },
+        ],
+        default_option: Some(0),
+    }
+}
+
+#[test]
+fn permission_prompt_emits_unavailable_fallback_without_loop_and_resumes_full_with_same_epoch() {
+    let mut pub_state = ConversationPublisher::default();
+    let mut rx = RemoteConversationState::new();
+    let mut live = HashMap::new();
+    let mut now = Instant::now();
+
+    let doc1 = doc_with(1, vec![text_block(1, "before prompt")], None);
+    live.insert("p1".into(), SyntheticPanelState::Doc(Arc::clone(&doc1)));
+    assert!(pub_state.subscribe_synthetic(NODE_ID, "p1", 7, 0, 0, true).is_empty());
+
+    let (out1, _) = pub_state.step_synthetic(NODE_ID, &live, now);
+    let epoch = match out1.as_slice() {
+        [EnvelopePayload::ConversationFull(f)] if f.revision == 1 => {
+            assert!(rx.apply_full(f.clone()).expect("apply initial full"));
+            f.stream_epoch
+        }
+        other => panic!("expected initial full, got {other:?}"),
+    };
+    assert_eq!(rx.document().as_deref(), Some(doc1.as_ref()));
+
+    // Permission prompt opens: publisher emits ONE Unavailable fallback on the same stream_epoch.
+    let prompt = sample_permission_prompt();
+    let mut doc2 = (*doc1).clone();
+    (doc2.revision, doc2.permission_prompt) = (2, Some(prompt.clone()));
+    live.insert("p1".into(), SyntheticPanelState::Doc(Arc::new(doc2)));
+    now += CONVERSATION_MIN_UPDATE_INTERVAL;
+    let (out2, _) = pub_state.step_synthetic(NODE_ID, &live, now);
+    assert!(matches!(
+        out2.as_slice(),
+        [EnvelopePayload::ConversationFallback(fb)]
+            if fb.panel_id == "p1"
+                && fb.subscriber_id == 7
+                && fb.stream_epoch == epoch
+                && fb.reason == ConversationFallbackReason::Unavailable as i32
+    ));
+    rx.apply_fallback(ConversationFallbackReason::Unavailable);
+    assert_eq!(rx.fallback_reason(), Some(ConversationFallbackReason::Unavailable));
+    assert!(rx.document().is_none());
+
+    // Repeated ticks and document revisions while prompt remains open emit ZERO frames (no loop).
+    let mut doc3 = (*doc1).clone();
+    (doc3.revision, doc3.permission_prompt) = (3, Some(prompt));
+    live.insert("p1".into(), SyntheticPanelState::Doc(Arc::new(doc3)));
+    for _ in 0..3 {
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_repeat, _) = pub_state.step_synthetic(NODE_ID, &live, now);
+        assert!(out_repeat.is_empty(), "open permission prompt must not loop fallbacks");
+    }
+
+    // Permission prompt closes: publisher resumes with ConversationFull keeping the same stream_epoch.
+    let doc4 = doc_with(
+        4,
+        vec![text_block(1, "before prompt"), text_block(2, "after prompt")],
+        None,
+    );
+    live.insert("p1".into(), SyntheticPanelState::Doc(Arc::clone(&doc4)));
+    now += CONVERSATION_MIN_UPDATE_INTERVAL;
+    let (out4, _) = pub_state.step_synthetic(NODE_ID, &live, now);
+    match out4.as_slice() {
+        [EnvelopePayload::ConversationFull(f)] if f.revision == 4 => {
+            assert_eq!(f.stream_epoch, epoch, "closing prompt keeps stream_epoch");
+            assert!(rx.apply_full(f.clone()).expect("apply resumed full"));
+        }
+        other => panic!("expected full document after prompt closes, got {other:?}"),
+    }
+    assert_eq!(rx.document().as_deref(), Some(doc4.as_ref()));
+    assert_eq!(rx.stream_epoch(), epoch);
+
+    // Subsequent update resumes normal delta streaming on the same epoch.
+    let doc5 = doc_with(
+        5,
+        vec![
+            text_block(1, "before prompt"),
+            text_block(2, "after prompt"),
+            text_block(3, "done"),
+        ],
+        None,
+    );
+    live.insert("p1".into(), SyntheticPanelState::Doc(Arc::clone(&doc5)));
+    now += CONVERSATION_MIN_UPDATE_INTERVAL;
+    let (out5, _) = pub_state.step_synthetic(NODE_ID, &live, now);
+    match out5.as_slice() {
+        [EnvelopePayload::ConversationDelta(d)] if d.base_revision == 4 && d.revision == 5 => {
+            assert_eq!(d.stream_epoch, epoch);
+            assert_eq!(
+                rx.apply_delta(d.clone()),
+                Ok(super::receiver::DeltaApplyOutcome::Applied)
+            );
+        }
+        other => panic!("expected delta after resumed full, got {other:?}"),
+    }
+    assert_eq!(rx.document().as_deref(), Some(doc5.as_ref()));
 }

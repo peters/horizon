@@ -12,8 +12,8 @@
 
 use horizon_conversation::{
     AgentKind, AgentState, AssetRef, BRACKETED_PASTE_END, BRACKETED_PASTE_START, BlockBody, ComposerAction,
-    ComposerError, ConversationDocument, ForwardedKey, Question, QuestionCardForm, StatusLine, TerminalWritePlan,
-    plan_submit_bytes,
+    ComposerError, ConversationDocument, DocumentLimits, ForwardedKey, PermissionPrompt, PermissionPromptForm,
+    PermissionPromptKind, Question, QuestionCardForm, StatusLine, TerminalWritePlan, plan_submit_bytes,
 };
 
 pub use super::write_machine::{
@@ -30,6 +30,8 @@ pub enum PanelAgentState {
     Working,
     /// The agent is presenting an interactive question or review card of this exact form.
     QuestionOpen(QuestionCardForm),
+    /// The agent is waiting on a permission or approval prompt of this exact form.
+    PermissionOpen(PermissionPromptForm),
     /// The agent process has exited.
     Exited,
     /// A full-screen program is using the terminal's alternate screen buffer.
@@ -42,7 +44,7 @@ impl PanelAgentState {
     pub const fn composer_agent_state(self) -> AgentState {
         match self {
             Self::Working => AgentState::Working,
-            Self::QuestionOpen(_) => AgentState::Asking,
+            Self::QuestionOpen(_) | Self::PermissionOpen(_) => AgentState::Asking,
             Self::WaitingForInput | Self::Exited | Self::AlternateScreen => AgentState::Idle,
         }
     }
@@ -52,7 +54,11 @@ impl PanelAgentState {
     pub const fn is_live(self) -> bool {
         match self {
             Self::Exited => false,
-            Self::WaitingForInput | Self::Working | Self::QuestionOpen(_) | Self::AlternateScreen => true,
+            Self::WaitingForInput
+            | Self::Working
+            | Self::QuestionOpen(_)
+            | Self::PermissionOpen(_)
+            | Self::AlternateScreen => true,
         }
     }
 
@@ -62,7 +68,7 @@ impl PanelAgentState {
         match self {
             Self::WaitingForInput => true,
             Self::QuestionOpen(form) => form.accepts_free_text(),
-            Self::Working | Self::Exited | Self::AlternateScreen => false,
+            Self::PermissionOpen(_) | Self::Working | Self::Exited | Self::AlternateScreen => false,
         }
     }
 
@@ -87,6 +93,10 @@ impl PanelAgentState {
                     Some(ComposerError::QuestionRequiresChoice)
                 }
             }
+            Self::PermissionOpen(form) => match form {
+                PermissionPromptForm::Parsed { .. } => Some(ComposerError::PermissionRequiresChoice),
+                PermissionPromptForm::Unknown => Some(ComposerError::UnknownPromptRequiresTerminal),
+            },
         }
     }
 
@@ -96,6 +106,10 @@ impl PanelAgentState {
         match self {
             Self::Exited => Some("This agent ended."),
             Self::QuestionOpen(_) => Some("Waiting for your answer"),
+            Self::PermissionOpen(PermissionPromptForm::Parsed { .. }) => Some("Waiting for permission"),
+            Self::PermissionOpen(PermissionPromptForm::Unknown) => {
+                Some("Unrecognized prompt; open Terminal view to respond")
+            }
             Self::Working => Some("Working…"),
             Self::WaitingForInput | Self::AlternateScreen => None,
         }
@@ -111,15 +125,22 @@ pub fn active_question(doc: Option<&ConversationDocument>) -> Option<&Question> 
     }
 }
 
+/// Return the trailing active [`PermissionPrompt`] from `doc`, if one is open.
+#[must_use]
+pub fn active_permission(doc: Option<&ConversationDocument>) -> Option<&PermissionPrompt> {
+    doc?.permission_prompt.as_ref()
+}
+
 /// Derive the panel's [`PanelAgentState`] from its conversation document and
 /// terminal lifecycle flags.
 ///
 /// Precedence:
 /// 1. Exited process -> [`PanelAgentState::Exited`]
 /// 2. Alternate screen active -> [`PanelAgentState::AlternateScreen`]
-/// 3. Trailing [`BlockBody::Question`] block -> [`PanelAgentState::QuestionOpen`]
-/// 4. Active status line on the document -> [`PanelAgentState::Working`]
-/// 5. Otherwise -> [`PanelAgentState::WaitingForInput`]
+/// 3. Trailing [`PermissionPrompt`] -> [`PanelAgentState::PermissionOpen`]
+/// 4. Trailing [`BlockBody::Question`] block -> [`PanelAgentState::QuestionOpen`]
+/// 5. Active status line on the document -> [`PanelAgentState::Working`]
+/// 6. Otherwise -> [`PanelAgentState::WaitingForInput`]
 #[must_use]
 pub fn derive_agent_state(
     doc: Option<&ConversationDocument>,
@@ -131,6 +152,9 @@ pub fn derive_agent_state(
     }
     if alternate_screen {
         return PanelAgentState::AlternateScreen;
+    }
+    if let Some(prompt) = active_permission(doc) {
+        return PanelAgentState::PermissionOpen(PermissionPromptForm::from_prompt(prompt));
     }
     if let Some(question) = active_question(doc) {
         return PanelAgentState::QuestionOpen(QuestionCardForm::from_question(question));
@@ -149,15 +173,17 @@ pub fn derive_agent_state(
 pub const fn interrupt_bytes_for_agent(kind: AgentKind, state: PanelAgentState) -> &'static [u8] {
     match state {
         PanelAgentState::Exited | PanelAgentState::AlternateScreen => b"",
-        PanelAgentState::Working | PanelAgentState::QuestionOpen(_) => match kind {
-            AgentKind::Claude
-            | AgentKind::Codex
-            | AgentKind::OpenCode
-            | AgentKind::Agy
-            | AgentKind::KiloCode
-            | AgentKind::Pi => b"\x1b",
-            AgentKind::Grok => b"\x03",
-        },
+        PanelAgentState::Working | PanelAgentState::QuestionOpen(_) | PanelAgentState::PermissionOpen(_) => {
+            match kind {
+                AgentKind::Claude
+                | AgentKind::Codex
+                | AgentKind::OpenCode
+                | AgentKind::Agy
+                | AgentKind::KiloCode
+                | AgentKind::Pi => b"\x1b",
+                AgentKind::Grok => b"\x03",
+            }
+        }
         PanelAgentState::WaitingForInput => b"\x03",
     }
 }
@@ -201,6 +227,10 @@ pub fn plan_panel_submit(
                 return Err(ComposerError::QuestionRequiresChoice);
             }
         },
+        PanelAgentState::PermissionOpen(form) => match form {
+            PermissionPromptForm::Parsed { .. } => return Err(ComposerError::PermissionRequiresChoice),
+            PermissionPromptForm::Unknown => return Err(ComposerError::UnknownPromptRequiresTerminal),
+        },
     };
 
     let mut plan = plan_submit_bytes(text, attachments)?;
@@ -235,6 +265,39 @@ pub fn plan_question_option_bytes(form: QuestionCardForm, option: usize) -> Opti
         initial: vec![digit],
         follow_up: None,
     })
+}
+
+/// Plan the terminal bytes for choosing zero-based `option` on an active
+/// permission prompt.
+#[must_use]
+pub fn plan_permission_option_bytes(
+    form: PermissionPromptForm,
+    prompt: Option<&PermissionPrompt>,
+    option: usize,
+) -> Option<TerminalWritePlan> {
+    match form {
+        PermissionPromptForm::Unknown => None,
+        PermissionPromptForm::Parsed { .. } => {
+            if let Some(prompt) = prompt {
+                if prompt.kind == PermissionPromptKind::Unknown {
+                    return None;
+                }
+                let opt = prompt.options.get(option)?;
+                if opt.send_bytes.is_empty() || opt.send_bytes.len() > DocumentLimits::MAX_PERMISSION_SEND_BYTES {
+                    return None;
+                }
+                return Some(TerminalWritePlan {
+                    initial: opt.send_bytes.clone(),
+                    follow_up: None,
+                });
+            }
+            let digit = form.option_digit(option)?;
+            Some(TerminalWritePlan {
+                initial: vec![digit],
+                follow_up: None,
+            })
+        }
+    }
 }
 
 /// Plan the terminal bytes for clicking **Submit** on a multi-select question card.
@@ -318,6 +381,30 @@ pub fn plan_forwarded_key(key: ForwardedKey, state: PanelAgentState) -> Composer
                 | ForwardedKey::ArrowRight => false,
             },
         },
+        PanelAgentState::PermissionOpen(form) => match form {
+            PermissionPromptForm::Parsed { .. } => match key {
+                ForwardedKey::Esc | ForwardedKey::CtrlC => true,
+                ForwardedKey::ShiftTab
+                | ForwardedKey::Tab
+                | ForwardedKey::Enter
+                | ForwardedKey::Space
+                | ForwardedKey::ArrowUp
+                | ForwardedKey::ArrowDown
+                | ForwardedKey::ArrowLeft
+                | ForwardedKey::ArrowRight => false,
+            },
+            PermissionPromptForm::Unknown => match key {
+                ForwardedKey::Esc | ForwardedKey::CtrlC => true,
+                ForwardedKey::ShiftTab
+                | ForwardedKey::Tab
+                | ForwardedKey::Enter
+                | ForwardedKey::Space
+                | ForwardedKey::ArrowUp
+                | ForwardedKey::ArrowDown
+                | ForwardedKey::ArrowLeft
+                | ForwardedKey::ArrowRight => false,
+            },
+        },
     };
     if allow {
         ComposerWriteOutcome::Write(TerminalWritePlan {
@@ -350,6 +437,19 @@ pub fn plan_composer_action(
     state: PanelAgentState,
     bracketed_paste_enabled: bool,
 ) -> ComposerWriteOutcome {
+    plan_composer_action_with_prompt(action, kind, state, None, bracketed_paste_enabled)
+}
+
+/// Total decision function with the active [`PermissionPrompt`] supplied so
+/// permission option clicks and keys emit the exact recorded option bytes.
+#[must_use]
+pub fn plan_composer_action_with_prompt(
+    action: &ComposerAction,
+    kind: AgentKind,
+    state: PanelAgentState,
+    active_prompt: Option<&PermissionPrompt>,
+    bracketed_paste_enabled: bool,
+) -> ComposerWriteOutcome {
     match action {
         ComposerAction::Submit { text, attachments } => {
             match plan_panel_submit(text, attachments, state, bracketed_paste_enabled) {
@@ -374,8 +474,23 @@ pub fn plan_composer_action(
                 Some(plan) => ComposerWriteOutcome::Write(plan),
                 None => ComposerWriteOutcome::NoWrite,
             },
+            PanelAgentState::PermissionOpen(form) => match plan_permission_option_bytes(form, active_prompt, *option) {
+                Some(plan) => ComposerWriteOutcome::Write(plan),
+                None => ComposerWriteOutcome::NoWrite,
+            },
             PanelAgentState::WaitingForInput
             | PanelAgentState::Working
+            | PanelAgentState::Exited
+            | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
+        },
+        ComposerAction::AnswerPermission { option } => match state {
+            PanelAgentState::PermissionOpen(form) => match plan_permission_option_bytes(form, active_prompt, *option) {
+                Some(plan) => ComposerWriteOutcome::Write(plan),
+                None => ComposerWriteOutcome::NoWrite,
+            },
+            PanelAgentState::WaitingForInput
+            | PanelAgentState::Working
+            | PanelAgentState::QuestionOpen(_)
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
         },
@@ -384,7 +499,8 @@ pub fn plan_composer_action(
                 Some(plan) => ComposerWriteOutcome::Write(plan),
                 None => ComposerWriteOutcome::NoWrite,
             },
-            PanelAgentState::WaitingForInput
+            PanelAgentState::PermissionOpen(_)
+            | PanelAgentState::WaitingForInput
             | PanelAgentState::Working
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
@@ -394,15 +510,66 @@ pub fn plan_composer_action(
                 Some(plan) => ComposerWriteOutcome::Write(plan),
                 None => ComposerWriteOutcome::NoWrite,
             },
-            PanelAgentState::WaitingForInput
+            PanelAgentState::PermissionOpen(_)
+            | PanelAgentState::WaitingForInput
             | PanelAgentState::Working
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
         },
-        ComposerAction::InsertNewline
+        ComposerAction::SwitchToTerminal
+        | ComposerAction::InsertNewline
         | ComposerAction::AttachImage(_)
         | ComposerAction::RemoveAttachment { .. }
         | ComposerAction::HistoryPrev
         | ComposerAction::HistoryNext => ComposerWriteOutcome::NoWrite,
+    }
+}
+
+/// Classification of an inbound away-device terminal input for home-side
+/// permission-prompt validation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteTerminalInputKind {
+    /// A composer free-text submission: a bracketed paste (`ESC[200~`), a
+    /// continuation chunk of an in-flight or refused bracketed paste, the
+    /// paired follow-up Enter (`\r`) of a paste, or `PromptDecision::ReplyText`.
+    ComposerSubmit,
+    /// Direct terminal input: option digits, bare Enter not paired with a
+    /// paste, Escape, arrow keys, or characters typed in the terminal mirror.
+    DirectTerminalInput,
+}
+
+/// Validate whether an away device may deliver `kind` to a home agent panel in
+/// `state`.
+///
+/// While a permission prompt is open (`PermissionOpen`), composer free-text
+/// submissions (`RemoteTerminalInputKind::ComposerSubmit`) are refused with
+/// the same [`ComposerError`] as a local composer refusal so a stale away
+/// composer cannot paste free text or confirm the default option with its
+/// delayed Enter. Direct terminal input (`DirectTerminalInput`: option keys,
+/// bare Enter not paired with a paste, Escape, arrow keys, and terminal
+/// typing) passes unchanged.
+///
+/// # Errors
+///
+/// Returns [`ComposerError::PermissionRequiresChoice`] or
+/// [`ComposerError::UnknownPromptRequiresTerminal`] when `kind` is
+/// [`RemoteTerminalInputKind::ComposerSubmit`] and a permission prompt is open.
+pub const fn validate_remote_raw_bytes(
+    state: PanelAgentState,
+    kind: RemoteTerminalInputKind,
+) -> Result<(), ComposerError> {
+    match kind {
+        RemoteTerminalInputKind::DirectTerminalInput => Ok(()),
+        RemoteTerminalInputKind::ComposerSubmit => match state {
+            PanelAgentState::WaitingForInput
+            | PanelAgentState::Working
+            | PanelAgentState::QuestionOpen(_)
+            | PanelAgentState::Exited
+            | PanelAgentState::AlternateScreen => Ok(()),
+            PanelAgentState::PermissionOpen(form) => match form {
+                PermissionPromptForm::Parsed { .. } => Err(ComposerError::PermissionRequiresChoice),
+                PermissionPromptForm::Unknown => Err(ComposerError::UnknownPromptRequiresTerminal),
+            },
+        },
     }
 }

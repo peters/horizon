@@ -64,6 +64,7 @@ fn sent_file_marker_multibyte_size_group_regression_conv12_conv35() {
             },
         ],
         status: None,
+        permission_prompt: None,
     };
     let from_raw = build_from_raw(&raw, None);
     assert_eq!(from_raw.validate(), Ok(()));
@@ -191,6 +192,7 @@ fn multibyte_char_straddling_line_byte_limit_never_panics() {
                 },
             ],
             status: None,
+            permission_prompt: None,
         };
         let doc = build_from_raw(&raw, None);
         assert_eq!(doc.validate(), Ok(()));
@@ -364,6 +366,7 @@ proptest! {
                 },
             ],
             status: None,
+            permission_prompt: None,
         };
         let from_raw = build_from_raw(&raw, None);
         prop_assert_eq!(from_raw.validate(), Ok(()));

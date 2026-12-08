@@ -73,11 +73,20 @@ pub fn conversation_full_chunks_from_document(
         status,
         revision,
         agent_sent_files,
+        permission_prompt,
     } = doc;
 
     validate_panel_ids(node_id, panel_id, "conversation_full")?;
     ensure(stream_epoch > 0, VErr::InvalidPayload("conversation_full.stream_epoch"))?;
     ensure(*revision > 0, VErr::InvalidPayload("conversation_full.revision"))?;
+    // `conversation-v1` does not carry `permission_prompt` on the wire yet (carrying
+    // permission prompts over Device Sync is a later protocol addition). Refuse to
+    // encode a document with an active prompt so no caller can silently drop it;
+    // the home sends `ConversationFallbackReason::Unavailable` while a prompt is open.
+    ensure(
+        permission_prompt.is_none(),
+        VErr::InvalidPayload("conversation_full.permission_prompt"),
+    )?;
     check_count(blocks.len(), DocumentLimits::MAX_BLOCKS, "conversation_full.blocks")?;
     if let Some(status) = status {
         check_bytes(&status.text, DocumentLimits::MAX_STATUS_BYTES, "conversation.status")?;
@@ -259,6 +268,7 @@ pub fn conversation_delta_from_diff(
         status,
         revision,
         agent_sent_files,
+        permission_prompt,
     } = new_doc;
     let base_revision = base_doc.revision;
 
@@ -270,6 +280,13 @@ pub fn conversation_delta_from_diff(
     ensure(
         base_revision > 0 && *revision > base_revision,
         VErr::InvalidPayload("conversation_delta.revision"),
+    )?;
+    // `conversation-v1` does not carry `permission_prompt` on the wire yet (a
+    // later protocol addition). Refuse to encode a delta when either endpoint
+    // carries an active permission prompt so it is never silently dropped.
+    ensure(
+        base_doc.permission_prompt.is_none() && permission_prompt.is_none(),
+        VErr::InvalidPayload("conversation_delta.permission_prompt"),
     )?;
     check_count(
         delta.remove.len(),

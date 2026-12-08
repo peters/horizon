@@ -536,6 +536,7 @@ mod tests {
             }),
             revision: rev,
             agent_sent_files: Vec::new(),
+            permission_prompt: None,
         }
     }
 

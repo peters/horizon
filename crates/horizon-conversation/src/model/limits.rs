@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use super::{
     AssetRef, Block, BlockBody, BlockId, CodeToken, ConversationDocument, Embed, EmbedKind, Inline, ListItem, Node,
-    Question, StatusLine, ToolCall,
+    PermissionPrompt, Question, StatusLine, ToolCall,
 };
 
 /// Finite, generous structural limits enforced by [`ConversationDocumentBuilder`]
@@ -50,6 +50,14 @@ impl DocumentLimits {
     pub const MAX_EMBEDS_PER_BLOCK: usize = 16;
     /// Maximum total number of [`Embed`] nodes across a single [`ConversationDocument`].
     pub const MAX_EMBEDS_PER_DOCUMENT: usize = 512;
+    /// Maximum number of selectable options inside a [`PermissionPrompt`].
+    pub const MAX_PERMISSION_OPTIONS: usize = 16;
+    /// Maximum byte length of a [`super::PermissionPromptOption::key`].
+    pub const MAX_PERMISSION_KEY_BYTES: usize = 16;
+    /// Maximum byte length of a [`super::PermissionPromptOption::send_bytes`].
+    pub const MAX_PERMISSION_SEND_BYTES: usize = 32;
+    /// Maximum number of lines retained in a [`super::PermissionPromptCode::text`].
+    pub const MAX_PERMISSION_CODE_LINES: usize = 64;
     /// Minimum valid Markdown heading level.
     pub const MIN_HEADING_LEVEL: u8 = 1;
     /// Maximum valid Markdown heading level.
@@ -102,6 +110,12 @@ pub enum DocumentError {
     TooManyEmbedsInBlock { count: usize, max: usize },
     #[error("document has {count} embeds, exceeding limit of {max}")]
     TooManyEmbedsInDocument { count: usize, max: usize },
+    #[error("permission prompt has {count} options, exceeding limit of {max}")]
+    TooManyPermissionOptions { count: usize, max: usize },
+    #[error("permission option send bytes length {len} exceeds limit of {max}")]
+    PermissionSendBytesTooLong { len: usize, max: usize },
+    #[error("permission prompt default option {index} is out of bounds for {count} options")]
+    InvalidPermissionDefaultOption { index: usize, count: usize },
 }
 
 /// Validated builder for [`ConversationDocument`].
@@ -114,6 +128,7 @@ pub struct ConversationDocumentBuilder {
     status: Option<StatusLine>,
     revision: u64,
     agent_sent_files: Vec<AssetRef>,
+    permission_prompt: Option<PermissionPrompt>,
 }
 
 impl ConversationDocumentBuilder {
@@ -201,6 +216,17 @@ impl ConversationDocumentBuilder {
         self
     }
 
+    /// Set the optional trailing [`PermissionPrompt`] after validating its bounds.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`DocumentError`] if any field exceeds [`DocumentLimits`].
+    pub fn permission_prompt(mut self, prompt: PermissionPrompt) -> Result<Self, DocumentError> {
+        validate_permission_prompt(&prompt)?;
+        self.permission_prompt = Some(prompt);
+        Ok(self)
+    }
+
     /// Finish building the validated [`ConversationDocument`].
     #[must_use]
     pub fn build(self) -> ConversationDocument {
@@ -210,6 +236,7 @@ impl ConversationDocumentBuilder {
             status: self.status,
             revision: self.revision,
             agent_sent_files: self.agent_sent_files,
+            permission_prompt: self.permission_prompt,
         }
     }
 }
@@ -223,6 +250,9 @@ pub(super) fn validate_document(document: &ConversationDocument) -> Result<(), D
     }
     if let Some(status) = &document.status {
         validate_status(status)?;
+    }
+    if let Some(prompt) = &document.permission_prompt {
+        validate_permission_prompt(prompt)?;
     }
     let mut seen_ids = HashSet::with_capacity(document.blocks.len());
     let mut total_embeds = 0usize;
@@ -253,6 +283,55 @@ pub(super) fn validate_document(document: &ConversationDocument) -> Result<(), D
 
 fn validate_status(status: &StatusLine) -> Result<(), DocumentError> {
     check_text_len("status.text", &status.text, DocumentLimits::MAX_STATUS_BYTES)
+}
+
+fn validate_permission_prompt(prompt: &PermissionPrompt) -> Result<(), DocumentError> {
+    check_text_len("permission.title", &prompt.title, DocumentLimits::MAX_TEXT_BYTES)?;
+    if let Some(target) = &prompt.target {
+        check_text_len("permission.target", target, DocumentLimits::MAX_TEXT_BYTES)?;
+    }
+    if let Some(description) = &prompt.description {
+        check_text_len("permission.description", description, DocumentLimits::MAX_TEXT_BYTES)?;
+    }
+    if let Some(code) = &prompt.code {
+        if let Some(language) = &code.language {
+            check_text_len(
+                "permission.code.language",
+                language,
+                DocumentLimits::MAX_ASSET_REF_BYTES,
+            )?;
+        }
+        check_text_len("permission.code.text", &code.text, DocumentLimits::MAX_TEXT_BYTES)?;
+    }
+    if prompt.options.len() > DocumentLimits::MAX_PERMISSION_OPTIONS {
+        return Err(DocumentError::TooManyPermissionOptions {
+            count: prompt.options.len(),
+            max: DocumentLimits::MAX_PERMISSION_OPTIONS,
+        });
+    }
+    for option in &prompt.options {
+        check_text_len(
+            "permission.option.key",
+            &option.key,
+            DocumentLimits::MAX_PERMISSION_KEY_BYTES,
+        )?;
+        check_text_len("permission.option.label", &option.label, DocumentLimits::MAX_TEXT_BYTES)?;
+        if option.send_bytes.len() > DocumentLimits::MAX_PERMISSION_SEND_BYTES {
+            return Err(DocumentError::PermissionSendBytesTooLong {
+                len: option.send_bytes.len(),
+                max: DocumentLimits::MAX_PERMISSION_SEND_BYTES,
+            });
+        }
+    }
+    if let Some(default_index) = prompt.default_option
+        && default_index >= prompt.options.len()
+    {
+        return Err(DocumentError::InvalidPermissionDefaultOption {
+            index: default_index,
+            count: prompt.options.len(),
+        });
+    }
+    Ok(())
 }
 
 fn validate_block(block: &Block) -> Result<usize, DocumentError> {
@@ -714,6 +793,7 @@ mod tests {
             status: None,
             revision: 1,
             agent_sent_files: Vec::new(),
+            permission_prompt: None,
         };
         assert_eq!(valid_doc.validate(), Ok(()));
 
@@ -743,6 +823,7 @@ mod tests {
                 status: None,
                 revision: 1,
                 agent_sent_files: Vec::new(),
+                permission_prompt: None,
             };
             assert_eq!(
                 doc.validate(),

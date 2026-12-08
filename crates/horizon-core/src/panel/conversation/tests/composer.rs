@@ -23,6 +23,7 @@ fn doc_with(blocks: Vec<Block>, status: Option<&str>) -> ConversationDocument {
         status: status.map(|text| StatusLine { text: text.to_owned() }),
         revision: 1,
         agent_sent_files: Vec::new(),
+        permission_prompt: None,
     }
 }
 

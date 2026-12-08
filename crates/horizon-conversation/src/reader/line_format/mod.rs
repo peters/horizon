@@ -1,7 +1,7 @@
 //! Terminal conversation reader for the line-format agent family
 //! (Codex, Agy, and Grok).
 
-use crate::AgentKind;
+use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::{
     AGENT_TOOL_VERBS, MARKER_SEARCH_WINDOW, MAX_RAIL_INDENT, TranscriptBuilder, drop_agent_tail, full_row_band_bg,
     has_bold_text, is_agent_empty_prompt, is_heavy_rail, parse_agent_status, parse_result_hook, split_verb_arg,
@@ -9,10 +9,13 @@ use crate::reader::agent_common::{
 use crate::reader::claude::is_known_tool_name;
 use crate::reader::common::{
     ActiveBlock, PrefixKind, cut_line_prefix, hide_model_command_echoes, is_border, parse_tool_call,
-    skip_leading_banner, strip_left, trim_right, trim_spaces,
+    skip_leading_banner, strip_embedded_banners, strip_left, trim_right, trim_spaces,
 };
 use crate::reader::input::{ReaderLimits, TerminalColor, TerminalLine, TerminalLines};
 use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layout};
+use crate::reader::permission::{
+    extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus,
+};
 use crate::reader::raw::RawDocument;
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
@@ -42,8 +45,18 @@ pub(crate) fn read(kind: AgentKind, input: &TerminalLines) -> RawDocument {
     let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
 
-    let body_end = drop_agent_tail(terminal_slice, &plain_slice, kind);
-    if body_end == 0 {
+    let trailing_permission = extract_trailing_permission(kind, terminal_slice, &plain_slice);
+    let body_end = if let Some((start_idx, prompt)) = &trailing_permission
+        && prompt.kind != PermissionPromptKind::Unknown
+    {
+        (0..*start_idx)
+            .rev()
+            .find(|&i| !plain_slice[i].is_empty() && !is_border(&plain_slice[i]))
+            .map_or(0, |i| i + 1)
+    } else {
+        drop_agent_tail(terminal_slice, &plain_slice, kind)
+    };
+    if body_end == 0 && trailing_permission.is_none() {
         return RawDocument::no_conversation_form();
     }
 
@@ -51,10 +64,22 @@ pub(crate) fn read(kind: AgentKind, input: &TerminalLines) -> RawDocument {
         strip_agy_dismiss_tips(&mut plain_slice, body_end);
     }
     hide_model_command_echoes(&mut plain_slice, body_end);
+    strip_embedded_banners(&mut plain_slice, body_end);
+    strip_embedded_prompt_menus(&mut plain_slice, body_end);
 
-    mark_layout(plain_slice, terminal_slice, body_end, |lines, colors, on_answer| {
+    let mut doc = mark_layout(plain_slice, terminal_slice, body_end, |lines, colors, on_answer| {
         parse_line_format(terminal_slice, lines, body_end, window_base, kind, colors, on_answer)
-    })
+    });
+    if let Some((_, prompt)) = trailing_permission {
+        let recognized = prompt.kind != PermissionPromptKind::Unknown;
+        if recognized || doc.has_conversation_form {
+            if recognized {
+                doc.has_conversation_form = true;
+            }
+            doc.permission_prompt = Some(prompt);
+        }
+    }
+    doc
 }
 
 fn strip_agy_dismiss_tips(plain_slice: &mut [String], body_end: usize) {
@@ -357,26 +382,29 @@ fn parse_line_person(
     if kind == AgentKind::Codex {
         let rest = plain.strip_prefix("› ").or_else(|| plain.strip_prefix("›\u{00A0}"))?;
         let body = trim_spaces(rest);
-        return (!body.is_empty()).then(|| body.to_owned());
+        if body.is_empty() || is_prompt_option_line_in_list(plain_slice, idx, body_end, &['›', '❯']) {
+            return None;
+        }
+        return Some(body.to_owned());
     }
     if kind == AgentKind::Agy {
-        return is_agy_person_start(plain).then(|| {
-            let rest = plain
-                .strip_prefix("> ")
-                .or_else(|| plain.strip_prefix(">\u{00A0}"))
-                .unwrap_or("");
-            trim_spaces(rest).to_owned()
-        });
+        if !is_agy_person_start(plain) || is_prompt_option_line_in_list(plain_slice, idx, body_end, &['>', '❯', '›'])
+        {
+            return None;
+        }
+        let rest = plain
+            .strip_prefix("> ")
+            .or_else(|| plain.strip_prefix(">\u{00A0}"))
+            .unwrap_or("");
+        return Some(trim_spaces(rest).to_owned());
     }
     let lead = strip_left(plain, 2);
     if let Some(rest) = lead.strip_prefix("❯ ").or_else(|| lead.strip_prefix("❯\u{00A0}")) {
         let body = trim_spaces(rest);
-        if body.is_empty() {
+        if body.is_empty() || is_prompt_option_line_in_list(plain_slice, idx, body_end, &['❯', '›', '>']) {
             return None;
         }
-        let is_menu = body.starts_with("1. ")
-            && ((idx + 1)..body_end.min(idx + 4)).any(|j| trim_spaces(&plain_slice[j]).starts_with("2. "));
-        return (!is_menu).then(|| body.to_owned());
+        return Some(body.to_owned());
     }
     if let Some(rest) = plain.strip_prefix("> ")
         && (has_bold_text(terminal_line) || full_row_band_bg(terminal_line).is_some())

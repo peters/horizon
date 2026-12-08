@@ -7,7 +7,7 @@ use horizon_sync_protocol::{ConversationFallbackReason, EnvelopePayload};
 
 use super::{
     ConversationPublisher, MAX_CONVERSATION_SUBSCRIBERS_PER_PANEL, MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER,
-    PanelConversationState, SubscriberSendState, emit_document_updates, emit_fallback_to_all, fallback_payload,
+    PanelConversationState, SubscriberSendState, emit_fallback_to_all, emit_panel_document, fallback_payload,
 };
 use crate::panel::conversation::ConversationWorker;
 
@@ -106,28 +106,16 @@ impl ConversationPublisher {
                 SyntheticPanelState::Doc(doc) => {
                     state.alternate_screen = false;
                     state.record_document(Arc::clone(doc));
-                    if doc.has_conversation_form {
-                        emit_document_updates(
-                            node_id,
-                            pid,
-                            state,
-                            doc,
-                            now,
-                            &mut fallbacks_out,
-                            &mut data_out,
-                            &mut next_wake,
-                        );
-                    } else {
-                        emit_fallback_to_all(
-                            node_id,
-                            pid,
-                            state,
-                            ConversationFallbackReason::NoConversationForm,
-                            now,
-                            &mut fallbacks_out,
-                            &mut next_wake,
-                        );
-                    }
+                    emit_panel_document(
+                        node_id,
+                        pid,
+                        state,
+                        doc,
+                        now,
+                        &mut fallbacks_out,
+                        &mut data_out,
+                        &mut next_wake,
+                    );
                 }
             }
         }

@@ -26,7 +26,7 @@ use horizon_sync_protocol::{
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
-use self::panel_input::{HOLD_FULL_DETAIL, HeldPanelInputs, Hold, evaluate_panel_input};
+use self::panel_input::{HOLD_FULL_DETAIL, HeldPanelInputs, Hold, deliver_panel_input};
 use super::agent_models::AgentModelCache;
 use super::browser::{BROWSER_VIDEO_ADVERTISED, BrowserFrameExporter, can_advertise_browser_video};
 use super::conversation::ConversationPublisher;
@@ -39,8 +39,8 @@ use super::output_coalesce::OutputCoalescer;
 use super::panel_file::PanelFileNodeService;
 use super::ws_poll::WsPoll;
 use super::{
-    MAX_INBOUND_BOARD_ACTIONS, PROMPT_SUBMIT_ENTER_DELAY, PublisherSlot, SyncInboundBoardAction, SyncNodeCatalog,
-    SyncPanelRegistration, SyncPublisherConfig, connect_node_ws, next_backoff_delay, send_payload,
+    MAX_INBOUND_BOARD_ACTIONS, PublisherSlot, SyncInboundBoardAction, SyncNodeCatalog, SyncPanelRegistration,
+    SyncPublisherConfig, connect_node_ws, next_backoff_delay, send_payload,
 };
 use crate::current_unix_millis;
 use crate::terminal::{GridScrollTracker, SyncWakeFn};
@@ -627,7 +627,7 @@ impl SessionCtx<'_> {
     fn deliver_due_held_inputs(&mut self, now: Instant) -> bool {
         let mut cursor = now;
         while let Some(held) = self.rt.held_inputs.pop_next_due_release(cursor) {
-            if !self.deliver_panel_input(held.input, now_ms()) {
+            if !deliver_panel_input(self, held.input, now_ms()) {
                 return false;
             }
             cursor = Instant::now();
@@ -703,7 +703,7 @@ impl SessionCtx<'_> {
             return true;
         }
         match self.rt.held_inputs.try_hold_at(inp, Instant::now()) {
-            Hold::Deliver(inp) => self.deliver_panel_input(inp, now_ms()),
+            Hold::Deliver(inp) => deliver_panel_input(self, inp, now_ms()),
             Hold::Held => true,
             Hold::Full(inp) => {
                 let status = InputStatus {
@@ -716,34 +716,6 @@ impl SessionCtx<'_> {
                 send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_ok()
             }
         }
-    }
-
-    /// Write one terminal, browser or device input to its panel, checked against the home time `at_ms`, and report
-    /// the outcome to the sender.
-    fn deliver_panel_input(&mut self, inp: ClientInput, at_ms: u64) -> bool {
-        let cat = self.slot.catalog_lock().clone();
-        let panel = cat
-            .as_ref()
-            .and_then(|c| c.panels.iter().find(|p| p.summary.panel_id == inp.target_panel_id));
-        let (outcome, delayed_submit) = evaluate_panel_input(&inp, panel, at_ms);
-        if outcome == InputOutcome::Delivered {
-            for ready in self.rt.held_inputs.note_delivered(&inp, Instant::now()) {
-                self.slot.board_actions_lock().push_back(ready);
-            }
-        }
-        if let Some((prompt_id, terminal, bytes)) = delayed_submit {
-            self.rt.queue_prompt_submit(
-                inp.target_panel_id.clone(),
-                prompt_id,
-                terminal,
-                Instant::now() + PROMPT_SUBMIT_ENTER_DELAY,
-                bytes,
-            );
-        }
-        let mut status = InputStatus::default();
-        (status.device_id, status.input_seq, status.outcome) = (inp.device_id.clone(), inp.input_seq, outcome as i32);
-        self.record_recent_input(inp.device_id, inp.input_seq, status.clone());
-        send_payload(self.ws, EnvelopePayload::InputStatus(status)).is_ok()
     }
 
     fn handle_panel_file_request(&mut self, req: &PanelFileRequest, scoped: bool) -> bool {
