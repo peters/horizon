@@ -107,6 +107,7 @@ fn wait_for_conversation(
     let mut clock = Instant::now();
     let _ = frame(ctx, app, Vec::new());
     loop {
+        assert!(Instant::now() < deadline, "timed out waiting for {label}");
         if let Some(panel) = app.board.panel_mut(panel_id) {
             let _ = panel.conversation_mut().poll();
             if ready(panel.conversation()) {
@@ -115,12 +116,9 @@ fn wait_for_conversation(
             }
             if let Some(delay) = panel.conversation().next_rebuild_delay(clock) {
                 clock += delay.max(Duration::from_millis(1));
-                panel.update_conversation_at(&app.conversation_worker, true, true, clock);
-                continue;
             }
             panel.update_conversation_at(&app.conversation_worker, true, true, clock);
         }
-        assert!(Instant::now() < deadline, "timed out waiting for {label}");
         std::thread::yield_now();
     }
 }
