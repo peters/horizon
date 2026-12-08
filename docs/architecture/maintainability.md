@@ -483,7 +483,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     focused/unfocused border, flat head fill (rounded top corners, square
     bottom corners), and row-2 hairline. `panel_chrome/head.rs` is the single
     source of truth for one-row (40 px) and two-row (76 px) panel head
-    geometry, non-overlapping row-1 and row-2 layout, and the Linux Cast slot.
+    geometry, non-overlapping row-1 and row-2 layout, and the Linux Cast slot;
+    `panel_chrome/head/tools.rs` places the right-aligned tools cluster
+    (History and Linux Cast), with geometry unit tests in
+    `panel_chrome/head/tests.rs`.
     `panel_chrome/tool.rs` is the one painter of a head tool (a 14 px glyph and
     a word, with no frame), its glyphs, and the contrast rule for a coloured
     word; Cast and the tools of a mirrored panel use it.
