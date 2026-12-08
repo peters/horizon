@@ -21,9 +21,10 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::sync::{
-    AwayPairEndpoint, HomeBrowserPicture, SyncBoardSummary, SyncBrowserWatchTarget, SyncConnectionFailure,
-    SyncDeviceRole, SyncDeviceWatchTarget, SyncHomeService, SyncMachineSummary, SyncMode, SyncPanelRef, SyncPublisher,
-    SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, start_away_pair,
+    AwayPairEndpoint, HomeBrowserPicture, HomeDevicePicture, SyncBoardSummary, SyncBrowserWatchTarget,
+    SyncConnectionFailure, SyncDeviceRole, SyncDeviceWatchTarget, SyncHomeService, SyncMachineSummary, SyncMode,
+    SyncPanelRef, SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig,
+    start_away_pair,
 };
 use horizon_core::{Board, Config, PanelId, SyncConfig, WorkspaceId};
 use zeroize::Zeroizing;
@@ -314,6 +315,24 @@ impl SyncController {
                 .0
                 .as_ref()
                 .map_or_else(Vec::new, SyncPublisher::browser_pictures),
+        )
+    }
+
+    /// Snapshot of currently watched device panel picture statuses on this
+    /// home, without blocking. Returns `None` when the home service lock is busy.
+    pub(super) fn home_device_pictures(&self) -> Option<Vec<HomeDevicePicture>> {
+        if let Some(home) = &self.home_service {
+            return match home.try_lock() {
+                Ok(guard) => Some(guard.device_pictures()),
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner().device_pictures()),
+                Err(std::sync::TryLockError::WouldBlock) => None,
+            };
+        }
+        Some(
+            self.pub_sub
+                .0
+                .as_ref()
+                .map_or_else(Vec::new, SyncPublisher::device_pictures),
         )
     }
 

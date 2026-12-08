@@ -632,13 +632,15 @@ impl HorizonApp {
 
     pub(super) fn device_observation(&mut self, id: PanelId, owner: &str) -> Option<PanelState> {
         let panel = self.board.panel(id)?;
-        Some(
-            self.panel_render_caches
-                .device_ui_state
-                .entry(id)
-                .or_default()
-                .observation(panel.local_id.clone(), panel.device()?, panel.visible, owner),
-        )
+        let mirror = self.device_mirror_status.device_mirror(&panel.local_id);
+        let mut state = self
+            .panel_render_caches
+            .device_ui_state
+            .entry(id)
+            .or_default()
+            .observation(panel.local_id.clone(), panel.device()?, panel.visible, owner);
+        state.mirror = mirror;
+        Some(state)
     }
 }
 

@@ -586,8 +586,12 @@ impl HorizonApp {
                             } else {
                                 None
                             };
-                            let device_state = (panel.kind == PanelKind::Device && panel.device().is_some())
-                                .then(|| device_ui_state.entry(panel_id).or_default());
+                            let device_state =
+                                (panel.kind == PanelKind::Device && panel.device().is_some()).then(|| {
+                                    let state = device_ui_state.entry(panel_id).or_default();
+                                    state.set_home_mirror_picture(self.device_mirror_status.for_panel(&panel.local_id));
+                                    state
+                                });
                             let conversation = conversation_repaint.as_ref().and_then(|repaint_hook| {
                                 (panel.effective_view(true) == PanelView::Conversation).then(|| {
                                     ConversationBodyContext {

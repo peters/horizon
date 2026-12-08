@@ -34,6 +34,7 @@ mod canvas_scroll;
 mod casting;
 mod conversation_composer;
 mod detached_viewports;
+mod device_mirror_status;
 mod device_presentation;
 mod device_request_pump;
 mod device_requests;
@@ -341,6 +342,7 @@ pub struct HorizonApp {
     machine_forwards: machine_forwards::MachinePortForwardsController,
     machine_watch: machine_watch::MachineWatchController,
     sync: sync::SyncController,
+    device_mirror_status: device_mirror_status::DeviceMirrorSnapshot,
     reconnects: reconnect::ReconnectWaits,
     panel_restarts: panel_restarts::PanelRestarts,
     panel_starts: panel_starts::PanelStarts,
