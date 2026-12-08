@@ -10,9 +10,10 @@ mod remote;
 pub use checkouts::{
     BoundHit, Checkout, CheckoutCache, CheckoutSearch, CheckoutSearchCancel, CheckoutSearchEvent, CheckoutSearchResult,
     DEPTH, LIMIT, VISITS, WalkLimits, checkout_in, checkouts, checkouts_with_limits, spawn_checkout_search,
-    spawn_checkout_search_in,
+    spawn_checkout_search_in, spawn_checkout_search_notifying,
 };
 pub use guard::may_look_in;
+pub(crate) use guard::own_home;
 pub use matching::{match_checkouts, match_checkouts_for_home};
 pub use remote::{RemoteName, parse_remote_url};
 
@@ -292,16 +293,22 @@ fn has_project_marker(path: &Path) -> bool {
 #[must_use]
 pub fn abbreviate_home(path: &Path) -> String {
     let home = home_dir();
-    match path.strip_prefix(&home) {
-        Ok(relative) => {
-            if relative.as_os_str().is_empty() {
-                "~".to_string()
-            } else {
-                format!("~/{}", relative.display())
-            }
+    abbreviate_home_for(path, Some(&home))
+}
+
+/// Abbreviate `path` by replacing `home` with `~`, without reading environment
+/// variables.
+#[must_use]
+pub fn abbreviate_home_for(path: &Path, home: Option<&Path>) -> String {
+    if let Some(home) = home
+        && let Ok(relative) = path.strip_prefix(home)
+    {
+        if relative.as_os_str().is_empty() {
+            return "~".to_string();
         }
-        Err(_) => path.display().to_string(),
+        return format!("~/{}", relative.display());
     }
+    path.display().to_string()
 }
 
 #[cfg(test)]

@@ -25,8 +25,9 @@ use crate::session_pickup::one_line;
 
 pub use git_head::{MAX_GIT_HEAD_BYTES, read_git_branch};
 pub use sections::{
-    FolderCandidate, MAX_RECENT_EMPTY_QUERY, PickerRow, PickerSection, build_workspace_picker_sections,
-    format_recent_meta, format_relative_time,
+    FolderCandidate, MAX_CHECKOUT_ROWS, MAX_RECENT_EMPTY_QUERY, PickerRow, PickerSection,
+    build_workspace_picker_sections, build_workspace_picker_sections_for_home, format_checkout_meta,
+    format_recent_meta, format_relative_time, is_workspace_path_query,
 };
 pub use worker::RecentFoldersWorker;
 

@@ -13,9 +13,10 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves that the **New workspace** picker shows recent folders
-first, filters recent and local folders, keeps path completion, opens an empty
-workspace, persists recent folders across restarts, handles deleted folders,
-and renders cleanly in dark and light themes.
+first, finds local Git repositories by folder name and remote name in the
+**ON THIS COMPUTER** section, filters recent and local folders, keeps path
+completion, opens an empty workspace, persists recent folders across restarts,
+handles deleted folders, and renders cleanly in dark and light themes.
 
 ## 2. Applicability
 
@@ -29,10 +30,13 @@ and renders cleanly in dark and light themes.
 - A built `horizon` binary.
 - An isolated test home folder, for example `/tmp/wsp-recents-demo`, with
   `HOME=/tmp/wsp-recents-demo` and `HORIZON_HOME=/tmp/wsp-recents-demo/.horizon`.
-- Three synthetic folders inside `$HOME`:
+- Four synthetic folders inside `$HOME`:
   - `$HOME/github/parking-web` with a `.git/HEAD` file containing `ref: refs/heads/main`.
   - `$HOME/work/billing-service` with a `.git/HEAD` file containing `ref: refs/heads/fix/invoice-dates`.
   - `$HOME/Documents/design-notes` without `.git`.
+  - `$HOME/code/clients/pw-site` with `.git/HEAD` containing `ref: refs/heads/main`
+    and `.git/config` with `[remote "origin"]` set to
+    `https://github.com/acme/parking-web.git`.
 
 ## 5. Setup
 
@@ -41,12 +45,14 @@ and renders cleanly in dark and light themes.
    ```sh
    DEMO=/tmp/wsp-recents-demo
    rm -rf "$DEMO"
-   mkdir -p "$DEMO/.horizon" "$DEMO/github/parking-web/.git" "$DEMO/work/billing-service/.git" "$DEMO/Documents/design-notes"
+   mkdir -p "$DEMO/.horizon" "$DEMO/github/parking-web/.git" "$DEMO/work/billing-service/.git" "$DEMO/Documents/design-notes" "$DEMO/code/clients/pw-site/.git"
    printf 'ref: refs/heads/main\n' > "$DEMO/github/parking-web/.git/HEAD"
    printf 'ref: refs/heads/fix/invoice-dates\n' > "$DEMO/work/billing-service/.git/HEAD"
+   printf 'ref: refs/heads/main\n' > "$DEMO/code/clients/pw-site/.git/HEAD"
+   printf '[remote "origin"]\n\turl = https://github.com/acme/parking-web.git\n' > "$DEMO/code/clients/pw-site/.git/config"
    ```
 
-   Result: The isolated home and the three folders exist on disk.
+   Result: The isolated home and the four folders exist on disk.
 
 2. Start Horizon with the isolated `HOME` and `HORIZON_HOME`.
 
@@ -176,9 +182,38 @@ and renders cleanly in dark and light themes.
 
    Result: All elements remain readable in dark theme.
 
+### 6.9 NWP-9 - Local Git repositories in ON THIS COMPUTER
+
+1. Open **New workspace** and type `parking`.
+
+   Result: The **ON THIS COMPUTER** section appears between **RECENT** and
+   **FOLDERS**. It shows a repository row for `pw-site` with path
+   `~/code/clients/pw-site` and right-aligned text `acme/parking-web · main`.
+
+2. Clear the field and type `acme/park`.
+
+   Result: The picker treats `acme/park` as a name query because a checkout
+   matches it. **ON THIS COMPUTER** shows `pw-site` with
+   `acme/parking-web · main`.
+
+3. Clear the field and type `pw-site`.
+
+   Result: **ON THIS COMPUTER** shows `pw-site` and the folder does not appear
+   a second time under **FOLDERS**.
+
+4. Select the `pw-site` row and push `Enter`.
+
+   Result: Horizon creates a workspace named `pw-site` in
+   `~/code/clients/pw-site`.
+
+5. Open **New workspace** again and type `pw-site`.
+
+   Result: `pw-site` now appears under **RECENT** and does not appear a second
+   time under **ON THIS COMPUTER** or **FOLDERS**.
+
 ## 7. Pass criteria
 
-- Tasks `NWP-1` through `NWP-8` produce their expected results.
+- Tasks `NWP-1` through `NWP-9` produce their expected results.
 - **Select terminal directory** (`AddPanel`) and **New workspace on home**
   (`HomeWorkspace`) keep their previous headings and behavior.
 - No errors or panics appear in the Horizon log.

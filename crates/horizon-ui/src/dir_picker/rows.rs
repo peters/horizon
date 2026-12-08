@@ -50,6 +50,12 @@ pub(super) fn render_picker_row(
             is_open,
             ..
         } => render_recent_row(ui, width, row_index, name, display_path, meta, *is_open, is_selected),
+        PickerRow::Checkout {
+            name,
+            display_path,
+            meta,
+            ..
+        } => render_checkout_row(ui, width, row_index, name, display_path, meta, is_selected),
         PickerRow::Folder {
             name,
             display_path,
@@ -119,6 +125,61 @@ fn render_recent_row(
         paint_galley_vcenter(&painter, path_x, center_y, path_galley, path_color);
     }
     paint_galley_vcenter(&painter, meta_x, center_y, meta_galley, meta_color);
+
+    clicked
+}
+
+fn render_checkout_row(
+    ui: &mut egui::Ui,
+    width: f32,
+    row_index: usize,
+    name: &str,
+    display_path: &str,
+    meta: &str,
+    is_selected: bool,
+) -> bool {
+    let (row_rect, clicked) = allocate_interactive_row(ui, width, row_index, is_selected);
+    let center_y = row_rect.center().y;
+    let icon_rect = Rect::from_center_size(
+        Pos2::new(row_rect.min.x + ICON_LEFT_PAD + ICON_SIZE * 0.5, center_y),
+        Vec2::splat(ICON_SIZE),
+    );
+    let icon_color = if is_selected { theme::FG() } else { theme::ACCENT() };
+    paint_repo_icon(&ui.painter_at(row_rect), icon_rect, icon_color);
+
+    let meta_color = if is_selected { theme::FG_SOFT() } else { theme::FG_DIM() };
+    let meta_galley =
+        (!meta.is_empty()).then(|| single_line_galley(ui, meta, FontId::proportional(11.5), meta_color, width * 0.44));
+    let right_edge = match &meta_galley {
+        Some(galley) => (row_rect.max.x - RIGHT_PAD - galley.size().x).max(row_rect.min.x + NAME_LEFT_PAD),
+        None => row_rect.max.x - RIGHT_PAD,
+    };
+
+    let name_color = theme::FG();
+    let available_for_name_and_path = (right_edge - (row_rect.min.x + NAME_LEFT_PAD) - COLUMN_GAP).max(40.0);
+    let max_name_width = (available_for_name_and_path * 0.44).clamp(60.0, 200.0);
+    let name_galley = single_line_galley(ui, name, FontId::proportional(13.0), name_color, max_name_width);
+    let name_x = row_rect.min.x + NAME_LEFT_PAD;
+    let path_x = name_x + name_galley.size().x + COLUMN_GAP;
+    let path_right_gap = if meta_galley.is_some() { COLUMN_GAP } else { 0.0 };
+    let available_path_width = (right_edge - path_x - path_right_gap).max(0.0);
+
+    let painter = ui.painter_at(row_rect);
+    paint_galley_vcenter(&painter, name_x, center_y, name_galley, name_color);
+    if available_path_width > 16.0 {
+        let path_color = if is_selected { theme::FG_SOFT() } else { theme::FG_DIM() };
+        let path_galley = single_line_galley(
+            ui,
+            display_path,
+            FontId::monospace(11.5),
+            path_color,
+            available_path_width,
+        );
+        paint_galley_vcenter(&painter, path_x, center_y, path_galley, path_color);
+    }
+    if let Some(galley) = meta_galley {
+        paint_galley_vcenter(&painter, right_edge, center_y, galley, meta_color);
+    }
 
     clicked
 }
@@ -253,6 +314,31 @@ fn paint_clock_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
         [center, Pos2::new(center.x + radius * 0.45, center.y + radius * 0.15)],
         Stroke::new(1.3, color),
     );
+}
+
+fn paint_repo_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let stroke = Stroke::new(1.25, color);
+    let node_r = 1.8;
+    let top = Pos2::new(rect.min.x + 4.0, rect.min.y + 3.0);
+    let bottom = Pos2::new(rect.min.x + 4.0, rect.max.y - 3.0);
+    let branch = Pos2::new(rect.max.x - 3.5, rect.min.y + 4.5);
+    let join = Pos2::new(rect.min.x + 4.0, rect.max.y - 5.2);
+
+    painter.line_segment(
+        [Pos2::new(top.x, top.y + node_r), Pos2::new(bottom.x, bottom.y - node_r)],
+        stroke,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(branch.x, branch.y + node_r),
+            Pos2::new(branch.x, join.y - 0.8),
+        ],
+        stroke,
+    );
+    painter.line_segment([Pos2::new(branch.x, join.y - 0.8), join], stroke);
+    painter.circle_stroke(top, node_r, stroke);
+    painter.circle_stroke(bottom, node_r, stroke);
+    painter.circle_stroke(branch, node_r, stroke);
 }
 
 fn paint_folder_icon(painter: &egui::Painter, rect: Rect, color: Color32) {
