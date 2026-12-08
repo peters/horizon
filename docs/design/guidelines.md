@@ -873,6 +873,18 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   `PALETTE_YELLOW` chip (height 22, radius 11) with a 5 px diamond and 12
   Semibold text in `BG` (at least 4.5:1 contrast in both themes); `Idle` shows
   nothing.
+- Mirrored panel head controls sit in row 1 left of the status and row-1 tools
+  using the same plain tool language as Cast (14 px 1.5 px-stroke glyph, Inter
+  12.5 label, 4 px tools gap, no frame or filled capsule): a device glyph and
+  plain `FG_SOFT` device name (long names truncate with an ellipsis and keep
+  the full `On <device>` text in the tooltip and accessible name), a Fit tool
+  with four corner brackets (`FG_SOFT`, `FG` on hover, `ACCENT` when `Fitted`),
+  an upload glyph and short progress text (keeping the 2 px `ACCENT` progress
+  line along the bottom edge of the head), and a clickable directional link
+  tool in `PALETTE_CYAN` (falling back to `FG_SOFT` text when a semantic color
+  is below 4.5:1 on `PANEL_BG_ALT`). When row-1 space runs out, words drop
+  before glyphs in the order: upload word, Fit word, origin name, then linked
+  word, while the status stays visible.
 - Panel Goal line: when an agent panel (local or away mirror) has a non-empty
   brief `Goal`, a 26 px strip sits directly under the titlebar with a 1 px
   `BORDER_SUBTLE` bottom rule. The strip shows the `Goal` label in `FG_DIM`

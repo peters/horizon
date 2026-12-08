@@ -525,7 +525,7 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   On the away device, `SyncController::linked_owner_panel` and
   `SyncController::linked_owned_panels` resolve ownership links only between
   live mirror panels on the same `node_id` and never link across nodes or to
-  local panels. The titlebar link pill focuses and reveals only live linked
+  local panels. The link tool of the panel head focuses and reveals only live linked
   mirrors and performs no work when no ownership link exists. The cached
   attention state displays in the **Threads** sidebar (`SYNC-41`), sidebar
   badges, and panel titlebar/border overlays (`SYNC-42`), filtered by

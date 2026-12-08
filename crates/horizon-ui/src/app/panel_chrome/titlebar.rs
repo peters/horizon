@@ -198,6 +198,7 @@ mod tests {
                 history_width: Some(50.0),
                 show_cast: cfg!(target_os = "linux"),
                 row2_tabs_right: panel.min.x + head.pad_x + 150.0,
+                mirror: None,
                 static_widths: StaticLabelWidths::approx_default(),
             },
         )

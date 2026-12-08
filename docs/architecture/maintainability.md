@@ -483,8 +483,13 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     focused/unfocused border, flat head fill (rounded top corners, square
     bottom corners), and row-2 hairline. `panel_chrome/head.rs` is the single
     source of truth for one-row (40 px) and two-row (76 px) panel head
-    geometry, non-overlapping row-1 and row-2 layout, and shared Linux Cast and
-    mirrored-chip anchor positions. `panel_chrome/status.rs` paints unified
+    geometry, non-overlapping row-1 and row-2 layout, and the Linux Cast slot.
+    `panel_chrome/tool.rs` is the one painter of a head tool (a 14 px glyph and
+    a word, with no frame), its glyphs, and the contrast rule for a coloured
+    word; Cast and the tools of a mirrored panel use it.
+    `panel_chrome/mirror.rs` places the origin, Fit, upload and linked tools of
+    a mirrored panel in row 1 and sets the order in which their words give way
+    when the panel is narrow. `panel_chrome/status.rs` paints unified
     attention status (`Working` ring, `Done` dot, `Background` hollow dot,
     `Needs you` filled chip) and frameless SSH status. `panel_chrome/titlebar.rs`
     paints the workspace accent dot, Semibold title, plain session id, close
@@ -549,10 +554,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `sync/catalog.rs`, transient mirror workspace and panel reconciliation
     (including read-only `SyncPlaceholder` panels) in `sync/reconcile.rs`,
     mirrored agent attention state, sidebar Threads entries, titlebar/border
-    attention overlays, and the View & approve prompt bar and input-block
+    attention overlays, the linked panel tool of the panel head, and the View & approve prompt bar and input-block
     notice in `sync/prompt.rs` (tested in `sync/prompt_tests.rs`),
     the away-side send of dropped or pasted files to a mirrored home panel in
-    `sync/file_upload.rs` (its card, title bar chip and drop hint are paint
+    `sync/file_upload.rs` (its card, panel head tool and drop hint are paint
     only, in `sync/file_upload/card.rs`), the away-side fetch and preview of a
     home file that the person clicks in a mirrored panel in `sync/file_open.rs`
     (the window in `file_open/window.rs`, the save to the Downloads folder in
@@ -564,8 +569,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `tests.rs`), off-UI-thread away discovery, pairing redemption, multi-home
     switching, and per-home unpairing in `sync/away_ctrl.rs`, and focused unit
     tests in `sync/tests.rs` and `sync/tests/`.
-    `sync/ui.rs` owns shared Device Sync UI models, `On <device>` and
-    `Fit`/`Fitted` titlebar chips, input-failure notices, and mirror visibility
+    `sync/ui.rs` owns shared Device Sync UI models, the origin and
+    `Fit`/`Fitted` panel head tools (drawn with `panel_chrome/tool.rs`), input-failure notices, and mirror visibility
     and scrollback-page checks. `sync/ui/state.rs` owns the eight `A4`
     `SyncControlState` variants, `SyncBannerKind` classification, and dynamic
     toolbar button width. `sync/ui/banners.rs` owns the reusable popover header
