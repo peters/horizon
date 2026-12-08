@@ -243,14 +243,11 @@ fn git_branch_reader_refuses_symlinks_and_named_pipes() {
     let fifo_repo = temp.path().join("fifo-repo");
     fs::create_dir_all(fifo_repo.join(".git")).expect("git dir");
     let fifo_path = fifo_repo.join(".git/HEAD");
-    rustix::fs::mknodat(
-        rustix::fs::CWD,
-        &fifo_path,
-        rustix::fs::FileType::Fifo,
-        rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
-        0,
-    )
-    .expect("create fifo");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo_path)
+        .status()
+        .expect("run mkfifo");
+    assert!(made.success(), "mkfifo failed");
     assert_eq!(read_git_branch(&fifo_repo), None);
 }
 
