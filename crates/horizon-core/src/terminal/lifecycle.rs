@@ -535,7 +535,10 @@ impl Terminal {
             return None;
         }
         let pid = self.child_pid?;
-        let start_time = self.child_start_time.get()?.clone()?;
+        let start_time = self
+            .child_start_time
+            .get_or_init(|| crate::process::start_time(pid))
+            .clone()?;
         let process = crate::process::OwnedProcess { pid, start_time };
         process.still_names_this_process().then_some(pid)
     }

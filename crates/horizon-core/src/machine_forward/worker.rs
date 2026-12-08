@@ -79,7 +79,7 @@ fn wait_join(join: &JoinHandle<()>, ms: u64) -> bool {
 
 pub(super) fn run_forward_worker(job: &WorkerJob, stop_rx: &Receiver<()>) {
     let fail = |msg: String| update_entry(&job.inner, job.id, None, Some(PortForwardState::Failed(msg)));
-    for attempt in 0..2_u8 {
+    for attempt in 0..4_u8 {
         if job.stopped.load(Ordering::Acquire) {
             return;
         }
@@ -90,7 +90,7 @@ pub(super) fn run_forward_worker(job: &WorkerJob, stop_rx: &Receiver<()>) {
         update_entry(&job.inner, job.id, Some(port.get()), None);
         match run_attempt(job, stop_rx, port) {
             Outcome::Stopped => return,
-            Outcome::PortBusy if attempt == 0 => {}
+            Outcome::PortBusy if attempt < 3 => {}
             Outcome::PortBusy => return fail("Local port already in use".to_owned()),
             Outcome::Failed(msg) => return fail(msg),
         }

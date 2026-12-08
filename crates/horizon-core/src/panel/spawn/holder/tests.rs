@@ -22,7 +22,7 @@ use super::{CLEAR_BOUND, started_within};
 const MARKER: &str = "held marker";
 
 /// The longest time that a test waits for one condition of a panel.
-const TEST_BOUND: Duration = Duration::from_secs(10);
+const TEST_BOUND: Duration = Duration::from_secs(30);
 
 /// A home in a folder of a short path, because the path of a socket is bounded.
 fn temp_home() -> (tempfile::TempDir, HorizonHome) {

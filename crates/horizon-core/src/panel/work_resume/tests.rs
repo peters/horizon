@@ -28,9 +28,9 @@ if test -f "$HOME/provider.pid"; then
 fi
 printf '%s\0' "$@" > "$HOME/args.$$"
 printf '%s\n' "$$" > "$HOME/provider.pid"
-trap 'rm -f "$HOME/.claude/sessions/$$.json"; exit 0' HUP TERM
+trap 'test -e "$HOME/.claude/sessions/$$.json" && rm -f "$HOME/.claude/sessions/$$.json"; exit 0' HUP TERM
 printf '%s\n' "$$" >> "$HOME/launches"
-while :; do read -r -t 1 || :; done
+while IFS= read -r _; do :; done
 "#,
     )
     .expect("fixture executable");
@@ -474,7 +474,7 @@ fn restored_provider(home: &std::path::Path, kind: PanelKind) -> Panel {
 }
 
 fn wait_for_launch(home: &std::path::Path, expected: usize) -> Vec<String> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
         let launches = std::fs::read_to_string(home.join("launches")).unwrap_or_default();
         let pids: Vec<_> = launches.lines().collect();

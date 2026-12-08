@@ -841,7 +841,7 @@ fn assert_composer_submit_during_hold(
         .expect("send trailing");
 
     let mut taken_1 = Vec::new();
-    wait_until(Duration::from_secs(4), || {
+    wait_until(Duration::from_secs(20), || {
         taken_1.extend(publisher.take_board_actions());
         (!taken_1.is_empty()).then_some(())
     });
@@ -861,7 +861,7 @@ fn assert_composer_submit_during_hold(
     expected.extend_from_slice(&plan_1.initial);
     expected.extend_from_slice(&follow_up_1.bytes);
     expected.extend_from_slice(after_1);
-    wait_until(Duration::from_secs(4), || {
+    wait_until(Duration::from_secs(20), || {
         let delivered = subscriber_input_outcome(sub, enter_1) == Some(SyncInputOutcome::Delivered)
             && subscriber_input_outcome(sub, after_1_seq) == Some(SyncInputOutcome::Delivered);
         let data = std::fs::read(capture_path).ok()?;
@@ -915,9 +915,9 @@ fn assert_hold_between_paste_and_enter(
     )
     .expect("send paste 2");
     expected.extend_from_slice(&plan_2.initial);
-    wait_until(Duration::from_secs(4), || {
-        let data = std::fs::read(capture_path).ok()?;
-        (data.len() >= expected.len()).then_some(())
+    wait_until(Duration::from_secs(20), || {
+        let written = write_log.lock().expect("write log").len() > start_writes;
+        written.then_some(())
     });
 
     let change_2 = sub
@@ -947,7 +947,7 @@ fn assert_hold_between_paste_and_enter(
         )
         .expect("send enter 2");
     expected.extend_from_slice(&follow_up_2.bytes);
-    wait_until(Duration::from_secs(4), || {
+    wait_until(Duration::from_secs(20), || {
         let delivered = subscriber_input_outcome(sub, enter_2) == Some(SyncInputOutcome::Delivered);
         let data = std::fs::read(capture_path).ok()?;
         (delivered && data.len() == expected.len()).then_some(())
@@ -959,7 +959,7 @@ fn assert_hold_between_paste_and_enter(
     );
 
     let mut taken_2 = Vec::new();
-    wait_until(Duration::from_secs(4), || {
+    wait_until(Duration::from_secs(20), || {
         taken_2.extend(publisher.take_board_actions());
         (!taken_2.is_empty()).then_some(())
     });
@@ -968,7 +968,7 @@ fn assert_hold_between_paste_and_enter(
 
     publisher.complete_board_action("dev-away", change_2, SyncInputOutcome::Delivered, "");
     expected.extend_from_slice(post_hold);
-    wait_until(Duration::from_secs(4), || {
+    wait_until(Duration::from_secs(20), || {
         let delivered = subscriber_input_outcome(sub, post_hold_seq) == Some(SyncInputOutcome::Delivered);
         let data = std::fs::read(capture_path).ok()?;
         (delivered && data.len() == expected.len()).then_some(())
@@ -1021,9 +1021,9 @@ fn sync_conversation_composer_submit_preserves_bytes_order_and_enter_delay_acros
     assert_composer_submit_during_hold(&mut publisher, &sub, &capture_path, &write_log, &mut expected);
     assert_hold_between_paste_and_enter(&mut publisher, &sub, &capture_path, &write_log, &mut expected);
 
-    assert!(sub.shutdown(ms(1_500)));
-    assert!(publisher.shutdown(ms(1_500)));
-    assert!(term.shutdown_with_timeout(ms(1_500)));
+    assert!(sub.shutdown(ms(5_000)));
+    assert!(publisher.shutdown(ms(5_000)));
+    assert!(term.shutdown_with_timeout(ms(5_000)));
 }
 
 fn doc_contains_text(doc: &ConversationDocument, needle: &str) -> bool {

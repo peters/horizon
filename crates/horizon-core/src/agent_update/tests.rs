@@ -25,10 +25,11 @@ fn the_environment_value_matches_the_whole_name() {
 #[cfg(target_os = "linux")]
 mod processes {
     use std::fs;
+    use std::io::Read;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::os::unix::process::CommandExt;
     use std::path::{Path, PathBuf};
-    use std::process::{Child, Command};
+    use std::process::{Child, Command, Stdio};
     use std::time::{Duration, Instant};
 
     use tempfile::TempDir;
@@ -42,6 +43,7 @@ mod processes {
 
     impl Drop for Agent {
         fn drop(&mut self) {
+            let _ = self.0.stdin.take();
             let _ = self.0.kill();
             let _ = self.0.wait();
         }
@@ -58,16 +60,20 @@ mod processes {
     }
 
     /// Starts `program` with launch name `name` and `PATH`, and waits until
-    /// the kernel shows the new name. A test thread that forks while another
-    /// test writes a program file can make `exec` fail with "text file busy",
-    /// so the start is tried again.
+    /// the child has finished `exec` and printed its readiness marker so
+    /// `/proc/<pid>/{comm,exe,cmdline,environ}` are all populated. A test
+    /// thread that forks while another test writes a program file can make
+    /// `exec` fail with "text file busy", so the start is tried again.
     fn start(program: &Path, name: &str, path: &Path) -> Agent {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let child = loop {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut child = loop {
             match Command::new(program)
                 .arg0(name)
-                .args(["-c", "sleep 60; :"])
+                .args(["-c", "printf R; read _"])
                 .env("PATH", search_path(path))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
                 .spawn()
             {
                 Ok(child) => break child,
@@ -77,17 +83,15 @@ mod processes {
                 Err(error) => panic!("start stand-in agent: {error}"),
             }
         };
-        let agent = Agent(child);
-        let pid = agent.0.id();
-        let expected = program.file_name().and_then(|name| name.to_str()).expect("name");
-        while fs::read_to_string(format!("/proc/{pid}/comm"))
-            .ok()
-            .is_none_or(|comm| comm.trim_end() != expected)
-        {
-            assert!(Instant::now() < deadline, "the stand-in agent never started");
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        agent
+        let mut ready = [0_u8; 1];
+        child
+            .stdout
+            .take()
+            .expect("stand-in stdout")
+            .read_exact(&mut ready)
+            .expect("the stand-in agent never started");
+        assert_eq!(&ready, b"R", "unexpected readiness marker");
+        Agent(child)
     }
 
     /// `folder` first, then the system folders, so the stand-in finds `sleep`
