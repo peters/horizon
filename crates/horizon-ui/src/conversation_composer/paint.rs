@@ -429,39 +429,49 @@ fn paint_file_tile_label(painter: &egui::Painter, rect: Rect, name: &str) {
     );
 }
 
+/// Inputs for painting the bottom control row.
+pub(super) struct ActionRowProps<'a> {
+    pub(super) agent_state: AgentState,
+    pub(super) can_submit: bool,
+    pub(super) enabled: bool,
+    pub(super) model_label: Option<&'a str>,
+    pub(super) model_clickable: bool,
+}
+
 /// Outcome of painting the bottom control row.
 pub(super) struct ActionRowResult {
     pub(super) attach_clicked: bool,
     pub(super) send_clicked: bool,
+    pub(super) model_clicked: bool,
     pub(super) stop_visible: bool,
     pub(super) primary_button_rect: Option<Rect>,
+    pub(super) model_chip_rect: Option<Rect>,
 }
 
 /// Render the bottom control row inside the composer frame.
 pub(super) fn show_action_row(
     ui: &mut Ui,
-    agent_state: AgentState,
-    can_submit: bool,
-    enabled: bool,
-    model_label: Option<&str>,
+    props: &ActionRowProps<'_>,
     actions: &mut Vec<ComposerAction>,
     insert_slash: &mut bool,
 ) -> ActionRowResult {
     let row_width = ui.available_width();
     let mut attach_clicked = false;
     let mut send_clicked = false;
+    let mut model_clicked = false;
     let mut stop_visible = false;
     let mut primary_button_rect = None;
+    let mut model_chip_rect = None;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
 
-        if paint_icon_square_button(ui, "Attach file", enabled, |painter, rect, color| {
+        if paint_icon_square_button(ui, "Attach file", props.enabled, |painter, rect, color| {
             paint_plus_icon(painter, rect.center(), 4.5, color);
         }) {
             attach_clicked = true;
         }
 
-        if paint_icon_square_button(ui, "Commands", enabled, |painter, rect, color| {
+        if paint_icon_square_button(ui, "Commands", props.enabled, |painter, rect, color| {
             let galley = painter.layout_no_wrap("/".to_owned(), FontId::monospace(13.0), color);
             painter.galley(
                 pos2(
@@ -475,10 +485,17 @@ pub(super) fn show_action_row(
             *insert_slash = true;
         }
 
-        if let Some(model) = model_label
-            && !model.is_empty()
-        {
-            paint_model_chip(ui, model, enabled);
+        let chip_label = match props.model_label.filter(|label| !label.is_empty()) {
+            Some(label) => Some(label),
+            None if props.model_clickable => Some("Model"),
+            None => None,
+        };
+        if let Some(model) = chip_label {
+            let (clicked, rect) = paint_model_chip(ui, model, props.model_clickable, props.enabled);
+            model_chip_rect = Some(rect);
+            if clicked {
+                model_clicked = true;
+            }
         }
 
         if row_width >= HINT_MIN_WIDTH {
@@ -491,15 +508,15 @@ pub(super) fn show_action_row(
         }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if agent_state == AgentState::Working {
+            if props.agent_state == AgentState::Working {
                 stop_visible = true;
-                let (clicked, rect) = paint_stop_button(ui, enabled);
+                let (clicked, rect) = paint_stop_button(ui, props.enabled);
                 primary_button_rect = Some(rect);
                 if clicked {
                     actions.push(ComposerAction::Interrupt);
                 }
             } else {
-                let (clicked, rect) = paint_send_button(ui, enabled, can_submit);
+                let (clicked, rect) = paint_send_button(ui, props.enabled, props.can_submit);
                 primary_button_rect = Some(rect);
                 if clicked {
                     send_clicked = true;
@@ -510,8 +527,10 @@ pub(super) fn show_action_row(
     ActionRowResult {
         attach_clicked,
         send_clicked,
+        model_clicked,
         stop_visible,
         primary_button_rect,
+        model_chip_rect,
     }
 }
 
@@ -545,30 +564,57 @@ fn paint_icon_square_button(
     clicked
 }
 
-fn paint_model_chip(ui: &mut Ui, label: &str, enabled: bool) {
+fn paint_model_chip(ui: &mut Ui, label: &str, clickable: bool, enabled: bool) -> (bool, Rect) {
+    let interactive = clickable && enabled;
     let color = if enabled { theme::FG_SOFT() } else { theme::FG_DIM() };
+    let extra_w = if clickable { 30.0 } else { 18.0 };
+    let max_chip_w = (ui.available_width() - SEND_WIDTH - 12.0).max(48.0);
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), color);
-    let width = galley.size().x + 30.0;
-    let (rect, response) = ui.allocate_exact_size(vec2(width, CTRL_SIZE), Sense::hover());
+    let width = (galley.size().x + extra_w).min(max_chip_w);
+    let sense = if interactive { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, CTRL_SIZE), sense);
     if ui.is_rect_visible(rect) {
+        let fill = if interactive && response.hovered() {
+            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06)
+        } else {
+            theme::PANEL_BG_ALT()
+        };
         let painter = ui.painter();
         painter.rect(
             rect,
             CornerRadius::same(CTRL_RADIUS),
-            theme::PANEL_BG_ALT(),
+            fill,
             Stroke::new(1.0, theme::BORDER_SUBTLE()),
             StrokeKind::Inside,
         );
-        painter.galley(
+        let text_right = if clickable {
+            rect.right() - 20.0
+        } else {
+            rect.right() - 8.0
+        };
+        let text_clip = Rect::from_min_max(
+            pos2(rect.left() + 8.0, rect.top()),
+            pos2(text_right.max(rect.left() + 8.0), rect.bottom()),
+        );
+        painter.with_clip_rect(ui.clip_rect().intersect(text_clip)).galley(
             pos2(rect.left() + 9.0, rect.center().y - galley.size().y * 0.5),
             galley,
             color,
         );
-        paint_down_chevron(painter, pos2(rect.right() - 12.0, rect.center().y), color);
+        if clickable {
+            paint_down_chevron(painter, pos2(rect.right() - 12.0, rect.center().y), color);
+        }
     }
-    let _ = response;
+    let clicked = interactive && response.clicked();
+    let tooltip = if clickable {
+        "Change model (/model)"
+    } else {
+        "Current model (use Terminal view to change)"
+    };
+    response.on_hover_text(tooltip);
+    (clicked, rect)
 }
 
 fn paint_send_button(ui: &mut Ui, enabled: bool, can_submit: bool) -> (bool, Rect) {

@@ -130,6 +130,282 @@ fn idle_composer_repaint_counts_match_baseline_plus_caret_blink() {
     }
 }
 
+#[test]
+fn idle_slash_popup_matches_baseline() {
+    let (baseline_frames, baseline_imm) = measure_idle_case(false, IDLE_CLAUDE_TRANSCRIPT, |_, _, _, _| {});
+    let (focused_slash_frames, focused_slash_imm) =
+        measure_idle_case(true, IDLE_CLAUDE_TRANSCRIPT, |_, ctx, app, _| {
+            let _ = frame(ctx, app, vec![Event::Text("/".to_owned())]);
+        });
+    let (unfocused_slash_frames, unfocused_slash_imm) =
+        measure_idle_case(true, IDLE_CLAUDE_TRANSCRIPT, |_, ctx, app, panel_id| {
+            let _ = frame(ctx, app, vec![Event::Text("/".to_owned())]);
+            if let Some(composer) = app.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                composer.release_focus(ctx);
+            }
+        });
+
+    eprintln!(
+        "10s slash-popup idle repaints: baseline={baseline_frames} (imm={baseline_imm}), \
+         focused_slash={focused_slash_frames} (imm={focused_slash_imm}), \
+         unfocused_slash={unfocused_slash_frames} (imm={unfocused_slash_imm})"
+    );
+
+    let max_imm = baseline_imm.saturating_add(4);
+    assert!(
+        focused_slash_imm <= max_imm,
+        "focused slash popup spun immediate repaints: {focused_slash_imm} > {max_imm}"
+    );
+    assert!(
+        unfocused_slash_imm <= max_imm,
+        "unfocused slash popup spun immediate repaints: {unfocused_slash_imm} > {max_imm}"
+    );
+    assert!(
+        unfocused_slash_frames <= baseline_frames + 4,
+        "unfocused slash popup ({unfocused_slash_frames}) must match flag-off baseline ({baseline_frames})"
+    );
+    let max_focused = baseline_frames + 22;
+    assert!(
+        focused_slash_frames <= max_focused,
+        "focused slash popup ({focused_slash_frames}) must match baseline + caret blink ({max_focused})"
+    );
+}
+
+#[test]
+fn slash_command_and_model_control_emit_exact_pty_bytes() {
+    use std::time::Instant;
+
+    use egui::{Key, Modifiers};
+    use horizon_conversation::{ComposerAction, ModelInfo, PROMPT_SUBMIT_ENTER_DELAY};
+    use horizon_core::PanelAgentState;
+
+    const CLAUDE_WITH_MODEL: &[u8] = concat!(
+        "\x1b[?2004h\r\n",
+        " ▐▛███▛█   Claude Code v2.1.337\r\n",
+        "▝▜██████▀  Opus 5.5 with medium effort · Claude Ultra\r\n",
+        " ▝▝   ▝▝   /home/demo/claude\r\n\r\n",
+        "\u{276f} Check harbour status.\r\n\r\n",
+        "\u{23fa} All clear.\r\n\r\n",
+        "────────────────────────────────────────────────────\r\n",
+        "❯ \r\n",
+        "────────────────────────────────────────────────────\r\n",
+        "  ⏵⏵ auto mode on (shift+tab to cycle)\r\n",
+    )
+    .as_bytes();
+
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    let (panel_id, captured) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        CLAUDE_WITH_MODEL,
+        [40.0, 40.0],
+        [760.0, 560.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, panel_id);
+    for _ in 0..3 {
+        let _ = frame(&ctx, &mut app, Vec::new());
+    }
+    assert_eq!(
+        app.board
+            .panel(panel_id)
+            .expect("panel")
+            .conversation()
+            .model_info()
+            .map(ModelInfo::display_label),
+        Some("Opus 5.5 · medium".to_owned())
+    );
+
+    // Type "/st" -> popup filters to "/status", first Enter picks, second Enter submits.
+    let _ = frame(&ctx, &mut app, vec![Event::Text("/st".to_owned())]);
+    let enter = Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let _ = frame(&ctx, &mut app, vec![enter.clone()]);
+    assert_eq!(
+        app.panel_render_caches
+            .conversation_composers
+            .get(&panel_id)
+            .expect("composer")
+            .draft
+            .text,
+        "/status"
+    );
+    assert!(
+        captured.lock().expect("lock").is_empty(),
+        "picking from popup must write zero PTY bytes"
+    );
+
+    let _ = frame(&ctx, &mut app, vec![enter]);
+    app.poll_delayed_composer_writes_at(
+        &ctx,
+        Instant::now() + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(50),
+    );
+    assert_eq!(
+        *captured.lock().expect("lock"),
+        vec![b"\x1b[200~/status\x1b[201~".to_vec(), b"\r".to_vec()],
+        "picked slash command must send exact bracketed paste + delayed Enter"
+    );
+
+    // Trigger OpenModelPicker -> sends exact `/model` bytes + delayed Enter.
+    captured.lock().expect("lock").clear();
+    app.execute_composer_actions(
+        &ctx,
+        panel_id,
+        vec![ComposerAction::OpenModelPicker],
+        PanelAgentState::WaitingForInput,
+    );
+    app.poll_delayed_composer_writes_at(
+        &ctx,
+        Instant::now() + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(50),
+    );
+    assert_eq!(
+        *captured.lock().expect("lock"),
+        vec![b"\x1b[200~/model\x1b[201~".to_vec(), b"\r".to_vec()],
+        "model control must send exact /model bracketed paste + delayed Enter"
+    );
+}
+
+#[test]
+fn model_switch_confirmation_and_panel_isolation_in_app() {
+    use std::time::Instant;
+
+    use horizon_conversation::ModelInfo;
+
+    const CLAUDE_WITH_BANNER: &[u8] = concat!(
+        "\x1b[?2004h\r\n",
+        " ▐▛███▛█   Claude Code v2.1.337\r\n",
+        "▝▜██████▀  Opus 5.5 with medium effort · Claude Ultra\r\n",
+        " ▝▝   ▝▝   /home/demo/claude\r\n\r\n",
+        "\u{276f} Check harbour status.\r\n\r\n",
+        "\u{23fa} All clear.\r\n\r\n",
+        "────────────────────────────────────────────────────\r\n",
+        "❯ \r\n",
+        "────────────────────────────────────────────────────\r\n",
+        "  ⏵⏵ auto mode on (shift+tab to cycle)\r\n",
+    )
+    .as_bytes();
+
+    let wait_for_model = |ctx: &egui::Context, app: &mut HorizonApp, panel_id: PanelId, expected: Option<&str>| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let _ = frame(ctx, app, Vec::new());
+            let actual = app
+                .board
+                .panel(panel_id)
+                .expect("panel")
+                .conversation()
+                .model_info()
+                .map(ModelInfo::display_label);
+            if actual.as_deref() == expected {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for model_info={expected:?}, got {actual:?}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    let (panel_id, _) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        CLAUDE_WITH_BANNER,
+        [40.0, 40.0],
+        [760.0, 560.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, panel_id);
+    wait_for_model(&ctx, &mut app, panel_id, Some("Opus 5.5 · medium"));
+
+    // Unconfirmed `/model` command drops the chip to neutral (`None`).
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes("❯ /model sonnet\r\n".as_bytes());
+    wait_for_model(&ctx, &mut app, panel_id, None);
+
+    // Real recorded confirmation line updates the chip to `Sonnet 5.5` without stale effort.
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes("  ⎿  Set model to Sonnet 5.5 and saved as your default\r\n".as_bytes());
+    wait_for_model(&ctx, &mut app, panel_id, Some("Sonnet 5.5"));
+
+    // A second panel without a banner or confirmation does not inherit panel 1's model.
+    let (other_id, _) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        IDLE_CLAUDE_TRANSCRIPT,
+        [820.0, 40.0],
+        [760.0, 560.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, other_id);
+    wait_for_model(&ctx, &mut app, other_id, None);
+    wait_for_model(&ctx, &mut app, panel_id, Some("Sonnet 5.5"));
+}
+
+#[test]
+fn slash_popup_and_model_control_write_nothing_during_permission() {
+    use horizon_conversation::{ComposerAction, PermissionPromptForm};
+    use horizon_core::PanelAgentState;
+
+    const CLAUDE_PERMISSION: &[u8] = concat!(
+        "\x1b[?2004h\r\n",
+        "\u{276f} Clean build_dir.\r\n\r\n",
+        "  Bash command\r\n\r\n",
+        "  rm -rf build_dir\r\n\r\n",
+        "  Do you want to proceed?\r\n",
+        "\u{276f} 1. Yes\r\n",
+        "  2. Yes, and don't ask again for rm commands\r\n",
+        "  3. No\r\n",
+    )
+    .as_bytes();
+
+    let (_temp, ctx, mut app) = app_with_flag(true);
+    let (perm_panel_id, perm_captured) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        CLAUDE_PERMISSION,
+        [40.0, 40.0],
+        [760.0, 560.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, perm_panel_id);
+    for _ in 0..3 {
+        let _ = frame(&ctx, &mut app, Vec::new());
+    }
+    let _ = frame(&ctx, &mut app, vec![Event::Text("/".to_owned())]);
+    assert!(
+        !app.panel_render_caches
+            .conversation_composers
+            .get(&perm_panel_id)
+            .expect("composer")
+            .slash_popup_open(),
+        "slash popup must not open while a permission prompt is open"
+    );
+    app.execute_composer_actions(
+        &ctx,
+        perm_panel_id,
+        vec![ComposerAction::OpenModelPicker],
+        PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed {
+            option_count: 3,
+            has_default: true,
+        }),
+    );
+    assert!(
+        perm_captured.lock().expect("lock").is_empty(),
+        "OpenModelPicker must write zero bytes while a permission prompt is open"
+    );
+}
+
 fn long_claude_transcript() -> String {
     let mut out = String::from("\x1b[?2004h");
     for idx in 1..=12 {

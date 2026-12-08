@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentKind, ConversationDocument};
+use horizon_conversation::{AgentKind, ConversationDocument, ModelInfo};
 use serde::{Deserialize, Serialize};
 
 use super::{Panel, PanelId, PanelKind};
@@ -200,6 +200,7 @@ pub struct ConversationSource {
     process_alive: bool,
     scroll_tracker: ConversationScrollTracker,
     current_doc: Option<Arc<ConversationDocument>>,
+    model_info: Option<ModelInfo>,
     last_submitted_generation: Option<u64>,
     pending_generation: Option<u64>,
     last_submitted_at: Option<Instant>,
@@ -238,6 +239,7 @@ impl ConversationSource {
             process_alive: false,
             scroll_tracker: ConversationScrollTracker::default(),
             current_doc: None,
+            model_info: None,
             last_submitted_generation: None,
             pending_generation: None,
             last_submitted_at: None,
@@ -311,6 +313,12 @@ impl ConversationSource {
         self.process_alive
     }
 
+    /// Current model and effort level read from the agent's status or banner.
+    #[must_use]
+    pub const fn model_info(&self) -> Option<&ModelInfo> {
+        self.model_info.as_ref()
+    }
+
     /// Latest built conversation document when the panel is eligible to display
     /// conversation view (i.e. [`Self::fallback_reason`] is `None`).
     #[must_use]
@@ -361,6 +369,7 @@ impl ConversationSource {
                         self.last_applied_seq = outcome.request_seq;
                         let is_first = self.current_doc.is_none();
                         self.current_doc = Some(outcome.document);
+                        self.model_info = outcome.model_info;
                         if is_first || outcome.changed {
                             applied_change = true;
                         }

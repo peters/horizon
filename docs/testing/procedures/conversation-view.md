@@ -220,6 +220,28 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   key, trigger a working turn and click Stop, and switch to Terminal view.
   Result: every byte matches the expected sequence and Terminal view shows the
   same session state.
+- **CV-39c** For offline command list and model control smoke without signed-in
+  agent accounts, run the candidate binary in an isolated desktop with a
+  stand-in agent script that replays a real recorded startup banner or status
+  line with a model name and effort level (for example Claude Code's
+  `c21-claude-wrapped-table.txt` banner `Opus 5.5 with medium effort · Claude Ultra`
+  and footer `⏵⏵ auto mode on (shift+tab to cycle)`) and logs every received
+  byte. Verify in both dark and light themes, at narrow panel width, and at
+  canvas zoom 0.6:
+  1. Type `/` in the composer. Result: the command list opens above the
+     composer with the recorded commands for the agent kind.
+  2. Type filter characters, press `Down` or `Up`, and press `Enter`. Result:
+     the chosen command fills the draft and zero bytes are written until the
+     next `Enter`. Press `Enter` again. Result: the byte log records the exact
+     bracketed paste and delayed `\r`.
+  3. Click the model control chip in the composer row. Result: the byte log
+     records the agent's model command and delayed `\r`. After an unconfirmed
+     model command the chip drops to the neutral `Model` control; when the
+     agent prints a recorded confirmation line (for example `Set model to
+     Sonnet 5.5 and saved as your default`), banner, or live status line, the
+     chip updates to match.
+  4. Press `Escape` while the command list is open. Result: the list closes,
+     the draft stays, and zero bytes are written.
 - **CV-39d** In Claude Code, ask for a command that needs approval, for
   example the removal of a build directory. When the agent asks for permission,
   type text in the composer and press `Enter`. Result: the draft stays, the

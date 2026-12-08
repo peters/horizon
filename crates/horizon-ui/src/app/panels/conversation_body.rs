@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use egui::{Align, Layout, PointerButton, Rect, Ui, UiBuilder, pos2};
-use horizon_conversation::{ComposerAction, ConversationDocument};
+use horizon_conversation::{ComposerAction, ConversationDocument, ModelInfo};
 use horizon_core::conversation_assets::{ConversationImageWorker, panel_conversation_asset_roots};
 use horizon_core::{
     ConversationWorker, Panel, PanelAgentState, PanelId, PanelView, RepaintHook, active_question, derive_agent_state,
@@ -301,13 +301,16 @@ pub(super) fn show_conversation_body(
     let id_salt = format!("panel_{}", panel.id.0);
     let composer_kbd_id = ui.make_persistent_id((&id_salt, "conversation_composer_input"));
     let composer_wanted_focus = composer.wants_focus();
+    let model_label = panel.conversation().model_info().map(ModelInfo::display_label);
     let composer_props = ComposerProps {
         id_salt: &id_salt,
+        agent_kind: panel.kind.conversation_agent_kind(),
         agent_state: agent_state.composer_agent_state(),
+        slash_popup_allowed: agent_state.allows_slash_popup(),
         live_agent: agent_state.is_live(),
         active: is_focused && interactive,
         placeholder: None,
-        model_label: None,
+        model_label: model_label.as_deref(),
         question: question.as_ref(),
         pasted_image: None,
         file_drop_hovered,
@@ -333,7 +336,7 @@ pub(super) fn show_conversation_body(
                 .max_rect(composer_inner_rect)
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
-                ui.set_clip_rect(ui.clip_rect().intersect(composer_outer_rect));
+                ui.set_clip_rect(ui.clip_rect().intersect(body_rect));
                 conversation_composer::show(ui, composer, &composer_props)
             },
         )
