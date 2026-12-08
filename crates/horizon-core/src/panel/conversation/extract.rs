@@ -14,7 +14,7 @@ use alacritty_terminal::term::cell::{Flags as CellFlags, Hyperlink};
 use alacritty_terminal::vte::ansi::Color;
 use horizon_conversation::reader::{CellAttributes, ReaderLimits, TerminalCell, TerminalLine, TerminalLines};
 
-use super::grid_copy::copy_bounded_grid_from_term;
+use super::grid_copy::{RawGridCopy, copy_bounded_grid_from_term};
 use super::scroll_tracker::{CachedRow, ConversationScrollTracker};
 use crate::terminal::{Terminal, map_cell_attributes, map_cell_color};
 
@@ -274,6 +274,9 @@ impl LogicalLineAccumulator {
 /// then resolve scroll tracking and reflow anchors outside the lock.
 #[must_use]
 pub fn extract_grid_snapshot(terminal: &Terminal, tracker: &mut ConversationScrollTracker) -> GridSnapshot {
+    if terminal.is_synced_mirror_alt_screen() {
+        return tracker.finish_snapshot(RawGridCopy::alternate_screen());
+    }
     let raw = terminal.with_term_lock(|term| copy_bounded_grid_from_term(term, tracker));
     tracker.finish_snapshot(raw)
 }

@@ -5,6 +5,7 @@ mod ssh_state;
 pub(crate) mod termination;
 mod work_resume;
 
+pub use conversation::PanelView;
 pub use ssh_state::SshConnectionEnd;
 
 use std::borrow::Cow;
@@ -125,7 +126,7 @@ const AGENT_PANEL_SCROLLBACK_LIMIT: usize = PANEL_SCROLLBACK_LIMIT;
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct PanelId(pub u64);
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, serde::Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PanelKind {
     #[default]
@@ -218,6 +219,9 @@ pub struct PanelOptions {
     pub rows: u16,
     pub cols: u16,
     pub kind: PanelKind,
+    /// Explicit view choice for an agent panel; `None` uses the default for the
+    /// panel kind and feature flag.
+    pub view: Option<PanelView>,
     pub resume: PanelResume,
     pub work_resume: ResumePolicy,
     pub position: Option<[f32; 2]>,
@@ -276,6 +280,7 @@ impl Default for PanelOptions {
             rows: 24,
             cols: 80,
             kind: PanelKind::default(),
+            view: None,
             resume: PanelResume::default(),
             work_resume: ResumePolicy::default(),
             position: None,
@@ -385,6 +390,8 @@ pub struct Panel {
     starting: bool,
     /// Per-panel conversation source updated asynchronously on a background worker.
     conversation: conversation::ConversationSource,
+    /// Explicit view override chosen by the user for this panel, if any.
+    pub(super) view_override: Option<PanelView>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -612,6 +619,7 @@ impl Panel {
             ssh_end: None,
             starting: false,
             conversation: conversation::ConversationSource::new(id, kind),
+            view_override: None,
         }
     }
 
@@ -1039,6 +1047,7 @@ mod tests {
             ssh_end: None,
             starting: false,
             conversation: super::conversation::ConversationSource::new(PanelId(1), PanelKind::Device),
+            view_override: None,
         }
     }
 

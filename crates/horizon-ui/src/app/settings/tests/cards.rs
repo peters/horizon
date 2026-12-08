@@ -103,6 +103,89 @@ fn shortcuts_cards_edit_binding_show_conflict_and_built_in_rows() {
 }
 
 #[test]
+fn toggle_conversation_view_shortcut_is_hidden_when_flag_off_and_refuses_duplicates_when_on() {
+    let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
+    app.initial_pan_done = true;
+    app.root_viewport_stabilizer = None;
+    let viewport = [2200.0_f32, 1400.0];
+
+    // Flag off: Toggle Conversation View is absent from Settings > Shortcuts.
+    app.toggle_settings();
+    if let Some(editor) = app.settings.as_mut() {
+        editor.active_tab = SettingsTab::Shortcuts;
+    }
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let flag_off_output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert!(
+        find_text(&flag_off_output, "Toggle Conversation View").is_none(),
+        "Toggle Conversation View row must not show when conversation_view flag is off"
+    );
+
+    // Enable the flag and customize another shortcut first.
+    let mut cfg = app.template_config.clone();
+    cfg.features.conversation_view = true;
+    cfg.shortcuts.new_terminal = "Ctrl+Shift+T".to_string();
+    app.apply_runtime_config(&cfg);
+    if let Some(editor) = app.settings.as_mut() {
+        editor.editing_config = Some(cfg.clone());
+        editor.buffer = cfg.to_yaml().expect("valid yaml");
+        editor.original = editor.buffer.clone();
+    }
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let flag_on_output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert!(
+        find_text(&flag_on_output, "Toggle Conversation View").is_some(),
+        "Toggle Conversation View row must show when conversation_view flag is on"
+    );
+    assert!(
+        painted_texts(&flag_on_output)
+            .iter()
+            .all(|(text, _)| !text.contains("shortcut cannot be empty")),
+        "unbound Toggle Conversation View must not show a validation error"
+    );
+
+    // Binding Toggle Conversation View to a key another action uses is refused with the
+    // existing duplicate message and leaves every other shortcut intact.
+    if let Some(editor) = app.settings.as_mut()
+        && let Some(editing) = editor.editing_config.as_mut()
+    {
+        editing.shortcuts.toggle_conversation_view = "Ctrl+Shift+T".to_string();
+        editor.buffer = editing.to_yaml().expect("yaml");
+    }
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let conflict_output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let conflict_err = app
+        .settings
+        .as_ref()
+        .and_then(|e| e.editing_config())
+        .and_then(|c| c.shortcuts.resolve().err())
+        .expect("duplicate binding must fail resolve");
+    let horizon_core::Error::Config(expected_msg) = conflict_err else {
+        panic!("expected Config error");
+    };
+    assert!(
+        expected_msg.contains("duplicate shortcut"),
+        "expected duplicate shortcut message, got {expected_msg:?}"
+    );
+    assert!(
+        painted_texts(&conflict_output)
+            .iter()
+            .any(|(text, _)| text.contains(&expected_msg)),
+        "conflict error {expected_msg:?} must render on screen"
+    );
+
+    // Saving refuses the invalid config and keeps every existing shortcut untouched.
+    app.save_settings();
+    assert_eq!(app.template_config.shortcuts.new_terminal, "Ctrl+Shift+T");
+    assert!(app.template_config.shortcuts.toggle_conversation_view.is_empty());
+    assert_eq!(
+        app.shortcuts.new_terminal,
+        horizon_core::ShortcutBinding::parse("Ctrl+Shift+T").expect("valid shortcut")
+    );
+    assert_eq!(app.shortcuts.toggle_conversation_view, None);
+}
+
+#[test]
 fn presets_card_supports_add_rename_kind_change_and_delete() {
     let (_temp, ctx, mut app) = test_app_with_startup(ephemeral());
     app.initial_pan_done = true;

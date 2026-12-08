@@ -2,7 +2,7 @@ use std::mem;
 
 use alacritty_terminal::term::TermMode;
 use egui::{Context, Event, Key, Modifiers, Rect, Vec2};
-use horizon_core::{Panel, PanelId, WorkspaceId};
+use horizon_core::{PanelId, PanelView, WorkspaceId};
 
 use super::super::super::input::{GridPoint, TerminalInputEvent, WheelAction, terminal_input_events, wheel_action};
 use super::super::canvas_drag::canvas_drag_delta;
@@ -551,13 +551,15 @@ impl HorizonApp {
         cell_size: Vec2,
         pending: &mut Option<(PanelId, usize)>,
     ) -> bool {
-        let Some(terminal) = self
-            .board
-            .panels
-            .iter()
-            .find(|candidate| candidate.id == panel)
-            .and_then(Panel::terminal)
-        else {
+        let Some(candidate) = self.board.panels.iter().find(|candidate| candidate.id == panel) else {
+            return false;
+        };
+        if candidate.effective_view(self.template_config.features.conversation_view) == PanelView::Conversation
+            && candidate.conversation().current().is_some()
+        {
+            return false;
+        }
+        let Some(terminal) = candidate.terminal() else {
             return false;
         };
         let mode = terminal.mode();

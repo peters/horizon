@@ -96,7 +96,11 @@ impl HorizonApp {
         restart_seed_panels: Vec<String>,
     ) -> Self {
         let shortcuts = resolve_shortcuts(config);
-        let action_commands_cache = command_registry::action_commands(&shortcuts, util::primary_shortcut_label());
+        let action_commands_cache = command_registry::action_commands(
+            &shortcuts,
+            util::primary_shortcut_label(),
+            config.features.conversation_view,
+        );
         pin_chrome_to_native_display_scale(egui_ctx);
         egui_ctx.set_fonts(configure_fonts());
         let mut board = Board::new();
@@ -250,7 +254,7 @@ impl HorizonApp {
             transcript_deletes: super::transcript_deletes::PendingTranscriptDeletes::default(),
             keep_running: super::keep_running::KeepRunning::default(),
             window_wake: super::keep_running::WindowWakeWorker::default(),
-            pending_close_workspace_panels: None, restart_drain: None, restart_wake: None, restart_seed_wake: None, agent_updates: AgentUpdateRestarts::default(),
+            pending_close_workspace_panels: None, restart_drain: None, restart_wake: None, restart_seed_wake: None, agent_updates: AgentUpdateRestarts::default(), conversation_worker: horizon_core::ConversationWorker::new(), conversation_repaint_hook: None,
         }
     }
 }

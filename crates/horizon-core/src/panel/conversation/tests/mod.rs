@@ -392,3 +392,108 @@ fn all_conversation_fixtures_match_through_real_60x50_terminal() {
     );
     assert_eq!(checked, entries.len(), "must verify every manifest fixture at 60 cols");
 }
+
+#[test]
+fn panel_view_defaults_and_toggles_by_kind_and_flag() {
+    use crate::panel::{Panel, PanelContent, PanelId, PanelKind, PanelView};
+    use crate::workspace::WorkspaceId;
+
+    let agent_kinds = [
+        PanelKind::Claude,
+        PanelKind::Codex,
+        PanelKind::OpenCode,
+        PanelKind::Agy,
+        PanelKind::KiloCode,
+        PanelKind::Pi,
+        PanelKind::Grok,
+    ];
+    for kind in agent_kinds {
+        let mut panel = Panel::from_content(
+            PanelId(1),
+            WorkspaceId(1),
+            kind,
+            PanelContent::Terminal(Terminal::new_static(24, 80, 1000, false, b"", false)),
+        );
+        assert_eq!(panel.view_override(), None);
+        assert_eq!(panel.effective_view(false), PanelView::Terminal);
+        assert_eq!(panel.effective_view(true), PanelView::Conversation);
+        assert_eq!(panel.toggle_view(false), None);
+        assert_eq!(panel.toggle_view(true), Some(PanelView::Terminal));
+        assert_eq!(panel.view_override(), Some(PanelView::Terminal));
+        assert_eq!(panel.effective_view(true), PanelView::Terminal);
+        assert_eq!(panel.toggle_view(true), Some(PanelView::Conversation));
+        assert_eq!(panel.effective_view(true), PanelView::Conversation);
+        assert_eq!(panel.effective_view(false), PanelView::Terminal);
+    }
+
+    let non_agent_kinds = [
+        PanelKind::Shell,
+        PanelKind::Ssh,
+        PanelKind::Command,
+        PanelKind::Browser,
+        PanelKind::Device,
+    ];
+    for kind in non_agent_kinds {
+        let mut panel = Panel::from_content(
+            PanelId(2),
+            WorkspaceId(1),
+            kind,
+            PanelContent::Terminal(Terminal::new_static(24, 80, 1000, false, b"", false)),
+        );
+        assert_eq!(panel.effective_view(false), PanelView::Terminal);
+        assert_eq!(panel.effective_view(true), PanelView::Terminal);
+        assert!(!panel.set_view(PanelView::Conversation));
+        assert_eq!(panel.toggle_view(true), None);
+        assert_eq!(panel.view_override(), None);
+    }
+}
+
+#[test]
+fn runtime_state_round_trips_panel_view_and_migrates_legacy_snapshots() {
+    use crate::panel::{PanelKind, PanelView};
+    use crate::runtime_state::{PanelState, RuntimeState, WorkspaceState};
+
+    let legacy_yaml = r"
+version: 3
+workspaces:
+  - local_id: ws-1
+    name: tide-pool
+    panels:
+      - local_id: p-1
+        name: Claude Code
+        kind: claude
+        rows: 24
+        cols: 80
+";
+    let legacy = RuntimeState::from_yaml(legacy_yaml).expect("legacy snapshot parses");
+    assert_eq!(legacy.workspaces[0].panels[0].view, None);
+
+    let state = RuntimeState {
+        workspaces: vec![WorkspaceState {
+            local_id: "ws-1".to_string(),
+            name: "tide-pool".to_string(),
+            panels: vec![
+                PanelState {
+                    local_id: "p-term".to_string(),
+                    name: "Claude Code".to_string(),
+                    kind: PanelKind::Claude,
+                    view: Some(PanelView::Terminal),
+                    ..PanelState::default()
+                },
+                PanelState {
+                    local_id: "p-conv".to_string(),
+                    name: "Codex".to_string(),
+                    kind: PanelKind::Codex,
+                    view: Some(PanelView::Conversation),
+                    ..PanelState::default()
+                },
+            ],
+            ..WorkspaceState::default()
+        }],
+        ..RuntimeState::default()
+    };
+    let yaml = state.to_yaml().expect("serialize");
+    let reloaded = RuntimeState::from_yaml(&yaml).expect("deserialize");
+    assert_eq!(reloaded.workspaces[0].panels[0].view, Some(PanelView::Terminal));
+    assert_eq!(reloaded.workspaces[0].panels[1].view, Some(PanelView::Conversation));
+}

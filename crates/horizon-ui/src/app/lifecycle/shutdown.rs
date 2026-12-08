@@ -30,6 +30,7 @@ impl HorizonApp {
     pub(in crate::app) fn begin_shutdown(&mut self) {
         self.machine_forwards.begin_stop();
         self.machine_watch.begin_stop();
+        self.conversation_worker.shutdown();
         self.panel_starts.clear();
         self.panel_restarts.clear();
         #[cfg(target_os = "linux")]

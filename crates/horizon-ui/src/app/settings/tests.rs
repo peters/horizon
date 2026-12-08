@@ -784,6 +784,13 @@ fn moved_settings_in_workspaces_agents_and_general_write_config_fields() {
     let _ = window_frame(&ctx, &mut app, viewport, click_at(keep_sw));
     let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
     assert_eq!(app.template_config.features.keep_agents_through_restart, !initial_keep);
+
+    let initial_conv = app.template_config.features.conversation_view;
+    let output = window_frame(&ctx, &mut app, viewport, Vec::new());
+    let conv_sw = find_switch_near_label(&output, "Conversation view for agent panels");
+    let _ = window_frame(&ctx, &mut app, viewport, click_at(conv_sw));
+    let _ = window_frame(&ctx, &mut app, viewport, Vec::new());
+    assert_eq!(app.template_config.features.conversation_view, !initial_conv);
 }
 
 #[test]

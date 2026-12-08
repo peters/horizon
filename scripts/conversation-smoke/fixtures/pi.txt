@@ -1,0 +1,23 @@
+\x1b[0;48;5;23m                                                                \x1b[0m
+\x1b[0;48;5;23m \x1b[0;38;5;254;48;5;23mCheck notes.txt and summarize the harbour tide schedule.\x1b[0;48;5;23m       \x1b[0m
+\x1b[0;48;5;23m                                                                \x1b[0m
+
+\x1b[0;48;5;23m                                                                \x1b[0m
+\x1b[0;48;5;23m \x1b[0;38;5;254;48;5;23mread\x1b[0;48;5;23m \x1b[0;38;5;140;48;5;23mnotes.txt\x1b[0;48;5;23m                                                 \x1b[0m
+\x1b[0;48;5;23m                                                                \x1b[0m
+\x1b[0;48;5;23m \x1b[0;38;5;145;48;5;23mHarbour tide schedule verified.\x1b[0;48;5;23m                                \x1b[0m
+\x1b[0;48;5;23m                                                                \x1b[0m
+
+ The harbour tide schedule is verified for Oslo.
+
+ ┌─────────┬────────┐
+ │ Tide    │ Height │
+ ├─────────┼────────┤
+ │ High    │ 71 cm  │
+ ├─────────┼────────┤
+ │ Low     │ 23 cm  │
+ └─────────┴────────┘
+
+ \x1b[0;38;5;145m│ Handle with care.\x1b[0m
+
+• Working (3s • esc to interrupt)

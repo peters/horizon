@@ -36,6 +36,7 @@ impl HorizonApp {
             ui.style_mut().visuals = theme::visuals_of(self.resolved_theme);
             self.theme_applied = true;
             self.panel_render_caches.terminal_grid_cache.clear();
+            self.panel_render_caches.view_toggle_galleys.invalidate();
             self.canvas_grid_cache = CanvasGridCache::default();
             self.canvas_backdrop_cache.forget();
             for detached in self.detached_workspaces.values_mut() {
@@ -258,10 +259,14 @@ impl HorizonApp {
                 continue;
             }
             self.attention.cancel_restart(panel_id);
+            if let Some(panel) = self.board.panel_mut(panel_id) {
+                panel.conversation_mut().close(&self.conversation_worker);
+            }
             self.close_panel(panel_id);
             self.panel_screen_rects.remove(&panel_id);
             self.terminal_body_screen_rects.remove(&panel_id);
             self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
+            self.panel_render_caches.conversation_views.remove(&panel_id);
             self.panel_render_caches.browser_ui_state.remove(&panel_id);
             self.panel_render_caches.device_ui_state.remove(&panel_id);
             if self.renaming_panel == Some(panel_id) {

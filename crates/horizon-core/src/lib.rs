@@ -95,7 +95,7 @@ pub use panel::conversation::{
 };
 pub use panel::{
     CloudWait, DEFAULT_PANEL_SIZE, NAMED_SECRETS_LATE_LINE, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId,
-    PanelKind, PanelLayout, PanelOptions, PanelRestart, PanelResume, PanelStart, RestartRequest,
+    PanelKind, PanelLayout, PanelOptions, PanelRestart, PanelResume, PanelStart, PanelView, RestartRequest,
     SYNC_PLACEHOLDER_MESSAGE, SshConnectionEnd, StartRequest, SyncPlaceholderState, bounded_terminal_grid,
     browser_actor, prepare_panel_restart, prepare_panel_start, receives_named_secrets,
 };

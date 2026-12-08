@@ -57,11 +57,17 @@ impl VirtualListState {
     }
 
     #[must_use]
+    pub const fn has_pending_scroll(&self) -> bool {
+        self.pending_scroll_to_bottom || self.pending_scroll_offset.is_some()
+    }
+
+    #[must_use]
     pub const fn total_height(&self) -> f32 {
         self.total_height
     }
 
     #[must_use]
+    #[allow(dead_code)]
     pub const fn scroll_offset_y(&self) -> f32 {
         self.scroll_offset_y
     }
@@ -79,6 +85,7 @@ impl VirtualListState {
     }
 
     /// Explicitly set the vertical scroll offset (used by tests or programmatic jumps).
+    #[allow(dead_code)]
     pub fn set_scroll_offset_y(&mut self, offset: f32) {
         let clamped = offset.max(0.0);
         self.follow_tail = false;
@@ -106,6 +113,17 @@ impl VirtualListState {
 
         let prev_total = self.total_height;
         let prev_len = self.slots.len();
+        let anchor_before_resize = if geometry_changed && !self.follow_tail && !self.slots.is_empty() {
+            let idx = self
+                .slots
+                .partition_point(|slot| slot.y_start + slot.height <= self.scroll_offset_y)
+                .min(self.slots.len() - 1);
+            let slot = self.slots[idx];
+            let within = (self.scroll_offset_y - slot.y_start).clamp(0.0, slot.height);
+            Some((slot.id, within))
+        } else {
+            None
+        };
 
         let previous: HashMap<BlockId, BlockSlot> = if geometry_changed {
             HashMap::new()
@@ -144,8 +162,12 @@ impl VirtualListState {
         self.recompute_offsets(metrics.block_gap);
 
         let grew = self.slots.len() > prev_len || self.total_height > prev_total + 0.5 || tail_changed;
-        if self.follow_tail && grew {
+        if self.follow_tail && (grew || geometry_changed) {
             self.pending_scroll_to_bottom = true;
+        } else if let Some((anchor_id, within)) = anchor_before_resize
+            && let Some(slot) = self.slots.iter().find(|slot| slot.id == anchor_id)
+        {
+            self.pending_scroll_offset = Some((slot.y_start + within.min(slot.height)).max(0.0));
         }
     }
 
@@ -204,16 +226,17 @@ impl VirtualListState {
     }
 
     /// Return the scroll offset override to pass into `ScrollArea::vertical_scroll_offset` this frame.
-    pub fn take_scroll_override(&mut self, viewport_height: f32) -> Option<f32> {
+    pub fn take_scroll_override(&mut self, viewport_height: f32, content_pad_y: f32) -> Option<f32> {
+        let content_height = self.total_height + content_pad_y;
         if self.pending_scroll_to_bottom {
             self.pending_scroll_to_bottom = false;
             self.pending_scroll_offset = None;
-            let max_scroll = (self.total_height - viewport_height).max(0.0);
+            let max_scroll = (content_height - viewport_height).max(0.0);
             self.scroll_offset_y = max_scroll;
             return Some(max_scroll);
         }
         if let Some(offset) = self.pending_scroll_offset.take() {
-            let max_scroll = (self.total_height - viewport_height).max(0.0);
+            let max_scroll = (content_height - viewport_height).max(0.0);
             let clamped = offset.clamp(0.0, max_scroll);
             self.scroll_offset_y = clamped;
             return Some(clamped);
@@ -225,19 +248,26 @@ impl VirtualListState {
     pub fn finish_scroll_frame(
         &mut self,
         actual_scroll_y: f32,
+        actual_content_height: f32,
         viewport_height: f32,
+        content_pad_y: f32,
         above_height_delta: f32,
         tail_threshold: f32,
     ) {
-        let max_scroll = (self.total_height - viewport_height).max(0.0);
+        let max_scroll = (self.total_height + content_pad_y - viewport_height).max(0.0);
+        let actual_max_scroll = (actual_content_height - viewport_height).max(0.0);
         let prev_scroll = self.scroll_offset_y;
 
-        if max_scroll <= tail_threshold || actual_scroll_y + tail_threshold >= max_scroll {
+        if max_scroll <= 1.0 || actual_scroll_y + tail_threshold >= max_scroll {
             self.follow_tail = true;
         } else if actual_scroll_y + 1.0 < prev_scroll
             || (actual_scroll_y + tail_threshold < max_scroll && !self.pending_scroll_to_bottom)
         {
             self.follow_tail = false;
+        }
+
+        if self.follow_tail && actual_max_scroll > 1.0 && actual_scroll_y + 1.0 < actual_max_scroll {
+            self.pending_scroll_to_bottom = true;
         }
 
         self.scroll_offset_y = actual_scroll_y;

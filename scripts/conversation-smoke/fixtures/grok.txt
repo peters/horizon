@@ -1,0 +1,24 @@
+❯ Describe the harbour parcel and read notes.txt.
+
+┃ ◆ Read notes.txt
+┃   \x1b[32mHandle with care. Keep dry.\x1b[0m
+
+The harbour parcel is checked and ready for coastal delivery.
+
+\x1b[2m│\x1b[0m Handle with care.
+\x1b[2m│\x1b[0m Keep it dry.
+
+┌─────────┬───────┐
+│ Field   │ Value │
+├─────────┼───────┤
+│ State   │ Ready │
+├─────────┼───────┤
+│ Harbour │ Oslo  │
+└─────────┴───────┘
+
+• Working (5s • esc to interrupt)
+
+────────────────────────────────────────────────────────────────
+❯\x20
+────────────────────────────────────────────────────────────────
+  ? for shortcuts · ⇣ 1.2k tokens

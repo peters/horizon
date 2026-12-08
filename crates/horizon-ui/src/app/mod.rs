@@ -226,9 +226,11 @@ pub struct PanelRenderCaches {
     pending_device_reveal: Option<device_requests::PendingDeviceReveal>,
     awaiting_device_reveals: Vec<device_reveal_wait::AwaitingDeviceReveal>,
     pub(crate) terminal_grid_cache: HashMap<PanelId, TerminalGridCache>,
+    pub(crate) conversation_views: HashMap<PanelId, crate::conversation_view::ConversationView>,
     pub(crate) browser_ui_state: HashMap<PanelId, crate::browser_widget::BrowserUiState>,
     pub(crate) device_ui_state: HashMap<PanelId, crate::device_widget::DeviceUiState>,
     pub(in crate::app) brief_galleys: panels::PanelBriefGalleyCache,
+    pub(in crate::app) view_toggle_galleys: panel_chrome::ViewToggleGalleyCache,
 }
 
 #[allow(clippy::struct_excessive_bools)]
@@ -387,6 +389,10 @@ pub struct HorizonApp {
     pending_prompt_submits: Vec<(PanelId, Instant, Vec<u8>)>,
     /// The restarts of idle agent panels whose agent program was updated.
     agent_updates: agent_updates::AgentUpdateRestarts,
+    /// Shared background worker for conversation document builds (starts lazily on first request).
+    conversation_worker: horizon_core::ConversationWorker,
+    /// Cached repaint hook handed to panel conversation sources so new documents wake the UI.
+    conversation_repaint_hook: Option<horizon_core::RepaintHook>,
 }
 
 fn resolve_shortcuts(config: &Config) -> AppShortcuts {
