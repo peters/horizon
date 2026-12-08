@@ -10,7 +10,8 @@ pub mod history;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{AssetRef, DocumentLimits};
+use crate::reader::RawQuestionState;
+use crate::{AssetRef, DocumentLimits, Question};
 
 pub use bytes::{
     BRACKETED_PASTE_END, BRACKETED_PASTE_START, DelayedWrite, PROMPT_SUBMIT_ENTER_DELAY, SUBMIT_ENTER_BYTES,
@@ -53,6 +54,158 @@ pub enum ComposerError {
     AgentBusy,
     #[error("this agent ended")]
     AgentExited,
+    #[error("a full-screen program is active in the terminal; switch to Terminal to interact")]
+    AlternateScreenActive,
+    #[error("this question card does not accept typed text; choose an option or switch to Terminal")]
+    QuestionRequiresChoice,
+    #[error("terminal state changed before Enter was sent; check the terminal before retrying")]
+    SubmitStateChanged,
+}
+
+/// Exact parsed form of an active interactive question card, proving which key
+/// sequences the agent accepts in that state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum QuestionCardForm {
+    /// Single-select choice list with `option_count` numbered choices (`1..=option_count`).
+    /// `free_text_option` is the 1-based option number of the `"Type something"`
+    /// entry when the reader proved one exists; `None` when no free-text row exists.
+    SingleSelect {
+        option_count: usize,
+        free_text_option: Option<usize>,
+        tab_count: usize,
+    },
+    /// Multi-select checkbox list with `option_count` numbered choices (`1..=option_count`).
+    MultiSelect {
+        option_count: usize,
+        free_text_option: Option<usize>,
+        tab_count: usize,
+    },
+    /// Review-your-answers confirmation card (`Submit answers` / `Cancel`).
+    /// Never has a free-text entry.
+    Review { option_count: usize, tab_count: usize },
+    /// Unparsed fallback question card (no parsed options, no free-text entry).
+    Fallback,
+}
+
+impl QuestionCardForm {
+    /// Classify a reader [`RawQuestionState`], preserving the exact
+    /// `other_option_number` reported by the reader.
+    #[must_use]
+    pub fn from_raw(raw: &RawQuestionState) -> Self {
+        match raw {
+            RawQuestionState::Fallback { .. } => Self::Fallback,
+            RawQuestionState::Parsed(form) => {
+                if form.options.is_empty() {
+                    return Self::Fallback;
+                }
+                if let Some(review) = &form.review {
+                    return Self::Review {
+                        option_count: form.options.len(),
+                        tab_count: form.tabs.len().max(review.tabs.len()),
+                    };
+                }
+                if form.is_multi_select {
+                    Self::MultiSelect {
+                        option_count: form.options.len(),
+                        free_text_option: form.other_option_number,
+                        tab_count: form.tabs.len(),
+                    }
+                } else {
+                    Self::SingleSelect {
+                        option_count: form.options.len(),
+                        free_text_option: form.other_option_number,
+                        tab_count: form.tabs.len(),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Classify a bounded model [`Question`] into its exact card form.
+    #[must_use]
+    pub fn from_question(question: &Question) -> Self {
+        if question.options.is_empty() {
+            return Self::Fallback;
+        }
+        if !question.review.is_empty() {
+            return Self::Review {
+                option_count: question.options.len(),
+                tab_count: question.tabs.len(),
+            };
+        }
+        let free_text_option = question
+            .allow_free_text
+            .then(|| question.options.len().saturating_add(1));
+        if question.multi_select {
+            Self::MultiSelect {
+                option_count: question.options.len(),
+                free_text_option,
+                tab_count: question.tabs.len(),
+            }
+        } else {
+            Self::SingleSelect {
+                option_count: question.options.len(),
+                free_text_option,
+                tab_count: question.tabs.len(),
+            }
+        }
+    }
+
+    /// ASCII digit byte (`b'1'..=b'9'`) that opens this card's free-text
+    /// `"Type something"` entry, or `None` when the card has no reachable
+    /// single-digit free-text entry.
+    #[must_use]
+    pub const fn free_text_digit(self) -> Option<u8> {
+        match self {
+            Self::SingleSelect { free_text_option, .. } | Self::MultiSelect { free_text_option, .. } => {
+                match free_text_option {
+                    Some(n) => digit_byte_for_one_based(n),
+                    None => None,
+                }
+            }
+            Self::Review { .. } | Self::Fallback => None,
+        }
+    }
+
+    /// Whether this question card accepts a typed free-text submission from
+    /// the composer.
+    #[must_use]
+    pub const fn accepts_free_text(self) -> bool {
+        self.free_text_digit().is_some()
+    }
+
+    /// ASCII digit byte (`b'1'..=b'9'`) that selects or toggles zero-based
+    /// `option`, or `None` when `option` is out of range or unreachable.
+    #[must_use]
+    pub const fn option_digit(self, option: usize) -> Option<u8> {
+        match self {
+            Self::SingleSelect { option_count, .. }
+            | Self::MultiSelect { option_count, .. }
+            | Self::Review { option_count, .. } => {
+                if option < option_count {
+                    digit_byte_for_one_based(option.saturating_add(1))
+                } else {
+                    None
+                }
+            }
+            Self::Fallback => None,
+        }
+    }
+}
+
+const fn digit_byte_for_one_based(n: usize) -> Option<u8> {
+    match n {
+        1 => Some(b'1'),
+        2 => Some(b'2'),
+        3 => Some(b'3'),
+        4 => Some(b'4'),
+        5 => Some(b'5'),
+        6 => Some(b'6'),
+        7 => Some(b'7'),
+        8 => Some(b'8'),
+        9 => Some(b'9'),
+        _ => None,
+    }
 }
 
 /// Return the longest valid UTF-8 prefix of `text` whose byte length is at most

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use egui::{Align, Layout, PointerButton, Rect, Ui, UiBuilder, pos2};
-use horizon_conversation::{ComposerAction, Question};
+use horizon_conversation::ComposerAction;
 use horizon_core::{ConversationWorker, Panel, PanelAgentState, RepaintHook, active_question, derive_agent_state};
 
 use crate::conversation_composer::{self, ComposerProps, ComposerWidgetState};
@@ -37,7 +37,6 @@ pub(super) enum ConversationBodyOutcome {
         clicked: bool,
         composer_actions: Vec<ComposerAction>,
         agent_state: PanelAgentState,
-        active_question: Option<Question>,
     },
 }
 
@@ -219,7 +218,6 @@ pub(super) fn show_conversation_body(
         clicked,
         composer_actions: composer_output.actions,
         agent_state,
-        active_question: question,
     }
 }
 

@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use egui::{Color32, ColorImage, Event, FullOutput, Key, Modifiers, PointerButton, Pos2, Rect};
+use egui::{Color32, ColorImage, Event, FullOutput, Key, Modifiers, PointerButton, Pos2, Rect, os::OperatingSystem};
 use horizon_conversation::PROMPT_SUBMIT_ENTER_DELAY;
 use horizon_core::{Panel, PanelContent, PanelId, PanelKind, PanelView, RuntimeState, StartupDecision, Terminal};
 
@@ -37,6 +37,8 @@ const QUESTION_MULTI_FIXTURE: &str =
     include_str!("../../../../horizon-conversation/tests/fixtures/terminal/q3-multi-select.txt");
 const QUESTION_REVIEW_FIXTURE: &str =
     include_str!("../../../../horizon-conversation/tests/fixtures/terminal/q7-review.txt");
+const QUESTION_FALLBACK_FIXTURE: &str =
+    include_str!("../../../../horizon-conversation/tests/fixtures/terminal/q5-cut-in-middle.txt");
 
 type CapturedWrites = Arc<Mutex<Vec<Vec<u8>>>>;
 
@@ -324,13 +326,45 @@ fn send_while_working_keeps_draft_with_reason_and_stop_sends_interrupt() {
     let _ = frame(&ctx, &mut app, Vec::new());
 
     // Real Event::Copy with Ctrl modifier on Linux forwards Ctrl+C (0x03).
+    ctx.set_os(OperatingSystem::Nix);
+    let linux_ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+    let _ = frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::ModifiersChanged(linux_ctrl),
+            Event::Copy,
+            key_release(Key::C, linux_ctrl),
+            Event::ModifiersChanged(Modifiers::NONE),
+        ],
+    );
+    assert_eq!(take_writes(&writes), vec![b"\x03".to_vec()]);
+
+    // On macOS, Cmd+C produces Event::Copy (must NOT interrupt), while Ctrl+C arrives as Key::C + CTRL.
+    ctx.set_os(OperatingSystem::Mac);
+    let mac_cmd = Modifiers::MAC_CMD | Modifiers::COMMAND;
+    let _ = frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::ModifiersChanged(mac_cmd),
+            Event::Copy,
+            key_release(Key::C, mac_cmd),
+            Event::ModifiersChanged(Modifiers::NONE),
+        ],
+    );
+    assert!(
+        take_writes(&writes).is_empty(),
+        "Cmd+C on macOS must stay clipboard copy and never interrupt"
+    );
     let _ = frame(
         &ctx,
         &mut app,
         vec![
             Event::ModifiersChanged(Modifiers::CTRL),
-            Event::Copy,
+            key_press(Key::C, Modifiers::CTRL),
             key_release(Key::C, Modifiers::CTRL),
+            Event::ModifiersChanged(Modifiers::NONE),
         ],
     );
     assert_eq!(take_writes(&writes), vec![b"\x03".to_vec()]);
@@ -680,4 +714,185 @@ fn typing_latency_key_event_to_pty_write_is_fast_and_does_not_rebuild_conversati
         best < Duration::from_millis(250),
         "composer submit frame took too long: {best:?}"
     );
+}
+
+#[test]
+fn question_without_free_text_refuses_typed_submit_and_keeps_draft() {
+    // 1. Review card ("Review your answers", allow_free_text == false).
+    {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let ansi = QUESTION_REVIEW_FIXTURE.replace('\n', "\r\n");
+        let (panel_id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Claude,
+            ansi.as_bytes(),
+            [40.0, 40.0],
+            [760.0, 620.0],
+        );
+        let _ = wait_for_doc(&ctx, &mut app, panel_id);
+
+        let _ = frame(&ctx, &mut app, vec![Event::Text("no, use DuckDB".to_owned())]);
+        let t_submit = Instant::now();
+        let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+        app.poll_delayed_composer_writes_at(&ctx, t_submit + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(20));
+
+        assert!(
+            take_writes(&writes).is_empty(),
+            "review card must never write paste or delayed Enter on typed submit"
+        );
+        let composer = app
+            .panel_render_caches
+            .conversation_composers
+            .get(&panel_id)
+            .expect("composer");
+        assert_eq!(composer.draft.text, "no, use DuckDB");
+        assert!(
+            composer
+                .submit_error()
+                .is_some_and(|msg| msg.contains("does not accept typed text")),
+            "expected inline refusal reason, got {:?}",
+            composer.submit_error()
+        );
+    }
+
+    // 2. Fallback question card (no parsed options, allow_free_text == false).
+    {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let ansi = QUESTION_FALLBACK_FIXTURE.replace('\n', "\r\n");
+        let (panel_id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Claude,
+            ansi.as_bytes(),
+            [40.0, 40.0],
+            [760.0, 620.0],
+        );
+        let _ = wait_for_doc(&ctx, &mut app, panel_id);
+
+        let _ = frame(&ctx, &mut app, vec![Event::Text("hello".to_owned())]);
+        let t_submit = Instant::now();
+        let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+        app.poll_delayed_composer_writes_at(&ctx, t_submit + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(20));
+
+        assert!(
+            take_writes(&writes).is_empty(),
+            "fallback question card must never write paste or delayed Enter on typed submit"
+        );
+        let composer = app
+            .panel_render_caches
+            .conversation_composers
+            .get(&panel_id)
+            .expect("composer");
+        assert_eq!(composer.draft.text, "hello");
+        assert!(
+            composer
+                .submit_error()
+                .is_some_and(|msg| msg.contains("does not accept typed text")),
+            "expected inline refusal reason, got {:?}",
+            composer.submit_error()
+        );
+    }
+}
+
+#[test]
+fn delayed_enter_drops_with_reason_when_terminal_state_changes_after_paste() {
+    // 1. A question card appears between the paste and the delayed Enter.
+    {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let (panel_id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Claude,
+            IDLE_CLAUDE_TRANSCRIPT,
+            [40.0, 40.0],
+            [760.0, 560.0],
+        );
+        let _ = wait_for_doc(&ctx, &mut app, panel_id);
+
+        let _ = frame(&ctx, &mut app, vec![Event::Text("Ship the fix".to_owned())]);
+        let t_submit = Instant::now();
+        let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+        assert_eq!(take_writes(&writes), vec![b"\x1b[200~Ship the fix\x1b[201~".to_vec()]);
+
+        // Before the 250 ms timer fires, a review question card appears in the terminal.
+        let review_ansi = format!("\x1b[2J\x1b[H{}", QUESTION_REVIEW_FIXTURE.replace('\n', "\r\n"));
+        app.board
+            .panel(panel_id)
+            .expect("panel")
+            .terminal()
+            .expect("terminal")
+            .feed_static_bytes(review_ansi.as_bytes());
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            let _ = frame(&ctx, &mut app, Vec::new());
+            if app
+                .board
+                .panel(panel_id)
+                .and_then(|p| p.conversation().current())
+                .is_some_and(|d| horizon_core::active_question(Some(&d)).is_some())
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for question card");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        // Now the delayed Enter fires: it MUST be dropped with a visible reason.
+        app.poll_delayed_composer_writes_at(&ctx, t_submit + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(20));
+        assert!(
+            take_writes(&writes).is_empty(),
+            "delayed Enter must be dropped when a question card appeared"
+        );
+        let composer = app
+            .panel_render_caches
+            .conversation_composers
+            .get(&panel_id)
+            .expect("composer");
+        assert!(
+            composer.submit_error().is_some_and(|msg| msg.contains("state changed")),
+            "expected visible state-changed reason, got {:?}",
+            composer.submit_error()
+        );
+    }
+
+    // 2. Alternate screen starts between the paste and the delayed Enter.
+    {
+        let (_temp, ctx, mut app) = app_with_flag(true);
+        let (panel_id, writes) = add_capturing_panel(
+            &mut app,
+            PanelKind::Claude,
+            IDLE_CLAUDE_TRANSCRIPT,
+            [40.0, 40.0],
+            [760.0, 560.0],
+        );
+        let _ = wait_for_doc(&ctx, &mut app, panel_id);
+
+        let _ = frame(&ctx, &mut app, vec![Event::Text("Open editor".to_owned())]);
+        let t_submit = Instant::now();
+        let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+        assert_eq!(take_writes(&writes), vec![b"\x1b[200~Open editor\x1b[201~".to_vec()]);
+
+        app.board
+            .panel(panel_id)
+            .expect("panel")
+            .terminal()
+            .expect("terminal")
+            .feed_static_bytes(b"\x1b[?1049h");
+
+        app.poll_delayed_composer_writes_at(&ctx, t_submit + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(20));
+        assert!(
+            take_writes(&writes).is_empty(),
+            "delayed Enter must be dropped when alternate screen starts"
+        );
+        let composer = app
+            .panel_render_caches
+            .conversation_composers
+            .get(&panel_id)
+            .expect("composer");
+        assert!(
+            composer
+                .submit_error()
+                .is_some_and(|msg| msg.contains("full-screen program")),
+            "expected visible alternate-screen reason, got {:?}",
+            composer.submit_error()
+        );
+    }
 }

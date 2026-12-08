@@ -4,12 +4,18 @@
 //! This module has no UI dependencies and performs no I/O: callers feed it
 //! panel conversation state and [`ComposerAction`]s and apply the returned
 //! [`TerminalWritePlan`] bytes to the panel's PTY.
+//!
+//! Every PTY write from the composer is decided by one total function,
+//! [`plan_composer_action`], using exhaustive matches over [`PanelAgentState`],
+//! [`QuestionCardForm`], [`AgentKind`], and [`ComposerAction`] with no wildcard
+//! fallthrough arms.
 
 use std::time::{Duration, Instant};
 
 use horizon_conversation::{
     AgentKind, AgentState, AssetRef, BRACKETED_PASTE_END, BRACKETED_PASTE_START, BlockBody, ComposerAction,
-    ComposerError, ConversationDocument, DelayedWrite, Question, TerminalWritePlan, plan_submit_bytes,
+    ComposerError, ConversationDocument, DelayedWrite, ForwardedKey, Question, QuestionCardForm, TerminalWritePlan,
+    plan_submit_bytes,
 };
 
 use crate::panel::PanelId;
@@ -21,8 +27,8 @@ pub enum PanelAgentState {
     WaitingForInput,
     /// The agent is actively running a turn.
     Working,
-    /// The agent is presenting an interactive question or review card.
-    QuestionOpen,
+    /// The agent is presenting an interactive question or review card of this exact form.
+    QuestionOpen(QuestionCardForm),
     /// The agent process has exited.
     Exited,
     /// A full-screen program is using the terminal's alternate screen buffer.
@@ -35,7 +41,7 @@ impl PanelAgentState {
     pub const fn composer_agent_state(self) -> AgentState {
         match self {
             Self::Working => AgentState::Working,
-            Self::QuestionOpen => AgentState::Asking,
+            Self::QuestionOpen(_) => AgentState::Asking,
             Self::WaitingForInput | Self::Exited | Self::AlternateScreen => AgentState::Idle,
         }
     }
@@ -43,23 +49,43 @@ impl PanelAgentState {
     /// Whether the underlying agent process is still running.
     #[must_use]
     pub const fn is_live(self) -> bool {
-        !matches!(self, Self::Exited)
+        match self {
+            Self::Exited => false,
+            Self::WaitingForInput | Self::Working | Self::QuestionOpen(_) | Self::AlternateScreen => true,
+        }
+    }
+
+    /// Whether this state accepts a free-text prompt submission from the composer.
+    #[must_use]
+    pub const fn accepts_free_text(self) -> bool {
+        match self {
+            Self::WaitingForInput => true,
+            Self::QuestionOpen(form) => form.accepts_free_text(),
+            Self::Working | Self::Exited | Self::AlternateScreen => false,
+        }
     }
 
     /// Whether a composer prompt submission is allowed in this state.
     #[must_use]
     pub const fn can_send(self) -> bool {
-        matches!(self, Self::WaitingForInput | Self::QuestionOpen)
+        self.accepts_free_text()
     }
 
-    /// Human-readable reason shown when sending is disabled in this state.
+    /// Typed refusal error when free-text submission is blocked in this state.
     #[must_use]
-    pub const fn send_blocked_reason(self) -> Option<&'static str> {
+    pub const fn send_blocked_error(self) -> Option<ComposerError> {
         match self {
-            Self::Working => Some("Wait for the agent to finish or press Stop before sending."),
-            Self::Exited => Some("This agent ended."),
-            Self::AlternateScreen => Some("A full-screen program is active in the terminal."),
-            Self::WaitingForInput | Self::QuestionOpen => None,
+            Self::WaitingForInput => None,
+            Self::Working => Some(ComposerError::AgentBusy),
+            Self::Exited => Some(ComposerError::AgentExited),
+            Self::AlternateScreen => Some(ComposerError::AlternateScreenActive),
+            Self::QuestionOpen(form) => {
+                if form.accepts_free_text() {
+                    None
+                } else {
+                    Some(ComposerError::QuestionRequiresChoice)
+                }
+            }
         }
     }
 
@@ -68,7 +94,7 @@ impl PanelAgentState {
     pub const fn status_label(self) -> Option<&'static str> {
         match self {
             Self::Exited => Some("This agent ended."),
-            Self::QuestionOpen => Some("Waiting for your answer"),
+            Self::QuestionOpen(_) => Some("Waiting for your answer"),
             Self::Working => Some("Working…"),
             Self::WaitingForInput | Self::AlternateScreen => None,
         }
@@ -105,8 +131,8 @@ pub fn derive_agent_state(
     if alternate_screen {
         return PanelAgentState::AlternateScreen;
     }
-    if active_question(doc).is_some() {
-        return PanelAgentState::QuestionOpen;
+    if let Some(question) = active_question(doc) {
+        return PanelAgentState::QuestionOpen(QuestionCardForm::from_question(question));
     }
     if doc.is_some_and(|d| d.status.is_some()) {
         return PanelAgentState::Working;
@@ -119,7 +145,7 @@ pub fn derive_agent_state(
 pub const fn interrupt_bytes_for_agent(kind: AgentKind, state: PanelAgentState) -> &'static [u8] {
     match state {
         PanelAgentState::Exited | PanelAgentState::AlternateScreen => b"",
-        PanelAgentState::Working | PanelAgentState::QuestionOpen => match kind {
+        PanelAgentState::Working | PanelAgentState::QuestionOpen(_) => match kind {
             AgentKind::Claude
             | AgentKind::Codex
             | AgentKind::OpenCode
@@ -137,45 +163,52 @@ pub const fn interrupt_bytes_for_agent(kind: AgentKind, state: PanelAgentState) 
 /// Uses [`plan_submit_bytes`] for sanitization, attachment-path formatting, and
 /// `PROMPT_SUBMIT_ENTER_DELAY`, strips the outer bracketed-paste delimiters
 /// when the terminal does not currently have bracketed-paste mode enabled, and
-/// prepends the `"Type something"` option digit when answering a free-text
-/// question card.
+/// prepends the reader-proven `"Type something"` option digit when answering a
+/// free-text question card.
+///
+/// Never produces a write plan (and never produces a delayed `\r`) unless
+/// `state` accepts free text.
 ///
 /// # Errors
 ///
-/// Returns [`ComposerError::AgentExited`] or [`ComposerError::AgentBusy`] when
-/// `state` does not permit sending, or any validation error from
-/// [`plan_submit_bytes`].
+/// Returns [`ComposerError::AgentExited`], [`ComposerError::AgentBusy`],
+/// [`ComposerError::AlternateScreenActive`], or
+/// [`ComposerError::QuestionRequiresChoice`] when `state` does not accept free
+/// text, or any validation error from [`plan_submit_bytes`].
 pub fn plan_panel_submit(
     text: &str,
     attachments: &[AssetRef],
     state: PanelAgentState,
     bracketed_paste_enabled: bool,
-    question: Option<&Question>,
 ) -> Result<TerminalWritePlan, ComposerError> {
-    match state {
+    let prefix_digit = match state {
         PanelAgentState::Exited => return Err(ComposerError::AgentExited),
-        PanelAgentState::Working | PanelAgentState::AlternateScreen => return Err(ComposerError::AgentBusy),
-        PanelAgentState::WaitingForInput | PanelAgentState::QuestionOpen => {}
-    }
+        PanelAgentState::Working => return Err(ComposerError::AgentBusy),
+        PanelAgentState::AlternateScreen => return Err(ComposerError::AlternateScreenActive),
+        PanelAgentState::WaitingForInput => None,
+        PanelAgentState::QuestionOpen(form) => match form {
+            QuestionCardForm::SingleSelect { .. } | QuestionCardForm::MultiSelect { .. } => {
+                let Some(digit) = form.free_text_digit() else {
+                    return Err(ComposerError::QuestionRequiresChoice);
+                };
+                Some(digit)
+            }
+            QuestionCardForm::Review { .. } | QuestionCardForm::Fallback => {
+                return Err(ComposerError::QuestionRequiresChoice);
+            }
+        },
+    };
 
     let mut plan = plan_submit_bytes(text, attachments)?;
     if !bracketed_paste_enabled {
         plan.initial = strip_bracketed_paste(&plan.initial);
     }
 
-    if state == PanelAgentState::QuestionOpen
-        && let Some(q) = question
-        && q.allow_free_text
-    {
-        let other_number = q.options.len() + 1;
-        if let Ok(digit_offset) = u8::try_from(other_number)
-            && (1..=9).contains(&digit_offset)
-        {
-            let mut prefixed = Vec::with_capacity(1 + plan.initial.len());
-            prefixed.push(b'0' + digit_offset);
-            prefixed.extend_from_slice(&plan.initial);
-            plan.initial = prefixed;
-        }
+    if let Some(digit) = prefix_digit {
+        let mut prefixed = Vec::with_capacity(1 + plan.initial.len());
+        prefixed.push(digit);
+        prefixed.extend_from_slice(&plan.initial);
+        plan.initial = prefixed;
     }
 
     Ok(plan)
@@ -190,13 +223,10 @@ fn strip_bracketed_paste(bytes: &[u8]) -> Vec<u8> {
 }
 
 /// Plan the terminal bytes for selecting or toggling zero-based `option` on an
-/// active [`Question`] card.
+/// active [`QuestionCardForm`].
 #[must_use]
-pub fn plan_question_option_bytes(question: &Question, option: usize) -> Option<TerminalWritePlan> {
-    if option >= question.options.len() || option >= 9 {
-        return None;
-    }
-    let digit = b'1' + u8::try_from(option).ok()?;
+pub fn plan_question_option_bytes(form: QuestionCardForm, option: usize) -> Option<TerminalWritePlan> {
+    let digit = form.option_digit(option)?;
     Some(TerminalWritePlan {
         initial: vec![digit],
         follow_up: None,
@@ -205,31 +235,94 @@ pub fn plan_question_option_bytes(question: &Question, option: usize) -> Option<
 
 /// Plan the terminal bytes for clicking **Submit** on a multi-select question card.
 #[must_use]
-pub fn plan_question_submit_bytes(question: &Question) -> Option<TerminalWritePlan> {
-    if !question.multi_select {
-        return None;
+pub fn plan_question_submit_bytes(form: QuestionCardForm) -> Option<TerminalWritePlan> {
+    match form {
+        QuestionCardForm::MultiSelect { .. } => Some(TerminalWritePlan {
+            initial: b"\r".to_vec(),
+            follow_up: None,
+        }),
+        QuestionCardForm::SingleSelect { .. } | QuestionCardForm::Review { .. } | QuestionCardForm::Fallback => None,
     }
-    Some(TerminalWritePlan {
-        initial: b"\r".to_vec(),
-        follow_up: None,
-    })
 }
 
 /// Plan the terminal bytes for clicking **Skip** on a multi-select question card.
 #[must_use]
-pub fn plan_question_skip_bytes(question: &Question) -> Option<TerminalWritePlan> {
-    if !question.multi_select {
-        return None;
+pub fn plan_question_skip_bytes(form: QuestionCardForm) -> Option<TerminalWritePlan> {
+    match form {
+        QuestionCardForm::MultiSelect { tab_count, .. } => {
+            let bytes = if tab_count > 1 {
+                b"\t".to_vec()
+            } else {
+                b"\x1b".to_vec()
+            };
+            Some(TerminalWritePlan {
+                initial: bytes,
+                follow_up: None,
+            })
+        }
+        QuestionCardForm::SingleSelect { .. } | QuestionCardForm::Review { .. } | QuestionCardForm::Fallback => None,
     }
-    let bytes = if question.tabs.len() > 1 {
-        b"\t".to_vec()
-    } else {
-        b"\x1b".to_vec()
+}
+
+/// Plan the terminal bytes for forwarding an empty-field control key in `state`.
+#[must_use]
+pub fn plan_forwarded_key(key: ForwardedKey, state: PanelAgentState) -> ComposerWriteOutcome {
+    let allow = match state {
+        PanelAgentState::Exited | PanelAgentState::AlternateScreen => false,
+        PanelAgentState::WaitingForInput | PanelAgentState::Working => match key {
+            ForwardedKey::Esc | ForwardedKey::CtrlC | ForwardedKey::ShiftTab => true,
+            ForwardedKey::Tab
+            | ForwardedKey::Enter
+            | ForwardedKey::Space
+            | ForwardedKey::ArrowUp
+            | ForwardedKey::ArrowDown
+            | ForwardedKey::ArrowLeft
+            | ForwardedKey::ArrowRight => false,
+        },
+        PanelAgentState::QuestionOpen(form) => match form {
+            QuestionCardForm::SingleSelect { tab_count, .. } | QuestionCardForm::Review { tab_count, .. } => {
+                match key {
+                    ForwardedKey::Esc
+                    | ForwardedKey::CtrlC
+                    | ForwardedKey::ShiftTab
+                    | ForwardedKey::Enter
+                    | ForwardedKey::ArrowUp
+                    | ForwardedKey::ArrowDown => true,
+                    ForwardedKey::Tab | ForwardedKey::ArrowLeft | ForwardedKey::ArrowRight => tab_count > 1,
+                    ForwardedKey::Space => false,
+                }
+            }
+            QuestionCardForm::MultiSelect { tab_count, .. } => match key {
+                ForwardedKey::Esc
+                | ForwardedKey::CtrlC
+                | ForwardedKey::ShiftTab
+                | ForwardedKey::Enter
+                | ForwardedKey::Space
+                | ForwardedKey::ArrowUp
+                | ForwardedKey::ArrowDown => true,
+                ForwardedKey::Tab | ForwardedKey::ArrowLeft | ForwardedKey::ArrowRight => tab_count > 1,
+            },
+            QuestionCardForm::Fallback => match key {
+                ForwardedKey::Esc | ForwardedKey::CtrlC => true,
+                ForwardedKey::ShiftTab
+                | ForwardedKey::Tab
+                | ForwardedKey::Enter
+                | ForwardedKey::Space
+                | ForwardedKey::ArrowUp
+                | ForwardedKey::ArrowDown
+                | ForwardedKey::ArrowLeft
+                | ForwardedKey::ArrowRight => false,
+            },
+        },
     };
-    Some(TerminalWritePlan {
-        initial: bytes,
-        follow_up: None,
-    })
+    if allow {
+        ComposerWriteOutcome::Write(TerminalWritePlan {
+            initial: key.terminal_bytes().to_vec(),
+            follow_up: None,
+        })
+    } else {
+        ComposerWriteOutcome::NoWrite
+    }
 }
 
 /// Outcome of translating one [`ComposerAction`] into terminal bytes.
@@ -243,18 +336,19 @@ pub enum ComposerWriteOutcome {
     NoWrite,
 }
 
-/// Translate a [`ComposerAction`] into terminal bytes for an agent panel.
+/// Total decision function that translates any [`ComposerAction`] for an agent
+/// panel into either a [`TerminalWritePlan`], a typed refusal with a user-facing
+/// reason, or [`ComposerWriteOutcome::NoWrite`].
 #[must_use]
 pub fn plan_composer_action(
     action: &ComposerAction,
     kind: AgentKind,
     state: PanelAgentState,
     bracketed_paste_enabled: bool,
-    question: Option<&Question>,
 ) -> ComposerWriteOutcome {
     match action {
         ComposerAction::Submit { text, attachments } => {
-            match plan_panel_submit(text, attachments, state, bracketed_paste_enabled, question) {
+            match plan_panel_submit(text, attachments, state, bracketed_paste_enabled) {
                 Ok(plan) => ComposerWriteOutcome::Write(plan),
                 Err(err) => ComposerWriteOutcome::Refused(err),
             }
@@ -270,43 +364,37 @@ pub fn plan_composer_action(
                 })
             }
         }
-        ComposerAction::ForwardKey(key) => {
-            if !state.is_live() || state == PanelAgentState::AlternateScreen {
-                ComposerWriteOutcome::NoWrite
-            } else {
-                ComposerWriteOutcome::Write(TerminalWritePlan {
-                    initial: key.terminal_bytes().to_vec(),
-                    follow_up: None,
-                })
-            }
-        }
-        ComposerAction::AnswerQuestion { option } => {
-            let Some(q) = question else {
-                return ComposerWriteOutcome::NoWrite;
-            };
-            match plan_question_option_bytes(q, *option) {
+        ComposerAction::ForwardKey(key) => plan_forwarded_key(*key, state),
+        ComposerAction::AnswerQuestion { option } => match state {
+            PanelAgentState::QuestionOpen(form) => match plan_question_option_bytes(form, *option) {
                 Some(plan) => ComposerWriteOutcome::Write(plan),
                 None => ComposerWriteOutcome::NoWrite,
-            }
-        }
-        ComposerAction::SubmitQuestion => {
-            let Some(q) = question else {
-                return ComposerWriteOutcome::NoWrite;
-            };
-            match plan_question_submit_bytes(q) {
+            },
+            PanelAgentState::WaitingForInput
+            | PanelAgentState::Working
+            | PanelAgentState::Exited
+            | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
+        },
+        ComposerAction::SubmitQuestion => match state {
+            PanelAgentState::QuestionOpen(form) => match plan_question_submit_bytes(form) {
                 Some(plan) => ComposerWriteOutcome::Write(plan),
                 None => ComposerWriteOutcome::NoWrite,
-            }
-        }
-        ComposerAction::SkipQuestion => {
-            let Some(q) = question else {
-                return ComposerWriteOutcome::NoWrite;
-            };
-            match plan_question_skip_bytes(q) {
+            },
+            PanelAgentState::WaitingForInput
+            | PanelAgentState::Working
+            | PanelAgentState::Exited
+            | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
+        },
+        ComposerAction::SkipQuestion => match state {
+            PanelAgentState::QuestionOpen(form) => match plan_question_skip_bytes(form) {
                 Some(plan) => ComposerWriteOutcome::Write(plan),
                 None => ComposerWriteOutcome::NoWrite,
-            }
-        }
+            },
+            PanelAgentState::WaitingForInput
+            | PanelAgentState::Working
+            | PanelAgentState::Exited
+            | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
+        },
         ComposerAction::InsertNewline
         | ComposerAction::AttachImage(_)
         | ComposerAction::RemoveAttachment { .. }
@@ -315,10 +403,57 @@ pub fn plan_composer_action(
     }
 }
 
+/// One due delayed write returned by [`DelayedTerminalWrites::poll_due`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DueDelayedWrite {
+    /// Target panel for the write.
+    pub panel_id: PanelId,
+    /// Panel state that was active when the write was scheduled.
+    pub expected_state: PanelAgentState,
+    /// Raw bytes to write if re-validation succeeds.
+    pub bytes: Vec<u8>,
+}
+
+/// Result of re-validating a due delayed submit write against the panel's
+/// current [`PanelAgentState`] at fire time.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DelayedWriteDecision {
+    /// The state still permits the delayed write; send `bytes` to the PTY.
+    Write(Vec<u8>),
+    /// The terminal state changed before the write fired; drop the bytes and
+    /// display `reason` to the person.
+    Dropped { reason: ComposerError },
+}
+
+/// Re-validate a delayed submit write (such as the trailing `\r`) at fire time.
+///
+/// Writes `bytes` only when `current_state` still accepts free text and matches
+/// `expected_state`. If a question card appeared, the card form changed, the
+/// agent started working or exited, or an alternate screen started between the
+/// paste and the Enter, the pending write is dropped with a visible reason.
+#[must_use]
+pub fn validate_delayed_submit_write(
+    expected_state: PanelAgentState,
+    current_state: PanelAgentState,
+    bytes: Vec<u8>,
+) -> DelayedWriteDecision {
+    if current_state == expected_state && current_state.accepts_free_text() {
+        return DelayedWriteDecision::Write(bytes);
+    }
+    let reason = match current_state {
+        PanelAgentState::Exited => ComposerError::AgentExited,
+        PanelAgentState::Working => ComposerError::AgentBusy,
+        PanelAgentState::AlternateScreen => ComposerError::AlternateScreenActive,
+        PanelAgentState::QuestionOpen(_) | PanelAgentState::WaitingForInput => ComposerError::SubmitStateChanged,
+    };
+    DelayedWriteDecision::Dropped { reason }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ScheduledWrite {
     panel_id: PanelId,
     due_at: Instant,
+    expected_state: PanelAgentState,
     bytes: Vec<u8>,
 }
 
@@ -326,7 +461,7 @@ struct ScheduledWrite {
 /// trailing Enter after `PROMPT_SUBMIT_ENTER_DELAY`).
 ///
 /// Uses an injected [`Instant`] clock so tests verify exact byte order,
-/// timing, and cancellation on panel close without sleeping.
+/// timing, re-validation, and cancellation on panel close without sleeping.
 #[derive(Clone, Debug, Default)]
 pub struct DelayedTerminalWrites {
     entries: Vec<ScheduledWrite>,
@@ -345,14 +480,16 @@ impl DelayedTerminalWrites {
         self.entries.is_empty()
     }
 
-    /// Schedule `write` for `panel_id` relative to `now`.
-    pub fn schedule(&mut self, panel_id: PanelId, now: Instant, write: DelayedWrite) {
+    /// Schedule `write` for `panel_id` relative to `now`, recording the
+    /// `expected_state` that must still hold when it fires.
+    pub fn schedule(&mut self, panel_id: PanelId, expected_state: PanelAgentState, now: Instant, write: DelayedWrite) {
         if write.bytes.is_empty() {
             return;
         }
         self.entries.push(ScheduledWrite {
             panel_id,
             due_at: now + write.delay,
+            expected_state,
             bytes: write.bytes,
         });
     }
@@ -365,7 +502,7 @@ impl DelayedTerminalWrites {
 
     /// Drain and return every write whose deadline is at or before `now`,
     /// preserving insertion order.
-    pub fn poll_due(&mut self, now: Instant) -> Vec<(PanelId, Vec<u8>)> {
+    pub fn poll_due(&mut self, now: Instant) -> Vec<DueDelayedWrite> {
         if self.entries.is_empty() {
             return Vec::new();
         }
@@ -373,7 +510,11 @@ impl DelayedTerminalWrites {
         let mut remaining = Vec::with_capacity(self.entries.len());
         for entry in self.entries.drain(..) {
             if now >= entry.due_at {
-                due.push((entry.panel_id, entry.bytes));
+                due.push(DueDelayedWrite {
+                    panel_id: entry.panel_id,
+                    expected_state: entry.expected_state,
+                    bytes: entry.bytes,
+                });
             } else {
                 remaining.push(entry);
             }
@@ -391,350 +532,5 @@ impl DelayedTerminalWrites {
             .map(|entry| entry.due_at)
             .min()
             .map(|earliest| earliest.saturating_duration_since(now))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use horizon_conversation::{
-        Block, BlockId, ForwardedKey, PROMPT_SUBMIT_ENTER_DELAY, QuestionOption, QuestionReviewAnswer, QuestionTab,
-        StatusLine,
-    };
-
-    use super::*;
-
-    fn doc_with(blocks: Vec<Block>, status: Option<&str>) -> ConversationDocument {
-        ConversationDocument {
-            has_conversation_form: true,
-            blocks,
-            status: status.map(|text| StatusLine { text: text.to_owned() }),
-            revision: 1,
-        }
-    }
-
-    fn single_select_question(allow_free_text: bool) -> Question {
-        Question {
-            title: "Which storage backend?".to_owned(),
-            prompt: None,
-            options: vec![
-                QuestionOption {
-                    label: "SQLite".to_owned(),
-                    description: Some("Fast local DB".to_owned()),
-                    selected: true,
-                },
-                QuestionOption {
-                    label: "JSON".to_owned(),
-                    description: None,
-                    selected: false,
-                },
-            ],
-            multi_select: false,
-            tabs: vec![
-                QuestionTab {
-                    title: "Storage".to_owned(),
-                    answered: false,
-                },
-                QuestionTab {
-                    title: "Sync".to_owned(),
-                    answered: false,
-                },
-            ],
-            review: Vec::new(),
-            allow_free_text,
-        }
-    }
-
-    fn multi_select_question(tab_count: usize) -> Question {
-        Question {
-            title: "Which folders can go?".to_owned(),
-            prompt: None,
-            options: vec![
-                QuestionOption {
-                    label: "Old inputs".to_owned(),
-                    description: None,
-                    selected: true,
-                },
-                QuestionOption {
-                    label: "Merged worktrees".to_owned(),
-                    description: None,
-                    selected: false,
-                },
-            ],
-            multi_select: true,
-            tabs: (0..tab_count)
-                .map(|i| QuestionTab {
-                    title: format!("Tab {i}"),
-                    answered: false,
-                })
-                .collect(),
-            review: Vec::new(),
-            allow_free_text: true,
-        }
-    }
-
-    fn review_question() -> Question {
-        Question {
-            title: "Review your answers".to_owned(),
-            prompt: None,
-            options: vec![
-                QuestionOption {
-                    label: "Submit answers".to_owned(),
-                    description: None,
-                    selected: true,
-                },
-                QuestionOption {
-                    label: "Cancel".to_owned(),
-                    description: None,
-                    selected: false,
-                },
-            ],
-            multi_select: false,
-            tabs: vec![QuestionTab {
-                title: "Color".to_owned(),
-                answered: true,
-            }],
-            review: vec![QuestionReviewAnswer {
-                question: "Which color?".to_owned(),
-                answer: "Blue".to_owned(),
-            }],
-            allow_free_text: false,
-        }
-    }
-
-    #[test]
-    fn derive_agent_state_covers_all_five_states_and_precedence() {
-        let idle_doc = doc_with(Vec::new(), None);
-        let working_doc = doc_with(Vec::new(), Some("Running workspace tests…"));
-        let question_doc = doc_with(
-            vec![Block {
-                id: BlockId::new(10),
-                body: BlockBody::Question(single_select_question(true)),
-            }],
-            Some("Waiting"),
-        );
-
-        assert_eq!(
-            derive_agent_state(Some(&idle_doc), true, false),
-            PanelAgentState::WaitingForInput
-        );
-        assert_eq!(
-            derive_agent_state(Some(&working_doc), true, false),
-            PanelAgentState::Working
-        );
-        // Question takes precedence over a status line.
-        assert_eq!(
-            derive_agent_state(Some(&question_doc), true, false),
-            PanelAgentState::QuestionOpen
-        );
-        // Alternate screen takes precedence over question and working.
-        assert_eq!(
-            derive_agent_state(Some(&question_doc), true, true),
-            PanelAgentState::AlternateScreen
-        );
-        // Exited takes precedence over everything.
-        assert_eq!(
-            derive_agent_state(Some(&question_doc), false, true),
-            PanelAgentState::Exited
-        );
-        assert_eq!(derive_agent_state(None, false, false), PanelAgentState::Exited);
-        assert_eq!(derive_agent_state(None, true, false), PanelAgentState::WaitingForInput);
-    }
-
-    #[test]
-    fn submit_plan_respects_bracketed_paste_mode_and_control_byte_sanitization() {
-        let with_bp = plan_panel_submit(
-            "line 1\x1b[201~\x03\nline 2",
-            &[AssetRef::new("/home/demo/chart.png")],
-            PanelAgentState::WaitingForInput,
-            true,
-            None,
-        )
-        .expect("plan with bracketed paste");
-        assert_eq!(
-            with_bp.initial,
-            b"\x1b[200~/home/demo/chart.png line 1[201~\nline 2\x1b[201~"
-        );
-        assert_eq!(
-            with_bp.follow_up,
-            Some(DelayedWrite {
-                delay: PROMPT_SUBMIT_ENTER_DELAY,
-                bytes: b"\r".to_vec(),
-            })
-        );
-
-        let without_bp = plan_panel_submit("hello world", &[], PanelAgentState::WaitingForInput, false, None)
-            .expect("plan without bracketed paste");
-        assert_eq!(without_bp.initial, b"hello world");
-        assert_eq!(
-            without_bp.follow_up,
-            Some(DelayedWrite {
-                delay: PROMPT_SUBMIT_ENTER_DELAY,
-                bytes: b"\r".to_vec(),
-            })
-        );
-    }
-
-    #[test]
-    fn submit_plan_refuses_working_exited_and_alternate_screen() {
-        assert_eq!(
-            plan_panel_submit("hi", &[], PanelAgentState::Working, true, None),
-            Err(ComposerError::AgentBusy)
-        );
-        assert_eq!(
-            plan_panel_submit("hi", &[], PanelAgentState::Exited, true, None),
-            Err(ComposerError::AgentExited)
-        );
-        assert_eq!(
-            plan_panel_submit("hi", &[], PanelAgentState::AlternateScreen, true, None),
-            Err(ComposerError::AgentBusy)
-        );
-    }
-
-    #[test]
-    fn free_text_question_prefixes_type_something_option_digit() {
-        let q = single_select_question(true);
-        let plan = plan_panel_submit("Use DuckDB instead", &[], PanelAgentState::QuestionOpen, true, Some(&q))
-            .expect("free text plan");
-        assert_eq!(plan.initial, b"3\x1b[200~Use DuckDB instead\x1b[201~");
-        assert_eq!(
-            plan.follow_up,
-            Some(DelayedWrite {
-                delay: PROMPT_SUBMIT_ENTER_DELAY,
-                bytes: b"\r".to_vec(),
-            })
-        );
-    }
-
-    #[test]
-    fn question_card_planners_cover_single_multi_review_and_tabs() {
-        let single = single_select_question(true);
-        assert_eq!(
-            plan_question_option_bytes(&single, 0).map(|p| p.initial),
-            Some(b"1".to_vec())
-        );
-        assert_eq!(
-            plan_question_option_bytes(&single, 1).map(|p| p.initial),
-            Some(b"2".to_vec())
-        );
-        assert_eq!(plan_question_option_bytes(&single, 2), None);
-        assert_eq!(plan_question_submit_bytes(&single), None);
-        assert_eq!(plan_question_skip_bytes(&single), None);
-
-        let multi_single_tab = multi_select_question(1);
-        assert_eq!(
-            plan_question_option_bytes(&multi_single_tab, 1).map(|p| p.initial),
-            Some(b"2".to_vec())
-        );
-        assert_eq!(
-            plan_question_submit_bytes(&multi_single_tab).map(|p| p.initial),
-            Some(b"\r".to_vec())
-        );
-        assert_eq!(
-            plan_question_skip_bytes(&multi_single_tab).map(|p| p.initial),
-            Some(b"\x1b".to_vec())
-        );
-
-        let multi_two_tabs = multi_select_question(2);
-        assert_eq!(
-            plan_question_skip_bytes(&multi_two_tabs).map(|p| p.initial),
-            Some(b"\t".to_vec())
-        );
-
-        let review = review_question();
-        assert_eq!(
-            plan_question_option_bytes(&review, 0).map(|p| p.initial),
-            Some(b"1".to_vec())
-        );
-        assert_eq!(
-            plan_question_option_bytes(&review, 1).map(|p| p.initial),
-            Some(b"2".to_vec())
-        );
-    }
-
-    #[test]
-    fn interrupt_bytes_match_agent_kind_and_state() {
-        for kind in [
-            AgentKind::Claude,
-            AgentKind::Codex,
-            AgentKind::OpenCode,
-            AgentKind::Agy,
-            AgentKind::KiloCode,
-            AgentKind::Pi,
-        ] {
-            assert_eq!(interrupt_bytes_for_agent(kind, PanelAgentState::Working), b"\x1b");
-            assert_eq!(interrupt_bytes_for_agent(kind, PanelAgentState::QuestionOpen), b"\x1b");
-            assert_eq!(interrupt_bytes_for_agent(kind, PanelAgentState::Exited), b"");
-        }
-        assert_eq!(
-            interrupt_bytes_for_agent(AgentKind::Grok, PanelAgentState::Working),
-            b"\x03"
-        );
-        assert_eq!(
-            interrupt_bytes_for_agent(AgentKind::Claude, PanelAgentState::WaitingForInput),
-            b"\x03"
-        );
-    }
-
-    #[test]
-    fn forwarded_keys_are_ignored_when_exited_and_written_when_live() {
-        assert_eq!(
-            plan_composer_action(
-                &ComposerAction::ForwardKey(ForwardedKey::ShiftTab),
-                AgentKind::Claude,
-                PanelAgentState::WaitingForInput,
-                true,
-                None,
-            ),
-            ComposerWriteOutcome::Write(TerminalWritePlan {
-                initial: b"\x1b[Z".to_vec(),
-                follow_up: None,
-            })
-        );
-        assert_eq!(
-            plan_composer_action(
-                &ComposerAction::ForwardKey(ForwardedKey::CtrlC),
-                AgentKind::Claude,
-                PanelAgentState::Exited,
-                true,
-                None,
-            ),
-            ComposerWriteOutcome::NoWrite
-        );
-    }
-
-    #[test]
-    fn delayed_terminal_writes_fire_in_order_and_cancel_on_panel_close() {
-        let mut queue = DelayedTerminalWrites::new();
-        let t0 = Instant::now();
-        assert!(queue.is_empty());
-        assert_eq!(queue.next_due_delay(t0), None);
-
-        queue.schedule(
-            PanelId(1),
-            t0,
-            DelayedWrite {
-                delay: PROMPT_SUBMIT_ENTER_DELAY,
-                bytes: b"\r".to_vec(),
-            },
-        );
-        queue.schedule(
-            PanelId(2),
-            t0,
-            DelayedWrite {
-                delay: PROMPT_SUBMIT_ENTER_DELAY,
-                bytes: b"\r".to_vec(),
-            },
-        );
-
-        assert_eq!(queue.next_due_delay(t0), Some(PROMPT_SUBMIT_ENTER_DELAY));
-        assert!(queue.poll_due(t0 + Duration::from_millis(100)).is_empty());
-
-        // Closing panel 2 cancels its pending Enter.
-        queue.cancel_panel(PanelId(2));
-
-        let due = queue.poll_due(t0 + PROMPT_SUBMIT_ENTER_DELAY);
-        assert_eq!(due, vec![(PanelId(1), b"\r".to_vec())]);
-        assert!(queue.is_empty());
-        assert_eq!(queue.next_due_delay(t0 + PROMPT_SUBMIT_ENTER_DELAY), None);
     }
 }

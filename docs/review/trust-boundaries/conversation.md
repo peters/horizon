@@ -251,10 +251,18 @@ until validated.
   single-quoted by `format_attachment_ref`. At most 10 files of at most 20 MiB
   each are accepted, and file size checks run off the UI thread. Clipboard
   images reuse `ClipboardImages` to write private PNGs off the UI thread.
-- **State-gated actions.** Sending is refused while the agent is working, in
-  alternate screen, or exited, keeping the draft and showing the reason. Stop
-  and question-card actions emit only the fixed control bytes defined in
-  `horizon_core::panel::conversation::composer`.
+- **Single total write decision and fire-time Enter re-validation.** Every PTY
+  write from the composer passes through `plan_composer_action`, which matches
+  exhaustively over `PanelAgentState`, `QuestionCardForm`, `AgentKind`, and
+  `ComposerAction` with no wildcard fallthrough arms. Free-text submission is
+  refused (keeping the draft and showing an inline reason) while the agent is
+  working, in alternate screen, exited, or showing a question card without a
+  reachable free-text option digit (`1`..`9`), including Review and Fallback
+  cards. Before a scheduled delayed `\r` fires, `validate_delayed_submit_write`
+  checks the live terminal state again and drops the `\r` with an inline reason
+  if the state changed after the paste. Stop, forwarded keys, and question-card
+  actions emit only the fixed control bytes permitted by that state and card
+  form.
 
 ## What the composer integration does not guarantee
 

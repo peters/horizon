@@ -118,11 +118,15 @@ impl HorizonApp {
         scope: FileDropScope,
     ) {
         let viewport_id = ctx.viewport_id();
-        let (hovered, dropped, pointer_pos) = ctx.input(|input| {
+        let (hovered, dropped, pointer_pos, frame_has_pointer_move) = ctx.input(|input| {
             (
                 !input.raw.hovered_files.is_empty(),
                 input.raw.dropped_files.clone(),
                 input.pointer.hover_pos().or(input.pointer.latest_pos()),
+                input
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, egui::Event::PointerMoved(_))),
             )
         });
 
@@ -144,9 +148,11 @@ impl HorizonApp {
             remaining
         };
 
-        // Only query the native cursor during an active drag; on Linux this
-        // opens an X11 connection each call, so skip it when idle.
-        let native_pointer_pos = if hovered || !dropped.is_empty() {
+        // Only query the native cursor during an active drag when the frame
+        // did not already receive a fresh viewport-local PointerMoved event;
+        // on Linux this opens an X11 connection each call, and on macOS/X11
+        // querying the OS cursor would otherwise override a fresh frame event.
+        let native_pointer_pos = if (hovered || !dropped.is_empty()) && !frame_has_pointer_move {
             native_file_drop_position(ctx)
         } else {
             None

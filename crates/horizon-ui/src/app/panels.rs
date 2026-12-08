@@ -622,13 +622,7 @@ impl HorizonApp {
                             }
                         }
                         if let Some(pending) = pending_composer_actions {
-                            self.execute_composer_actions(
-                                ui.ctx(),
-                                panel_id,
-                                pending.actions,
-                                pending.agent_state,
-                                pending.active_question.as_ref(),
-                            );
+                            self.execute_composer_actions(ui.ctx(), panel_id, pending.actions, pending.agent_state);
                         }
                         if input_blocked_triggered {
                             self.sync.show_view_and_approve_notice();

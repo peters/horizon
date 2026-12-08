@@ -39,7 +39,7 @@ use std::time::Duration;
 use egui::{CornerRadius, Event, FontId, Id, ImeEvent, Key, Margin, Rect, ScrollArea, TextEdit, Ui};
 use horizon_conversation::{
     AgentState, ComposerAction, ComposerDraft, ComposerError, ComposerKey, ComposerLimits, DocumentLimits,
-    ForwardedKey, ImageAttachmentData, KeyInput, PromptHistory, Question, resolve_key_action,
+    ForwardedKey, ImageAttachmentData, KeyInput, PromptHistory, Question, QuestionCardForm, resolve_key_action,
 };
 use thiserror::Error;
 
@@ -58,6 +58,7 @@ use self::paint::{
 
 const DEFAULT_PLACEHOLDER: &str = "Message the agent";
 const ASKING_PLACEHOLDER: &str = "Or write your own answer";
+const ASKING_CHOICE_ONLY_PLACEHOLDER: &str = "Choose an option above";
 const ENDED_PLACEHOLDER: &str = "This agent ended.";
 /// Half-period of the composer caret blink (~1.9 toggles/s while focused).
 const CARET_BLINK_HALF_CYCLE_SECS: f64 = 0.53;
@@ -471,10 +472,12 @@ fn show_composer_frame(
         }
 
         let mut insert_slash = false;
+        let send_allowed = props.agent_state == AgentState::Idle
+            || (props.agent_state == AgentState::Asking && question_accepts_free_text(props.question));
         let row_result = show_action_row(
             ui,
             props.agent_state,
-            state.draft.can_submit(),
+            state.draft.can_submit() && send_allowed,
             enabled,
             props.model_label,
             &mut output.actions,
@@ -503,7 +506,11 @@ fn show_composer_frame(
             }
         }
         if row_result.send_clicked && enabled {
-            commit_submit(state, &mut output.actions);
+            if props.agent_state == AgentState::Asking && !question_accepts_free_text(props.question) {
+                state.submit_error = Some(ComposerError::QuestionRequiresChoice.to_string());
+            } else {
+                commit_submit(state, &mut output.actions);
+            }
         }
         if insert_slash && enabled {
             let result = if state.draft.text.is_empty() {
@@ -523,6 +530,10 @@ fn show_composer_frame(
     });
 }
 
+fn question_accepts_free_text(question: Option<&Question>) -> bool {
+    question.is_some_and(|q| QuestionCardForm::from_question(q).accepts_free_text())
+}
+
 fn resolve_placeholder<'a>(props: &'a ComposerProps<'a>) -> &'a str {
     if !props.live_agent {
         return ENDED_PLACEHOLDER;
@@ -531,7 +542,11 @@ fn resolve_placeholder<'a>(props: &'a ComposerProps<'a>) -> &'a str {
         return custom;
     }
     if props.agent_state == AgentState::Asking {
-        ASKING_PLACEHOLDER
+        if question_accepts_free_text(props.question) {
+            ASKING_PLACEHOLDER
+        } else {
+            ASKING_CHOICE_ONLY_PLACEHOLDER
+        }
     } else {
         DEFAULT_PLACEHOLDER
     }
@@ -624,6 +639,9 @@ fn handle_keyboard_events(
                         consume_key_event(ui.ctx(), key);
                         if props.agent_state == AgentState::Working {
                             state.submit_error = Some(ComposerError::AgentBusy.to_string());
+                        } else if props.agent_state == AgentState::Asking && !question_accepts_free_text(props.question)
+                        {
+                            state.submit_error = Some(ComposerError::QuestionRequiresChoice.to_string());
                         } else {
                             commit_submit(state, &mut output.actions);
                         }
@@ -668,7 +686,11 @@ fn apply_resolved_key_action(
     match action {
         ComposerAction::Submit { .. } => {
             consume_key_event(ctx, key_ctx.key);
-            commit_submit(state, actions);
+            if props.agent_state == AgentState::Asking && !question_accepts_free_text(props.question) {
+                state.submit_error = Some(ComposerError::QuestionRequiresChoice.to_string());
+            } else {
+                commit_submit(state, actions);
+            }
         }
         ComposerAction::InsertNewline => {
             consume_key_event(ctx, key_ctx.key);

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use egui::{Align, Layout, UiBuilder};
-use horizon_conversation::{ComposerAction, Question};
+use horizon_conversation::ComposerAction;
 use horizon_core::{
     AppShortcuts, ConversationWorker, Panel, PanelAgentState, PanelId, PanelKind, PanelView, RepaintHook,
     ShortcutBinding, Terminal,
@@ -51,7 +51,6 @@ pub(super) struct PanelBodyContext<'a> {
 pub(super) struct PendingComposerFrameActions {
     pub(super) actions: Vec<ComposerAction>,
     pub(super) agent_state: PanelAgentState,
-    pub(super) active_question: Option<Question>,
 }
 
 pub(super) struct ConversationBodyContext<'a> {
@@ -128,7 +127,6 @@ pub(super) fn show_panel_body_contents(
                     clicked,
                     composer_actions,
                     agent_state,
-                    active_question,
                 } = show_conversation_body(
                     ui,
                     panel,
@@ -157,7 +155,6 @@ pub(super) fn show_panel_body_contents(
                     *conv.pending_actions = Some(PendingComposerFrameActions {
                         actions: composer_actions,
                         agent_state,
-                        active_question,
                     });
                 }
                 return clicked;
@@ -357,13 +354,7 @@ impl HorizonApp {
                             );
                         }
                         if let Some(pending) = pending_composer_actions {
-                            self.execute_composer_actions(
-                                ui.ctx(),
-                                panel_id,
-                                pending.actions,
-                                pending.agent_state,
-                                pending.active_question.as_ref(),
-                            );
+                            self.execute_composer_actions(ui.ctx(), panel_id, pending.actions, pending.agent_state);
                         }
                         if input_blocked_triggered {
                             self.sync.show_view_and_approve_notice();

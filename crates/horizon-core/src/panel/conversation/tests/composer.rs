@@ -1,0 +1,643 @@
+use std::time::{Duration, Instant};
+
+use horizon_conversation::reader::{
+    RawQuestionForm, RawQuestionOption, RawQuestionReview, RawQuestionState, RawQuestionTab, RawReviewAnswer,
+};
+use horizon_conversation::{
+    AgentKind, AssetRef, Block, BlockBody, BlockId, ComposerAction, ComposerError, ConversationDocument, DelayedWrite,
+    PROMPT_SUBMIT_ENTER_DELAY, Question, QuestionCardForm, QuestionOption, QuestionReviewAnswer, QuestionTab,
+    StatusLine,
+};
+
+use crate::panel::PanelId;
+use crate::panel::conversation::composer::{
+    ComposerWriteOutcome, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite, PanelAgentState,
+    derive_agent_state, interrupt_bytes_for_agent, plan_composer_action, plan_panel_submit, plan_question_option_bytes,
+    plan_question_skip_bytes, plan_question_submit_bytes, validate_delayed_submit_write,
+};
+
+fn doc_with(blocks: Vec<Block>, status: Option<&str>) -> ConversationDocument {
+    ConversationDocument {
+        has_conversation_form: true,
+        blocks,
+        status: status.map(|text| StatusLine { text: text.to_owned() }),
+        revision: 1,
+    }
+}
+
+fn single_select_question(option_count: usize, allow_free_text: bool, tab_count: usize) -> Question {
+    Question {
+        title: "Which storage backend?".to_owned(),
+        prompt: None,
+        options: (0..option_count)
+            .map(|i| QuestionOption {
+                label: format!("Option {}", i + 1),
+                description: None,
+                selected: i == 0,
+            })
+            .collect(),
+        multi_select: false,
+        tabs: (0..tab_count)
+            .map(|i| QuestionTab {
+                title: format!("Tab {i}"),
+                answered: false,
+            })
+            .collect(),
+        review: Vec::new(),
+        allow_free_text,
+    }
+}
+
+fn multi_select_question(option_count: usize, allow_free_text: bool, tab_count: usize) -> Question {
+    Question {
+        title: "Which folders can go?".to_owned(),
+        prompt: None,
+        options: (0..option_count)
+            .map(|i| QuestionOption {
+                label: format!("Option {}", i + 1),
+                description: None,
+                selected: i == 0,
+            })
+            .collect(),
+        multi_select: true,
+        tabs: (0..tab_count)
+            .map(|i| QuestionTab {
+                title: format!("Tab {i}"),
+                answered: false,
+            })
+            .collect(),
+        review: Vec::new(),
+        allow_free_text,
+    }
+}
+
+fn review_question(tab_count: usize) -> Question {
+    Question {
+        title: "Review your answers".to_owned(),
+        prompt: None,
+        options: vec![
+            QuestionOption {
+                label: "Submit answers".to_owned(),
+                description: None,
+                selected: true,
+            },
+            QuestionOption {
+                label: "Cancel".to_owned(),
+                description: None,
+                selected: false,
+            },
+        ],
+        multi_select: false,
+        tabs: (0..tab_count)
+            .map(|i| QuestionTab {
+                title: format!("Tab {i}"),
+                answered: true,
+            })
+            .collect(),
+        review: vec![QuestionReviewAnswer {
+            question: "Which color?".to_owned(),
+            answer: "Blue".to_owned(),
+        }],
+        allow_free_text: false,
+    }
+}
+
+fn fallback_question() -> Question {
+    Question {
+        title: "Question".to_owned(),
+        prompt: Some("Unparsed prompt text".to_owned()),
+        options: Vec::new(),
+        multi_select: false,
+        tabs: Vec::new(),
+        review: Vec::new(),
+        allow_free_text: false,
+    }
+}
+
+#[test]
+fn derive_agent_state_covers_all_five_states_and_precedence() {
+    let idle_doc = doc_with(Vec::new(), None);
+    let working_doc = doc_with(Vec::new(), Some("Running workspace tests…"));
+    let question_doc = doc_with(
+        vec![Block {
+            id: BlockId::new(10),
+            body: BlockBody::Question(single_select_question(2, true, 2)),
+        }],
+        Some("Waiting"),
+    );
+
+    assert_eq!(
+        derive_agent_state(Some(&idle_doc), true, false),
+        PanelAgentState::WaitingForInput
+    );
+    assert_eq!(
+        derive_agent_state(Some(&working_doc), true, false),
+        PanelAgentState::Working
+    );
+    // Question takes precedence over a status line and carries the exact card form.
+    assert_eq!(
+        derive_agent_state(Some(&question_doc), true, false),
+        PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
+            option_count: 2,
+            free_text_option: Some(3),
+            tab_count: 2,
+        })
+    );
+    // Alternate screen takes precedence over question and working.
+    assert_eq!(
+        derive_agent_state(Some(&question_doc), true, true),
+        PanelAgentState::AlternateScreen
+    );
+    // Exited takes precedence over everything.
+    assert_eq!(
+        derive_agent_state(Some(&question_doc), false, true),
+        PanelAgentState::Exited
+    );
+    assert_eq!(derive_agent_state(None, false, false), PanelAgentState::Exited);
+    assert_eq!(derive_agent_state(None, true, false), PanelAgentState::WaitingForInput);
+}
+
+#[test]
+fn submit_plan_respects_bracketed_paste_mode_and_control_byte_sanitization() {
+    let with_bp = plan_panel_submit(
+        "line 1\x1b[201~\x03\nline 2",
+        &[AssetRef::new("/home/demo/chart.png")],
+        PanelAgentState::WaitingForInput,
+        true,
+    )
+    .expect("plan with bracketed paste");
+    assert_eq!(
+        with_bp.initial,
+        b"\x1b[200~/home/demo/chart.png line 1[201~\nline 2\x1b[201~"
+    );
+    assert_eq!(
+        with_bp.follow_up,
+        Some(DelayedWrite {
+            delay: PROMPT_SUBMIT_ENTER_DELAY,
+            bytes: b"\r".to_vec(),
+        })
+    );
+
+    let without_bp = plan_panel_submit("hello world", &[], PanelAgentState::WaitingForInput, false)
+        .expect("plan without bracketed paste");
+    assert_eq!(without_bp.initial, b"hello world");
+    assert_eq!(
+        without_bp.follow_up,
+        Some(DelayedWrite {
+            delay: PROMPT_SUBMIT_ENTER_DELAY,
+            bytes: b"\r".to_vec(),
+        })
+    );
+}
+
+fn raw_review_question() -> RawQuestionState {
+    RawQuestionState::Parsed(RawQuestionForm {
+        tabs: vec![RawQuestionTab {
+            title: "Color".to_owned(),
+            is_answered: true,
+        }],
+        question: "Review your answers".to_owned(),
+        options: vec![
+            RawQuestionOption {
+                number: 1,
+                label: "Submit answers".to_owned(),
+                description: String::new(),
+                is_checked: false,
+            },
+            RawQuestionOption {
+                number: 2,
+                label: "Cancel".to_owned(),
+                description: String::new(),
+                is_checked: false,
+            },
+        ],
+        other_option_number: None,
+        submit_option_number: None,
+        is_multi_select: false,
+        cursor_number: 1,
+        review: Some(RawQuestionReview {
+            tabs: vec!["Color".to_owned()],
+            answers: vec![RawReviewAnswer {
+                question: "Which color?".to_owned(),
+                value: "Blue".to_owned(),
+            }],
+        }),
+    })
+}
+
+fn raw_custom_other_question(other_option_number: Option<usize>) -> RawQuestionState {
+    RawQuestionState::Parsed(RawQuestionForm {
+        tabs: Vec::new(),
+        question: "Pick".to_owned(),
+        options: vec![
+            RawQuestionOption {
+                number: 1,
+                label: "A".to_owned(),
+                description: String::new(),
+                is_checked: false,
+            },
+            RawQuestionOption {
+                number: 2,
+                label: "B".to_owned(),
+                description: String::new(),
+                is_checked: false,
+            },
+        ],
+        other_option_number,
+        submit_option_number: None,
+        is_multi_select: false,
+        cursor_number: 1,
+        review: None,
+    })
+}
+
+#[test]
+fn reviewer_cases_refuse_free_text_on_review_fallback_and_digit_above_nine() {
+    let submit = ComposerAction::Submit {
+        text: "no, use DuckDB".to_owned(),
+        attachments: Vec::new(),
+    };
+
+    // Case 1a: Review your answers card (other_option_number == None).
+    let review_form = QuestionCardForm::from_raw(&raw_review_question());
+    assert_eq!(
+        plan_composer_action(
+            &submit,
+            AgentKind::Claude,
+            PanelAgentState::QuestionOpen(review_form),
+            true
+        ),
+        ComposerWriteOutcome::Refused(ComposerError::QuestionRequiresChoice)
+    );
+
+    // Case 1b: Fallback question card.
+    let fallback_form = QuestionCardForm::from_question(&fallback_question());
+    assert_eq!(fallback_form, QuestionCardForm::Fallback);
+    assert_eq!(
+        plan_composer_action(
+            &submit,
+            AgentKind::Claude,
+            PanelAgentState::QuestionOpen(fallback_form),
+            true
+        ),
+        ComposerWriteOutcome::Refused(ComposerError::QuestionRequiresChoice)
+    );
+
+    // Case 2: "Type something" digit would be 10 (> 9).
+    let nine_options_form = QuestionCardForm::from_question(&single_select_question(9, true, 1));
+    assert_eq!(
+        nine_options_form,
+        QuestionCardForm::SingleSelect {
+            option_count: 9,
+            free_text_option: Some(10),
+            tab_count: 1,
+        }
+    );
+    assert_eq!(
+        plan_composer_action(
+            &submit,
+            AgentKind::Claude,
+            PanelAgentState::QuestionOpen(nine_options_form),
+            true,
+        ),
+        ComposerWriteOutcome::Refused(ComposerError::QuestionRequiresChoice)
+    );
+
+    // Non-sequential reader other_option_number (e.g. 5 for 2 options) uses 5 directly.
+    let custom_form = QuestionCardForm::from_raw(&raw_custom_other_question(Some(5)));
+    let plan = plan_panel_submit("Use DuckDB", &[], PanelAgentState::QuestionOpen(custom_form), true)
+        .expect("digit 5 is reachable");
+    assert_eq!(plan.initial, b"5\x1b[200~Use DuckDB\x1b[201~");
+}
+
+#[test]
+fn free_text_question_prefixes_type_something_option_digit() {
+    let form = QuestionCardForm::from_question(&single_select_question(2, true, 2));
+    let plan = plan_panel_submit("Use DuckDB instead", &[], PanelAgentState::QuestionOpen(form), true)
+        .expect("free text plan");
+    assert_eq!(plan.initial, b"3\x1b[200~Use DuckDB instead\x1b[201~");
+    assert_eq!(
+        plan.follow_up,
+        Some(DelayedWrite {
+            delay: PROMPT_SUBMIT_ENTER_DELAY,
+            bytes: b"\r".to_vec(),
+        })
+    );
+}
+
+#[test]
+fn question_card_planners_cover_single_multi_review_and_tabs() {
+    let single = QuestionCardForm::from_question(&single_select_question(2, true, 2));
+    assert_eq!(
+        plan_question_option_bytes(single, 0).map(|p| p.initial),
+        Some(b"1".to_vec())
+    );
+    assert_eq!(
+        plan_question_option_bytes(single, 1).map(|p| p.initial),
+        Some(b"2".to_vec())
+    );
+    assert_eq!(plan_question_option_bytes(single, 2), None);
+    assert_eq!(plan_question_submit_bytes(single), None);
+    assert_eq!(plan_question_skip_bytes(single), None);
+
+    let multi_single_tab = QuestionCardForm::from_question(&multi_select_question(2, true, 1));
+    assert_eq!(
+        plan_question_option_bytes(multi_single_tab, 1).map(|p| p.initial),
+        Some(b"2".to_vec())
+    );
+    assert_eq!(
+        plan_question_submit_bytes(multi_single_tab).map(|p| p.initial),
+        Some(b"\r".to_vec())
+    );
+    assert_eq!(
+        plan_question_skip_bytes(multi_single_tab).map(|p| p.initial),
+        Some(b"\x1b".to_vec())
+    );
+
+    let multi_two_tabs = QuestionCardForm::from_question(&multi_select_question(2, true, 2));
+    assert_eq!(
+        plan_question_skip_bytes(multi_two_tabs).map(|p| p.initial),
+        Some(b"\t".to_vec())
+    );
+
+    let review = QuestionCardForm::from_question(&review_question(1));
+    assert_eq!(
+        plan_question_option_bytes(review, 0).map(|p| p.initial),
+        Some(b"1".to_vec())
+    );
+    assert_eq!(
+        plan_question_option_bytes(review, 1).map(|p| p.initial),
+        Some(b"2".to_vec())
+    );
+    assert_eq!(plan_question_submit_bytes(review), None);
+    assert_eq!(plan_question_skip_bytes(review), None);
+
+    let fallback = QuestionCardForm::Fallback;
+    assert_eq!(plan_question_option_bytes(fallback, 0), None);
+    assert_eq!(plan_question_submit_bytes(fallback), None);
+    assert_eq!(plan_question_skip_bytes(fallback), None);
+}
+
+#[test]
+fn interrupt_bytes_match_agent_kind_and_state() {
+    let q_state = PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
+        option_count: 2,
+        free_text_option: Some(3),
+        tab_count: 1,
+    });
+    for kind in [
+        AgentKind::Claude,
+        AgentKind::Codex,
+        AgentKind::OpenCode,
+        AgentKind::Agy,
+        AgentKind::KiloCode,
+        AgentKind::Pi,
+    ] {
+        assert_eq!(interrupt_bytes_for_agent(kind, PanelAgentState::Working), b"\x1b");
+        assert_eq!(interrupt_bytes_for_agent(kind, q_state), b"\x1b");
+        assert_eq!(interrupt_bytes_for_agent(kind, PanelAgentState::Exited), b"");
+        assert_eq!(interrupt_bytes_for_agent(kind, PanelAgentState::AlternateScreen), b"");
+        assert_eq!(
+            interrupt_bytes_for_agent(kind, PanelAgentState::WaitingForInput),
+            b"\x03"
+        );
+    }
+    assert_eq!(
+        interrupt_bytes_for_agent(AgentKind::Grok, PanelAgentState::Working),
+        b"\x03"
+    );
+    assert_eq!(interrupt_bytes_for_agent(AgentKind::Grok, q_state), b"\x03");
+}
+
+#[test]
+fn delayed_terminal_writes_fire_in_order_and_cancel_on_close() {
+    let mut queue = DelayedTerminalWrites::new();
+    let t0 = Instant::now();
+    assert!(queue.is_empty());
+    assert_eq!(queue.next_due_delay(t0), None);
+
+    queue.schedule(
+        PanelId(1),
+        PanelAgentState::WaitingForInput,
+        t0,
+        DelayedWrite {
+            delay: PROMPT_SUBMIT_ENTER_DELAY,
+            bytes: b"\r".to_vec(),
+        },
+    );
+    queue.schedule(
+        PanelId(2),
+        PanelAgentState::WaitingForInput,
+        t0,
+        DelayedWrite {
+            delay: PROMPT_SUBMIT_ENTER_DELAY,
+            bytes: b"\r".to_vec(),
+        },
+    );
+
+    assert_eq!(queue.next_due_delay(t0), Some(PROMPT_SUBMIT_ENTER_DELAY));
+    assert!(queue.poll_due(t0 + Duration::from_millis(100)).is_empty());
+
+    // Closing panel 2 cancels its pending Enter.
+    queue.cancel_panel(PanelId(2));
+
+    let due = queue.poll_due(t0 + PROMPT_SUBMIT_ENTER_DELAY);
+    assert_eq!(
+        due,
+        vec![DueDelayedWrite {
+            panel_id: PanelId(1),
+            expected_state: PanelAgentState::WaitingForInput,
+            bytes: b"\r".to_vec(),
+        }]
+    );
+    assert!(queue.is_empty());
+    assert_eq!(queue.next_due_delay(t0 + PROMPT_SUBMIT_ENTER_DELAY), None);
+}
+
+#[test]
+fn delayed_submit_write_revalidates_state_at_fire_time() {
+    // Same free-text state -> Write.
+    assert_eq!(
+        validate_delayed_submit_write(
+            PanelAgentState::WaitingForInput,
+            PanelAgentState::WaitingForInput,
+            b"\r".to_vec()
+        ),
+        DelayedWriteDecision::Write(b"\r".to_vec())
+    );
+
+    // State transitions between paste and Enter -> Dropped with exact reason.
+    let cases = [
+        (
+            PanelAgentState::WaitingForInput,
+            PanelAgentState::QuestionOpen(QuestionCardForm::Review {
+                option_count: 2,
+                tab_count: 1,
+            }),
+            ComposerError::SubmitStateChanged,
+        ),
+        (
+            PanelAgentState::WaitingForInput,
+            PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
+                option_count: 2,
+                free_text_option: Some(3),
+                tab_count: 1,
+            }),
+            ComposerError::SubmitStateChanged,
+        ),
+        (
+            PanelAgentState::WaitingForInput,
+            PanelAgentState::Exited,
+            ComposerError::AgentExited,
+        ),
+        (
+            PanelAgentState::WaitingForInput,
+            PanelAgentState::AlternateScreen,
+            ComposerError::AlternateScreenActive,
+        ),
+        (
+            PanelAgentState::WaitingForInput,
+            PanelAgentState::Working,
+            ComposerError::AgentBusy,
+        ),
+    ];
+    for (expected, current, err) in cases {
+        assert_eq!(
+            validate_delayed_submit_write(expected, current, b"\r".to_vec()),
+            DelayedWriteDecision::Dropped { reason: err }
+        );
+    }
+
+    // Free-text card still open -> Write; changed to fallback card -> Dropped.
+    let ft_card = PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
+        option_count: 2,
+        free_text_option: Some(3),
+        tab_count: 1,
+    });
+    assert_eq!(
+        validate_delayed_submit_write(ft_card, ft_card, b"\r".to_vec()),
+        DelayedWriteDecision::Write(b"\r".to_vec())
+    );
+    assert_eq!(
+        validate_delayed_submit_write(
+            ft_card,
+            PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
+            b"\r".to_vec()
+        ),
+        DelayedWriteDecision::Dropped {
+            reason: ComposerError::SubmitStateChanged,
+        }
+    );
+}
+
+/// Property test over 4,096 deterministic randomized (`agent_kind`, state, `card_form`, draft,
+/// attachments, `bracketed_paste`) combinations: a Submit plan NEVER contains a bare Enter
+/// (`\r`) unless `state.accepts_free_text()` is true, and when it is true, `\r` appears
+/// ONLY as the delayed follow-up write and never inside the initial paste bytes.
+#[test]
+fn property_submit_never_emits_bare_enter_unless_state_accepts_free_text() {
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            let mut x = self.0;
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            self.0 = x;
+            x
+        }
+        fn range(&mut self, upper: usize) -> usize {
+            usize::try_from(self.next() % u64::try_from(upper).unwrap_or(1)).unwrap_or(0)
+        }
+    }
+
+    const KINDS: [AgentKind; 7] = [
+        AgentKind::Claude,
+        AgentKind::Codex,
+        AgentKind::OpenCode,
+        AgentKind::Agy,
+        AgentKind::KiloCode,
+        AgentKind::Pi,
+        AgentKind::Grok,
+    ];
+    const DRAFTS: [&str; 8] = [
+        "",
+        "   ",
+        "Check the tide table",
+        "Line 1\nLine 2",
+        "malicious\r\n\x1b[201~\x03payload",
+        "\r",
+        "\x1b\x07\x00",
+        "日本語 draft\twith tabs",
+    ];
+
+    let mut rng = Rng(0x5EED_C0DE_2026_1208);
+
+    for _ in 0..4096 {
+        let kind = KINDS[rng.range(KINDS.len())];
+        let bracketed_paste = rng.range(2) == 1;
+        let opt_count = rng.range(15);
+        let tab_count = rng.range(5);
+        let free_text_opt = match rng.range(4) {
+            0 => None,
+            1 => Some(0),
+            2 => Some(rng.range(9) + 1),
+            _ => Some(10 + rng.range(5)),
+        };
+        let state = match rng.range(8) {
+            0 => PanelAgentState::WaitingForInput,
+            1 => PanelAgentState::Working,
+            2 => PanelAgentState::Exited,
+            3 => PanelAgentState::AlternateScreen,
+            4 => PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
+                option_count: opt_count,
+                free_text_option: free_text_opt,
+                tab_count,
+            }),
+            5 => PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
+                option_count: opt_count,
+                free_text_option: free_text_opt,
+                tab_count,
+            }),
+            6 => PanelAgentState::QuestionOpen(QuestionCardForm::Review {
+                option_count: opt_count,
+                tab_count,
+            }),
+            _ => PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
+        };
+        let draft = DRAFTS[rng.range(DRAFTS.len())].to_owned();
+        let attachments = if rng.range(3) == 0 {
+            vec![AssetRef::new("/home/demo/report.png")]
+        } else {
+            Vec::new()
+        };
+
+        let outcome = plan_composer_action(
+            &ComposerAction::Submit {
+                text: draft,
+                attachments,
+            },
+            kind,
+            state,
+            bracketed_paste,
+        );
+
+        if !state.accepts_free_text() {
+            assert!(
+                matches!(outcome, ComposerWriteOutcome::Refused(_)),
+                "non-free-text state {state:?} must refuse Submit, got {outcome:?}"
+            );
+        } else if let ComposerWriteOutcome::Write(plan) = outcome {
+            assert!(
+                !plan.initial.contains(&b'\r'),
+                "initial submit bytes must never contain bare CR: {:?}",
+                plan.initial
+            );
+            assert_eq!(
+                plan.follow_up.as_ref().map(|f| f.bytes.as_slice()),
+                Some(&b"\r"[..]),
+                "free-text submit must schedule CR only as delayed follow-up"
+            );
+        }
+    }
+}
