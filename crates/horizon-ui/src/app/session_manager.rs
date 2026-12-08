@@ -455,6 +455,7 @@ impl HorizonApp {
         self.panel_render_caches = PanelRenderCaches::default();
         self.clear_workspace_rename();
         self.clear_panel_rename();
+        self.clear_details_drawer();
         self.command_palette = None;
         self.search_overlay = None;
         self.remote_hosts_overlay = None;

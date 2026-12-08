@@ -380,6 +380,13 @@ impl HorizonApp {
         {
             self.clear_panel_rename();
         }
+        if self
+            .details_drawer
+            .panel
+            .is_some_and(|panel_id| self.board.panel(panel_id).is_none())
+        {
+            self.clear_details_drawer();
+        }
     }
 
     #[profiling::function]
