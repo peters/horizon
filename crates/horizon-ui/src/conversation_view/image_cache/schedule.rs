@@ -1,0 +1,395 @@
+//! End-of-frame cancellation, header probing, and three-tier fixed-point decode
+//! scheduling for [`ConversationImageCache`].
+
+use std::sync::atomic::Ordering;
+use std::time::Instant;
+
+use horizon_conversation::AssetRef;
+use horizon_core::conversation_assets::ImageLoadPhase;
+
+use super::super::image_budget::{
+    MAX_DECODE_REQUESTS_PER_FRAME, MAX_REDECODES_PER_IMAGE_PER_WINDOW, PlannedImageTarget, VisibleImageDemand,
+    plan_visible_targets, should_redecode_for_target,
+};
+use super::{ConversationImageCache, EntryJobState, ImageEntry, MAX_IN_FLIGHT_DECODES};
+
+impl ConversationImageCache {
+    /// Upload ready decoded textures for visible assets after the full visible set
+    /// for this frame is known, so eviction can never touch any texture visible in
+    /// the current or previous frame. Shrinking replacements run before new uploads
+    /// so freed budget is available immediately.
+    pub(super) fn upload_ready_visible(&mut self) {
+        let Some(ctx) = self.frame_ctx.clone() else {
+            return;
+        };
+        let order = self.visible_order.clone();
+        // Pass 1: upload shrinking replacements first to free GPU memory immediately.
+        for asset in &order {
+            let is_ready_shrink = self.entries.get(asset).is_some_and(|entry| {
+                matches!(
+                    (&entry.uploaded, &entry.job),
+                    (Some(uploaded), EntryJobState::ReadyToUpload { preview })
+                        if preview.rgba.len() < uploaded.texture_bytes
+                )
+            });
+            if is_ready_shrink {
+                let _ = self.maybe_upload_ready(&ctx, asset);
+            }
+        }
+        // Pass 2: upload remaining ready visible textures in paint order.
+        for asset in &order {
+            let _ = self.maybe_upload_ready(&ctx, asset);
+        }
+    }
+
+    pub(super) fn cancel_offscreen_jobs(&mut self) {
+        let mut to_remove = Vec::new();
+        for (asset, entry) in &mut self.entries {
+            if self.visible_this_frame.contains_key(asset) {
+                continue;
+            }
+            match &entry.job {
+                EntryJobState::PendingHeader { cancel } | EntryJobState::Decoding { cancel, .. } => {
+                    cancel.store(true, Ordering::Release);
+                    self.stats.cancellations = self.stats.cancellations.saturating_add(1);
+                    entry.job = EntryJobState::Idle;
+                    if entry.uploaded.is_none() && entry.known_size.is_none() {
+                        to_remove.push(asset.clone());
+                    }
+                }
+                EntryJobState::ReadyToUpload { .. } | EntryJobState::WaitingForBudget => {
+                    entry.job = EntryJobState::Idle;
+                }
+                EntryJobState::Idle | EntryJobState::Failed(_) => {}
+            }
+        }
+        for key in to_remove {
+            self.entries.remove(&key);
+        }
+    }
+
+    pub(super) fn ensure_visible_entries_and_probes(&mut self, in_flight: &mut usize) {
+        let frame = self.frame_counter;
+        let order = self.visible_order.clone();
+        for asset in order {
+            let Some(req) = self.visible_this_frame.get(&asset).copied() else {
+                continue;
+            };
+            if let Some(entry) = self.entries.get_mut(&asset) {
+                entry.last_used_frame = frame;
+                if entry.known_size.is_none()
+                    && let Some(hint) = req.hint_size
+                {
+                    entry.known_size = Some(hint);
+                }
+                if entry.known_size.is_none()
+                    && matches!(entry.job, EntryJobState::Idle)
+                    && *in_flight < MAX_IN_FLIGHT_DECODES
+                    && self.decode_requests_this_frame < MAX_DECODE_REQUESTS_PER_FRAME
+                    && let Some(cancel) = self.backend.submit(
+                        self.generation,
+                        asset.clone(),
+                        self.roots.clone(),
+                        ImageLoadPhase::ProbeHeader,
+                    )
+                {
+                    entry.job = EntryJobState::PendingHeader { cancel };
+                    self.stats.header_probes = self.stats.header_probes.saturating_add(1);
+                    self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
+                    *in_flight = in_flight.saturating_add(1);
+                }
+                continue;
+            }
+
+            if req.hint_size.is_some() {
+                self.evict_entry_if_full();
+                if self.entries.len() < self.max_entries {
+                    self.entries.insert(
+                        asset,
+                        ImageEntry {
+                            known_size: req.hint_size,
+                            byte_len: None,
+                            uploaded: None,
+                            job: EntryJobState::Idle,
+                            last_used_frame: frame,
+                            recent_decodes: [None; MAX_REDECODES_PER_IMAGE_PER_WINDOW as usize],
+                        },
+                    );
+                }
+            } else if *in_flight < MAX_IN_FLIGHT_DECODES
+                && self.decode_requests_this_frame < MAX_DECODE_REQUESTS_PER_FRAME
+            {
+                self.evict_entry_if_full();
+                if self.entries.len() < self.max_entries
+                    && let Some(cancel) = self.backend.submit(
+                        self.generation,
+                        asset.clone(),
+                        self.roots.clone(),
+                        ImageLoadPhase::ProbeHeader,
+                    )
+                {
+                    self.stats.header_probes = self.stats.header_probes.saturating_add(1);
+                    self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
+                    *in_flight = in_flight.saturating_add(1);
+                    self.entries.insert(
+                        asset,
+                        ImageEntry {
+                            known_size: None,
+                            byte_len: None,
+                            uploaded: None,
+                            job: EntryJobState::PendingHeader { cancel },
+                            last_used_frame: frame,
+                            recent_decodes: [None; MAX_REDECODES_PER_IMAGE_PER_WINDOW as usize],
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    pub(super) fn schedule_visible_decodes(&mut self, in_flight: &mut usize) {
+        let now = (self.clock)();
+        let mut candidates: Vec<(AssetRef, VisibleImageDemand)> = Vec::new();
+        for asset in &self.visible_order {
+            let Some(req) = self.visible_this_frame.get(asset) else {
+                continue;
+            };
+            let Some(entry) = self.entries.get(asset) else {
+                continue;
+            };
+            if matches!(entry.job, EntryJobState::Failed(_)) {
+                continue;
+            }
+            if let Some(intrinsic_size) = entry.known_size {
+                candidates.push((
+                    asset.clone(),
+                    VisibleImageDemand {
+                        intrinsic_size,
+                        drawn_physical_max_side: req.drawn_physical_max_side,
+                    },
+                ));
+            }
+        }
+        if candidates.is_empty() {
+            return;
+        }
+
+        let demands: Vec<VisibleImageDemand> = candidates.iter().map(|(_, d)| *d).collect();
+        let planned: Vec<PlannedImageTarget> = plan_visible_targets(&demands, self.budget_bytes, self.max_texture_side);
+        let budget_pressure = self.visible_has_budget_pressure(&candidates, &planned);
+
+        self.schedule_visible_shrinks(&candidates, &planned, budget_pressure, now, in_flight);
+        let (mut projected_bytes, mut projected_slots) = self.projected_visible_usage(&candidates, &planned);
+        self.schedule_visible_initial_decodes(
+            &candidates,
+            &planned,
+            now,
+            in_flight,
+            &mut projected_bytes,
+            &mut projected_slots,
+        );
+        self.schedule_visible_upgrades(
+            &candidates,
+            &planned,
+            budget_pressure,
+            now,
+            in_flight,
+            &mut projected_bytes,
+        );
+    }
+
+    fn schedule_visible_shrinks(
+        &mut self,
+        candidates: &[(AssetRef, VisibleImageDemand)],
+        planned: &[PlannedImageTarget],
+        budget_pressure: bool,
+        now: Instant,
+        in_flight: &mut usize,
+    ) {
+        for ((asset, demand), target) in candidates.iter().zip(planned) {
+            if *in_flight >= MAX_IN_FLIGHT_DECODES || self.decode_requests_this_frame >= MAX_DECODE_REQUESTS_PER_FRAME {
+                return;
+            }
+            let intrinsic_max = demand.intrinsic_size[0].max(demand.intrinsic_size[1]);
+            let Some(entry) = self.entries.get(asset) else {
+                continue;
+            };
+            let Some(uploaded) = &entry.uploaded else {
+                continue;
+            };
+            if !matches!(entry.job, EntryJobState::Idle | EntryJobState::WaitingForBudget) {
+                continue;
+            }
+            if target.target_max_side < uploaded.decoded_max_side
+                && should_redecode_for_target(
+                    uploaded.decoded_max_side,
+                    target.target_max_side,
+                    intrinsic_max,
+                    budget_pressure,
+                )
+            {
+                self.try_submit_decode(asset, target.target_max_side, true, now, in_flight);
+            }
+        }
+    }
+
+    fn schedule_visible_initial_decodes(
+        &mut self,
+        candidates: &[(AssetRef, VisibleImageDemand)],
+        planned: &[PlannedImageTarget],
+        now: Instant,
+        in_flight: &mut usize,
+        projected_bytes: &mut usize,
+        projected_slots: &mut usize,
+    ) {
+        for ((asset, _), target) in candidates.iter().zip(planned) {
+            let Some(entry) = self.entries.get_mut(asset) else {
+                continue;
+            };
+            if entry.uploaded.is_some() || !matches!(entry.job, EntryJobState::Idle | EntryJobState::WaitingForBudget) {
+                continue;
+            }
+            let fits_projected = projected_bytes.saturating_add(target.estimated_bytes) <= self.budget_bytes
+                && projected_slots.saturating_add(1) <= self.max_uploaded_textures;
+            if !fits_projected {
+                entry.job = EntryJobState::WaitingForBudget;
+                continue;
+            }
+            if *in_flight >= MAX_IN_FLIGHT_DECODES || self.decode_requests_this_frame >= MAX_DECODE_REQUESTS_PER_FRAME {
+                continue;
+            }
+            if self.try_submit_decode(asset, target.target_max_side, false, now, in_flight) {
+                *projected_bytes = projected_bytes.saturating_add(target.estimated_bytes);
+                *projected_slots = projected_slots.saturating_add(1);
+            }
+        }
+    }
+
+    fn schedule_visible_upgrades(
+        &mut self,
+        candidates: &[(AssetRef, VisibleImageDemand)],
+        planned: &[PlannedImageTarget],
+        budget_pressure: bool,
+        now: Instant,
+        in_flight: &mut usize,
+        projected_bytes: &mut usize,
+    ) {
+        for ((asset, demand), target) in candidates.iter().zip(planned) {
+            if *in_flight >= MAX_IN_FLIGHT_DECODES || self.decode_requests_this_frame >= MAX_DECODE_REQUESTS_PER_FRAME {
+                return;
+            }
+            let intrinsic_max = demand.intrinsic_size[0].max(demand.intrinsic_size[1]);
+            let Some(entry) = self.entries.get(asset) else {
+                continue;
+            };
+            let Some(uploaded) = &entry.uploaded else {
+                continue;
+            };
+            if !matches!(entry.job, EntryJobState::Idle) {
+                continue;
+            }
+            if target.target_max_side > uploaded.decoded_max_side
+                && should_redecode_for_target(
+                    uploaded.decoded_max_side,
+                    target.target_max_side,
+                    intrinsic_max,
+                    budget_pressure,
+                )
+            {
+                let growth = target.estimated_bytes.saturating_sub(uploaded.texture_bytes);
+                if projected_bytes.saturating_add(growth) <= self.budget_bytes
+                    && self.try_submit_decode(asset, target.target_max_side, false, now, in_flight)
+                {
+                    *projected_bytes = projected_bytes.saturating_add(growth);
+                }
+            }
+        }
+    }
+
+    fn visible_has_budget_pressure(
+        &self,
+        candidates: &[(AssetRef, VisibleImageDemand)],
+        planned: &[PlannedImageTarget],
+    ) -> bool {
+        let mut uploaded_bytes = 0usize;
+        let mut missing_planned_bytes = 0usize;
+        for ((asset, _), target) in candidates.iter().zip(planned) {
+            let Some(entry) = self.entries.get(asset) else {
+                continue;
+            };
+            if matches!(entry.job, EntryJobState::WaitingForBudget) {
+                return true;
+            }
+            if let Some(uploaded) = &entry.uploaded {
+                uploaded_bytes = uploaded_bytes.saturating_add(uploaded.texture_bytes);
+            } else {
+                missing_planned_bytes = missing_planned_bytes.saturating_add(target.estimated_bytes);
+            }
+        }
+        uploaded_bytes.saturating_add(missing_planned_bytes) > self.budget_bytes
+    }
+
+    fn projected_visible_usage(
+        &self,
+        candidates: &[(AssetRef, VisibleImageDemand)],
+        planned: &[PlannedImageTarget],
+    ) -> (usize, usize) {
+        let mut projected_bytes = 0usize;
+        let mut projected_slots = 0usize;
+
+        for ((asset, _), target) in candidates.iter().zip(planned) {
+            let Some(entry) = self.entries.get(asset) else {
+                continue;
+            };
+            if let Some(uploaded) = &entry.uploaded {
+                let bytes = if entry.is_shrinking() {
+                    uploaded.texture_bytes.min(target.estimated_bytes)
+                } else {
+                    uploaded.texture_bytes
+                };
+                projected_bytes = projected_bytes.saturating_add(bytes);
+                projected_slots = projected_slots.saturating_add(1);
+            } else if matches!(
+                entry.job,
+                EntryJobState::Decoding { .. } | EntryJobState::ReadyToUpload { .. }
+            ) {
+                projected_bytes = projected_bytes.saturating_add(target.estimated_bytes);
+                projected_slots = projected_slots.saturating_add(1);
+            }
+        }
+
+        (projected_bytes, projected_slots)
+    }
+
+    fn try_submit_decode(
+        &mut self,
+        asset: &AssetRef,
+        target_max_side: u32,
+        is_shrink: bool,
+        now: Instant,
+        in_flight: &mut usize,
+    ) -> bool {
+        let Some(entry) = self.entries.get_mut(asset) else {
+            return false;
+        };
+        if !entry.can_start_decode(now) {
+            return false;
+        }
+        let Some(cancel) = self.backend.submit(
+            self.generation,
+            asset.clone(),
+            self.roots.clone(),
+            ImageLoadPhase::Decode {
+                max_side: target_max_side,
+            },
+        ) else {
+            return false;
+        };
+        entry.record_decode_started(now);
+        entry.job = EntryJobState::Decoding { cancel, is_shrink };
+        self.stats.decode_requests = self.stats.decode_requests.saturating_add(1);
+        self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
+        *in_flight = in_flight.saturating_add(1);
+        true
+    }
+}

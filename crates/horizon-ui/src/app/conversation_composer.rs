@@ -294,6 +294,11 @@ impl HorizonApp {
                     match plan_composer_action(&other, kind, agent_state, bracketed_paste) {
                         ComposerWriteOutcome::Write(plan) => {
                             if let Some(panel) = self.board.panel_mut(panel_id) {
+                                if let ComposerAction::Submit { attachments, .. } = &other {
+                                    for asset in attachments {
+                                        panel.record_attached_file(PathBuf::from(asset.as_str()));
+                                    }
+                                }
                                 panel.write_input(&plan.initial);
                             }
                             if let Some(follow_up) = plan.follow_up {

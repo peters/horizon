@@ -58,14 +58,19 @@ pub fn embed_file_name(asset: &str) -> &str {
     if leaf.is_empty() { asset } else { leaf }
 }
 
-/// Return `true` when `ch` is a control, bidi, or invisible formatting character
-/// forbidden in asset references and link targets.
+/// Return `true` when `ch` is a control, bidi, line-separator, or invisible
+/// formatting character forbidden in asset references and embed display text.
 #[must_use]
 pub fn is_forbidden_asset_char(ch: char) -> bool {
     ch.is_control()
         || matches!(
             ch,
-            '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}'
+            '\u{00AD}'
+                | '\u{061C}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{2069}'
+                | '\u{FEFF}'
         )
 }
 

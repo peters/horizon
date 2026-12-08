@@ -48,6 +48,25 @@ pub fn resolve_asset(asset: &AssetRef, roots: &ConversationAssetRoots) -> Result
     open_resolved_asset(asset, roots).map(|opened| opened.resolved)
 }
 
+/// Resolve `asset` inside `roots` for launching the system file viewer (**Open**).
+///
+/// Enforces every trust-boundary rule (syntax, no URLs or network paths, root
+/// confinement, symlink safety, regular file only, and handle verification) without
+/// applying the in-memory image decode size cap so oversized images and unknown-kind
+/// files inside allowed sources can still be opened externally.
+///
+/// # Errors
+/// Returns [`AssetResolveError`] when syntax validation, root confinement, or
+/// regular-file checks fail.
+pub fn resolve_asset_for_open(
+    asset: &AssetRef,
+    roots: &ConversationAssetRoots,
+) -> Result<ResolvedAsset, AssetResolveError> {
+    let mut open_roots = roots.clone();
+    open_roots.max_bytes = u64::MAX;
+    open_resolved_asset(asset, &open_roots).map(|opened| opened.resolved)
+}
+
 /// Resolve `asset` inside `roots` and return the verified open [`File`] handle obtained
 /// through the same confined walk, preventing time-of-check to time-of-use swaps.
 ///

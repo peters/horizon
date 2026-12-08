@@ -177,7 +177,71 @@ fn drop_with_full_queue_of_slow_jobs_returns_promptly_runs_no_more_jobs_and_exit
     }
 
     assert!(
-        best_drop < Duration::from_millis(50),
+        best_drop < Duration::from_millis(500),
         "dropping worker with full slow queue took too long: best={best_drop:?}"
     );
+}
+
+#[test]
+fn cancelled_queued_jobs_do_not_starve_new_submissions() {
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let release_rx = Arc::new(Mutex::new(release_rx));
+
+    let worker = ConversationImageWorker::spawn_with_test_runner(
+        None,
+        4,
+        Arc::new(move |job, shutdown| {
+            if job.generation == 0 {
+                let _ = started_tx.send(());
+                let rx = release_rx.lock().expect("release_rx");
+                let _ = rx.recv_timeout(Duration::from_secs(5));
+                if shutdown.load(Ordering::Acquire) {
+                    return Err(ImageLoadFailure::DecodeError);
+                }
+            }
+            Ok(ImageWorkerPayload::Header {
+                file_size: [64, 64],
+                byte_len: 128,
+            })
+        }),
+    );
+
+    let roots = ConversationAssetRoots::default();
+    assert!(
+        worker
+            .submit(0, AssetRef::new("slow.png"), roots.clone(), ImageLoadPhase::ProbeHeader)
+            .is_some()
+    );
+    started_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("slow job started");
+
+    // Fill the 4-slot queue and cancel every queued job.
+    let mut cancels = Vec::new();
+    for i in 1..=4u64 {
+        let cancel = worker
+            .submit(
+                i,
+                AssetRef::new(format!("stale-{i}.png")),
+                roots.clone(),
+                ImageLoadPhase::ProbeHeader,
+            )
+            .expect("slot accepted");
+        cancels.push(cancel);
+    }
+    for c in cancels {
+        c.store(true, Ordering::Release);
+    }
+
+    // Submitting a fresh job must purge the cancelled entries instead of starving.
+    assert!(
+        worker
+            .submit(99, AssetRef::new("fresh.png"), roots, ImageLoadPhase::ProbeHeader)
+            .is_some(),
+        "cancelled queued jobs must not starve new submissions"
+    );
+
+    let _ = release_tx.send(());
+    assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
 }

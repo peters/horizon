@@ -187,6 +187,26 @@ impl HubHandle {
         self.shared.lock().device_frames.total_bytes()
     }
 
+    /// Pause or resume outbound draining for all active sessions of `device_id`.
+    ///
+    /// Returns the number of matching sessions updated. Intended for integration tests that
+    /// exercise bounded outbound queues under controlled receiver backpressure.
+    #[doc(hidden)]
+    pub fn set_device_outbound_paused(&self, device_id: &str, paused: bool) -> usize {
+        let mut st = self.shared.lock();
+        let mut updated = 0usize;
+        for slot in st.sessions.values_mut() {
+            if slot.device_id == device_id {
+                slot.outbound_paused = paused;
+                if !paused {
+                    slot.wake();
+                }
+                updated += 1;
+            }
+        }
+        updated
+    }
+
     /// Count distinct online connected devices from the I/O-free in-memory snapshot, excluding `excluded_device_id`.
     #[must_use]
     pub fn online_device_count_excluding(&self, excluded_device_id: &str) -> usize {

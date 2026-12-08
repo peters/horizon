@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/file_drop.rs"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/file_drop.rs"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -136,10 +136,12 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
 
 ## Untrusted: local file paths and image bytes for embeds
 
-`crates/horizon-core/src/conversation_assets/` and
-`crates/horizon-core/src/picture.rs` resolve and decode local files named by
-`Embed::asset`. Because an agent can print arbitrary paths or write malformed
-image files, every asset reference and every file byte is untrusted input.
+`crates/horizon-core/src/conversation_assets/`, `crates/horizon-core/src/picture.rs`,
+`crates/horizon-ui/src/conversation_view/image_budget.rs`, and
+`crates/horizon-ui/src/conversation_view/image_cache/` resolve and decode
+local files named by `Embed::asset`. Because an agent can print arbitrary paths
+or write malformed image files, every asset reference and every file byte is
+untrusted input.
 
 ## What the asset resolver and image loader guarantee
 
@@ -195,18 +197,39 @@ image files, every asset reference and every file byte is untrusted input.
   `MAX_PICTURE_PIXELS` (64M pixels), and `MAX_DECODE_BYTES` (768 MiB) across
   PNG, JPEG, GIF (first frame), WebP, and BMP, and downscale decoded RGBA pixels
   to at most the target panel width at the current scale.
-- **Off-UI-thread bounded work and prompt stop.** `ConversationImageWorker` runs
-  all file I/O and decoding on one background thread with a bounded queue
-  (`MAX_PENDING_IMAGE_REQUESTS = 32`) and cooperative cancellation when a block
+- **Off-UI-thread bounded work, prompt stop, and fixed-point texture budget.**
+  `ConversationImageWorker` runs all file I/O and decoding on one background
+  thread with a bounded queue (`MAX_PENDING_IMAGE_REQUESTS = 32`), purges
+  cancelled entries before checking queue capacity so rapid scroll cancellations
+  cannot starve new requests, and supports cooperative cancellation when a block
   leaves view. Dropping the worker sets the stop flag, drains queued jobs
   without running them, wakes the worker, and returns immediately without
   waiting for an in-flight decode. The stop flag is checked between jobs and
-  inside bounded file reads and decode stages.
+  inside bounded file reads and decode stages. `ConversationImageCache` requests
+  decodes only for visible blocks, caps in-flight jobs
+  (`MAX_IN_FLIGHT_DECODES = 8`), caps submissions per frame
+  (`MAX_DECODE_REQUESTS_PER_FRAME = 4`), caps re-decodes per image in a sliding
+  window (`MAX_REDECODES_PER_IMAGE_PER_WINDOW = 3` per `REDECODE_WINDOW = 2 s`),
+  caps GPU uploads (`MAX_TEXTURE_UPLOADS_PER_FRAME = 2`), clamps targets to the
+  active GPU/egui `max_texture_side`, remembers failures without re-probing
+  every frame inside a bounded entry table (`MAX_CACHED_IMAGE_ENTRIES = 512`)
+  without evicting visible failure entries, and evicts only off-screen
+  least-recently-used textures (never a texture drawn in the current or previous
+  frame) to stay within both `DEFAULT_IMAGE_TEXTURE_BUDGET_BYTES` (64 MiB) and
+  `MAX_UPLOADED_TEXTURES` (128). When the visible set exceeds the byte budget,
+  `plan_visible_targets` scales all visible targets down by one discrete common
+  factor (`BUDGET_SCALE_STEPS` on `TARGET_SIDE_STEPS` with
+  `REDECODE_HYSTERESIS_RATIO = 1.35`) to reach a fixed point; any request that
+  still cannot fit waits as a placeholder without requesting idle repaints until
+  room appears. The UI shows the same unavailable label (`"Image unavailable"`)
+  without **Open** for both `Missing` and `Refused` paths, and strips control
+  and bidi/invisible characters while bounding displayed embed file names and
+  fallback text to `MAX_EMBED_DISPLAY_TEXT_CHARS` (120) characters.
 
 ## What the asset resolver and image loader do not guarantee
 
-- They do not sanitize image pixels beyond decoding to RGBA8; the caller
-  displays the decoded pixels inside the embed frame.
+- They do not sanitize image pixels beyond decoding to RGBA8; the GPU texture
+  upload displays the decoded pixels inside the embed frame.
 - They do not prevent an agent from writing valid image files inside its own
   working directory.
 - Because `agent_sent_files` trusts explicit sent-file markers printed in an
@@ -216,6 +239,31 @@ image files, every asset reference and every file byte is untrusted input.
   anywhere, never reads non-image file contents (only metadata for the Unknown
   kind row), and never grants access from PERSON blocks, tool output, or quoted
   output.
+- **Panel sources and non-blocking resolver-gated Open.** One function in
+  `horizon-core::conversation_assets` (`panel_conversation_asset_roots`) builds
+  a panel's `ConversationAssetRoots` from real panel data:
+  1. `panel.launch_cwd` (agent panels keep their original launch directory even
+     if the agent changes directory),
+  2. `panel.attached_files()` (local file paths dropped, picked, or pasted into
+     that panel via `app/file_drop.rs` or submitted through the conversation
+     composer in `app/conversation_composer.rs`, deduplicated and bounded at
+     `MAX_PANEL_ATTACHED_FILES = 128`), and
+  3. `doc.agent_sent_files` (explicit sent-file markers recorded by
+     `horizon_conversation::document::build` from non-code, non-quote AGENT
+     blocks only).
+  Each agent panel in Conversation view constructs its `ConversationImageCache`
+  lazily only when its document contains an embed, backed by one shared lazy
+  application-wide `ConversationImageWorker`. Closing a panel, switching to
+  Terminal view, turning `features.conversation_view` off, or moving a panel
+  off-screen cancels in-flight jobs and releases uploaded GPU textures. Clicking
+  **Open** on a picture or file row enqueues `ConversationImageWorker::open_asset`
+  on the background worker thread, which validates the path with
+  `resolve_asset_for_open` (enforcing syntax, no network/URL, root confinement,
+  symlink safety, and regular-file checks without blocking the UI thread) before
+  invoking the application's non-blocking system opener (`horizon_core::open_url`).
+- Clicking **Open** emits `ConversationAction::EmbedOpenRequested` as pure data;
+  the panel integration validates the path through `resolve_asset_for_open` on
+  the image worker thread before launching an external viewer.
 
 ## Device Sync (`conversation-v1`)
 

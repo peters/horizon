@@ -229,6 +229,8 @@ pub struct PanelRenderCaches {
     pub(crate) terminal_grid_cache: HashMap<PanelId, TerminalGridCache>,
     pub(crate) conversation_views: HashMap<PanelId, crate::conversation_view::ConversationView>,
     pub(crate) conversation_composers: HashMap<PanelId, crate::conversation_composer::ComposerWidgetState>,
+    pub(crate) conversation_image_caches: HashMap<PanelId, panels::PanelConversationImageCache>,
+    pub(crate) conversation_frame_index: u64,
     pub(crate) browser_ui_state: HashMap<PanelId, crate::browser_widget::BrowserUiState>,
     pub(crate) device_ui_state: HashMap<PanelId, crate::device_widget::DeviceUiState>,
     pub(in crate::app) brief_galleys: panels::PanelBriefGalleyCache,
@@ -393,6 +395,11 @@ pub struct HorizonApp {
     agent_updates: agent_updates::AgentUpdateRestarts,
     /// Shared background worker for conversation document builds (starts lazily on first request).
     conversation_worker: horizon_core::ConversationWorker,
+    /// Shared background worker for conversation image probing, decoding, and asset open checks
+    /// (starts lazily on first embed request).
+    conversation_image_worker: horizon_core::conversation_assets::ConversationImageWorker,
+    /// Opener invoked on the image worker thread after a clicked embed passes asset resolution.
+    conversation_embed_opener: panels::ConversationEmbedOpener,
     /// Cached repaint hook handed to panel conversation sources so new documents wake the UI.
     conversation_repaint_hook: Option<horizon_core::RepaintHook>,
     /// Delayed trailing Enter writes for conversation composer submissions.
@@ -542,6 +549,8 @@ impl eframe::App for HorizonApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let start = crate::desktop_profile::begin_ui();
+        self.panel_render_caches.conversation_frame_index =
+            self.panel_render_caches.conversation_frame_index.saturating_add(1);
         for state in self.panel_render_caches.device_ui_state.values_mut() {
             state.begin_frame();
         }
@@ -557,6 +566,7 @@ impl eframe::App for HorizonApp {
         for state in self.panel_render_caches.device_ui_state.values_mut() {
             state.finish_frame(ui.ctx());
         }
+        self.reconcile_conversation_image_caches();
         self.complete_settled_device_reveals(ui.ctx());
         crate::desktop_profile::finish_ui(start, self.board.panels.len());
     }

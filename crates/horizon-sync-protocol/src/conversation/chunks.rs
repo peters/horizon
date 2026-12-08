@@ -415,6 +415,7 @@ impl ConversationFullReassembler {
                 blocks: converted_blocks,
                 status,
                 revision: chunk.revision,
+                agent_sent_files: Vec::new(),
             }));
         }
 
@@ -446,6 +447,7 @@ impl ConversationFullReassembler {
                     blocks: done.blocks,
                     status,
                     revision: done.revision,
+                    agent_sent_files: Vec::new(),
                 }));
             }
         }

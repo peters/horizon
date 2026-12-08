@@ -490,9 +490,12 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `panels/body.rs` selects and draws the panel body and fullscreen view.
     `panels/conversation_body.rs` feeds the shared conversation worker for
     visible agent panels in Conversation view, renders `ConversationView`,
-    keeps PTY sizing and keyboard forwarding active, and routes link and code
-    copy actions (with focused UI integration tests in
-    `panels/conversation_tests.rs`).
+    lazily attaches a per-panel `PanelConversationImageCache` backed by the
+    shared lazy `ConversationImageWorker` only when the document holds embeds,
+    reconciles off-screen, Terminal-view, and flag-off image cache lifecycles,
+    keeps PTY sizing and keyboard forwarding active, and routes link, code copy,
+    and resolver-gated embed-open actions (with focused UI integration tests in
+    `panels/conversation_tests.rs` and `panels/conversation_image_tests.rs`).
     `panels/layout.rs` computes panel frames, body insets, screen geometry, and
     canvas clips. `panels/interaction.rs` collects widget interactions, applies
     panel outcomes, and commits terminal resizes. `panels/interaction/drag.rs`
@@ -606,14 +609,19 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   hashing. `virtual_list.rs` owns prefix-sum offsets, visible-range binary
   search, scroll-stability compensation, and follow-the-tail state. `inline.rs`,
   `code.rs`, `table.rs`, `blocks.rs`, `tool_run.rs`, `question.rs`, and
-  `embed.rs` render styled spans (`https`-only link filtering), syntax-colored
-  unwrapped code blocks, horizontally scrollable tables, person bubbles, lists,
-  quotes, tool runs, question cards, and embed placeholders via `EmbedPainter`.
+  `embed.rs`, `image_budget.rs`, and `image_cache/` (`mod.rs`, `schedule.rs`)
+  render styled spans (`https`-only link
+  filtering), syntax-colored unwrapped code blocks, horizontally scrollable
+  tables, person bubbles, lists, quotes, tool runs, question cards, decoded
+  image embeds, compact failure states, unknown-kind chips, and the
+  budget-bounded, fixed-point GPU texture cache (`ConversationImageCache`) via
+  `EmbedPainter`.
   `horizon-core::conversation_assets` (`conversation_assets/mod.rs`, `resolve.rs`,
   `worker.rs`, and `tests/`) and `horizon-core::picture` own component-by-component
   root-confined asset resolution, header-only dimension probing, bounded decoding,
-  and the off-UI-thread `ConversationImageWorker`. `examples/conversation_gallery.rs` provides
-  a standalone gallery and 4,096-block benchmark harness.
+  and the off-UI-thread `ConversationImageWorker`. `examples/conversation_gallery.rs`
+  provides a standalone gallery (including `--images-demo` and `--zoom`),
+  4,096-block benchmark, and 20-image / 30-image cache benchmark harness.
 
 - `app::settings::remote_browsers` (`remote_browsers/mod.rs`, `providers.rs`,
   `credentials.rs`, and `profile.rs`) renders remote browser allocations,

@@ -89,6 +89,7 @@ pub(crate) struct SessionSlot {
     pub(crate) device: DeviceSlotState,
     pub(crate) conversation: ConversationSlotState,
     pub(crate) pending_file_chunk: Option<PanelFileChunk>,
+    pub(crate) outbound_paused: bool,
     waker: Arc<mio::Waker>,
 }
 
@@ -121,6 +122,7 @@ impl SessionSlot {
             device: DeviceSlotState::default(),
             conversation: ConversationSlotState::default(),
             pending_file_chunk: None,
+            outbound_paused: false,
             waker,
         }
     }
@@ -494,11 +496,12 @@ impl ConnCtx<'_> {
 fn has_outbound_pending(shared: &Arc<SharedHub>, conn_id: u64) -> bool {
     let st = shared.lock();
     st.sessions.get(&conn_id).is_some_and(|slot| {
-        !slot.control_queue.is_empty()
-            || !slot.network_control.is_empty()
-            || slot.pending_file_chunk.is_some()
-            || !slot.coalesced_screens.is_empty()
-            || slot.conversation.has_outbound()
+        !slot.outbound_paused
+            && (!slot.control_queue.is_empty()
+                || !slot.network_control.is_empty()
+                || slot.pending_file_chunk.is_some()
+                || !slot.coalesced_screens.is_empty()
+                || slot.conversation.has_outbound())
     })
 }
 
@@ -520,6 +523,9 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Result<Vec<Sy
     let Some(slot) = st.sessions.get_mut(&conn_id) else {
         return Ok(out);
     };
+    if slot.outbound_paused {
+        return Ok(out);
+    }
     let drained_node_id = slot.node_id.clone();
     let mut drained_control = false;
     for _ in 0..8 {

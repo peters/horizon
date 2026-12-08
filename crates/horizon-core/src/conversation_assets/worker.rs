@@ -5,6 +5,7 @@
 //! wakes the worker thread, and returns immediately without joining an in-flight decode.
 
 use std::collections::VecDeque;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -17,8 +18,11 @@ use crate::picture::{PictureError, decode_preview_from_opened_file_cancellable, 
 
 use super::{
     ConversationAssetRoots, ImageLoadFailure, ImageLoadPhase, ImageWorkerOutcome, ImageWorkerPayload,
-    MAX_PENDING_IMAGE_REQUESTS, map_resolve_error, open_resolved_asset,
+    MAX_PENDING_IMAGE_REQUESTS, map_resolve_error, open_resolved_asset, resolve_asset_for_open,
 };
+
+type WakeHook = Arc<dyn Fn() + Send + Sync>;
+type AssetOpener = Arc<dyn Fn(&Path) + Send + Sync>;
 
 pub(super) struct WorkerJob {
     pub(super) generation: u64,
@@ -26,13 +30,39 @@ pub(super) struct WorkerJob {
     pub(super) roots: ConversationAssetRoots,
     pub(super) phase: ImageLoadPhase,
     pub(super) cancelled: Arc<AtomicBool>,
+    reply_tx: Sender<ImageWorkerOutcome>,
+    wake: Option<WakeHook>,
+}
+
+enum QueuedWork {
+    Load(WorkerJob),
+    Open {
+        asset: AssetRef,
+        roots: ConversationAssetRoots,
+        opener: AssetOpener,
+    },
+}
+
+impl QueuedWork {
+    fn is_cancelled(&self) -> bool {
+        match self {
+            Self::Load(job) => job.cancelled.load(Ordering::Acquire),
+            Self::Open { .. } => false,
+        }
+    }
+
+    fn cancel(&self) {
+        if let Self::Load(job) = self {
+            job.cancelled.store(true, Ordering::Release);
+        }
+    }
 }
 
 type JobRunner = Arc<dyn Fn(&WorkerJob, &AtomicBool) -> Result<ImageWorkerPayload, ImageLoadFailure> + Send + Sync>;
 
 #[derive(Default)]
 struct WorkerState {
-    queued: VecDeque<WorkerJob>,
+    queued: VecDeque<QueuedWork>,
     running: bool,
     shutdown: bool,
 }
@@ -43,7 +73,7 @@ struct WorkerShared {
     shutdown_flag: AtomicBool,
     queue_limit: usize,
     runner: JobRunner,
-    wake: Option<Arc<dyn Fn() + Send + Sync>>,
+    wake: Option<WakeHook>,
 }
 
 impl WorkerShared {
@@ -53,6 +83,102 @@ impl WorkerShared {
 
     fn is_stopped(&self) -> bool {
         self.shutdown_flag.load(Ordering::Acquire)
+    }
+
+    fn ensure_started(self: &Arc<Self>, state: &mut WorkerState) {
+        if state.running || state.shutdown {
+            return;
+        }
+        state.running = true;
+        let thread_shared = Arc::clone(self);
+        let spawned = thread::Builder::new()
+            .name("conversation-image-loader".to_owned())
+            .spawn(move || worker_loop(&thread_shared));
+        if let Err(error) = spawned {
+            state.running = false;
+            state.shutdown = true;
+            self.shutdown_flag.store(true, Ordering::Release);
+            self.changed.notify_all();
+            tracing::warn!(%error, "conversation image worker thread did not start");
+        }
+    }
+
+    fn submit_load(
+        self: &Arc<Self>,
+        generation: u64,
+        asset: AssetRef,
+        roots: ConversationAssetRoots,
+        phase: ImageLoadPhase,
+        reply_tx: Sender<ImageWorkerOutcome>,
+        wake: Option<WakeHook>,
+    ) -> Option<Arc<AtomicBool>> {
+        let mut state = self.lock();
+        if state.shutdown {
+            return None;
+        }
+        state.queued.retain(|work| !work.is_cancelled());
+        if state.queued.len() >= self.queue_limit {
+            return None;
+        }
+        let cancelled = Arc::new(AtomicBool::new(false));
+        state.queued.push_back(QueuedWork::Load(WorkerJob {
+            generation,
+            asset,
+            roots,
+            phase,
+            cancelled: Arc::clone(&cancelled),
+            reply_tx,
+            wake,
+        }));
+        self.ensure_started(&mut state);
+        drop(state);
+        self.changed.notify_one();
+        Some(cancelled)
+    }
+}
+
+/// Per-panel client handle for a shared [`ConversationImageWorker`].
+///
+/// Each client owns its own non-blocking outcome channel so multiple panels can
+/// share one background worker thread without cross-panel result contention.
+/// Dropping a client does not shut down the shared worker.
+pub struct ConversationImageClient {
+    shared: Arc<WorkerShared>,
+    reply_tx: Sender<ImageWorkerOutcome>,
+    reply_rx: Receiver<ImageWorkerOutcome>,
+    wake: Option<WakeHook>,
+}
+
+impl std::fmt::Debug for ConversationImageClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConversationImageClient").finish_non_exhaustive()
+    }
+}
+
+impl ConversationImageClient {
+    /// Submit a header probe or decode job to the shared worker without blocking.
+    #[must_use]
+    pub fn submit(
+        &self,
+        generation: u64,
+        asset: AssetRef,
+        roots: ConversationAssetRoots,
+        phase: ImageLoadPhase,
+    ) -> Option<Arc<AtomicBool>> {
+        self.shared.submit_load(
+            generation,
+            asset,
+            roots,
+            phase,
+            self.reply_tx.clone(),
+            self.wake.clone(),
+        )
+    }
+
+    /// Non-blocking poll for one completed outcome addressed to this client.
+    #[must_use]
+    pub fn try_recv(&self) -> Option<ImageWorkerOutcome> {
+        self.reply_rx.try_recv().ok()
     }
 }
 
@@ -64,7 +190,14 @@ impl WorkerShared {
 /// running pending jobs, and returns immediately without blocking the caller.
 pub struct ConversationImageWorker {
     shared: Arc<WorkerShared>,
+    default_tx: Sender<ImageWorkerOutcome>,
     rx: Receiver<ImageWorkerOutcome>,
+}
+
+impl Default for ConversationImageWorker {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl std::fmt::Debug for ConversationImageWorker {
@@ -74,7 +207,23 @@ impl std::fmt::Debug for ConversationImageWorker {
 }
 
 impl ConversationImageWorker {
-    /// Start the background image worker with an optional repaint wake callback.
+    /// Create a lazy shared image worker that starts its background thread only
+    /// when the first probe, decode, or open job is submitted.
+    #[must_use]
+    pub fn new() -> Self {
+        let (default_tx, rx) = mpsc::channel::<ImageWorkerOutcome>();
+        let shared = Arc::new(WorkerShared {
+            state: Mutex::new(WorkerState::default()),
+            changed: Condvar::new(),
+            shutdown_flag: AtomicBool::new(false),
+            queue_limit: MAX_PENDING_IMAGE_REQUESTS,
+            runner: Arc::new(run_default_job),
+            wake: None,
+        });
+        Self { shared, default_tx, rx }
+    }
+
+    /// Start the background image worker immediately with an optional repaint wake callback.
     #[must_use]
     pub fn spawn(wake: Option<Arc<dyn Fn() + Send + Sync>>) -> Self {
         Self::spawn_with_runner(wake, MAX_PENDING_IMAGE_REQUESTS, Arc::new(run_default_job))
@@ -90,35 +239,65 @@ impl ConversationImageWorker {
     }
 
     fn spawn_with_runner(wake: Option<Arc<dyn Fn() + Send + Sync>>, queue_limit: usize, runner: JobRunner) -> Self {
-        let (out_tx, rx) = mpsc::channel::<ImageWorkerOutcome>();
+        let (default_tx, rx) = mpsc::channel::<ImageWorkerOutcome>();
         let shared = Arc::new(WorkerShared {
-            state: Mutex::new(WorkerState {
-                queued: VecDeque::new(),
-                running: true,
-                shutdown: false,
-            }),
+            state: Mutex::new(WorkerState::default()),
             changed: Condvar::new(),
             shutdown_flag: AtomicBool::new(false),
             queue_limit,
             runner,
             wake,
         });
-
-        let thread_shared = Arc::clone(&shared);
-        let spawned = thread::Builder::new()
-            .name("conversation-image-loader".to_owned())
-            .spawn(move || worker_loop(&thread_shared, &out_tx));
-        if let Err(error) = spawned {
+        {
             let mut state = shared.lock();
-            state.running = false;
-            state.shutdown = true;
-            shared.shutdown_flag.store(true, Ordering::Release);
-            drop(state);
-            shared.changed.notify_all();
-            tracing::warn!(%error, "conversation image worker thread did not start");
+            shared.ensure_started(&mut state);
         }
+        Self { shared, default_tx, rx }
+    }
 
-        Self { shared, rx }
+    /// Whether the background image worker thread is currently running.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        self.shared.lock().running
+    }
+
+    /// Create a per-panel [`ConversationImageClient`] backed by this shared worker.
+    ///
+    /// Does not start the worker thread until the client submits its first job.
+    #[must_use]
+    pub fn client(&self, wake: Option<Arc<dyn Fn() + Send + Sync>>) -> ConversationImageClient {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        ConversationImageClient {
+            shared: Arc::clone(&self.shared),
+            reply_tx,
+            reply_rx,
+            wake,
+        }
+    }
+
+    /// Resolve `asset` against `roots` on the worker thread and invoke `opener`
+    /// with its canonical path only if resolution succeeds.
+    ///
+    /// Never blocks the caller and never invokes `opener` for paths outside `roots`.
+    pub fn open_asset(
+        &self,
+        asset: AssetRef,
+        roots: ConversationAssetRoots,
+        opener: Arc<dyn Fn(&Path) + Send + Sync>,
+    ) -> bool {
+        let mut state = self.shared.lock();
+        if state.shutdown {
+            return false;
+        }
+        state.queued.retain(|work| !work.is_cancelled());
+        if state.queued.len() >= self.shared.queue_limit {
+            return false;
+        }
+        state.queued.push_back(QueuedWork::Open { asset, roots, opener });
+        self.shared.ensure_started(&mut state);
+        drop(state);
+        self.shared.changed.notify_one();
+        true
     }
 
     /// Enqueue a header probe or decode job without blocking the caller.
@@ -133,21 +312,14 @@ impl ConversationImageWorker {
         roots: ConversationAssetRoots,
         phase: ImageLoadPhase,
     ) -> Option<Arc<AtomicBool>> {
-        let mut state = self.shared.lock();
-        if state.shutdown || state.queued.len() >= self.shared.queue_limit {
-            return None;
-        }
-        let cancelled = Arc::new(AtomicBool::new(false));
-        state.queued.push_back(WorkerJob {
+        self.shared.submit_load(
             generation,
             asset,
             roots,
             phase,
-            cancelled: Arc::clone(&cancelled),
-        });
-        drop(state);
-        self.shared.changed.notify_one();
-        Some(cancelled)
+            self.default_tx.clone(),
+            self.shared.wake.clone(),
+        )
     }
 
     /// Non-blocking poll for one completed outcome. Never blocks the UI thread.
@@ -162,8 +334,8 @@ impl ConversationImageWorker {
         self.shared.shutdown_flag.store(true, Ordering::Release);
         let mut state = self.shared.lock();
         state.shutdown = true;
-        for job in state.queued.drain(..) {
-            job.cancelled.store(true, Ordering::Release);
+        for work in state.queued.drain(..) {
+            work.cancel();
         }
         drop(state);
         self.shared.changed.notify_all();
@@ -177,8 +349,8 @@ impl ConversationImageWorker {
         self.shared.shutdown_flag.store(true, Ordering::Release);
         let mut state = self.shared.lock();
         state.shutdown = true;
-        for job in state.queued.drain(..) {
-            job.cancelled.store(true, Ordering::Release);
+        for work in state.queued.drain(..) {
+            work.cancel();
         }
         self.shared.changed.notify_all();
 
@@ -248,21 +420,21 @@ impl Drop for RunningGuard<'_> {
     }
 }
 
-fn worker_loop(shared: &WorkerShared, out_tx: &Sender<ImageWorkerOutcome>) {
+fn worker_loop(shared: &WorkerShared) {
     let _guard = RunningGuard { shared };
 
     loop {
-        let job = {
+        let work = {
             let mut state = shared.lock();
             loop {
                 if state.shutdown {
                     return;
                 }
-                if let Some(job) = state.queued.pop_front() {
-                    if job.cancelled.load(Ordering::Acquire) {
+                if let Some(work) = state.queued.pop_front() {
+                    if work.is_cancelled() {
                         continue;
                     }
-                    break job;
+                    break work;
                 }
                 state = shared.changed.wait(state).unwrap_or_else(PoisonError::into_inner);
             }
@@ -271,30 +443,39 @@ fn worker_loop(shared: &WorkerShared, out_tx: &Sender<ImageWorkerOutcome>) {
         if shared.is_stopped() {
             return;
         }
-        if job.cancelled.load(Ordering::Acquire) {
-            continue;
-        }
 
-        let result = (shared.runner)(&job, &shared.shutdown_flag);
-
-        if shared.is_stopped() {
-            return;
-        }
-        if job.cancelled.load(Ordering::Acquire) {
-            continue;
-        }
-        if out_tx
-            .send(ImageWorkerOutcome {
-                generation: job.generation,
-                asset: job.asset,
-                result,
-            })
-            .is_err()
-        {
-            return;
-        }
-        if let Some(wake_fn) = &shared.wake {
-            wake_fn();
+        match work {
+            QueuedWork::Open { asset, roots, opener } => match resolve_asset_for_open(&asset, &roots) {
+                Ok(resolved) => opener(&resolved.canonical_path),
+                Err(error) => {
+                    tracing::debug!(%error, asset = %asset.as_str(), "refused to open conversation embed");
+                }
+            },
+            QueuedWork::Load(job) => {
+                if job.cancelled.load(Ordering::Acquire) {
+                    continue;
+                }
+                let result = (shared.runner)(&job, &shared.shutdown_flag);
+                if shared.is_stopped() {
+                    return;
+                }
+                if job.cancelled.load(Ordering::Acquire) {
+                    continue;
+                }
+                let wake = job.wake;
+                if job
+                    .reply_tx
+                    .send(ImageWorkerOutcome {
+                        generation: job.generation,
+                        asset: job.asset,
+                        result,
+                    })
+                    .is_ok()
+                    && let Some(wake_fn) = wake
+                {
+                    wake_fn();
+                }
+            }
         }
     }
 }

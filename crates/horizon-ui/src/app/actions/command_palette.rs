@@ -221,6 +221,9 @@ impl HorizonApp {
             return;
         };
         self.sync_composer_focus_for_view(ctx, panel_id, view);
+        if view == PanelView::Terminal {
+            self.panel_render_caches.conversation_image_caches.remove(&panel_id);
+        }
         self.mark_runtime_dirty();
         self.remember_conversation_view_for_kind(kind, view);
         ctx.request_repaint();
@@ -241,6 +244,9 @@ impl HorizonApp {
             return;
         };
         self.sync_composer_focus_for_view(ctx, panel_id, next_view);
+        if next_view == PanelView::Terminal {
+            self.panel_render_caches.conversation_image_caches.remove(&panel_id);
+        }
         self.mark_runtime_dirty();
         self.remember_conversation_view_for_kind(kind, next_view);
         ctx.request_repaint();

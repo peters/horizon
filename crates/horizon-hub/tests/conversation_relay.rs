@@ -8,13 +8,15 @@ use horizon_sync_protocol::{
     ConversationFallbackReason, ConversationFull, ConversationInline, ConversationNode, ConversationNodeKind,
     ConversationResync, ConversationSubscribe, ConversationUnsubscribe, DeviceRole, EnvelopePayload, Hello,
     MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW, MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION,
-    MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, NodePublish, PROTOCOL_VERSION, PanelKind, PanelSummary, SyncEnvelope,
-    Welcome, WorkspaceSummary, decode_and_sanitize_envelope, encode_envelope,
+    MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, NodePublish, PROTOCOL_VERSION, PanelKind, PanelSummary, Ping,
+    SyncEnvelope, Welcome, WorkspaceSummary, decode_and_sanitize_envelope, encode_envelope,
 };
 use tempfile::tempdir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
 
 type ClientWs = WebSocket<MaybeTlsStream<TcpStream>>;
+
+const EVENT_WAIT_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn test_hub_config(db: std::path::PathBuf) -> HubConfig {
     let mut cfg = HubConfig::loopback_default(db);
@@ -59,12 +61,47 @@ fn connect_peer(
             known_store_id: String::new(),
         }),
     );
-    let welcome = wait_for(&mut ws, Duration::from_secs(3), |p| match p {
+    let welcome = wait_for(&mut ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::Welcome(w) => Some(w),
         _ => None,
     })
     .expect("welcome received");
     (ws, welcome)
+}
+
+fn ping_pong_barrier(ws: &mut ClientWs, seq: u64, mut inspect: impl FnMut(&EnvelopePayload)) {
+    send_env(ws, EnvelopePayload::Ping(Ping { seq, sent_at_ms: 0 }));
+    wait_for(ws, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::Pong(pong) if pong.seq == seq => Some(()),
+        other => {
+            inspect(&other);
+            None
+        }
+    })
+    .expect("pong barrier received");
+}
+
+fn wait_for_close_asserting(ws: &mut ClientWs, timeout: Duration, mut inspect: impl FnMut(&EnvelopePayload)) {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        match ws.read() {
+            Ok(Message::Binary(bytes)) => {
+                if let Ok(env) = decode_and_sanitize_envelope(&bytes)
+                    && let Some(p) = env.payload
+                {
+                    inspect(&p);
+                }
+            }
+            Ok(Message::Ping(_)) => {
+                let _ = ws.flush();
+            }
+            Ok(Message::Close(_)) => return,
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(_) => return,
+        }
+    }
+    panic!("expected peer socket to close within {timeout:?}");
 }
 
 fn send_env(ws: &mut ClientWs, payload: EnvelopePayload) {
@@ -165,7 +202,7 @@ fn subscribe_panel(away_ws: &mut ClientWs, home_ws: &mut ClientWs, node_id: &str
             subscriber_id: 0,
         }),
     );
-    let sub = wait_for(home_ws, Duration::from_secs(3), |p| match p {
+    let sub = wait_for(home_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::ConversationSubscribe(s) => Some(s),
         _ => None,
     })
@@ -211,7 +248,7 @@ fn hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe() {
             .iter()
             .any(|c| c == CAPABILITY_CONVERSATION_V1)
     );
-    let _ = wait_for(&mut away_ws, Duration::from_secs(3), |p| match p {
+    let _ = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::BoardSummary(b) if !b.panels.is_empty() => Some(b),
         _ => None,
     })
@@ -223,7 +260,7 @@ fn hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe() {
         &mut home_ws,
         EnvelopePayload::ConversationFull(sample_full("node-home", "panel-1", sub_id, 1)),
     );
-    let full_at_away = wait_for(&mut away_ws, Duration::from_secs(3), |p| match p {
+    let full_at_away = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::ConversationFull(f) => Some(f),
         _ => None,
     })
@@ -244,7 +281,7 @@ fn hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe() {
             status: None,
         }),
     );
-    let delta_at_away = wait_for(&mut away_ws, Duration::from_secs(3), |p| match p {
+    let delta_at_away = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::ConversationDelta(d) => Some(d),
         _ => None,
     })
@@ -260,7 +297,7 @@ fn hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe() {
             subscriber_id: 0,
         }),
     );
-    let resync_at_home = wait_for(&mut home_ws, Duration::from_secs(3), |p| match p {
+    let resync_at_home = wait_for(&mut home_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::ConversationResync(r) => Some(r),
         _ => None,
     })
@@ -269,7 +306,7 @@ fn hub_relays_conversation_full_delta_resync_and_revoke_unsubscribe() {
     assert_eq!(resync_at_home.last_revision, 1);
 
     assert!(hub.revoke_device("dev-away").expect("revoke"));
-    let unsub_at_home = wait_for(&mut home_ws, Duration::from_secs(3), |p| match p {
+    let unsub_at_home = wait_for(&mut home_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::ConversationUnsubscribe(u) => Some(u),
         _ => None,
     })
@@ -304,7 +341,7 @@ fn hub_isolates_old_home_without_capability_and_enforces_direction() {
         DeviceRole::Full,
         vec![CAPABILITY_CONVERSATION_V1.into()],
     );
-    let _ = wait_for(&mut away_ws, Duration::from_secs(3), |p| match p {
+    let _ = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::BoardSummary(b) if !b.panels.is_empty() => Some(b),
         _ => None,
     })
@@ -321,28 +358,26 @@ fn hub_isolates_old_home_without_capability_and_enforces_direction() {
     );
 
     // Away gets Unavailable fallback; old home receives NO ConversationSubscribe.
-    let fb = wait_for(&mut away_ws, Duration::from_secs(3), |p| match p {
+    let fb = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::ConversationFallback(f) => Some(f),
         _ => None,
     })
     .expect("fallback unavailable");
     assert_eq!(fb.reason, ConversationFallbackReason::Unavailable as i32);
 
-    let unexpected = wait_for(&mut old_home_ws, Duration::from_millis(200), |p| match p {
-        EnvelopePayload::ConversationSubscribe(s) => Some(s),
-        _ => None,
+    ping_pong_barrier(&mut old_home_ws, 1, |p| {
+        assert!(
+            !matches!(p, EnvelopePayload::ConversationSubscribe(_)),
+            "old home must never receive ConversationSubscribe"
+        );
     });
-    assert!(
-        unexpected.is_none(),
-        "old home must never receive ConversationSubscribe"
-    );
 
     // Wrong direction: away device sending ConversationFull gets fatal policy_violation.
     send_env(
         &mut away_ws,
         EnvelopePayload::ConversationFull(sample_full("node-home", "panel-1", 0, 1)),
     );
-    let err = wait_for(&mut away_ws, Duration::from_secs(3), |p| match p {
+    let err = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::Error(e) => Some(e),
         _ => None,
     })
@@ -376,7 +411,7 @@ fn hub_bounds_slow_receiver_queue_and_notifies_panel_close() {
         DeviceRole::Full,
         vec![CAPABILITY_CONVERSATION_V1.into()],
     );
-    let _ = wait_for(&mut away_ws, Duration::from_secs(3), |p| match p {
+    let _ = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::BoardSummary(b) if !b.panels.is_empty() => Some(b),
         _ => None,
     })
@@ -391,13 +426,15 @@ fn hub_bounds_slow_receiver_queue_and_notifies_panel_close() {
             subscriber_id: 0,
         }),
     );
-    let sub = wait_for(&mut home_ws, Duration::from_secs(3), |p| match p {
+    let sub = wait_for(&mut home_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::ConversationSubscribe(s) => Some(s),
         _ => None,
     })
     .expect("subscribe");
 
-    // Flood more than MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION deltas without reading on away_ws.
+    // Pause outbound draining for the away session so the flood deterministically hits the hub bound.
+    assert_eq!(hub.set_device_outbound_paused("dev-away", true), 1);
+
     let total_sent = (MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION * 2) as u64;
     for rev in 1..=total_sent {
         send_env(
@@ -415,7 +452,16 @@ fn hub_bounds_slow_receiver_queue_and_notifies_panel_close() {
         );
     }
 
-    // Close panel on home -> away receives PanelClosed fallback.
+    let resync = wait_for(&mut home_ws, EVENT_WAIT_TIMEOUT, |p| match p {
+        EnvelopePayload::ConversationResync(r) => Some(r),
+        _ => None,
+    })
+    .expect("home receives resync when paused away queue overflows");
+    assert_eq!(resync.panel_id, "panel-1");
+    assert_eq!(resync.subscriber_id, sub.subscriber_id);
+    assert_eq!(resync.last_revision, 0);
+
+    // Close panel on home while away is still paused -> hub replaces pending state with PanelClosed.
     send_env(
         &mut home_ws,
         EnvelopePayload::NodePublish(NodePublish {
@@ -431,7 +477,11 @@ fn hub_bounds_slow_receiver_queue_and_notifies_panel_close() {
             ..Default::default()
         }),
     );
-    let fb = wait_for(&mut away_ws, Duration::from_secs(3), |p| match p {
+    ping_pong_barrier(&mut home_ws, 1, |_| {});
+
+    assert_eq!(hub.set_device_outbound_paused("dev-away", false), 1);
+
+    let fb = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::ConversationFallback(f) => Some(f),
         _ => None,
     })
@@ -447,6 +497,7 @@ fn hub_bounds_slow_receiver_queue_and_notifies_panel_close() {
             subscriber_id: 0,
         }),
     );
+    ping_pong_barrier(&mut away_ws, 2, |_| {});
 }
 
 fn send_delta(ws: &mut ClientWs, node_id: &str, panel_id: &str, subscriber_id: u64, base: u64, rev: u64) {
@@ -470,7 +521,7 @@ fn drain_overflow_outcomes(away_ws: &mut ClientWs, latest_rev: u64) -> (bool, bo
     let mut saw_idle_delta = false;
     let mut saw_noisy_full = false;
     let mut saw_noisy_post_resync_delta = false;
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + EVENT_WAIT_TIMEOUT;
     while Instant::now() < deadline
         && !(saw_panel_closed && saw_idle_delta && saw_noisy_full && saw_noisy_post_resync_delta)
     {
@@ -537,7 +588,7 @@ fn hub_overflow_preserves_idle_panel_and_panel_closed_and_emits_one_resync() {
         DeviceRole::Full,
         vec![CAPABILITY_CONVERSATION_V1.into()],
     );
-    let _ = wait_for(&mut away_ws, Duration::from_secs(3), |p| match p {
+    let _ = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::BoardSummary(b) if b.panels.len() == 3 => Some(b),
         _ => None,
     })
@@ -546,6 +597,10 @@ fn hub_overflow_preserves_idle_panel_and_panel_closed_and_emits_one_resync() {
     let sub_id = subscribe_panel(&mut away_ws, &mut home_ws, "node-home", "panel-closed");
     let _ = subscribe_panel(&mut away_ws, &mut home_ws, "node-home", "panel-idle");
     let _ = subscribe_panel(&mut away_ws, &mut home_ws, "node-home", "panel-noisy");
+
+    // Hold away outbound draining so every queued frame stays in the hub's outbound state
+    // during the noisy flood regardless of kernel socket buffer size or thread scheduling.
+    assert_eq!(hub.set_device_outbound_paused("dev-away", true), 1);
 
     // Close panel-closed in catalog -> hub queues PanelClosed for panel-closed.
     publish_agent_panels(&mut home_ws, "node-home", &["panel-idle", "panel-noisy"], 2);
@@ -559,7 +614,7 @@ fn hub_overflow_preserves_idle_panel_and_panel_closed_and_emits_one_resync() {
     }
 
     // Home must receive exactly one ConversationResync for panel-noisy with last_revision == 0.
-    let first_resync = wait_for(&mut home_ws, Duration::from_secs(3), |p| match p {
+    let first_resync = wait_for(&mut home_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::ConversationResync(r) => Some(r),
         _ => None,
     })
@@ -568,14 +623,13 @@ fn hub_overflow_preserves_idle_panel_and_panel_closed_and_emits_one_resync() {
     assert_eq!(first_resync.subscriber_id, sub_id);
     assert_eq!(first_resync.last_revision, 0);
 
-    let duplicate_resync = wait_for(&mut home_ws, Duration::from_millis(200), |p| match p {
-        EnvelopePayload::ConversationResync(r) => Some(r),
-        _ => None,
+    // Barrier after the full flood proves all deltas were processed and no duplicate resync was queued.
+    ping_pong_barrier(&mut home_ws, 1, |p| {
+        assert!(
+            !matches!(p, EnvelopePayload::ConversationResync(_)),
+            "overflowing panel must yield exactly one resync signal"
+        );
     });
-    assert!(
-        duplicate_resync.is_none(),
-        "overflowing panel must yield exactly one resync signal"
-    );
 
     // Home answers the resync with a fresh ConversationFull at the latest revision, then one delta.
     let latest_rev = total_noisy + 1;
@@ -591,6 +645,10 @@ fn hub_overflow_preserves_idle_panel_and_panel_closed_and_emits_one_resync() {
         latest_rev,
         latest_rev + 1,
     );
+    ping_pong_barrier(&mut home_ws, 2, |_| {});
+
+    // Release the stalled away session and verify all preserved and resynced frames arrive.
+    assert_eq!(hub.set_device_outbound_paused("dev-away", false), 1);
 
     let (saw_panel_closed, saw_idle_delta, saw_noisy_full, saw_noisy_post_resync_delta) =
         drain_overflow_outcomes(&mut away_ws, latest_rev);
@@ -608,7 +666,7 @@ fn hub_overflow_preserves_idle_panel_and_panel_closed_and_emits_one_resync() {
 
 fn wait_for_unsubscribes(home_ws: &mut ClientWs, expected: usize, filter_sub_id: Option<u64>) -> usize {
     let mut count = 0usize;
-    let deadline = Instant::now() + Duration::from_secs(3);
+    let deadline = Instant::now() + EVENT_WAIT_TIMEOUT;
     while Instant::now() < deadline && count < expected {
         let matched = wait_for(home_ws, Duration::from_millis(200), |p| match p {
             EnvelopePayload::ConversationUnsubscribe(u)
@@ -676,7 +734,7 @@ fn verify_per_device_rate_limit(
         );
     }
     let mut got_resyncs = 0usize;
-    let rate_deadline = Instant::now() + Duration::from_secs(5);
+    let rate_deadline = Instant::now() + EVENT_WAIT_TIMEOUT;
     while Instant::now() < rate_deadline && got_resyncs < remaining {
         if wait_for(home_ws, Duration::from_millis(200), |p| match p {
             EnvelopePayload::ConversationResync(_) => Some(()),
@@ -698,14 +756,13 @@ fn verify_per_device_rate_limit(
             subscriber_id: 0,
         }),
     );
-    let over_limit = wait_for(home_ws, Duration::from_millis(200), |p| match p {
-        EnvelopePayload::ConversationResync(r) if r.last_revision == 999 => Some(r),
-        _ => None,
+    ping_pong_barrier(&mut c2, 4, |_| {});
+    ping_pong_barrier(home_ws, 5, |p| {
+        assert!(
+            !matches!(p, EnvelopePayload::ConversationResync(r) if r.last_revision == 999),
+            "two sessions of one device must share MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW"
+        );
     });
-    assert!(
-        over_limit.is_none(),
-        "two sessions of one device must share MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW"
-    );
 
     send_env(
         b1,
@@ -716,7 +773,7 @@ fn verify_per_device_rate_limit(
             subscriber_id: 0,
         }),
     );
-    let b1_resync = wait_for(home_ws, Duration::from_secs(3), |p| match p {
+    let b1_resync = wait_for(home_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::ConversationResync(r) if r.last_revision == 777 => Some(r),
         _ => None,
     });
@@ -765,7 +822,7 @@ fn hub_enforces_subscription_and_rate_limits_per_device_across_sessions() {
     let mut a2 = connect_away(hub.local_addr(), &tok_dev_a, "dev-a");
     let mut b1 = connect_away(hub.local_addr(), &tok_dev_b, "dev-b");
 
-    let _ = wait_for(&mut a1, Duration::from_secs(3), |p| match p {
+    let _ = wait_for(&mut a1, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::BoardSummary(b) if b.panels.len() == panel_names.len() => Some(b),
         _ => None,
     })
@@ -789,14 +846,13 @@ fn hub_enforces_subscription_and_rate_limits_per_device_across_sessions() {
             subscriber_id: 0,
         }),
     );
-    let blocked = wait_for(&mut home_ws, Duration::from_millis(200), |p| match p {
-        EnvelopePayload::ConversationSubscribe(s) if s.panel_id == *extra_panel => Some(s),
-        _ => None,
+    ping_pong_barrier(&mut a2, 1, |_| {});
+    ping_pong_barrier(&mut home_ws, 2, |p| {
+        assert!(
+            !matches!(p, EnvelopePayload::ConversationSubscribe(s) if s.panel_id == *extra_panel),
+            "second session of same device must share MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE"
+        );
     });
-    assert!(
-        blocked.is_none(),
-        "second session of same device must share MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE"
-    );
 
     assert_ne!(subscribe_panel(&mut b1, &mut home_ws, "node-home", extra_panel), 0);
 
@@ -822,14 +878,13 @@ fn hub_enforces_subscription_and_rate_limits_per_device_across_sessions() {
         &mut home_ws,
         EnvelopePayload::ConversationFull(sample_full("node-home", extra_panel, a2_sub_id, 99)),
     );
-    let delivered_after_revoke = wait_for(&mut a2, Duration::from_millis(250), |p| match p {
-        EnvelopePayload::ConversationFull(f) if f.revision == 99 => Some(f),
-        _ => None,
+    ping_pong_barrier(&mut home_ws, 3, |_| {});
+    wait_for_close_asserting(&mut a2, EVENT_WAIT_TIMEOUT, |p| {
+        assert!(
+            !matches!(p, EnvelopePayload::ConversationFull(f) if f.revision == 99),
+            "revoked device must receive no conversation frames after revocation"
+        );
     });
-    assert!(
-        delivered_after_revoke.is_none(),
-        "revoked device must receive no conversation frames after revocation"
-    );
 
     verify_per_device_rate_limit(hub.local_addr(), &tok_dev_c, &mut home_ws, &mut b1, extra_panel);
 }

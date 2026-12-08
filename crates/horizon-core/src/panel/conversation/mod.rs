@@ -17,6 +17,7 @@ pub mod write_machine;
 #[cfg(test)]
 mod tests;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
@@ -112,6 +113,26 @@ impl Panel {
                 .update(terminal, worker, visible, in_conversation_view);
         }
     }
+
+    /// Record a local file path that the person dropped or pasted into this panel.
+    ///
+    /// Bounded by [`MAX_PANEL_ATTACHED_FILES`]; older entries drop off the front
+    /// when the cap is reached.
+    pub fn record_attached_file(&mut self, path: PathBuf) {
+        self.conversation.record_attached_file(path);
+    }
+
+    /// Local file paths attached by the person in this panel (dropped or pasted).
+    #[must_use]
+    pub fn attached_files(&self) -> &[PathBuf] {
+        self.conversation.attached_files()
+    }
+
+    /// Monotonic counter incremented whenever [`Self::attached_files`] changes.
+    #[must_use]
+    pub const fn attached_files_version(&self) -> u64 {
+        self.conversation.attached_files_version()
+    }
 }
 
 pub use composer::{
@@ -134,6 +155,10 @@ use worker::{BuildOutcome, BuildRequest};
 /// Minimum interval between conversation rebuilds for a single panel while
 /// terminal output is streaming.
 pub const CONVERSATION_MIN_BUILD_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Maximum number of person-attached file paths retained per panel for
+/// conversation asset resolution.
+pub const MAX_PANEL_ATTACHED_FILES: usize = 128;
 
 /// Reason why a panel has no active [`ConversationDocument`] and must show the
 /// terminal fallback.
@@ -181,6 +206,8 @@ pub struct ConversationSource {
     reply_tx: Option<Sender<BuildOutcome>>,
     reply_rx: Option<Receiver<BuildOutcome>>,
     repaint: Option<RepaintHook>,
+    attached_files: Vec<PathBuf>,
+    attached_files_version: u64,
 }
 
 impl std::fmt::Debug for ConversationSource {
@@ -217,7 +244,38 @@ impl ConversationSource {
             reply_tx: None,
             reply_rx: None,
             repaint: None,
+            attached_files: Vec::new(),
+            attached_files_version: 0,
         }
+    }
+
+    /// Record a file path dropped or pasted by the person in this panel.
+    pub fn record_attached_file(&mut self, path: PathBuf) {
+        if path.as_os_str().is_empty() {
+            return;
+        }
+        if let Some(pos) = self.attached_files.iter().position(|existing| existing == &path) {
+            if pos + 1 == self.attached_files.len() {
+                return;
+            }
+            self.attached_files.remove(pos);
+        } else if self.attached_files.len() >= MAX_PANEL_ATTACHED_FILES {
+            self.attached_files.remove(0);
+        }
+        self.attached_files.push(path);
+        self.attached_files_version = self.attached_files_version.saturating_add(1);
+    }
+
+    /// Local file paths attached by the person in this panel.
+    #[must_use]
+    pub fn attached_files(&self) -> &[PathBuf] {
+        &self.attached_files
+    }
+
+    /// Monotonic counter incremented when [`Self::attached_files`] changes.
+    #[must_use]
+    pub const fn attached_files_version(&self) -> u64 {
+        self.attached_files_version
     }
 
     /// Attach a repaint hook invoked by the worker thread only when a new
