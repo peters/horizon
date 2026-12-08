@@ -237,15 +237,15 @@ impl HorizonApp {
         if current_mtime == self.config_last_mtime {
             return;
         }
-        if self.settings_reload_pending {
+        if self.pending_reload_request.is_some() {
             // One read at a time; the reply applies the settings.
             return;
         }
         self.config_last_mtime = current_mtime;
-        self.settings_reload_pending = true;
         // The read waits on the settings thread, and its reply applies the
         // settings in a later frame.
-        self.settings_io.reload(self.config_path.clone());
+        let request_id = self.settings_io.reload(self.config_path.clone());
+        self.pending_reload_request = Some(request_id);
     }
 
     /// Queues a restart of the program of a panel. The program of a mirror

@@ -216,7 +216,7 @@ impl HorizonApp {
             machine_watch: super::machine_watch::MachineWatchController::default(), sync: super::sync::SyncController::default(),
             reconnects: super::reconnect::ReconnectWaits::default(), panel_restarts: super::panel_restarts::PanelRestarts::default(), panel_starts: super::panel_starts::PanelStarts::default(),
             last_panel_output_at: Some(Instant::now()), browser_create_host: BrowserCreateHostState::default(),
-            settings: None, settings_io: super::settings_io::SettingsIo::new(), settings_reload_pending: false,
+            settings: None, settings_io: super::settings_io::SettingsIo::new(), pending_reload_request: None,
             remote_browser_credentials: spawn_remote_browser_credentials(config),
             named_secrets,
             session_manager: None,

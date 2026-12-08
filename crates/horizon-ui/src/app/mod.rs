@@ -351,7 +351,9 @@ pub struct HorizonApp {
     /// Saves and reloads of the settings, which never run on the UI thread.
     settings_io: SettingsIo,
     /// A reload is in flight, so the window does not ask for another one.
-    settings_reload_pending: bool,
+    /// Identifier of the in-flight reload request, so only one reload runs at a
+    /// time and replies clear the matching request.
+    pending_reload_request: Option<u64>,
     /// Session-only and OS-store provider credentials for remote browser targets.
     remote_browser_credentials: horizon_core::remote_browser_credential::CredentialWorkbench,
     /// Local named-secret store worker and presence cache for Settings and agent launches.

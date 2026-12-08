@@ -21,7 +21,9 @@ use egui::{Pos2, Rect};
 use horizon_core::{Config, PanelId, ShortcutBinding, ShortcutKey, ShortcutModifiers};
 
 use self::menu::SettingsTab;
-use super::settings_io::SettingsReply;
+use super::settings_io::{SaveOrigin, SettingsReply};
+#[cfg(test)]
+use super::settings_io::{SettingsIo, SettingsWorkerGate};
 use super::util;
 use super::{HorizonApp, resolve_shortcuts};
 
@@ -46,6 +48,8 @@ pub(super) enum SettingsStatus {
 pub(super) struct SettingsEditor {
     pub(super) buffer: String,
     pub(super) original: String,
+    last_previewed_buffer: String,
+    pending_save_request: Option<u64>,
     pub(super) status: SettingsStatus,
     pub(super) panel_rect: Option<Rect>,
     previous_focused: Option<PanelId>,
@@ -69,8 +73,21 @@ impl SettingsEditor {
     pub(super) fn adopt_saved_text(&mut self, yaml: String) {
         self.editing_config = Config::from_yaml(&yaml).ok();
         self.buffer.clone_from(&yaml);
+        self.last_previewed_buffer.clone_from(&yaml);
         self.original = yaml;
         self.status = SettingsStatus::Saved;
+        self.secret_inputs.scrub();
+    }
+
+    /// Adopt config text reloaded from the store while the editor has no
+    /// unsaved edits, keeping the editor aligned without overriding the bar
+    /// status with a save transition.
+    pub(super) fn adopt_reloaded_text(&mut self, yaml: String) {
+        self.editing_config = Config::from_yaml(&yaml).ok();
+        self.buffer.clone_from(&yaml);
+        self.last_previewed_buffer.clone_from(&yaml);
+        self.original = yaml;
+        self.status = SettingsStatus::None;
         self.secret_inputs.scrub();
     }
 
@@ -103,6 +120,8 @@ impl HorizonApp {
             let previous_focused = self.take_root_panel_focus();
             self.settings = Some(SettingsEditor {
                 original: content.clone(),
+                last_previewed_buffer: content.clone(),
+                pending_save_request: None,
                 buffer: content,
                 status: SettingsStatus::None,
                 panel_rect: None,
@@ -169,24 +188,7 @@ impl HorizonApp {
             return;
         };
 
-        let parsed = Config::from_yaml(&buffer);
-        let is_valid = parsed.is_ok();
-        if let Ok(config) = &parsed {
-            self.apply_live_preview(config);
-        }
-        if let Some(editor) = self.settings.as_mut() {
-            match &parsed {
-                // A save that is running or finished owns the status line: a
-                // preview must not replace it on the next frame.
-                Ok(_) if !matches!(editor.status, SettingsStatus::Saved | SettingsStatus::Saving) => {
-                    editor.status = SettingsStatus::LivePreview;
-                }
-                Err(error) => {
-                    editor.status = SettingsStatus::Error(error.to_string());
-                }
-                Ok(_) => {}
-            }
-        }
+        let is_valid = self.sync_live_preview_and_status(&buffer);
 
         let has_changes = buffer != original;
         let config_path = self.config_path.display().to_string();
@@ -299,6 +301,36 @@ impl HorizonApp {
         }
     }
 
+    fn sync_live_preview_and_status(&mut self, buffer: &str) -> bool {
+        let parsed = Config::from_yaml(buffer);
+        let is_valid = parsed.is_ok();
+        let buffer_changed = self
+            .settings
+            .as_ref()
+            .is_some_and(|editor| editor.last_previewed_buffer != buffer);
+        if buffer_changed && let Ok(config) = &parsed {
+            self.apply_live_preview(config);
+            if let Some(editor) = self.settings.as_mut() {
+                editor.last_previewed_buffer.clear();
+                editor.last_previewed_buffer.push_str(buffer);
+            }
+        }
+        if let Some(editor) = self.settings.as_mut() {
+            match &parsed {
+                // A save that is running or finished owns the status line: a
+                // preview must not replace it on the next frame.
+                Ok(_) if !matches!(editor.status, SettingsStatus::Saved | SettingsStatus::Saving) => {
+                    editor.status = SettingsStatus::LivePreview;
+                }
+                Err(error) => {
+                    editor.status = SettingsStatus::Error(error.to_string());
+                }
+                Ok(_) => {}
+            }
+        }
+        is_valid
+    }
+
     fn apply_live_preview(&mut self, config: &Config) {
         self.board.sync_workspace_metadata(config);
         self.apply_runtime_config(config);
@@ -336,6 +368,7 @@ impl HorizonApp {
                     if let Some(editor) = self.settings.as_mut() {
                         editor.secret_inputs.scrub();
                         editor.buffer.clone_from(&original);
+                        editor.last_previewed_buffer.clone_from(&original);
                         editor.editing_config = parsed;
                         editor.status = SettingsStatus::None;
                     }
@@ -367,8 +400,10 @@ impl HorizonApp {
         match Config::from_yaml(&buffer) {
             Ok(config) => {
                 self.apply_runtime_config(&config);
-                self.settings_io.save_text(self.config_path.clone(), buffer);
+                let request_id = self.settings_io.save_text(self.config_path.clone(), buffer.clone());
                 if let Some(editor) = self.settings.as_mut() {
+                    editor.last_previewed_buffer = buffer;
+                    editor.pending_save_request = Some(request_id);
                     editor.status = SettingsStatus::Saving;
                 }
             }
@@ -398,60 +433,178 @@ impl HorizonApp {
         };
         match reply {
             SettingsReply::Saved {
+                request_id,
                 generation,
+                origin,
                 path,
                 text,
                 config,
             } => {
-                if generation != self.settings_io.current_generation() {
-                    tracing::debug!(
-                        path = %path.display(),
-                        reply_generation = generation,
-                        current_generation = self.settings_io.current_generation(),
-                        "ignoring stale settings save reply"
-                    );
-                    return true;
-                }
-                self.template_config = *config;
-                if let Some(editor) = self.settings.as_mut() {
-                    editor.adopt_saved_text(text);
-                }
-                // Another window may have reloaded the presets meanwhile.
-                self.board.sync_workspace_metadata(&self.template_config);
-                tracing::info!(path = %path.display(), "settings saved");
+                self.apply_saved_reply(request_id, generation, origin, &path, text, &config);
             }
             SettingsReply::Reloaded {
+                request_id,
                 generation,
                 path,
                 config,
             } => {
-                self.settings_reload_pending = false;
-                if generation != self.settings_io.current_generation() {
-                    tracing::debug!(
-                        path = %path.display(),
-                        reply_generation = generation,
-                        current_generation = self.settings_io.current_generation(),
-                        "ignoring stale settings reload reply"
-                    );
-                    return true;
-                }
-                if let Some(config) = config {
-                    tracing::info!(path = %path.display(), "settings changed, reloading presets");
-                    self.apply_runtime_config(&config);
-                    self.board.sync_workspace_metadata(&config);
-                }
+                self.apply_reloaded_reply(request_id, generation, &path, config.as_deref());
             }
-            SettingsReply::Failed { what, error } => {
-                if what == "reload" {
-                    self.settings_reload_pending = false;
-                }
-                if let Some(editor) = self.settings.as_mut() {
-                    editor.status = SettingsStatus::Error(error.clone());
-                }
-                tracing::error!(request = what, "settings request failed: {error}");
+            SettingsReply::Failed {
+                request_id,
+                what,
+                error,
+            } => {
+                self.apply_failed_reply(request_id, what, &error);
             }
         }
         true
+    }
+
+    fn apply_saved_reply(
+        &mut self,
+        request_id: u64,
+        generation: u64,
+        origin: SaveOrigin,
+        path: &std::path::Path,
+        text: String,
+        config: &Config,
+    ) {
+        let is_current_runtime = generation == self.settings_io.current_generation();
+        match origin {
+            SaveOrigin::Editor => {
+                if let Some(editor) = self.settings.as_mut() {
+                    if editor.pending_save_request == Some(request_id) {
+                        editor.pending_save_request = None;
+                        let buffer_matches_save = Config::from_yaml(&editor.buffer).ok().as_ref() == Some(config);
+                        if is_current_runtime && buffer_matches_save {
+                            editor.adopt_saved_text(text);
+                        } else {
+                            // A newer runtime change or further edit happened while saving:
+                            // still acknowledge the store baseline and leave Saving so Save
+                            // is usable again without clobbering the newer buffer.
+                            editor.original = text;
+                            editor.status = if editor.buffer == editor.original {
+                                SettingsStatus::Saved
+                            } else {
+                                SettingsStatus::LivePreview
+                            };
+                            editor.secret_inputs.scrub();
+                        }
+                    } else {
+                        // Superseded by a newer editor save: record what landed in the store
+                        // without clearing the newer save's Saving state or editing buffer.
+                        editor.original = text;
+                    }
+                }
+            }
+            SaveOrigin::Config => {
+                if let Some(editor) = self.settings.as_mut()
+                    && editor.pending_save_request.is_none()
+                {
+                    if editor.buffer == editor.original && is_current_runtime {
+                        editor.adopt_saved_text(text);
+                    } else {
+                        editor.original = text;
+                    }
+                }
+            }
+        }
+        if is_current_runtime {
+            self.apply_runtime_config_inner(config, false);
+            // Another window may have reloaded the presets meanwhile.
+            self.board.sync_workspace_metadata(&self.template_config);
+            tracing::info!(path = %path.display(), "settings saved");
+        } else {
+            tracing::debug!(
+                path = %path.display(),
+                request_id,
+                reply_generation = generation,
+                current_generation = self.settings_io.current_generation(),
+                "applied settings save acknowledgement without replacing newer runtime config"
+            );
+        }
+    }
+
+    fn apply_reloaded_reply(
+        &mut self,
+        request_id: u64,
+        generation: u64,
+        path: &std::path::Path,
+        config: Option<&Config>,
+    ) {
+        if self.pending_reload_request == Some(request_id) {
+            self.pending_reload_request = None;
+        }
+        let is_current_runtime = generation == self.settings_io.current_generation();
+        if !is_current_runtime {
+            tracing::debug!(
+                path = %path.display(),
+                request_id,
+                reply_generation = generation,
+                current_generation = self.settings_io.current_generation(),
+                "ignoring stale settings reload reply"
+            );
+            return;
+        }
+        let Some(config) = config else {
+            return;
+        };
+        let editor_owns_draft = self
+            .settings
+            .as_ref()
+            .is_some_and(|editor| editor.buffer != editor.original || editor.pending_save_request.is_some());
+        if editor_owns_draft {
+            if let Some(editor) = self.settings.as_mut()
+                && editor.pending_save_request.is_none()
+                && let Ok(yaml) = config.to_yaml()
+            {
+                editor.original = yaml;
+            }
+            tracing::debug!(
+                path = %path.display(),
+                request_id,
+                "settings store changed on disk while editor has unsaved edits; keeping draft"
+            );
+            return;
+        }
+        tracing::info!(path = %path.display(), "settings changed, reloading presets");
+        self.apply_runtime_config(config);
+        self.board.sync_workspace_metadata(config);
+        if let Some(editor) = self.settings.as_mut()
+            && let Ok(yaml) = config.to_yaml()
+        {
+            editor.adopt_reloaded_text(yaml);
+        }
+    }
+
+    fn apply_failed_reply(&mut self, request_id: u64, what: &'static str, error: &str) {
+        if what == "reload" && self.pending_reload_request == Some(request_id) {
+            self.pending_reload_request = None;
+        }
+        if let Some(editor) = self.settings.as_mut() {
+            if what == "save" {
+                if editor.pending_save_request == Some(request_id) {
+                    editor.pending_save_request = None;
+                    editor.status = SettingsStatus::Error(error.to_string());
+                } else if editor.pending_save_request.is_none() {
+                    editor.status = SettingsStatus::Error(error.to_string());
+                }
+            } else if editor.pending_save_request.is_none() {
+                editor.status = SettingsStatus::Error(error.to_string());
+            }
+        }
+        tracing::error!(request = what, request_id, "settings request failed: {error}");
+    }
+
+    /// Replace the settings worker with a channel-gated real worker for
+    /// deterministic tests without wall-clock sleeps.
+    #[cfg(test)]
+    pub(super) fn use_gated_settings_io(&mut self) -> SettingsWorkerGate {
+        let (io, gate) = SettingsIo::new_gated();
+        self.settings_io = io;
+        self.pending_reload_request = None;
+        gate
     }
 
     /// Wait for every queued settings request, for a test that reads the files
@@ -470,7 +623,13 @@ impl HorizonApp {
     }
 
     pub(super) fn apply_runtime_config(&mut self, config: &Config) {
-        self.settings_io.bump_generation();
+        self.apply_runtime_config_inner(config, true);
+    }
+
+    fn apply_runtime_config_inner(&mut self, config: &Config, bump_on_change: bool) {
+        if bump_on_change && self.template_config != *config {
+            self.settings_io.bump_generation();
+        }
         if self.template_config.browser.remote != config.browser.remote {
             self.remote_browser_credentials
                 .load_environment_bindings(&config.browser.remote);
