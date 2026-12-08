@@ -496,7 +496,7 @@ user.
 #### Picture format status
 
 Both sides observe which picture format each watched browser panel uses and why
-it is JPEG when it is JPEG (`SYNC-126`, `SYNC-127`). Shared types
+it is JPEG when it is JPEG (`SYNC-126`, `SYNC-127`, `SYNC-128`). Shared types
 and plain-English reason strings live in
 `crates/horizon-core/src/sync/browser/picture_status.rs` so each interface
 that shows the status uses the same wording. One mapping helper converts
@@ -516,17 +516,20 @@ codec setting check.
   or why the home sent JPEG while the away device asked for H.264 (for example,
   another watcher asking for JPEG, or a home encoder failure).
 - **What a home knows:** `BrowserFrameExporter` computes the format and
-  `HomeJpegReason` (`NoWatcherAsked`, `CodecSetting`, `LibraryLoading`,
+  `HomeJpegReason` (`NotAllWatchersAsked`, `CodecSetting`, `LibraryLoading`,
   `LibraryFailed`, `LibraryUnsupported`, or `EncoderFailed`) in one helper for
   every panel with `active_watchers > 0`. The publisher writes a sorted
   `Vec<HomeBrowserPicture>` snapshot (panel ID, title, watcher count, format,
   optional reason) to shared state only when it changes, exposes it via
   `SyncPublisher::browser_pictures` and `SyncHomeService::browser_pictures`,
-  and clears it on disconnect or stop. The home does **not** know which away
-  device watches which panel, only the aggregated watcher count and demanded
-  format from the hub.
+  and clears it on disconnect or stop. `horizon home devices` prints the list
+  after the device table when it is not empty (`SYNC-128`). The command talks
+  to a home that runs as `horizon home`; a desktop home has no control socket.
+  The home does **not** know which away device watches which panel, only the
+  aggregated watcher count and demanded format from the hub.
 - **Compile-time switch:** While `BROWSER_VIDEO_ADVERTISED` is `false`, every
-  public getter returns `None` or an empty list.
+  public getter returns `None` or an empty list, and the output of
+  `horizon home devices` does not change.
 
 The browser H.264 bitrate map comes from one loopback measurement on a Linux
 machine with a test build of `main` (`BROWSER_VIDEO_ADVERTISED` on), a home and

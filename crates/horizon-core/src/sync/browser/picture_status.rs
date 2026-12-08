@@ -49,7 +49,7 @@ impl AwayJpegReason {
 /// Why a home sends a watched browser panel as JPEG instead of H.264.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HomeJpegReason {
-    NoWatcherAsked,
+    NotAllWatchersAsked,
     CodecSetting,
     LibraryLoading,
     LibraryFailed,
@@ -62,7 +62,7 @@ impl HomeJpegReason {
     #[must_use]
     pub const fn description(self) -> &'static str {
         match self {
-            Self::NoWatcherAsked => "No watching device asked for H.264",
+            Self::NotAllWatchersAsked => "Not every watching device asked for H.264",
             Self::CodecSetting => "This home is set to JPEG",
             Self::LibraryLoading => "Horizon is getting the H.264 library",
             Self::LibraryFailed => "The H.264 library did not load on this home",
@@ -280,9 +280,9 @@ mod tests {
         assert_eq!(home_h264.format(), BrowserPictureFormat::H264);
         assert_eq!(home_h264.jpeg_reason(), None);
 
-        let home_jpeg = HomeBrowserPicture::jpeg("br-2", "App", 2, HomeJpegReason::NoWatcherAsked);
+        let home_jpeg = HomeBrowserPicture::jpeg("br-2", "App", 2, HomeJpegReason::NotAllWatchersAsked);
         assert_eq!(home_jpeg.format(), BrowserPictureFormat::Jpeg);
-        assert_eq!(home_jpeg.jpeg_reason(), Some(HomeJpegReason::NoWatcherAsked));
+        assert_eq!(home_jpeg.jpeg_reason(), Some(HomeJpegReason::NotAllWatchersAsked));
     }
 
     #[test]
@@ -427,7 +427,7 @@ mod tests {
         }
 
         let home_reasons = [
-            HomeJpegReason::NoWatcherAsked,
+            HomeJpegReason::NotAllWatchersAsked,
             HomeJpegReason::CodecSetting,
             HomeJpegReason::LibraryLoading,
             HomeJpegReason::LibraryFailed,

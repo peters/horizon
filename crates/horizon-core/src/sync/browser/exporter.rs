@@ -165,7 +165,7 @@ impl BrowserFrameExporter {
             return HomeEncodeDecision::Jpeg(reason.into_home());
         }
         if demand.format != BrowserFrameFormat::H264 as i32 {
-            return HomeEncodeDecision::Jpeg(HomeJpegReason::NoWatcherAsked);
+            return HomeEncodeDecision::Jpeg(HomeJpegReason::NotAllWatchersAsked);
         }
         HomeEncodeDecision::H264
     }
@@ -1330,7 +1330,7 @@ mod tests {
         assert!(disabled_exporter.picture_statuses(|_| "Docs").is_empty());
         assert!(!disabled_exporter.has_picture_status_change(&[], |_| "Docs"));
 
-        // Ready + H.264 demand -> H264; JPEG demand -> NoWatcherAsked; sorted by panel_id.
+        // Ready + H.264 demand -> H264; JPEG demand -> NotAllWatchersAsked; sorted by panel_id.
         let mut ready_exporter =
             BrowserFrameExporter::with_test_config(DeviceMirrorConfig::default(), true, Arc::clone(&ready_lib), None);
         ready_exporter.apply_demand(make_jpeg_demand("br-b", 2), &mut budget);
@@ -1347,7 +1347,7 @@ mod tests {
             statuses,
             vec![
                 HomeBrowserPicture::h264("br-a", "Alpha", 1),
-                HomeBrowserPicture::jpeg("br-b", "Beta", 2, HomeJpegReason::NoWatcherAsked),
+                HomeBrowserPicture::jpeg("br-b", "Beta", 2, HomeJpegReason::NotAllWatchersAsked),
             ]
         );
         assert!(!ready_exporter.has_picture_status_change(&statuses, title_for));

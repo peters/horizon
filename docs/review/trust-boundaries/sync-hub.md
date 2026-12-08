@@ -355,7 +355,18 @@ code candidate on the home listeners is untrusted input.
   cleanup checks that no live home answers and rechecks metadata, and shutdown
   removes `ctl.sock` only when `(dev, ino)` matches. Each accepted socket clears
   `O_NONBLOCK`, reads one line up to `MAX_IPC_FRAME_BYTES` (`16_384` bytes)
-  within `5 s`, and checks the JSON schema. In
+  within `5 s`, and checks the JSON schema. `ControlResponse::Devices` carries
+  an optional `browser_pictures` array (omitted when empty, ignored by older
+  CLIs, defaulted to empty when absent from an older home) bounded to `256`
+  entries (`SYNC-128`). Entries with an unknown format or reason, a missing
+  field, or a wrong type are skipped so a newer home never prevents an older CLI
+  from printing the device table. Page titles in `browser_pictures` come from
+  web pages and are untrusted text; both `decode_browser_pictures` in
+  `crates/horizon-ui/src/home_cli/ipc/codec.rs` and
+  `format_devices_output_with_browser_pictures` in
+  `crates/horizon-ui/src/home_cli/format.rs` strip control characters (including
+  ANSI escape sequences) and cap length to `MAX_LABEL_CHARS` via
+  `sanitize_label` before printing. In
   `crates/horizon-ui/src/home_cli/service.rs` and
   `crates/horizon-ui/src/home_cli/service/render.rs`, a non-default
   `HORIZON_HOME` or `--config` path adds a 12-character SHA-256 suffix to the
