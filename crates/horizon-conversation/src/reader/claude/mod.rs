@@ -527,7 +527,19 @@ fn is_background_notice(text: &str) -> bool {
 }
 
 fn drop_input_box_end(lines: &[String]) -> usize {
-    let mut tail = input_box_start(lines).unwrap_or(lines.len());
+    if let Some(upper) = input_box_start(lines) {
+        let mut end = upper;
+        while end > 0 {
+            let line = &lines[end - 1];
+            if line.is_empty() || is_border(line) {
+                end -= 1;
+            } else {
+                break;
+            }
+        }
+        return end;
+    }
+    let mut tail = lines.len();
     while tail > 0 && lines[tail - 1].is_empty() {
         tail -= 1;
     }
