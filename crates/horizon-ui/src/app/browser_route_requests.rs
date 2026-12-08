@@ -88,6 +88,10 @@ impl HorizonApp {
         changed || retried || restarted
     }
 
+    /// Claims waiting `browser_route` requests for this host on `HostIo`, at
+    /// most one claim in flight and at most once per [`ROUTE_REQUEST_POLL`]. A
+    /// claim that takes nothing does not wake the UI; a later frame or tick
+    /// applies it.
     fn claim_browser_route_requests(&mut self, root: &Path) {
         let now = Instant::now();
         let state = &mut self.browser_route_claim;
@@ -102,7 +106,7 @@ impl HorizonApp {
         state.claiming = true;
         let root = root.to_path_buf();
         let board = self.browser_create_host.io.board_fence();
-        self.browser_create_host.io.then(
+        self.browser_create_host.io.then_if_wake(
             move || {
                 board.holds().then(|| {
                     route::claim_at(&root, manifest::host_instance())
@@ -113,6 +117,7 @@ impl HorizonApp {
                         .collect::<Vec<_>>()
                 })
             },
+            |claimed| claimed.as_ref().is_some_and(|claimed| !claimed.is_empty()),
             |app, claimed| {
                 app.browser_route_claim.claiming = false;
                 let retiring = app.browser_host_retiring();
@@ -261,4 +266,34 @@ impl HorizonApp {
 
 fn refusal(error: &RouteError) -> (&'static str, String) {
     (error.code(), error.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::Ordering;
+
+    use super::*;
+    use crate::app::test_support::{test_app, wake_counter};
+
+    #[test]
+    fn an_empty_browser_route_claim_does_not_wake_and_a_claim_that_took_a_request_wakes() {
+        let (_home, mut app) = test_app();
+        app.settle_browser_host_io();
+        let (ctx, wakes) = wake_counter();
+        app.browser_create_host.io.wake_with(&ctx);
+        let root = tempfile::tempdir().expect("queue root");
+
+        app.drain_browser_route_requests(root.path());
+        app.settle_browser_host_io();
+        assert_eq!(wakes.load(Ordering::Relaxed), 0);
+        assert!(!app.browser_route_claim.claiming);
+
+        let identity = manifest::AgentIdentity::new("horizon:agent", Some(manifest::host_instance()));
+        route::enqueue_at(root.path(), identity, RouteOperation::List, Duration::from_secs(10)).expect("enqueue");
+        app.browser_route_claim.last_poll = None;
+
+        app.drain_browser_route_requests(root.path());
+        app.settle_browser_host_io();
+        assert!(wakes.load(Ordering::Relaxed) >= 1);
+    }
 }

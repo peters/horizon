@@ -462,6 +462,7 @@ fn complete_machine_request(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
     use horizon_core::browser::manifest::{
@@ -471,7 +472,7 @@ mod tests {
     use horizon_core::{RuntimeState, StartupChooser, StartupDecision, StartupPromptReason, WorkspacePlace};
 
     use crate::app::DeviceRequestBridge;
-    use crate::app::test_support::test_app_with_startup;
+    use crate::app::test_support::{test_app, test_app_with_startup, wake_counter};
 
     fn enqueue_and_wait(
         bridge: &DeviceRequestBridge,
@@ -887,5 +888,28 @@ mod tests {
             assert!(sub_cmd.contains("-c '/workspace/sub'"), "sub_cmd: {sub_cmd}");
             app.board.shutdown_terminal_panels();
         });
+    }
+
+    #[test]
+    fn an_empty_machine_claim_does_not_wake_and_a_claim_that_took_a_request_wakes() {
+        let (_home, mut app) = test_app();
+        app.settle_browser_host_io();
+        let (ctx, wakes) = wake_counter();
+        app.browser_create_host.io.wake_with(&ctx);
+        let root = tempfile::tempdir().expect("queue root");
+
+        app.drain_machine_requests(&ctx, Some(root.path()));
+        app.settle_browser_host_io();
+        assert_eq!(wakes.load(Ordering::Relaxed), 0);
+        assert!(!app.machine_claim.claiming);
+
+        let actor = manifest::live_host::external_actor_with_nonce("wake1234").expect("actor");
+        let identity = manifest::AgentIdentity::new(&actor, Some(manifest::host_instance()));
+        machine::enqueue_at(root.path(), identity, MachineOperation::List, Duration::from_secs(10)).expect("enqueue");
+        app.machine_claim.last_poll = None;
+
+        app.drain_machine_requests(&ctx, Some(root.path()));
+        app.settle_browser_host_io();
+        assert!(wakes.load(Ordering::Relaxed) >= 1);
     }
 }

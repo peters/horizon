@@ -190,12 +190,13 @@ mod tests {
             Session,
             requests::tests::{await_pairing, synthetic_pairing_receiver},
         },
-        test_support::{editor_workspace_state, test_app_with_startup},
+        test_support::{editor_workspace_state, test_app_with_startup, wake_counter},
     };
     use castctl_airplay::CastSession;
     use horizon_core::browser::manifest::cast::{CastOperation, CastOrientation, CastResolution, CastSource};
     use horizon_core::{PanelKind, RuntimeState, StartupDecision};
     use std::os::unix::fs::DirBuilderExt;
+    use std::sync::atomic::Ordering;
 
     fn agent_app() -> (tempfile::TempDir, egui::Context, HorizonApp, String) {
         let state = RuntimeState {
@@ -337,5 +338,27 @@ mod tests {
 
         drop(bridge);
         let _ = peer.join();
+    }
+
+    #[test]
+    fn an_empty_cast_claim_does_not_wake_and_a_claim_that_took_a_request_wakes() {
+        let (_temp, _initial_ctx, mut app, actor) = agent_app();
+        app.settle_browser_host_io();
+        let (ctx, wakes) = wake_counter();
+        app.browser_create_host.io.wake_with(&ctx);
+        let root = tempfile::tempdir().expect("queue root");
+
+        app.drain_cast_requests(&ctx, Some(root.path()));
+        app.settle_browser_host_io();
+        assert_eq!(wakes.load(Ordering::Relaxed), 0);
+        assert!(!app.casting.claim.claiming);
+
+        let identity = manifest::AgentIdentity::new(&actor, Some(manifest::host_instance()));
+        cast::enqueue_at(root.path(), identity, CastOperation::Status, Duration::from_secs(10)).expect("enqueue");
+        app.casting.claim.last_poll = None;
+
+        app.drain_cast_requests(&ctx, Some(root.path()));
+        app.settle_browser_host_io();
+        assert!(wakes.load(Ordering::Relaxed) >= 1);
     }
 }

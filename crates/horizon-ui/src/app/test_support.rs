@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use crate::test_egui::DiscardTextures;
 use egui::{Context, Pos2, RawInput, Rect, ViewportId};
 use horizon_core::{
@@ -51,6 +54,17 @@ pub(super) fn test_app_with_config_and_startup(
     );
     app.session_pickup = super::session_pickup::SessionPickup::reading(temp.path().join("home"));
     (temp, ctx, app)
+}
+
+/// Returns an egui context whose repaint requests increment the returned counter.
+pub(in crate::app) fn wake_counter() -> (Context, Arc<AtomicUsize>) {
+    let ctx = Context::default();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let wakes_cb = Arc::clone(&wakes);
+    ctx.set_request_repaint_callback(move |_| {
+        wakes_cb.fetch_add(1, Ordering::Relaxed);
+    });
+    (ctx, wakes)
 }
 
 pub(super) fn run_app_frame(ctx: &Context, app: &mut HorizonApp) {

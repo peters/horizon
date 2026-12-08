@@ -1,6 +1,7 @@
 //! The claim of Device panel requests runs on the coordination worker, and the
 //! frame or pump wake that follows applies each request it took, in claim order.
 
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -423,4 +424,25 @@ fn a_fifo_backed_manifest_read_does_not_stall_the_frame_that_claims() {
         matches!(&outcome, manifest::screenshot::Outcome::Failed { code, .. } if code == "browser_unavailable"),
         "a claim job that reads no manifest still refuses the capture: {outcome:?}"
     );
+}
+
+#[test]
+fn an_empty_device_claim_does_not_wake_and_a_claim_that_took_a_request_wakes() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let (_temp, _initial_ctx, mut app) = app();
+    app.settle_browser_host_io();
+    let (ctx, wakes) = crate::app::test_support::wake_counter();
+    app.browser_create_host.io.wake_with(&ctx);
+
+    app.drain_device_panel_requests(&ctx, Some(root.path()));
+    app.settle_browser_host_io();
+    assert_eq!(wakes.load(Ordering::Relaxed), 0);
+    assert!(!app.device_claim.claiming);
+
+    enqueue(root.path(), &app, Operation::List, Duration::from_secs(5));
+    app.panel_render_caches.device_request_poll = None;
+
+    app.drain_device_panel_requests(&ctx, Some(root.path()));
+    app.settle_browser_host_io();
+    assert!(wakes.load(Ordering::Relaxed) >= 1);
 }
