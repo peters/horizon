@@ -99,6 +99,15 @@ fn check_destination_refuses_invalid_paths_and_git_internal_paths() {
         check_destination(&root.path().join("repo").join(".git").join("sub")),
         Err(DestinationError::InsideGitDir)
     );
+    // A volume that ignores case opens the Git folder through `.GIT` too.
+    assert_eq!(
+        check_destination(&root.path().join(".GIT")),
+        Err(DestinationError::InsideGitDir)
+    );
+    assert_eq!(
+        check_destination(&root.path().join("repo").join(".Git").join("sub")),
+        Err(DestinationError::InsideGitDir)
+    );
 
     let file_parent = root.path().join("a-file");
     fs::write(&file_parent, "x").expect("write file");

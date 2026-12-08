@@ -136,7 +136,9 @@ fn validate_destination_path(path: &Path) -> Result<(), DestinationError> {
     for component in path.components() {
         match component {
             Component::CurDir | Component::ParentDir => return Err(DestinationError::InvalidName),
-            Component::Normal(part) if part == ".git" => return Err(DestinationError::InsideGitDir),
+            Component::Normal(part) if part.to_str().is_some_and(is_git_dir_name) => {
+                return Err(DestinationError::InsideGitDir);
+            }
             Component::RootDir | Component::Prefix(_) | Component::Normal(_) => {}
         }
     }
@@ -154,8 +156,14 @@ fn validate_destination_path(path: &Path) -> Result<(), DestinationError> {
     validate_parent(parent)
 }
 
+/// `.git` in any letter case: a volume that ignores case (the macOS default) opens the Git
+/// folder through `.GIT` too.
+fn is_git_dir_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case(".git")
+}
+
 fn is_plain_folder_name(name: &str) -> bool {
-    if name.is_empty() || name == "." || name == ".." || name == ".git" {
+    if name.is_empty() || name == "." || name == ".." || is_git_dir_name(name) {
         return false;
     }
     if name.starts_with('-') {

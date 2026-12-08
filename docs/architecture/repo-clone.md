@@ -27,7 +27,7 @@ metadata and `.git/config`.
   `MAX_REPO_LEN = 100`). The clone URL is rebuilt from the validated parts and
   never taken from raw input.
 - **Destination safety.** `check_destination` requires an absolute path with a
-  plain folder name, no `.git` path component, and a parent that exists or is
+  plain folder name, no `.git` path component in any letter case, and a parent that exists or is
   creatable one level. Existing symlinks and non-directories are reported as
   `Occupied`. Reading `.git/config` checks that both `.git` and `.git/config`
   are non-symlink directory and regular file entries, stops at 256 KiB, and

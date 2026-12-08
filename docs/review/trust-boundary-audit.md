@@ -398,7 +398,7 @@ guarantee that the code gives, and what the code does not guarantee.
     within `MAX_SOURCE_INPUT_LEN` (`512`), `MAX_HOST_LEN` (`253`),
     `MAX_OWNER_LEN` (`100`), and `MAX_REPO_LEN` (`100`), and rebuild URLs from
     validated parts; `check_destination` requires an absolute path, a plain
-    folder name, no `.git` component, and a parent that exists or is creatable
+    folder name, no `.git` component in any letter case, and a parent that exists or is creatable
     one level, treats symlinks as `Occupied`, and reads `.git/config` only as a
     non-symlink regular file up to 256 KiB through `parse_clone_source`.
   - Does not guarantee: no process is started by this module yet; entries on
