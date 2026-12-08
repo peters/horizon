@@ -312,11 +312,12 @@ until validated.
   each are accepted, and file size checks run off the UI thread. Clipboard
   images reuse `ClipboardImages` to write private PNGs off the UI thread.
 - **Single total write decision and checked multi-step writes.** Every PTY
-  write from the composer passes through `plan_composer_action`, which matches
-  exhaustively over `PanelAgentState`, `QuestionCardForm`, `AgentKind`, and
-  `ComposerAction` with no wildcard fallthrough arms. Free-text submission is
-  refused (keeping the draft and showing an inline reason) while the agent is
-  working, in alternate screen, exited, or showing a question card without a
+  write from the composer passes through `plan_composer_action_with_prompt`,
+  which matches exhaustively over `PanelAgentState`, `QuestionCardForm`,
+  `PermissionPromptForm`, `AgentKind`, and `ComposerAction` with no wildcard
+  fallthrough arms. Free-text submission is refused (keeping the draft and
+  showing an inline reason) while the agent is working, in alternate screen,
+  exited, showing a permission prompt, or showing a question card without a
   reachable free-text option digit (`1`..`9`), including Review and Fallback
   cards. Multi-step writes execute through the checked state machine in
   `crates/horizon-core/src/panel/conversation/write_machine.rs`
@@ -326,11 +327,44 @@ until validated.
   states (`WaitingForInput` for plain prompts; `FreeTextQuestionEdit` accepting
   the original parsed card form or the named transitional `Fallback` form while
   the typed text replaces `"Type something."`; `MultiSelectQuestion` for
-  multi-select toggles and Submit). If the live state is not expected, the
-  remaining steps are dropped with a visible inline reason and the snapshotted
+  multi-select toggles and Submit). If the live state is not expected (including
+  when a permission prompt opens before the delayed `\r` fires), the remaining
+  steps are dropped with a visible inline reason and the snapshotted
   `ComposerDraft` (text and attachments) is restored so typed text is never
-  lost silently. Stop, forwarded keys, and question-card actions emit only the
-  fixed control bytes permitted by that state and card form.
+  lost silently. Stop, forwarded keys, question-card actions, and
+  permission-card answers emit only the fixed bytes permitted by that state and
+  card form.
+- **Permission prompt parsing and unknown-prompt safety net.** Terminal text
+  inside a permission prompt (command, agent description, diff, path, title,
+  option labels) is untrusted input. `PermissionPrompt` enforces fixed limits
+  (`MAX_TEXT_BYTES`, `MAX_PERMISSION_CODE_LINES`, `MAX_PERMISSION_OPTIONS`,
+  `MAX_PERMISSION_KEY_BYTES`, `MAX_PERMISSION_SEND_BYTES`) and never silently
+  elides the middle of a command or diff: when content exceeds a limit,
+  `truncated` is set to `true`. Command text is separated into
+  `PermissionPrompt::code` with all line breaks intact, while any agent-supplied
+  description is separated into `PermissionPrompt::description`.
+  `escape_untrusted_display_text` renders C0, DEL, C1, bidi override/isolate,
+  and invisible format characters as visible escapes (`\xNN` or `\u{NNNN}`).
+  Option lists and key hints of a prompt or question never become a user turn
+  or agent prose while open or in scrollback after an answer. Any prompt-like
+  screen whose exact form is not recognized maps to
+  `PermissionPromptKind::Unknown`
+  (`PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown)`), which
+  refuses free text, digits, and Enter.
+- **Device Sync safety while a permission prompt is open.** Carrying
+  `permission_prompt` on `conversation-v1` is a later change. Wire encoding
+  refuses documents with an active `permission_prompt`, `ConversationPublisher`
+  sends `ConversationFallbackReason::Unavailable` so an away device shows the
+  terminal mirror while the prompt is open and resumes with a full document
+  when it closes, and the home publisher checks inbound away composer
+  submissions (`RemoteTerminalInputKind::ComposerSubmit`: bracketed pastes
+  starting with `ESC[200~`, continuation chunks of refused or in-flight pastes,
+  their paired follow-up Enter within `PASTE_ENTER_GRACE`, and
+  `PromptDecision::ReplyText`) via `validate_remote_raw_bytes`, refusing them
+  with zero PTY bytes while a permission prompt is open. Direct terminal input
+  (option keys, bare Enter not paired with a paste, Escape, arrow keys, and
+  typed characters in the terminal mirror) and explicit `prompt_id`-bound
+  `PromptAction::Approve` and `PromptAction::Reject` pass unchanged.
 
 ## What the composer integration does not guarantee
 
@@ -338,3 +372,6 @@ until validated.
   files the user chooses to attach.
 - It does not prevent a user from deliberately typing a command into the
   composer and sending it to the agent.
+- It does not verify that a command approved in a permission prompt is safe to
+  run; the user must inspect the displayed command or open Terminal view before
+  choosing an option.

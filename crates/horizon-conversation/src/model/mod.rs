@@ -2,11 +2,16 @@
 
 pub mod limits;
 pub mod node;
+pub mod permission;
 
 use serde::{Deserialize, Serialize};
 
 pub use limits::{ConversationDocumentBuilder, DocumentError, DocumentLimits};
 pub use node::{AssetRef, CodeToken, Embed, EmbedKind, Inline, InlineStyle, ListItem, Node, TokenClass};
+pub use permission::{
+    PermissionPrompt, PermissionPromptCode, PermissionPromptKind, PermissionPromptOption,
+    escape_untrusted_display_text, is_deceptive_display_char,
+};
 
 /// A parsed conversation view of an agent terminal session.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +29,9 @@ pub struct ConversationDocument {
     /// [`DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub agent_sent_files: Vec<AssetRef>,
+    /// Optional trailing permission or approval prompt waiting for a decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_prompt: Option<PermissionPrompt>,
 }
 
 impl ConversationDocument {
@@ -50,6 +58,7 @@ impl ConversationDocument {
             status,
             revision,
             agent_sent_files,
+            permission_prompt: None,
         }
     }
 

@@ -45,6 +45,7 @@ fn validate_nodes(nodes: Vec<Node>) {
         status: None,
         revision: 1,
         agent_sent_files: Vec::new(),
+        permission_prompt: None,
     };
     assert_eq!(doc.validate(), Ok(()));
 }

@@ -1026,10 +1026,30 @@ disconnect, reconnect, fallback, or unsubscribe, drops stale deltas of the same
 epoch without a reply, applies deltas in ascending block-ID order only when both
 `stream_epoch` and `base_revision` match, requests `ConversationResync` once per
 gap with bounded exponential backoff (`1 s` to `30 s`, max `5` attempts), and
-records typed fallbacks. Composer submissions
-planned by `horizon_conversation::composer::plan_submit_bytes` travel over
-existing `ClientInputPayload::RawBytes` with `PROMPT_SUBMIT_ENTER_DELAY`
-preserved.
+records typed fallbacks. Carrying
+`permission_prompt` on the `conversation-v1` wire is a later change: wire
+encoding (`conversation_full_chunks_from_document` and
+`conversation_delta_from_diff`) refuses any document with an active
+`permission_prompt`, `ConversationPublisher` sends
+`ConversationFallbackReason::Unavailable` while a permission prompt is open so
+the away device shows the terminal mirror where the prompt is visible, and the
+home resumes with a `ConversationFull` on the same `stream_epoch` once the
+prompt closes. Composer submissions planned by
+`horizon_conversation::composer::plan_submit_bytes` travel over existing
+`ClientInputPayload::RawBytes` with `PROMPT_SUBMIT_ENTER_DELAY` preserved. On
+the home side, while a permission prompt is open on an agent panel,
+`evaluate_panel_input` checks inbound away composer submissions via
+`validate_remote_raw_bytes` (`RemoteTerminalInputKind::ComposerSubmit`) and
+refuses bracketed pastes (`ESC[200~`), continuation chunks of refused or
+in-flight pastes, their paired follow-up Enter (`\r`) from the same
+`(panel_id, device_id)` within `PASTE_ENTER_GRACE` (`1 s`, because `RawBytes`
+carries no wire pairing marker; after `PASTE_ENTER_GRACE` expires a later Enter
+is treated as a normal bare Enter), and `PromptDecision::ReplyText` (refused by
+the total rule for `PermissionOpen`), returning `InputOutcome::Refused` with
+zero PTY bytes. All other raw input (option digits, bare Enter not paired with
+a refused or in-flight paste, Escape, arrow keys, and typed characters in the
+terminal mirror) and explicit `prompt_id`-bound `PromptAction::Approve` and
+`PromptAction::Reject` pass unchanged.
 
 ## Consequences
 

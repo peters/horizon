@@ -15,9 +15,11 @@ use horizon_conversation::composer::{
     BRACKETED_PASTE_END, BRACKETED_PASTE_START, PROMPT_SUBMIT_ENTER_DELAY, SUBMIT_ENTER_BYTES,
 };
 use horizon_sync_protocol::{
-    BoardAction, BoardActionKind, ClientInput, ClientInputPayload, DeviceRole, InputOutcome, evaluate_node_input,
+    BoardAction, BoardActionKind, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, InputOutcome,
+    InputStatus, PromptDecision, evaluate_node_input,
 };
 
+use super::{SessionCtx, send_payload};
 use crate::sync::device::dispatch_device_action;
 use crate::sync::{SyncActivePrompt, SyncInboundBoardAction, SyncPanelRegistration, split_prompt_submit_bytes};
 
@@ -28,8 +30,11 @@ pub(super) const MAX_HOLD: Duration = Duration::from_secs(60);
 /// The most inputs that wait for one panel. A further input is refused with [`HOLD_FULL_DETAIL`].
 pub(super) const MAX_HELD_PER_PANEL: usize = 64;
 /// How long a `SetAgentModel` action waits for an already-started bracketed paste on the same panel to receive its
-/// remaining chunks and delayed Enter (`\r`) before entering the board action queue.
+/// remaining chunks and delayed Enter (`\r`) before entering the board action queue, and how long a refused bracketed
+/// paste pairs with its continuation chunks or delayed Enter (`\r`) from the same `(panel_id, device_id)` because
+/// `ClientInputPayload::RawBytes` carries no wire pairing marker.
 pub(super) const PASTE_ENTER_GRACE: Duration = Duration::from_millis(1_000);
+const MAX_REFUSED_PASTES: usize = 256;
 pub(super) const HOLD_FULL_DETAIL: &str = "the home is changing the model of this agent; send again in a moment";
 
 /// An input that waits. It is checked for expiry when it is delivered, with the same deadline as the hub, so the home
@@ -68,6 +73,28 @@ struct ActivePaste {
     expires_at: Instant,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RefusedPastePhase {
+    /// A bracketed-paste start or continuation chunk was refused and `BRACKETED_PASTE_END` has not yet been seen.
+    InPaste,
+    /// The end of a refused bracketed paste was seen; awaiting the paired follow-up `SUBMIT_ENTER_BYTES`.
+    AwaitingEnter,
+}
+
+struct RefusedPaste {
+    phase: RefusedPastePhase,
+    expires_at: Instant,
+    detail: String,
+    tail: Vec<u8>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PasteEndKind {
+    NotEnded,
+    EndsWithEnd,
+    ContainsEndWithTrailing,
+}
+
 struct PendingRelease {
     due_at: Instant,
     inputs: VecDeque<HeldInput>,
@@ -88,6 +115,9 @@ pub(super) struct HeldPanelInputs {
     release_ready: HashMap<String, PendingRelease>,
     /// In-flight bracketed pastes per panel so a model change does not split a paste from its delayed Enter.
     active_pastes: HashMap<String, ActivePaste>,
+    /// Recently refused bracketed pastes per `(panel_id, device_id)` so continuation chunks and the paired delayed
+    /// Enter (`\r`) are also refused within [`PASTE_ENTER_GRACE`].
+    refused_pastes: HashMap<(String, String), RefusedPaste>,
     /// `SetAgentModel` actions waiting briefly for an in-flight bracketed paste on the same panel to finish.
     deferred_board_actions: Vec<DeferredBoardAction>,
 }
@@ -449,6 +479,132 @@ impl HeldPanelInputs {
 
     fn purge_expired_pastes(&mut self, now: Instant) {
         self.active_pastes.retain(|_, active| now < active.expires_at);
+        self.refused_pastes.retain(|_, refused| now < refused.expires_at);
+    }
+
+    /// Check whether `bytes` is a continuation chunk or the paired follow-up Enter (`\r`) of a bracketed paste that
+    /// was already refused for `(panel, device_id)` within [`PASTE_ENTER_GRACE`].
+    pub(super) fn check_refused_paste_continuation(
+        &mut self,
+        panel: &str,
+        device_id: &str,
+        bytes: &[u8],
+        now: Instant,
+    ) -> Option<String> {
+        self.purge_expired_pastes(now);
+        let key = (panel.to_string(), device_id.to_string());
+        let entry = self.refused_pastes.get_mut(&key)?;
+        match entry.phase {
+            RefusedPastePhase::InPaste => {
+                let detail = entry.detail.clone();
+                match classify_paste_chunk_end(&entry.tail, bytes) {
+                    PasteEndKind::EndsWithEnd => {
+                        entry.phase = RefusedPastePhase::AwaitingEnter;
+                        entry.expires_at = now + PASTE_ENTER_GRACE;
+                        entry.tail.clear();
+                    }
+                    PasteEndKind::ContainsEndWithTrailing => {
+                        self.refused_pastes.remove(&key);
+                    }
+                    PasteEndKind::NotEnded => {
+                        entry.expires_at = now + PASTE_ENTER_GRACE;
+                        update_paste_tail(&mut entry.tail, bytes);
+                    }
+                }
+                Some(detail)
+            }
+            RefusedPastePhase::AwaitingEnter => {
+                let removed = self.refused_pastes.remove(&key)?;
+                (bytes == SUBMIT_ENTER_BYTES).then_some(removed.detail)
+            }
+        }
+    }
+
+    /// Return `true` when `bytes` is a composer bracketed paste (`ESC[200~`), a continuation chunk of an in-flight
+    /// bracketed paste from `(panel, device_id)`, or the paired follow-up Enter (`\r`) of an in-flight paste.
+    pub(super) fn is_composer_paste_input(&self, panel: &str, device_id: &str, bytes: &[u8], now: Instant) -> bool {
+        if bytes.starts_with(BRACKETED_PASTE_START) {
+            return true;
+        }
+        let Some(active) = self.active_pastes.get(panel) else {
+            return false;
+        };
+        if active.device_id != device_id || now >= active.expires_at {
+            return false;
+        }
+        match active.phase {
+            PastePhase::InPaste => true,
+            PastePhase::AwaitingEnter { .. } => bytes == SUBMIT_ENTER_BYTES,
+        }
+    }
+
+    /// Record a refused composer paste chunk so its remaining chunks and paired follow-up Enter (`\r`) are refused
+    /// within [`PASTE_ENTER_GRACE`], and clear any matching in-flight `active_pastes` entry.
+    pub(super) fn record_refused_paste(
+        &mut self,
+        panel: &str,
+        device_id: &str,
+        bytes: &[u8],
+        detail: String,
+        now: Instant,
+    ) {
+        self.purge_expired_pastes(now);
+        let removed_active = self
+            .active_pastes
+            .get(panel)
+            .is_some_and(|active| active.device_id == device_id)
+            .then(|| self.active_pastes.remove(panel))
+            .flatten();
+        if let Some(active) = removed_active
+            && matches!(active.phase, PastePhase::AwaitingEnter { .. })
+            && bytes == SUBMIT_ENTER_BYTES
+        {
+            return;
+        }
+        let key = (panel.to_string(), device_id.to_string());
+        match classify_paste_chunk_end(&[], bytes) {
+            PasteEndKind::ContainsEndWithTrailing => {
+                self.refused_pastes.remove(&key);
+            }
+            PasteEndKind::EndsWithEnd => {
+                self.insert_refused_paste(
+                    key,
+                    RefusedPaste {
+                        phase: RefusedPastePhase::AwaitingEnter,
+                        expires_at: now + PASTE_ENTER_GRACE,
+                        detail,
+                        tail: Vec::new(),
+                    },
+                );
+            }
+            PasteEndKind::NotEnded => {
+                let mut tail = Vec::new();
+                update_paste_tail(&mut tail, bytes);
+                self.insert_refused_paste(
+                    key,
+                    RefusedPaste {
+                        phase: RefusedPastePhase::InPaste,
+                        expires_at: now + PASTE_ENTER_GRACE,
+                        detail,
+                        tail,
+                    },
+                );
+            }
+        }
+    }
+
+    fn insert_refused_paste(&mut self, key: (String, String), entry: RefusedPaste) {
+        if !self.refused_pastes.contains_key(&key)
+            && self.refused_pastes.len() >= MAX_REFUSED_PASTES
+            && let Some(oldest) = self
+                .refused_pastes
+                .iter()
+                .min_by_key(|(_, refused)| refused.expires_at)
+                .map(|(k, _)| k.clone())
+        {
+            self.refused_pastes.remove(&oldest);
+        }
+        self.refused_pastes.insert(key, entry);
     }
 
     fn drain_ready_board_actions(&mut self) -> Vec<(SyncInboundBoardAction, u64)> {
@@ -473,6 +629,56 @@ impl HeldPanelInputs {
     }
 }
 
+fn classify_paste_chunk_end(prev_tail: &[u8], bytes: &[u8]) -> PasteEndKind {
+    let end_len = BRACKETED_PASTE_END.len();
+    if bytes.ends_with(BRACKETED_PASTE_END) {
+        return PasteEndKind::EndsWithEnd;
+    }
+    if bytes.len() < end_len && prev_tail.len() + bytes.len() >= end_len {
+        let mut combined = Vec::with_capacity(prev_tail.len() + bytes.len());
+        combined.extend_from_slice(prev_tail);
+        combined.extend_from_slice(bytes);
+        if combined.ends_with(BRACKETED_PASTE_END) {
+            return PasteEndKind::EndsWithEnd;
+        }
+        if combined.windows(end_len).any(|w| w == BRACKETED_PASTE_END) {
+            return PasteEndKind::ContainsEndWithTrailing;
+        }
+        return PasteEndKind::NotEnded;
+    }
+    if !prev_tail.is_empty() {
+        let prefix_len = bytes.len().min(end_len.saturating_sub(1));
+        let mut bridge = Vec::with_capacity(prev_tail.len() + prefix_len);
+        bridge.extend_from_slice(prev_tail);
+        bridge.extend_from_slice(&bytes[..prefix_len]);
+        if bridge.windows(end_len).any(|w| w == BRACKETED_PASTE_END) {
+            return PasteEndKind::ContainsEndWithTrailing;
+        }
+    }
+    if bytes.windows(end_len).any(|w| w == BRACKETED_PASTE_END) {
+        return PasteEndKind::ContainsEndWithTrailing;
+    }
+    PasteEndKind::NotEnded
+}
+
+fn update_paste_tail(tail: &mut Vec<u8>, bytes: &[u8]) {
+    let keep = BRACKETED_PASTE_END.len().saturating_sub(1);
+    if keep == 0 {
+        tail.clear();
+        return;
+    }
+    if bytes.len() >= keep {
+        tail.clear();
+        tail.extend_from_slice(&bytes[bytes.len() - keep..]);
+    } else {
+        tail.extend_from_slice(bytes);
+        if tail.len() > keep {
+            let drain = tail.len() - keep;
+            tail.drain(..drain);
+        }
+    }
+}
+
 fn is_paste_followed_by_enter(prev: &ClientInput, next: &ClientInput) -> bool {
     if prev.device_id != next.device_id || prev.target_panel_id != next.target_panel_id {
         return false;
@@ -486,13 +692,22 @@ fn is_paste_followed_by_enter(prev: &ClientInput, next: &ClientInput) -> bool {
     prev_bytes.ends_with(BRACKETED_PASTE_END) && next_bytes.as_slice() == SUBMIT_ENTER_BYTES
 }
 
+/// Outcome of evaluating and delivering one away-device panel input at the home.
+pub(super) struct PanelInputEvaluation {
+    pub(super) outcome: InputOutcome,
+    pub(super) detail: Option<String>,
+    pub(super) delayed_submit: Option<(String, crate::SyncTerminalHandle, Vec<u8>)>,
+}
+
 /// Deliver one terminal, browser or device input to `panel`, checked against the home time `now_ms`. Returns the
-/// outcome and, for a prompt answer that ends with Enter, the Enter to send later.
+/// outcome, any refusal detail, and for a prompt answer that ends with Enter, the Enter to send later.
 pub(super) fn evaluate_panel_input(
     inp: &ClientInput,
     panel: Option<&SyncPanelRegistration>,
     now_ms: u64,
-) -> (InputOutcome, Option<(String, crate::SyncTerminalHandle, Vec<u8>)>) {
+    held_inputs: &mut HeldPanelInputs,
+    now: Instant,
+) -> PanelInputEvaluation {
     if let Some(ClientInputPayload::BrowserAction(action)) = &inp.payload {
         let browser = panel.and_then(|p| p.browser.as_ref());
         let live = browser.is_some_and(crate::sync::SyncBrowserHandle::is_live);
@@ -500,24 +715,42 @@ pub(super) fn evaluate_panel_input(
         if oc == InputOutcome::Delivered && !browser.is_some_and(|b| b.dispatch_action(action)) {
             oc = InputOutcome::TargetMissing;
         }
-        return (oc, None);
+        return PanelInputEvaluation {
+            outcome: oc,
+            detail: None,
+            delayed_submit: None,
+        };
     }
     if let Some(ClientInputPayload::DeviceAction(action)) = &inp.payload {
         let oc = evaluate_node_input(DeviceRole::Full, inp, now_ms, true, None);
         if oc != InputOutcome::Delivered {
-            return (oc, None);
+            return PanelInputEvaluation {
+                outcome: oc,
+                detail: None,
+                delayed_submit: None,
+            };
         }
         let device = panel.and_then(|p| p.device.as_ref());
-        return (
-            device.map_or(InputOutcome::TargetMissing, |d| dispatch_device_action(d, action)),
-            None,
-        );
+        return PanelInputEvaluation {
+            outcome: device.map_or(InputOutcome::TargetMissing, |d| dispatch_device_action(d, action)),
+            detail: None,
+            delayed_submit: None,
+        };
     }
     let term = panel.and_then(|p| p.terminal.as_ref());
     let prompt = panel.and_then(|p| p.active_prompt.as_ref());
     let pid = prompt.map(|p| p.prompt_id.as_str());
     let live = term.is_some_and(crate::SyncTerminalHandle::is_live);
     let mut oc = evaluate_node_input(DeviceRole::Full, inp, now_ms, live, pid);
+    if oc == InputOutcome::Delivered
+        && let Some(detail) = check_remote_permission_guard(inp, panel, term, held_inputs, now)
+    {
+        return PanelInputEvaluation {
+            outcome: InputOutcome::Refused,
+            detail: Some(detail),
+            delayed_submit: None,
+        };
+    }
     let bytes = resolve_input_bytes(inp, prompt);
     let mut delayed_submit = None;
     if oc == InputOutcome::Delivered {
@@ -540,7 +773,58 @@ pub(super) fn evaluate_panel_input(
             _ => oc = InputOutcome::TargetMissing,
         }
     }
-    (oc, delayed_submit)
+    PanelInputEvaluation {
+        outcome: oc,
+        detail: None,
+        delayed_submit,
+    }
+}
+
+fn check_remote_permission_guard(
+    inp: &ClientInput,
+    panel: Option<&SyncPanelRegistration>,
+    term: Option<&crate::SyncTerminalHandle>,
+    held_inputs: &mut HeldPanelInputs,
+    now: Instant,
+) -> Option<String> {
+    if let Some(ClientInputPayload::RawBytes(bytes)) = &inp.payload
+        && let Some(detail) =
+            held_inputs.check_refused_paste_continuation(&inp.target_panel_id, &inp.device_id, bytes, now)
+    {
+        return Some(detail);
+    }
+    let remote_kind = match &inp.payload {
+        Some(ClientInputPayload::RawBytes(bytes))
+            if held_inputs.is_composer_paste_input(&inp.target_panel_id, &inp.device_id, bytes, now) =>
+        {
+            crate::RemoteTerminalInputKind::ComposerSubmit
+        }
+        Some(ClientInputPayload::PromptAction(act)) if act.decision == PromptDecision::ReplyText as i32 => {
+            crate::RemoteTerminalInputKind::ComposerSubmit
+        }
+        _ => crate::RemoteTerminalInputKind::DirectTerminalInput,
+    };
+    if remote_kind != crate::RemoteTerminalInputKind::ComposerSubmit {
+        return None;
+    }
+    let (Some(reg), Some(t)) = (panel, term) else {
+        return None;
+    };
+    let agent_kind = crate::sync::conversation::agent_kind_from_sync_panel(reg.summary.kind)?;
+    let mut tracker = crate::ConversationScrollTracker::default();
+    let snapshot = t.extract_conversation_snapshot(&mut tracker);
+    let alt = snapshot.is_alternate_screen();
+    let doc = (!alt).then(|| {
+        let lines = snapshot.into_terminal_lines();
+        horizon_conversation::document::build(agent_kind, &lines, None)
+    });
+    let state = crate::derive_agent_state(doc.as_ref(), t.is_live(), alt);
+    let err = crate::validate_remote_raw_bytes(state, remote_kind).err()?;
+    let detail = err.to_string();
+    if let Some(ClientInputPayload::RawBytes(bytes)) = &inp.payload {
+        held_inputs.record_refused_paste(&inp.target_panel_id, &inp.device_id, bytes, detail.clone(), now);
+    }
+    Some(detail)
 }
 
 pub(super) fn resolve_input_bytes(inp: &ClientInput, prompt: Option<&SyncActivePrompt>) -> Option<Vec<u8>> {
@@ -549,6 +833,42 @@ pub(super) fn resolve_input_bytes(inp: &ClientInput, prompt: Option<&SyncActiveP
         Some(ClientInputPayload::PromptAction(act)) => prompt?.resolve_action_bytes(act),
         _ => None,
     }
+}
+
+/// Write one terminal, browser or device input to its panel, checked against the home time `at_ms`, and report
+/// the outcome to the sender.
+pub(super) fn deliver_panel_input(ctx: &mut SessionCtx<'_>, inp: ClientInput, at_ms: u64) -> bool {
+    let cat = ctx.slot.catalog_lock().clone();
+    let panel = cat
+        .as_ref()
+        .and_then(|c| c.panels.iter().find(|p| p.summary.panel_id == inp.target_panel_id));
+    let now = Instant::now();
+    let eval = evaluate_panel_input(&inp, panel, at_ms, &mut ctx.rt.held_inputs, now);
+    if eval.outcome == InputOutcome::Delivered {
+        for ready in ctx.rt.held_inputs.note_delivered(&inp, Instant::now()) {
+            ctx.slot.board_actions_lock().push_back(ready);
+        }
+    } else {
+        for ready in ctx.rt.held_inputs.take_ready_board_actions(now) {
+            ctx.slot.board_actions_lock().push_back(ready);
+        }
+    }
+    if let Some((prompt_id, terminal, bytes)) = eval.delayed_submit {
+        ctx.rt.queue_prompt_submit(
+            inp.target_panel_id.clone(),
+            prompt_id,
+            terminal,
+            Instant::now() + PROMPT_SUBMIT_ENTER_DELAY,
+            bytes,
+        );
+    }
+    let mut status = InputStatus::default();
+    (status.device_id, status.input_seq, status.outcome) = (inp.device_id.clone(), inp.input_seq, eval.outcome as i32);
+    if let Some(detail) = eval.detail {
+        status.detail = detail;
+    }
+    ctx.record_recent_input(inp.device_id, inp.input_seq, status.clone());
+    send_payload(ctx.ws, EnvelopePayload::InputStatus(status)).is_ok()
 }
 
 #[cfg(test)]

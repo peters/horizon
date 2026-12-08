@@ -265,6 +265,7 @@ fn structured_agent_elements_build_expected_nodes() {
             symbol: "✻".to_owned(),
             text: "Working…".to_owned(),
         }),
+        permission_prompt: None,
     };
 
     let doc = build_from_raw(&raw, None);
@@ -370,6 +371,7 @@ fn assert_block_text_node_and_nesting_limits() {
             })
             .collect(),
         status: None,
+        permission_prompt: None,
     };
     let blocks_doc = build_from_raw(&many_blocks, None);
     assert_eq!(blocks_doc.validate(), Ok(()));
@@ -431,6 +433,7 @@ fn assert_block_text_node_and_nesting_limits() {
             },
         }],
         status: None,
+        permission_prompt: None,
     };
     let nodes_doc = build_from_raw(&many_paras, None);
     assert_eq!(nodes_doc.validate(), Ok(()));
@@ -483,6 +486,7 @@ fn assert_tool_and_question_limits() {
             has_conversation_form: true,
             blocks: tool_blocks,
             status: None,
+            permission_prompt: None,
         },
         None,
     );
@@ -531,6 +535,7 @@ fn assert_tool_and_question_limits() {
             })),
         }],
         status: None,
+        permission_prompt: None,
     };
     let q_doc = build_from_raw(&big_question, None);
     assert_eq!(q_doc.validate(), Ok(()));
@@ -575,6 +580,7 @@ fn assert_inline_code_and_table_limits() {
                 },
             }],
             status: None,
+            permission_prompt: None,
         },
         None,
     );
@@ -599,6 +605,7 @@ fn assert_inline_code_and_table_limits() {
                 },
             }],
             status: None,
+            permission_prompt: None,
         },
         None,
     );
@@ -627,6 +634,7 @@ fn assert_inline_code_and_table_limits() {
                 },
             }],
             status: None,
+            permission_prompt: None,
         },
         None,
     );
@@ -787,6 +795,7 @@ proptest! {
                 content: RawBlockContent::Person { paragraphs: raw_paras },
             }],
             status: None,
+            permission_prompt: None,
         };
         let doc = build_from_raw(&raw, None);
         prop_assert_eq!(doc.validate(), Ok(()));
@@ -848,6 +857,7 @@ proptest! {
                 },
             }],
             status: None,
+            permission_prompt: None,
         };
         let doc = build_from_raw(&raw, None);
         prop_assert_eq!(doc.validate(), Ok(()));
@@ -880,6 +890,7 @@ proptest! {
                 symbol: "✻".to_owned(),
                 text,
             }),
+            permission_prompt: None,
         };
         let doc = build_from_raw(&raw, None);
         prop_assert_eq!(doc.validate(), Ok(()));
@@ -1006,6 +1017,7 @@ fn document_build_clamps_embeds_to_document_limit() {
         has_conversation_form: true,
         blocks: raw_blocks,
         status: None,
+        permission_prompt: None,
     };
     let doc = build_from_raw(&raw, None);
     assert_eq!(doc.validate(), Ok(()));
@@ -1126,6 +1138,7 @@ fn document_build_handles_two_row_and_person_sent_markers_and_excludes_quotes_an
             },
         ],
         status: None,
+        permission_prompt: None,
     };
 
     let doc = build_from_raw(&raw, None);

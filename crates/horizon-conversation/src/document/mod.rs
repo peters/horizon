@@ -14,7 +14,7 @@ use crate::embeds;
 use crate::markdown::parse::truncate_utf8;
 use crate::model::{
     AgentKind, Block, BlockBody, BlockId, ConversationDocument, ConversationDocumentBuilder, DocumentLimits, Embed,
-    Node, StatusLine, ToolCall,
+    Node, PermissionPrompt, StatusLine, ToolCall,
 };
 use crate::reader::layout::CODE_MARK;
 use crate::reader::{RawBlockContent, RawDocument, TerminalLines, read};
@@ -47,7 +47,7 @@ fn build_from_raw_with_kind(
     previous: Option<&ConversationDocument>,
 ) -> ConversationDocument {
     if !raw.has_conversation_form {
-        let revision = next_revision(previous, false, &[], None, &[]);
+        let revision = next_revision(previous, false, &[], None, &[], None);
         return ConversationDocumentBuilder::new(revision)
             .has_conversation_form(false)
             .build();
@@ -65,8 +65,16 @@ fn build_from_raw_with_kind(
             })
         }
     });
+    let permission_prompt = raw.permission_prompt.clone();
 
-    let revision = next_revision(previous, true, &blocks, status.as_ref(), &agent_sent_files);
+    let revision = next_revision(
+        previous,
+        true,
+        &blocks,
+        status.as_ref(),
+        &agent_sent_files,
+        permission_prompt.as_ref(),
+    );
     let mut builder = ConversationDocumentBuilder::new(revision)
         .has_conversation_form(true)
         .agent_sent_files(agent_sent_files);
@@ -75,6 +83,16 @@ fn build_from_raw_with_kind(
             builder = updated;
         } else {
             debug_assert!(false, "clamped status line must satisfy DocumentLimits");
+            return ConversationDocumentBuilder::new(revision)
+                .has_conversation_form(true)
+                .build();
+        }
+    }
+    if let Some(prompt) = permission_prompt {
+        if let Ok(updated) = builder.permission_prompt(prompt) {
+            builder = updated;
+        } else {
+            debug_assert!(false, "clamped permission prompt must satisfy DocumentLimits");
             return ConversationDocumentBuilder::new(revision)
                 .has_conversation_form(true)
                 .build();
@@ -98,6 +116,7 @@ fn next_revision(
     blocks: &[Block],
     status: Option<&StatusLine>,
     agent_sent_files: &[crate::model::AssetRef],
+    permission_prompt: Option<&PermissionPrompt>,
 ) -> u64 {
     match previous {
         None => 1,
@@ -105,7 +124,8 @@ fn next_revision(
             let unchanged = prev.has_conversation_form == has_conversation_form
                 && prev.blocks == blocks
                 && prev.status.as_ref() == status
-                && prev.agent_sent_files == agent_sent_files;
+                && prev.agent_sent_files == agent_sent_files
+                && prev.permission_prompt.as_ref() == permission_prompt;
             if unchanged {
                 prev.revision
             } else {

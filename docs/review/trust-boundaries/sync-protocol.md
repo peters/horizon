@@ -409,3 +409,8 @@ protocol version `2` capability `conversation-v1`.
   targets, excess embeds, excess nesting depth, and unspecified enum values
   with typed `ProtocolValidationError` values. Unknown inline style bits are
   truncated to known `InlineStyle` flags.
+- **No silent drop of active permission prompts.** Carrying `permission_prompt`
+  on `conversation-v1` is a later change. `conversation_full_chunks_from_document`
+  and `conversation_delta_from_diff` explicitly refuse any document that carries
+  `permission_prompt = Some(_)` with `ProtocolValidationError::InvalidPayload`
+  so an open permission prompt is never silently stripped on the wire.

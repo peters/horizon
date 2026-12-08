@@ -7,6 +7,7 @@ pub(crate) mod common;
 pub mod input;
 pub mod layout;
 pub mod line_format;
+pub(crate) mod permission;
 pub mod raw;
 
 use crate::AgentKind;

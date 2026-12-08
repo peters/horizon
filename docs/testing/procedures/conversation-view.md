@@ -220,6 +220,21 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   key, trigger a working turn and click Stop, and switch to Terminal view.
   Result: every byte matches the expected sequence and Terminal view shows the
   same session state.
+- **CV-39d** In Claude Code, ask for a command that needs approval, for
+  example the removal of a build directory. When the agent asks for permission,
+  type text in the composer and press `Enter`. Result: the draft stays, the
+  composer shows why it did not send, and the agent gets no input. Open
+  Terminal view. Result: the permission prompt is still open and unanswered.
+- **CV-39e** In the checkout, run
+  `cargo nextest run -p horizon-conversation -p horizon-core -p horizon-sync-protocol -E 'binary(permission_prompts) | test(permission)'`.
+  Result: all tests pass. They replay the recorded permission prompts of each
+  agent kind, prove that no screen with an open prompt accepts free text, and
+  prove that Device Sync falls back to the terminal mirror while a permission
+  prompt is open, refuses away composer submits (bracketed pastes, split-chunk
+  pastes, paired follow-up Enters within `PASTE_ENTER_GRACE`, and
+  `PromptDecision::ReplyText`) with zero PTY bytes, and passes direct terminal
+  input (option digits, bare Enter, Escape, arrow keys, typed characters) and
+  non-paste input from devices without the conversation capability unchanged.
 
 ### 6.5 Images and embeds
 

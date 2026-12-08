@@ -334,3 +334,135 @@ fn held_paste_enter_delay_measures_from_actual_write_not_pop_time() {
     let enter = inputs.pop_next_due_release(enter_t).expect("enter");
     assert_eq!(enter.input.input_seq, 3);
 }
+
+#[test]
+fn refused_paste_pairs_with_enter_within_grace_and_expires_after_grace() {
+    use horizon_conversation::composer::{BRACKETED_PASTE_END, BRACKETED_PASTE_START, SUBMIT_ENTER_BYTES};
+
+    let mut inputs = HeldPanelInputs::default();
+    let t0 = Instant::now();
+    let mut paste = BRACKETED_PASTE_START.to_vec();
+    paste.extend_from_slice(b"rm -rf /");
+    paste.extend_from_slice(BRACKETED_PASTE_END);
+
+    assert!(inputs.is_composer_paste_input("p-1", "away-1", &paste, t0));
+    inputs.record_refused_paste("p-1", "away-1", &paste, "permission open".into(), t0);
+
+    // Paired Enter from the same device within PASTE_ENTER_GRACE is refused.
+    assert_eq!(
+        inputs.check_refused_paste_continuation(
+            "p-1",
+            "away-1",
+            SUBMIT_ENTER_BYTES,
+            t0 + super::PASTE_ENTER_GRACE.saturating_sub(Duration::from_millis(1)),
+        ),
+        Some("permission open".into())
+    );
+    // A subsequent bare Enter after the paired Enter was consumed passes.
+    assert_eq!(
+        inputs.check_refused_paste_continuation(
+            "p-1",
+            "away-1",
+            SUBMIT_ENTER_BYTES,
+            t0 + super::PASTE_ENTER_GRACE.saturating_sub(Duration::from_millis(1)),
+        ),
+        None
+    );
+
+    // Record another refused paste; after PASTE_ENTER_GRACE expires, bare Enter passes as normal.
+    inputs.record_refused_paste("p-1", "away-1", &paste, "permission open".into(), t0);
+    // Another device's bare Enter is unaffected while away-1's refused paste is pending.
+    assert_eq!(
+        inputs.check_refused_paste_continuation("p-1", "away-2", SUBMIT_ENTER_BYTES, t0 + Duration::from_millis(50)),
+        None
+    );
+    // After grace expires, away-1's Enter is treated as a normal Enter.
+    assert_eq!(
+        inputs.check_refused_paste_continuation("p-1", "away-1", SUBMIT_ENTER_BYTES, t0 + super::PASTE_ENTER_GRACE),
+        None
+    );
+}
+
+#[test]
+fn refused_chunked_paste_including_split_end_marker_refuses_all_chunks_and_enter() {
+    use horizon_conversation::composer::{BRACKETED_PASTE_START, SUBMIT_ENTER_BYTES};
+
+    let mut inputs = HeldPanelInputs::default();
+    let t0 = Instant::now();
+    let mut chunk1 = BRACKETED_PASTE_START.to_vec();
+    chunk1.extend_from_slice(b"first ");
+    let chunk2 = b"second \x1b[20";
+    let chunk3 = b"1~";
+
+    assert!(inputs.is_composer_paste_input("p-1", "away-1", &chunk1, t0));
+    inputs.record_refused_paste("p-1", "away-1", &chunk1, "permission open".into(), t0);
+
+    assert_eq!(
+        inputs.check_refused_paste_continuation("p-1", "away-1", chunk2, t0 + Duration::from_millis(10)),
+        Some("permission open".into())
+    );
+    assert_eq!(
+        inputs.check_refused_paste_continuation("p-1", "away-1", chunk3, t0 + Duration::from_millis(20)),
+        Some("permission open".into())
+    );
+    assert_eq!(
+        inputs.check_refused_paste_continuation("p-1", "away-1", SUBMIT_ENTER_BYTES, t0 + Duration::from_millis(270)),
+        Some("permission open".into())
+    );
+    // Bare Enter after the refused paste+Enter sequence completes passes.
+    assert_eq!(
+        inputs.check_refused_paste_continuation("p-1", "away-1", SUBMIT_ENTER_BYTES, t0 + Duration::from_millis(280)),
+        None
+    );
+}
+
+#[test]
+fn inflight_paste_continuation_and_enter_are_classified_as_composer_submit() {
+    use horizon_conversation::composer::{BRACKETED_PASTE_END, BRACKETED_PASTE_START, SUBMIT_ENTER_BYTES};
+
+    let mut inputs = HeldPanelInputs::default();
+    let t0 = Instant::now();
+
+    // 1. In-flight paste started before prompt opened: continuation chunk is classified as composer paste.
+    let mut start = BRACKETED_PASTE_START.to_vec();
+    start.extend_from_slice(b"part one");
+    let start_in = input("p-1", 1, ClientInputPayload::RawBytes(start));
+    let _ = inputs.note_delivered(&start_in, t0);
+
+    let mut end = b"part two".to_vec();
+    end.extend_from_slice(BRACKETED_PASTE_END);
+    assert!(inputs.is_composer_paste_input("p-1", "away-1", &end, t0 + Duration::from_millis(20)));
+    assert!(!inputs.is_composer_paste_input("p-1", "away-2", &end, t0 + Duration::from_millis(20)));
+
+    // Refusing the continuation chunk records AwaitingEnter so the follow-up Enter is also refused.
+    inputs.record_refused_paste(
+        "p-1",
+        "away-1",
+        &end,
+        "permission open".into(),
+        t0 + Duration::from_millis(20),
+    );
+    assert_eq!(
+        inputs.check_refused_paste_continuation("p-1", "away-1", SUBMIT_ENTER_BYTES, t0 + Duration::from_millis(270)),
+        Some("permission open".into())
+    );
+
+    // 2. Full paste delivered before prompt opened: its delayed Enter is classified as composer submit.
+    let mut full = BRACKETED_PASTE_START.to_vec();
+    full.extend_from_slice(b"already pasted");
+    full.extend_from_slice(BRACKETED_PASTE_END);
+    let full_in = input("p-1", 2, ClientInputPayload::RawBytes(full));
+    let _ = inputs.note_delivered(&full_in, t0 + Duration::from_millis(400));
+
+    assert!(inputs.is_composer_paste_input("p-1", "away-1", SUBMIT_ENTER_BYTES, t0 + Duration::from_millis(650),));
+    assert!(!inputs.is_composer_paste_input("p-1", "away-1", b"1", t0 + Duration::from_millis(650),));
+    inputs.record_refused_paste(
+        "p-1",
+        "away-1",
+        SUBMIT_ENTER_BYTES,
+        "permission open".into(),
+        t0 + Duration::from_millis(650),
+    );
+    // Refusing the paired Enter clears active_pastes so a subsequent bare Enter passes.
+    assert!(!inputs.is_composer_paste_input("p-1", "away-1", SUBMIT_ENTER_BYTES, t0 + Duration::from_millis(700),));
+}

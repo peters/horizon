@@ -146,6 +146,7 @@ fn aspect_ratio_and_reserved_box_do_not_jump_when_pixels_arrive() {
         status: None,
         revision: 1,
         agent_sent_files: Vec::new(),
+        permission_prompt: None,
     };
 
     let ctx = setup_ctx();
@@ -446,6 +447,7 @@ fn failure_states_and_unknown_kind_render_cleanly_with_correct_open_rules() {
         status: None,
         revision: 1,
         agent_sent_files: Vec::new(),
+        permission_prompt: None,
     };
 
     let ctx = setup_ctx();
@@ -745,6 +747,7 @@ fn failures_are_remembered_and_entry_cache_is_bounded() {
         status: None,
         revision: 1,
         agent_sent_files: Vec::new(),
+        permission_prompt: None,
     };
     let mut view = ConversationView::new(109);
     let viewport = Vec2::new(900.0, 600.0);
@@ -782,6 +785,7 @@ fn failures_are_remembered_and_entry_cache_is_bounded() {
             status: None,
             revision: 2 + i,
             agent_sent_files: Vec::new(),
+            permission_prompt: None,
         };
         let _ = run_frame(&ctx, &mut view, &one_doc, &mut cache, viewport);
         assert!(
@@ -823,6 +827,7 @@ fn idle_frames_with_uploaded_and_failed_images_request_no_repaint() {
         status: None,
         revision: 1,
         agent_sent_files: Vec::new(),
+        permission_prompt: None,
     };
 
     let ctx = setup_ctx();

@@ -294,6 +294,80 @@ fn find_box_close(lines: &[String], start: usize, end: usize) -> Option<usize> {
     None
 }
 
+/// Strip startup banners that reappear mid-history (for example after a full
+/// screen redraw or agent restart) so they never turn into agent prose.
+pub(crate) fn strip_embedded_banners(lines: &mut [String], body_end: usize) {
+    let mut in_fence = false;
+    let mut idx = 0;
+    while idx < body_end {
+        let trimmed = trim_spaces(&lines[idx]);
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+            idx += 1;
+            continue;
+        }
+        if in_fence || trimmed.is_empty() || starts_with_conversation_marker(trimmed) {
+            idx += 1;
+            continue;
+        }
+        if (trimmed.starts_with('╭') || trimmed.starts_with('┌'))
+            && let Some(close) = find_box_close(lines, idx + 1, body_end)
+            && ((idx + 1)..close).any(|j| is_embedded_banner_header(trim_spaces(&lines[j])))
+        {
+            for line in &mut lines[idx..=close] {
+                line.clear();
+            }
+            idx = close + 1;
+            continue;
+        }
+        if is_embedded_banner_header(trimmed) {
+            lines[idx].clear();
+            idx += 1;
+            while idx < body_end {
+                let next = trim_spaces(&lines[idx]);
+                if next.is_empty() || starts_with_conversation_marker(next) {
+                    break;
+                }
+                if is_banner_line(next) || next.to_lowercase().starts_with("tip:") {
+                    lines[idx].clear();
+                    idx += 1;
+                } else {
+                    break;
+                }
+            }
+            continue;
+        }
+        idx += 1;
+    }
+}
+
+fn starts_with_conversation_marker(trimmed: &str) -> bool {
+    trimmed.starts_with("● ")
+        || trimmed.starts_with("⏺ ")
+        || trimmed.starts_with("• ")
+        || trimmed.starts_with("❯ ")
+        || trimmed.starts_with("› ")
+        || trimmed.starts_with('⎿')
+}
+
+fn is_embedded_banner_header(trimmed: &str) -> bool {
+    let inner = trimmed
+        .trim_start_matches(['│', '┃', ' '])
+        .trim_end_matches(['│', '┃', ' ']);
+    if inner.is_empty() {
+        return false;
+    }
+    let lower = inner.to_lowercase();
+    lower.starts_with("welcome to claude")
+        || lower.starts_with("✻ welcome to claude")
+        || lower.starts_with("claude code v")
+        || lower.starts_with(">_ openai codex")
+        || lower == "openai codex"
+        || lower.contains("/help for help")
+        || lower.starts_with("tips for getting started")
+        || (inner.chars().any(|ch| ('\u{2580}'..='\u{259F}').contains(&ch)) && lower.contains("claude code"))
+}
+
 /// Parse a `ToolName(argument)` invocation header, returning `(name, arg, closed)`.
 #[must_use]
 pub(crate) fn parse_tool_call(text: &str) -> Option<(String, String, bool)> {

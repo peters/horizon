@@ -60,7 +60,8 @@ impl ExpectedPanelStates {
             Self::WaitingForInput => matches!(current, PanelAgentState::WaitingForInput),
             Self::FreeTextQuestionEdit { initial_form } => match current {
                 PanelAgentState::QuestionOpen(form) => form == initial_form || form == QuestionCardForm::Fallback,
-                PanelAgentState::WaitingForInput
+                PanelAgentState::PermissionOpen(_)
+                | PanelAgentState::WaitingForInput
                 | PanelAgentState::Working
                 | PanelAgentState::Exited
                 | PanelAgentState::AlternateScreen => false,
@@ -80,6 +81,7 @@ impl ExpectedPanelStates {
                     | QuestionCardForm::Review { .. }
                     | QuestionCardForm::Fallback,
                 )
+                | PanelAgentState::PermissionOpen(_)
                 | PanelAgentState::WaitingForInput
                 | PanelAgentState::Working
                 | PanelAgentState::Exited
@@ -96,9 +98,10 @@ impl ExpectedPanelStates {
         match initial_state {
             PanelAgentState::WaitingForInput => Self::WaitingForInput,
             PanelAgentState::QuestionOpen(form) => Self::FreeTextQuestionEdit { initial_form: form },
-            PanelAgentState::Working | PanelAgentState::Exited | PanelAgentState::AlternateScreen => {
-                Self::Exact(initial_state)
-            }
+            PanelAgentState::PermissionOpen(_)
+            | PanelAgentState::Working
+            | PanelAgentState::Exited
+            | PanelAgentState::AlternateScreen => Self::Exact(initial_state),
         }
     }
 }
@@ -256,7 +259,9 @@ pub fn validate_step(
         PanelAgentState::Exited => ComposerError::AgentExited,
         PanelAgentState::Working => ComposerError::AgentBusy,
         PanelAgentState::AlternateScreen => ComposerError::AlternateScreenActive,
-        PanelAgentState::QuestionOpen(_) | PanelAgentState::WaitingForInput => ComposerError::SubmitStateChanged,
+        PanelAgentState::PermissionOpen(_) | PanelAgentState::QuestionOpen(_) | PanelAgentState::WaitingForInput => {
+            ComposerError::SubmitStateChanged
+        }
     };
     DelayedWriteDecision::Dropped { reason }
 }
