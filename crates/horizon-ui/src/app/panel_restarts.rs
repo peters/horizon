@@ -116,6 +116,7 @@ impl HorizonApp {
                 let (generation, cancel) = self.panel_restarts.begin(panel_id);
                 self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
                 self.panel_render_caches.conversation_views.remove(&panel_id);
+                self.delayed_composer_writes.cancel_panel(panel_id);
                 if let Some(panel) = self.board.panel_mut(panel_id) {
                     panel.conversation_mut().reset(Some(&self.conversation_worker));
                 }
@@ -130,6 +131,7 @@ impl HorizonApp {
             Ok(None) => {
                 self.panel_render_caches.terminal_grid_cache.remove(&panel_id);
                 self.panel_render_caches.conversation_views.remove(&panel_id);
+                self.delayed_composer_writes.cancel_panel(panel_id);
                 if let Some(panel) = self.board.panel_mut(panel_id) {
                     panel.conversation_mut().reset(Some(&self.conversation_worker));
                 }

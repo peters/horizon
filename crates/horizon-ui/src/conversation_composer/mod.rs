@@ -34,11 +34,12 @@ mod paint;
 mod tests;
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use egui::{CornerRadius, Event, FontId, Id, ImeEvent, Key, Margin, Rect, ScrollArea, TextEdit, Ui};
 use horizon_conversation::{
     AgentState, ComposerAction, ComposerDraft, ComposerError, ComposerKey, ComposerLimits, DocumentLimits,
-    ImageAttachmentData, KeyInput, PromptHistory, Question, resolve_key_action,
+    ForwardedKey, ImageAttachmentData, KeyInput, PromptHistory, Question, QuestionCardForm, resolve_key_action,
 };
 use thiserror::Error;
 
@@ -57,7 +58,13 @@ use self::paint::{
 
 const DEFAULT_PLACEHOLDER: &str = "Message the agent";
 const ASKING_PLACEHOLDER: &str = "Or write your own answer";
+const ASKING_CHOICE_ONLY_PLACEHOLDER: &str = "Choose an option above";
 const ENDED_PLACEHOLDER: &str = "This agent ended.";
+/// Half-period of the composer caret blink (~1.9 toggles/s while focused).
+const CARET_BLINK_HALF_CYCLE_SECS: f64 = 0.53;
+/// Lead margin above egui's predicted frame subtraction (~16.7 ms) so a
+/// scheduled caret blink never collapses into an immediate-repaint burst.
+const CARET_BLINK_LEAD_SECS: f64 = 0.035;
 
 /// Description of a dropped file offered to the composer by the host's
 /// file-drop router (for example `app/file_drop.rs` after resolving the native
@@ -126,11 +133,16 @@ pub struct ComposerWidgetState {
     pub selected_question_option: Option<usize>,
     /// Validation or submit error currently displayed by the widget, if any.
     submit_error: Option<String>,
+    /// Snapshot of the most recently taken submit draft so the host can
+    /// restore both text and attachments if immediate or delayed execution
+    /// aborts before the agent receives the complete sequence.
+    last_submitted_draft: Option<ComposerDraft>,
     ime_composing: bool,
     wants_initial_focus: bool,
     last_text_edit_id: Option<Id>,
     last_drop_rect: Option<Rect>,
     accepts_input: bool,
+    last_caret_activity: Option<f64>,
 }
 
 impl Default for ComposerWidgetState {
@@ -148,11 +160,13 @@ impl ComposerWidgetState {
             history: PromptHistory::new(),
             selected_question_option: None,
             submit_error: None,
+            last_submitted_draft: None,
             ime_composing: false,
             wants_initial_focus: true,
             last_text_edit_id: None,
             last_drop_rect: None,
             accepts_input: true,
+            last_caret_activity: None,
         }
     }
 
@@ -160,6 +174,38 @@ impl ComposerWidgetState {
     #[must_use]
     pub fn submit_error(&self) -> Option<&str> {
         self.submit_error.as_deref()
+    }
+
+    /// Record an inline refusal or submit error message to display in the composer.
+    pub fn set_submit_error(&mut self, message: impl Into<String>) {
+        self.submit_error = Some(message.into());
+    }
+
+    /// Clear any displayed inline refusal or submit error message.
+    pub fn clear_submit_error(&mut self) {
+        self.submit_error = None;
+    }
+
+    /// Take the full [`ComposerDraft`] snapshot from the most recent
+    /// [`ComposerAction::Submit`] emitted by this widget so the host can
+    /// restore both text and attachments if execution aborts.
+    pub fn take_last_submitted_draft(&mut self) -> Option<ComposerDraft> {
+        self.last_submitted_draft.take()
+    }
+
+    /// Restore a previously submitted [`ComposerDraft`] (text and attachments)
+    /// when the field is still empty so typed text is never lost silently.
+    pub fn restore_draft_if_empty(&mut self, draft: ComposerDraft) {
+        if self.draft.is_empty() && !draft.is_empty() {
+            self.draft = draft;
+        }
+    }
+
+    /// Whether this composer's text field currently holds egui keyboard focus.
+    #[must_use]
+    pub fn has_focus(&self, ctx: &egui::Context) -> bool {
+        self.last_text_edit_id
+            .is_some_and(|id| ctx.memory(|mem| mem.has_focus(id)))
     }
 
     /// Last rendered composer drop target rectangle in viewport-local egui
@@ -245,6 +291,12 @@ impl ComposerWidgetState {
         }
         clear_error_if_valid(self);
         Ok(actions)
+    }
+
+    /// Whether the composer has a pending focus request for the next active frame.
+    #[must_use]
+    pub const fn wants_focus(&self) -> bool {
+        self.wants_initial_focus
     }
 
     /// Ask the composer to claim keyboard focus on the next active frame.
@@ -339,6 +391,10 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     state.accepts_input = enabled;
     let text_edit_id = ui.make_persistent_id((props.id_salt, "conversation_composer_input"));
     state.last_text_edit_id = Some(text_edit_id);
+
+    if props.agent_state != AgentState::Asking {
+        state.selected_question_option = None;
+    }
 
     if enabled && props.active && state.wants_initial_focus {
         ui.memory_mut(|mem| mem.request_focus(text_edit_id));
@@ -436,10 +492,12 @@ fn show_composer_frame(
         }
 
         let mut insert_slash = false;
+        let send_allowed = props.agent_state == AgentState::Idle
+            || (props.agent_state == AgentState::Asking && question_accepts_free_text(props.question));
         let row_result = show_action_row(
             ui,
             props.agent_state,
-            state.draft.can_submit(),
+            state.draft.can_submit() && send_allowed,
             enabled,
             props.model_label,
             &mut output.actions,
@@ -468,7 +526,11 @@ fn show_composer_frame(
             }
         }
         if row_result.send_clicked && enabled {
-            commit_submit(state, &mut output.actions);
+            if props.agent_state == AgentState::Asking && !question_accepts_free_text(props.question) {
+                state.submit_error = Some(ComposerError::QuestionRequiresChoice.to_string());
+            } else {
+                commit_submit(state, &mut output.actions);
+            }
         }
         if insert_slash && enabled {
             let result = if state.draft.text.is_empty() {
@@ -488,6 +550,10 @@ fn show_composer_frame(
     });
 }
 
+fn question_accepts_free_text(question: Option<&Question>) -> bool {
+    question.is_some_and(|q| QuestionCardForm::from_question(q).accepts_free_text())
+}
+
 fn resolve_placeholder<'a>(props: &'a ComposerProps<'a>) -> &'a str {
     if !props.live_agent {
         return ENDED_PLACEHOLDER;
@@ -496,7 +562,11 @@ fn resolve_placeholder<'a>(props: &'a ComposerProps<'a>) -> &'a str {
         return custom;
     }
     if props.agent_state == AgentState::Asking {
-        ASKING_PLACEHOLDER
+        if question_accepts_free_text(props.question) {
+            ASKING_PLACEHOLDER
+        } else {
+            ASKING_CHOICE_ONLY_PLACEHOLDER
+        }
     } else {
         DEFAULT_PLACEHOLDER
     }
@@ -587,7 +657,14 @@ fn handle_keyboard_events(
                 let Some(action) = resolve_key_action(key_input, &state.draft, props.agent_state) else {
                     if plain_enter && !state.draft.is_empty() {
                         consume_key_event(ui.ctx(), key);
-                        commit_submit(state, &mut output.actions);
+                        if props.agent_state == AgentState::Working {
+                            state.submit_error = Some(ComposerError::AgentBusy.to_string());
+                        } else if props.agent_state == AgentState::Asking && !question_accepts_free_text(props.question)
+                        {
+                            state.submit_error = Some(ComposerError::QuestionRequiresChoice.to_string());
+                        } else {
+                            commit_submit(state, &mut output.actions);
+                        }
                     }
                     continue;
                 };
@@ -629,7 +706,11 @@ fn apply_resolved_key_action(
     match action {
         ComposerAction::Submit { .. } => {
             consume_key_event(ctx, key_ctx.key);
-            commit_submit(state, actions);
+            if props.agent_state == AgentState::Asking && !question_accepts_free_text(props.question) {
+                state.submit_error = Some(ComposerError::QuestionRequiresChoice.to_string());
+            } else {
+                commit_submit(state, actions);
+            }
         }
         ComposerAction::InsertNewline => {
             consume_key_event(ctx, key_ctx.key);
@@ -665,6 +746,9 @@ fn apply_resolved_key_action(
         }
         ComposerAction::ForwardKey(forwarded) => {
             consume_key_event(ctx, key_ctx.key);
+            if forwarded == ForwardedKey::Space {
+                consume_text_event(ctx, ' ');
+            }
             actions.push(ComposerAction::ForwardKey(forwarded));
         }
         ComposerAction::AnswerQuestion { option } => {
@@ -674,7 +758,9 @@ fn apply_resolved_key_action(
                 if let ComposerKey::Char(ch) = key_ctx.composer_key {
                     consume_text_event(ctx, ch);
                 }
-                state.selected_question_option = Some(option);
+                if props.question.is_some_and(|q| !q.multi_select) {
+                    state.selected_question_option = Some(option);
+                }
                 actions.push(ComposerAction::AnswerQuestion { option });
             }
         }
@@ -683,11 +769,13 @@ fn apply_resolved_key_action(
 }
 
 fn commit_submit(state: &mut ComposerWidgetState, actions: &mut Vec<ComposerAction>) {
+    let snapshot = state.draft.clone();
     match state.draft.try_take_submit_action() {
         Ok(action) => {
             if let ComposerAction::Submit { ref text, .. } = action {
                 state.history.push(text.clone());
             }
+            state.last_submitted_draft = Some(snapshot);
             state.submit_error = None;
             actions.push(action);
         }
@@ -736,6 +824,21 @@ fn show_multiline_field(
         .id_salt((text_edit_id, "scroll"))
         .max_height(cap_height)
         .show(ui, |ui| {
+            let has_focus = ui.memory(|mem| mem.has_focus(text_edit_id));
+            let viewport_focused = ui.input(|i| i.focused);
+            let now = ui.input(|i| i.time);
+            ui.visuals_mut().text_cursor.blink = false;
+            if enabled && has_focus && viewport_focused {
+                let last_interaction = *state.last_caret_activity.get_or_insert(now);
+                let (caret_visible, wake_in) = caret_blink_schedule(now, last_interaction);
+                if !caret_visible {
+                    ui.visuals_mut().text_cursor.stroke.width = 0.0;
+                }
+                ui.ctx().request_repaint_after(wake_in);
+            } else {
+                state.last_caret_activity = None;
+            }
+
             let mut buffer = ByteLimitedBuffer::new(&mut state.draft.text, ComposerLimits::MAX_DRAFT_BYTES);
             let edit = TextEdit::multiline(&mut buffer)
                 .id(text_edit_id)
@@ -757,6 +860,9 @@ fn show_multiline_field(
             let response = ui.add(edit);
             truncated = buffer.was_truncated();
             changed = response.changed();
+            if changed || response.gained_focus() {
+                state.last_caret_activity = Some(now);
+            }
         });
 
     if changed && state.draft.text.len() != previous_len {
@@ -810,6 +916,19 @@ fn collect_clipboard_image_pastes(
             );
         }
     }
+}
+
+fn caret_blink_schedule(now: f64, last_interaction: f64) -> (bool, Duration) {
+    let elapsed = (now - last_interaction).max(0.0);
+    let full_cycle = 2.0 * CARET_BLINK_HALF_CYCLE_SECS;
+    let phase = (elapsed + CARET_BLINK_LEAD_SECS) % full_cycle;
+    let visible = phase < CARET_BLINK_HALF_CYCLE_SECS;
+    let remaining = if visible {
+        CARET_BLINK_HALF_CYCLE_SECS - phase
+    } else {
+        full_cycle - phase
+    };
+    (visible, Duration::from_secs_f64(remaining + CARET_BLINK_LEAD_SECS))
 }
 
 /// Expose the maximum composer text-field height (8 lines) for callers and layout.

@@ -489,8 +489,8 @@ fn copy_code_button_in_conversation_writes_code_to_clipboard() {
     let fixture_ansi = SYNTHETIC_CLAUDE_FIXTURE.replace("\\x1b", "\x1b").replace('\n', "\r\n");
     let panel_id = add_static_panel(&mut app, PanelKind::Claude, fixture_ansi.as_bytes());
     // Fit the panel height within the 1280x820 test viewport so the tail-followed
-    // code block's Copy button is inside the clipped viewport.
-    app.board.panel_mut(panel_id).expect("panel").layout.size = [760.0, 260.0];
+    // code block's Copy button stays visible above the mounted composer.
+    app.board.panel_mut(panel_id).expect("panel").layout.size = [760.0, 480.0];
     let output = wait_for_conversation_doc(&ctx, &mut app, panel_id);
     let copy_rect = find_text_rect(&output, "Copy").expect("Copy button on code block");
     let copy_out = click_at(&ctx, &mut app, copy_rect.center());

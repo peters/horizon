@@ -480,6 +480,7 @@ impl GalleryApp {
                 zoom: 1.0,
                 expand_tool_runs_by_default: cfg.expand_tools,
                 show_status_line: true,
+                hide_trailing_question: false,
             },
             preview_width: None,
             last_action: "None".to_owned(),

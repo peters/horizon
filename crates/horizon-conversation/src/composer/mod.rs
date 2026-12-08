@@ -10,7 +10,8 @@ pub mod history;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{AssetRef, DocumentLimits};
+use crate::reader::RawQuestionState;
+use crate::{AssetRef, DocumentLimits, Question};
 
 pub use bytes::{
     BRACKETED_PASTE_END, BRACKETED_PASTE_START, DelayedWrite, PROMPT_SUBMIT_ENTER_DELAY, SUBMIT_ENTER_BYTES,
@@ -49,6 +50,162 @@ pub enum ComposerError {
     UploadInProgress,
     #[error("cannot submit an empty message")]
     EmptySubmission,
+    #[error("wait for the agent to finish or press Stop before sending")]
+    AgentBusy,
+    #[error("this agent ended")]
+    AgentExited,
+    #[error("a full-screen program is active in the terminal; switch to Terminal to interact")]
+    AlternateScreenActive,
+    #[error("this question card does not accept typed text; choose an option or switch to Terminal")]
+    QuestionRequiresChoice,
+    #[error("terminal state changed before Enter was sent; check the terminal before retrying")]
+    SubmitStateChanged,
+}
+
+/// Exact parsed form of an active interactive question card, proving which key
+/// sequences the agent accepts in that state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum QuestionCardForm {
+    /// Single-select choice list with `option_count` numbered choices (`1..=option_count`).
+    /// `free_text_option` is the 1-based option number of the `"Type something"`
+    /// entry when the reader proved one exists; `None` when no free-text row exists.
+    SingleSelect {
+        option_count: usize,
+        free_text_option: Option<usize>,
+        tab_count: usize,
+    },
+    /// Multi-select checkbox list with `option_count` numbered choices (`1..=option_count`).
+    MultiSelect {
+        option_count: usize,
+        free_text_option: Option<usize>,
+        tab_count: usize,
+    },
+    /// Review-your-answers confirmation card (`Submit answers` / `Cancel`).
+    /// Never has a free-text entry.
+    Review { option_count: usize, tab_count: usize },
+    /// Unparsed fallback question card (no parsed options, no free-text entry).
+    Fallback,
+}
+
+impl QuestionCardForm {
+    /// Classify a reader [`RawQuestionState`], preserving the exact
+    /// `other_option_number` reported by the reader.
+    #[must_use]
+    pub fn from_raw(raw: &RawQuestionState) -> Self {
+        match raw {
+            RawQuestionState::Fallback { .. } => Self::Fallback,
+            RawQuestionState::Parsed(form) => {
+                if form.options.is_empty() {
+                    return Self::Fallback;
+                }
+                if let Some(review) = &form.review {
+                    return Self::Review {
+                        option_count: form.options.len(),
+                        tab_count: form.tabs.len().max(review.tabs.len()),
+                    };
+                }
+                if form.is_multi_select {
+                    Self::MultiSelect {
+                        option_count: form.options.len(),
+                        free_text_option: form.other_option_number,
+                        tab_count: form.tabs.len(),
+                    }
+                } else {
+                    Self::SingleSelect {
+                        option_count: form.options.len(),
+                        free_text_option: form.other_option_number,
+                        tab_count: form.tabs.len(),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Classify a bounded model [`Question`] into its exact card form.
+    #[must_use]
+    pub fn from_question(question: &Question) -> Self {
+        if question.options.is_empty() {
+            return Self::Fallback;
+        }
+        if !question.review.is_empty() {
+            return Self::Review {
+                option_count: question.options.len(),
+                tab_count: question.tabs.len(),
+            };
+        }
+        let free_text_option = question
+            .allow_free_text
+            .then(|| question.options.len().saturating_add(1));
+        if question.multi_select {
+            Self::MultiSelect {
+                option_count: question.options.len(),
+                free_text_option,
+                tab_count: question.tabs.len(),
+            }
+        } else {
+            Self::SingleSelect {
+                option_count: question.options.len(),
+                free_text_option,
+                tab_count: question.tabs.len(),
+            }
+        }
+    }
+
+    /// ASCII digit byte (`b'1'..=b'9'`) that opens this card's free-text
+    /// `"Type something"` entry, or `None` when the card has no reachable
+    /// single-digit free-text entry.
+    #[must_use]
+    pub const fn free_text_digit(self) -> Option<u8> {
+        match self {
+            Self::SingleSelect { free_text_option, .. } | Self::MultiSelect { free_text_option, .. } => {
+                match free_text_option {
+                    Some(n) => digit_byte_for_one_based(n),
+                    None => None,
+                }
+            }
+            Self::Review { .. } | Self::Fallback => None,
+        }
+    }
+
+    /// Whether this question card accepts a typed free-text submission from
+    /// the composer.
+    #[must_use]
+    pub const fn accepts_free_text(self) -> bool {
+        self.free_text_digit().is_some()
+    }
+
+    /// ASCII digit byte (`b'1'..=b'9'`) that selects or toggles zero-based
+    /// `option`, or `None` when `option` is out of range or unreachable.
+    #[must_use]
+    pub const fn option_digit(self, option: usize) -> Option<u8> {
+        match self {
+            Self::SingleSelect { option_count, .. }
+            | Self::MultiSelect { option_count, .. }
+            | Self::Review { option_count, .. } => {
+                if option < option_count {
+                    digit_byte_for_one_based(option.saturating_add(1))
+                } else {
+                    None
+                }
+            }
+            Self::Fallback => None,
+        }
+    }
+}
+
+const fn digit_byte_for_one_based(n: usize) -> Option<u8> {
+    match n {
+        1 => Some(b'1'),
+        2 => Some(b'2'),
+        3 => Some(b'3'),
+        4 => Some(b'4'),
+        5 => Some(b'5'),
+        6 => Some(b'6'),
+        7 => Some(b'7'),
+        8 => Some(b'8'),
+        9 => Some(b'9'),
+        _ => None,
+    }
 }
 
 /// Return the longest valid UTF-8 prefix of `text` whose byte length is at most
@@ -79,10 +236,24 @@ pub enum AgentState {
 pub enum ForwardedKey {
     /// Escape (`0x1B`).
     Esc,
+    /// Tab (`0x09`).
+    Tab,
     /// Shift+Tab (`CSI Z`).
     ShiftTab,
     /// Control+C (`0x03`).
     CtrlC,
+    /// Enter / Carriage Return (`0x0D`).
+    Enter,
+    /// Space (`0x20`), used to toggle multi-select question options.
+    Space,
+    /// Arrow Up (`CSI A`).
+    ArrowUp,
+    /// Arrow Down (`CSI B`).
+    ArrowDown,
+    /// Arrow Left (`CSI D`).
+    ArrowLeft,
+    /// Arrow Right (`CSI C`).
+    ArrowRight,
 }
 
 impl ForwardedKey {
@@ -91,8 +262,15 @@ impl ForwardedKey {
     pub const fn terminal_bytes(self) -> &'static [u8] {
         match self {
             Self::Esc => b"\x1b",
+            Self::Tab => b"\t",
             Self::ShiftTab => b"\x1b[Z",
             Self::CtrlC => b"\x03",
+            Self::Enter => b"\r",
+            Self::Space => b" ",
+            Self::ArrowUp => b"\x1b[A",
+            Self::ArrowDown => b"\x1b[B",
+            Self::ArrowLeft => b"\x1b[D",
+            Self::ArrowRight => b"\x1b[C",
         }
     }
 }
@@ -310,8 +488,12 @@ pub enum ComposerAction {
     HistoryPrev,
     /// Load the next prompt (or stashed draft) from panel history.
     HistoryNext,
-    /// Select a zero-based option on an active question or permission card.
+    /// Select or toggle a zero-based option on an active question or permission card.
     AnswerQuestion { option: usize },
+    /// Submit the current multi-select question card selections.
+    SubmitQuestion,
+    /// Skip or cancel the current multi-select question card.
+    SkipQuestion,
 }
 
 /// Key identifier accepted by [`resolve_key_action`].
@@ -322,6 +504,8 @@ pub enum ComposerKey {
     Tab,
     Up,
     Down,
+    Left,
+    Right,
     Char(char),
 }
 
@@ -387,39 +571,23 @@ pub fn resolve_key_action(input: KeyInput, draft: &ComposerDraft, agent_state: A
     }
 
     match input.key {
-        ComposerKey::Enter => {
-            if input.shift && !input.ctrl && !input.alt && !input.command {
-                Some(ComposerAction::InsertNewline)
-            } else if input.no_modifiers() && draft.can_submit() {
-                Some(ComposerAction::Submit {
-                    text: draft.text.clone(),
-                    attachments: draft.asset_refs(),
-                })
-            } else {
-                None
-            }
-        }
+        ComposerKey::Enter => resolve_enter_key(input, draft, agent_state),
         ComposerKey::Escape => {
-            if input.no_modifiers() && draft.is_empty() {
-                Some(ComposerAction::ForwardKey(ForwardedKey::Esc))
-            } else {
-                None
-            }
+            (input.no_modifiers() && draft.is_empty()).then_some(ComposerAction::ForwardKey(ForwardedKey::Esc))
         }
         ComposerKey::Tab => {
             if input.shift && !input.ctrl && !input.alt && !input.command && draft.is_empty() {
                 Some(ComposerAction::ForwardKey(ForwardedKey::ShiftTab))
+            } else if input.no_modifiers() && draft.is_empty() && agent_state == AgentState::Asking {
+                Some(ComposerAction::ForwardKey(ForwardedKey::Tab))
             } else {
                 None
             }
         }
-        ComposerKey::Char('c' | 'C') => {
-            if input.ctrl && !input.alt && !input.shift && draft.is_empty() {
-                Some(ComposerAction::ForwardKey(ForwardedKey::CtrlC))
-            } else {
-                None
-            }
-        }
+        ComposerKey::Char('c' | 'C') => (input.ctrl && !input.alt && !input.shift && draft.is_empty())
+            .then_some(ComposerAction::ForwardKey(ForwardedKey::CtrlC)),
+        ComposerKey::Char(' ') => (agent_state == AgentState::Asking && input.no_modifiers() && draft.is_empty())
+            .then_some(ComposerAction::ForwardKey(ForwardedKey::Space)),
         ComposerKey::Char(ch @ '1'..='9') => {
             if agent_state == AgentState::Asking && input.no_modifiers() && draft.is_empty() {
                 let option = usize::from(u8::try_from(ch).ok()?.saturating_sub(b'1'));
@@ -428,21 +596,57 @@ pub fn resolve_key_action(input: KeyInput, draft: &ComposerDraft, agent_state: A
                 None
             }
         }
-        ComposerKey::Up => {
-            if input.no_modifiers() && input.cursor_on_first_line {
-                Some(ComposerAction::HistoryPrev)
-            } else {
-                None
-            }
-        }
-        ComposerKey::Down => {
-            if input.no_modifiers() && input.cursor_on_last_line {
-                Some(ComposerAction::HistoryNext)
-            } else {
-                None
-            }
-        }
+        ComposerKey::Up => resolve_vertical_arrow(input, draft, agent_state, true),
+        ComposerKey::Down => resolve_vertical_arrow(input, draft, agent_state, false),
+        ComposerKey::Left => (agent_state == AgentState::Asking && input.no_modifiers() && draft.is_empty())
+            .then_some(ComposerAction::ForwardKey(ForwardedKey::ArrowLeft)),
+        ComposerKey::Right => (agent_state == AgentState::Asking && input.no_modifiers() && draft.is_empty())
+            .then_some(ComposerAction::ForwardKey(ForwardedKey::ArrowRight)),
         ComposerKey::Char(_) => None,
+    }
+}
+
+fn resolve_enter_key(input: KeyInput, draft: &ComposerDraft, agent_state: AgentState) -> Option<ComposerAction> {
+    if input.shift && !input.ctrl && !input.alt && !input.command {
+        return Some(ComposerAction::InsertNewline);
+    }
+    if !input.no_modifiers() || agent_state == AgentState::Working {
+        return None;
+    }
+    if draft.can_submit() {
+        Some(ComposerAction::Submit {
+            text: draft.text.clone(),
+            attachments: draft.asset_refs(),
+        })
+    } else if agent_state == AgentState::Asking && draft.is_empty() {
+        Some(ComposerAction::ForwardKey(ForwardedKey::Enter))
+    } else {
+        None
+    }
+}
+
+fn resolve_vertical_arrow(
+    input: KeyInput,
+    draft: &ComposerDraft,
+    agent_state: AgentState,
+    up: bool,
+) -> Option<ComposerAction> {
+    if !input.no_modifiers() {
+        return None;
+    }
+    if agent_state == AgentState::Asking && draft.is_empty() {
+        return Some(ComposerAction::ForwardKey(if up {
+            ForwardedKey::ArrowUp
+        } else {
+            ForwardedKey::ArrowDown
+        }));
+    }
+    if up && input.cursor_on_first_line {
+        Some(ComposerAction::HistoryPrev)
+    } else if !up && input.cursor_on_last_line {
+        Some(ComposerAction::HistoryNext)
+    } else {
+        None
     }
 }
 
