@@ -756,6 +756,12 @@ message SetBrowserEngineAction {
   BrowserEngine engine = 2;
 }
 
+// Restart the program of one agent panel, or connect one SSH panel again, on the target home node.
+// The home starts the program in the same panel and resumes its saved conversation.
+message RestartPanelAction {
+  string panel_id = 1;
+}
+
 // Board-level mutation or fit-lease action forwarded to a home node (requires `DEVICE_ROLE_FULL`).
 message BoardAction {
   oneof action {
@@ -772,6 +778,7 @@ message BoardAction {
     ArrangeWorkspaceAction arrange_workspace = 11;
     SetAgentModelAction set_agent_model = 12;
     SetBrowserEngineAction set_browser_engine = 13;
+    RestartPanelAction restart_panel = 14;
   }
 }
 

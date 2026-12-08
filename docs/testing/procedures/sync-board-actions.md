@@ -90,6 +90,28 @@ before away-device UI controls use them.
    first engine again and shows the same page. The log of the home has a
    warning that tells which engine did not start and the cause.
 
+7. Run the protocol, hub and desktop tests for the restart of a mirror panel
+   on its home (`SYNC-124`).
+
+   ```bash
+   cargo test -p horizon-sync-protocol --test board_actions_v2 restart_panel
+   cargo test -p horizon-hub --test board_actions sync_hub_refuses_panel_restart
+   cargo test -p horizon-ui --lib app::sync::actions::tests::panel_restart
+   cargo test -p horizon-ui --lib full_device_restarts_a_mirror_on_its_online_home
+   ```
+
+   Result: All tests pass. The protocol accepts `RestartPanelAction` only with
+   a valid `panel_id` and only from a **Full access** device. The hub refuses
+   the action for a home without `panel-restart-v1` and forwards it to a home
+   with that capability. The home restarts the program of an agent panel in
+   the same panel, refuses a panel that is not an agent or SSH panel, and finds
+   no target in a panel that it mirrors from another home. The away desktop sends the action
+   for a mirror panel and starts no program of its own. Without the home, or
+   on a **View & approve** device, it shows a notice and changes nothing.
+
+   Then do `RIG-19` of [the sync contract procedure](sync-contract.md) on an
+   isolated desktop.
+
 ## Pass Criteria
 
 - Each test command exits with status `0`.

@@ -56,7 +56,8 @@ The checks for `SYNC-69` and `SYNC-70` use the candidate based on `ea012835f`.
 The checks for `SYNC-72` use the candidate `805d211a6` and the review fix
 `46c56bba3` of #2240 (merged as `765e82dd8`). `DRAIN-04` used a real Codex
 agent. `SYNC-76` needs a real Claude Code agent and is not run yet.
-The check for `SYNC-78` uses the candidate based on `8dc64a40d`. `SYNC-81`
+The check for `SYNC-78` uses the candidate based on `8dc64a40d`. The check for
+`SYNC-124` uses the candidate based on `8fb51c806`. `SYNC-81`
 stays Not tested until `DRAIN-07` runs on an isolated desktop.
 The automated checks for `SYNC-85` use the candidate based on `790611d785`.
 
@@ -156,6 +157,7 @@ The initial size check for SYNC-25 uses this change on `e35ab3b72`.
 | SYNC-33 | Each close control of a mirror panel closes it. | `RIG-12`, `RIG-18` | Pass |
 | SYNC-34 | On a **View & approve** device, a mirror that the person closed can be opened again, and stays closed after a restart. | `RIG-12` | Pass |
 | SYNC-78 | On a **Full access** device, each close control of a mirror panel (the title bar `×`, the sidebar close, the panel menu and **Close all panels** of a mirror workspace) closes the panel on its home with `ClosePanel` while the device is connected and the home is online. The device then hides no mirror, so the home and every device keep the same panels. When the home is offline or the close cannot be queued, the control hides the mirror on this device only, the same as on a **View & approve** device, so a close control always closes. Each time a **Full access** device starts its subscriber (at app start and after a sync reconfigure), every mirror that is hidden on that device comes back, so the device again shows the same panels as the home. This restores the mirrors that an older build hid and ends an offline close. | `RIG-18` | Pass |
+| SYNC-124 | **Restart** of an agent mirror panel and **Reconnect** of an SSH mirror panel run on the home of the panel. A **Full access** device that is connected to an online home sends `RestartPanelAction` (field `14` of `BoardAction`). The home restarts the program in the same panel with its own restart, which resumes the saved conversation of an agent, and the mirror shows the new program. The away device starts no program in a mirror panel: the mirror stays a mirror. On a **View & approve** device, or when the home is offline, the command changes nothing and shows a notice with the cause. The home refuses a panel that is not an agent or SSH panel. A panel that the home mirrors from another home is no target (`TargetMissing`). The hub forwards the action only to a home that advertises `panel-restart-v1` and gives each other home the refusal `home does not support panel restart`. | `RIG-19` | Pass |
 | SYNC-35 | A mirror panel is not published back to the hub. | `RIG-09` | Pass |
 
 ### Pairing, identity and status

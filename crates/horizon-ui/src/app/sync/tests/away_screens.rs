@@ -930,3 +930,49 @@ fn h1_choose_role_wraps_local_home_hint_within_card_width() {
         hint_shape.galley.size().x
     );
 }
+
+#[test]
+fn full_device_restarts_a_mirror_on_its_online_home_and_starts_nothing_here() {
+    use horizon_core::sync::SyncBoardActionKind;
+
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    let away_root = tmp.path().join("away-restart");
+    std::fs::create_dir_all(&away_root).expect("away root");
+    (app.sync.cfg_gen.0, app.sync.flags[4]) = (away_root, true);
+    app.template_config.sync.guided_setup = true;
+
+    let mut home = start_fast_home(&tmp.path().join("home-restart"), "home-restart", "home-restart");
+    let (_terms, cat) = build_home_catalog(&["ops"], &[("p-1", "ws-0", "alpha-agent")]);
+    home.set_catalog(cat);
+    let port = home.tailnet_state().listen_addrs[0].port();
+    let code = home.create_code(SyncDeviceRole::Full).expect("code");
+    let link = PairingLink::new("127.0.0.1", Some(port), code.code()).expect("link");
+    app.open_connect_home_view(SyncPopoverView::ChooseRole);
+    app.sync.away.draft.pairing_input = Zeroizing::new(format_pairing_link(&link));
+    app.sync.away.on_pairing_input_changed();
+    app.submit_away_pair(&ctx);
+    pump_until(&ctx, &mut app, "paired and mirrored the panel", |a| {
+        a.sync.panels.len() == 1 && a.sync.home_node_reachable("home-restart")
+    });
+
+    let mirror = app.sync.panels[&("home-restart".into(), "p-1".into())].0;
+    app.queue_panel_restart(mirror);
+
+    assert!(app.panels_to_restart.is_empty(), "no restart is queued on this device");
+    assert!(!app.board.panel(mirror).expect("mirror").is_starting());
+    let mut restarts = Vec::new();
+    pump_until(&ctx, &mut app, "the home gets the restart", |_| {
+        restarts.extend(home.take_board_actions());
+        !restarts.is_empty()
+    });
+    assert!(matches!(
+        &restarts[0].action.action,
+        Some(SyncBoardActionKind::RestartPanel(restart)) if restart.panel_id == "p-1"
+    ));
+    assert!(app.sync.is_mirror_panel(mirror), "the panel stays a mirror of its home");
+    assert!(app.board.panel(mirror).is_some());
+
+    app.sync.shutdown_bounded(&mut app.board, Duration::from_secs(2));
+    home.stop(Duration::from_millis(1_500));
+}

@@ -7,9 +7,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    BoardAction, BoardActionKind, BrowserEngine, BrowserWatchDemand, CAPABILITY_BROWSER_ENGINE_V1, ClientInput,
-    ClientInputPayload, DeviceRole, DeviceWatchDemand, EnvelopePayload, InputOutcome, InputStatus, LineLogBatch,
-    MAX_SUBSCRIBED_PANELS, MAX_SYNC_TOTAL_PANELS, PanelSyncCursor, PanelSyncRequest, ScreenSnapshot, SetSubscription,
+    BoardAction, BoardActionKind, BrowserEngine, BrowserWatchDemand, CAPABILITY_BROWSER_ENGINE_V1,
+    CAPABILITY_PANEL_RESTART_V1, ClientInput, ClientInputPayload, DeviceRole, DeviceWatchDemand, EnvelopePayload,
+    InputOutcome, InputStatus, LineLogBatch, MAX_SUBSCRIBED_PANELS, MAX_SYNC_TOTAL_PANELS, PanelSyncCursor,
+    PanelSyncRequest, ScreenSnapshot, SetSubscription,
 };
 
 use crate::auth::AuthRateLimiter;
@@ -42,6 +43,7 @@ const MAX_TRACKED_CURSORS: usize = MAX_SYNC_TOTAL_PANELS + MAX_SUBSCRIBED_PANELS
 const ACCEPT_RETRY_BACKOFF: Duration = Duration::from_millis(50);
 const WAKE_TOKEN: mio::Token = mio::Token(usize::MAX);
 const UNSUPPORTED_BROWSER_ENGINE_DETAIL: &str = "home does not support browser engine choice";
+const UNSUPPORTED_PANEL_RESTART_DETAIL: &str = "home does not support panel restart";
 
 pub(crate) struct HubState {
     pub(crate) store: HubStore,
@@ -794,15 +796,19 @@ fn upsert_bounded_cursors(
     }
 }
 
-fn requires_browser_engine_capability(inp: &ClientInput) -> bool {
-    match inp.payload.as_ref() {
-        Some(ClientInputPayload::BoardAction(BoardAction {
-            action: Some(BoardActionKind::CreatePanel(action)),
-        })) => action.browser_engine != BrowserEngine::Unspecified as i32,
-        Some(ClientInputPayload::BoardAction(BoardAction {
-            action: Some(BoardActionKind::SetBrowserEngine(_)),
-        })) => true,
-        _ => false,
+/// The capability that a home node must advertise before the hub forwards `inp`
+/// to it, with the detail of the refusal that the device gets otherwise.
+fn required_node_capability(inp: &ClientInput) -> Option<(&'static str, &'static str)> {
+    let Some(ClientInputPayload::BoardAction(BoardAction { action: Some(action) })) = inp.payload.as_ref() else {
+        return None;
+    };
+    match action {
+        BoardActionKind::CreatePanel(action) if action.browser_engine != BrowserEngine::Unspecified as i32 => {
+            Some((CAPABILITY_BROWSER_ENGINE_V1, UNSUPPORTED_BROWSER_ENGINE_DETAIL))
+        }
+        BoardActionKind::SetBrowserEngine(_) => Some((CAPABILITY_BROWSER_ENGINE_V1, UNSUPPORTED_BROWSER_ENGINE_DETAIL)),
+        BoardActionKind::RestartPanel(_) => Some((CAPABILITY_PANEL_RESTART_V1, UNSUPPORTED_PANEL_RESTART_DETAIL)),
+        _ => None,
     }
 }
 
@@ -811,23 +817,24 @@ pub(crate) fn dispatch_pending_inputs_to_node(st: &mut HubState, node_id: &str, 
     let Some(&cid) = st.active_node_conn.get(node_id) else {
         return;
     };
-    let Some(supports_browser_engine) = st
-        .sessions
-        .get(&cid)
-        .map(|slot| slot.capabilities.contains(CAPABILITY_BROWSER_ENGINE_V1))
-    else {
+    if !st.sessions.contains_key(&cid) {
         return;
-    };
+    }
     let Ok(pending) = st.store.pending_inputs_for_node(node_id, now_ms) else {
         return;
     };
     for inp in pending {
-        if !supports_browser_engine && requires_browser_engine_capability(&inp) {
+        let unsupported = required_node_capability(&inp).filter(|(capability, _)| {
+            st.sessions
+                .get(&cid)
+                .is_none_or(|slot| !slot.capabilities.contains(*capability))
+        });
+        if let Some((_, detail)) = unsupported {
             let status = InputStatus {
                 device_id: inp.device_id,
                 input_seq: inp.input_seq,
                 outcome: InputOutcome::Refused as i32,
-                detail: UNSUPPORTED_BROWSER_ENGINE_DETAIL.into(),
+                detail: detail.into(),
             };
             if let Ok(Some(recorded)) = st.store.record_input_status(node_id, &status) {
                 offer_status_to_device(st, &recorded);

@@ -2,19 +2,28 @@
 //! (`SYNC-25`, `SYNC-26`).
 
 use std::path::Path;
+use std::time::Instant;
 
 use egui::{Context, Vec2};
 use horizon_core::browser::backend_from_sync_browser_engine;
 use horizon_core::sync::{
     SyncArrangeWorkspaceAction, SyncBoardActionKind, SyncBrowserEngine, SyncClosePanelAction, SyncCloseWorkspaceAction,
     SyncCreatePanelAction, SyncCreateWorkspaceAction, SyncDeviceRole, SyncInputOutcome, SyncMovePanelAction,
-    SyncMoveWorkspaceAction, SyncRenamePanelAction, SyncRenameWorkspaceAction, SyncSetBrowserEngineAction,
+    SyncMoveWorkspaceAction, SyncRenamePanelAction, SyncRenameWorkspaceAction, SyncRestartPanelAction,
+    SyncSetBrowserEngineAction,
 };
 use horizon_core::{Config, PanelId, PanelKind, PanelOptions, WORKSPACE_COLORS, WorkspaceId, WorkspaceLayout};
 
+use super::NOTICE_TTL;
 use crate::app::HorizonApp;
 use crate::app::util::clamp_panel_size;
 use crate::dir_picker::{DirPicker, DirPickerPurpose};
+
+/// The notice of a restart that a view-only device asks for.
+const RESTART_NEEDS_FULL_ACCESS: &str =
+    "This device can only view. The home restarts a panel for a device with full access.";
+/// The notice of a restart that cannot reach the home of the panel now.
+const RESTART_NEEDS_HOME: &str = "The home is not connected. Restart the panel when the home is connected again.";
 
 impl HorizonApp {
     pub(super) fn resolve_create_panel_options(
@@ -202,6 +211,23 @@ impl HorizonApp {
         self.close_panel(pid);
         self.panel_screen_rects.remove(&pid);
         self.terminal_body_screen_rects.remove(&pid);
+        (SyncInputOutcome::Delivered, String::new())
+    }
+
+    /// Restarts the program of a home panel for an away device, in the same way
+    /// as the Restart or Reconnect command of the panel on the home.
+    pub(super) fn exec_restart_panel(&mut self, a: &SyncRestartPanelAction) -> (SyncInputOutcome, String) {
+        let Some(pid) = self.resolve_local_home_panel(&a.panel_id) else {
+            return (SyncInputOutcome::TargetMissing, "panel not found".into());
+        };
+        let restartable = self
+            .board
+            .panel(pid)
+            .is_some_and(|panel| panel.kind.is_agent() || panel.kind == PanelKind::Ssh);
+        if !restartable {
+            return (SyncInputOutcome::Refused, "the panel has no program to restart".into());
+        }
+        self.queue_panel_restart(pid);
         (SyncInputOutcome::Delivered, String::new())
     }
 
@@ -417,6 +443,31 @@ impl HorizonApp {
                 panel_id: remote_panel_id,
             }),
         )
+    }
+
+    /// A restart of a mirror panel runs on its home, which owns the program and
+    /// its saved conversation. This device never starts a program of its own in
+    /// a mirror panel: a restart that cannot reach the home leaves the panel as
+    /// it is and tells the person why.
+    pub(in crate::app) fn restart_mirror_panel_on_home(&mut self, panel_id: PanelId) {
+        let full_access = self.template_config.sync.device_role() == SyncDeviceRole::Full;
+        let refusal = match self.sync.remote_panel_key(panel_id) {
+            _ if !full_access => Some(RESTART_NEEDS_FULL_ACCESS),
+            Some((node_id, remote_panel_id)) if self.sync.home_node_reachable(&node_id) => {
+                // A send that fails leaves its own notice.
+                let _ = self.send_sync_board_action(
+                    &node_id,
+                    SyncBoardActionKind::RestartPanel(SyncRestartPanelAction {
+                        panel_id: remote_panel_id,
+                    }),
+                );
+                None
+            }
+            _ => Some(RESTART_NEEDS_HOME),
+        };
+        if let Some(text) = refusal {
+            self.sync.notice = Some((text.to_owned(), Instant::now() + NOTICE_TTL));
+        }
     }
 
     pub(in crate::app) fn try_remote_close_panel_on_home(&mut self, panel_id: PanelId) -> bool {

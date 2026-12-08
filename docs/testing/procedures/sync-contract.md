@@ -675,6 +675,63 @@ Use the away candidate with the **Full access** role (`--blank`).
    Result: The results are the same as in steps 4, 5 and 6. A device with a
    saved home starts its subscriber on a different path than the rig
    environment, and each path must show the hidden mirrors again.
+### 6.19 `RIG-19` Restart a mirror panel on its home (`SYNC-124`)
+
+This check uses a home board with one agent panel. The program of the panel
+writes one line with a count at each start, so the count shows each restart.
+
+1. Make the test program in the state path. Stop the home candidate. Add the
+   workspace to `$RIG/home.yaml` and start the home candidate again with the
+   command of setup step 8.
+
+   ```bash
+   cat > "$RIG/restart-agent" <<'SH'
+   #!/bin/sh
+   count_file="$(dirname "$0")/restart-agent.count"
+   count=$(( $(cat "$count_file" 2>/dev/null || echo 0) + 1 ))
+   echo "$count" > "$count_file"
+   printf 'agent start %s on %s\n' "$count" "$(hostname)"
+   exec sleep 100000
+   SH
+   chmod +x "$RIG/restart-agent"
+   cat >> "$RIG/home.yaml" <<YAML
+     - name: Agents
+       color: "#c678dd"
+       position: [1500, 800]
+       terminals:
+         - {name: probe-agent, kind: open_code, command: $RIG/restart-agent, position: [1520, 860], size: [700, 300]}
+   YAML
+   ```
+
+   Result: The home candidate and the away candidate show the panel
+   `probe-agent` with the line `agent start 1`.
+
+2. On the away candidate, with the **Full access** role, open the menu of the
+   `probe-agent` mirror and select **Restart**.
+
+   Result: In less than five seconds, the home candidate shows
+   `agent start 2` in `probe-agent`, and the mirror on the away candidate shows
+   the same line. `$RIG/restart-agent.count` holds `2`. The away candidate
+   started no program of its own: `pgrep -f 'sleep 100000'` shows one process,
+   and its parent is the home candidate. The panel on the away candidate is
+   still a mirror with the label of the home.
+
+3. Stop the home candidate. Wait until the away candidate shows the home as
+   offline. On the away candidate, select **Restart** in the menu of the
+   `probe-agent` mirror.
+
+   Result: The mirror keeps its last output. A notice tells the person that the
+   home is not connected. `$RIG/restart-agent.count` does not change, and
+   `pgrep -f 'sleep 100000'` shows no process.
+
+4. Start the home candidate again. Start the away candidate with the **View &
+   approve** role (see `RIG-12`). Select **Restart** in the menu of the
+   `probe-agent` mirror.
+
+   Result: A notice tells the person that the device can only view. The count
+   in `$RIG/restart-agent.count` is the count from the start of the home in
+   this step, and it does not change.
+
 
 ## 7. Pass criteria
 

@@ -86,6 +86,8 @@ pub const CAPABILITY_NODE_PUBLISH_GRANT_V1: &str = "node_publish_grant_v1";
 /// An away device with Full access can share its local private network over TCP streams.
 pub const CAPABILITY_NETWORK_SHARE_V1: &str = "network-share-v1";
 pub const CAPABILITY_PANEL_FILE_DISCARD_V1: &str = "panel-file-discard-v1";
+/// A home node with this capability restarts a panel for a `RestartPanelAction`.
+pub const CAPABILITY_PANEL_RESTART_V1: &str = "panel-restart-v1";
 pub const CAPABILITY_PANEL_FILE_TRANSFER_V1: &str = "panel-file-transfer-v1";
 pub const CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1: &str = "panel-file-upload-window-v1";
 pub const CAPABILITY_PANEL_FILE_FETCH_V1: &str = "panel-file-fetch-v1";

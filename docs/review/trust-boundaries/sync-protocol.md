@@ -178,7 +178,9 @@ input.
   `BoardAction`) validates `panel_id` with `validate_sync_id` and accepts only
   explicit `BrowserEngine` targets (`Chromium`, `Firefox`), rejecting
   `Unspecified` and unknown values with
-  `ProtocolValidationError::InvalidPayload`; `CreatePanel.browser_engine`
+  `ProtocolValidationError::InvalidPayload`; `RestartPanel` (field `14` of
+  `BoardAction`) validates `panel_id` with `validate_sync_id` and carries no
+  other field; `CreatePanel.browser_engine`
   (field `6`) maps unknown `BrowserEngine` values to `Unspecified`; an older
   peer that does not know field `11` or `13` decodes an empty `BoardAction`
   oneof and rejects it cleanly.

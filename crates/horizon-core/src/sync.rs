@@ -114,7 +114,7 @@ pub use horizon_sync_protocol::{
     CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_DEVICE_FRAMES_V1,
     CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
     CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
-    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, ClosePanelAction as SyncClosePanelAction,
+    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1, ClosePanelAction as SyncClosePanelAction,
     CloseWorkspaceAction as SyncCloseWorkspaceAction, CreatePanelAction as SyncCreatePanelAction,
     CreateWorkspaceAction as SyncCreateWorkspaceAction, DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction as SyncDeviceAction,
     DeviceActionKind as SyncDeviceActionKind, DeviceFrame as SyncDeviceFrame, DeviceFrameAck as SyncDeviceFrameAck,
@@ -136,13 +136,13 @@ pub use horizon_sync_protocol::{
     PanelFileRequest as SyncPanelFileRequest, PanelKind as SyncPanelKind, PanelMirrorState as SyncPanelMirrorState,
     PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary, PendingRestart as SyncPendingRestart,
     PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision, RenamePanelAction as SyncRenamePanelAction,
-    RenameWorkspaceAction as SyncRenameWorkspaceAction, RetentionPolicy as SyncRetentionPolicy,
-    SHORT_PAIRING_CODE_CHARS, ScreenSnapshot as SyncScreenSnapshot, ScrollbackPageResponse as SyncScrollbackPage,
-    SetAgentModelAction as SyncSetAgentModelAction, SetBrowserEngineAction as SyncSetBrowserEngineAction,
-    WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset, WorkspaceSummary as SyncWorkspaceSummary,
-    decode_short_pairing_code, detect_allowed_panel_file_media_type, encode_short_pairing_code,
-    format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk, sanitize_label,
-    validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
+    RenameWorkspaceAction as SyncRenameWorkspaceAction, RestartPanelAction as SyncRestartPanelAction,
+    RetentionPolicy as SyncRetentionPolicy, SHORT_PAIRING_CODE_CHARS, ScreenSnapshot as SyncScreenSnapshot,
+    ScrollbackPageResponse as SyncScrollbackPage, SetAgentModelAction as SyncSetAgentModelAction,
+    SetBrowserEngineAction as SyncSetBrowserEngineAction, WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset,
+    WorkspaceSummary as SyncWorkspaceSummary, decode_short_pairing_code, detect_allowed_panel_file_media_type,
+    encode_short_pairing_code, format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk,
+    sanitize_label, validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
 };
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, InputStatus, MAX_FRAME_BYTES, PING_INTERVAL_MS,
@@ -804,6 +804,7 @@ pub(crate) fn node_hello_capabilities(video: device_video::VideoCapabilities) ->
         CAPABILITY_PANEL_FILE_FETCH_V1.into(),
         CAPABILITY_PANEL_FILE_TRANSFER_V1.into(),
         CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1.into(),
+        CAPABILITY_PANEL_RESTART_V1.into(),
     ];
     if video.device_video {
         caps.push(CAPABILITY_DEVICE_VIDEO_V1.into());

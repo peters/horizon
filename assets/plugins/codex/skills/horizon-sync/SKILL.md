@@ -267,6 +267,12 @@ Notes:
   **Balanced**, **Sharp**) sets the frame rate and the JPEG quality that this
   device requests for that panel; it is not stored, and a lower quality starts
   when the page changes next.
+- **Restart** (agent panel) and **Reconnect** (SSH panel) of a mirror panel run
+  on the home: a **Full access** device asks the home, the home restarts the
+  program in the same panel, and an agent resumes its saved conversation. The
+  away device never starts a program in a mirror panel. On a **View & approve**
+  device or with the home offline, the command changes nothing and a notice
+  gives the cause. A home with an older Horizon version refuses the command.
 - Click an OSC 8 link label in a mirrored terminal to open its URI on the away
   device. This also works with **View & approve**. For a URL shown as plain
   text, use Ctrl-click on Linux or Command-click on macOS.
