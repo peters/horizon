@@ -153,8 +153,15 @@ mod tests {
         let (temp, mut app) = test_app();
         let root = temp.path().join("transcripts");
         let (transcript, history) = transcript_files(&root, "closed");
+        // Hold the coordination worker so the queued delete cannot race ahead
+        // of the existence check on the test thread.
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        app.browser_create_host.io.write(move || {
+            let _ = released.recv();
+        });
         app.delete_closed_transcript("closed", transcript.clone());
         assert!(history.exists(), "the delete waits for the worker");
+        release.send(()).expect("the worker waits");
         app.settle_browser_host_io();
         assert!(!history.exists(), "the transcript of a closed panel is removed");
         assert!(!transcript.session_path().exists());
