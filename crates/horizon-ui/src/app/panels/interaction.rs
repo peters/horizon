@@ -124,8 +124,9 @@ impl HorizonApp {
     ) -> bool {
         self.panel_screen_rects.insert(panel_id, snapshot.screen_rect);
         #[cfg(target_os = "linux")]
-        self.panel_unclipped_screen_rects
-            .insert(panel_id, snapshot.unclipped_screen_rect);
+        if let Some(slot) = outcome.cast_slot {
+            self.panel_cast_slots.insert(panel_id, slot);
+        }
         if let Some(body_rect) = snapshot.terminal_body_screen_rect {
             self.terminal_body_screen_rects.insert(panel_id, body_rect);
         }

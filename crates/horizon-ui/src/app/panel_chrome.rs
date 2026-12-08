@@ -9,12 +9,15 @@ mod status;
 mod titlebar;
 pub(super) mod view_toggle;
 
+#[cfg(all(test, target_os = "linux"))]
+pub(super) use head::StaticLabelWidths;
+#[cfg(target_os = "linux")]
+pub(super) use head::{CAST_GLYPH_SIZE, CAST_ICON_LABEL_GAP, CAST_PAD_X, CastButtonSlot, cast_slot_to_screen};
 pub(super) use head::{
-    CAST_GLYPH_SIZE, CAST_ICON_LABEL_GAP, CAST_PAD_X, HeadLabelWidths, HeadLayout, HeadLayoutInput,
-    PANEL_CORNER_RADIUS, PanelHead, cast_button_screen_rect, panel_shows_view_tabs,
+    HeadLabelWidths, HeadLayout, HeadLayoutInput, PANEL_CORNER_RADIUS, PanelHead, panel_shows_view_tabs,
 };
 #[cfg(test)]
-pub(super) use head::{ROW1_HEIGHT, ROW2_HEIGHT, StaticLabelWidths};
+pub(super) use head::{ROW1_HEIGHT, ROW2_HEIGHT};
 pub(super) use titlebar::{TITLE_FONT_SIZE, panel_title_content_rect, show_inline_rename_editor};
 #[cfg(test)]
 pub(super) use view_toggle::segment_tooltip;
@@ -241,5 +244,87 @@ mod tests {
     fn ssh_keeps_peach_accent() {
         let ssh = panel_chrome_accent(PanelKind::Ssh, Some(Color32::from_rgb(10, 20, 30)));
         assert_eq!(ssh, crate::theme::workspace_accent(7));
+    }
+
+    // Cast controls only exist on Linux, so paint_panel_chrome only reserves a Cast slot on Linux.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ssh_cast_slot_matches_painted_layout_without_overlapping_status() {
+        use egui::{Context, Pos2, RawInput, Rect, Vec2};
+        use horizon_core::{Attention, SshConnectionStatus};
+
+        use super::{HeadLabelWidths, PanelChrome, PanelHead, cast_slot_to_screen, paint_panel_chrome};
+        use crate::test_egui::DiscardTextures;
+
+        let ctx = Context::default();
+        let mut label_widths = HeadLabelWidths::default();
+        let statuses = [
+            (SshConnectionStatus::Reconnecting, Some(12)),
+            (SshConnectionStatus::Disconnected, None),
+        ];
+        let accents = [None, Some(crate::theme::workspace_accent(7))];
+        let widths = [320.0_f32, 420.0, 600.0];
+
+        for (ssh_status, ssh_status_attempt) in statuses {
+            for workspace_accent in accents {
+                for width in widths {
+                    let panel_rect = Rect::from_min_size(Pos2::new(24.0, 32.0), Vec2::new(width, 300.0));
+                    let head = PanelHead::for_rect(panel_rect, false);
+                    let mut painted_layout = None;
+                    let input = RawInput {
+                        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0))),
+                        ..RawInput::default()
+                    };
+                    let _ = ctx
+                        .run_ui(input, |ui| {
+                            let chrome = PanelChrome {
+                                kind: PanelKind::Ssh,
+                                attention: Attention::Idle,
+                                panel_rect,
+                                head,
+                                title: Some("ssh-host"),
+                                history_size: 250,
+                                scrollback_limit: 1000,
+                                focused: true,
+                                close_hovered: false,
+                                workspace_accent,
+                                ssh_status: Some(ssh_status),
+                                ssh_status_attempt,
+                                session_id: None,
+                                row2_tabs_right: 0.0,
+                            };
+                            painted_layout = Some(paint_panel_chrome(ui, &chrome, &mut label_widths));
+                        })
+                        .discard_textures();
+
+                    let layout = painted_layout.expect("painted head layout");
+                    let cast_rect = layout.cast_rect.expect("cast rect reserved on Linux");
+                    let ssh_rect = layout.ssh_rect.expect("ssh status rect");
+                    let slot = cast_slot_to_screen(&layout, panel_rect, panel_rect, 1.0).expect("screen cast slot");
+                    assert_eq!(slot.rect, cast_rect);
+                    assert_eq!(slot.show_word, layout.cast_show_word);
+                    assert!(
+                        !slot.rect.intersect(ssh_rect).is_positive(),
+                        "cast {:?} overlaps ssh {:?} (status={ssh_status:?}, accent={workspace_accent:?}, w={width})",
+                        slot.rect,
+                        ssh_rect
+                    );
+                    assert!(
+                        !slot.rect.intersect(head.close_rect).is_positive(),
+                        "cast {:?} overlaps close {:?} (status={ssh_status:?}, accent={workspace_accent:?}, w={width})",
+                        slot.rect,
+                        head.close_rect
+                    );
+                    if let Some(history_rect) = layout.history_rect {
+                        assert!(
+                            !slot.rect.intersect(history_rect).is_positive(),
+                            "cast {:?} overlaps history {:?} (status={ssh_status:?}, accent={workspace_accent:?}, w={width})",
+                            slot.rect,
+                            history_rect
+                        );
+                    }
+                }
+            }
+        }
     }
 }

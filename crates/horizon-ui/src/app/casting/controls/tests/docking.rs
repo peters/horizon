@@ -1,6 +1,30 @@
 use super::*;
+use crate::app::panel_chrome::{HeadLayout, HeadLayoutInput, PanelHead, StaticLabelWidths, cast_slot_to_screen};
 use crate::app::test_support::{editor_workspace_state, raw_input, test_app_with_startup};
-use horizon_core::{RuntimeState, StartupDecision};
+use horizon_core::{Attention, RuntimeState, StartupDecision};
+
+fn record_panel_rect(app: &mut HorizonApp, id: horizon_core::PanelId, clipped: Rect, full: Rect) {
+    app.panel_screen_rects.insert(id, clipped);
+    let scale = app.canvas_view.zoom;
+    let canvas_panel = Rect::from_min_size(Pos2::ZERO, full.size() / scale.max(0.01));
+    let head = PanelHead::for_rect(canvas_panel, false);
+    let layout = HeadLayout::compute(
+        head,
+        HeadLayoutInput {
+            has_workspace_accent: false,
+            attention: Attention::Idle,
+            ssh_label_width: None,
+            session_id_width: None,
+            history_width: None,
+            show_cast: true,
+            row2_tabs_right: 0.0,
+            static_widths: StaticLabelWidths::approx_default(),
+        },
+    );
+    if let Some(slot) = cast_slot_to_screen(&layout, canvas_panel, full, scale) {
+        app.panel_cast_slots.insert(id, slot);
+    }
+}
 
 fn fixture() -> (tempfile::TempDir, Context, HorizonApp) {
     let (temp, ctx, mut app) = test_app_with_startup(StartupDecision::Ephemeral {
@@ -24,10 +48,9 @@ fn fixture() -> (tempfile::TempDir, Context, HorizonApp) {
         position: None,
         binding: None,
     });
-    app.panel_screen_rects.insert(
-        panel.id,
-        Rect::from_min_size(Pos2::new(400.0, 140.0), Vec2::new(400.0, 300.0)),
-    );
+    let panel_id = panel.id;
+    let panel_rect = Rect::from_min_size(Pos2::new(400.0, 140.0), Vec2::new(400.0, 300.0));
+    record_panel_rect(&mut app, panel_id, panel_rect, panel_rect);
     (temp, ctx, app)
 }
 
@@ -101,7 +124,7 @@ fn clicking_the_visible_anchor_icon_closes_the_picker() {
         frame(&ctx, &mut app, Vec::new());
     }
     let id = app.board.panels[0].id;
-    let pos = cast_icon_rect(app.panel_screen_rects[&id], app.canvas_view.zoom).center();
+    let pos = app.panel_cast_slots[&id].rect.center();
     for pressed in [true, false] {
         frame(
             &ctx,
@@ -271,7 +294,7 @@ fn an_icon_outside_the_canvas_is_not_drawn() {
     let canvas = app.canvas_rect(&ctx);
     // A panel scrolled up under the toolbar would put its icon over the toolbar.
     let panel = Rect::from_min_size(Pos2::new(400.0, canvas.top() - 20.0), Vec2::new(400.0, 300.0));
-    app.panel_screen_rects.insert(id, panel);
+    record_panel_rect(&mut app, id, panel, panel);
     for _ in 0..2 {
         frame(&ctx, &mut app, Vec::new());
     }
@@ -290,7 +313,8 @@ fn a_narrow_clipped_panel_does_not_draw_a_floating_icon() {
         Pos2::new(canvas.right() - 24.0, canvas.top() + 120.0),
         Vec2::new(24.0, 300.0),
     );
-    app.panel_screen_rects.insert(id, sliver);
+    let full = Rect::from_min_size(sliver.min, Vec2::new(400.0, 300.0));
+    record_panel_rect(&mut app, id, sliver, full);
     for _ in 0..2 {
         frame(&ctx, &mut app, Vec::new());
     }
@@ -308,13 +332,27 @@ fn a_right_clipped_panel_hides_cast_instead_of_sliding_onto_history() {
         Vec2::new(440.0, 300.0),
     );
     let clipped = full.intersect(canvas);
-    app.panel_screen_rects.insert(id, clipped);
-    app.panel_unclipped_screen_rects.insert(id, full);
+    record_panel_rect(&mut app, id, clipped, full);
     for _ in 0..2 {
         frame(&ctx, &mut app, Vec::new());
     }
     assert!(
         !icon_drawn(&ctx, id),
         "right-clipped panel must hide Cast rather than shifting it onto the history readout"
+    );
+}
+
+#[test]
+fn panel_without_recorded_cast_slot_skips_cast_icon() {
+    let (_temp, ctx, mut app) = fixture();
+    app.casting.picker = None;
+    let id = app.board.panels[0].id;
+    app.panel_cast_slots.clear();
+    for _ in 0..2 {
+        frame(&ctx, &mut app, Vec::new());
+    }
+    assert!(
+        !icon_drawn(&ctx, id),
+        "Cast icon must not be drawn when no painted slot was recorded for the panel"
     );
 }

@@ -5,6 +5,8 @@ use horizon_core::{
 };
 
 use super::super::theme;
+#[cfg(target_os = "linux")]
+use super::panel_chrome::{CastButtonSlot, cast_slot_to_screen};
 pub(super) use super::panel_chrome::{
     PanelChrome, TITLE_FONT_SIZE, ViewToggleRects, layout_view_toggle, paint_panel_chrome, panel_chrome_accent,
     panel_kind_icon, panel_title_content_rect, show_inline_rename_editor, show_view_toggle,
@@ -94,6 +96,8 @@ struct PanelUiOutcome {
     command: Option<PanelCommand>,
     rename_action: RenameEditAction,
     set_view: Option<PanelView>,
+    #[cfg(target_os = "linux")]
+    cast_slot: Option<CastButtonSlot>,
 }
 
 impl PanelUiOutcome {
@@ -127,7 +131,7 @@ impl HorizonApp {
         self.capture_root_device_presentation(self.canvas_rect(ctx));
         self.panel_screen_rects.clear();
         #[cfg(target_os = "linux")]
-        self.panel_unclipped_screen_rects.clear();
+        self.panel_cast_slots.clear();
         self.terminal_body_screen_rects.clear();
         self.panel_screen_order.clear();
         let workspace_collision_ids = self.workspace_collision_scope(None);
@@ -434,6 +438,15 @@ impl HorizonApp {
                     row2_tabs_right: view_toggle_rects.map_or(0.0, ViewToggleRects::right_edge),
                 };
                 let head_layout = paint_panel_chrome(ui, &chrome, &mut self.panel_render_caches.head_label_widths);
+                #[cfg(target_os = "linux")]
+                {
+                    outcome.cast_slot = cast_slot_to_screen(
+                        &head_layout,
+                        rects.panel,
+                        snapshot.unclipped_screen_rect,
+                        self.canvas_view.zoom,
+                    );
+                }
                 let rename_rect = snapshot.is_renaming.then(|| panel_title_content_rect(&head_layout));
 
                 // Release the shared board borrow before mutable sync/rename/body calls below.

@@ -1,7 +1,7 @@
 //! Single source of truth for panel head geometry (one-row and two-row heads),
 //! row 1 and row 2 item layout, and shared cast/sync chip anchor coordinates.
 
-use egui::{FontId, Painter, Pos2, Rect, Vec2, pos2};
+use egui::{FontId, Painter, Pos2, Rect, pos2};
 use horizon_core::{Attention, PanelKind};
 
 use crate::theme;
@@ -161,20 +161,6 @@ impl HeadLabelWidths {
         self.pixels_per_point_bits = 0;
     }
 
-    pub(in crate::app) fn snapshot_or_default(&self) -> StaticLabelWidths {
-        if self.cast_word > 0.0 {
-            StaticLabelWidths {
-                cast: self.cast_word,
-                working: self.working_word,
-                done: self.done_word,
-                background: self.background_word,
-                needs_you: self.needs_you_word,
-            }
-        } else {
-            StaticLabelWidths::approx_default()
-        }
-    }
-
     pub(in crate::app) fn measure(&mut self, painter: &Painter) -> StaticLabelWidths {
         let current = theme::current_theme();
         let ppp_bits = painter.ctx().pixels_per_point().to_bits();
@@ -231,6 +217,7 @@ pub(in crate::app) struct StaticLabelWidths {
 
 impl StaticLabelWidths {
     /// Deterministic fallback widths for headless unit tests without a font atlas.
+    #[cfg(test)]
     #[must_use]
     pub(in crate::app) const fn approx_default() -> Self {
         Self {
@@ -256,14 +243,11 @@ impl StaticLabelWidths {
 
 /// Width of the Cast button in canvas points for a panel of `panel_width`.
 #[must_use]
-pub(in crate::app) fn cast_button_width(panel_width: f32, cast_word_width: f32) -> (f32, bool) {
+pub(in crate::app) fn cast_button_width(panel_width: f32, cast_word_width: f32) -> f32 {
     if panel_width < CAST_COMPACT_THRESHOLD {
-        (CAST_HEIGHT, false)
+        CAST_HEIGHT
     } else {
-        (
-            CAST_PAD_X * 2.0 + CAST_GLYPH_SIZE + CAST_ICON_LABEL_GAP + cast_word_width,
-            true,
-        )
+        CAST_PAD_X * 2.0 + CAST_GLYPH_SIZE + CAST_ICON_LABEL_GAP + cast_word_width
     }
 }
 
@@ -325,7 +309,9 @@ pub(in crate::app) struct HeadLayout {
     pub ssh_rect: Option<Rect>,
     pub ssh_show_word: bool,
     /// Cast button rect (in row 2 when `head.has_row2`, else in row 1), if `show_cast`.
+    #[cfg(any(target_os = "linux", test))]
     pub cast_rect: Option<Rect>,
+    #[cfg(any(target_os = "linux", test))]
     pub cast_show_word: bool,
     /// History readout rect (in row 2 when `head.has_row2`, else in row 1), if shown and fits.
     pub history_rect: Option<Rect>,
@@ -370,46 +356,14 @@ impl HeadLayout {
         );
 
         // 3. Tools cluster: row 2 when present, else row 1 left of status.
-        let (cast_rect, cast_show_word, history_rect) = if let Some(row2) = head.row2 {
-            let right_edge = row2.max.x - head.pad_x
-                + if input.show_cast && panel_w >= CAST_COMPACT_THRESHOLD {
-                    CAST_PAD_X
-                } else {
-                    0.0
-                };
-            layout_tools_in_row(
-                row2,
-                panel_w,
-                right_edge,
-                input.row2_tabs_right + ROW2_TABS_TOOLS_GAP,
-                input.show_cast,
-                input.history_width,
-                input.static_widths.cast,
-            )
-        } else {
-            let has_status = attention_rect.is_some() || ssh_rect.is_some();
-            let tools_right = if has_status {
-                row1_cursor - TOOLS_STATUS_GAP
-            } else {
-                row1_cursor
-            };
-            let min_left_for_history = title_start_x + MIN_TITLE_FOR_ROW1_HISTORY + TITLE_RIGHT_GAP;
-            let (cast, cast_word, hist) = layout_tools_in_row(
-                row1,
-                panel_w,
-                tools_right,
-                min_left_for_history,
-                input.show_cast,
-                input.history_width,
-                input.static_widths.cast,
-            );
-            if let Some(h) = hist {
-                row1_cursor = h.min.x;
-            } else if let Some(c) = cast {
-                row1_cursor = c.min.x;
-            }
-            (cast, cast_word, hist)
-        };
+        let (cast_rect, history_rect) = place_tools_cluster(
+            head,
+            panel_w,
+            &mut row1_cursor,
+            title_start_x,
+            attention_rect.is_some() || ssh_rect.is_some(),
+            input,
+        );
 
         // 4. Mirror chips sit left of the row-1 right cluster (status + row-1 tools).
         let mirror_chips_right_edge = if attention_rect.is_some()
@@ -443,8 +397,10 @@ impl HeadLayout {
             attention_show_word,
             ssh_rect,
             ssh_show_word,
+            #[cfg(any(target_os = "linux", test))]
             cast_rect,
-            cast_show_word,
+            #[cfg(any(target_os = "linux", test))]
+            cast_show_word: cast_rect.is_some() && panel_w >= CAST_COMPACT_THRESHOLD,
             history_rect,
             mirror_chips_right_edge,
         }
@@ -504,6 +460,55 @@ fn place_ssh_in_row1(
     (Some(rect), show_word)
 }
 
+fn place_tools_cluster(
+    head: PanelHead,
+    panel_w: f32,
+    row1_cursor: &mut f32,
+    title_start_x: f32,
+    has_status: bool,
+    input: HeadLayoutInput,
+) -> (Option<Rect>, Option<Rect>) {
+    if let Some(row2) = head.row2 {
+        let right_edge = row2.max.x - head.pad_x
+            + if input.show_cast && panel_w >= CAST_COMPACT_THRESHOLD {
+                CAST_PAD_X
+            } else {
+                0.0
+            };
+        layout_tools_in_row(
+            row2,
+            panel_w,
+            right_edge,
+            input.row2_tabs_right + ROW2_TABS_TOOLS_GAP,
+            input.show_cast,
+            input.history_width,
+            input.static_widths.cast,
+        )
+    } else {
+        let tools_right = if has_status {
+            *row1_cursor - TOOLS_STATUS_GAP
+        } else {
+            *row1_cursor
+        };
+        let min_left_for_history = title_start_x + MIN_TITLE_FOR_ROW1_HISTORY + TITLE_RIGHT_GAP;
+        let (cast, hist) = layout_tools_in_row(
+            head.row1,
+            panel_w,
+            tools_right,
+            min_left_for_history,
+            input.show_cast,
+            input.history_width,
+            input.static_widths.cast,
+        );
+        if let Some(h) = hist {
+            *row1_cursor = h.min.x;
+        } else if let Some(c) = cast {
+            *row1_cursor = c.min.x;
+        }
+        (cast, hist)
+    }
+}
+
 fn layout_tools_in_row(
     row: Rect,
     panel_width: f32,
@@ -512,19 +517,19 @@ fn layout_tools_in_row(
     show_cast: bool,
     history_width: Option<f32>,
     cast_word_width: f32,
-) -> (Option<Rect>, bool, Option<Rect>) {
+) -> (Option<Rect>, Option<Rect>) {
     let mut cursor = right_edge.min(row.max.x - 2.0);
-    let (cast_rect, cast_show_word) = if show_cast {
-        let (w, show_word) = cast_button_width(panel_width, cast_word_width);
+    let cast_rect = if show_cast {
+        let w = cast_button_width(panel_width, cast_word_width);
         let left = (cursor - w).max(row.min.x);
         let rect = Rect::from_min_max(
             pos2(left, row.center().y - CAST_HEIGHT * 0.5),
             pos2(cursor.max(left), row.center().y + CAST_HEIGHT * 0.5),
         );
         cursor = rect.min.x - TOOLS_GAP;
-        (Some(rect), show_word)
+        Some(rect)
     } else {
-        (None, false)
+        None
     };
 
     let history_rect = history_width.and_then(|w| {
@@ -533,46 +538,36 @@ fn layout_tools_in_row(
             .then(|| Rect::from_min_max(pos2(left, row.center().y - 8.0), pos2(cursor, row.center().y + 8.0)))
     });
 
-    (cast_rect, cast_show_word, history_rect)
+    (cast_rect, history_rect)
 }
 
-/// Screen-space Cast button rectangle derived from the shared head geometry.
-///
-/// Used by `casting/controls.rs` (Linux) and its docking tests so the separate
-/// `egui::Area` for the Cast control always lands in the exact slot reserved by
-/// [`HeadLayout`].
+/// Screen-space Cast button slot recorded from a painted [`HeadLayout`].
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::app) struct CastButtonSlot {
+    pub rect: Rect,
+    pub show_word: bool,
+}
+
+/// Converts the canvas-space Cast slot reserved by [`HeadLayout`] into screen
+/// space using the panel's canvas rectangle, unclipped screen rectangle, and
+/// canvas zoom scale.
+#[cfg(target_os = "linux")]
 #[must_use]
-pub(in crate::app) fn cast_button_screen_rect(
-    panel_screen_rect: Rect,
+pub(in crate::app) fn cast_slot_to_screen(
+    layout: &HeadLayout,
+    panel_canvas_rect: Rect,
+    panel_unclipped_screen_rect: Rect,
     scale: f32,
-    has_row2: bool,
-    attention: Attention,
-    ssh_label_width: Option<f32>,
-    static_widths: StaticLabelWidths,
-) -> (Rect, bool) {
+) -> Option<CastButtonSlot> {
+    let cast_rect = layout.cast_rect?;
     let safe_scale = scale.max(0.01);
-    let canvas_size = panel_screen_rect.size() / safe_scale;
-    let canvas_panel = Rect::from_min_size(Pos2::ZERO, canvas_size);
-    let head = PanelHead::for_rect(canvas_panel, has_row2);
-    let layout = HeadLayout::compute(
-        head,
-        HeadLayoutInput {
-            has_workspace_accent: false,
-            attention,
-            ssh_label_width,
-            session_id_width: None,
-            history_width: None,
-            show_cast: true,
-            row2_tabs_right: 0.0,
-            static_widths,
-        },
-    );
-    let canvas_cast = layout
-        .cast_rect
-        .unwrap_or_else(|| Rect::from_min_size(pos2(canvas_size.x - CAST_HEIGHT, 0.0), Vec2::splat(CAST_HEIGHT)));
-    let screen_min = panel_screen_rect.min + canvas_cast.min.to_vec2() * safe_scale;
-    let screen_size = canvas_cast.size() * safe_scale;
-    (Rect::from_min_size(screen_min, screen_size), layout.cast_show_word)
+    let offset = (cast_rect.min - panel_canvas_rect.min) * safe_scale;
+    let size = cast_rect.size() * safe_scale;
+    Some(CastButtonSlot {
+        rect: Rect::from_min_size(panel_unclipped_screen_rect.min + offset, size),
+        show_word: layout.cast_show_word,
+    })
 }
 
 #[cfg(test)]
@@ -580,10 +575,12 @@ mod tests {
     use egui::{Pos2, Rect, Vec2};
     use horizon_core::{Attention, PanelKind};
 
+    #[cfg(target_os = "linux")]
+    use super::cast_slot_to_screen;
     use super::{
         CAST_COMPACT_THRESHOLD, CAST_HEIGHT, CLOSE_HIT_SIZE, HEAD_PAD_NARROW, HEAD_PAD_WIDE, HeadLayout,
         HeadLayoutInput, NARROW_PAD_THRESHOLD, PanelHead, ROW1_HEIGHT, ROW2_HEIGHT, StaticLabelWidths,
-        cast_button_screen_rect, panel_shows_view_tabs,
+        panel_shows_view_tabs,
     };
 
     #[test]
@@ -760,20 +757,37 @@ mod tests {
         }
     }
 
+    // Cast controls only exist on Linux.
+    #[cfg(target_os = "linux")]
     #[test]
     fn cast_screen_rect_stays_inside_head_at_multiple_zooms() {
         let static_widths = StaticLabelWidths::approx_default();
         for zoom in [0.75_f32, 1.0, 1.5] {
             for has_row2 in [false, true] {
-                let panel_screen = Rect::from_min_size(Pos2::new(40.0, 50.0), Vec2::new(600.0, 400.0) * zoom);
+                let panel_canvas = Rect::from_min_size(Pos2::new(12.0, 24.0), Vec2::new(600.0, 400.0));
+                let panel_screen = Rect::from_min_size(Pos2::new(40.0, 50.0), panel_canvas.size() * zoom);
+                let head = PanelHead::for_rect(panel_canvas, has_row2);
+                let layout = HeadLayout::compute(
+                    head,
+                    HeadLayoutInput {
+                        has_workspace_accent: false,
+                        attention: Attention::Idle,
+                        ssh_label_width: None,
+                        session_id_width: None,
+                        history_width: None,
+                        show_cast: true,
+                        row2_tabs_right: 0.0,
+                        static_widths,
+                    },
+                );
                 let head_h = PanelHead::height_for(has_row2) * zoom;
                 let head_screen = Rect::from_min_size(panel_screen.min, Vec2::new(panel_screen.width(), head_h));
-                let (cast_rect, show_word) =
-                    cast_button_screen_rect(panel_screen, zoom, has_row2, Attention::Idle, None, static_widths);
-                assert!(show_word);
+                let slot = cast_slot_to_screen(&layout, panel_canvas, panel_screen, zoom).expect("cast slot");
+                assert!(slot.show_word);
                 assert!(
-                    head_screen.contains_rect(cast_rect),
-                    "cast rect {cast_rect:?} must stay inside head {head_screen:?} (zoom={zoom}, has_row2={has_row2})"
+                    head_screen.contains_rect(slot.rect),
+                    "cast rect {:?} must stay inside head {head_screen:?} (zoom={zoom}, has_row2={has_row2})",
+                    slot.rect
                 );
             }
         }

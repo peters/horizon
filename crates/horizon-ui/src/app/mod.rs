@@ -265,7 +265,7 @@ pub struct HorizonApp {
     terminal_keyboard_events: Vec<input::TerminalInputEvent>,
     panel_screen_rects: HashMap<PanelId, Rect>,
     #[cfg(target_os = "linux")]
-    panel_unclipped_screen_rects: HashMap<PanelId, Rect>,
+    panel_cast_slots: HashMap<PanelId, panel_chrome::CastButtonSlot>,
     terminal_body_screen_rects: HashMap<PanelId, Rect>,
     panel_screen_order: Vec<PanelId>,
     panel_render_order: Vec<(PanelId, usize)>,

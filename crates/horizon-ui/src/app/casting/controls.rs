@@ -1,11 +1,7 @@
 use super::{super::HorizonApp, Anchor, Picker};
-#[cfg(test)]
-use crate::app::panel_chrome::StaticLabelWidths;
-use crate::app::panel_chrome::{CAST_GLYPH_SIZE, CAST_ICON_LABEL_GAP, CAST_PAD_X, cast_button_screen_rect};
+use crate::app::panel_chrome::{CAST_GLYPH_SIZE, CAST_ICON_LABEL_GAP, CAST_PAD_X};
 use crate::theme;
 use egui::{Align2, Context, FontId, Id, Order, Pos2, Rect, Sense, Stroke, Vec2, pos2};
-#[cfg(test)]
-use horizon_core::Attention;
 use horizon_core::browser::manifest::cast::{CastOperation, CastOrientation, CastResolution, CastSource};
 
 impl HorizonApp {
@@ -141,27 +137,18 @@ impl HorizonApp {
             return;
         }
         let canvas = self.canvas_rect(ctx);
-        let static_widths = self.panel_render_caches.head_label_widths.snapshot_or_default();
         for panel in &self.board.panels {
             let Some(&clipped_rect) = self.panel_screen_rects.get(&panel.id) else {
                 continue;
             };
-            let full_rect = self
-                .panel_unclipped_screen_rects
-                .get(&panel.id)
-                .copied()
-                .unwrap_or(clipped_rect);
+            let Some(&slot) = self.panel_cast_slots.get(&panel.id) else {
+                continue;
+            };
+            let icon = slot.rect;
+            let show_word = slot.show_word;
             let id = panel.id;
             let workspace = panel.workspace_id;
             let scale = self.canvas_view.zoom;
-            let (icon, show_word) = cast_button_screen_rect(
-                full_rect,
-                scale,
-                self.panel_has_row2(panel),
-                self.panel_attention_of(panel),
-                panel.ssh_status().map(|_| 64.0),
-                static_widths,
-            );
             // Only where the whole button lies inside both the visible panel and the canvas,
             // never sliding over history when the panel is clipped on the right or floating
             // over the sidebar or toolbar.
@@ -305,19 +292,6 @@ fn picker_window<'a>(ctx: &Context, canvas: Rect, position: Pos2, open: &'a mut 
         .movable(true)
         .current_pos(position)
         .constrain_to(canvas)
-}
-
-#[cfg(test)]
-fn cast_icon_rect(panel: Rect, scale: f32) -> Rect {
-    cast_button_screen_rect(
-        panel,
-        scale,
-        false,
-        Attention::Idle,
-        None,
-        StaticLabelWidths::approx_default(),
-    )
-    .0
 }
 
 pub(in crate::app) fn paint_cast_icon(painter: &egui::Painter, rect: Rect, color: egui::Color32) {
