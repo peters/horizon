@@ -990,6 +990,22 @@ active `stream_epoch`, and a `10` updates per second rate limit on every send
 path including resync replies where the newest state wins). The source builds
 for subscribed panels even when hidden on the home screen, when the home uses
 Terminal view, or when running headless, and stops when no subscriber remains.
+
+Before a home workstation publishes its first board catalog,
+`handle_conversation_subscribe` holds each valid `ConversationSubscribe` in
+`DeferredSubscribes`. `DeferredSubscribes` ignores a wrong `node_id` or zero
+`subscriber_id` and replaces a duplicate `(subscriber_id, panel_id)` entry with
+no count change. It limits held entries to
+`MAX_CONVERSATION_SUBSCRIPTIONS_PER_SUBSCRIBER` (`64`) per subscriber and
+`MAX_DEFERRED_TOTAL` (`4_096`) in total, and returns
+`ConversationFallback::Unavailable` (`stream_epoch = 0`) above either limit.
+`ConversationUnsubscribe` removes a held entry (also when the hub unsubscribes a
+disconnected or revoked device), and `ConversationPublisher::reset` clears the
+buffer. When the first catalog arrives, `flush_deferred_subscribes` drains held
+entries in `(subscriber_id, panel_id)` order through `handle_subscribe`. Live
+agent panels then activate, and each panel that is still absent returns
+`ConversationFallback::PanelClosed`.
+
 On an away device, `RemoteConversationState` subscribes only when local
 conversation sync is enabled and `Welcome.capabilities` carries both
 `conversation-v1` and `conversation-epoch-v1` (a hub without
