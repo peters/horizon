@@ -119,6 +119,16 @@ impl CloneStepController {
         self.check_rx = None;
     }
 
+    /// Cancels a running clone and waits at most `timeout` for its cleanup.
+    /// Returns `false` when the cleanup did not finish in that time.
+    pub(super) fn cancel_job_and_wait(&mut self, timeout: Duration) -> bool {
+        self.pending_check = None;
+        self.check_rx = None;
+        self.clone_job
+            .take()
+            .is_none_or(|mut job| job.cancel_and_wait_for(timeout))
+    }
+
     pub(super) fn show(&mut self, ctx: &Context, modal: &PickerModalState) -> CloneStepOutcome {
         if self.repaint_ctx.is_none() {
             self.repaint_ctx = Some(ctx.clone());

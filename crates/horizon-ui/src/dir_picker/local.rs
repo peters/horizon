@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use egui::{Context, CornerRadius, Pos2, Sense, Vec2};
 use horizon_core::dir_search::{self, Checkout, CheckoutSearch, CheckoutSearchEvent, CheckoutSearchResult};
@@ -223,6 +223,16 @@ impl DirPicker {
             PickerModalAction::ClickedRow(index) => self.select(Some(self.results[index].clone())),
             PickerModalAction::FooterAction => self.select(None),
         }
+    }
+
+    /// Cancels a clone that this picker runs and waits at most `timeout` for
+    /// the job to stop `git` and remove a folder that it created. Returns
+    /// `false` when that did not finish in time. For application exit only:
+    /// it blocks the caller.
+    pub fn cancel_clone_and_wait(&mut self, timeout: Duration) -> bool {
+        self.clone_step
+            .take()
+            .is_none_or(|mut controller| controller.cancel_job_and_wait(timeout))
     }
 
     fn show_workspace_picker(&mut self, ctx: &Context) -> DirPickerAction {

@@ -12,6 +12,8 @@ use super::PresetPickerAction;
 use super::support::{preset_panel_options, preset_picker_heading, render_grouped_preset_rows};
 
 const CHECKOUT_CACHE_TTL: Duration = Duration::from_secs(60);
+/// Longest wait at exit for a running clone to stop `git` and remove its folder.
+const CLONE_EXIT_WAIT: Duration = Duration::from_secs(2);
 
 impl HorizonApp {
     pub(in crate::app) fn flush_recent_folder_events(&mut self) {
@@ -34,6 +36,17 @@ impl HorizonApp {
                     self.recent_folders.refresh(path, now_secs);
                 }
             }
+        }
+    }
+
+    /// Closes the picker before the process exits. A running clone is
+    /// cancelled and waited for within a bound, because the exit ends the
+    /// worker thread that would stop `git` and remove the partial folder.
+    pub(in crate::app) fn close_dir_picker_for_exit(&mut self) {
+        if let Some(mut picker) = self.dir_picker.take()
+            && !picker.cancel_clone_and_wait(CLONE_EXIT_WAIT)
+        {
+            tracing::warn!("clone cleanup did not finish before exit; a partial folder can remain");
         }
     }
 

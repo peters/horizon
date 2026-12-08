@@ -99,11 +99,13 @@ UI thread.
   pushed repositories where the signed-in account is an owner, collaborator, or
   organization member. A repository that the person can read only through a
   public page is not listed; the person can still paste its URL.
-- **Cleanup on abrupt application exit.** Because the clone child runs in its
-  own process group and `Drop` detaches the worker thread, exiting Horizon
-  while a clone is still running may leave the clone child running until it
-  finishes or fails, and a partial folder may remain on disk. The next
-  `check_destination` reports that partial folder as `Occupied`.
+- **Cleanup on application exit.** The clone child runs in its own process
+  group and `Drop` detaches the worker thread. Thus the caller that exits the
+  process must call `CloneJob::cancel_and_wait_for` first. Horizon does this
+  with a limit of 2 seconds. If the cleanup does not finish in that time, or
+  if the process is killed, the clone child can continue and a partial folder
+  can stay on disk. The next `check_destination` reports that partial folder
+  as `Occupied`.
 
 ## Picker flow model
 
@@ -139,8 +141,13 @@ engine and the flow model for `WorkspaceFolder` and `NewWorkspace` pickers:
   `try_recv` while the step is in `Cloning`.
 - `CancelClone` calls `CloneJob::cancel` without blocking the UI thread.
 - During a clone, the person can press `Escape`, click **Cancel**, click the
-  backdrop, or close Horizon. Each action cancels the job non-blockingly and
-  removes only a folder that the job created.
+  backdrop, or close Horizon. Each action cancels the job, and the job removes
+  only a folder that it created. `Escape`, **Cancel** and the backdrop do not
+  block the UI thread. When Horizon closes, it waits for the cleanup for a
+  maximum of 2 seconds (`CloneJob::cancel_and_wait_for`), because the exit
+  stops the worker thread that does the cleanup.
+- A repository list that loaded is kept for 5 minutes. A list that failed is
+  not kept: the picker asks `gh` again the next time it opens.
 - `OpenWorkspace` opens the cloned or existing folder as a workspace at once,
   records it in recent folders, and remembers its parent folder as the clone
   root for the run.

@@ -11,7 +11,7 @@ use horizon_core::repo_clone::{
 };
 
 use super::super::clone_step::CloneStepController;
-use super::super::github::GitHubCacheSnapshot;
+use super::super::github::{GitHubCacheSnapshot, GitHubRepoCache};
 use super::super::local::{DirPicker, DirPickerAction, DirPickerPurpose};
 use crate::test_egui::DiscardTextures;
 
@@ -675,4 +675,19 @@ fn end_to_end_fake_gh_and_local_bare_repo_clone_opens_workspace() {
 
     assert_eq!(selected_path, expected_dest);
     assert!(expected_dest.join("README.md").is_file());
+}
+
+#[test]
+fn a_failed_repository_list_does_not_start_the_cache_period() {
+    let mut cache = GitHubRepoCache::new();
+
+    cache.record_list(Err(GhError::TimedOut));
+    assert!(!cache.is_fresh(), "a failed list must be tried again on the next open");
+    assert!(!cache.snapshot().cache_fresh);
+
+    cache.record_list(Ok(Vec::new()));
+    assert!(cache.is_fresh(), "a list that loaded starts the cache period");
+
+    cache.record_list(Err(GhError::TimedOut));
+    assert!(!cache.is_fresh(), "a later failure ends the cache period");
 }

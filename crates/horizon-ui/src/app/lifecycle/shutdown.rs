@@ -100,6 +100,7 @@ impl HorizonApp {
         #[cfg(target_os = "linux")]
         self.observed_keyboard_inputs.clear_native_transfer_files();
         self.exit_cleanup_complete = true;
+        self.close_dir_picker_for_exit();
         self.flush_recent_folder_events();
         let _ = self.recent_folders.flush(Duration::from_secs(2));
         self.release_active_session_lease();

@@ -639,7 +639,7 @@ impl eframe::App for HorizonApp {
     }
 
     fn on_exit(&mut self) {
-        self.dir_picker = None;
+        self.close_dir_picker_for_exit();
         crate::desktop_profile::finish();
         self.abandon_device_reveals("Horizon is exiting");
         self.sync

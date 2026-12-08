@@ -311,6 +311,14 @@ restarts, handles deleted folders, and renders cleanly in dark and light themes.
    Result: The clone stops at once and the picker returns to the list.
    `$DEMO/github/billing-cancel-test` does not remain on disk.
 
+4. Push `Enter` on the clone row again, edit the destination path to
+   `$DEMO/github/billing-exit-test` and push `Enter`. While the clone runs,
+   close the Horizon window.
+
+   Result: Horizon closes in less than 5 seconds.
+   `$DEMO/github/billing-exit-test` does not remain on disk, and no process of
+   the `git` wrapper continues.
+
 ### 6.14 NWP-14 - Pasted Git URL without gh
 
 1. Start Horizon with `PATH` that has no `gh` program. Open **New workspace**

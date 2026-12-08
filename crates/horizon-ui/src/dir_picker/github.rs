@@ -74,10 +74,17 @@ impl GitHubRepoCache {
         self.status = Some(status);
     }
 
+    /// Stores the result of a repository list. Only a list that loaded starts
+    /// the cache period, so a failed list is tried again when the picker opens
+    /// the next time.
     pub fn record_list(&mut self, result: GhListResult) {
+        if result.is_ok() {
+            self.fetched_at = Some(Instant::now());
+            self.needs_refresh_after_clone = false;
+        } else {
+            self.fetched_at = None;
+        }
         self.list_result = Some(result);
-        self.fetched_at = Some(Instant::now());
-        self.needs_refresh_after_clone = false;
     }
 
     pub fn record_clone_completed(&mut self, destination: &Path) {
