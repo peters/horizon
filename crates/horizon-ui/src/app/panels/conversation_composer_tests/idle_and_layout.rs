@@ -6,7 +6,7 @@ use horizon_core::{PanelId, PanelKind};
 
 use super::{
     HorizonApp, IDLE_CLAUDE_TRANSCRIPT, QUESTION_SINGLE_FIXTURE, VIEWPORT, add_capturing_panel, app_with_flag, frame,
-    raw_input, run_app_frame_with_input, wait_for_doc,
+    raw_input, run_app_frame_with_input, wait_for_conversation, wait_for_doc,
 };
 
 /// Simulate `window_secs` of idle time by advancing `RawInput::time` to each
@@ -271,8 +271,6 @@ fn slash_command_and_model_control_emit_exact_pty_bytes() {
 
 #[test]
 fn model_switch_confirmation_and_panel_isolation_in_app() {
-    use std::time::Instant;
-
     use horizon_conversation::ModelInfo;
 
     const CLAUDE_WITH_BANNER: &[u8] = concat!(
@@ -290,25 +288,9 @@ fn model_switch_confirmation_and_panel_isolation_in_app() {
     .as_bytes();
 
     let wait_for_model = |ctx: &egui::Context, app: &mut HorizonApp, panel_id: PanelId, expected: Option<&str>| {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            let _ = frame(ctx, app, Vec::new());
-            let actual = app
-                .board
-                .panel(panel_id)
-                .expect("panel")
-                .conversation()
-                .model_info()
-                .map(ModelInfo::display_label);
-            if actual.as_deref() == expected {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "timed out waiting for model_info={expected:?}, got {actual:?}"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        let _ = wait_for_conversation(ctx, app, panel_id, &format!("model_info={expected:?}"), |conv| {
+            conv.model_info().map(ModelInfo::display_label).as_deref() == expected
+        });
     };
 
     let (_temp, ctx, mut app) = app_with_flag(true);
@@ -536,6 +518,7 @@ fn question_card_and_composer_growth_stay_at_tail_without_overlap() {
     assert!(conv.is_following_tail(), "must stay at tail when composer grows");
     assert!(conv.last_jump_to_live_rect().is_none(), "no Jump to live pill");
 
+    let prev_rev = app.board.panel(panel_id).expect("panel").conversation().revision();
     let q_bytes = QUESTION_SINGLE_FIXTURE.replace('\n', "\r\n");
     app.board
         .panel(panel_id)
@@ -543,7 +526,25 @@ fn question_card_and_composer_growth_stay_at_tail_without_overlap() {
         .terminal()
         .expect("terminal")
         .feed_static_bytes(q_bytes.as_bytes());
-    let _ = wait_for_doc(&ctx, &mut app, panel_id);
+    let _ = wait_for_conversation(
+        &ctx,
+        &mut app,
+        panel_id,
+        "conversation document with question card",
+        |conv| conv.current().is_some() && conv.revision() > prev_rev,
+    );
+    assert!(
+        horizon_core::active_question(
+            app.board
+                .panel(panel_id)
+                .expect("panel")
+                .conversation()
+                .current()
+                .as_deref()
+        )
+        .is_some(),
+        "question card must be active after feeding question fixture"
+    );
     for _ in 0..4 {
         let _ = frame(&ctx, &mut app, Vec::new());
     }
@@ -593,6 +594,7 @@ fn scrolled_up_conversation_does_not_jump_when_question_card_opens() {
         conv.scroll_offset_y()
     };
 
+    let prev_rev = app.board.panel(panel_id).expect("panel").conversation().revision();
     let q_bytes = QUESTION_SINGLE_FIXTURE.replace('\n', "\r\n");
     app.board
         .panel(panel_id)
@@ -600,7 +602,25 @@ fn scrolled_up_conversation_does_not_jump_when_question_card_opens() {
         .terminal()
         .expect("terminal")
         .feed_static_bytes(q_bytes.as_bytes());
-    let _ = wait_for_doc(&ctx, &mut app, panel_id);
+    let _ = wait_for_conversation(
+        &ctx,
+        &mut app,
+        panel_id,
+        "conversation document with question card",
+        |conv| conv.current().is_some() && conv.revision() > prev_rev,
+    );
+    assert!(
+        horizon_core::active_question(
+            app.board
+                .panel(panel_id)
+                .expect("panel")
+                .conversation()
+                .current()
+                .as_deref()
+        )
+        .is_some(),
+        "question card must be active after feeding question fixture"
+    );
     let _ = frame(&ctx, &mut app, vec![Event::Text("Line A\nLine B\nLine C".to_owned())]);
     for _ in 0..4 {
         let _ = frame(&ctx, &mut app, Vec::new());
