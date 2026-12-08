@@ -598,9 +598,10 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `embed.rs` render styled spans (`https`-only link filtering), syntax-colored
   unwrapped code blocks, horizontally scrollable tables, person bubbles, lists,
   quotes, tool runs, question cards, and embed placeholders via `EmbedPainter`.
-  `horizon-core::conversation_assets` and `horizon-core::picture` own root-confined
-  asset resolution, header-only dimension probing, bounded decoding, and the
-  off-UI-thread `ConversationImageWorker`. `examples/conversation_gallery.rs` provides
+  `horizon-core::conversation_assets` (`conversation_assets/mod.rs`, `resolve.rs`,
+  `worker.rs`, and `tests/`) and `horizon-core::picture` own component-by-component
+  root-confined asset resolution, header-only dimension probing, bounded decoding,
+  and the off-UI-thread `ConversationImageWorker`. `examples/conversation_gallery.rs` provides
   a standalone gallery and 4,096-block benchmark harness.
 
 - `app::settings::remote_browsers` (`remote_browsers/mod.rs`, `providers.rs`,

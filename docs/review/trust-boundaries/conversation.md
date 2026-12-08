@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets.rs,crates/horizon-core/src/picture.rs"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -136,7 +136,7 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
 
 ## Untrusted: local file paths and image bytes for embeds
 
-`crates/horizon-core/src/conversation_assets.rs` and
+`crates/horizon-core/src/conversation_assets/` and
 `crates/horizon-core/src/picture.rs` resolve and decode local files named by
 `Embed::asset`. Because an agent can print arbitrary paths or write malformed
 image files, every asset reference and every file byte is untrusted input.
@@ -148,10 +148,11 @@ image files, every asset reference and every file byte is untrusted input.
   (`http://`, `https://`, `file://`, `data:`, and other `scheme:` prefixes) and
   network/UNC paths (`//`, `\\`) before touching the filesystem.
 - **Root confinement, agent-sent files, symlink safety, and no existence
-  oracle.** `resolve_asset` accepts a file only when it matches one of the
-  panel's allowed sources:
-  1. `panel_cwd`, explicit `attached_files`, or `agent_output_dirs` (canonical
-     target stays inside the canonical root).
+  oracle.** `resolve_asset` and `open_resolved_asset` accept a file only when it
+  matches one of the panel's allowed sources:
+  1. `panel_cwd`, explicit `attached_files`, or `agent_output_dirs` (confined
+     within the canonical directory root or, for an attached file, its canonical
+     parent directory).
   2. `agent_sent_files` (files the agent sent in this conversation): a path is
      allowed only when it appeared in an explicit sent-file marker in a
      non-code, non-quote AGENT block of this panel's own conversation (never
@@ -163,26 +164,44 @@ image files, every asset reference and every file byte is untrusted input.
      picture in that panel and for **Open**; it never sends the file anywhere,
      and no other file kind is read (only its metadata for the Unknown kind
      row).
-  Lexical normalization rejects paths outside the allowed sources before
-  touching the filesystem, and canonicalizing both root/parent and target
-  blocks `..` traversal and symlinks (including dangling symlinks) escaping
-  their root or canonical parent. Any path outside the allowed sources returns
-  the same `Refused` state (`"File refused"`) whether or not a file exists at
-  that path, so embed errors never reveal whether files outside the allowed
-  sources exist.
-- **Regular files only.** `resolve_asset` inspects symlink metadata before
-  opening and refuses directories, FIFOs, sockets, and device files without
-  blocking. Control and bidi/invisible format characters are rejected.
+  Every allowed source resolves the path component by component starting from
+  the canonical allowed directory using relative `openat`/`statat`/`readlinkat`
+  calls with `O_NOFOLLOW` on Unix (and equivalent component-by-component
+  `symlink_metadata` + `read_link` steps on other platforms). The resolver
+  decides inside-source membership from data inside the source only and never
+  touches any path outside the source:
+  - Any path that does not start inside an allowed source, any `..` step that
+    leaves the source, any symlink with an absolute target or a relative target
+    that leaves the source, and any symlink chain above `MAX_SYMLINK_HOPS` (16)
+    returns `Refused` (`"File refused"`) immediately before any outside
+    filesystem call.
+  - `Missing` (`"Missing file"`) is returned only when every existing component
+    stays inside the allowed source, the remaining path stays inside the source,
+    and the next component does not exist inside it.
+  - Permission denied, not a directory, name too long, symlink loops, special
+    files, and handle verification mismatches all map to `Refused`
+    (`"File refused"`). Thus, any path outside the allowed sources produces the
+    same `Refused` state and label whether or not a file exists at that path.
+- **Regular files only and TOCTOU verification.** `open_resolved_asset` checks
+  symlink metadata before opening, refuses directories, FIFOs, sockets, and
+  device files without blocking (`O_NONBLOCK` + `O_NOFOLLOW`), opens the final
+  file through the same confined walk, and verifies handle metadata (`fstat`
+  device and inode match and regular-file type) before reading. Control and
+  bidi/invisible format characters are rejected.
 - **Hard size and decompression-bomb caps.** Files above
-  `MAX_CONVERSATION_ASSET_BYTES` (20 MiB) are refused before reading. Header
-  probes and decodes in `horizon_core::picture` enforce `MAX_PICTURE_SIDE`
-  (16,384 px), `MAX_PICTURE_PIXELS` (64M pixels), and `MAX_DECODE_BYTES`
-  (768 MiB) across PNG, JPEG, GIF (first frame), WebP, and BMP, and downscale
-  decoded RGBA pixels to at most the target panel width at the current scale.
-- **Off-UI-thread bounded work.** `ConversationImageWorker` runs all file I/O
-  and decoding on one background thread with a bounded queue
+  `MAX_CONVERSATION_ASSET_BYTES` (20 MiB) are refused before reading and checked
+  again on the opened handle. Header probes and decodes in
+  `horizon_core::picture` enforce `MAX_PICTURE_SIDE` (16,384 px),
+  `MAX_PICTURE_PIXELS` (64M pixels), and `MAX_DECODE_BYTES` (768 MiB) across
+  PNG, JPEG, GIF (first frame), WebP, and BMP, and downscale decoded RGBA pixels
+  to at most the target panel width at the current scale.
+- **Off-UI-thread bounded work and prompt stop.** `ConversationImageWorker` runs
+  all file I/O and decoding on one background thread with a bounded queue
   (`MAX_PENDING_IMAGE_REQUESTS = 32`) and cooperative cancellation when a block
-  leaves view.
+  leaves view. Dropping the worker sets the stop flag, drains queued jobs
+  without running them, wakes the worker, and returns immediately without
+  waiting for an in-flight decode. The stop flag is checked between jobs and
+  inside bounded file reads and decode stages.
 
 ## What the asset resolver and image loader do not guarantee
 

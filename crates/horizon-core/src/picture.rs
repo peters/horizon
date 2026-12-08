@@ -69,6 +69,16 @@ fn decode_limits() -> Limits {
 /// and [`PictureError::Unreadable`] when the header cannot be read or parsed.
 pub fn probe_dimensions_from_file(path: &Path, max_file_bytes: u64) -> Result<[u32; 2], PictureError> {
     let file = File::open(path).map_err(|_| PictureError::Unreadable)?;
+    probe_dimensions_from_opened_file(file, max_file_bytes)
+}
+
+/// Read only the header of an already-opened regular picture file to determine its
+/// intrinsic pixel dimensions without reopening the path.
+///
+/// # Errors
+/// [`PictureError::TooLarge`] when the file size or declared dimensions exceed the caps,
+/// and [`PictureError::Unreadable`] when the header cannot be read or parsed.
+pub fn probe_dimensions_from_opened_file(file: File, max_file_bytes: u64) -> Result<[u32; 2], PictureError> {
     let meta = file.metadata().map_err(|_| PictureError::Unreadable)?;
     if !meta.file_type().is_file() {
         return Err(PictureError::Unreadable);
@@ -98,6 +108,32 @@ pub fn decode_preview_from_file(
     max_file_bytes: u64,
 ) -> Result<PreviewPicture, PictureError> {
     let file = File::open(path).map_err(|_| PictureError::Unreadable)?;
+    decode_preview_from_opened_file(file, max_side, max_file_bytes)
+}
+
+/// Read an already-opened regular picture file and decode it through [`decode_preview`]
+/// without reopening the path.
+///
+/// # Errors
+/// [`PictureError::TooLarge`] when the file exceeds `max_file_bytes` or the image dimensions
+/// exceed preview limits, and [`PictureError::Unreadable`] for any I/O or decode failure.
+pub fn decode_preview_from_opened_file(
+    file: File,
+    max_side: u32,
+    max_file_bytes: u64,
+) -> Result<PreviewPicture, PictureError> {
+    decode_preview_from_opened_file_cancellable(file, max_side, max_file_bytes, || false)
+}
+
+pub(crate) fn decode_preview_from_opened_file_cancellable(
+    file: File,
+    max_side: u32,
+    max_file_bytes: u64,
+    is_cancelled: impl Fn() -> bool,
+) -> Result<PreviewPicture, PictureError> {
+    if is_cancelled() {
+        return Err(PictureError::Unreadable);
+    }
     let meta = file.metadata().map_err(|_| PictureError::Unreadable)?;
     if !meta.file_type().is_file() {
         return Err(PictureError::Unreadable);
@@ -107,13 +143,22 @@ pub fn decode_preview_from_file(
     }
     let cap = usize::try_from(meta.len().min(max_file_bytes)).unwrap_or(0);
     let mut bytes = Vec::with_capacity(cap);
-    file.take(max_file_bytes.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|_| PictureError::Unreadable)?;
-    if (bytes.len() as u64) > max_file_bytes {
-        return Err(PictureError::TooLarge);
+    let mut limited = file.take(max_file_bytes.saturating_add(1));
+    let mut chunk = [0u8; 16 * 1024];
+    loop {
+        if is_cancelled() {
+            return Err(PictureError::Unreadable);
+        }
+        let read = limited.read(&mut chunk).map_err(|_| PictureError::Unreadable)?;
+        if read == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk[..read]);
+        if (bytes.len() as u64) > max_file_bytes {
+            return Err(PictureError::TooLarge);
+        }
     }
-    decode_preview(&bytes, max_side)
+    decode_preview_cancellable(&bytes, max_side, &is_cancelled)
 }
 
 /// Decode a PNG, JPEG, GIF (first frame), WebP or BMP picture. The result is at most
@@ -123,6 +168,17 @@ pub fn decode_preview_from_file(
 /// [`PictureError::TooLarge`] when the picture is above the side, pixel count, or memory limit,
 /// and [`PictureError::Unreadable`] for each other decode failure.
 pub fn decode_preview(bytes: &[u8], max_side: u32) -> Result<PreviewPicture, PictureError> {
+    decode_preview_cancellable(bytes, max_side, &|| false)
+}
+
+fn decode_preview_cancellable(
+    bytes: &[u8],
+    max_side: u32,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<PreviewPicture, PictureError> {
+    if is_cancelled() {
+        return Err(PictureError::Unreadable);
+    }
     let mut probe = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|_| PictureError::Unreadable)?;
@@ -132,6 +188,9 @@ pub fn decode_preview(bytes: &[u8], max_side: u32) -> Result<PreviewPicture, Pic
         _ => PictureError::Unreadable,
     })?;
     let _ = validate_dimensions(header_w, header_h)?;
+    if is_cancelled() {
+        return Err(PictureError::Unreadable);
+    }
 
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -142,12 +201,18 @@ pub fn decode_preview(bytes: &[u8], max_side: u32) -> Result<PreviewPicture, Pic
         _ => PictureError::Unreadable,
     })?;
     let file_size = validate_dimensions(picture.width(), picture.height())?;
+    if is_cancelled() {
+        return Err(PictureError::Unreadable);
+    }
     let max_side = max_side.max(1);
     let picture = if file_size.iter().any(|side| *side > max_side) {
         picture.resize(max_side, max_side, FilterType::Triangle)
     } else {
         picture
     };
+    if is_cancelled() {
+        return Err(PictureError::Unreadable);
+    }
     let rgba = picture.into_rgba8();
     Ok(PreviewPicture {
         file_size,

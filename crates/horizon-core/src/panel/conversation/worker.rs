@@ -249,6 +249,10 @@ fn worker_loop(shared: &WorkerShared) {
         };
         let doc = Arc::new(built);
 
+        if shared.lock().shutdown {
+            return;
+        }
+
         let delivered = req
             .reply_tx
             .send(BuildOutcome {
