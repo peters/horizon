@@ -1,0 +1,389 @@
+use std::collections::HashSet;
+
+use horizon_conversation::{DocumentLimits, InlineStyle, is_allowed_link_target};
+use prost::Message as _;
+
+use super::{MAX_CONVERSATION_FULL_CHUNKS, MAX_CONVERSATION_MESSAGE_BYTES};
+use crate::{
+    ConversationBlock, ConversationBlockKind, ConversationCodeToken, ConversationDelta, ConversationEmbed,
+    ConversationFallback, ConversationFallbackReason, ConversationFull, ConversationInline, ConversationListItem,
+    ConversationNode, ConversationNodeKind, ConversationQuestion, ConversationResync, ConversationStatusLine,
+    ConversationSubscribe, ConversationTableCell, ConversationTableRow, ConversationTokenClass, ConversationToolCall,
+    ConversationUnsubscribe, ProtocolValidationError, validate_sync_id,
+};
+
+use ProtocolValidationError as VErr;
+
+type VResult<T = ()> = Result<T, ProtocolValidationError>;
+
+fn ensure(cond: bool, err: VErr) -> VResult {
+    cond.then_some(()).ok_or(err)
+}
+
+fn check_count(len: usize, max: usize, field: &'static str) -> VResult {
+    ensure(len <= max, VErr::CountExceeded(field, len, max))
+}
+
+fn check_bytes(value: &str, max: usize, field: &'static str) -> VResult {
+    ensure(value.len() <= max, VErr::FieldTooLong(field, max))
+}
+
+fn validate_panel_ids(node_id: &str, panel_id: &str, ctx: &'static str) -> VResult {
+    validate_sync_id(node_id, ctx)?;
+    validate_sync_id(panel_id, ctx)
+}
+
+/// # Errors
+/// Returns [`ProtocolValidationError`] when panel identifiers are invalid.
+pub fn sanitize_conversation_subscribe(msg: ConversationSubscribe) -> VResult<ConversationSubscribe> {
+    validate_panel_ids(&msg.node_id, &msg.panel_id, "conversation_subscribe")?;
+    Ok(msg)
+}
+
+/// # Errors
+/// Returns [`ProtocolValidationError`] when panel identifiers are invalid.
+pub fn sanitize_conversation_unsubscribe(msg: ConversationUnsubscribe) -> VResult<ConversationUnsubscribe> {
+    validate_panel_ids(&msg.node_id, &msg.panel_id, "conversation_unsubscribe")?;
+    Ok(msg)
+}
+
+/// # Errors
+/// Returns [`ProtocolValidationError`] when panel identifiers are invalid.
+pub fn sanitize_conversation_resync(msg: ConversationResync) -> VResult<ConversationResync> {
+    validate_panel_ids(&msg.node_id, &msg.panel_id, "conversation_resync")?;
+    Ok(msg)
+}
+
+/// # Errors
+/// Returns [`ProtocolValidationError`] when panel identifiers are invalid or `reason` is unspecified.
+pub fn sanitize_conversation_fallback(msg: ConversationFallback) -> VResult<ConversationFallback> {
+    validate_panel_ids(&msg.node_id, &msg.panel_id, "conversation_fallback")?;
+    let reason = ConversationFallbackReason::try_from(msg.reason).unwrap_or(ConversationFallbackReason::Unspecified);
+    ensure(
+        reason != ConversationFallbackReason::Unspecified,
+        VErr::InvalidPayload("conversation_fallback.reason"),
+    )?;
+    Ok(msg)
+}
+
+/// # Errors
+/// Returns [`ProtocolValidationError`] when identifiers, chunk bounds, message size, or document limits fail.
+pub fn sanitize_conversation_full(mut msg: ConversationFull) -> VResult<ConversationFull> {
+    validate_panel_ids(&msg.node_id, &msg.panel_id, "conversation_full")?;
+    ensure(
+        msg.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES,
+        VErr::FieldTooLong("conversation_full", MAX_CONVERSATION_MESSAGE_BYTES),
+    )?;
+    ensure(msg.revision > 0, VErr::InvalidPayload("conversation_full.revision"))?;
+    ensure(
+        (1..=MAX_CONVERSATION_FULL_CHUNKS).contains(&msg.chunk_count),
+        VErr::InvalidPayload("conversation_full.chunk_count"),
+    )?;
+    ensure(
+        msg.chunk_index < msg.chunk_count,
+        VErr::InvalidPayload("conversation_full.chunk_index"),
+    )?;
+    if let Some(status) = &msg.status {
+        validate_status(status)?;
+    }
+    sanitize_blocks(&mut msg.blocks, "conversation_full.blocks")?;
+    Ok(msg)
+}
+
+/// # Errors
+/// Returns [`ProtocolValidationError`] when identifiers, revision order, message size, or document limits fail.
+pub fn sanitize_conversation_delta(mut msg: ConversationDelta) -> VResult<ConversationDelta> {
+    validate_panel_ids(&msg.node_id, &msg.panel_id, "conversation_delta")?;
+    ensure(
+        msg.encoded_len() <= MAX_CONVERSATION_MESSAGE_BYTES,
+        VErr::FieldTooLong("conversation_delta", MAX_CONVERSATION_MESSAGE_BYTES),
+    )?;
+    ensure(
+        msg.base_revision > 0 && msg.revision > msg.base_revision,
+        VErr::InvalidPayload("conversation_delta.revision"),
+    )?;
+    check_count(
+        msg.removed_block_ids.len(),
+        DocumentLimits::MAX_BLOCKS,
+        "conversation_delta.removed_block_ids",
+    )?;
+    let mut seen_removed = HashSet::with_capacity(msg.removed_block_ids.len());
+    for &id in &msg.removed_block_ids {
+        ensure(
+            seen_removed.insert(id),
+            VErr::IdentityConflict("conversation_delta.removed_block_ids"),
+        )?;
+    }
+    if let Some(status) = &msg.status {
+        validate_status(status)?;
+    }
+    sanitize_blocks(&mut msg.upsert_blocks, "conversation_delta.upsert_blocks")?;
+    Ok(msg)
+}
+
+fn validate_status(status: &ConversationStatusLine) -> VResult {
+    check_bytes(&status.text, DocumentLimits::MAX_STATUS_BYTES, "conversation.status")
+}
+
+fn sanitize_blocks(blocks: &mut [ConversationBlock], field: &'static str) -> VResult {
+    check_count(blocks.len(), DocumentLimits::MAX_BLOCKS, field)?;
+    let mut seen_ids = HashSet::with_capacity(blocks.len());
+    let mut total_embeds = 0usize;
+    for block in blocks {
+        ensure(seen_ids.insert(block.id), VErr::IdentityConflict(field))?;
+        let block_embeds = sanitize_block(block)?;
+        total_embeds = total_embeds.saturating_add(block_embeds);
+        check_count(
+            total_embeds,
+            DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+            "conversation.embeds_per_document",
+        )?;
+    }
+    Ok(())
+}
+
+fn sanitize_block(block: &mut ConversationBlock) -> VResult<usize> {
+    let kind = ConversationBlockKind::try_from(block.kind).unwrap_or(ConversationBlockKind::Unspecified);
+    match kind {
+        ConversationBlockKind::Person | ConversationBlockKind::Agent => {
+            ensure(
+                block.tool_calls.is_empty() && block.question.is_none(),
+                VErr::InvalidPayload("conversation_block.unused_fields"),
+            )?;
+            let mut block_embeds = 0usize;
+            sanitize_nodes(&mut block.nodes, 0, &mut block_embeds)?;
+            Ok(block_embeds)
+        }
+        ConversationBlockKind::ToolRun => {
+            ensure(
+                block.nodes.is_empty() && block.question.is_none(),
+                VErr::InvalidPayload("conversation_block.unused_fields"),
+            )?;
+            validate_tool_calls(&block.tool_calls)?;
+            Ok(0)
+        }
+        ConversationBlockKind::Question => {
+            ensure(
+                block.nodes.is_empty() && block.tool_calls.is_empty(),
+                VErr::InvalidPayload("conversation_block.unused_fields"),
+            )?;
+            let Some(question) = &block.question else {
+                return Err(VErr::InvalidPayload("conversation_block.question"));
+            };
+            validate_question(question)?;
+            Ok(0)
+        }
+        ConversationBlockKind::Unspecified => Err(VErr::InvalidPayload("conversation_block.kind")),
+    }
+}
+
+fn validate_tool_calls(calls: &[ConversationToolCall]) -> VResult {
+    check_count(
+        calls.len(),
+        DocumentLimits::MAX_TOOL_CALLS_PER_RUN,
+        "conversation.tool_calls",
+    )?;
+    for call in calls {
+        check_bytes(&call.name, DocumentLimits::MAX_TEXT_BYTES, "tool_call.name")?;
+        check_bytes(&call.argument, DocumentLimits::MAX_TEXT_BYTES, "tool_call.argument")?;
+        check_count(
+            call.preview.len(),
+            DocumentLimits::MAX_TOOL_PREVIEW_LINES,
+            "tool_call.preview",
+        )?;
+        for line in &call.preview {
+            check_bytes(line, DocumentLimits::MAX_TEXT_BYTES, "tool_call.preview_line")?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_question(question: &ConversationQuestion) -> VResult {
+    check_bytes(&question.title, DocumentLimits::MAX_TEXT_BYTES, "question.title")?;
+    if let Some(prompt) = &question.prompt {
+        check_bytes(prompt, DocumentLimits::MAX_TEXT_BYTES, "question.prompt")?;
+    }
+    check_count(
+        question.options.len(),
+        DocumentLimits::MAX_QUESTION_OPTIONS,
+        "question.options",
+    )?;
+    for opt in &question.options {
+        check_bytes(&opt.label, DocumentLimits::MAX_TEXT_BYTES, "question.option.label")?;
+        if let Some(desc) = &opt.description {
+            check_bytes(desc, DocumentLimits::MAX_TEXT_BYTES, "question.option.description")?;
+        }
+    }
+    check_count(question.tabs.len(), DocumentLimits::MAX_QUESTION_TABS, "question.tabs")?;
+    for tab in &question.tabs {
+        check_bytes(&tab.title, DocumentLimits::MAX_TEXT_BYTES, "question.tab.title")?;
+    }
+    check_count(
+        question.review.len(),
+        DocumentLimits::MAX_QUESTION_REVIEW_ANSWERS,
+        "question.review",
+    )?;
+    for item in &question.review {
+        check_bytes(
+            &item.question,
+            DocumentLimits::MAX_TEXT_BYTES,
+            "question.review.question",
+        )?;
+        check_bytes(&item.answer, DocumentLimits::MAX_TEXT_BYTES, "question.review.answer")?;
+    }
+    Ok(())
+}
+
+fn sanitize_nodes(nodes: &mut [ConversationNode], depth: usize, block_embeds: &mut usize) -> VResult {
+    ensure(
+        depth <= DocumentLimits::MAX_NESTING_DEPTH,
+        VErr::CountExceeded("conversation.nesting_depth", depth, DocumentLimits::MAX_NESTING_DEPTH),
+    )?;
+    check_count(
+        nodes.len(),
+        DocumentLimits::MAX_NODES_PER_CONTAINER,
+        "conversation.nodes",
+    )?;
+    for node in nodes {
+        sanitize_node(node, depth, block_embeds)?;
+    }
+    Ok(())
+}
+
+fn has_unused_fields_for(node: &ConversationNode, kind: ConversationNodeKind) -> bool {
+    let inlines_ok = matches!(kind, ConversationNodeKind::Paragraph | ConversationNodeKind::Heading);
+    let heading_ok = kind == ConversationNodeKind::Heading;
+    let list_ok = kind == ConversationNodeKind::List;
+    let quote_ok = kind == ConversationNodeKind::Quote;
+    let code_ok = kind == ConversationNodeKind::Code;
+    let table_ok = kind == ConversationNodeKind::Table;
+    let embed_ok = kind == ConversationNodeKind::Embed;
+
+    (!inlines_ok && !node.inlines.is_empty())
+        || (!heading_ok && node.heading_level != 0)
+        || (!list_ok && (node.list_ordered || node.list_start != 0 || !node.list_items.is_empty()))
+        || (!quote_ok && !node.quote_children.is_empty())
+        || (!code_ok && (node.code_language.is_some() || !node.code_text.is_empty() || !node.code_tokens.is_empty()))
+        || (!table_ok && (!node.table_head.is_empty() || !node.table_rows.is_empty()))
+        || (!embed_ok && node.embed.is_some())
+}
+
+fn sanitize_node(node: &mut ConversationNode, depth: usize, block_embeds: &mut usize) -> VResult {
+    let kind = ConversationNodeKind::try_from(node.kind).unwrap_or(ConversationNodeKind::Unspecified);
+    ensure(
+        kind != ConversationNodeKind::Unspecified,
+        VErr::InvalidPayload("conversation_node.kind"),
+    )?;
+    ensure(
+        !has_unused_fields_for(node, kind),
+        VErr::InvalidPayload("conversation_node.unused_fields"),
+    )?;
+    match kind {
+        ConversationNodeKind::Paragraph => sanitize_inlines(&mut node.inlines),
+        ConversationNodeKind::Heading => {
+            let min = u32::from(DocumentLimits::MIN_HEADING_LEVEL);
+            let max = u32::from(DocumentLimits::MAX_HEADING_LEVEL);
+            ensure(
+                (min..=max).contains(&node.heading_level),
+                VErr::InvalidPayload("conversation_node.heading_level"),
+            )?;
+            sanitize_inlines(&mut node.inlines)
+        }
+        ConversationNodeKind::List => sanitize_list_items(&mut node.list_items, depth, block_embeds),
+        ConversationNodeKind::Quote => sanitize_nodes(&mut node.quote_children, depth + 1, block_embeds),
+        ConversationNodeKind::Code => validate_code(node.code_language.as_deref(), &node.code_text, &node.code_tokens),
+        ConversationNodeKind::Table => sanitize_table(&mut node.table_head, &mut node.table_rows),
+        ConversationNodeKind::Embed => {
+            *block_embeds = block_embeds.saturating_add(1);
+            check_count(
+                *block_embeds,
+                DocumentLimits::MAX_EMBEDS_PER_BLOCK,
+                "conversation.embeds_per_block",
+            )?;
+            let Some(embed) = &node.embed else {
+                return Err(VErr::InvalidPayload("conversation_node.embed"));
+            };
+            validate_embed(embed)
+        }
+        ConversationNodeKind::Unspecified => Err(VErr::InvalidPayload("conversation_node.kind")),
+    }
+}
+
+fn sanitize_list_items(items: &mut [ConversationListItem], depth: usize, block_embeds: &mut usize) -> VResult {
+    check_count(
+        items.len(),
+        DocumentLimits::MAX_NODES_PER_CONTAINER,
+        "conversation.list_items",
+    )?;
+    for item in items {
+        sanitize_nodes(&mut item.nodes, depth + 1, block_embeds)?;
+    }
+    Ok(())
+}
+
+fn sanitize_inlines(inlines: &mut [ConversationInline]) -> VResult {
+    check_count(
+        inlines.len(),
+        DocumentLimits::MAX_INLINES_PER_SPAN,
+        "conversation.inlines",
+    )?;
+    for inline in inlines {
+        check_bytes(&inline.text, DocumentLimits::MAX_TEXT_BYTES, "inline.text")?;
+        let raw_bits = u8::try_from(inline.style_bits & 0xFF).unwrap_or(0);
+        inline.style_bits = u32::from(InlineStyle::from_bits_truncate(raw_bits).bits());
+        if let Some(link) = &inline.link {
+            check_bytes(link, DocumentLimits::MAX_TEXT_BYTES, "inline.link")?;
+            ensure(
+                is_allowed_link_target(link),
+                VErr::InvalidPayload("conversation_inline.link"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_code(language: Option<&str>, text: &str, tokens: &[ConversationCodeToken]) -> VResult {
+    if let Some(lang) = language {
+        check_bytes(lang, DocumentLimits::MAX_ASSET_REF_BYTES, "code.language")?;
+    }
+    check_bytes(text, DocumentLimits::MAX_TEXT_BYTES, "code.text")?;
+    check_count(tokens.len(), DocumentLimits::MAX_CODE_TOKENS, "code.tokens")?;
+    for tok in tokens {
+        let cls = ConversationTokenClass::try_from(tok.token_class).unwrap_or(ConversationTokenClass::Unspecified);
+        ensure(
+            cls != ConversationTokenClass::Unspecified,
+            VErr::InvalidPayload("code.token_class"),
+        )?;
+        let start = usize::try_from(tok.start).unwrap_or(usize::MAX);
+        let end = usize::try_from(tok.end).unwrap_or(usize::MAX);
+        let valid_range =
+            start <= end && end <= text.len() && text.is_char_boundary(start) && text.is_char_boundary(end);
+        ensure(valid_range, VErr::InvalidPayload("code.token_range"))?;
+    }
+    Ok(())
+}
+
+fn sanitize_table(head: &mut [ConversationTableCell], rows: &mut [ConversationTableRow]) -> VResult {
+    check_count(head.len(), DocumentLimits::MAX_TABLE_COLUMNS, "table.head")?;
+    for cell in head {
+        sanitize_inlines(&mut cell.inlines)?;
+    }
+    check_count(rows.len(), DocumentLimits::MAX_TABLE_ROWS, "table.rows")?;
+    for row in rows {
+        check_count(row.cells.len(), DocumentLimits::MAX_TABLE_COLUMNS, "table.row.cells")?;
+        for cell in &mut row.cells {
+            sanitize_inlines(&mut cell.inlines)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_embed(embed: &ConversationEmbed) -> VResult {
+    if embed.is_image {
+        ensure(embed.other_kind.is_empty(), VErr::InvalidPayload("embed.other_kind"))?;
+    } else {
+        check_bytes(&embed.other_kind, DocumentLimits::MAX_ASSET_REF_BYTES, "embed.kind")?;
+    }
+    check_bytes(&embed.asset, DocumentLimits::MAX_ASSET_REF_BYTES, "embed.asset")?;
+    check_bytes(&embed.fallback, DocumentLimits::MAX_TEXT_BYTES, "embed.fallback")
+}

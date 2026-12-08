@@ -17,6 +17,7 @@ mod agent_model;
 mod board_action_rules;
 mod brief;
 mod browser;
+mod conversation;
 mod device;
 mod folder_list;
 mod input_modes;
@@ -45,6 +46,7 @@ pub use self::agent_model::*;
 pub use self::board_action_rules::*;
 pub use self::brief::*;
 pub use self::browser::*;
+pub use self::conversation::*;
 pub use self::device::*;
 pub use self::folder_list::*;
 pub use self::input_modes::*;
@@ -69,6 +71,8 @@ pub const CAPABILITY_BROWSER_ENGINE_V1: &str = "browser-engine-v1";
 pub const CAPABILITY_BROWSER_FRAMES_V1: &str = "browser-frames-v1";
 pub const CAPABILITY_BROWSER_VIDEO_V1: &str = "browser-video-v1";
 pub const CAPABILITY_BROWSER_HOST_REF_V1: &str = "browser-host-ref-v1";
+/// A home workstation sends structured conversation documents and deltas for subscribed agent panels.
+pub const CAPABILITY_CONVERSATION_V1: &str = "conversation-v1";
 pub const CAPABILITY_DEVICE_FRAMES_V1: &str = "device-frames-v1";
 pub const CAPABILITY_DEVICE_VIDEO_V1: &str = "device-video-v1";
 /// The hub lets an authenticated away device revoke its own pairing with `DeviceSelfRevoke`.

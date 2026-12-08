@@ -365,3 +365,26 @@ The capability `panel-file-discard-v1` adds `PanelFileDiscard` (field `46`) and 
   subscriber's H.264 decoder must treat every relayed byte as untrusted input.
 - **Same-user local processes share OS privileges.** This library cannot isolate
   memory from another process of the same operating-system user.
+
+## Conversation stream (`conversation-v1`)
+
+`crates/horizon-sync-protocol/src/conversation/` defines wire validation and
+conversions for `ConversationSubscribe` (field `90`), `ConversationUnsubscribe`
+(field `91`), `ConversationResync` (field `92`), `ConversationFull` (field `93`),
+`ConversationDelta` (field `94`), and `ConversationFallback` (field `95`) under
+protocol version `2` capability `conversation-v1`.
+
+- **Shared bounds from one source.** Every structural document limit comes
+  directly from `horizon_conversation::DocumentLimits` and link validation calls
+  `horizon_conversation::is_allowed_link_target` with no copied literals.
+- **Per-frame size and chunking caps.** `ConversationFull` and
+  `ConversationDelta` are bounded at `MAX_CONVERSATION_MESSAGE_BYTES`
+  (`524_288` bytes) inside `MAX_FRAME_BYTES` (`1 MiB`), and chunked full
+  documents are capped at `MAX_CONVERSATION_FULL_CHUNKS` (`16`).
+- **Strict receive validation.** Receive validation rejects invalid identifiers,
+  `revision == 0`, `base_revision == 0`, `revision <= base_revision`, invalid
+  chunk indices, duplicate block or removed IDs, unused fields on block or node
+  variants, out-of-range heading levels, out-of-bounds or mid-UTF-8 code token
+  ranges, disallowed link targets, excess embeds, excess nesting depth, and
+  unspecified enum values with typed `ProtocolValidationError` values. Unknown
+  inline style bits are truncated to known `InlineStyle` flags.
