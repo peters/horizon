@@ -85,7 +85,22 @@ fn render_overlay_texts_in(ctx: &egui::Context, app: &mut HorizonApp, panel_id: 
     let output = ctx
         .run_ui(egui::RawInput::default(), |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                app.paint_sync_panel_overlays(ui, panel_id, panel_rect, head, head.close_rect.min.x - 8.0);
+                let mirror_input = app.prepare_mirror_head_input(ui, panel_id);
+                let layout = crate::app::panel_chrome::HeadLayout::compute(
+                    head,
+                    crate::app::panel_chrome::HeadLayoutInput {
+                        has_workspace_accent: false,
+                        attention: horizon_core::Attention::Idle,
+                        ssh_label_width: None,
+                        session_id_width: None,
+                        history_width: None,
+                        show_cast: false,
+                        row2_tabs_right: 0.0,
+                        mirror: mirror_input,
+                        static_widths: crate::app::panel_chrome::StaticLabelWidths::approx_default(),
+                    },
+                );
+                app.paint_sync_panel_overlays(ui, panel_id, panel_rect, head, layout.mirror);
             });
         })
         .discard_textures();
@@ -327,16 +342,21 @@ fn away_linked_titlebar_pills_render_for_owned_and_owning_mirrors() {
 
     let br_texts = render_overlay_texts(&mut app, a_br2);
     assert!(
-        br_texts.iter().any(|t| t == "← Claude"),
-        "expected owner pill on browser mirror, got {br_texts:?}"
+        br_texts.iter().any(|t| t == "Claude"),
+        "expected owner link word on browser mirror, got {br_texts:?}"
     );
     let agent1_texts = render_overlay_texts(&mut app, a_agent1);
     assert!(
-        agent1_texts.iter().any(|t| t == "→ 2 linked"),
-        "expected multi-link pill on agent mirror, got {agent1_texts:?}"
+        agent1_texts.iter().any(|t| t == "2 linked"),
+        "expected multi-link word on agent mirror, got {agent1_texts:?}"
     );
     let b_agent_texts = render_overlay_texts(&mut app, b_agent1);
-    assert!(!b_agent_texts.iter().any(|t| t.starts_with('←') || t.starts_with('→')));
+    assert!(
+        !b_agent_texts
+            .iter()
+            .any(|t| t == "Claude" || t == "Docs" || t.ends_with("linked")),
+        "unlinked mirror should not paint linked text, got {b_agent_texts:?}"
+    );
 
     sum.board_rev = 2;
     sum.panels[2].owner_panel_id = "p-agent-2".into();
@@ -344,8 +364,8 @@ fn away_linked_titlebar_pills_render_for_owned_and_owning_mirrors() {
     assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
     let agent2_texts = render_overlay_texts(&mut app, a_agent2);
     assert!(
-        agent2_texts.iter().any(|t| t == "→ Docs"),
-        "expected single-link pill on agent-2 mirror, got {agent2_texts:?}"
+        agent2_texts.iter().any(|t| t == "Docs"),
+        "expected single-link word on agent-2 mirror, got {agent2_texts:?}"
     );
 }
 

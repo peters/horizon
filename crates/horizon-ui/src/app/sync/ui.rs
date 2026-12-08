@@ -10,8 +10,8 @@ pub(super) mod toolbar;
 use std::time::Instant;
 
 use egui::{
-    Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Frame, Id, Margin, Order, Pos2, Rect, RichText, Sense,
-    Stroke, StrokeKind, Ui, Vec2,
+    Align2, Color32, Context, CornerRadius, CursorIcon, Frame, Id, Margin, Order, Rect, RichText, Sense, Stroke, Ui,
+    Vec2,
 };
 use horizon_core::sync::{SyncDeviceRole, SyncMode};
 use horizon_core::{Config, PanelId, SyncConfig};
@@ -22,6 +22,10 @@ pub(in crate::app) use self::toolbar::{
     SIMULATED_LINK_REDRAW, ToolbarSyncSlots, format_simulated_link_remaining, reserve_toolbar_sync_slots_with_sim,
 };
 use super::{CtrlOp, NOTICE_TTL, SUMMARY_POLL, SyncController};
+use crate::app::panel_chrome::{
+    HeadToolStyle, MirrorItemSlot, TOOL_PAD_X, TOOL_PASSIVE_PAD_X, head_tool_word_color, paint_device_glyph,
+    paint_fit_glyph, paint_head_tool, paint_head_tool_truncated,
+};
 use crate::app::{HorizonApp, TOOLBAR_HEIGHT, util};
 use crate::theme;
 
@@ -166,6 +170,10 @@ pub(super) struct SyncStatusInput<'a> {
     pub error: Option<&'a str>,
 }
 
+pub(super) fn origin_display_text(chip_text: &str) -> &str {
+    chip_text.strip_prefix("On ").unwrap_or(chip_text)
+}
+
 pub(super) fn sync_state_color(state: SyncVisualState) -> Color32 {
     match state {
         SyncVisualState::Connecting => theme::PALETTE_YELLOW(),
@@ -200,64 +208,53 @@ impl HorizonApp {
         ui: &mut Ui,
         id: PanelId,
         row1: Rect,
-        right_edge: f32,
-    ) -> Option<Rect> {
-        let (_, chip_text, online) = self.sync.origins.get(&id).cloned()?;
-        let right = right_edge;
-        let tint = [theme::FG_DIM(), theme::PALETTE_GREEN()][usize::from(online)];
-        let fg = [theme::FG_SOFT(), theme::FG()][usize::from(online)];
-        let font = FontId::proportional(10.0);
-        let p = ui.painter_at(row1);
-        let galley = p.layout_no_wrap(chip_text.clone(), font.clone(), fg);
-        let left = (right - (galley.size().x + 22.0)).max(row1.min.x + 64.0);
-        if right <= left + 20.0 {
-            return None;
+        origin_slot: Option<MirrorItemSlot>,
+        fit_slot: Option<MirrorItemSlot>,
+    ) {
+        let Some((_, chip_text, online)) = self.sync.origins.get(&id).cloned() else {
+            return;
+        };
+        if let Some(slot) = origin_slot {
+            let display = origin_display_text(&chip_text);
+            let resp = ui.interact(
+                slot.rect,
+                ui.make_persistent_id(("sync_origin_label", id.0)),
+                Sense::hover(),
+            );
+            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, chip_text.as_str()));
+            if resp.hovered() {
+                resp.on_hover_text(chip_text.as_str());
+            }
+            let glyph_color = if online { theme::FG_SOFT() } else { theme::FG_DIM() };
+            paint_head_tool_truncated(
+                &ui.painter_at(row1),
+                slot.rect,
+                HeadToolStyle {
+                    scale: 1.0,
+                    pad_x: TOOL_PASSIVE_PAD_X,
+                    show_word: slot.show_word,
+                    bg_fill: None,
+                    glyph_color,
+                    word_color: theme::FG_SOFT(),
+                },
+                Some(display),
+                paint_device_glyph,
+            );
         }
-        let chip = Rect::from_min_size(Pos2::new(left, row1.center().y - 9.0), Vec2::new(right - left, 18.0));
-        let fill = theme::blend(theme::PANEL_BG_ALT(), tint, 0.14);
-        let stroke = Stroke::new(1.0, theme::alpha(tint, 155));
-        p.rect_filled(chip, CornerRadius::same(5), fill);
-        p.rect_stroke(chip, CornerRadius::same(5), stroke, StrokeKind::Inside);
-        p.circle_filled(Pos2::new(chip.min.x + 8.0, chip.center().y), 2.8, tint);
-        p.text(
-            Pos2::new(chip.min.x + 15.0, chip.center().y),
-            Align2::LEFT_CENTER,
-            &chip_text,
-            font.clone(),
-            fg,
-        );
-        let fit_rect = self.paint_sync_fit_chip(ui, id, row1, chip, online, font);
-        Some(fit_rect.unwrap_or(chip))
+        if let Some(slot) = fit_slot {
+            self.paint_sync_fit_chip(ui, id, row1, slot, online);
+        }
     }
 
-    fn paint_sync_fit_chip(
-        &mut self,
-        ui: &mut Ui,
-        id: PanelId,
-        bar: Rect,
-        chip: Rect,
-        online: bool,
-        font: FontId,
-    ) -> Option<Rect> {
+    fn paint_sync_fit_chip(&mut self, ui: &mut Ui, id: PanelId, bar: Rect, slot: MirrorItemSlot, online: bool) {
         let is_terminal = self.board.panel(id).is_some_and(|panel| panel.terminal().is_some());
         if !online || !is_terminal || self.template_config.sync.effective_device_role() != SyncDeviceRole::Full {
-            return None;
+            return;
         }
         let fitted = self.sync.is_away_panel_fitted(id);
         let fit_label = if fitted { "Fitted" } else { "Fit" };
-        let fit_fg = if fitted { theme::ACCENT() } else { theme::FG_SOFT() };
-        let fit_galley = ui
-            .painter_at(bar)
-            .layout_no_wrap(fit_label.to_string(), font.clone(), fit_fg);
-        let fit_w = fit_galley.size().x + 14.0;
-        let fit_right = chip.min.x - 6.0;
-        let fit_left = fit_right - fit_w;
-        if fit_left < bar.min.x + 90.0 {
-            return None;
-        }
-        let fit_rect = Rect::from_min_size(Pos2::new(fit_left, bar.center().y - 9.0), Vec2::new(fit_w, 18.0));
         let fit_resp = ui
-            .interact(fit_rect, ui.make_persistent_id(("sync_fit_btn", id.0)), Sense::click())
+            .interact(slot.rect, ui.make_persistent_id(("sync_fit_btn", id.0)), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text(if fitted {
                 "Release fit — restore the home terminal's original size"
@@ -271,32 +268,39 @@ impl HorizonApp {
                 if fitted { "Release fit" } else { "Fit to this device" },
             )
         });
-        let fit_fill = if fitted {
-            theme::alpha(theme::ACCENT(), 42)
-        } else if fit_resp.hovered() {
-            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.10)
+        let hovered = fit_resp.hovered();
+        let glyph_color = if fitted {
+            theme::ACCENT()
+        } else if hovered {
+            theme::FG()
         } else {
-            theme::PANEL_BG_ALT()
+            theme::FG_SOFT()
         };
-        let fit_stroke = Stroke::new(
-            1.0,
-            theme::alpha(
-                if fitted {
-                    theme::ACCENT()
-                } else {
-                    theme::BORDER_STRONG()
-                },
-                180,
-            ),
+        let word_color = if fitted {
+            head_tool_word_color(theme::ACCENT())
+        } else if hovered {
+            theme::FG()
+        } else {
+            theme::FG_SOFT()
+        };
+        let bg_fill = hovered.then(|| theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08));
+        paint_head_tool(
+            &ui.painter_at(bar),
+            slot.rect,
+            HeadToolStyle {
+                scale: 1.0,
+                pad_x: TOOL_PAD_X,
+                show_word: slot.show_word,
+                bg_fill,
+                glyph_color,
+                word_color,
+            },
+            Some(fit_label),
+            paint_fit_glyph,
         );
-        let p = ui.painter_at(bar);
-        p.rect_filled(fit_rect, CornerRadius::same(5), fit_fill);
-        p.rect_stroke(fit_rect, CornerRadius::same(5), fit_stroke, StrokeKind::Inside);
-        p.text(fit_rect.center(), Align2::CENTER_CENTER, fit_label, font, fit_fg);
         if fit_resp.clicked() {
             self.toggle_sync_panel_fit(ui.ctx(), id);
         }
-        Some(fit_rect)
     }
 
     pub(in crate::app) fn render_sync_notice(&mut self, ctx: &Context) {

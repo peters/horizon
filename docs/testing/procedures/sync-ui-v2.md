@@ -12,7 +12,7 @@ owner: peters
 
 ## 1. Purpose
 
-This procedure proves that Sync v2 shows the toolbar **Sync** control by default on fresh homes and upgraded `v13` `settings.sqlite` stores while preserving configured or `v14` opt-outs, spawns zero sync worker threads or disk files when `sync.hub_url` is empty, pairs a Horizon desktop window with `horizon-hub` through a single-use pairing code, shows per-node online and offline status in the **Device Sync** popover, renders live remote panels with an `On <device>` header chip, and preserves cached terminal output when a remote node disconnects.
+This procedure proves that Sync v2 shows the toolbar **Sync** control by default on fresh homes and upgraded `v13` `settings.sqlite` stores while preserving configured or `v14` opt-outs, spawns zero sync worker threads or disk files when `sync.hub_url` is empty, pairs a Horizon desktop window with `horizon-hub` through a single-use pairing code, shows per-node online and offline status in the **Device Sync** popover, renders live remote panels with a plain device glyph and origin name in the panel head, and preserves cached terminal output when a remote node disconnects.
 
 ## 2. Applicability
 
@@ -66,11 +66,11 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
    Result: The popover header badge changes to `Connected`, `studio-box` appears under **Synced Devices** as `Online · 1 panel`, and `/tmp/hz-sync-smoke/ui-home/.horizon/sync-bearer-token` exists with mode `0600` while `settings.sqlite` contains no token or pairing code.
 
-### 6.3 `SYNC-UI-03` — Live mirror panels (terminal and browser) and `On <device>` chip
+### 6.3 `SYNC-UI-03` - Live mirror panels (terminal and browser) and origin label
 
 1. Close or move aside the popover and inspect the synced workspace on the canvas.
 
-   Result: Transient mirror panels render the live ANSI color output and live mirrored browser frames from `studio-box` and display the green `On studio-box` chip in their titlebar without spawning a local shell or local Chromium process. Mirrored browser panels hide the local engine picker, forward pointer, scroll, keyboard, and URL navigation actions to `studio-box`, and send zero `BrowserWatch` targets when scrolled off-screen.
+   Result: Transient mirror panels render the live ANSI color output and live mirrored browser frames from `studio-box` and display a plain device glyph with `studio-box` (and full `On studio-box` tooltip and accessible name) in their title bar without spawning a local shell or local Chromium process. Mirrored browser panels hide the local engine picker, forward pointer, scroll, keyboard, and URL navigation actions to `studio-box`, and send zero `BrowserWatch` targets when scrolled off-screen.
 
 2. Scroll the mirrored browser panel out of the viewport, then scroll it back into view, and verify that remote browser panels stay out of terminal `SetSubscription` slots even when the viewer also configures a local `browser_host`.
 
@@ -80,7 +80,7 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
 1. Terminate the synthetic `studio-box` publisher process while keeping `horizon` and `horizon-hub` running.
 
-   Result: The mirror panel titlebar chip updates to `On studio-box · Offline`, the **Sync** popover updates `studio-box` to `Offline · 1 panel`, and the previously rendered terminal lines remain readable in the mirror panel.
+   Result: The mirror panel title bar origin label updates to `studio-box · Offline` (with full `On studio-box · Offline` tooltip and accessible name), the **Sync** popover updates `studio-box` to `Offline · 1 panel`, and the previously rendered terminal lines remain readable in the mirror panel.
 
 ### 6.5 `SYNC-UI-05` — Upgrade from a `v13` store
 
@@ -204,7 +204,7 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
 1. On `desk-viewer`, detach a synced mirror workspace into its own window.
 
-   Result: The detached window paints the `On studio-box` origin chip and attention badge, and receives live output while visible.
+   Result: The detached window paints the `studio-box` origin glyph and name and the attention status, and receives live output while visible.
 
 2. On Linux, open the **Cast** control on an attached mirror panel in the main window, then compare with a detached mirror workspace.
 
@@ -260,11 +260,11 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
    cargo test --locked -p horizon-ui ownership
    ```
 
-   Result: The home catalog publishes `owner_panel_id` and `owner_updated_at_ms` for live owned browser and device panels, clears external or closed owners, isolates nodes on the away device, and paints clickable linked titlebar pills.
+   Result: The home catalog publishes `owner_panel_id` and `owner_updated_at_ms` for live owned browser and device panels, clears external or closed owners, isolates nodes on the away device, and paints clickable linked title bar tools.
 
-2. On `studio-box`, let an agent panel claim a browser or device panel, then click the linked titlebar pill on `desk-viewer`.
+2. On `studio-box`, let an agent panel claim a browser or device panel, then click the linked title bar tool on `desk-viewer`.
 
-   Result: The away device shows the linked pill on both mirrors, focuses and reveals the counterpart mirror on click, and clears the pill when ownership ends.
+   Result: The away device shows the plain directional link glyph and label on both mirrors, focuses and reveals the counterpart mirror on click, and clears the tool when ownership ends.
 
 ### 6.17 Epic #2147 acceptance coverage map
 

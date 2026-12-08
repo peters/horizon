@@ -1,7 +1,7 @@
 use super::{super::HorizonApp, Anchor, Picker};
-use crate::app::panel_chrome::{CAST_GLYPH_SIZE, CAST_ICON_LABEL_GAP, CAST_PAD_X};
+use crate::app::panel_chrome::{HeadToolStyle, TOOL_PAD_X, paint_head_tool};
 use crate::theme;
-use egui::{Align2, Context, FontId, Id, Order, Pos2, Rect, Sense, Stroke, Vec2, pos2};
+use egui::{Context, Id, Order, Pos2, Rect, Sense, Stroke, Vec2};
 use horizon_core::browser::manifest::cast::{CastOperation, CastOrientation, CastResolution, CastSource};
 
 impl HorizonApp {
@@ -209,38 +209,27 @@ fn paint_panel_cast_button(
     } else {
         theme::FG_SOFT()
     };
-    if active || selected {
-        ui.painter()
-            .rect_filled(button, 6.0 * scale, theme::alpha(theme::ACCENT(), 36));
+    let bg_fill = if active || selected {
+        Some(theme::alpha(theme::ACCENT(), 36))
     } else if response.hovered() {
-        ui.painter().rect_filled(
-            button,
-            6.0 * scale,
-            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08),
-        );
-    }
-    let glyph_size = CAST_GLYPH_SIZE * scale;
-    let glyph_rect = if show_word {
-        Rect::from_center_size(
-            pos2(
-                button.min.x + (CAST_PAD_X + CAST_GLYPH_SIZE * 0.5) * scale,
-                button.center().y,
-            ),
-            Vec2::splat(glyph_size),
-        )
+        Some(theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08))
     } else {
-        Rect::from_center_size(button.center(), Vec2::splat(glyph_size))
+        None
     };
-    paint_cast_icon(ui.painter(), glyph_rect, color);
-    if show_word {
-        ui.painter().text(
-            pos2(glyph_rect.max.x + CAST_ICON_LABEL_GAP * scale, button.center().y),
-            Align2::LEFT_CENTER,
-            "Cast",
-            FontId::proportional(12.5 * scale),
-            color,
-        );
-    }
+    paint_head_tool(
+        ui.painter(),
+        button,
+        HeadToolStyle {
+            scale,
+            pad_x: TOOL_PAD_X,
+            show_word,
+            bg_fill,
+            glyph_color: color,
+            word_color: color,
+        },
+        Some("Cast"),
+        paint_cast_icon,
+    );
     if active {
         response
     } else {

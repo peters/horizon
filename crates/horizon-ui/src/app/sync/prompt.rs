@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use egui::{Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{Color32, CornerRadius, CursorIcon, FontId, Rect, Sense, Stroke, StrokeKind, Ui};
 use horizon_core::agent_work::{AgentBrief, BlockedCause};
 use horizon_core::sync::{SyncDeviceRole, SyncPanelSummary, SyncPromptAction};
 use horizon_core::{
@@ -13,13 +13,16 @@ use horizon_core::{
     SYNC_PROMPT_LABEL_QUESTION, ThreadWorkspace, agent_task_title,
 };
 
+use super::ui::origin_display_text;
 use super::{NOTICE_TTL, SyncController};
 use crate::app::HorizonApp;
-use crate::app::panel_chrome::{PANEL_CORNER_RADIUS, PanelHead};
+use crate::app::panel_chrome::{
+    HeadToolStyle, LINKED_MAX_TEXT_WIDTH, MirrorHeadInput, MirrorHeadLayout, MirrorItemSlot, ORIGIN_MAX_TEXT_WIDTH,
+    PANEL_CORNER_RADIUS, PanelHead, TOOL_FONT_SIZE, TOOL_PAD_X, UPLOAD_MAX_TEXT_WIDTH, head_tool_word_color,
+    paint_head_tool_galley, paint_link_glyph,
+};
 use crate::theme;
 
-const ATTENTION_PILL_GAP: f32 = 6.0;
-const ATTENTION_PILL_HEIGHT: f32 = 18.0;
 const LINKED_PILL_MAX_LABEL_CHARS: usize = 18;
 
 pub(in crate::app) const VIEW_AND_APPROVE_NOTICE: &str =
@@ -245,11 +248,13 @@ impl SyncController {
 
     fn build_owner_link_entry(&self, child_pid: PanelId, owner_pid: PanelId) -> CachedSyncLink {
         let title = self.remote_panel_display_name(owner_pid);
-        let label = format!("← {}", truncate_pill_label(title, LINKED_PILL_MAX_LABEL_CHARS));
+        let word = truncate_pill_label(title, LINKED_PILL_MAX_LABEL_CHARS);
+        let label = format!("← {word}");
         let tooltip = format!("Driven by {title} — click to jump");
-        let cached_galley = self.reuse_link_galley(child_pid, &label);
+        let cached_galley = self.reuse_link_galley(child_pid, &word);
         CachedSyncLink {
             targets: SyncLinkTargets::Owner(owner_pid),
+            word,
             label,
             tooltip,
             cached_galley,
@@ -257,25 +262,24 @@ impl SyncController {
     }
 
     fn build_owned_link_entry(&self, owner_pid: PanelId, child_ids: Vec<PanelId>) -> CachedSyncLink {
-        let (label, tooltip) = if let [only_id] = child_ids.as_slice() {
+        let (word, label, tooltip) = if let [only_id] = child_ids.as_slice() {
             let title = self.remote_panel_display_name(*only_id);
-            (
-                format!("→ {}", truncate_pill_label(title, LINKED_PILL_MAX_LABEL_CHARS)),
-                format!("Driving {title} — click to jump"),
-            )
+            let word = truncate_pill_label(title, LINKED_PILL_MAX_LABEL_CHARS);
+            let label = format!("→ {word}");
+            (word, label, format!("Driving {title} — click to jump"))
         } else {
             let names: Vec<&str> = child_ids
                 .iter()
                 .map(|&pid| self.remote_panel_display_name(pid))
                 .collect();
-            (
-                format!("→ {} linked", child_ids.len()),
-                format!("Driving {} — click to choose", names.join(", ")),
-            )
+            let word = format!("{} linked", child_ids.len());
+            let label = format!("→ {word}");
+            (word, label, format!("Driving {} — click to choose", names.join(", ")))
         };
-        let cached_galley = self.reuse_link_galley(owner_pid, &label);
+        let cached_galley = self.reuse_link_galley(owner_pid, &word);
         CachedSyncLink {
             targets: SyncLinkTargets::Owned(child_ids),
+            word,
             label,
             tooltip,
             cached_galley,
@@ -290,10 +294,10 @@ impl SyncController {
             .unwrap_or("Panel")
     }
 
-    fn reuse_link_galley(&self, pid: PanelId, label: &str) -> Option<(u64, u32, Color32, Arc<egui::Galley>)> {
+    fn reuse_link_galley(&self, pid: PanelId, word: &str) -> Option<(u64, u32, Color32, Arc<egui::Galley>)> {
         self.owner_links
             .get(&pid)
-            .filter(|prev| prev.label == label)
+            .filter(|prev| prev.word == word)
             .and_then(|prev| prev.cached_galley.clone())
     }
 
@@ -376,21 +380,76 @@ impl HorizonApp {
         }
     }
 
-    /// Paints the mirror `On <device>` origin chip, mirrored attention border accent,
-    /// upload chip, and clickable linked-panel pill for synced mirror panels (`SYNC-42`, `SYNC-58`).
+    /// Measures mirrored head inputs for `HeadLayout`. Returns `None` with zero
+    /// allocations or text layout for local (non-mirrored) panels.
+    pub(in crate::app) fn prepare_mirror_head_input(&mut self, ui: &Ui, id: PanelId) -> Option<MirrorHeadInput> {
+        if !self.sync.is_mirror_panel(id) {
+            return None;
+        }
+        self.sync.rebuild_owner_links_if_dirty();
+        let painter = ui.painter();
+        let font = FontId::proportional(TOOL_FONT_SIZE);
+
+        let (origin_text_width, online) = match self.sync.origins.get(&id) {
+            Some((_, chip_text, online)) => {
+                let display = origin_display_text(chip_text);
+                let width = painter
+                    .layout_no_wrap(display.to_owned(), font.clone(), theme::FG_SOFT())
+                    .size()
+                    .x
+                    .ceil()
+                    .min(ORIGIN_MAX_TEXT_WIDTH);
+                (Some(width), *online)
+            }
+            None => (None, false),
+        };
+
+        let is_terminal = self.board.panel(id).is_some_and(|panel| panel.terminal().is_some());
+        let fit_fitted =
+            (online && is_terminal && self.template_config.sync.effective_device_role() == SyncDeviceRole::Full)
+                .then(|| self.sync.is_away_panel_fitted(id));
+
+        let upload_text_width = self.mirror_upload_head_status(id).map(|(text, _)| {
+            painter
+                .layout_no_wrap(text, font.clone(), theme::FG_SOFT())
+                .size()
+                .x
+                .ceil()
+                .min(UPLOAD_MAX_TEXT_WIDTH)
+        });
+
+        let linked_text_width = if self.sync.owner_links.is_empty() {
+            None
+        } else {
+            let word_color = head_tool_word_color(theme::PALETTE_CYAN());
+            self.sync.owner_links.get_mut(&id).map(|entry| {
+                let galley = entry.word_galley(painter, word_color);
+                galley.size().x.ceil().min(LINKED_MAX_TEXT_WIDTH)
+            })
+        };
+
+        Some(MirrorHeadInput {
+            origin_text_width,
+            fit_fitted,
+            upload_text_width,
+            linked_text_width,
+        })
+    }
+
+    /// Paints the mirror origin, Fit tool, mirrored attention border accent,
+    /// upload status, and clickable linked-panel tool for synced mirror panels (`SYNC-42`, `SYNC-58`).
     pub(in crate::app) fn paint_sync_panel_overlays(
         &mut self,
         ui: &mut Ui,
         id: PanelId,
         panel_rect: Rect,
         head: PanelHead,
-        chips_right_edge: f32,
+        mirror: MirrorHeadLayout,
     ) {
-        let chip_rect = self.paint_sync_origin_chip(ui, id, head.row1, chips_right_edge);
+        self.paint_sync_origin_chip(ui, id, head.row1, mirror.origin, mirror.fit);
         let Some(remote) = self.sync.remote_state(id) else {
             return;
         };
-        let right_edge = chip_rect.map_or(chips_right_edge, |chip| chip.min.x - ATTENTION_PILL_GAP);
         if !remote.exited
             && let Some(border_color) = attention_border_color(remote.attention)
         {
@@ -402,51 +461,33 @@ impl HorizonApp {
                 StrokeKind::Outside,
             );
         }
-        let right_edge = self.paint_mirror_upload_chip(ui, id, head, right_edge);
-        self.paint_sync_linked_pill(ui, id, head.row1, right_edge);
+        self.paint_mirror_upload_chip(ui, id, head, mirror.upload);
+        if let Some(slot) = mirror.linked {
+            self.paint_sync_linked_pill(ui, id, head.row1, slot);
+        }
     }
 
-    fn paint_sync_linked_pill(&mut self, ui: &mut Ui, id: PanelId, bar: Rect, right_edge: f32) {
+    fn paint_sync_linked_pill(&mut self, ui: &mut Ui, id: PanelId, bar: Rect, slot: MirrorItemSlot) {
         self.sync.rebuild_owner_links_if_dirty();
         if self.sync.owner_links.is_empty() {
             return;
         }
         let tint = theme::PALETTE_CYAN();
-        let atlas_epoch = crate::typeface::font_atlas_epoch(ui.ctx());
-        let ppp_bits = ui.ctx().pixels_per_point().to_bits();
-        let (galley, pill_width) = {
+        let word_color = head_tool_word_color(tint);
+        let (galley, points_left) = {
             let Some(entry) = self.sync.owner_links.get_mut(&id) else {
                 return;
             };
-            let galley = match &entry.cached_galley {
-                Some((epoch, bits, color, galley)) if *epoch == atlas_epoch && *bits == ppp_bits && *color == tint => {
-                    Arc::clone(galley)
-                }
-                _ => {
-                    let font = FontId::proportional(10.0);
-                    let laid = ui.painter_at(bar).layout_no_wrap(entry.label.clone(), font, tint);
-                    entry.cached_galley = Some((atlas_epoch, ppp_bits, tint, Arc::clone(&laid)));
-                    laid
-                }
-            };
-            let width = galley.size().x + 14.0;
-            (galley, width)
+            let galley = entry.word_galley(ui.painter(), word_color);
+            (galley, matches!(entry.targets, SyncLinkTargets::Owner(_)))
         };
-        let left = right_edge - pill_width;
-        if left < bar.min.x + 64.0 || right_edge <= left + 14.0 {
-            return;
-        }
-        let pill = Rect::from_min_size(
-            Pos2::new(left, bar.center().y - ATTENTION_PILL_HEIGHT * 0.5),
-            Vec2::new(pill_width, ATTENTION_PILL_HEIGHT),
-        );
         let sense = if self.canvas_pan_input_claimed {
             Sense::hover()
         } else {
             Sense::click()
         };
         let resp = ui
-            .interact(pill, ui.make_persistent_id(("sync_link_btn", id.0)), sense)
+            .interact(slot.rect, ui.make_persistent_id(("sync_link_btn", id.0)), sense)
             .on_hover_cursor(CursorIcon::PointingHand);
         let hovered = resp.hovered();
         if let Some(entry) = self.sync.owner_links.get(&id) {
@@ -455,13 +496,21 @@ impl HorizonApp {
                 resp.clone().on_hover_text(entry.tooltip.as_str());
             }
         }
-        let fill = theme::blend(theme::PANEL_BG_ALT(), tint, if hovered { 0.26 } else { 0.14 });
-        let stroke = Stroke::new(1.0, theme::alpha(tint, if hovered { 235 } else { 170 }));
-        let painter = ui.painter_at(bar);
-        painter.rect_filled(pill, CornerRadius::same(5), fill);
-        painter.rect_stroke(pill, CornerRadius::same(5), stroke, StrokeKind::Inside);
-        let text_pos = pill.center() - galley.size() * 0.5;
-        painter.galley(text_pos, galley, Color32::TRANSPARENT);
+        let bg_fill = hovered.then(|| theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.08));
+        paint_head_tool_galley(
+            &ui.painter_at(bar),
+            slot.rect,
+            HeadToolStyle {
+                scale: 1.0,
+                pad_x: TOOL_PAD_X,
+                show_word: slot.show_word,
+                bg_fill,
+                glyph_color: tint,
+                word_color,
+            },
+            Some(galley),
+            |painter, rect, color| paint_link_glyph(painter, rect, points_left, color),
+        );
 
         if let Some(target) = self.handle_sync_link_click(ui.ctx(), &resp, id) {
             self.reveal_selected_panel(ui.ctx(), target);
@@ -511,7 +560,7 @@ impl HorizonApp {
         if height <= 0.0 {
             return SyncPromptBarOutcome::default();
         }
-        let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
+        let (bar_rect, _) = ui.allocate_exact_size(egui::Vec2::new(ui.available_width(), height), Sense::hover());
         self.render_panel_prompt_bar(ui, id, bar_rect, interactive, 0.0, true)
     }
 
@@ -560,9 +609,32 @@ fn attention_border_color(attention: Attention) -> Option<Color32> {
 
 pub(super) struct CachedSyncLink {
     pub(super) targets: SyncLinkTargets,
+    pub(super) word: String,
     pub(super) label: String,
     pub(super) tooltip: String,
     pub(super) cached_galley: Option<(u64, u32, Color32, Arc<egui::Galley>)>,
+}
+
+impl CachedSyncLink {
+    /// The laid-out word of the link, kept until the font atlas, the display
+    /// scale or the colour changes.
+    fn word_galley(&mut self, painter: &egui::Painter, word_color: Color32) -> Arc<egui::Galley> {
+        let atlas_epoch = crate::typeface::font_atlas_epoch(painter.ctx());
+        let ppp_bits = painter.ctx().pixels_per_point().to_bits();
+        match &self.cached_galley {
+            Some((epoch, bits, color, galley))
+                if *epoch == atlas_epoch && *bits == ppp_bits && *color == word_color =>
+            {
+                Arc::clone(galley)
+            }
+            _ => {
+                let font = FontId::proportional(TOOL_FONT_SIZE);
+                let laid = painter.layout_no_wrap(self.word.clone(), font, word_color);
+                self.cached_galley = Some((atlas_epoch, ppp_bits, word_color, Arc::clone(&laid)));
+                laid
+            }
+        }
+    }
 }
 
 pub(super) enum SyncLinkTargets {

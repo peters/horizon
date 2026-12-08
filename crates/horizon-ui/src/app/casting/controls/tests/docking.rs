@@ -18,6 +18,7 @@ fn record_panel_rect(app: &mut HorizonApp, id: horizon_core::PanelId, clipped: R
             history_width: None,
             show_cast: true,
             row2_tabs_right: 0.0,
+            mirror: None,
             static_widths: StaticLabelWidths::approx_default(),
         },
     );

@@ -4,6 +4,8 @@
 use egui::{FontId, Painter, Pos2, Rect, pos2};
 use horizon_core::{Attention, PanelKind};
 
+use super::mirror::{MirrorHeadInput, MirrorHeadLayout, place_mirror_items};
+use super::tool::{TOOL_GLYPH_SIZE, TOOL_HEIGHT, TOOL_ICON_LABEL_GAP, TOOL_PAD_X};
 use crate::theme;
 use crate::typeface::{self, Weight};
 
@@ -25,16 +27,10 @@ pub(in crate::app) const CLOSE_HIT_SIZE: f32 = 28.0;
 /// glyph aligns visually with the hairline edge (matches `.exit { margin-right: -7px }`).
 const CLOSE_RIGHT_INSET_ADJUST: f32 = 7.0;
 /// Cast control height.
-pub(in crate::app) const CAST_HEIGHT: f32 = 28.0;
-/// Cast glyph size.
-pub(in crate::app) const CAST_GLYPH_SIZE: f32 = 14.0;
+pub(in crate::app) const CAST_HEIGHT: f32 = TOOL_HEIGHT;
 /// Panel width below which the Cast button shows only its glyph.
 pub(in crate::app) const CAST_COMPACT_THRESHOLD: f32 = 420.0;
-/// Horizontal padding inside the Cast button when showing glyph + word.
-pub(in crate::app) const CAST_PAD_X: f32 = 8.0;
-/// Gap between the Cast glyph and the word "Cast".
-pub(in crate::app) const CAST_ICON_LABEL_GAP: f32 = 6.0;
-/// Gap between tools in the right-aligned tools cluster (history, Cast).
+/// Gap between tools in the right-aligned tools cluster (history, Cast, mirror tools).
 pub(in crate::app) const TOOLS_GAP: f32 = 4.0;
 /// Gap between the title and the right-side status/tools cluster.
 pub(in crate::app) const TITLE_RIGHT_GAP: f32 = 12.0;
@@ -149,6 +145,8 @@ pub(in crate::app) struct HeadLabelWidths {
     theme: Option<theme::ResolvedTheme>,
     pixels_per_point_bits: u32,
     pub cast_word: f32,
+    pub fit_word: f32,
+    pub fitted_word: f32,
     pub working_word: f32,
     pub done_word: f32,
     pub background_word: f32,
@@ -171,6 +169,16 @@ impl HeadLabelWidths {
             let fg = theme::FG();
             self.cast_word = painter
                 .layout_no_wrap("Cast".to_owned(), regular.clone(), fg)
+                .size()
+                .x
+                .ceil();
+            self.fit_word = painter
+                .layout_no_wrap("Fit".to_owned(), regular.clone(), fg)
+                .size()
+                .x
+                .ceil();
+            self.fitted_word = painter
+                .layout_no_wrap("Fitted".to_owned(), regular.clone(), fg)
                 .size()
                 .x
                 .ceil();
@@ -197,6 +205,8 @@ impl HeadLabelWidths {
         }
         StaticLabelWidths {
             cast: self.cast_word,
+            fit: self.fit_word,
+            fitted: self.fitted_word,
             working: self.working_word,
             done: self.done_word,
             background: self.background_word,
@@ -209,6 +219,8 @@ impl HeadLabelWidths {
 #[derive(Clone, Copy, Debug)]
 pub(in crate::app) struct StaticLabelWidths {
     pub cast: f32,
+    pub fit: f32,
+    pub fitted: f32,
     pub working: f32,
     pub done: f32,
     pub background: f32,
@@ -222,6 +234,8 @@ impl StaticLabelWidths {
     pub(in crate::app) const fn approx_default() -> Self {
         Self {
             cast: 28.0,
+            fit: 16.0,
+            fitted: 36.0,
             working: 49.0,
             done: 31.0,
             background: 71.0,
@@ -247,7 +261,7 @@ pub(in crate::app) fn cast_button_width(panel_width: f32, cast_word_width: f32) 
     if panel_width < CAST_COMPACT_THRESHOLD {
         CAST_HEIGHT
     } else {
-        CAST_PAD_X * 2.0 + CAST_GLYPH_SIZE + CAST_ICON_LABEL_GAP + cast_word_width
+        TOOL_PAD_X * 2.0 + TOOL_GLYPH_SIZE + TOOL_ICON_LABEL_GAP + cast_word_width
     }
 }
 
@@ -287,6 +301,8 @@ pub(in crate::app) struct HeadLayoutInput {
     pub show_cast: bool,
     /// Right edge of the view tabs in row 2 (only meaningful when `head.has_row2`).
     pub row2_tabs_right: f32,
+    /// Mirrored panel head items (`None` for local panels).
+    pub mirror: Option<MirrorHeadInput>,
     pub static_widths: StaticLabelWidths,
 }
 
@@ -315,8 +331,8 @@ pub(in crate::app) struct HeadLayout {
     pub cast_show_word: bool,
     /// History readout rect (in row 2 when `head.has_row2`, else in row 1), if shown and fits.
     pub history_rect: Option<Rect>,
-    /// Right edge available for mirrored panel chips in row 1 (left of status / row-1 tools).
-    pub mirror_chips_right_edge: f32,
+    /// Computed slots for mirrored panel head items in row 1.
+    pub mirror: MirrorHeadLayout,
 }
 
 impl HeadLayout {
@@ -365,14 +381,29 @@ impl HeadLayout {
             input,
         );
 
-        // 4. Mirror chips sit left of the row-1 right cluster (status + row-1 tools).
-        let mirror_chips_right_edge = if attention_rect.is_some()
-            || ssh_rect.is_some()
-            || (!head.has_row2 && (cast_rect.is_some() || history_rect.is_some()))
-        {
-            row1_cursor - MIRROR_CHIPS_GAP
+        // 4. Mirrored panel head items sit left of the row-1 right cluster (status + row-1 tools).
+        let mirror = if let Some(mirror_input) = input.mirror {
+            let mirror_right_edge = if attention_rect.is_some()
+                || ssh_rect.is_some()
+                || (!head.has_row2 && (cast_rect.is_some() || history_rect.is_some()))
+            {
+                row1_cursor - MIRROR_CHIPS_GAP
+            } else {
+                head.close_rect.min.x - MIRROR_CHIPS_GAP
+            };
+            let (mirror_layout, next_cursor) = place_mirror_items(
+                row1,
+                mirror_right_edge,
+                title_start_x,
+                mirror_input,
+                input.static_widths,
+            );
+            if mirror_layout.leftmost_x().is_some() {
+                row1_cursor = next_cursor;
+            }
+            mirror_layout
         } else {
-            head.close_rect.min.x - MIRROR_CHIPS_GAP
+            MirrorHeadLayout::default()
         };
 
         // 5. Title and optional session id.
@@ -402,7 +433,7 @@ impl HeadLayout {
             #[cfg(any(target_os = "linux", test))]
             cast_show_word: cast_rect.is_some() && panel_w >= CAST_COMPACT_THRESHOLD,
             history_rect,
-            mirror_chips_right_edge,
+            mirror,
         }
     }
 }
@@ -471,7 +502,7 @@ fn place_tools_cluster(
     if let Some(row2) = head.row2 {
         let right_edge = row2.max.x - head.pad_x
             + if input.show_cast && panel_w >= CAST_COMPACT_THRESHOLD {
-                CAST_PAD_X
+                TOOL_PAD_X
             } else {
                 0.0
             };
@@ -627,6 +658,7 @@ mod tests {
                 history_width: Some(54.0),
                 show_cast,
                 row2_tabs_right,
+                mirror: None,
                 static_widths,
             },
         );
@@ -672,18 +704,6 @@ mod tests {
                     "row1 overlap between {na} ({a:?}) and {nb} ({b:?}) at w={w}, has_row2={}, attention={attention:?}",
                     head.has_row2
                 );
-            }
-        }
-        assert!(layout.mirror_chips_right_edge < head.close_rect.min.x);
-        if let Some(r) = layout.attention_rect {
-            assert!(layout.mirror_chips_right_edge < r.min.x);
-        }
-        if !head.has_row2 {
-            if let Some(r) = layout.cast_rect {
-                assert!(layout.mirror_chips_right_edge < r.min.x);
-            }
-            if let Some(r) = layout.history_rect {
-                assert!(layout.mirror_chips_right_edge < r.min.x);
             }
         }
         if attention == Attention::NeedsYou {
@@ -777,6 +797,7 @@ mod tests {
                         history_width: None,
                         show_cast: true,
                         row2_tabs_right: 0.0,
+                        mirror: None,
                         static_widths,
                     },
                 );
