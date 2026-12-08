@@ -19,7 +19,11 @@ impl HorizonApp {
             }
             // A headless home draws no goal line and no prompt bar, so the grid keeps the full
             // panel body. Insets here would resize the agent's PTY each time a prompt starts.
-            let body_size = panel_body_size_for_panel_size(panel.layout.size.into(), PanelBodyInsets::ZERO);
+            let body_size = panel_body_size_for_panel_size(
+                panel.layout.size.into(),
+                self.panel_has_row2(panel),
+                PanelBodyInsets::ZERO,
+            );
             let viewport = initial_viewport_for_available_space(body_size);
             let Some(terminal) = self.board.panels[index]
                 .terminal_mut()
@@ -64,8 +68,10 @@ mod tests {
         assert!(app.board.resize_panel(id, [520.0, 300.0]));
         assert!(app.fit_headless_terminal_grids());
         let narrow = grid(&app, id);
+        let panel = app.board.panel(id).expect("panel");
         let expected = initial_viewport_for_available_space(panel_body_size_for_panel_size(
-            app.board.panel(id).expect("panel").layout.size.into(),
+            panel.layout.size.into(),
+            app.panel_has_row2(panel),
             crate::app::panels::PanelBodyInsets::ZERO,
         ));
         assert_eq!(narrow, (expected.rows, expected.cols));
@@ -117,6 +123,51 @@ mod tests {
         assert!(app.fit_headless_terminal_grids());
         assert_eq!(grid(&app, id), horizon_core::bounded_terminal_grid(u16::MAX, u16::MAX));
         assert!(!app.fit_headless_terminal_grids(), "a bounded grid stays as it is");
+        app.board.shutdown_terminal_panels();
+    }
+
+    #[test]
+    fn window_and_headless_compute_identical_body_size_with_and_without_tabs() {
+        use egui::{Pos2, Rect, Vec2};
+        use horizon_core::PanelKind;
+
+        let (_temp, mut app) = test_app();
+        app.template_config.features.conversation_view = true;
+        let ws = app.board.create_workspace("Work");
+
+        let shell_id = app.board.create_panel(PanelOptions::default(), ws).expect("shell");
+        let agent_id = app.board.create_panel(PanelOptions::default(), ws).expect("agent");
+        app.board.panel_mut(agent_id).expect("agent").kind = PanelKind::Claude;
+
+        let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(2000.0, 1200.0));
+        for (id, expect_row2) in [(shell_id, false), (agent_id, true)] {
+            let _ = app.board.resize_panel(id, [840.0, 520.0]);
+            let panel = app.board.panel(id).expect("panel");
+            assert_eq!(panel.layout.size, [840.0, 520.0]);
+            assert_eq!(app.panel_has_row2(panel), expect_row2);
+            let window_body = app
+                .panel_screen_geometry(panel, canvas)
+                .and_then(|g| g.terminal_body_screen_rect)
+                .expect("window terminal body")
+                .size();
+            let headless_body = panel_body_size_for_panel_size(
+                panel.layout.size.into(),
+                app.panel_has_row2(panel),
+                PanelBodyInsets::ZERO,
+            );
+            assert!(
+                (window_body - headless_body).length() <= 0.01,
+                "window ({window_body:?}) and headless ({headless_body:?}) body sizes must agree (has_row2={expect_row2})"
+            );
+        }
+
+        let _ = app.fit_headless_terminal_grids();
+        let shell_grid = grid(&app, shell_id);
+        let agent_grid = grid(&app, agent_id);
+        assert!(
+            agent_grid.0 < shell_grid.0,
+            "two-row head panel ({agent_grid:?}) must have fewer terminal rows than one-row head ({shell_grid:?})"
+        );
         app.board.shutdown_terminal_panels();
     }
 }

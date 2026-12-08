@@ -1,11 +1,14 @@
 use egui::{Id, Pos2, Rect, Vec2};
 use horizon_core::{Panel, PanelId, WorkspaceId};
 
-use super::super::{HorizonApp, PANEL_PADDING, PANEL_TITLEBAR_HEIGHT};
+use super::super::panel_chrome::{PanelHead, panel_shows_view_tabs};
+use super::super::{HorizonApp, PANEL_PADDING};
 
 #[derive(Clone, Copy)]
 pub(in crate::app) struct PanelScreenGeometry {
     pub(in crate::app) screen_rect: Rect,
+    #[cfg(target_os = "linux")]
+    pub(in crate::app) unclipped_screen_rect: Rect,
     pub(in crate::app) terminal_body_screen_rect: Option<Rect>,
     /// Body where a panel can own zoom input. Fixed browsers forward modifier
     /// wheels to the page; their native pinches stay with the canvas.
@@ -72,14 +75,19 @@ pub(super) fn panel_content_layout(content_rect: Rect, insets: PanelBodyInsets) 
     }
 }
 
-pub(in crate::app) fn panel_body_size_for_panel_size(panel_size: Vec2, insets: PanelBodyInsets) -> Vec2 {
-    PanelFrame::with_insets(Rect::from_min_size(Pos2::ZERO, panel_size), insets)
+pub(in crate::app) fn panel_body_size_for_panel_size(
+    panel_size: Vec2,
+    has_row2: bool,
+    insets: PanelBodyInsets,
+) -> Vec2 {
+    PanelFrame::with_insets(Rect::from_min_size(Pos2::ZERO, panel_size), has_row2, insets)
         .body
         .size()
 }
 
 pub(super) struct PanelFrame {
     pub(super) panel: Rect,
+    pub(super) head: PanelHead,
     pub(super) titlebar: Rect,
     pub(super) goal_bar: Option<Rect>,
     pub(super) body: Rect,
@@ -88,25 +96,19 @@ pub(super) struct PanelFrame {
 }
 
 impl PanelFrame {
-    pub(in crate::app::panels) fn with_insets(panel_rect: Rect, insets: PanelBodyInsets) -> Self {
-        let titlebar = Rect::from_min_max(
-            panel_rect.min,
-            Pos2::new(panel_rect.max.x, panel_rect.min.y + PANEL_TITLEBAR_HEIGHT),
-        );
-        let content_rect = Rect::from_min_max(Pos2::new(panel_rect.min.x, titlebar.max.y), panel_rect.max);
+    pub(in crate::app::panels) fn with_insets(panel_rect: Rect, has_row2: bool, insets: PanelBodyInsets) -> Self {
+        let head = PanelHead::for_rect(panel_rect, has_row2);
+        let content_rect = Rect::from_min_max(Pos2::new(panel_rect.min.x, head.head_rect.max.y), panel_rect.max);
         let layout = panel_content_layout(content_rect, insets);
-        let close = Rect::from_center_size(
-            Pos2::new(panel_rect.max.x - 18.0, panel_rect.min.y + PANEL_TITLEBAR_HEIGHT * 0.5),
-            Vec2::splat(16.0),
-        );
 
         Self {
             panel: panel_rect,
-            titlebar,
+            head,
+            titlebar: head.head_rect,
             goal_bar: layout.goal_bar,
             body: layout.body,
             prompt_bar: layout.prompt_bar,
-            close,
+            close: head.close_rect,
         }
     }
 }
@@ -134,6 +136,10 @@ impl CanvasClippedArea for egui::Area {
 }
 
 impl HorizonApp {
+    pub(in crate::app) fn panel_has_row2(&self, panel: &Panel) -> bool {
+        panel_shows_view_tabs(panel.kind, self.template_config.features.conversation_view)
+    }
+
     pub(in crate::app) fn panel_body_insets(&self, panel: &Panel) -> PanelBodyInsets {
         PanelBodyInsets::new(self.panel_goal_height(panel), self.panel_prompt_bar_height(panel.id))
     }
@@ -180,16 +186,15 @@ impl HorizonApp {
             Pos2::new(panel.layout.position[0], panel.layout.position[1]),
         );
         let canvas_size = Vec2::new(panel.layout.size[0], panel.layout.size[1]);
-        let screen_rect = clip_screen_rect_to_canvas(
-            Rect::from_min_size(
-                self.canvas_to_screen(canvas_rect, canvas_position),
-                self.canvas_size_to_screen(canvas_size),
-            ),
-            canvas_rect,
-        )?;
+        let unclipped_screen_rect = Rect::from_min_size(
+            self.canvas_to_screen(canvas_rect, canvas_position),
+            self.canvas_size_to_screen(canvas_size),
+        );
+        let screen_rect = clip_screen_rect_to_canvas(unclipped_screen_rect, canvas_rect)?;
         let body_screen_rect = || {
             let panel_rect = Rect::from_min_size(canvas_position, canvas_size);
-            let body_rect = PanelFrame::with_insets(panel_rect, self.panel_body_insets(panel)).body;
+            let body_rect =
+                PanelFrame::with_insets(panel_rect, self.panel_has_row2(panel), self.panel_body_insets(panel)).body;
             clip_screen_rect_to_canvas(
                 Rect::from_min_size(
                     self.canvas_to_screen(canvas_rect, body_rect.min),
@@ -207,8 +212,36 @@ impl HorizonApp {
 
         Some(PanelScreenGeometry {
             screen_rect,
+            #[cfg(target_os = "linux")]
+            unclipped_screen_rect,
             terminal_body_screen_rect,
             zoom_body,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Pos2, Rect, Vec2};
+
+    use super::{PanelBodyInsets, PanelFrame};
+    use crate::app::panel_chrome::{PanelHead, ROW1_HEIGHT, ROW2_HEIGHT};
+
+    #[test]
+    fn panel_frame_rects_match_one_row_and_two_row_heads() {
+        let panel = Rect::from_min_size(Pos2::new(20.0, 30.0), Vec2::new(600.0, 420.0));
+        let one_row = PanelFrame::with_insets(panel, false, PanelBodyInsets::ZERO);
+        let two_row = PanelFrame::with_insets(panel, true, PanelBodyInsets::ZERO);
+
+        assert!((one_row.titlebar.height() - ROW1_HEIGHT).abs() <= f32::EPSILON);
+        assert!((two_row.titlebar.height() - (ROW1_HEIGHT + ROW2_HEIGHT)).abs() <= f32::EPSILON);
+        assert!(one_row.head.row2.is_none());
+        assert!(two_row.head.row2.is_some());
+        assert!(one_row.head.row1.contains_rect(one_row.close));
+        assert!(two_row.head.row1.contains_rect(two_row.close));
+        assert!((one_row.body.height() - two_row.body.height() - ROW2_HEIGHT).abs() <= f32::EPSILON);
+        assert!((two_row.body.min.y - one_row.body.min.y - ROW2_HEIGHT).abs() <= f32::EPSILON);
+        assert!((one_row.titlebar.height() - PanelHead::height_for(false)).abs() <= f32::EPSILON);
+        assert!((two_row.titlebar.height() - PanelHead::height_for(true)).abs() <= f32::EPSILON);
     }
 }

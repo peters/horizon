@@ -56,8 +56,12 @@ fn away_fit_request_and_inset_transitions_use_inset_body_rows() {
     assert!(goal_insets.goal_height > 0.0);
     assert!((goal_insets.prompt_bar_height).abs() <= f32::EPSILON);
 
-    let full_vp = viewport_for_available_space(&ctx, panel_body_size_for_panel_size(panel_size, PanelBodyInsets::ZERO));
-    let goal_vp = viewport_for_available_space(&ctx, panel_body_size_for_panel_size(panel_size, goal_insets));
+    let has_row2 = app.panel_has_row2(app.board.panel(mirror_pid).expect("mirror"));
+    let full_vp = viewport_for_available_space(
+        &ctx,
+        panel_body_size_for_panel_size(panel_size, has_row2, PanelBodyInsets::ZERO),
+    );
+    let goal_vp = viewport_for_available_space(&ctx, panel_body_size_for_panel_size(panel_size, has_row2, goal_insets));
     assert!(goal_vp.rows < full_vp.rows);
 
     // Fit to this device requests the inset body rows, not the full-height rows.
@@ -73,7 +77,10 @@ fn away_fit_request_and_inset_transitions_use_inset_body_rows() {
     );
     let waiting_insets = app.panel_body_insets(app.board.panel(mirror_pid).expect("mirror"));
     assert!(waiting_insets.prompt_bar_height > 0.0);
-    let waiting_vp = viewport_for_available_space(&ctx, panel_body_size_for_panel_size(panel_size, waiting_insets));
+    let waiting_vp = viewport_for_available_space(
+        &ctx,
+        panel_body_size_for_panel_size(panel_size, has_row2, waiting_insets),
+    );
     assert!(waiting_vp.rows < goal_vp.rows);
 
     app.sync_away_fit_lease_for_insets(&ctx, mirror_pid, panel_size, waiting_insets);

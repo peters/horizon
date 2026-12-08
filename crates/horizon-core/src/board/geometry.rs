@@ -5,8 +5,9 @@ use crate::workspace::WorkspaceId;
 
 use super::{Board, PANEL_CHROME_PAD, PANEL_CHROME_TITLEBAR};
 
-/// Occupied panel rectangle used by workspace collision. Layout size is the
-/// painted body; the title bar and padding extend past that body.
+/// Occupied panel rectangle used by workspace collision. The layout size is
+/// the outer panel rectangle, with the panel head inside it. This rectangle
+/// adds a fixed margin around it, so that panels do not touch.
 #[must_use]
 fn panel_visual_rect(position: [f32; 2], size: [f32; 2]) -> [f32; 4] {
     [

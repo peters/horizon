@@ -402,9 +402,9 @@ pub fn composite_over(background: Color32, foreground: Color32) -> Color32 {
 #[must_use]
 pub fn panel_border(accent: Color32, focused: bool) -> Color32 {
     if focused {
-        blend(BORDER_STRONG(), accent, 0.78)
+        blend(BORDER_SUBTLE(), accent, 0.52)
     } else {
-        alpha(blend(BORDER_SUBTLE(), accent, 0.32), 196)
+        BORDER_SUBTLE()
     }
 }
 
@@ -622,7 +622,7 @@ fn relative_luminance(color: Color32) -> f32 {
     0.2126 * linear(color.r()) + 0.7152 * linear(color.g()) + 0.0722 * linear(color.b())
 }
 
-#[cfg(test)]
+#[must_use]
 pub(crate) fn contrast_ratio(a: Color32, b: Color32) -> f32 {
     contrast_ratio_impl(a, b)
 }

@@ -165,7 +165,7 @@ impl HorizonApp {
             appearance_theme: config.appearance.theme,
             resolved_theme,
             theme_applied: false,
-            panel_screen_rects: HashMap::new(),
+            panel_screen_rects: HashMap::new(), #[cfg(target_os = "linux")] panel_cast_slots: HashMap::new(),
             panel_screen_order: Vec::new(),
             panel_render_order: Vec::new(),
             workspace_colors: Vec::new(),

@@ -57,7 +57,7 @@ panel or a workspace.
 
 1. Look at the right side of the root toolbar, immediately left of **Menu**.
 
-   Result: A cast icon is present. The icon is the same glyph that a panel shows.
+   Result: A cast icon is present. The icon is the same glyph that a panel shows (paired with the word `Cast` on panels 420 wide or wider, and glyph-only below 420).
 
 2. Move the pointer over the icon.
 

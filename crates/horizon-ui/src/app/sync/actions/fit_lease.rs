@@ -148,15 +148,18 @@ impl HorizonApp {
         let Some((node_id, remote_panel_id)) = self.sync.remote_panel_key(panel_id) else {
             return false;
         };
-        let Some((panel_size, insets)) = self
-            .board
-            .panel(panel_id)
-            .filter(|p| p.terminal().is_some())
-            .map(|p| (Vec2::new(p.layout.size[0], p.layout.size[1]), self.panel_body_insets(p)))
+        let Some((panel_size, has_row2, insets)) =
+            self.board.panel(panel_id).filter(|p| p.terminal().is_some()).map(|p| {
+                (
+                    Vec2::new(p.layout.size[0], p.layout.size[1]),
+                    self.panel_has_row2(p),
+                    self.panel_body_insets(p),
+                )
+            })
         else {
             return false;
         };
-        let body_size = panel_body_size_for_panel_size(panel_size, insets);
+        let body_size = panel_body_size_for_panel_size(panel_size, has_row2, insets);
         let viewport = viewport_for_available_space(ctx, body_size);
         let rows = viewport.rows.max(1);
         let cols = viewport.cols.max(2);
@@ -197,7 +200,11 @@ impl HorizonApp {
         if !self.sync.is_away_panel_fitted(panel_id) {
             return;
         }
-        let body_size = panel_body_size_for_panel_size(panel_size, insets);
+        let has_row2 = self
+            .board
+            .panel(panel_id)
+            .is_some_and(|panel| self.panel_has_row2(panel));
+        let body_size = panel_body_size_for_panel_size(panel_size, has_row2, insets);
         let viewport = viewport_for_available_space(ctx, body_size);
         self.update_sync_panel_fit_if_active(panel_id, viewport.rows, viewport.cols);
     }

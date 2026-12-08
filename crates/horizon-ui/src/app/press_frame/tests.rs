@@ -230,7 +230,7 @@ fn panel(local_id: &str) -> PanelState {
 fn titlebar_point(rect: Rect, zoom: f32, along: f32) -> Pos2 {
     Pos2::new(
         rect.min.x + rect.width() * along,
-        rect.min.y + super::super::PANEL_TITLEBAR_HEIGHT * zoom * 0.5,
+        rect.min.y + super::super::panel_chrome::ROW1_HEIGHT * zoom * 0.5,
     )
 }
 
