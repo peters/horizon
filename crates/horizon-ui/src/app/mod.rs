@@ -13,6 +13,7 @@ mod browser_duplicate;
 mod browser_file_chooser;
 mod browser_host_io;
 mod browser_manifest_stamp;
+mod browser_mirror_stamp;
 mod browser_profile_requests;
 mod browser_provider_catalog;
 mod browser_provider_usage;

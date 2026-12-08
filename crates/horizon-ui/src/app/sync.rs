@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use egui::Context;
 use horizon_core::sync::{
-    AwayPairEndpoint, SyncBoardSummary, SyncBrowserWatchTarget, SyncConnectionFailure, SyncDeviceRole,
-    SyncDeviceWatchTarget, SyncHomeService, SyncMachineSummary, SyncMode, SyncPanelRef, SyncPublisher,
+    AwayPairEndpoint, HomeBrowserPicture, SyncBoardSummary, SyncBrowserWatchTarget, SyncConnectionFailure,
+    SyncDeviceRole, SyncDeviceWatchTarget, SyncHomeService, SyncMachineSummary, SyncMode, SyncPanelRef, SyncPublisher,
     SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, start_away_pair,
 };
 use horizon_core::{Board, Config, PanelId, SyncConfig, WorkspaceId};
@@ -290,6 +290,24 @@ impl SyncController {
                     guard.tailnet_state().tailscale_online,
                 )
             },
+        )
+    }
+
+    /// Snapshot of currently watched browser panel picture statuses on this
+    /// home, without blocking. Returns `None` when the home service lock is busy.
+    pub(super) fn home_browser_pictures(&self) -> Option<Vec<HomeBrowserPicture>> {
+        if let Some(home) = &self.home_service {
+            return match home.try_lock() {
+                Ok(guard) => Some(guard.browser_pictures()),
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner().browser_pictures()),
+                Err(std::sync::TryLockError::WouldBlock) => None,
+            };
+        }
+        Some(
+            self.pub_sub
+                .0
+                .as_ref()
+                .map_or_else(Vec::new, SyncPublisher::browser_pictures),
         )
     }
 

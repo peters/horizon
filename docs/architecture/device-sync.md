@@ -496,7 +496,7 @@ user.
 #### Picture format status
 
 Both sides observe which picture format each watched browser panel uses and why
-it is JPEG when it is JPEG (`SYNC-126`, `SYNC-127`, `SYNC-128`). Shared types
+it is JPEG when it is JPEG (`SYNC-126`, `SYNC-127`, `SYNC-128`, `SYNC-130`). Shared types
 and plain-English reason strings live in
 `crates/horizon-core/src/sync/browser/picture_status.rs` so each interface
 that shows the status uses the same wording. One mapping helper converts
@@ -530,6 +530,15 @@ codec setting check.
 - **Compile-time switch:** While `BROWSER_VIDEO_ADVERTISED` is `false`, every
   public getter returns `None` or an empty list, and the output of
   `horizon home devices` does not change.
+
+On a desktop home and on `horizon home`, the host also stamps each watched
+browser panel's `HomeBrowserPicture` onto that panel's browser manifest off the
+UI thread on the 500 ms host tick (`SYNC-130`). `browser_list` and
+`browser_panel` show that stamp as `mirror` with `watchers`, `picture_format`,
+and optional `reason`, using the same labels as `horizon home devices`. When no
+away device watches a panel, the host clears `mirror` from its manifest. Only
+the host that runs the panel's browser can stamp or clear the field, and the
+status can be up to one tick old.
 
 The browser H.264 bitrate map comes from one loopback measurement on a Linux
 machine with a test build of `main` (`BROWSER_VIDEO_ADVERTISED` on), a home and

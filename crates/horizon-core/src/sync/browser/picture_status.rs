@@ -1,5 +1,6 @@
 //! Picture format status types and shared reason mapping for mirrored browser panels.
 
+use crate::browser::manifest::ManifestMirror;
 use crate::sync::device_video::DeviceVideoLibraryState;
 
 /// Picture format currently used for a mirrored browser panel.
@@ -167,6 +168,19 @@ impl HomeBrowserPicture {
     #[must_use]
     pub const fn jpeg_reason(&self) -> Option<HomeJpegReason> {
         self.jpeg_reason
+    }
+
+    /// The mirror status that the browser panel record shows for this panel.
+    ///
+    /// # Errors
+    /// Returns `InvalidInput` if a format label or JPEG reason fails the
+    /// manifest text validation limits.
+    pub fn manifest_mirror(&self) -> std::io::Result<ManifestMirror> {
+        ManifestMirror::new(
+            self.watchers(),
+            self.format().label(),
+            self.jpeg_reason().map(HomeJpegReason::description),
+        )
     }
 }
 
@@ -439,5 +453,60 @@ mod tests {
             assert!(!text.is_empty());
             assert!(!text.ends_with('.'));
         }
+    }
+
+    #[test]
+    fn manifest_mirror_accepts_every_format_and_home_reason() {
+        for format in [BrowserPictureFormat::H264, BrowserPictureFormat::Jpeg] {
+            let picture = match format {
+                BrowserPictureFormat::H264 => HomeBrowserPicture::h264("br-1", "Docs", 1),
+                BrowserPictureFormat::Jpeg => HomeBrowserPicture::jpeg("br-1", "Docs", 1, HomeJpegReason::CodecSetting),
+            };
+            assert!(picture.manifest_mirror().is_ok());
+        }
+
+        let home_reasons = [
+            HomeJpegReason::NotAllWatchersAsked,
+            HomeJpegReason::CodecSetting,
+            HomeJpegReason::LibraryLoading,
+            HomeJpegReason::LibraryFailed,
+            HomeJpegReason::LibraryUnsupported,
+            HomeJpegReason::EncoderFailed,
+        ];
+        for reason in home_reasons {
+            let picture = HomeBrowserPicture::jpeg("br-1", "Docs", 1, reason);
+            let mirror = picture
+                .manifest_mirror()
+                .expect("every home JPEG reason fits manifest limits");
+            assert_eq!(mirror.picture_format, "JPEG");
+            assert_eq!(mirror.reason.as_deref(), Some(reason.description()));
+        }
+    }
+
+    #[test]
+    fn manifest_mirror_matches_h264_and_jpeg_values() {
+        let h264 = HomeBrowserPicture::h264("br-1", "Docs", 2)
+            .manifest_mirror()
+            .expect("h264 mirror");
+        assert_eq!(
+            h264,
+            ManifestMirror {
+                watchers: 2,
+                picture_format: "H.264".to_string(),
+                reason: None,
+            }
+        );
+
+        let jpeg = HomeBrowserPicture::jpeg("br-2", "App", 3, HomeJpegReason::NotAllWatchersAsked)
+            .manifest_mirror()
+            .expect("jpeg mirror");
+        assert_eq!(
+            jpeg,
+            ManifestMirror {
+                watchers: 3,
+                picture_format: "JPEG".to_string(),
+                reason: Some(HomeJpegReason::NotAllWatchersAsked.description().to_string()),
+            }
+        );
     }
 }
