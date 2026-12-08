@@ -242,8 +242,8 @@ fn two_node_pty_qualification_under_300ms_rtt_2pct_stall_and_5s_blackout() {
     });
     let catchup_elapsed = online_at.elapsed();
     assert!(
-        catchup_elapsed < Duration::from_secs(3),
-        "expected catch-up < 3s after reconnect over 300ms RTT, took {catchup_elapsed:?}"
+        catchup_elapsed < Duration::from_secs(1),
+        "expected catch-up < 1s after reconnect, took {catchup_elapsed:?}"
     );
 
     // Re-enable 2% stall and sever once during keystroke status flight to verify deduplication.
@@ -535,8 +535,8 @@ fn browser_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
         mirror_ready(&sub, "node-a", "pa-1", &["pty-gap-00", "pty-gap-19"]) && term_count(&mut mir_a, "pty-gap-19") == 1
     });
     assert!(
-        online_at.elapsed() < Duration::from_secs(3),
-        "expected terminal catch-up < 3s alongside browser streaming over 300ms RTT, took {:?}",
+        online_at.elapsed() < Duration::from_secs(1),
+        "expected terminal catch-up < 1s alongside browser streaming, took {:?}",
         online_at.elapsed()
     );
     wait_until(
@@ -727,8 +727,8 @@ fn device_stream_with_pty_under_300ms_rtt_2pct_stall_and_5s_blackout() {
             && term_count(&mut mir_a, "pty-dgap-19") == 1
     });
     assert!(
-        online_at.elapsed() < Duration::from_secs(3),
-        "expected terminal catch-up < 3s alongside device streaming over 300ms RTT, took {:?}",
+        online_at.elapsed() < Duration::from_secs(1),
+        "expected terminal catch-up < 1s alongside device streaming, took {:?}",
         online_at.elapsed()
     );
     wait_until(
