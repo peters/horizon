@@ -391,7 +391,8 @@ guarantee that the code gives, and what the code does not guarantee.
     authentication, or remote `tmux` cleanup when the host is unreachable.
 - [`repo-clone`](trust-boundaries/repo-clone.md) (added after this audit)
   - Untrusted: typed or pasted clone source text and filter queries, `gh`
-    stdout and stderr, the destination path, and an existing `.git/config` file.
+    stdout and stderr, `git` stderr, the destination path, and an existing
+    `.git/config` file.
   - Guarantees: `parse_clone_source` and `parse_clone_source_with_shorthand`
     accept only `https` and `ssh` transports, refuse credentials, leading `-`,
     control characters, `ext::`, `file:`, `fd::`, `..`, and empty segments
@@ -400,17 +401,22 @@ guarantee that the code gives, and what the code does not guarantee.
     validated parts; `check_destination` requires an absolute path, a plain
     folder name, no `.git` component in any letter case, and a parent that exists or is creatable
     one level, treats symlinks as `Occupied`, and reads `.git/config` only as a
-    non-symlink regular file up to 256 KiB through `parse_clone_source`;
-    `GhClient` runs `gh auth status` and `gh api --method GET user/repos`
-    (`per_page=100`, `sort=pushed`,
+    non-symlink regular file up to 256 KiB; `GhClient` runs `gh auth status`
+    and `gh api --method GET user/repos` (`per_page=100`, `sort=pushed`,
     `affiliation=owner,collaborator,organization_member`, pages 1 to 3,
     stopping early on a short page, `DEFAULT_GH_MAX_REPOS = 300`,
     `DEFAULT_GH_MAX_OUTPUT_BYTES = 4 MiB`, `DEFAULT_GH_TIMEOUT = 10` s) off the
-    UI thread with process-group kills and local `match_repos` filtering.
-  - Does not guarantee: this build starts no clone; entries on disk can change
-    after `check_destination` returns; an existing checkout can claim any valid
-    origin URL in `.git/config`; truthfulness of `gh` metadata within bounds;
-    or listing repositories readable only through a public page.
+    UI thread with process-group kills and local `match_repos` filtering;
+    `CloneJob` runs non-interactive clones in their own process group, sanitizes
+    errors, never blocks on `cancel()` or `Drop`, and removes a partial folder
+    only when this job created it.
+  - Does not guarantee: entries on disk can change after `check_destination`
+    returns; an existing checkout can claim any valid origin URL in
+    `.git/config`; safety of cloned repository files, isolation from the
+    user's own Git/SSH/`gh` config, truthfulness of `gh` metadata within bounds,
+    listing repositories readable only through a public page, or cleanup of a
+    running clone child and partial folder if Horizon exits abruptly (the next
+    `check_destination` reports a remaining partial folder as `Occupied`).
 - [`sync-folder-list`](trust-boundaries/sync-folder-list.md) (added after this audit)
   - Untrusted: `FolderListRequest` from an away device (`node_id`, `request_id`,
     `path`, `show_hidden`), `FolderListReply` from a node, and home directory
