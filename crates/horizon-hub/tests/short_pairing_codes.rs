@@ -77,9 +77,12 @@ fn short_pairing_code_redeems_case_and_hyphen_variants_enforces_single_use_and_t
     let req = build_pairing_ws_request(&url, &lower_no_hyphen, "dev-away-1", "Away Laptop").expect("pair req");
     let stream = TcpStream::connect(hub.local_addr()).expect("tcp");
     stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("handshake timeout");
+    let (mut ws, resp) = client_with_config(req, stream, Some(ws_transport_config())).expect("redeem lower");
+    ws.get_ref()
         .set_read_timeout(Some(Duration::from_millis(250)))
         .expect("timeout");
-    let (mut ws, resp) = client_with_config(req, stream, Some(ws_transport_config())).expect("redeem lower");
     assert!(resp.headers().contains_key(DEVICE_TOKEN_HEADER));
     let hello = Hello {
         protocol_version: PROTOCOL_VERSION,

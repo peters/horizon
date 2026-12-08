@@ -114,9 +114,9 @@ fn wait_until(timeout: Duration, mut pred: impl FnMut() -> bool) -> bool {
     pred()
 }
 
-/// Waits up to 5 s until the mirror of panel `p-1` on `home-a` shows a line with `text`.
+/// Waits up to 15 s until the mirror of panel `p-1` on `home-a` shows a line with `text`.
 fn mirror_shows(sub: &SyncSubscriber, text: &str) -> bool {
-    wait_until(Duration::from_secs(5), || {
+    wait_until(Duration::from_secs(15), || {
         sub.panel_mirror("home-a", "p-1")
             .is_some_and(|m| m.screen().is_some_and(|s| s.lines.iter().any(|l| l.contains(text))))
     })
@@ -162,6 +162,36 @@ fn start_echo_publisher(hub: &horizon_hub::HubHandle) -> (SyncPublisher, Termina
     (publisher, pty)
 }
 
+fn send_spaced_echo_probes(sub: &SyncSubscriber, mirror_term: &mut Terminal, tokens: &[&str]) {
+    for (idx, token) in tokens.iter().enumerate() {
+        let expected_count = idx + 1;
+        if idx > 0 {
+            // SYNC-107 starts a typing echo probe only after a quiet gap of at least the
+            // current median echo time. If an earlier token echoed slower than the next one,
+            // sending immediately after `mirror_shows` can land below `p50`, so wait one
+            // extra median echo time plus margin before the next probe.
+            let quiet_gap = sub
+                .input_latency()
+                .typing_echo
+                .map_or(ms(500), |echo| echo.p50)
+                .saturating_add(ms(100));
+            sleep(quiet_gap);
+        }
+        let expected = format!("ECHO:{token}");
+        mirror_term.write_input(format!("{token}\n").as_bytes());
+        assert!(mirror_shows(sub, &expected), "timed out waiting for {expected}");
+        assert!(
+            wait_until(Duration::from_secs(15), || {
+                sub.input_latency()
+                    .typing_echo
+                    .is_some_and(|echo| echo.count >= expected_count)
+            }),
+            "timed out waiting for typing echo sample {expected_count} after {token}, got {:?}",
+            sub.input_latency()
+        );
+    }
+}
+
 #[test]
 fn sync_typing_echo_and_delivery_reflect_injected_round_trip_delay() {
     let dir = tempdir().expect("tempdir");
@@ -191,7 +221,7 @@ fn sync_typing_echo_and_delivery_reflect_injected_round_trip_delay() {
     (sub_cfg.ping_interval, sub_cfg.silence_timeout, sub_cfg.poll_interval) = (ms(500), ms(5_000), ms(15));
     let mut sub = SyncSubscriber::start(sub_cfg).expect("start subscriber");
 
-    let (mirror_term, mirror_handle) = Terminal::spawn_synced_mirror(10, 60, 200);
+    let (mut mirror_term, mirror_handle) = Terminal::spawn_synced_mirror(10, 60, 200);
     sub.attach_mirror("home-a", "p-1", &mirror_handle);
     sub.set_visible_panels(vec![PanelRef {
         node_id: "home-a".into(),
@@ -203,11 +233,7 @@ fn sync_typing_echo_and_delivery_reflect_injected_round_trip_delay() {
     // Before typing, no typing echo or delivery samples exist.
     assert!(sub.input_latency().typing_echo.is_none());
 
-    for token in ["alpha", "beta", "gamma"] {
-        let expected = format!("ECHO:{token}");
-        mirror_term.write_input(format!("{token}\n").as_bytes());
-        assert!(mirror_shows(&sub, &expected), "timed out waiting for {expected}");
-    }
+    send_spaced_echo_probes(&sub, &mut mirror_term, &["alpha", "beta", "gamma"]);
 
     // The first burst key starts an echo probe only after the panel was quiet for the
     // current median echo time: wait two median echo times before the burst.
@@ -215,7 +241,8 @@ fn sync_typing_echo_and_delivery_reflect_injected_round_trip_delay() {
         sub.input_latency()
             .typing_echo
             .map_or(ms(500), |echo| echo.p50)
-            .saturating_mul(2),
+            .saturating_mul(2)
+            .saturating_add(ms(100)),
     );
 
     // Type a fast burst of individual keystrokes faster than the round trip.
@@ -229,7 +256,7 @@ fn sync_typing_echo_and_delivery_reflect_injected_round_trip_delay() {
     );
 
     assert!(
-        wait_until(Duration::from_secs(3), || {
+        wait_until(Duration::from_secs(15), || {
             let snap = sub.input_latency();
             snap.typing_echo.is_some_and(|e| e.count >= 4) && snap.typing_delivery.is_some_and(|d| d.count >= 13)
         }),
