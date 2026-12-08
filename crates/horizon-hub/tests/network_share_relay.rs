@@ -75,12 +75,9 @@ fn pair_and_connect(
     let req = build_pairing_ws_request(&ws_url(hub), &code, device_id, name).expect("pair req");
     let stream = TcpStream::connect(hub.local_addr()).expect("tcp");
     stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .expect("handshake read timeout");
-    let (mut ws, _) = client_with_config(req, stream, Some(ws_transport_config())).expect("upgrade");
-    ws.get_ref()
         .set_read_timeout(Some(Duration::from_millis(20)))
         .expect("read timeout");
+    let (mut ws, _) = client_with_config(req, stream, Some(ws_transport_config())).expect("upgrade");
     assert!(send_payload(
         &mut ws,
         EnvelopePayload::Hello(Hello {

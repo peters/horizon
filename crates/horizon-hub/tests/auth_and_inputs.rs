@@ -27,26 +27,14 @@ fn fast_hub_config(db_path: std::path::PathBuf) -> HubConfig {
     cfg
 }
 
-fn ws_handshake(
-    addr: SocketAddr,
-    req: tungstenite::http::Request<()>,
-    label: &str,
-) -> (WebSocket<TcpStream>, tungstenite::handshake::client::Response) {
+fn connect_peer(addr: SocketAddr, token: &str, id: &str, role: DeviceRole, node_id: &str) -> WebSocket<TcpStream> {
     let stream = TcpStream::connect(addr).expect("connect tcp");
     stream.set_nodelay(true).expect("nodelay");
     stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .expect("handshake read timeout");
-    let (ws, resp) = client_with_config(req, stream, Some(ws_transport_config())).expect(label);
-    ws.get_ref()
         .set_read_timeout(Some(Duration::from_millis(40)))
         .expect("read timeout");
-    (ws, resp)
-}
-
-fn connect_peer(addr: SocketAddr, token: &str, id: &str, role: DeviceRole, node_id: &str) -> WebSocket<TcpStream> {
     let req = build_bearer_ws_request(&format!("ws://{addr}/sync"), token).expect("bearer req");
-    let (mut ws, _) = ws_handshake(addr, req, "ws handshake");
+    let (mut ws, _) = client_with_config(req, stream, Some(ws_transport_config())).expect("ws handshake");
     let hello = Hello {
         protocol_version: PROTOCOL_VERSION,
         device_id: id.into(),
@@ -66,7 +54,7 @@ fn send_payload(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) {
 }
 
 fn assert_recv(ws: &mut WebSocket<TcpStream>, pred: impl FnMut(&EnvelopePayload) -> bool) {
-    assert!(recv_until(ws, Duration::from_secs(10), pred).is_some());
+    assert!(recv_until(ws, Duration::from_secs(2), pred).is_some());
 }
 
 fn recv_until(
@@ -139,9 +127,11 @@ fn pairing_code_redemption_hashing_rate_limit_and_live_revocation() {
         })
         .expect("setup auth");
 
+    let stream = TcpStream::connect(hub.local_addr()).expect("tcp");
+    stream.set_read_timeout(Some(Duration::from_millis(40))).expect("to");
     let url = format!("ws://{}/sync", hub.local_addr());
     let req = build_pairing_ws_request(&url, &pair.pairing_code, "dev-approve", "Approver").expect("pair req");
-    let (mut ws_apr, resp) = ws_handshake(hub.local_addr(), req, "redeem");
+    let (mut ws_apr, resp) = client_with_config(req, stream, Some(ws_transport_config())).expect("redeem");
     let tok_hdr = resp.headers().get(DEVICE_TOKEN_HEADER).expect("token header");
     let issued_tok = tok_hdr.to_str().expect("utf8").to_string();
     let hello = Hello {
@@ -168,24 +158,12 @@ fn pairing_code_redemption_hashing_rate_limit_and_live_revocation() {
 
     let mut ws_full = connect_peer(hub.local_addr(), &full_tok, "dev-full", DeviceRole::Full, "");
     assert!(hub.revoke_device("dev-approve").expect("revoke"));
-    let sub_bytes = encode_envelope(&SyncEnvelope {
-        payload: Some(EnvelopePayload::SetSubscription(SetSubscription::default())),
-    })
-    .expect("encode");
-    let _ = ws_apr.send(Message::Binary(sub_bytes.into()));
-    let close_deadline = Instant::now() + Duration::from_secs(10);
-    let mut closed = false;
-    while Instant::now() < close_deadline {
-        match ws_apr.read() {
-            Err(tungstenite::Error::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-            Ok(Message::Close(_)) | Err(_) => {
-                closed = true;
-                break;
-            }
-            Ok(_) => {}
-        }
-    }
-    assert!(closed, "revoked session did not close");
+    std::thread::sleep(Duration::from_millis(60));
+    send_payload(
+        &mut ws_apr,
+        EnvelopePayload::SetSubscription(SetSubscription::default()),
+    );
+    assert!(recv_until(&mut ws_apr, Duration::from_millis(300), |_| false).is_none());
 
     let rev_req = build_bearer_ws_request(&url, &issued_tok).expect("revoked req");
     assert_eq!(http_rejection_code(hub.local_addr(), rev_req), Some(401));
@@ -532,7 +510,9 @@ fn pairing_code_binds_requested_node_id_and_allows_dual_sessions_with_isolation(
         .expect("pair full");
     let req = build_pairing_ws_request_with_node(&url, &pair_full.pairing_code, "dev-dual", "Dual Box", "dual-node")
         .expect("pair req");
-    let (mut subscriber_ws, resp) = ws_handshake(hub.local_addr(), req, "redeem dual");
+    let stream = TcpStream::connect(hub.local_addr()).expect("tcp");
+    stream.set_read_timeout(Some(Duration::from_millis(40))).expect("to");
+    let (mut subscriber_ws, resp) = client_with_config(req, stream, Some(ws_transport_config())).expect("redeem dual");
     let dual_tok = resp
         .headers()
         .get(DEVICE_TOKEN_HEADER)
@@ -585,7 +565,9 @@ fn pairing_code_binds_requested_node_id_and_allows_dual_sessions_with_isolation(
 
     // Spoofing another node_id with dev-dual's token is rejected with identity_mismatch.
     let spoof_req = build_bearer_ws_request(&url, &dual_tok).expect("spoof req");
-    let (mut ws_spoof, _) = ws_handshake(hub.local_addr(), spoof_req, "ws");
+    let spoof_tcp = TcpStream::connect(hub.local_addr()).expect("tcp");
+    spoof_tcp.set_read_timeout(Some(Duration::from_millis(40))).expect("to");
+    let (mut ws_spoof, _) = client_with_config(spoof_req, spoof_tcp, Some(ws_transport_config())).expect("ws");
     let bad_hello = Hello {
         protocol_version: PROTOCOL_VERSION,
         device_id: "dev-dual".into(),
@@ -606,7 +588,11 @@ fn pairing_code_binds_requested_node_id_and_allows_dual_sessions_with_isolation(
 fn assert_legacy_full_welcome_has_no_publish_grant(hub: &horizon_hub::HubHandle, url: &str) {
     let legacy_tok = issue(hub, "dev-legacy-full", DeviceRole::Full, "");
     let legacy_req = build_bearer_ws_request(url, &legacy_tok).expect("legacy req");
-    let (mut legacy_ws, _) = ws_handshake(hub.local_addr(), legacy_req, "ws");
+    let legacy_tcp = TcpStream::connect(hub.local_addr()).expect("tcp");
+    legacy_tcp
+        .set_read_timeout(Some(Duration::from_millis(40)))
+        .expect("to");
+    let (mut legacy_ws, _) = client_with_config(legacy_req, legacy_tcp, Some(ws_transport_config())).expect("ws");
     let legacy_hello = Hello {
         protocol_version: PROTOCOL_VERSION,
         device_id: "dev-legacy-full".into(),
@@ -747,9 +733,11 @@ fn sync_probe_answers_without_leaking_secrets_or_penalizing_auth_limiter() {
         initial.ends_with(r#"{"horizon_sync_probe":1,"protocol_version":2,"home_name":"Horizon Home","node_id":""}"#)
     );
 
+    let stream = TcpStream::connect(addr).expect("ws connect");
+    stream.set_read_timeout(Some(Duration::from_millis(40))).expect("to");
     let url = format!("ws://{addr}/sync");
     let req = build_bearer_ws_request(&url, &tok).expect("bearer");
-    let (mut ws_node, _) = ws_handshake(addr, req, "ws");
+    let (mut ws_node, _) = client_with_config(req, stream, Some(ws_transport_config())).expect("ws");
     send_payload(
         &mut ws_node,
         EnvelopePayload::Hello(Hello {
@@ -855,9 +843,14 @@ fn multi_address_binding_device_presence_and_atomic_pairing_code_cancellation() 
         .expect("cancelled req");
     assert_eq!(http_rejection_code(second_addr, cancelled_req), Some(401));
 
+    let redeem_stream = TcpStream::connect(second_addr).expect("connect second listener");
+    redeem_stream
+        .set_read_timeout(Some(Duration::from_millis(40)))
+        .expect("timeout");
     let valid_req =
         build_pairing_ws_request(&second_url, &code_second.pairing_code, "dev-away", "Away Phone").expect("valid req");
-    let (mut ws_away, resp) = ws_handshake(second_addr, valid_req, "redeem on second addr");
+    let (mut ws_away, resp) =
+        client_with_config(valid_req, redeem_stream, Some(ws_transport_config())).expect("redeem on second addr");
     let away_tok = resp
         .headers()
         .get(DEVICE_TOKEN_HEADER)

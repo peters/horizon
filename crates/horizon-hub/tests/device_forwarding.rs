@@ -11,8 +11,8 @@ use horizon_sync_protocol::{
     DeviceActionKind, DeviceFrame, DeviceFrameAck, DeviceFrameFormat, DeviceKeyAction, DevicePanelMeta,
     DevicePointerAction, DeviceRole, DeviceWatch, DeviceWatchDemand, DeviceWatchTarget, EnvelopePayload, Hello,
     InputOutcome, LineLogBatch, MAX_DEVICE_ACTION_TTL_MS, NodePublish, PROTOCOL_VERSION, PanelKind, PanelRef,
-    PanelSummary, Ping, Pong, ScreenSnapshot, SetSubscription, SyncEnvelope, WorkspaceSummary,
-    decode_and_sanitize_envelope, encode_envelope,
+    PanelSummary, Pong, ScreenSnapshot, SetSubscription, SyncEnvelope, WorkspaceSummary, decode_and_sanitize_envelope,
+    encode_envelope,
 };
 use tempfile::TempDir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -115,23 +115,12 @@ fn connect_client(addr: SocketAddr, token: &str, hello: Hello) -> (ClientWs, Vec
         let _ = s.set_read_timeout(Some(Duration::from_millis(20)));
     }
     send_payload(&mut ws, EnvelopePayload::Hello(hello));
-    let Some(EnvelopePayload::Welcome(w)) = recv_until(&mut ws, Duration::from_secs(10), |p| {
+    let Some(EnvelopePayload::Welcome(w)) = recv_until(&mut ws, Duration::from_secs(2), |p| {
         matches!(p, EnvelopePayload::Welcome(_))
     }) else {
         panic!("expected Welcome");
     };
     (ws, w.capabilities)
-}
-
-fn ping_pong_barrier(ws: &mut ClientWs, seq: u64) {
-    send_payload(ws, EnvelopePayload::Ping(Ping { seq, sent_at_ms: 0 }));
-    assert!(
-        recv_until(ws, Duration::from_secs(10), |p| {
-            matches!(p, EnvelopePayload::Pong(pong) if pong.seq == seq)
-        })
-        .is_some(),
-        "expected Pong barrier seq={seq}"
-    );
 }
 
 fn recv_until<F>(ws: &mut ClientWs, timeout: Duration, mut pred: F) -> Option<EnvelopePayload>
@@ -429,8 +418,6 @@ fn fault_proxy_1_in_flight_coalescing_and_blackout_recovery() {
             EnvelopePayload::DeviceFrame(jpeg_frame("node-a", "dev-1", rev, 2_048)),
         );
     }
-    // Wait until the hub has processed frame 15 from ws_a before releasing ws_view's ACK.
-    ping_pong_barrier(&mut ws_a, 1);
     assert!(no_frame_within(&mut ws_view, Duration::from_millis(180)));
 
     send_ack(&mut ws_view, "node-a", "dev-1", 1);
@@ -444,8 +431,8 @@ fn fault_proxy_1_in_flight_coalescing_and_blackout_recovery() {
             &mut ws_a,
             EnvelopePayload::DeviceFrame(jpeg_frame("node-a", "dev-1", rev, 2_048)),
         );
+        std::thread::sleep(Duration::from_millis(10));
     }
-    ping_pong_barrier(&mut ws_a, 2);
     proxy.set_blackout(false);
 
     let (mut ws_reconn, _) = connect_client(
@@ -642,7 +629,7 @@ fn terminal_traffic_has_priority_over_device_frame_bursts() {
     );
 
     // Terminal snapshot and line batch arrive while dev-1 is flooded and waiting on ACK.
-    recv_terminal_priority_pair(&mut ws_v, "term-1", 1, "priority-line", Duration::from_secs(10));
+    recv_terminal_priority_pair(&mut ws_v, "term-1", 1, "priority-line", Duration::from_secs(2));
 
     // Releasing ACK delivers the single coalesced latest device frame (rev 20).
     send_ack(&mut ws_v, "node-a", "dev-1", 1);
