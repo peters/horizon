@@ -11,6 +11,7 @@ use crate::typeface::{self, Weight};
 
 use super::cache::{CachedTextGalley, LinkSpan};
 use super::style::ConversationMetrics;
+use crate::mono_text::reinforce_thin_mono_glyphs;
 
 /// Provides pre-shaped galleys on a cache hit or builds and records them on a miss.
 pub enum GalleyPool<'a> {
@@ -170,6 +171,15 @@ fn text_format_for_inline(
 /// Paint a cached text galley as a selectable label and return any clicked `https` link URL.
 pub fn paint_selectable_galley(ui: &mut Ui, cached: &CachedTextGalley) -> (Response, Option<String>) {
     let response = ui.add(Label::new(WidgetText::Galley(std::sync::Arc::clone(&cached.galley))).selectable(true));
+    if cached
+        .galley
+        .job
+        .sections
+        .iter()
+        .any(|section| section.format.font_id.family == egui::FontFamily::Monospace)
+    {
+        let _ = reinforce_thin_mono_glyphs(ui, response.rect.min, &cached.galley, theme::FG());
+    }
 
     if cached.links.is_empty() {
         return (response, None);

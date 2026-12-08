@@ -156,7 +156,13 @@ The conversation view has a text field below the conversation.
   interrupt key of the agent.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
 - A prompt that waits for permission shows as a card above the field, with the
-  full command and the keys `1`, `2` and `3`.
+  full command or diff (with control and bidi characters escaped), any agent
+  description outside the command block in prose style, the option buttons and
+  their keys (`1`, `2`, `3`), and an **Open terminal view** button when the
+  content is cut or the prompt form is unknown. Monospace text in the prompt
+  card, code blocks, inline code, tool output, and embed labels uses one shared
+  painter (`mono_text`) that keeps thin `-` and `_` glyphs visible below zoom
+  1.0.
 
 #### Composer PTY write table
 

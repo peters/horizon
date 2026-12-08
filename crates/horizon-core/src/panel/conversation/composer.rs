@@ -131,6 +131,70 @@ impl PanelAgentState {
             Self::WaitingForInput | Self::AlternateScreen => None,
         }
     }
+
+    /// Action-row keyboard hint matching the composer write rules for this state.
+    ///
+    /// Never advertises a key that the write rule refuses or ignores in `self`,
+    /// and never duplicates [`Self::composer_placeholder`].
+    #[must_use]
+    pub const fn composer_hint(self) -> Option<&'static str> {
+        match self {
+            Self::WaitingForInput => Some("Enter sends · Shift+Enter for a new line"),
+            Self::Working => Some("Agent is working · Esc interrupts"),
+            Self::PermissionOpen(form) => match form {
+                PermissionPromptForm::Parsed { .. } => Some("Choose an option above · Esc cancels"),
+                PermissionPromptForm::Unknown => Some("Open Terminal view to respond"),
+            },
+            Self::QuestionOpen(form) => match form {
+                QuestionCardForm::SingleSelect { .. } => {
+                    if form.accepts_free_text() {
+                        Some("Enter sends · Shift+Enter for a new line · Esc cancels")
+                    } else {
+                        Some("Choose an option above · Esc cancels")
+                    }
+                }
+                QuestionCardForm::MultiSelect { .. } => {
+                    if form.accepts_free_text() {
+                        Some("Enter sends · Shift+Enter for a new line · Esc cancels")
+                    } else {
+                        Some("Choose options above · Esc cancels")
+                    }
+                }
+                QuestionCardForm::Review { .. } => Some("Choose an option above · Esc cancels"),
+                QuestionCardForm::Fallback => Some("Open Terminal view to respond · Esc cancels"),
+            },
+            Self::Exited => None,
+            Self::AlternateScreen => Some("Open Terminal view to interact"),
+        }
+    }
+
+    /// Default composer input placeholder for this state.
+    ///
+    /// Distinct from [`Self::composer_hint`] in every state so the field and
+    /// action row do not repeat the same instruction.
+    #[must_use]
+    pub const fn composer_placeholder(self) -> &'static str {
+        match self {
+            Self::WaitingForInput => "Message the agent",
+            Self::Working => "Draft next message",
+            Self::PermissionOpen(form) => match form {
+                PermissionPromptForm::Parsed { .. } => "Waiting for permission",
+                PermissionPromptForm::Unknown => "Prompt not recognized",
+            },
+            Self::QuestionOpen(form) => match form {
+                QuestionCardForm::SingleSelect { .. } | QuestionCardForm::MultiSelect { .. } => {
+                    if form.accepts_free_text() {
+                        "Or write your own answer"
+                    } else {
+                        "Waiting for your answer"
+                    }
+                }
+                QuestionCardForm::Review { .. } | QuestionCardForm::Fallback => "Waiting for your answer",
+            },
+            Self::Exited => "This agent ended.",
+            Self::AlternateScreen => "Full-screen program active",
+        }
+    }
 }
 
 /// Return the trailing active [`Question`] block from `doc`, if one is open.

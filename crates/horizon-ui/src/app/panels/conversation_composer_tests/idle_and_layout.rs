@@ -119,7 +119,7 @@ fn idle_composer_repaint_counts_match_baseline_plus_caret_blink() {
         unfocused_frames <= baseline_frames + 4,
         "unfocused ({unfocused_frames}) must match flag-off baseline ({baseline_frames})"
     );
-    let max_focused = baseline_frames + 22;
+    let max_focused = baseline_frames + 4;
     for (name, count) in [
         ("focused_empty", focused_empty_frames),
         ("focused_draft", focused_draft_frames),
@@ -403,6 +403,41 @@ fn slash_popup_and_model_control_write_nothing_during_permission() {
     assert!(
         perm_captured.lock().expect("lock").is_empty(),
         "OpenModelPicker must write zero bytes while a permission prompt is open"
+    );
+}
+
+#[test]
+fn idle_permission_card_matches_baseline() {
+    const PERMISSION_CLAUDE_TRANSCRIPT: &[u8] = concat!(
+        "\x1b[?2004h\r\n",
+        "\u{276f} Clean build_dir.\r\n\r\n",
+        "\u{25cf} Checking.\r\n\r\n",
+        "────────────────────────────────────────────────────\r\n",
+        "Bash command\r\n\r\n",
+        "  rm -rf build_dir\r\n",
+        "\x1b[2m  Remove stale build output\x1b[0m\r\n\r\n",
+        "Do you want to proceed?\r\n",
+        "\u{276f} 1. Yes\r\n",
+        "  2. No\r\n\r\n",
+        "Esc to cancel\r\n",
+    )
+    .as_bytes();
+
+    let (baseline_frames, baseline_imm) = measure_idle_case(false, IDLE_CLAUDE_TRANSCRIPT, |_, _, _, _| {});
+    let (prompt_frames, prompt_imm) = measure_idle_case(true, PERMISSION_CLAUDE_TRANSCRIPT, |_, _, _, _| {});
+    eprintln!(
+        "10s idle permission card: baseline={baseline_frames} (imm={baseline_imm}), \
+         permission_card={prompt_frames} (imm={prompt_imm})"
+    );
+
+    assert!(
+        prompt_imm <= baseline_imm.saturating_add(2),
+        "permission card spun immediate repaints: {prompt_imm} > {} (baseline={baseline_imm})",
+        baseline_imm.saturating_add(2)
+    );
+    assert!(
+        prompt_frames <= baseline_frames + 4,
+        "permission card idle frames ({prompt_frames}) must match baseline ({baseline_frames})"
     );
 }
 

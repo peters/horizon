@@ -14,6 +14,7 @@ use crate::theme;
 
 use super::style::ConversationMetrics;
 use super::{ConversationAction, exact_clicked, exact_hovered};
+use crate::mono_text::paint_mono_label;
 
 /// Maximum number of characters shown for an embed file name or fallback label.
 pub const MAX_EMBED_DISPLAY_TEXT_CHARS: usize = 120;
@@ -252,7 +253,7 @@ fn paint_image_caption_bar(
             .max_rect(cap_inner)
             .layout(Layout::left_to_right(Align::Center)),
     );
-    paint_embed_mono_label(
+    let _ = paint_mono_label(
         &mut cap_ui,
         meta,
         FontId::monospace(10.5 * metrics.zoom),
@@ -295,7 +296,7 @@ fn paint_failed_embed(
             ui.spacing_mut().item_spacing.x = 0.0;
             let file_name =
                 sanitize_embed_display_text(embed_file_name(embed.asset.as_str()), MAX_EMBED_DISPLAY_TEXT_CHARS);
-            paint_embed_mono_label(ui, file_name, FontId::monospace(11.5 * metrics.zoom), theme::FG_SOFT());
+            let _ = paint_mono_label(ui, file_name, FontId::monospace(11.5 * metrics.zoom), theme::FG_SOFT());
             ui.label(
                 egui::RichText::new(format!(" · {}", embed_failure_label(failure)))
                     .font(FontId::proportional(11.5 * metrics.zoom))
@@ -349,7 +350,7 @@ pub fn paint_unknown_embed(
             } else {
                 format!("{file_name} · {fallback}")
             };
-            paint_embed_mono_label(ui, label, FontId::monospace(12.0 * metrics.zoom), theme::FG_SOFT());
+            let _ = paint_mono_label(ui, label, FontId::monospace(12.0 * metrics.zoom), theme::FG_SOFT());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if embed_open_button(ui, FontId::proportional(12.0 * metrics.zoom)) {
                     action = Some(ConversationAction::EmbedOpenRequested {
@@ -361,40 +362,6 @@ pub fn paint_unknown_embed(
         });
     });
     action
-}
-
-fn paint_embed_mono_label(ui: &mut Ui, text: String, font: FontId, color: Color32) {
-    let galley = ui.painter().layout_no_wrap(text, font, color);
-    let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
-    let layer_scale = ui
-        .ctx()
-        .layer_transform_to_global(ui.layer_id())
-        .map_or(1.0, |transform| transform.scaling);
-    let effective_scale = layer_scale * ui.ctx().pixels_per_point();
-    if effective_scale > 0.0 && effective_scale < 1.0 {
-        // In JetBrains Mono at 10.5..=12.0 pt on a 1x display, thin horizontal
-        // glyphs ('-' and '_') rasterize to a 1-px-tall quad. Under a canvas
-        // zoom below 1.0, that quad shrinks below 1 physical pixel and can miss
-        // every pixel center, making hyphens disappear into a blank gap. Paint
-        // a 1.05-physical-pixel bar at the glyph's exact position so it always
-        // hits a pixel center.
-        let min_h = 1.05 / effective_scale;
-        for row in &galley.rows {
-            for glyph in &row.glyphs {
-                let uv = glyph.uv_rect;
-                if uv.size.x > 0.0 && uv.size.y > 0.0 && uv.size.y * effective_scale < 1.0 {
-                    let glyph_min = rect.min + glyph.pos.to_vec2() + uv.offset;
-                    let center_y = glyph_min.y + uv.size.y * 0.5;
-                    let bar = Rect::from_min_max(
-                        pos2(glyph_min.x, center_y - min_h * 0.5),
-                        pos2(glyph_min.x + uv.size.x, center_y + min_h * 0.5),
-                    );
-                    ui.painter().rect_filled(bar, CornerRadius::ZERO, color);
-                }
-            }
-        }
-    }
-    ui.painter().galley(rect.min, galley, color);
 }
 
 fn embed_open_button(ui: &mut Ui, font: FontId) -> bool {

@@ -335,23 +335,28 @@ until validated.
   lost silently. Stop, forwarded keys, question-card actions, and
   permission-card answers emit only the fixed bytes permitted by that state and
   card form.
-- **Permission prompt parsing and unknown-prompt safety net.** Terminal text
+- **Permission prompt display and unknown-prompt safety net.** Terminal text
   inside a permission prompt (command, agent description, diff, path, title,
   option labels) is untrusted input. `PermissionPrompt` enforces fixed limits
   (`MAX_TEXT_BYTES`, `MAX_PERMISSION_CODE_LINES`, `MAX_PERMISSION_OPTIONS`,
   `MAX_PERMISSION_KEY_BYTES`, `MAX_PERMISSION_SEND_BYTES`) and never silently
   elides the middle of a command or diff: when content exceeds a limit,
-  `truncated` is set to `true`. Command text is separated into
-  `PermissionPrompt::code` with all line breaks intact, while any agent-supplied
-  description is separated into `PermissionPrompt::description`.
-  `escape_untrusted_display_text` renders C0, DEL, C1, bidi override/isolate,
-  and invisible format characters as visible escapes (`\xNN` or `\u{NNNN}`).
-  Option lists and key hints of a prompt or question never become a user turn
-  or agent prose while open or in scrollback after an answer. Any prompt-like
-  screen whose exact form is not recognized maps to
+  `truncated` is set to `true` and the UI displays a truncation warning with an
+  **Open terminal view** button. The command code block shows only the exact
+  command with all line breaks intact; any agent-supplied description is
+  separated into `PermissionPrompt::description` and rendered outside the code
+  block in proportional prose style labelled as `Agent description:` so a
+  command-like description can never read as part of the command. Before
+  painting any permission prompt text, `escape_untrusted_display_text` renders
+  C0, DEL, C1, bidi override/isolate, and invisible format characters as visible
+  escapes (`\xNN` or `\u{NNNN}`) so hidden characters cannot disguise a command
+  or path. Option lists and key hints of a prompt or question never become a
+  user turn or agent prose while open or in scrollback after an answer. Any
+  prompt-like screen whose exact form is not recognized maps to
   `PermissionPromptKind::Unknown`
   (`PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown)`), which
-  refuses free text, digits, and Enter.
+  refuses free text, digits, and Enter and offers **Open terminal view** as the
+  only card action.
 - **Static command list and model control.** Slash command suggestions come
   only from a static per-agent table of recorded commands in
   `horizon_conversation::composer::commands` with no filesystem or network I/O.

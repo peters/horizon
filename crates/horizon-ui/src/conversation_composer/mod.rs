@@ -31,6 +31,7 @@
 mod drops;
 mod input;
 mod paint;
+mod prompt_card;
 mod slash_popup;
 #[cfg(test)]
 mod tests;
@@ -40,9 +41,10 @@ use std::time::Duration;
 use egui::{CornerRadius, Event, FontId, Id, ImeEvent, Key, Margin, Rect, ScrollArea, TextEdit, Ui};
 use horizon_conversation::{
     AgentKind, AgentState, ComposerAction, ComposerDraft, ComposerError, ComposerKey, ComposerLimits, ForwardedKey,
-    ImageAttachmentData, KeyInput, PromptHistory, Question, QuestionCardForm, model_command_for_agent,
-    resolve_key_action,
+    ImageAttachmentData, KeyInput, PermissionPrompt, PermissionPromptForm, PromptHistory, Question, QuestionCardForm,
+    model_command_for_agent, resolve_key_action,
 };
+use horizon_core::{ComposerWriteOutcome, PanelAgentState, plan_forwarded_key};
 
 use self::drops::validate_dropped_files;
 pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
@@ -59,12 +61,9 @@ use self::paint::{
     SECTION_GAP, composer_border_stroke, composer_fill_color, field_height_for_galley, show_action_row,
     show_attachment_tiles, show_question_card,
 };
+use self::prompt_card::{permission_option_for_key, show_permission_card};
 use self::slash_popup::{SlashPopupState, handle_slash_popup_keys, show_floating_slash_popup};
 
-const DEFAULT_PLACEHOLDER: &str = "Message the agent";
-const ASKING_PLACEHOLDER: &str = "Or write your own answer";
-const ASKING_CHOICE_ONLY_PLACEHOLDER: &str = "Choose an option above";
-const ENDED_PLACEHOLDER: &str = "This agent ended.";
 /// Half-period of the composer caret blink (~1.9 toggles/s while focused).
 const CARET_BLINK_HALF_CYCLE_SECS: f64 = 0.53;
 /// Lead margin above egui's predicted frame subtraction (~16.7 ms) so a
@@ -248,6 +247,8 @@ pub struct ComposerProps<'a> {
     pub slash_popup_allowed: bool,
     /// Whether the panel has a live agent. When `false`, the composer is disabled.
     pub live_agent: bool,
+    /// Whether a full-screen program is using the terminal's alternate screen buffer.
+    pub alternate_screen: bool,
     /// Whether the conversation view is currently active and eligible for focus.
     pub active: bool,
     /// Optional placeholder override.
@@ -256,6 +257,8 @@ pub struct ComposerProps<'a> {
     pub model_label: Option<&'a str>,
     /// Active question card shown above the composer when [`Self::agent_state`] is [`AgentState::Asking`].
     pub question: Option<&'a Question>,
+    /// Active permission or approval prompt shown above the composer when present.
+    pub permission_prompt: Option<&'a PermissionPrompt>,
     /// Optional clipboard image supplied by the host for this frame (no clipboard I/O in widget).
     pub pasted_image: Option<ImageAttachmentData>,
     /// Whether the host's file-drop router is hovering an external file drag over
@@ -274,10 +277,12 @@ impl<'a> ComposerProps<'a> {
             agent_state: AgentState::Idle,
             slash_popup_allowed: true,
             live_agent: true,
+            alternate_screen: false,
             active: true,
             placeholder: None,
             model_label: None,
             question: None,
+            permission_prompt: None,
             pasted_image: None,
             file_drop_hovered: false,
         }
@@ -333,7 +338,8 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
         state.wants_initial_focus = false;
     }
 
-    let slash_blocked = !props.slash_popup_allowed || !enabled || props.agent_state != AgentState::Idle;
+    let panel_state = panel_agent_state(props);
+    let slash_blocked = !props.slash_popup_allowed || !panel_state.allows_slash_popup();
     state
         .slash
         .sync_commands(props.agent_kind, &state.draft.text, slash_blocked);
@@ -355,11 +361,13 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
         .slash
         .sync_commands(props.agent_kind, &state.draft.text, slash_blocked);
     let question_open = props.agent_state == AgentState::Asking && props.question.is_some();
-    let placeholder = resolve_placeholder(props);
+    let placeholder = resolve_placeholder(props, panel_state);
     let vertical_resp = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = SECTION_GAP;
 
-        if props.agent_state == AgentState::Asking
+        if let Some(prompt) = props.permission_prompt {
+            show_permission_card(ui, props.id_salt, prompt, enabled, &mut output.actions);
+        } else if props.agent_state == AgentState::Asking
             && let Some(question) = props.question
         {
             show_question_card(
@@ -454,8 +462,8 @@ fn show_composer_frame(
         }
 
         let mut insert_slash = false;
-        let send_allowed = props.agent_state == AgentState::Idle
-            || (props.agent_state == AgentState::Asking && question_accepts_free_text(props.question));
+        let panel_state = panel_agent_state(props);
+        let send_allowed = panel_state.can_send();
         let model_clickable = props
             .agent_kind
             .is_some_and(|kind| model_command_for_agent(kind).is_some());
@@ -465,6 +473,7 @@ fn show_composer_frame(
             enabled,
             model_label: props.model_label,
             model_clickable,
+            hint: panel_state.composer_hint(),
         };
         let row_result = show_action_row(ui, &row_props, &mut output.actions, &mut insert_slash);
         output.stop_button_visible = row_result.stop_visible;
@@ -491,8 +500,8 @@ fn show_composer_frame(
             }
         }
         if row_result.send_clicked && enabled {
-            if props.agent_state == AgentState::Asking && !question_accepts_free_text(props.question) {
-                state.submit_error = Some(ComposerError::QuestionRequiresChoice.to_string());
+            if let Some(err) = panel_state.send_blocked_error() {
+                state.submit_error = Some(err.to_string());
             } else {
                 commit_submit(state, &mut output.actions);
             }
@@ -519,26 +528,31 @@ fn show_composer_frame(
     });
 }
 
-fn question_accepts_free_text(question: Option<&Question>) -> bool {
-    question.is_some_and(|q| QuestionCardForm::from_question(q).accepts_free_text())
+fn panel_agent_state(props: &ComposerProps<'_>) -> PanelAgentState {
+    if !props.live_agent {
+        return PanelAgentState::Exited;
+    }
+    if props.alternate_screen {
+        return PanelAgentState::AlternateScreen;
+    }
+    if let Some(prompt) = props.permission_prompt {
+        return PanelAgentState::PermissionOpen(PermissionPromptForm::from_prompt(prompt));
+    }
+    match props.agent_state {
+        AgentState::Working => PanelAgentState::Working,
+        AgentState::Asking => match props.question {
+            Some(question) => PanelAgentState::QuestionOpen(QuestionCardForm::from_question(question)),
+            None => PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
+        },
+        AgentState::Idle => PanelAgentState::WaitingForInput,
+    }
 }
 
-fn resolve_placeholder<'a>(props: &'a ComposerProps<'a>) -> &'a str {
+fn resolve_placeholder<'a>(props: &'a ComposerProps<'a>, panel_state: PanelAgentState) -> &'a str {
     if !props.live_agent {
-        return ENDED_PLACEHOLDER;
+        return panel_state.composer_placeholder();
     }
-    if let Some(custom) = props.placeholder {
-        return custom;
-    }
-    if props.agent_state == AgentState::Asking {
-        if question_accepts_free_text(props.question) {
-            ASKING_PLACEHOLDER
-        } else {
-            ASKING_CHOICE_ONLY_PLACEHOLDER
-        }
-    } else {
-        DEFAULT_PLACEHOLDER
-    }
+    props.placeholder.unwrap_or_else(|| panel_state.composer_placeholder())
 }
 
 fn update_ime_state(ctx: &egui::Context, ime_composing: &mut bool) {
@@ -564,31 +578,24 @@ fn handle_keyboard_events(
     let (cursor_on_first_line, cursor_on_last_line, cursor_char_idx) =
         cursor_line_flags(ui.ctx(), text_edit_id, &state.draft.text);
     let selection_active = has_text_selection(ui.ctx(), text_edit_id);
+    let panel_state = panel_agent_state(props);
 
     let frame_events = collect_composer_frame_events(ui.ctx());
 
     for event in frame_events {
         match event {
             ComposerFrameEvent::PlainCtrlCCopy { modifiers } => {
-                if selection_active {
-                    continue;
-                }
-                let key_input = KeyInput {
-                    key: ComposerKey::Char('c'),
-                    shift: false,
-                    ctrl: true,
-                    alt: false,
-                    command: modifiers.command,
-                    ime_composing: state.ime_composing,
+                handle_plain_ctrl_c_copy(
+                    ui.ctx(),
+                    state,
+                    props,
+                    panel_state,
+                    modifiers,
+                    selection_active,
                     cursor_on_first_line,
                     cursor_on_last_line,
-                };
-                if let Some(ComposerAction::ForwardKey(forwarded)) =
-                    resolve_key_action(key_input, &state.draft, props.agent_state)
-                {
-                    consume_copy_event(ui.ctx());
-                    output.actions.push(ComposerAction::ForwardKey(forwarded));
-                }
+                    &mut output.actions,
+                );
             }
             ComposerFrameEvent::Key { key, modifiers } => {
                 if key == Key::Escape && modifiers.ctrl && !modifiers.mac_cmd && !modifiers.alt && !modifiers.shift {
@@ -596,6 +603,18 @@ fn handle_keyboard_events(
                     state.release_focus(ui.ctx());
                     output.focus_released = true;
                     return;
+                }
+
+                if let Some(prompt) = props.permission_prompt
+                    && !state.ime_composing
+                    && state.draft.is_empty()
+                    && let Some((option, ch)) = permission_option_for_key(prompt, key, modifiers)
+                {
+                    consume_key_event(ui.ctx(), key);
+                    consume_text_event(ui.ctx(), ch);
+                    state.clear_submit_error();
+                    output.actions.push(ComposerAction::AnswerPermission { option });
+                    continue;
                 }
 
                 let Some(composer_key) = map_egui_key(key) else {
@@ -626,11 +645,8 @@ fn handle_keyboard_events(
                 let Some(action) = resolve_key_action(key_input, &state.draft, props.agent_state) else {
                     if plain_enter && !state.draft.is_empty() {
                         consume_key_event(ui.ctx(), key);
-                        if props.agent_state == AgentState::Working {
-                            state.submit_error = Some(ComposerError::AgentBusy.to_string());
-                        } else if props.agent_state == AgentState::Asking && !question_accepts_free_text(props.question)
-                        {
-                            state.submit_error = Some(ComposerError::QuestionRequiresChoice.to_string());
+                        if let Some(err) = panel_state.send_blocked_error() {
+                            state.submit_error = Some(err.to_string());
                         } else {
                             commit_submit(state, &mut output.actions);
                         }
@@ -642,6 +658,7 @@ fn handle_keyboard_events(
                     ui.ctx(),
                     state,
                     props,
+                    panel_state,
                     ResolvedKeyCtx {
                         text_edit_id,
                         key,
@@ -653,6 +670,45 @@ fn handle_keyboard_events(
                 );
             }
         }
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "helper isolates plain Ctrl+C copy forwarding from the main keyboard dispatch loop"
+)]
+fn handle_plain_ctrl_c_copy(
+    ctx: &egui::Context,
+    state: &ComposerWidgetState,
+    props: &ComposerProps<'_>,
+    panel_state: PanelAgentState,
+    modifiers: egui::Modifiers,
+    selection_active: bool,
+    cursor_on_first_line: bool,
+    cursor_on_last_line: bool,
+    actions: &mut Vec<ComposerAction>,
+) {
+    if selection_active {
+        return;
+    }
+    let key_input = KeyInput {
+        key: ComposerKey::Char('c'),
+        shift: false,
+        ctrl: true,
+        alt: false,
+        command: modifiers.command,
+        ime_composing: state.ime_composing,
+        cursor_on_first_line,
+        cursor_on_last_line,
+    };
+    if let Some(ComposerAction::ForwardKey(forwarded)) = resolve_key_action(key_input, &state.draft, props.agent_state)
+        && matches!(
+            plan_forwarded_key(forwarded, panel_state),
+            ComposerWriteOutcome::Write(_)
+        )
+    {
+        consume_copy_event(ctx);
+        actions.push(ComposerAction::ForwardKey(forwarded));
     }
 }
 
@@ -668,6 +724,7 @@ fn apply_resolved_key_action(
     ctx: &egui::Context,
     state: &mut ComposerWidgetState,
     props: &ComposerProps<'_>,
+    panel_state: PanelAgentState,
     key_ctx: ResolvedKeyCtx,
     action: ComposerAction,
     actions: &mut Vec<ComposerAction>,
@@ -675,8 +732,8 @@ fn apply_resolved_key_action(
     match action {
         ComposerAction::Submit { .. } => {
             consume_key_event(ctx, key_ctx.key);
-            if props.agent_state == AgentState::Asking && !question_accepts_free_text(props.question) {
-                state.submit_error = Some(ComposerError::QuestionRequiresChoice.to_string());
+            if let Some(err) = panel_state.send_blocked_error() {
+                state.submit_error = Some(err.to_string());
             } else {
                 commit_submit(state, actions);
             }
@@ -714,15 +771,23 @@ fn apply_resolved_key_action(
             }
         }
         ComposerAction::ForwardKey(forwarded) => {
-            consume_key_event(ctx, key_ctx.key);
-            if forwarded == ForwardedKey::Space {
-                consume_text_event(ctx, ' ');
+            if matches!(
+                plan_forwarded_key(forwarded, panel_state),
+                ComposerWriteOutcome::Write(_)
+            ) {
+                consume_key_event(ctx, key_ctx.key);
+                if forwarded == ForwardedKey::Space {
+                    consume_text_event(ctx, ' ');
+                }
+                actions.push(ComposerAction::ForwardKey(forwarded));
+            } else if matches!(panel_state, PanelAgentState::PermissionOpen(_)) && forwarded == ForwardedKey::Enter {
+                consume_key_event(ctx, key_ctx.key);
             }
-            actions.push(ComposerAction::ForwardKey(forwarded));
         }
         ComposerAction::AnswerQuestion { option } => {
-            let valid = props.question.is_some_and(|question| option < question.options.len());
-            if valid {
+            if props.permission_prompt.is_none()
+                && props.question.is_some_and(|question| option < question.options.len())
+            {
                 consume_key_event(ctx, key_ctx.key);
                 if let ComposerKey::Char(ch) = key_ctx.composer_key {
                     consume_text_event(ctx, ch);
@@ -793,20 +858,8 @@ fn show_multiline_field(
         .id_salt((text_edit_id, "scroll"))
         .max_height(cap_height)
         .show(ui, |ui| {
-            let has_focus = ui.memory(|mem| mem.has_focus(text_edit_id));
-            let viewport_focused = ui.input(|i| i.focused);
-            let now = ui.input(|i| i.time);
+            // Static caret: never schedule periodic blink repaints while idle.
             ui.visuals_mut().text_cursor.blink = false;
-            if enabled && has_focus && viewport_focused {
-                let last_interaction = *state.last_caret_activity.get_or_insert(now);
-                let (caret_visible, wake_in) = caret_blink_schedule(now, last_interaction);
-                if !caret_visible {
-                    ui.visuals_mut().text_cursor.stroke.width = 0.0;
-                }
-                ui.ctx().request_repaint_after(wake_in);
-            } else {
-                state.last_caret_activity = None;
-            }
 
             let mut buffer = ByteLimitedBuffer::new(&mut state.draft.text, ComposerLimits::MAX_DRAFT_BYTES);
             let edit = TextEdit::multiline(&mut buffer)
@@ -829,9 +882,6 @@ fn show_multiline_field(
             let response = ui.add(edit);
             truncated = buffer.was_truncated();
             changed = response.changed();
-            if changed || response.gained_focus() {
-                state.last_caret_activity = Some(now);
-            }
         });
 
     if changed && state.draft.text.len() != previous_len {
@@ -885,19 +935,6 @@ fn collect_clipboard_image_pastes(
             );
         }
     }
-}
-
-fn caret_blink_schedule(now: f64, last_interaction: f64) -> (bool, Duration) {
-    let elapsed = (now - last_interaction).max(0.0);
-    let full_cycle = 2.0 * CARET_BLINK_HALF_CYCLE_SECS;
-    let phase = (elapsed + CARET_BLINK_LEAD_SECS) % full_cycle;
-    let visible = phase < CARET_BLINK_HALF_CYCLE_SECS;
-    let remaining = if visible {
-        CARET_BLINK_HALF_CYCLE_SECS - phase
-    } else {
-        full_cycle - phase
-    };
-    (visible, Duration::from_secs_f64(remaining + CARET_BLINK_LEAD_SECS))
 }
 
 /// Expose the maximum composer text-field height (8 lines) for callers and layout.

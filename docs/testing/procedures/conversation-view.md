@@ -242,6 +242,25 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
      chip updates to match.
   4. Press `Escape` while the command list is open. Result: the list closes,
      the draft stays, and zero bytes are written.
+- **CV-39f** For offline permission prompt and sub-pixel monospace glyph smoke
+  without signed-in agent accounts, run the candidate binary in an isolated
+  desktop with a synthetic agent script that renders a command permission
+  prompt (with an agent description line outside the command), an edit diff
+  permission prompt, and an unknown permission prompt. Verify in both dark and
+  light themes, wide and narrow panels, and at canvas zoom 1.0, 0.8, and 0.6:
+  1. The command code block contains only the exact command; the agent
+     description renders outside it in prose style labelled as the agent
+     description.
+  2. While a permission prompt is open, typing text and pressing `Enter`, or
+     pressing `Enter` in an empty composer, keeps the draft, shows the refusal
+     reason when text was submitted, and writes zero bytes to the byte log.
+  3. Clicking an option button or pressing its option key writes only the
+     option bytes to the byte log and advances to the next prompt.
+  4. An unknown permission prompt shows a read-only card with **Open terminal
+     view** and refuses free text, option keys, and `Enter`.
+  5. At zoom 0.8 and 0.6, hyphens (`-`) and underscores (`_`) in commands,
+     diffs, and tool output stay visible.
+  6. Clicking **Terminal** shows the same session in Terminal view.
 - **CV-39d** In Claude Code, ask for a command that needs approval, for
   example the removal of a build directory. When the agent asks for permission,
   type text in the composer and press `Enter`. Result: the draft stays, the

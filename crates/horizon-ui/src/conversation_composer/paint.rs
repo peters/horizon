@@ -436,6 +436,7 @@ pub(super) struct ActionRowProps<'a> {
     pub(super) enabled: bool,
     pub(super) model_label: Option<&'a str>,
     pub(super) model_clickable: bool,
+    pub(super) hint: Option<&'a str>,
 }
 
 /// Outcome of painting the bottom control row.
@@ -455,6 +456,15 @@ pub(super) fn show_action_row(
     actions: &mut Vec<ComposerAction>,
     insert_slash: &mut bool,
 ) -> ActionRowResult {
+    let ActionRowProps {
+        agent_state,
+        can_submit,
+        enabled,
+        model_label,
+        model_clickable,
+        hint,
+    } = *props;
+    let _ = (model_label, model_clickable);
     let row_width = ui.available_width();
     let mut attach_clicked = false;
     let mut send_clicked = false;
@@ -498,13 +508,11 @@ pub(super) fn show_action_row(
             }
         }
 
-        if row_width >= HINT_MIN_WIDTH {
+        if row_width >= HINT_MIN_WIDTH
+            && let Some(hint) = hint
+        {
             ui.add_space(4.0);
-            ui.label(
-                RichText::new("Enter sends · Shift+Enter for a new line")
-                    .size(11.5)
-                    .color(theme::FG_DIM()),
-            );
+            ui.label(RichText::new(hint).size(11.5).color(theme::FG_DIM()));
         }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
