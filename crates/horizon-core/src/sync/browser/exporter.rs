@@ -9,7 +9,10 @@ use horizon_sync_protocol::{
     MIN_BROWSER_VIEWPORT_HEIGHT, MIN_BROWSER_VIEWPORT_WIDTH,
 };
 
-use super::SyncBrowserHandle;
+use super::{
+    BrowserPictureFormat, HomeBrowserPicture, HomeJpegReason, LibraryJpegReason, SyncBrowserHandle,
+    library_state_jpeg_reason,
+};
 use crate::config::DeviceMirrorConfig;
 use crate::current_unix_millis;
 use crate::sync::device_video::budget::EncodeBudgetController;
@@ -39,6 +42,25 @@ pub(crate) const fn can_advertise_browser_video(
     browser_video_enabled: bool,
 ) -> bool {
     browser_video_enabled && browser_video_codec_allows_h264(device_mirror) && library_ready
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HomeEncodeDecision {
+    H264,
+    Jpeg(HomeJpegReason),
+}
+
+impl HomeEncodeDecision {
+    const fn is_h264(self) -> bool {
+        matches!(self, Self::H264)
+    }
+
+    fn matches(self, format: BrowserPictureFormat, reason: Option<HomeJpegReason>) -> bool {
+        match self {
+            Self::H264 => format == BrowserPictureFormat::H264 && reason.is_none(),
+            Self::Jpeg(expected) => format == BrowserPictureFormat::Jpeg && reason == Some(expected),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -120,8 +142,96 @@ impl BrowserFrameExporter {
             .map(|path| Arc::new(OpenH264EncoderFactory::new(path)) as Arc<dyn DeviceH264EncoderFactory>)
     }
 
-    fn can_encode_h264(&self) -> bool {
-        self.allows_h264() && (self.factory_override.is_some() || self.library.is_ready())
+    fn library_reason(&self) -> Option<LibraryJpegReason> {
+        if self.factory_override.is_some() {
+            return None;
+        }
+        self.library.with_state(library_state_jpeg_reason)
+    }
+
+    fn panel_encode_decision(
+        &self,
+        demand: &BrowserWatchDemand,
+        h264_failures: u8,
+        library_reason: Option<LibraryJpegReason>,
+    ) -> HomeEncodeDecision {
+        if !self.browser_video_enabled || !browser_video_codec_allows_h264(self.device_mirror) {
+            return HomeEncodeDecision::Jpeg(HomeJpegReason::CodecSetting);
+        }
+        if h264_failures >= MAX_BROWSER_H264_FAILURES_BEFORE_JPEG {
+            return HomeEncodeDecision::Jpeg(HomeJpegReason::EncoderFailed);
+        }
+        if let Some(reason) = library_reason {
+            return HomeEncodeDecision::Jpeg(reason.into_home());
+        }
+        if demand.format != BrowserFrameFormat::H264 as i32 {
+            return HomeEncodeDecision::Jpeg(HomeJpegReason::NoWatcherAsked);
+        }
+        HomeEncodeDecision::H264
+    }
+
+    pub(crate) fn picture_statuses<'a>(&self, title_for: impl Fn(&str) -> &'a str) -> Vec<HomeBrowserPicture> {
+        if !self.browser_video_enabled {
+            return Vec::new();
+        }
+        let library_reason = self.library_reason();
+        let mut out: Vec<HomeBrowserPicture> = self
+            .panels
+            .iter()
+            .filter_map(|(panel_id, state)| {
+                let demand = state.demand.as_ref().filter(|d| d.active_watchers > 0)?;
+                let title = title_for(panel_id);
+                let pic = match self.panel_encode_decision(demand, state.h264_failures, library_reason) {
+                    HomeEncodeDecision::H264 => HomeBrowserPicture::h264(panel_id, title, demand.active_watchers),
+                    HomeEncodeDecision::Jpeg(reason) => {
+                        HomeBrowserPicture::jpeg(panel_id, title, demand.active_watchers, reason)
+                    }
+                };
+                Some(pic)
+            })
+            .collect();
+        out.sort_by(|a, b| a.panel_id().cmp(b.panel_id()));
+        out
+    }
+
+    pub(crate) fn has_picture_status_change<'a>(
+        &self,
+        current: &[HomeBrowserPicture],
+        title_for: impl Fn(&str) -> &'a str,
+    ) -> bool {
+        if !self.browser_video_enabled {
+            return !current.is_empty();
+        }
+        let active_count = self
+            .panels
+            .values()
+            .filter(|state| state.demand.as_ref().is_some_and(|d| d.active_watchers > 0))
+            .count();
+        if active_count != current.len() {
+            return true;
+        }
+        if current.is_empty() {
+            return false;
+        }
+        let library_reason = self.library_reason();
+        for entry in current {
+            let Some(state) = self.panels.get(entry.panel_id()) else {
+                return true;
+            };
+            let Some(demand) = state.demand.as_ref().filter(|d| d.active_watchers > 0) else {
+                return true;
+            };
+            if demand.active_watchers != entry.watchers() || title_for(entry.panel_id()) != entry.title() {
+                return true;
+            }
+            if !self
+                .panel_encode_decision(demand, state.h264_failures, library_reason)
+                .matches(entry.format(), entry.jpeg_reason())
+            {
+                return true;
+            }
+        }
+        false
     }
 
     pub(crate) fn reset(&mut self, budget: &mut EncodeBudgetController) {
@@ -141,7 +251,11 @@ impl BrowserFrameExporter {
     pub(crate) fn apply_demand(&mut self, demand: BrowserWatchDemand, budget: &mut EncodeBudgetController) {
         let panel_id = demand.panel_id.clone();
         let allows_h264 = self.allows_h264();
-        let can_encode = self.can_encode_h264();
+        let h264_failures = self.panels.get(&panel_id).map_or(0, |s| s.h264_failures);
+        let library_reason = self.library_reason();
+        let use_h264 = self
+            .panel_encode_decision(&demand, h264_failures, library_reason)
+            .is_h264();
         let entry = self.panels.entry(panel_id.clone()).or_default();
         if demand.active_watchers == 0 {
             (entry.demand, entry.last_slot, entry.h264, entry.force_key_frame) = (None, None, None, false);
@@ -169,9 +283,6 @@ impl BrowserFrameExporter {
             entry.last_content_hash = 0;
             entry.last_slot = None;
         }
-        let use_h264 = demand.format == BrowserFrameFormat::H264 as i32
-            && can_encode
-            && entry.h264_failures < MAX_BROWSER_H264_FAILURES_BEFORE_JPEG;
         let asked_fps = demand.max_fps.clamp(MIN_BROWSER_FPS, MAX_BROWSER_FPS);
         entry.demand = Some(demand);
         if use_h264 {
@@ -191,14 +302,14 @@ impl BrowserFrameExporter {
     }
 
     pub(crate) fn next_frame_wait(&self, now: Instant, budget: &EncodeBudgetController) -> Option<Duration> {
-        let can_encode = self.can_encode_h264();
+        let library_reason = self.library_reason();
         self.panels
             .values()
             .filter_map(|state| {
                 let demand = state.demand.as_ref().filter(|d| d.active_watchers > 0)?;
-                let use_h264 = demand.format == BrowserFrameFormat::H264 as i32
-                    && can_encode
-                    && state.h264_failures < MAX_BROWSER_H264_FAILURES_BEFORE_JPEG;
+                let use_h264 = self
+                    .panel_encode_decision(demand, state.h264_failures, library_reason)
+                    .is_h264();
                 let fps = if use_h264 {
                     budget.effective_fps(demand.max_fps.clamp(MIN_BROWSER_FPS, MAX_BROWSER_FPS))
                 } else {
@@ -223,35 +334,41 @@ impl BrowserFrameExporter {
         budget: &mut EncodeBudgetController,
     ) -> Vec<BrowserFrame> {
         let h264_factory = self.active_h264_factory();
+        let pass = BrowserExportPass {
+            node_id,
+            now,
+            h264_factory: h264_factory.as_deref(),
+            library_reason: self.library_reason(),
+        };
         panels
             .iter()
-            .filter_map(|reg| {
-                self.export_panel_frame(
-                    node_id,
-                    &reg.summary.panel_id,
-                    reg.browser.as_ref()?,
-                    now,
-                    budget,
-                    h264_factory.as_deref(),
-                )
-            })
+            .filter_map(|reg| self.export_panel_frame(&pass, &reg.summary.panel_id, reg.browser.as_ref()?, budget))
             .collect()
     }
 
     fn export_panel_frame(
         &mut self,
-        node_id: &str,
+        pass: &BrowserExportPass<'_>,
         panel_id: &str,
         browser: &SyncBrowserHandle,
-        now: Instant,
         budget: &mut EncodeBudgetController,
-        h264_factory: Option<&dyn DeviceH264EncoderFactory>,
     ) -> Option<BrowserFrame> {
+        let BrowserExportPass {
+            node_id,
+            now,
+            h264_factory,
+            library_reason,
+        } = *pass;
+        let (demand, use_h264) = {
+            let state = self.panels.get(panel_id)?;
+            let demand = state.demand.as_ref().filter(|d| d.active_watchers > 0)?.clone();
+            let use_h264 = self
+                .panel_encode_decision(&demand, state.h264_failures, library_reason)
+                .is_h264()
+                && h264_factory.is_some();
+            (demand, use_h264)
+        };
         let state = self.panels.get_mut(panel_id)?;
-        let demand = state.demand.as_ref().filter(|d| d.active_watchers > 0)?.clone();
-        let use_h264 = demand.format == BrowserFrameFormat::H264 as i32
-            && h264_factory.is_some()
-            && state.h264_failures < MAX_BROWSER_H264_FAILURES_BEFORE_JPEG;
         let asked_fps = demand.max_fps.clamp(MIN_BROWSER_FPS, MAX_BROWSER_FPS);
         let effective_fps = if use_h264 {
             budget.set_panel_asked_fps(panel_id, asked_fps);
@@ -388,6 +505,15 @@ impl BrowserFrameExporter {
             stream_id: 0,
         })
     }
+}
+
+/// Per-pass export parameters shared across all panels in one `export_due_frames` call.
+#[derive(Clone, Copy)]
+struct BrowserExportPass<'a> {
+    node_id: &'a str,
+    now: Instant,
+    h264_factory: Option<&'a dyn DeviceH264EncoderFactory>,
+    library_reason: Option<LibraryJpegReason>,
 }
 
 /// One source frame and the demand that it is encoded for.
@@ -1179,5 +1305,148 @@ mod tests {
         assert_eq!((sw, sh), (320, 160));
         assert!(matches!(scaled, Cow::Owned(_)));
         assert_eq!(scaled.len(), 320 * 160 * 3);
+    }
+
+    #[test]
+    fn picture_statuses_cover_every_home_reason_and_switch_off_is_empty() {
+        use super::{HomeBrowserPicture, HomeJpegReason};
+
+        let mut budget = EncodeBudgetController::new(25);
+        let ready_lib = Arc::new(DeviceVideoLibraryManager::ready_for_test(None));
+        let make_jpeg_demand = |panel_id: &str, active_watchers: u32| {
+            let mut d = watch_demand(active_watchers, 15);
+            d.panel_id = panel_id.into();
+            d
+        };
+        let make_h264_demand = |panel_id: &str, active_watchers: u32| {
+            let mut d = h264_demand(panel_id, 320, 180, 15, 0);
+            d.active_watchers = active_watchers;
+            d
+        };
+
+        // Switch off always reports an empty list even with active watchers.
+        let mut disabled_exporter = BrowserFrameExporter::new(DeviceMirrorConfig::default(), Arc::clone(&ready_lib));
+        disabled_exporter.apply_demand(make_h264_demand("br-1", 2), &mut budget);
+        assert!(disabled_exporter.picture_statuses(|_| "Docs").is_empty());
+        assert!(!disabled_exporter.has_picture_status_change(&[], |_| "Docs"));
+
+        // Ready + H.264 demand -> H264; JPEG demand -> NoWatcherAsked; sorted by panel_id.
+        let mut ready_exporter =
+            BrowserFrameExporter::with_test_config(DeviceMirrorConfig::default(), true, Arc::clone(&ready_lib), None);
+        ready_exporter.apply_demand(make_jpeg_demand("br-b", 2), &mut budget);
+        ready_exporter.apply_demand(make_h264_demand("br-a", 1), &mut budget);
+        ready_exporter.apply_demand(make_h264_demand("br-c", 0), &mut budget);
+
+        let title_for = |id: &str| match id {
+            "br-a" => "Alpha",
+            "br-b" => "Beta",
+            _ => "",
+        };
+        let statuses = ready_exporter.picture_statuses(title_for);
+        assert_eq!(
+            statuses,
+            vec![
+                HomeBrowserPicture::h264("br-a", "Alpha", 1),
+                HomeBrowserPicture::jpeg("br-b", "Beta", 2, HomeJpegReason::NoWatcherAsked),
+            ]
+        );
+        assert!(!ready_exporter.has_picture_status_change(&statuses, title_for));
+        assert!(ready_exporter.has_picture_status_change(&statuses, |_| "Renamed"));
+
+        // Codec setting disabled -> CodecSetting (even when demand is JPEG or library failed).
+        let jpeg_cfg = DeviceMirrorConfig {
+            video_codec: crate::config::DeviceMirrorVideoCodec::Jpeg,
+            ..DeviceMirrorConfig::default()
+        };
+        let failed_lib = Arc::new(DeviceVideoLibraryManager::with_state_for_test(
+            crate::sync::device_video::DeviceVideoLibraryState::Failed("load error".into()),
+        ));
+        let mut codec_exporter = BrowserFrameExporter::with_test_config(jpeg_cfg, true, Arc::clone(&failed_lib), None);
+        codec_exporter.apply_demand(make_jpeg_demand("br-1", 1), &mut budget);
+        assert_eq!(
+            codec_exporter.picture_statuses(|_| "Docs"),
+            vec![HomeBrowserPicture::jpeg(
+                "br-1",
+                "Docs",
+                1,
+                HomeJpegReason::CodecSetting
+            )]
+        );
+
+        // Library states: Idle, Downloading, Failed, UnsupportedTarget.
+        let cases = [
+            (
+                crate::sync::device_video::DeviceVideoLibraryState::Idle,
+                HomeJpegReason::LibraryLoading,
+            ),
+            (
+                crate::sync::device_video::DeviceVideoLibraryState::Downloading,
+                HomeJpegReason::LibraryLoading,
+            ),
+            (
+                crate::sync::device_video::DeviceVideoLibraryState::Failed("boom".into()),
+                HomeJpegReason::LibraryFailed,
+            ),
+            (
+                crate::sync::device_video::DeviceVideoLibraryState::UnsupportedTarget,
+                HomeJpegReason::LibraryUnsupported,
+            ),
+        ];
+        for (state, expected_reason) in cases {
+            let lib = Arc::new(DeviceVideoLibraryManager::with_state_for_test(state));
+            let mut exporter = BrowserFrameExporter::with_test_config(DeviceMirrorConfig::default(), true, lib, None);
+            exporter.apply_demand(make_h264_demand("br-1", 1), &mut budget);
+            assert_eq!(
+                exporter.picture_statuses(|_| "Docs"),
+                vec![HomeBrowserPicture::jpeg("br-1", "Docs", 1, expected_reason)]
+            );
+        }
+    }
+
+    #[test]
+    fn picture_statuses_report_encoder_failed_after_three_failures_and_clear_on_reset() {
+        use super::{HomeBrowserPicture, HomeJpegReason, MAX_BROWSER_H264_FAILURES_BEFORE_JPEG};
+
+        let mut budget = EncodeBudgetController::new(25);
+        let ready_lib = Arc::new(DeviceVideoLibraryManager::ready_for_test(None));
+        let failing_factory: Arc<dyn DeviceH264EncoderFactory> = Arc::new(FailingFactory {
+            failures_left: AtomicUsize::new(10),
+        });
+        let mut exporter = BrowserFrameExporter::with_test_config(
+            DeviceMirrorConfig::default(),
+            true,
+            Arc::clone(&ready_lib),
+            Some(failing_factory),
+        );
+        let slot = Arc::new(FrameSlot::new());
+        let reg = test_panel(Arc::clone(&slot));
+        let _ = slot.store_rgb(320, 180, solid_rgb(320, 180, [10, 20, 30]));
+        exporter.apply_demand(h264_demand("br-1", 320, 180, 15, 0), &mut budget);
+        assert_eq!(
+            exporter.picture_statuses(|_| "Docs"),
+            vec![HomeBrowserPicture::h264("br-1", "Docs", 1)]
+        );
+
+        let t0 = Instant::now();
+        for step in 0..u64::from(MAX_BROWSER_H264_FAILURES_BEFORE_JPEG) {
+            let _ = exporter.export_due_frames("node-a", &[&reg], t0 + Duration::from_millis(step * 80), &mut budget);
+        }
+        assert_eq!(
+            exporter.picture_statuses(|_| "Docs"),
+            vec![HomeBrowserPicture::jpeg(
+                "br-1",
+                "Docs",
+                1,
+                HomeJpegReason::EncoderFailed,
+            )]
+        );
+
+        exporter.reset(&mut budget);
+        assert!(exporter.picture_statuses(|_| "Docs").is_empty());
+        exporter.apply_demand(h264_demand("br-1", 320, 180, 15, 0), &mut budget);
+        assert_eq!(
+            exporter.picture_statuses(|_| "Docs"),
+            vec![HomeBrowserPicture::h264("br-1", "Docs", 1)]
+        );
     }
 }

@@ -1,7 +1,10 @@
+mod browser_pictures;
 mod panel_input;
 mod session;
 mod workspace_folder;
 
+pub(crate) use self::browser_pictures::BrowserPictureSlot;
+use self::browser_pictures::BrowserPictureTracker;
 use self::session::{clamp_coord, clamp_size, clean_or};
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -104,6 +107,7 @@ struct PublisherRuntime {
     panels: HashMap<String, PanelTrack>,
     encode_budget: EncodeBudgetController,
     browser_exporter: BrowserFrameExporter,
+    browser_pictures: BrowserPictureTracker,
     device_exporter: DeviceFrameExporter,
     conversation: ConversationPublisher,
     conversation_usable: bool,
@@ -121,6 +125,7 @@ impl PublisherRuntime {
         let store_changed = self.store_id.as_deref().is_some_and(|prev| prev != welcome.store_id);
         (self.store_id, self.last_sig, self.initial_synced) = (Some(welcome.store_id.clone()), None, false);
         self.browser_exporter.reset(&mut self.encode_budget);
+        self.browser_pictures.clear(None);
         self.device_exporter.reset(&mut self.encode_budget);
         self.conversation.reset();
         self.conversation_usable = conversation_usable_on_connection(enable_conversation_sync, &welcome.capabilities);
@@ -329,6 +334,7 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
                 rt.on_welcome(&welcome, cfg.enable_conversation_sync);
                 let reconnect_now = session::run_session(&mut ws, cfg, slot, &mut rt, &sync_wake, video_caps);
                 rt.browser_exporter.reset(&mut rt.encode_budget);
+                rt.browser_pictures.clear(Some(&slot.browser_pictures));
                 rt.device_exporter.reset(&mut rt.encode_budget);
                 rt.conversation.reset();
                 rt.conversation_usable = false;
@@ -461,6 +467,9 @@ impl SessionCtx<'_> {
             self.rt
                 .browser_exporter
                 .export_due_frames(&self.cfg.node_id, &panels, now, &mut self.rt.encode_budget);
+        self.rt
+            .browser_pictures
+            .sync(&self.rt.browser_exporter, &panels, &self.slot.browser_pictures);
         for frame in browser_frames {
             if send_payload(self.ws, EnvelopePayload::BrowserFrame(frame)).is_err() {
                 return (false, None);

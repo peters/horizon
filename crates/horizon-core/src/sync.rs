@@ -49,6 +49,7 @@ pub use self::away_pair::{
     probe_ws_home_name, start_away_pair,
 };
 pub use self::browser::{
+    AwayBrowserPicture, AwayJpegReason, BrowserPictureFormat, HomeBrowserPicture, HomeJpegReason,
     SyncBrowserActionSink, SyncBrowserHandle, SyncBrowserLiveFn, SyncBrowserMirrorHandle, browser_action_to_commands,
     browser_command_to_action, browser_video_codec_allows_h264, decode_browser_frame_rgb, match_local_browser_host_ref,
 };
@@ -602,6 +603,7 @@ pub(crate) struct PublisherSlot {
     pub(crate) allow_panel_file_fetch: AtomicBool,
     pub(crate) agent_models: Option<agent_models::AgentModelCache>,
     pub(crate) device_video_library: Arc<device_video::DeviceVideoLibraryManager>,
+    pub(crate) browser_pictures: publisher::BrowserPictureSlot,
     #[cfg(test)]
     pub(crate) browser_video_test_override: Option<Arc<dyn device_video::DeviceH264EncoderFactory>>,
     pub(crate) stop: AtomicBool,
