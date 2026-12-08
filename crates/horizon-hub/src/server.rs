@@ -14,7 +14,11 @@ use horizon_sync_protocol::{
 
 use crate::auth::AuthRateLimiter;
 use crate::browser::{BrowserFrameCache, prune_browser_state};
-use crate::conversation::{on_device_revoked as on_conversation_device_revoked, prune_conversation_state};
+use crate::conversation::{
+    ConversationRelayState, flush_all_pending_conversation_control,
+    on_device_revoked as on_conversation_device_revoked, on_node_disconnect as on_conversation_node_disconnect,
+    prune_conversation_state,
+};
 use crate::device::{DeviceFrameCache, PanelKeyFrameState, prune_device_state};
 use crate::folder_list::{
     FolderListRelayState, on_device_revoked as on_folder_list_device_revoked,
@@ -58,6 +62,7 @@ pub(crate) struct HubState {
     pub(crate) panel_files: PanelFileRelayState,
     pub(crate) folder_lists: FolderListRelayState,
     pub(crate) network_share: NetworkShareState,
+    pub(crate) conversations: ConversationRelayState,
 }
 
 pub(crate) struct SharedHub {
@@ -365,6 +370,7 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
         panel_files: PanelFileRelayState::default(),
         folder_lists: FolderListRelayState::default(),
         network_share: NetworkShareState::default(),
+        conversations: ConversationRelayState::default(),
     }));
     let mut worker_joins = Vec::with_capacity(2);
     let (tick_hub, tick_stop, tick_cv, interval) = (
@@ -620,6 +626,7 @@ fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) ->
     for nid in node_ids {
         on_panel_file_node_disconnect(st, &nid);
         on_folder_list_node_disconnect(st, &nid);
+        on_conversation_node_disconnect(st, &nid);
     }
 }
 
@@ -674,6 +681,7 @@ pub(crate) fn flush_and_distribute(st: &mut HubState, now_ms: u64) -> Result {
     sweep_expired_panel_files(st, now);
     sweep_expired_folder_lists(st, now);
     sweep_expired_network_streams(st, now);
+    flush_all_pending_conversation_control(st);
     Ok(())
 }
 

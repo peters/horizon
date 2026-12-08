@@ -7,7 +7,8 @@ use horizon_sync_protocol::{
     CAPABILITY_CONVERSATION_V1, ConversationBlock, ConversationBlockKind, ConversationDelta,
     ConversationFallbackReason, ConversationFull, ConversationInline, ConversationNode, ConversationNodeKind,
     ConversationResync, ConversationSubscribe, ConversationUnsubscribe, DeviceRole, EnvelopePayload, Hello,
-    MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION, NodePublish, PROTOCOL_VERSION, PanelKind, PanelSummary, SyncEnvelope,
+    MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW, MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION,
+    MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, NodePublish, PROTOCOL_VERSION, PanelKind, PanelSummary, SyncEnvelope,
     Welcome, WorkspaceSummary, decode_and_sanitize_envelope, encode_envelope,
 };
 use tempfile::tempdir;
@@ -95,7 +96,7 @@ fn wait_for<T>(ws: &mut ClientWs, timeout: Duration, mut pred: impl FnMut(Envelo
     None
 }
 
-fn publish_agent_panel(ws: &mut ClientWs, node_id: &str, panel_id: &str, rev: u64) {
+fn publish_agent_panels(ws: &mut ClientWs, node_id: &str, panel_ids: &[&str], rev: u64) {
     send_env(
         ws,
         EnvelopePayload::NodePublish(NodePublish {
@@ -107,17 +108,24 @@ fn publish_agent_panel(ws: &mut ClientWs, node_id: &str, panel_id: &str, rev: u6
                 name: "Main".into(),
                 ..Default::default()
             }],
-            panels: vec![PanelSummary {
-                node_id: node_id.into(),
-                panel_id: panel_id.into(),
-                workspace_id: "ws-1".into(),
-                name: "Agent".into(),
-                kind: PanelKind::Claude as i32,
-                ..Default::default()
-            }],
+            panels: panel_ids
+                .iter()
+                .map(|panel_id| PanelSummary {
+                    node_id: node_id.into(),
+                    panel_id: (*panel_id).into(),
+                    workspace_id: "ws-1".into(),
+                    name: (*panel_id).into(),
+                    kind: PanelKind::Claude as i32,
+                    ..Default::default()
+                })
+                .collect(),
             ..Default::default()
         }),
     );
+}
+
+fn publish_agent_panel(ws: &mut ClientWs, node_id: &str, panel_id: &str, rev: u64) {
+    publish_agent_panels(ws, node_id, &[panel_id], rev);
 }
 
 fn sample_full(node_id: &str, panel_id: &str, subscriber_id: u64, revision: u64) -> ConversationFull {
@@ -439,4 +447,389 @@ fn hub_bounds_slow_receiver_queue_and_notifies_panel_close() {
             subscriber_id: 0,
         }),
     );
+}
+
+fn send_delta(ws: &mut ClientWs, node_id: &str, panel_id: &str, subscriber_id: u64, base: u64, rev: u64) {
+    send_env(
+        ws,
+        EnvelopePayload::ConversationDelta(ConversationDelta {
+            node_id: node_id.into(),
+            panel_id: panel_id.into(),
+            subscriber_id,
+            base_revision: base,
+            revision: rev,
+            removed_block_ids: Vec::new(),
+            upsert_blocks: Vec::new(),
+            status: None,
+        }),
+    );
+}
+
+fn drain_overflow_outcomes(away_ws: &mut ClientWs, latest_rev: u64) -> (bool, bool, bool, bool) {
+    let mut saw_panel_closed = false;
+    let mut saw_idle_delta = false;
+    let mut saw_noisy_full = false;
+    let mut saw_noisy_post_resync_delta = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline
+        && !(saw_panel_closed && saw_idle_delta && saw_noisy_full && saw_noisy_post_resync_delta)
+    {
+        let _ = wait_for(away_ws, Duration::from_millis(200), |p| {
+            match p {
+                EnvelopePayload::ConversationFallback(f)
+                    if f.panel_id == "panel-closed" && f.reason == ConversationFallbackReason::PanelClosed as i32 =>
+                {
+                    saw_panel_closed = true;
+                }
+                EnvelopePayload::ConversationDelta(d)
+                    if d.panel_id == "panel-idle" && d.base_revision == 1 && d.revision == 2 =>
+                {
+                    saw_idle_delta = true;
+                }
+                EnvelopePayload::ConversationFull(f) if f.panel_id == "panel-noisy" && f.revision == latest_rev => {
+                    saw_noisy_full = true;
+                }
+                EnvelopePayload::ConversationDelta(d)
+                    if d.panel_id == "panel-noisy" && d.base_revision == latest_rev && d.revision == latest_rev + 1 =>
+                {
+                    saw_noisy_post_resync_delta = true;
+                }
+                _ => {}
+            }
+            (saw_panel_closed && saw_idle_delta && saw_noisy_full && saw_noisy_post_resync_delta).then_some(())
+        });
+    }
+    (
+        saw_panel_closed,
+        saw_idle_delta,
+        saw_noisy_full,
+        saw_noisy_post_resync_delta,
+    )
+}
+
+#[test]
+fn hub_overflow_preserves_idle_panel_and_panel_closed_and_emits_one_resync() {
+    let dir = tempdir().expect("tempdir");
+    let hub = start_hub(&test_hub_config(dir.path().join("hub.sqlite"))).expect("start hub");
+    let tok_home = issue_tok(&hub, "dev-home", "Home", DeviceRole::Full, "node-home");
+    let tok_away = issue_tok(&hub, "dev-away", "Away", DeviceRole::Full, "");
+
+    let (mut home_ws, _) = connect_peer(
+        hub.local_addr(),
+        &tok_home,
+        "dev-home",
+        "node-home",
+        DeviceRole::Full,
+        vec![CAPABILITY_CONVERSATION_V1.into()],
+    );
+    publish_agent_panels(
+        &mut home_ws,
+        "node-home",
+        &["panel-closed", "panel-idle", "panel-noisy"],
+        1,
+    );
+
+    let (mut away_ws, _) = connect_peer(
+        hub.local_addr(),
+        &tok_away,
+        "dev-away",
+        "",
+        DeviceRole::Full,
+        vec![CAPABILITY_CONVERSATION_V1.into()],
+    );
+    let _ = wait_for(&mut away_ws, Duration::from_secs(3), |p| match p {
+        EnvelopePayload::BoardSummary(b) if b.panels.len() == 3 => Some(b),
+        _ => None,
+    })
+    .expect("board summary with 3 panels");
+
+    let sub_id = subscribe_panel(&mut away_ws, &mut home_ws, "node-home", "panel-closed");
+    let _ = subscribe_panel(&mut away_ws, &mut home_ws, "node-home", "panel-idle");
+    let _ = subscribe_panel(&mut away_ws, &mut home_ws, "node-home", "panel-noisy");
+
+    // Close panel-closed in catalog -> hub queues PanelClosed for panel-closed.
+    publish_agent_panels(&mut home_ws, "node-home", &["panel-idle", "panel-noisy"], 2);
+    // Send one delta for panel-idle (must survive noisy overflow).
+    send_delta(&mut home_ws, "node-home", "panel-idle", sub_id, 1, 2);
+
+    // Flood panel-noisy with far more than the per-panel delta cap and session cap.
+    let total_noisy = (MAX_CONVERSATION_OUTBOUND_QUEUE_PER_SESSION * 2) as u64;
+    for rev in 1..=total_noisy {
+        send_delta(&mut home_ws, "node-home", "panel-noisy", sub_id, rev, rev + 1);
+    }
+
+    // Home must receive exactly one ConversationResync for panel-noisy with last_revision == 0.
+    let first_resync = wait_for(&mut home_ws, Duration::from_secs(3), |p| match p {
+        EnvelopePayload::ConversationResync(r) => Some(r),
+        _ => None,
+    })
+    .expect("home receives resync for overflowing noisy panel");
+    assert_eq!(first_resync.panel_id, "panel-noisy");
+    assert_eq!(first_resync.subscriber_id, sub_id);
+    assert_eq!(first_resync.last_revision, 0);
+
+    let duplicate_resync = wait_for(&mut home_ws, Duration::from_millis(200), |p| match p {
+        EnvelopePayload::ConversationResync(r) => Some(r),
+        _ => None,
+    });
+    assert!(
+        duplicate_resync.is_none(),
+        "overflowing panel must yield exactly one resync signal"
+    );
+
+    // Home answers the resync with a fresh ConversationFull at the latest revision, then one delta.
+    let latest_rev = total_noisy + 1;
+    send_env(
+        &mut home_ws,
+        EnvelopePayload::ConversationFull(sample_full("node-home", "panel-noisy", sub_id, latest_rev)),
+    );
+    send_delta(
+        &mut home_ws,
+        "node-home",
+        "panel-noisy",
+        sub_id,
+        latest_rev,
+        latest_rev + 1,
+    );
+
+    let (saw_panel_closed, saw_idle_delta, saw_noisy_full, saw_noisy_post_resync_delta) =
+        drain_overflow_outcomes(&mut away_ws, latest_rev);
+    assert!(
+        saw_panel_closed,
+        "idle PanelClosed fallback must survive noisy overflow"
+    );
+    assert!(saw_idle_delta, "idle panel delta must survive noisy overflow");
+    assert!(saw_noisy_full, "noisy panel must receive resynced ConversationFull");
+    assert!(
+        saw_noisy_post_resync_delta,
+        "noisy panel must resume continuous deltas after resync"
+    );
+}
+
+fn wait_for_unsubscribes(home_ws: &mut ClientWs, expected: usize, filter_sub_id: Option<u64>) -> usize {
+    let mut count = 0usize;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline && count < expected {
+        let matched = wait_for(home_ws, Duration::from_millis(200), |p| match p {
+            EnvelopePayload::ConversationUnsubscribe(u)
+                if filter_sub_id.is_none_or(|target| u.subscriber_id == target) =>
+            {
+                Some(())
+            }
+            _ => None,
+        });
+        if matched.is_some() {
+            count += 1;
+        }
+    }
+    count
+}
+
+fn verify_per_device_rate_limit(
+    addr: SocketAddr,
+    tok_dev_c: &str,
+    home_ws: &mut ClientWs,
+    b1: &mut ClientWs,
+    b1_panel: &str,
+) {
+    let (mut c1, _) = connect_peer(
+        addr,
+        tok_dev_c,
+        "dev-c",
+        "",
+        DeviceRole::ViewAndApprove,
+        vec![CAPABILITY_CONVERSATION_V1.into()],
+    );
+    let (mut c2, _) = connect_peer(
+        addr,
+        tok_dev_c,
+        "dev-c",
+        "",
+        DeviceRole::ViewAndApprove,
+        vec![CAPABILITY_CONVERSATION_V1.into()],
+    );
+    let _ = subscribe_panel(&mut c1, home_ws, "node-home", "p-0");
+    let _ = subscribe_panel(&mut c2, home_ws, "node-home", "p-0");
+
+    let remaining = MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW - 2;
+    let half = remaining / 2;
+    for i in 0..half {
+        send_env(
+            &mut c1,
+            EnvelopePayload::ConversationResync(ConversationResync {
+                node_id: "node-home".into(),
+                panel_id: "p-0".into(),
+                last_revision: i as u64,
+                subscriber_id: 0,
+            }),
+        );
+    }
+    for i in half..remaining {
+        send_env(
+            &mut c2,
+            EnvelopePayload::ConversationResync(ConversationResync {
+                node_id: "node-home".into(),
+                panel_id: "p-0".into(),
+                last_revision: i as u64,
+                subscriber_id: 0,
+            }),
+        );
+    }
+    let mut got_resyncs = 0usize;
+    let rate_deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < rate_deadline && got_resyncs < remaining {
+        if wait_for(home_ws, Duration::from_millis(200), |p| match p {
+            EnvelopePayload::ConversationResync(_) => Some(()),
+            _ => None,
+        })
+        .is_some()
+        {
+            got_resyncs += 1;
+        }
+    }
+    assert_eq!(got_resyncs, remaining, "all hits within per-device window must pass");
+
+    send_env(
+        &mut c2,
+        EnvelopePayload::ConversationResync(ConversationResync {
+            node_id: "node-home".into(),
+            panel_id: "p-0".into(),
+            last_revision: 999,
+            subscriber_id: 0,
+        }),
+    );
+    let over_limit = wait_for(home_ws, Duration::from_millis(200), |p| match p {
+        EnvelopePayload::ConversationResync(r) if r.last_revision == 999 => Some(r),
+        _ => None,
+    });
+    assert!(
+        over_limit.is_none(),
+        "two sessions of one device must share MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW"
+    );
+
+    send_env(
+        b1,
+        EnvelopePayload::ConversationResync(ConversationResync {
+            node_id: "node-home".into(),
+            panel_id: b1_panel.into(),
+            last_revision: 777,
+            subscriber_id: 0,
+        }),
+    );
+    let b1_resync = wait_for(home_ws, Duration::from_secs(3), |p| match p {
+        EnvelopePayload::ConversationResync(r) if r.last_revision == 777 => Some(r),
+        _ => None,
+    });
+    assert!(b1_resync.is_some(), "other devices must have independent rate limits");
+}
+
+fn connect_away(addr: SocketAddr, token: &str, device_id: &str) -> ClientWs {
+    connect_peer(
+        addr,
+        token,
+        device_id,
+        "",
+        DeviceRole::ViewAndApprove,
+        vec![CAPABILITY_CONVERSATION_V1.into()],
+    )
+    .0
+}
+
+#[test]
+fn hub_enforces_subscription_and_rate_limits_per_device_across_sessions() {
+    let dir = tempdir().expect("tempdir");
+    let hub = start_hub(&test_hub_config(dir.path().join("hub.sqlite"))).expect("start hub");
+    let tok_home = issue_tok(&hub, "dev-home", "Home", DeviceRole::Full, "node-home");
+    let tok_dev_a = issue_tok(&hub, "dev-a", "Away A", DeviceRole::ViewAndApprove, "");
+    let tok_dev_b = issue_tok(&hub, "dev-b", "Away B", DeviceRole::ViewAndApprove, "");
+    let tok_dev_c = issue_tok(&hub, "dev-c", "Away C", DeviceRole::ViewAndApprove, "");
+
+    let (mut home_ws, _) = connect_peer(
+        hub.local_addr(),
+        &tok_home,
+        "dev-home",
+        "node-home",
+        DeviceRole::Full,
+        vec![CAPABILITY_CONVERSATION_V1.into()],
+    );
+
+    // 40 panels fits comfortably within one node's panel cap; a1 subscribes to all 40 and a2
+    // subscribes to 24 of them (40 + 24 = 64 == MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE).
+    let split = 40usize;
+    let second_count = MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE - split;
+    let panel_names: Vec<String> = (0..split).map(|i| format!("p-{i}")).collect();
+    let panel_refs: Vec<&str> = panel_names.iter().map(String::as_str).collect();
+    publish_agent_panels(&mut home_ws, "node-home", &panel_refs, 1);
+
+    let mut a1 = connect_away(hub.local_addr(), &tok_dev_a, "dev-a");
+    let mut a2 = connect_away(hub.local_addr(), &tok_dev_a, "dev-a");
+    let mut b1 = connect_away(hub.local_addr(), &tok_dev_b, "dev-b");
+
+    let _ = wait_for(&mut a1, Duration::from_secs(3), |p| match p {
+        EnvelopePayload::BoardSummary(b) if b.panels.len() == panel_names.len() => Some(b),
+        _ => None,
+    })
+    .expect("board summary");
+
+    for name in &panel_names {
+        let _ = subscribe_panel(&mut a1, &mut home_ws, "node-home", name);
+    }
+    let mut a2_sub_id = 0u64;
+    for name in &panel_names[..second_count] {
+        a2_sub_id = subscribe_panel(&mut a2, &mut home_ws, "node-home", name);
+    }
+
+    let extra_panel = &panel_names[second_count];
+    send_env(
+        &mut a2,
+        EnvelopePayload::ConversationSubscribe(ConversationSubscribe {
+            node_id: "node-home".into(),
+            panel_id: extra_panel.clone(),
+            last_revision: 0,
+            subscriber_id: 0,
+        }),
+    );
+    let blocked = wait_for(&mut home_ws, Duration::from_millis(200), |p| match p {
+        EnvelopePayload::ConversationSubscribe(s) if s.panel_id == *extra_panel => Some(s),
+        _ => None,
+    });
+    assert!(
+        blocked.is_none(),
+        "second session of same device must share MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE"
+    );
+
+    assert_ne!(subscribe_panel(&mut b1, &mut home_ws, "node-home", extra_panel), 0);
+
+    // Closing a1 releases its 40 subscriptions on dev-a.
+    drop(a1);
+    assert_eq!(
+        wait_for_unsubscribes(&mut home_ws, split, None),
+        split,
+        "closing a1 must unsubscribe all 40 panels"
+    );
+    let _ = subscribe_panel(&mut a2, &mut home_ws, "node-home", extra_panel);
+
+    // Revoking dev-a releases remaining subscriptions and stops delivery immediately.
+    assert!(hub.revoke_device("dev-a").expect("revoke dev-a"));
+    let expected_remaining = second_count + 1;
+    assert_eq!(
+        wait_for_unsubscribes(&mut home_ws, expected_remaining, Some(a2_sub_id)),
+        expected_remaining,
+        "revoke must unsubscribe a2 panels"
+    );
+
+    send_env(
+        &mut home_ws,
+        EnvelopePayload::ConversationFull(sample_full("node-home", extra_panel, a2_sub_id, 99)),
+    );
+    let delivered_after_revoke = wait_for(&mut a2, Duration::from_millis(250), |p| match p {
+        EnvelopePayload::ConversationFull(f) if f.revision == 99 => Some(f),
+        _ => None,
+    });
+    assert!(
+        delivered_after_revoke.is_none(),
+        "revoked device must receive no conversation frames after revocation"
+    );
+
+    verify_per_device_rate_limit(hub.local_addr(), &tok_dev_c, &mut home_ws, &mut b1, extra_panel);
 }

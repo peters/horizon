@@ -475,25 +475,54 @@ Every network-share frame from an away device, every byte from the remote networ
 
 ## Conversation stream relay (`conversation-v1`)
 
-`crates/horizon-hub/src/conversation.rs` relays `conversation-v1` messages in
-RAM only with zero SQLite writes.
+`crates/horizon-hub/src/conversation/mod.rs` and
+`crates/horizon-hub/src/conversation/outbound.rs` relay `conversation-v1`
+messages in RAM only with zero SQLite writes.
 
-- **Access control matches terminal mirror subscriptions.** Both
-  `DeviceRole::Full` and `DeviceRole::ViewAndApprove` authenticated away devices
-  that declare `conversation-v1` may subscribe to published panels in
-  `panel_heads` (up to `MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE = 64` panels
-  per device). Unauthenticated or revoked devices are rejected and disconnected
-  at once, and revocation immediately clears subscriptions and notifies owning
-  home nodes with `ConversationUnsubscribe`.
-- **Session routing and direction enforcement.** The hub overwrites
-  `subscriber_id` with the away session's `conn_id` on inbound
+- **Access control and per-device limits.** Both `DeviceRole::Full` and
+  `DeviceRole::ViewAndApprove` authenticated away devices that declare
+  `conversation-v1` may subscribe to published panels in `panel_heads`.
+  `ConversationRelayState` tracks subscriptions and control rate limits per
+  authenticated `device_id` across all sessions of that device: at most
+  `MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE` (`64`) active subscriptions per
+  device and at most `MAX_CONVERSATION_CONTROL_RATE_PER_WINDOW` (`128`)
+  control frames (subscribe, unsubscribe, resync) per `10` s per device
+  (bounded to `MAX_REGISTERED_DEVICES` rate buckets). Counts release on
+  unsubscribe, catalog prune, session disconnect, and immediate device
+  revocation. Unauthenticated or revoked devices are rejected and disconnected
+  at once, and revocation immediately clears every session's subscriptions and
+  outbound state and notifies owning home nodes with `ConversationUnsubscribe`.
+- **Session routing, direction enforcement, and deferred node control.** The
+  hub overwrites `subscriber_id` with the away session's `conn_id` on inbound
   subscribe/unsubscribe/resync frames and clears `subscriber_id` before
   delivering full/delta/fallback frames to that session. Wrong-direction frames
   (away sending full/delta/fallback or node sending subscribe/unsubscribe/resync)
-  close the session with fatal `policy_violation`.
-- **Capability isolation and bounded memory.** The hub never forwards
-  conversation messages to a home node without `conversation-v1` (replying
-  `ConversationFallback::Unavailable`). Control messages are rate limited at
-  `128` per `10` s per session, and each away session's outbound conversation
-  queue is capped at `32` envelopes (dropping stale panel updates on overflow so
-  a slow receiver detects a gap and requests resync).
+  close the session with fatal `policy_violation`. When a home node's
+  `control_queue` is full, outbound `ConversationSubscribe`,
+  `ConversationUnsubscribe`, and `ConversationResync` frames are deferred and
+  retried as soon as the node drains its control queue instead of being dropped
+  silently. On home node disconnect or takeover, incomplete multi-chunk full
+  documents reset to `NeedsResync` (`last_revision = 0`) and deferred
+  unsubscribes for that node are cleared.
+- **Capability isolation and loss-free per-panel outbound bounds.** The hub
+  never forwards conversation messages to a home node without `conversation-v1`
+  (replying `ConversationFallback::Unavailable`). Each away session holds a
+  per-panel `ConversationOutboundQueue` instead of a shared FIFO:
+  - A terminal `ConversationFallback` (including `PanelClosed`) replaces all
+    queued state for that panel, drains ahead of data frames, and is never
+    evicted by overflow from any panel.
+  - A new `ConversationFull` (`chunk_index == 0`) replaces older full chunks,
+    deltas, fallbacks, or resync markers for that panel.
+  - Deltas or full chunks are dropped only for the overflowing panel itself
+    (at `MAX_CONVERSATION_DELTAS_PER_PANEL = 8` deltas per panel,
+    `MAX_CONVERSATION_OUTBOUND_FRAMES_PER_SESSION = 32` data frames per
+    session, or `MAX_CONVERSATION_OUTBOUND_BYTES_PER_SESSION = 8 MiB` per
+    session), transitioning that panel to `NeedsResync` so the hub sends
+    exactly one `ConversationResync` (`last_revision = 0`) to the home per
+    overflow episode as soon as there is room. One noisy panel never starves or
+    evicts another panel, and data frames drain in round-robin order across
+    panels.
+  - Tracked panels per session are capped at
+    `MAX_CONVERSATION_OUTBOUND_PANELS_PER_SESSION` (`128`), with unsubscribed
+    reject fallbacks capped to half so subscribed and catalog-pruned panels
+    always fit.

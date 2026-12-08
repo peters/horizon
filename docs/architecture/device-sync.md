@@ -849,15 +849,23 @@ chunked full document.
 The hub advertises `conversation-v1` in `Welcome.capabilities` and relays
 messages in RAM only with zero SQLite writes. Both **Full access** and
 **View & approve** away devices that declare `conversation-v1` can subscribe to
-published panels (up to `64` panels per device, rate limited at `128` control
-frames per `10` s). The hub assigns each away session's `subscriber_id` when
-forwarding to a capable home node, clears `subscriber_id` before delivery to the
-away session, enforces direction with fatal `policy_violation`, bounds
-per-session outbound queues at `32` messages (dropping stale panel updates so a
-slow receiver detects a revision gap and requests resync), sends
-`ConversationUnsubscribe` on disconnect or immediate revocation, and never
-forwards conversation messages to an older home node without `conversation-v1`
-(returning `ConversationFallback::Unavailable` instead).
+published panels, with up to `64` subscriptions and `128` control frames per
+`10` s enforced per authenticated device across all of its sessions (released on
+unsubscribe, catalog prune, session close, and immediate revocation). The hub
+assigns each away session's `subscriber_id` when forwarding to a capable home
+node, clears `subscriber_id` before delivery to the away session, enforces
+direction with fatal `policy_violation`, defers and retries node control frames
+if the home control queue is full, and never forwards conversation messages to
+an older home node without `conversation-v1` (returning
+`ConversationFallback::Unavailable` instead). Each away session keeps per-panel
+outbound state (`8` deltas per panel, `32` data frames, `8 MiB`, and `128`
+tracked panels per session): terminal `ConversationFallback` states (including
+`PanelClosed`) replace prior panel state and are never evicted, newer full
+documents replace older fulls and deltas, overflow drops only the overflowing
+panel's data and sends one `ConversationResync` (`last_revision = 0`) to the
+home as soon as there is room, and round-robin draining keeps one noisy panel
+from starving or evicting another panel. The hub sends `ConversationUnsubscribe`
+on disconnect or immediate revocation.
 
 ## Consequences
 

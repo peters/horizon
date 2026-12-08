@@ -28,9 +28,10 @@ use crate::browser::{
     sync_node_browser_demands,
 };
 use crate::conversation::{
-    ConversationSlotState, handle_conversation_delta, handle_conversation_fallback, handle_conversation_full,
-    handle_conversation_resync, handle_conversation_subscribe, handle_conversation_unsubscribe,
-    on_client_disconnect as on_conversation_client_disconnect, sync_node_conversation_subscriptions,
+    ConversationSlotState, flush_pending_node_control, flush_pending_resyncs_for_session, handle_conversation_delta,
+    handle_conversation_fallback, handle_conversation_full, handle_conversation_resync, handle_conversation_subscribe,
+    handle_conversation_unsubscribe, on_client_disconnect as on_conversation_client_disconnect,
+    on_node_disconnect as on_conversation_node_disconnect, sync_node_conversation_subscriptions,
 };
 use crate::device::{
     DeviceSlotState, apply_device_frame_ack, apply_device_watch, flush_deferred_key_frame_requests,
@@ -129,9 +130,17 @@ impl SessionSlot {
     }
 
     pub(crate) fn push_control(&mut self, payload: EnvelopePayload) {
+        let _ = self.try_push_control(payload);
+    }
+
+    #[must_use]
+    pub(crate) fn try_push_control(&mut self, payload: EnvelopePayload) -> bool {
         if self.control_queue.len() < MAX_CONTROL_QUEUE {
             self.control_queue.push_back(env_of(payload));
             self.wake();
+            true
+        } else {
+            false
         }
     }
 
@@ -390,6 +399,7 @@ fn register_session(
             on_node_device_disconnect(&mut st, nid);
             on_panel_file_node_disconnect(&mut st, nid);
             on_folder_list_node_disconnect(&mut st, nid);
+            on_conversation_node_disconnect(&mut st, nid);
         }
         dispatch_pending_inputs_to_node(&mut st, nid, now_ms);
         sync_node_browser_demands(&mut st, nid);
@@ -510,10 +520,13 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Result<Vec<Sy
     let Some(slot) = st.sessions.get_mut(&conn_id) else {
         return Ok(out);
     };
+    let drained_node_id = slot.node_id.clone();
+    let mut drained_control = false;
     for _ in 0..8 {
         let Some(env) = slot.control_queue.pop_front() else {
             break;
         };
+        drained_control = true;
         if st.panel_files.permits_queued(env.payload.as_ref()) && st.folder_lists.permits_queued(env.payload.as_ref()) {
             out.push(env);
         }
@@ -567,8 +580,16 @@ fn collect_outbound_step(shared: &Arc<SharedHub>, conn_id: u64) -> Result<Vec<Sy
             slot.cursors.insert(key, updated);
         }
     }
+    let mut flush_resyncs = false;
     if let Some(slot) = st.sessions.get_mut(&conn_id) {
         slot.conversation.drain_outbound(4, &mut out);
+        flush_resyncs = slot.conversation.has_pending_resyncs();
+    }
+    if flush_resyncs {
+        flush_pending_resyncs_for_session(st, conn_id);
+    }
+    if drained_control && let Some(nid) = drained_node_id {
+        flush_pending_node_control(st, &nid);
     }
     if out.is_empty() {
         collect_media_lane(st, conn_id, &mut out);
@@ -874,7 +895,7 @@ fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
         on_network_share_client_disconnect(&mut st, conn_id);
         let convo_subs = slot.conversation.take_subscriptions();
         if !convo_subs.is_empty() {
-            on_conversation_client_disconnect(&mut st, conn_id, convo_subs);
+            on_conversation_client_disconnect(&mut st, conn_id, &slot.device_id, convo_subs);
         }
         let watched = slot.browser.watched_keys();
         if !watched.is_empty() {
@@ -892,6 +913,7 @@ fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
             on_node_device_disconnect(&mut st, &nid);
             on_panel_file_node_disconnect(&mut st, &nid);
             on_folder_list_node_disconnect(&mut st, &nid);
+            on_conversation_node_disconnect(&mut st, &nid);
             let _ = st.store.set_node_offline(&nid, now_ms);
             broadcast_board_summary(&mut st);
         }
