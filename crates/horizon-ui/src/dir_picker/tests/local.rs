@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 
 use egui::{Event, Key, Modifiers, RawInput};
+use horizon_core::dir_search::{Checkout, CheckoutSearchEvent, RemoteName};
 use horizon_core::recent_folders::{FolderCandidate, RecentFolder, RecentFolderSnapshot};
 use horizon_core::{PanelKind, PanelResume, PresetConfig, WorkspaceId};
 use tempfile::TempDir;
@@ -36,8 +37,16 @@ fn key_press(key: Key, modifiers: Modifiers) -> Event {
 }
 
 fn workspace_picker_with_fixture(recents: Vec<RecentFolderSnapshot>, folders: Vec<FolderCandidate>) -> DirPicker {
+    workspace_picker_with_checkouts(recents, Vec::new(), folders)
+}
+
+fn workspace_picker_with_checkouts(
+    recents: Vec<RecentFolderSnapshot>,
+    checkouts: Vec<Checkout>,
+    folders: Vec<FolderCandidate>,
+) -> DirPicker {
     let (_tx, rx) = mpsc::channel();
-    let mut picker = DirPicker::new_workspace(DirPickerPurpose::WorkspaceFolder, rx, Vec::new(), None);
+    let mut picker = DirPicker::new_workspace(DirPickerPurpose::WorkspaceFolder, rx, Vec::new(), checkouts, None, None);
     picker.recents_rx = None;
     picker.candidate_rx = None;
     picker.recents_loaded = true;
@@ -46,6 +55,19 @@ fn workspace_picker_with_fixture(recents: Vec<RecentFolderSnapshot>, folders: Ve
     picker.folder_candidates = folders;
     picker.rebuild_sections();
     picker
+}
+
+fn sample_checkout(path: &str, name: &str, remote: Option<(&str, &str)>, branch: Option<&str>) -> Checkout {
+    Checkout {
+        path: PathBuf::from(path),
+        name: name.to_string(),
+        remote: remote.map(|(owner, repo)| RemoteName {
+            host: "github.com".to_string(),
+            owner: owner.to_string(),
+            repo: repo.to_string(),
+        }),
+        branch: branch.map(str::to_string),
+    }
 }
 
 #[test]
@@ -241,6 +263,141 @@ fn workspace_picker_footer_empty_workspace_button_click_returns_none() {
         ],
     );
     assert!(matches!(action, DirPickerAction::Selected(None, _)));
+}
+
+#[test]
+fn workspace_picker_shows_on_this_computer_and_navigates_across_three_sections() {
+    let ctx = egui::Context::default();
+    let recent_path = PathBuf::from("/work/park-recent");
+    let checkout_path = PathBuf::from("/work/clients/pw-site");
+    let folder_path = PathBuf::from("/work/docs/park-notes");
+    let mut picker = workspace_picker_with_checkouts(
+        vec![RecentFolderSnapshot {
+            entry: RecentFolder {
+                path: recent_path,
+                name: "park-recent".to_string(),
+                last_used_secs: 200,
+            },
+            branch: Some("main".to_string()),
+        }],
+        vec![sample_checkout(
+            "/work/clients/pw-site",
+            "pw-site",
+            Some(("acme", "parking-web")),
+            Some("main"),
+        )],
+        vec![FolderCandidate {
+            path: folder_path,
+            is_project: false,
+        }],
+    );
+    picker.set_query_for_test("park");
+
+    // First frame settles layout; second frame paints the sections.
+    let _ = run_picker_frame(&ctx, &mut picker, Vec::new());
+    let output = ctx.run_ui(
+        RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))),
+            ..RawInput::default()
+        },
+        |ui| {
+            let _ = picker.show(ui.ctx());
+        },
+    );
+    let texts = collect_texts(&output.shapes);
+    let _ = output.discard_textures();
+    assert!(texts.iter().any(|t| t == "RECENT"), "expected RECENT; saw {texts:?}");
+    assert!(
+        texts.iter().any(|t| t == "ON THIS COMPUTER"),
+        "expected ON THIS COMPUTER; saw {texts:?}"
+    );
+    assert!(texts.iter().any(|t| t == "FOLDERS"), "expected FOLDERS; saw {texts:?}");
+    assert!(texts.iter().any(|t| t == "pw-site"), "expected pw-site; saw {texts:?}");
+    assert!(
+        texts.iter().any(|t| t == "acme/parking-web · main"),
+        "expected remote/branch meta; saw {texts:?}"
+    );
+
+    // Arrow down crosses RECENT -> ON THIS COMPUTER -> FOLDERS, then up back to ON THIS COMPUTER.
+    assert_eq!(picker.modal.selected_index(), 0);
+    let _ = run_picker_frame(&ctx, &mut picker, vec![key_press(Key::ArrowDown, Modifiers::NONE)]);
+    assert_eq!(picker.modal.selected_index(), 1);
+    let _ = run_picker_frame(&ctx, &mut picker, vec![key_press(Key::ArrowDown, Modifiers::NONE)]);
+    assert_eq!(picker.modal.selected_index(), 2);
+    let _ = run_picker_frame(&ctx, &mut picker, vec![key_press(Key::ArrowUp, Modifiers::NONE)]);
+    assert_eq!(picker.modal.selected_index(), 1);
+
+    let action = run_picker_frame(&ctx, &mut picker, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    let DirPickerAction::Selected(Some(path), _) = action else {
+        panic!("expected checkout path on Enter");
+    };
+    assert_eq!(path, checkout_path);
+}
+
+#[test]
+fn workspace_picker_matches_owner_repo_query_and_opens_checkout_on_enter() {
+    let ctx = egui::Context::default();
+    let checkout_path = PathBuf::from("/work/clients/pw-site");
+    let mut picker = workspace_picker_with_checkouts(
+        Vec::new(),
+        vec![sample_checkout(
+            "/work/clients/pw-site",
+            "pw-site",
+            Some(("acme", "parking-web")),
+            Some("main"),
+        )],
+        Vec::new(),
+    );
+    picker.set_query_for_test("acme/park");
+
+    let _ = run_picker_frame(&ctx, &mut picker, Vec::new());
+    let action = run_picker_frame(&ctx, &mut picker, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    let DirPickerAction::Selected(Some(path), _) = action else {
+        panic!("expected checkout path on owner/repo Enter");
+    };
+    assert_eq!(path, checkout_path);
+}
+
+#[test]
+fn workspace_picker_batch_arrival_keeps_selection_on_current_row() {
+    let ctx = egui::Context::default();
+    let folder_path = PathBuf::from("/work/docs/park-notes");
+    let mut picker = workspace_picker_with_checkouts(
+        Vec::new(),
+        vec![sample_checkout(
+            "/work/code/park-zeta",
+            "park-zeta",
+            Some(("acme", "park-zeta")),
+            Some("main"),
+        )],
+        vec![FolderCandidate {
+            path: folder_path.clone(),
+            is_project: false,
+        }],
+    );
+    picker.set_query_for_test("park");
+
+    // Move selection to the FOLDERS row (index 1: after park-zeta).
+    let _ = run_picker_frame(&ctx, &mut picker, Vec::new());
+    let _ = run_picker_frame(&ctx, &mut picker, vec![key_press(Key::ArrowDown, Modifiers::NONE)]);
+    assert_eq!(picker.modal.selected_index(), 1);
+
+    // A later batch arrives with a higher-ranked checkout that inserts above the selected row.
+    picker.apply_checkout_event(CheckoutSearchEvent::Batch(vec![sample_checkout(
+        "/work/code/park",
+        "park",
+        Some(("acme", "park")),
+        Some("main"),
+    )]));
+    picker.rebuild_sections_preserving_selection(true);
+
+    // Selection tracks the same row (now at index 2) instead of jumping to index 1.
+    assert_eq!(picker.modal.selected_index(), 2);
+    let action = run_picker_frame(&ctx, &mut picker, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    let DirPickerAction::Selected(Some(path), _) = action else {
+        panic!("expected originally selected folder row on Enter");
+    };
+    assert_eq!(path, folder_path);
 }
 
 fn collect_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {

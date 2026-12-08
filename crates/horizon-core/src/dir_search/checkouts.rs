@@ -245,7 +245,17 @@ impl CheckoutCache {
 /// Returns `None` when [`SEARCHES`] background searches are already running.
 #[must_use]
 pub fn spawn_checkout_search() -> Option<CheckoutSearch> {
-    spawn_checkout_search_root(own_home(), WalkLimits::default())
+    spawn_checkout_search_root(own_home(), WalkLimits::default(), None)
+}
+
+/// Start a background search for Git checkouts below the user's home folder,
+/// invoking `on_event` on the worker thread each time a batch or final result
+/// is queued.
+///
+/// Returns `None` when [`SEARCHES`] background searches are already running.
+#[must_use]
+pub fn spawn_checkout_search_notifying(on_event: impl Fn() + Send + 'static) -> Option<CheckoutSearch> {
+    spawn_checkout_search_root(own_home(), WalkLimits::default(), Some(Box::new(on_event)))
 }
 
 /// Start a background search for Git checkouts below `root`.
@@ -253,10 +263,14 @@ pub fn spawn_checkout_search() -> Option<CheckoutSearch> {
 /// Returns `None` when [`SEARCHES`] background searches are already running.
 #[must_use]
 pub fn spawn_checkout_search_in(root: PathBuf) -> Option<CheckoutSearch> {
-    spawn_checkout_search_root(Some(root), WalkLimits::default())
+    spawn_checkout_search_root(Some(root), WalkLimits::default(), None)
 }
 
-fn spawn_checkout_search_root(root: Option<PathBuf>, limits: WalkLimits) -> Option<CheckoutSearch> {
+fn spawn_checkout_search_root(
+    root: Option<PathBuf>,
+    limits: WalkLimits,
+    on_event: Option<Box<dyn Fn() + Send>>,
+) -> Option<CheckoutSearch> {
     struct Running;
     impl Drop for Running {
         fn drop(&mut self) {
@@ -277,10 +291,16 @@ fn spawn_checkout_search_root(root: Option<PathBuf>, limits: WalkLimits) -> Opti
     std::thread::spawn(move || {
         let _running = running;
         let Some(home) = root else {
-            let _ = sender.send(CheckoutSearchEvent::Done(CheckoutSearchResult {
-                checkouts: Vec::new(),
-                bound_hit: None,
-            }));
+            if sender
+                .send(CheckoutSearchEvent::Done(CheckoutSearchResult {
+                    checkouts: Vec::new(),
+                    bound_hit: None,
+                }))
+                .is_ok()
+                && let Some(notify) = &on_event
+            {
+                notify();
+            }
             return;
         };
 
@@ -298,12 +318,18 @@ fn spawn_checkout_search_root(root: Option<PathBuf>, limits: WalkLimits) -> Opti
                     worker_cancel.cancel();
                     return false;
                 }
+                if let Some(notify) = &on_event {
+                    notify();
+                }
             }
             true
         });
 
-        if !worker_cancel.is_cancelled() {
-            let _ = sender.send(CheckoutSearchEvent::Done(result));
+        if !worker_cancel.is_cancelled()
+            && sender.send(CheckoutSearchEvent::Done(result)).is_ok()
+            && let Some(notify) = &on_event
+        {
+            notify();
         }
     });
 
