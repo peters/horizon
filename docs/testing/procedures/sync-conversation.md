@@ -27,3 +27,23 @@ Confirm all 15 tests pass:
 - Fuzz-like truncated, oversized, and random payloads never panic.
 - Capability negotiation and older-peer `WireCodecError::EmptyEnvelope`
   behavior.
+
+### CONVO-SYNC-02: Hub RAM-only relay, isolation, direction, and queue bounds
+
+Run the hub relay test suite:
+
+```bash
+cargo nextest run --locked -p horizon-hub --test conversation_relay
+```
+
+Confirm all 3 tests pass:
+
+- Full, delta, and resync relay between a home node and an away device
+  (including `View & approve` role), with immediate `ConversationUnsubscribe`
+  to the home on device revocation and zero SQLite persistence.
+- Capability isolation for an older home node without `conversation-v1`
+  (replying `ConversationFallback::Unavailable`) and fatal `policy_violation`
+  on wrong-direction frames.
+- Bounded per-session outbound queue (`32` envelopes) dropping stale panel
+  updates for slow receivers and `ConversationFallback::PanelClosed` when a
+  panel leaves the catalog.

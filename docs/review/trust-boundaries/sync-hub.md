@@ -472,3 +472,28 @@ Every network-share frame from an away device, every byte from the remote networ
   passes a validated `https://` sign-in URL to the platform browser handler.
   Horizon does not verify the Tailscale package signature or run privileged
   commands to install or start Tailscale.
+
+## Conversation stream relay (`conversation-v1`)
+
+`crates/horizon-hub/src/conversation.rs` relays `conversation-v1` messages in
+RAM only with zero SQLite writes.
+
+- **Access control matches terminal mirror subscriptions.** Both
+  `DeviceRole::Full` and `DeviceRole::ViewAndApprove` authenticated away devices
+  that declare `conversation-v1` may subscribe to published panels in
+  `panel_heads` (up to `MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE = 64` panels
+  per device). Unauthenticated or revoked devices are rejected and disconnected
+  at once, and revocation immediately clears subscriptions and notifies owning
+  home nodes with `ConversationUnsubscribe`.
+- **Session routing and direction enforcement.** The hub overwrites
+  `subscriber_id` with the away session's `conn_id` on inbound
+  subscribe/unsubscribe/resync frames and clears `subscriber_id` before
+  delivering full/delta/fallback frames to that session. Wrong-direction frames
+  (away sending full/delta/fallback or node sending subscribe/unsubscribe/resync)
+  close the session with fatal `policy_violation`.
+- **Capability isolation and bounded memory.** The hub never forwards
+  conversation messages to a home node without `conversation-v1` (replying
+  `ConversationFallback::Unavailable`). Control messages are rate limited at
+  `128` per `10` s per session, and each away session's outbound conversation
+  queue is capped at `32` envelopes (dropping stale panel updates on overflow so
+  a slow receiver detects a gap and requests resync).

@@ -793,5 +793,6 @@ per-frame text layout or filesystem I/O.
 constants), `validate.rs` (receive-side limit and invariant checks using
 `horizon_conversation::DocumentLimits`), `convert.rs` (lossless borrowed and
 owning model conversions), and `chunks.rs` (linear-time chunk packing, delta
-building, and bounded in-order chunk reassembly).
+building, and bounded in-order chunk reassembly). `horizon-hub::conversation` holds the RAM-only relay
+and per-session bounded outbound queue.
 

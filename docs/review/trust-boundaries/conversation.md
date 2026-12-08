@@ -222,4 +222,4 @@ image files, every asset reference and every file byte is untrusted input.
 When a home workstation streams a `ConversationDocument` over Device Sync,
 `crates/horizon-sync-protocol/src/conversation/` enforces the same
 `DocumentLimits` and `is_allowed_link_target` rules on both sides of the wire.
-See `docs/review/trust-boundaries/sync-protocol.md`.
+See `docs/review/trust-boundaries/sync-protocol.md` and `sync-hub.md`.

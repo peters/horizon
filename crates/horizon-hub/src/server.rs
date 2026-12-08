@@ -14,6 +14,7 @@ use horizon_sync_protocol::{
 
 use crate::auth::AuthRateLimiter;
 use crate::browser::{BrowserFrameCache, prune_browser_state};
+use crate::conversation::{on_device_revoked as on_conversation_device_revoked, prune_conversation_state};
 use crate::device::{DeviceFrameCache, PanelKeyFrameState, prune_device_state};
 use crate::folder_list::{
     FolderListRelayState, on_device_revoked as on_folder_list_device_revoked,
@@ -613,6 +614,7 @@ fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) ->
         on_device_revoked(st, &dev_id);
         on_folder_list_device_revoked(st, &dev_id);
         on_network_share_device_revoked(st, &dev_id);
+        on_conversation_device_revoked(st, &dev_id);
     }
     // The session cleanup later skips these nodes, because they are no longer active.
     for nid in node_ids {
@@ -631,6 +633,7 @@ pub(crate) fn refresh_panel_heads(st: &mut HubState) {
     }
     prune_browser_state(st);
     prune_device_state(st);
+    prune_conversation_state(st);
 }
 
 pub(crate) fn flush_and_distribute(st: &mut HubState, now_ms: u64) -> Result {

@@ -835,8 +835,8 @@ the home or reports that no share is active.
 
 ### 18. Conversation stream for agent panels (`conversation-v1`)
 
-Protocol version 2 adds capability `conversation-v1` (`SYNC-119`) and six
-`SyncEnvelope` variants (fields `90` to `95`): `ConversationSubscribe`,
+Protocol version 2 adds capability `conversation-v1` (`SYNC-119`, `SYNC-120`)
+and six `SyncEnvelope` variants (fields `90` to `95`): `ConversationSubscribe`,
 `ConversationUnsubscribe`, `ConversationResync`, `ConversationFull`,
 `ConversationDelta`, and `ConversationFallback`. The protocol crate depends on
 `horizon-conversation` so every document bound comes from `DocumentLimits` and
@@ -845,6 +845,19 @@ conversation frames are capped at `524_288` encoded bytes
 (`MAX_CONVERSATION_MESSAGE_BYTES`); larger full documents split across up to
 `16` ordered `ConversationFull` chunks, and oversized deltas fall back to a
 chunked full document.
+
+The hub advertises `conversation-v1` in `Welcome.capabilities` and relays
+messages in RAM only with zero SQLite writes. Both **Full access** and
+**View & approve** away devices that declare `conversation-v1` can subscribe to
+published panels (up to `64` panels per device, rate limited at `128` control
+frames per `10` s). The hub assigns each away session's `subscriber_id` when
+forwarding to a capable home node, clears `subscriber_id` before delivery to the
+away session, enforces direction with fatal `policy_violation`, bounds
+per-session outbound queues at `32` messages (dropping stale panel updates so a
+slow receiver detects a revision gap and requests resync), sends
+`ConversationUnsubscribe` on disconnect or immediate revocation, and never
+forwards conversation messages to an older home node without `conversation-v1`
+(returning `ConversationFallback::Unavailable` instead).
 
 ## Consequences
 
