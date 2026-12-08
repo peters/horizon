@@ -1,4 +1,5 @@
 mod exporter;
+mod picture_status;
 
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,6 +21,12 @@ use crate::config::BrowserHostConfig;
 
 pub use self::exporter::browser_video_codec_allows_h264;
 pub(crate) use self::exporter::{BROWSER_VIDEO_ADVERTISED, BrowserFrameExporter, can_advertise_browser_video};
+pub use self::picture_status::{
+    AwayBrowserPicture, AwayJpegReason, BrowserPictureFormat, HomeBrowserPicture, HomeJpegReason,
+};
+pub(crate) use self::picture_status::{
+    AwayPictureInputs, LibraryJpegReason, library_state_jpeg_reason, resolve_away_picture,
+};
 
 pub type SyncBrowserActionSink = Arc<dyn Fn(BrowserAction) -> bool + Send + Sync>;
 pub type SyncBrowserLiveFn = Arc<dyn Fn() -> bool + Send + Sync>;
@@ -63,6 +70,7 @@ struct SyncBrowserMirrorInner {
     frame_slot: Arc<FrameSlot>,
     role: DeviceRole,
     meta: Mutex<Option<BrowserPanelMeta>>,
+    picture: Mutex<Option<AwayBrowserPicture>>,
     waker: Mutex<Option<BrowserEventWaker>>,
     action_sink: Mutex<Option<SyncBrowserActionSink>>,
     dirty: AtomicBool,
@@ -89,6 +97,7 @@ impl SyncBrowserMirrorHandle {
             frame_slot,
             role,
             meta: Mutex::new(initial_meta),
+            picture: Mutex::new(None),
             waker: Mutex::new(None),
             action_sink: Mutex::new(None),
             dirty: AtomicBool::new(true),
@@ -144,6 +153,23 @@ impl SyncBrowserMirrorHandle {
     /// Read the latest meta in place, without a copy of its strings.
     pub fn with_meta<R>(&self, read: impl FnOnce(Option<&BrowserPanelMeta>) -> R) -> R {
         read(self.0.meta.lock().unwrap_or_else(PoisonError::into_inner).as_ref())
+    }
+
+    /// Current picture format status for this mirrored browser panel, or `None` when not watched
+    /// or while browser H.264 status reporting is disabled.
+    #[must_use]
+    pub fn picture(&self) -> Option<AwayBrowserPicture> {
+        *self.0.picture.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn set_picture(&self, picture: Option<AwayBrowserPicture>) {
+        let mut guard = self.0.picture.lock().unwrap_or_else(PoisonError::into_inner);
+        if *guard != picture {
+            *guard = picture;
+            self.0.dirty.store(true, Ordering::Release);
+            drop(guard);
+            self.wake();
+        }
     }
 
     #[must_use]

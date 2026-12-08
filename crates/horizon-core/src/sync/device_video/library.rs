@@ -440,14 +440,20 @@ impl DeviceVideoLibraryManager {
         }
     }
 
+    /// Inspect the current library state without cloning any `PathBuf` or error `String`.
+    pub(crate) fn with_state<R>(&self, read: impl FnOnce(&DeviceVideoLibraryState) -> R) -> R {
+        let guard = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        read(&guard)
+    }
+
     #[must_use]
     pub fn state(&self) -> DeviceVideoLibraryState {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.with_state(Clone::clone)
     }
 
     #[must_use]
     pub fn is_ready(&self) -> bool {
-        matches!(self.state(), DeviceVideoLibraryState::Ready { .. })
+        self.with_state(|state| matches!(state, DeviceVideoLibraryState::Ready { .. }))
     }
 
     #[must_use]
@@ -470,6 +476,18 @@ impl DeviceVideoLibraryManager {
             })),
             fetch_started: AtomicBool::new(true),
             wake,
+        }
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_state_for_test(state: DeviceVideoLibraryState) -> Self {
+        Self {
+            horizon_root: None,
+            allow_h264: !matches!(state, DeviceVideoLibraryState::Disabled),
+            state: Arc::new(Mutex::new(state)),
+            fetch_started: AtomicBool::new(true),
+            wake: None,
         }
     }
 

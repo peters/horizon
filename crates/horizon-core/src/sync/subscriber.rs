@@ -629,7 +629,7 @@ fn run_subscriber_worker(
                     simulated_link_gen: sim_gen,
                 };
                 let session_end = connection::run_connected(&mut ws, welcome, &mut cache, shared, &args);
-                {
+                let disconnect_browser_handles = {
                     let mut m = shared.lock();
                     if m.core.0 {
                         m.hub_pings.disconnected(Instant::now());
@@ -638,7 +638,12 @@ fn run_subscriber_worker(
                     (m.core.0, m.hub_device_frames, m.hub_panel_restart) = (false, false, false);
                     m.panel_files.disconnected();
                     m.conversation.disconnected();
-                }
+                    m.browser_mirrors
+                        .values_mut()
+                        .flat_map(browser_video::live_browser_handles)
+                        .collect()
+                };
+                browser_video::clear_browser_pictures(disconnect_browser_handles);
                 if matches!(session_end, connection::SessionEnd::DeadLink(_)) {
                     let _ = ws.get_ref().shutdown(std::net::Shutdown::Both);
                     drop(sim_proxy);
@@ -725,11 +730,17 @@ fn flush_outbound(
     video_rt: &browser_video::BrowserVideoRuntime,
     sw: &mut Instant,
 ) -> (bool, bool) {
-    let (sub_opt, br_targets_opt, dev_watch_opt, due, pages, file_out) = {
+    let (sub_opt, br_targets_opt, br_mirrors, dev_watch_opt, due, pages, file_out) = {
         let mut m = ctx.2.lock();
         let sub = std::mem::take(&mut m.dirty.0).then(|| build_subscription(&m, ctx.3.catchup_lines));
         let need_br = std::mem::take(&mut m.dirty.2) || ctx.3.browser_video.take_watch_dirty();
-        let br_targets = need_br.then(|| m.browser_watches.clone());
+        let need_pic_refresh = !need_br && ctx.3.browser_video.picture_status_library_changed(video_rt);
+        let br_targets = (need_br || need_pic_refresh).then(|| (need_br, m.browser_watches.clone()));
+        let br_mirrors = if br_targets.is_some() {
+            browser_video::collect_browser_mirrors(&mut m.browser_mirrors)
+        } else {
+            Vec::new()
+        };
         let dev_watch = (m.hub_device_frames && std::mem::take(&mut m.device_watches_dirty)).then(|| DeviceWatch {
             targets: m.device_watches.clone(),
         });
@@ -739,13 +750,18 @@ fn flush_outbound(
         (
             sub,
             br_targets,
+            br_mirrors,
             dev_watch,
             due,
             m.pages.1.drain(..).collect::<Vec<_>>(),
             file_out,
         )
     };
-    let br_watch_opt = br_targets_opt.map(|targets| ctx.3.browser_video.prepare_browser_watch(video_rt, &targets));
+    let br_watch_opt = br_targets_opt.and_then(|(send_watch, targets)| {
+        let watch = send_watch.then(|| ctx.3.browser_video.prepare_browser_watch(video_rt, &targets));
+        ctx.3.browser_video.sync_watch_pictures(video_rt, &targets, &br_mirrors);
+        watch
+    });
     let Ok(persisted) = flush_staged(ctx.1, ctx.2, false) else {
         return (false, false);
     };

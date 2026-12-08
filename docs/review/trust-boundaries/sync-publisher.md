@@ -90,7 +90,13 @@ input.
   and bounded retries so no access unit exceeds `MAX_BROWSER_FRAME_BYTES`.
   `BROWSER_VIDEO_ADVERTISED` stays `false` until the away decoder lands, so the
   home does not advertise `browser-video-v1` or fetch the runtime library for
-  browser panels yet. H.264 browser panels share the single
+  browser panels yet. Picture format status (`SYNC-127`,
+  `crates/horizon-core/src/sync/browser/picture_status.rs`) is read-only
+  observation derived from local settings, local library state, local failure
+  counters, and already-validated `BrowserWatchDemand`; reason texts are fixed
+  static strings, the snapshot is written only on change and cleared on
+  disconnect or stop, and the list stays empty while `BROWSER_VIDEO_ADVERTISED`
+  is `false`. H.264 browser panels share the single
   `EncodeBudgetController` (`crates/horizon-core/src/sync/device_video/budget.rs`)
   with device panels on `horizon-sync-pub` under
   `sync.device_mirror.encode_budget_percent`. An encode error drops the stream

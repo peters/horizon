@@ -8,7 +8,9 @@ use horizon_sync_protocol::{
 
 use super::{PanelKey, SharedSub, SubRun, send_payload};
 use crate::sync::browser::{
-    BROWSER_VIDEO_ADVERTISED, SyncBrowserMirrorHandle, WeakBrowserMirrorHandle, decode_browser_frame_rgb,
+    AwayBrowserPicture, AwayPictureInputs, BROWSER_VIDEO_ADVERTISED, BrowserPictureFormat, LibraryJpegReason,
+    SyncBrowserMirrorHandle, WeakBrowserMirrorHandle, decode_browser_frame_rgb, library_state_jpeg_reason,
+    resolve_away_picture,
 };
 use crate::sync::device_video::{
     DeviceH264DecoderFactory, DeviceVideoLibraryManager, H264AccessUnit, H264DecodeOutcome, H264PanelDecodeStream,
@@ -90,6 +92,18 @@ impl BrowserVideoRuntime {
         }
     }
 
+    pub(super) fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub(super) fn allow_codec(&self) -> bool {
+        self.allow_codec
+    }
+
+    pub(super) fn library_reason(&self) -> Option<LibraryJpegReason> {
+        self.library.with_state(library_state_jpeg_reason)
+    }
+
     pub(super) fn allows_h264(&self) -> bool {
         self.enabled && self.allow_codec
     }
@@ -166,6 +180,23 @@ impl KeyFrameEpochState {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum LastStatusLibrary {
+    #[default]
+    Unset,
+    Ready,
+    Jpeg(LibraryJpegReason),
+}
+
+impl LastStatusLibrary {
+    const fn from_reason(reason: Option<LibraryJpegReason>) -> Self {
+        match reason {
+            Some(reason) => Self::Jpeg(reason),
+            None => Self::Ready,
+        }
+    }
+}
+
 /// Per-connection subscriber browser H.264 decode and watch-demand state.
 ///
 /// Dropped automatically when the WebSocket session ends.
@@ -175,6 +206,8 @@ pub(super) struct SessionBrowserVideo {
     hub_supported: bool,
     panels: HashMap<PanelKey, PanelVideoState>,
     key_frames: HashMap<PanelKey, KeyFrameEpochState>,
+    last_decoded_format: HashMap<PanelKey, BrowserPictureFormat>,
+    last_status_library: LastStatusLibrary,
     watch_dirty: bool,
 }
 
@@ -185,6 +218,8 @@ impl SessionBrowserVideo {
             hub_supported,
             panels: HashMap::new(),
             key_frames: HashMap::new(),
+            last_decoded_format: HashMap::new(),
+            last_status_library: LastStatusLibrary::Unset,
             watch_dirty: false,
         }
     }
@@ -237,6 +272,8 @@ impl SessionBrowserVideo {
             .collect();
         self.panels
             .retain(|k, _| watched.contains(&(k.0.as_str(), k.1.as_str())));
+        self.last_decoded_format
+            .retain(|k, _| watched.contains(&(k.0.as_str(), k.1.as_str())));
         for (k, kf) in &mut self.key_frames {
             if !watched.contains(&(k.0.as_str(), k.1.as_str())) {
                 kf.on_unwatched();
@@ -265,6 +302,64 @@ impl SessionBrowserVideo {
         BrowserWatch { targets }
     }
 
+    pub(super) fn picture_status_library_changed(&self, runtime: &BrowserVideoRuntime) -> bool {
+        runtime.is_enabled()
+            && self.last_status_library != LastStatusLibrary::Unset
+            && self.last_status_library != LastStatusLibrary::from_reason(runtime.library_reason())
+    }
+
+    fn resolve_panel_picture(
+        &self,
+        runtime: &BrowserVideoRuntime,
+        library_reason: Option<LibraryJpegReason>,
+        key: &PanelKey,
+    ) -> AwayBrowserPicture {
+        resolve_away_picture(AwayPictureInputs {
+            allow_codec: runtime.allow_codec(),
+            library_reason,
+            advertised: self.advertised,
+            hub_supported: self.hub_supported,
+            last_decoded: self.last_decoded_format.get(key).copied(),
+        })
+    }
+
+    pub(super) fn panel_picture(&self, runtime: &BrowserVideoRuntime, key: &PanelKey) -> Option<AwayBrowserPicture> {
+        if !runtime.is_enabled() {
+            return None;
+        }
+        Some(self.resolve_panel_picture(runtime, runtime.library_reason(), key))
+    }
+
+    /// Update each live mirror handle's picture status for the current watch set,
+    /// clearing unwatched panels so no stale status remains.
+    pub(super) fn sync_watch_pictures(
+        &mut self,
+        runtime: &BrowserVideoRuntime,
+        watched_targets: &[BrowserWatchTarget],
+        mirror_handles: &[(PanelKey, Vec<SyncBrowserMirrorHandle>)],
+    ) {
+        if !runtime.is_enabled() {
+            for (_, handles) in mirror_handles {
+                apply_picture_to_handles(handles, None);
+            }
+            return;
+        }
+        let library_reason = runtime.library_reason();
+        self.last_status_library = LastStatusLibrary::from_reason(library_reason);
+        let watched: HashSet<(&str, &str)> = watched_targets
+            .iter()
+            .map(|t| (t.node_id.as_str(), t.panel_id.as_str()))
+            .collect();
+        for (key, handles) in mirror_handles {
+            let status = if watched.contains(&(key.0.as_str(), key.1.as_str())) {
+                Some(self.resolve_panel_picture(runtime, library_reason, key))
+            } else {
+                None
+            };
+            apply_picture_to_handles(handles, status);
+        }
+    }
+
     /// Decode an inbound `BrowserFrame` (JPEG or H.264) on the subscriber worker thread and
     /// push any decoded RGB8 picture into `handles`. Never panics; caller always sends ACK.
     pub(super) fn decode_browser_frame(
@@ -289,6 +384,8 @@ impl SessionBrowserVideo {
                 let existing = existing_arc.as_deref().map(|f| (f.width, f.height, f.rgb.as_slice()));
                 if let Some((w, h, rgb)) = decode_browser_frame_rgb(frame, existing) {
                     apply_decoded_rgb_to_handles(handles, w, h, rgb);
+                    self.last_decoded_format.insert(key.clone(), BrowserPictureFormat::Jpeg);
+                    apply_picture_to_handles(handles, self.panel_picture(runtime, &key));
                 }
             }
             Some(BrowserFrameFormat::H264) => {
@@ -315,6 +412,8 @@ impl SessionBrowserVideo {
                             kf.on_key_frame_decoded();
                         }
                         apply_decoded_rgb_to_handles(handles, decoded.width, decoded.height, decoded.rgb);
+                        self.last_decoded_format.insert(key.clone(), BrowserPictureFormat::H264);
+                        apply_picture_to_handles(handles, self.panel_picture(runtime, &key));
                     }
                     H264DecodeOutcome::NoPictureYet => {
                         if frame.key_frame
@@ -339,6 +438,8 @@ impl SessionBrowserVideo {
                         if entry.consecutive_failures >= MAX_CONSECUTIVE_DECODE_FAILURES {
                             runtime.library.mark_failed(&err.to_string());
                             self.panels.clear();
+                            self.last_decoded_format.clear();
+                            apply_picture_to_handles(handles, self.panel_picture(runtime, &key));
                         } else if self.key_frames.entry(key).or_default().request(now) {
                             self.watch_dirty = true;
                         }
@@ -377,6 +478,21 @@ pub(super) fn apply_browser_frame(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoR
     .is_ok()
 }
 
+pub(super) fn collect_browser_mirrors(
+    mirrors: &mut HashMap<PanelKey, Vec<WeakBrowserMirrorHandle>>,
+) -> Vec<(PanelKey, Vec<SyncBrowserMirrorHandle>)> {
+    mirrors
+        .iter_mut()
+        .map(|(key, slot)| (key.clone(), live_browser_handles(slot)))
+        .collect()
+}
+
+pub(super) fn clear_browser_pictures(handles: Vec<SyncBrowserMirrorHandle>) {
+    for handle in handles {
+        handle.set_picture(None);
+    }
+}
+
 pub(super) fn live_browser_handles(slot: &mut Vec<WeakBrowserMirrorHandle>) -> Vec<SyncBrowserMirrorHandle> {
     let mut out = Vec::with_capacity(slot.len());
     slot.retain(|w| SyncBrowserMirrorHandle::from_weak(w).map(|h| out.push(h)).is_some());
@@ -390,6 +506,12 @@ fn apply_decoded_rgb_to_handles(handles: &[SyncBrowserMirrorHandle], width: u32,
             break;
         }
         handle.apply_decoded_rgb(width, height, rgb.clone());
+    }
+}
+
+fn apply_picture_to_handles(handles: &[SyncBrowserMirrorHandle], picture: Option<AwayBrowserPicture>) {
+    for handle in handles {
+        handle.set_picture(picture);
     }
 }
 
@@ -1282,5 +1404,341 @@ mod tests {
                 proptest::prop_assert_eq!(factory.created_count(), created_after_fail);
             }
         }
+    }
+
+    #[test]
+    fn away_picture_status_covers_every_reason_and_switch_off() {
+        use crate::sync::browser::{AwayBrowserPicture, AwayJpegReason};
+
+        let key = ("node-a".to_string(), "br-1".to_string());
+        let targets = [watch_target("br-1")];
+        let handle = test_handle();
+        let mirrors = [(key, vec![handle.clone()])];
+        let now = Instant::now();
+
+        // Switch off gives None before and after decoding frames.
+        let shipped_rt = BrowserVideoRuntime::new(
+            BROWSER_VIDEO_ADVERTISED,
+            true,
+            Arc::new(DeviceVideoLibraryManager::ready_for_test(None)),
+        );
+        let mut shipped_session = SessionBrowserVideo::new(false, true);
+        let _ = shipped_session.prepare_browser_watch(&shipped_rt, &targets);
+        shipped_session.sync_watch_pictures(&shipped_rt, &targets, &mirrors);
+        assert_eq!(handle.picture(), None);
+        shipped_session.decode_browser_frame(
+            &shipped_rt,
+            &jpeg_frame("br-1", 1, [10, 20, 30]),
+            std::slice::from_ref(&handle),
+            now,
+        );
+        assert_eq!(handle.picture(), None);
+
+        // Each AwayJpegReason before first frame.
+        let reason_cases = [
+            (
+                false,
+                DeviceVideoLibraryState::Disabled,
+                false,
+                true,
+                AwayJpegReason::CodecSetting,
+            ),
+            (
+                true,
+                DeviceVideoLibraryState::Idle,
+                false,
+                true,
+                AwayJpegReason::LibraryLoading,
+            ),
+            (
+                true,
+                DeviceVideoLibraryState::Downloading,
+                false,
+                true,
+                AwayJpegReason::LibraryLoading,
+            ),
+            (
+                true,
+                DeviceVideoLibraryState::Failed("err".into()),
+                false,
+                true,
+                AwayJpegReason::LibraryFailed,
+            ),
+            (
+                true,
+                DeviceVideoLibraryState::UnsupportedTarget,
+                false,
+                true,
+                AwayJpegReason::LibraryUnsupported,
+            ),
+            (
+                true,
+                DeviceVideoLibraryState::Ready {
+                    version: "2.7.0",
+                    path: std::path::PathBuf::from("test-openh264"),
+                },
+                true,
+                false,
+                AwayJpegReason::HomeHasNoH264,
+            ),
+        ];
+        for (allow_codec, lib_state, advertised, hub_supported, expected) in reason_cases {
+            let rt = BrowserVideoRuntime::new(
+                true,
+                allow_codec,
+                Arc::new(DeviceVideoLibraryManager::with_state_for_test(lib_state)),
+            );
+            let mut session = SessionBrowserVideo::new(advertised, hub_supported);
+            let _ = session.prepare_browser_watch(&rt, &targets);
+            session.sync_watch_pictures(&rt, &targets, &mirrors);
+            assert_eq!(handle.picture(), Some(AwayBrowserPicture::jpeg(expected)));
+        }
+    }
+
+    #[test]
+    fn away_picture_status_tracks_format_transitions_unwatch_and_decode_failures() {
+        use crate::sync::browser::{AwayBrowserPicture, AwayJpegReason};
+
+        let key = ("node-a".to_string(), "br-1".to_string());
+        let targets = [watch_target("br-1")];
+        let handle = test_handle();
+        let mirrors = [(key, vec![handle.clone()])];
+        let now = Instant::now();
+
+        let ready_lib = Arc::new(DeviceVideoLibraryManager::ready_for_test(None));
+        let factory = FakeDecoderFactory::new([
+            FakeReply::Frame([1, 2, 3]),
+            FakeReply::Frame([4, 5, 6]),
+            FakeReply::Error,
+            FakeReply::Error,
+            FakeReply::Error,
+        ]);
+        let rt = BrowserVideoRuntime::with_test_factory(true, true, Arc::clone(&ready_lib), Some(factory));
+        let mut session = SessionBrowserVideo::new(true, true);
+        let _ = session.prepare_browser_watch(&rt, &targets);
+        session.sync_watch_pictures(&rt, &targets, &mirrors);
+        assert_eq!(handle.picture(), Some(AwayBrowserPicture::h264()));
+
+        session.decode_browser_frame(&rt, &h264_frame("br-1", 1, 1, true), std::slice::from_ref(&handle), now);
+        assert_eq!(handle.picture(), Some(AwayBrowserPicture::h264()));
+
+        session.decode_browser_frame(
+            &rt,
+            &jpeg_frame("br-1", 2, [20, 40, 60]),
+            std::slice::from_ref(&handle),
+            now,
+        );
+        assert_eq!(
+            handle.picture(),
+            Some(AwayBrowserPicture::jpeg(AwayJpegReason::HomeSendsJpeg))
+        );
+
+        session.decode_browser_frame(&rt, &h264_frame("br-1", 3, 2, true), std::slice::from_ref(&handle), now);
+        assert_eq!(handle.picture(), Some(AwayBrowserPicture::h264()));
+
+        // Unwatch clears stale status.
+        let _ = session.prepare_browser_watch(&rt, &[]);
+        session.sync_watch_pictures(&rt, &[], &mirrors);
+        assert_eq!(handle.picture(), None);
+
+        // Re-watch, then three decode errors mark library failed and trigger capability staleness.
+        let _ = session.prepare_browser_watch(&rt, &targets);
+        session.sync_watch_pictures(&rt, &targets, &mirrors);
+        assert_eq!(handle.picture(), Some(AwayBrowserPicture::h264()));
+        for rev in 4..7 {
+            session.decode_browser_frame(
+                &rt,
+                &h264_frame("br-1", rev, 3, true),
+                std::slice::from_ref(&handle),
+                now,
+            );
+        }
+        assert!(session.capabilities_are_stale(&rt));
+        assert_eq!(
+            handle.picture(),
+            Some(AwayBrowserPicture::jpeg(AwayJpegReason::LibraryFailed))
+        );
+    }
+
+    #[test]
+    fn real_hub_browser_picture_status_writes_only_on_change_and_clears_on_stop() {
+        use std::sync::atomic::AtomicUsize;
+
+        use horizon_hub::{HubConfig, start_hub, unix_now_ms};
+
+        use crate::sync::browser::{AwayBrowserPicture, HomeBrowserPicture};
+        use crate::sync::{SyncPublisher, SyncPublisherConfig};
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut hub_cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), tmp.path().join("hub.sqlite"));
+        hub_cfg.flush_interval = Duration::from_millis(20);
+        let hub = start_hub(&hub_cfg).expect("hub");
+        let now = unix_now_ms();
+        let (publisher_token, subscriber_token) = hub.with_store(|s| {
+            (
+                s.issue_device("dev-home", "Home", DeviceRole::Full, "node-a", now)
+                    .expect("pub")
+                    .bearer_token,
+                s.issue_device("dev-away", "Away", DeviceRole::Full, "", now)
+                    .expect("sub")
+                    .bearer_token,
+            )
+        });
+        let url = format!("ws://{}/sync", hub.local_addr());
+
+        let pub_slot = Arc::new(FrameSlot::new());
+        let _ = pub_slot.store_rgb(320, 180, solid_rgb(320, 180, [210, 30, 30]));
+        let mut pub_cfg = SyncPublisherConfig::new(&url, &publisher_token, "dev-home", "node-a", "Home");
+        pub_cfg.poll_interval = Duration::from_millis(15);
+        pub_cfg.reconnect_min = Duration::from_millis(50);
+        let pub_lib = Arc::new(DeviceVideoLibraryManager::ready_for_test(None));
+        let mut publisher =
+            SyncPublisher::start_with_browser_video_for_test(pub_cfg, pub_lib, Arc::new(ColorTagEncoderFactory))
+                .expect("start pub");
+        publisher.set_catalog(make_browser_catalog(Arc::clone(&pub_slot)));
+
+        let sub_decoded = Arc::new(AtomicUsize::new(0));
+        let sub_cfg = fast_test_sub_cfg(
+            &url,
+            &subscriber_token,
+            tmp.path().join("sub.sqlite"),
+            "dev-away",
+            "Away",
+        );
+        let mut sub = start_subscriber_with_browser_video(
+            sub_cfg,
+            true,
+            Arc::new(DeviceVideoLibraryManager::ready_for_test(None)),
+            Some(Arc::new(ColorTagDecoderFactory {
+                decoded_count: Arc::clone(&sub_decoded),
+            })),
+        )
+        .expect("start sub");
+
+        assert!(wait_until(Duration::from_secs(3), || {
+            sub.board_summary()
+                .is_some_and(|b| b.panels.iter().any(|p| p.panel_id == "br-1"))
+        }));
+
+        let handle = test_handle();
+        sub.attach_browser_mirror("node-a", "br-1", &handle);
+        sub.set_browser_watches(vec![watch_target("br-1")]);
+
+        assert!(wait_until(Duration::from_secs(4), || {
+            handle.picture() == Some(AwayBrowserPicture::h264())
+                && publisher.browser_pictures() == vec![HomeBrowserPicture::h264("br-1", "Browser", 1)]
+        }));
+
+        // Sending new frames with unchanged status must not write the publisher snapshot again.
+        let writes_before = publisher.browser_picture_write_count();
+        let _ = pub_slot.store_rgb(320, 180, solid_rgb(320, 180, [30, 200, 60]));
+        assert!(wait_until(Duration::from_secs(4), || {
+            handle
+                .frame_slot()
+                .latest()
+                .is_some_and(|f| f.rgb.get(..3) == Some(&[30, 200, 60]))
+        }));
+        let _ = pub_slot.store_rgb(320, 180, solid_rgb(320, 180, [30, 60, 220]));
+        assert!(wait_until(Duration::from_secs(4), || {
+            handle
+                .frame_slot()
+                .latest()
+                .is_some_and(|f| f.rgb.get(..3) == Some(&[30, 60, 220]))
+        }));
+        assert_eq!(publisher.browser_picture_write_count(), writes_before);
+
+        // Unwatching clears both sides and triggers one write on the home.
+        sub.set_browser_watches(Vec::new());
+        assert!(wait_until(Duration::from_secs(4), || {
+            handle.picture().is_none() && publisher.browser_pictures().is_empty()
+        }));
+        assert_eq!(publisher.browser_picture_write_count(), writes_before + 1);
+
+        // Re-watch, then stop publisher and verify publisher clears its list.
+        sub.set_browser_watches(vec![watch_target("br-1")]);
+        assert!(wait_until(Duration::from_secs(4), || {
+            publisher.browser_pictures() == vec![HomeBrowserPicture::h264("br-1", "Browser", 1)]
+        }));
+        assert!(publisher.shutdown(Duration::from_secs(2)));
+        assert!(publisher.browser_pictures().is_empty());
+
+        // Dropping the hub clears the away handle picture on disconnect.
+        drop(hub);
+        assert!(wait_until(Duration::from_secs(4), || handle.picture().is_none()));
+        assert!(sub.shutdown(Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn away_picture_status_updates_when_library_fails_without_frame_or_watch_change() {
+        use horizon_hub::{HubConfig, start_hub, unix_now_ms};
+
+        use crate::sync::browser::{AwayBrowserPicture, AwayJpegReason};
+
+        // Unit check: library Downloading -> Failed with no watch change or frame.
+        let key = ("node-a".to_string(), "br-1".to_string());
+        let targets = [watch_target("br-1")];
+        let handle = test_handle();
+        let mirrors = [(key, vec![handle.clone()])];
+        let lib = Arc::new(DeviceVideoLibraryManager::with_state_for_test(
+            DeviceVideoLibraryState::Downloading,
+        ));
+        let rt = BrowserVideoRuntime::new(true, true, Arc::clone(&lib));
+        let mut session = SessionBrowserVideo::new(false, true);
+        let _ = session.prepare_browser_watch(&rt, &targets);
+        session.sync_watch_pictures(&rt, &targets, &mirrors);
+        assert_eq!(
+            handle.picture(),
+            Some(AwayBrowserPicture::jpeg(AwayJpegReason::LibraryLoading))
+        );
+        assert!(!session.picture_status_library_changed(&rt));
+
+        lib.mark_failed("download failed");
+        assert!(!session.capabilities_are_stale(&rt));
+        assert!(!session.has_watch_dirty());
+        assert!(session.picture_status_library_changed(&rt));
+        session.sync_watch_pictures(&rt, &targets, &mirrors);
+        assert_eq!(
+            handle.picture(),
+            Some(AwayBrowserPicture::jpeg(AwayJpegReason::LibraryFailed))
+        );
+        assert!(!session.picture_status_library_changed(&rt));
+
+        // Subscriber loop check: Downloading -> Failed updates the handle on the next pass
+        // with no inbound frame and no watch change.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut hub_cfg = HubConfig::new("127.0.0.1:0".parse().expect("addr"), tmp.path().join("hub.sqlite"));
+        hub_cfg.flush_interval = Duration::from_millis(20);
+        let hub = start_hub(&hub_cfg).expect("hub");
+        let subscriber_token = hub.with_store(|s| {
+            s.issue_device("dev-away", "Away", DeviceRole::Full, "", unix_now_ms())
+                .expect("sub")
+                .bearer_token
+        });
+        let url = format!("ws://{}/sync", hub.local_addr());
+        let sub_lib = Arc::new(DeviceVideoLibraryManager::with_state_for_test(
+            DeviceVideoLibraryState::Downloading,
+        ));
+        let sub_cfg = fast_test_sub_cfg(
+            &url,
+            &subscriber_token,
+            tmp.path().join("sub.sqlite"),
+            "dev-away",
+            "Away",
+        );
+        let mut sub =
+            start_subscriber_with_browser_video(sub_cfg, true, Arc::clone(&sub_lib), None).expect("start sub");
+
+        let live_handle = test_handle();
+        sub.attach_browser_mirror("node-a", "br-1", &live_handle);
+        sub.set_browser_watches(vec![watch_target("br-1")]);
+        assert!(wait_until(Duration::from_secs(3), || {
+            live_handle.picture() == Some(AwayBrowserPicture::jpeg(AwayJpegReason::LibraryLoading))
+        }));
+
+        sub_lib.mark_failed("download failed");
+        assert!(wait_until(Duration::from_secs(3), || {
+            live_handle.picture() == Some(AwayBrowserPicture::jpeg(AwayJpegReason::LibraryFailed))
+        }));
+        assert!(sub.shutdown(Duration::from_secs(2)));
     }
 }
