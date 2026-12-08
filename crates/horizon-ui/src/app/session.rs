@@ -182,6 +182,9 @@ impl HorizonApp {
             last_lease_refresh: Some(Instant::now()),
             persistent: true,
         });
+        let recent_path =
+            horizon_core::recent_folders::recent_folders_path_for(self.session_store.home(), &self.config_path);
+        self.recent_folders.set_storage_path(Some(recent_path));
         self.apply_runtime_state(&session.runtime_state);
     }
 
@@ -195,6 +198,7 @@ impl HorizonApp {
             last_lease_refresh: None,
             persistent: false,
         });
+        self.recent_folders.set_storage_path(None);
         self.transcript_root = None;
         self.startup_chooser = None;
         self.apply_runtime_state(runtime_state);

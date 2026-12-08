@@ -84,6 +84,11 @@ impl HorizonHome {
     }
 
     #[must_use]
+    pub fn recent_folders_path(&self) -> PathBuf {
+        self.root.join("recent-folders.json")
+    }
+
+    #[must_use]
     pub fn sessions_dir(&self) -> PathBuf {
         self.root.join("sessions")
     }

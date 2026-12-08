@@ -31,6 +31,7 @@ mod panel_shutdown;
 pub mod picture;
 pub mod place;
 mod process;
+pub mod recent_folders;
 pub mod remote_browser_credential;
 mod remote_hosts;
 pub mod repo_clone;
@@ -63,9 +64,9 @@ pub use alacritty_terminal::index::Side as TerminalSide;
 pub use alacritty_terminal::selection::SelectionType;
 pub use attention::{Attention, AttentionBoard, AttentionTarget, Waiting, current_unix_millis, next_attention_target};
 pub use board::{
-    Board, BoardProcessOutput, ForcedBrowserShutdownStatus, OrphanedRemoteHold, ShutdownProgress, WorkspaceAlignment,
-    WorkspaceDockSide, WorkspaceLayout, WorkspaceTidy, WorkspaceTidyGeometry, WorkspaceTidyPlacement,
-    plan_workspace_tidy_row,
+    Board, BoardProcessOutput, ForcedBrowserShutdownStatus, MAX_PENDING_RECENT_FOLDER_EVENTS, OrphanedRemoteHold,
+    RecentFolderEvent, ShutdownProgress, WorkspaceAlignment, WorkspaceDockSide, WorkspaceLayout, WorkspaceTidy,
+    WorkspaceTidyGeometry, WorkspaceTidyPlacement, plan_workspace_tidy_row,
 };
 pub use config::{
     AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, FeaturesConfig, MAX_SAVED_HOMES, OverlaysConfig,
