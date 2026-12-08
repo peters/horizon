@@ -39,9 +39,12 @@ fn new_code(hub: &HubHandle, role: DeviceRole) -> String {
 fn upgrade(addr: SocketAddr, req: Request<()>) -> (WebSocket<TcpStream>, String) {
     let stream = TcpStream::connect(addr).expect("tcp");
     stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("handshake read timeout");
+    let (ws, resp) = client_with_config(req, stream, Some(ws_transport_config())).expect("upgrade");
+    ws.get_ref()
         .set_read_timeout(Some(Duration::from_millis(40)))
         .expect("read timeout");
-    let (ws, resp) = client_with_config(req, stream, Some(ws_transport_config())).expect("upgrade");
     let token = resp
         .headers()
         .get(DEVICE_TOKEN_HEADER)

@@ -10,8 +10,8 @@ use horizon_sync_protocol::{
     BROWSER_ACTION_MAX_TTL_MS, BrowserAction, BrowserActionKind, BrowserFrame, BrowserFrameAck, BrowserFrameFormat,
     BrowserPanelMeta, BrowserPointerEvent, BrowserWatch, BrowserWatchTarget, CAPABILITY_BROWSER_FRAMES_V1,
     CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, ClientInput, ClientInputPayload, DeviceRole,
-    EnvelopePayload, Hello, InputOutcome, NodePublish, PROTOCOL_VERSION, PanelKind, PanelSummary, Pong, SyncEnvelope,
-    WorkspaceSummary, decode_and_sanitize_envelope, encode_envelope,
+    EnvelopePayload, Hello, InputOutcome, NodePublish, PROTOCOL_VERSION, PanelKind, PanelSummary, Ping, Pong,
+    SyncEnvelope, WorkspaceSummary, decode_and_sanitize_envelope, encode_envelope,
 };
 use tempfile::TempDir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -114,12 +114,23 @@ fn connect_client(addr: SocketAddr, token: &str, hello: Hello) -> (ClientWs, Vec
         let _ = s.set_read_timeout(Some(Duration::from_millis(20)));
     }
     send_payload(&mut ws, EnvelopePayload::Hello(hello));
-    let Some(EnvelopePayload::Welcome(w)) = recv_until(&mut ws, Duration::from_secs(2), |p| {
+    let Some(EnvelopePayload::Welcome(w)) = recv_until(&mut ws, Duration::from_secs(10), |p| {
         matches!(p, EnvelopePayload::Welcome(_))
     }) else {
         panic!("expected Welcome");
     };
     (ws, w.capabilities)
+}
+
+fn ping_pong_barrier(ws: &mut ClientWs, seq: u64) {
+    send_payload(ws, EnvelopePayload::Ping(Ping { seq, sent_at_ms: 0 }));
+    assert!(
+        recv_until(ws, Duration::from_secs(10), |p| {
+            matches!(p, EnvelopePayload::Pong(pong) if pong.seq == seq)
+        })
+        .is_some(),
+        "expected Pong barrier seq={seq}"
+    );
 }
 
 fn recv_until<F>(ws: &mut ClientWs, timeout: Duration, mut pred: F) -> Option<EnvelopePayload>
@@ -278,7 +289,7 @@ fn issue_tok(hub: &horizon_hub::HubHandle, id: &str, name: &str, role: DeviceRol
 fn recv_demand(ws: &mut ClientWs, expected: u32) -> horizon_sync_protocol::BrowserWatchDemand {
     let Some(EnvelopePayload::BrowserWatchDemand(d)) = recv_until(
         ws,
-        Duration::from_secs(2),
+        Duration::from_secs(10),
         |p| matches!(p, EnvelopePayload::BrowserWatchDemand(d) if d.active_watchers == expected),
     ) else {
         panic!("expected demand={expected}");
@@ -287,7 +298,7 @@ fn recv_demand(ws: &mut ClientWs, expected: u32) -> horizon_sync_protocol::Brows
 }
 
 fn recv_frame(ws: &mut ClientWs) -> BrowserFrame {
-    let Some(EnvelopePayload::BrowserFrame(f)) = recv_until(ws, Duration::from_secs(2), |p| {
+    let Some(EnvelopePayload::BrowserFrame(f)) = recv_until(ws, Duration::from_secs(10), |p| {
         matches!(p, EnvelopePayload::BrowserFrame(_))
     }) else {
         panic!("expected BrowserFrame");
@@ -455,6 +466,9 @@ fn fault_proxy_1_in_flight_coalescing_blackout_recovery_and_role_enforcement() {
             EnvelopePayload::BrowserFrame(jpeg_frame("node-a", "br-1", rev, 2_048)),
         );
     }
+    // Wait until the hub has processed frame 15 from ws_a before releasing ws_view's ACK,
+    // so ACK pacing coalesces all of 2..=15 deterministically regardless of scheduling.
+    ping_pong_barrier(&mut ws_a, 1);
     assert!(no_frame_within(&mut ws_view, Duration::from_millis(180)));
 
     send_ack(&mut ws_view, "node-a", "br-1", 1);
@@ -467,8 +481,8 @@ fn fault_proxy_1_in_flight_coalescing_blackout_recovery_and_role_enforcement() {
             &mut ws_a,
             EnvelopePayload::BrowserFrame(jpeg_frame("node-a", "br-1", rev, 2_048)),
         );
-        std::thread::sleep(Duration::from_millis(10));
     }
+    ping_pong_barrier(&mut ws_a, 2);
     proxy.set_blackout(false);
 
     let (mut ws_reconn, _) = connect_client(

@@ -135,10 +135,13 @@ fn connect_peer(
     let stream = TcpStream::connect(addr).expect("connect tcp");
     stream.set_nodelay(true).expect("nodelay");
     stream
-        .set_read_timeout(Some(Duration::from_millis(40)))
-        .expect("read timeout");
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("handshake read timeout");
     let req = build_bearer_ws_request(&format!("ws://{addr}/sync"), token).expect("bearer req");
     let (mut ws, _) = client_with_config(req, stream, Some(ws_transport_config())).expect("ws handshake");
+    ws.get_ref()
+        .set_read_timeout(Some(Duration::from_millis(40)))
+        .expect("read timeout");
     let hello = Hello {
         protocol_version: PROTOCOL_VERSION,
         device_id: id.into(),
@@ -148,7 +151,7 @@ fn connect_peer(
         ..Default::default()
     };
     send_payload(&mut ws, EnvelopePayload::Hello(hello));
-    let Some(EnvelopePayload::Welcome(w)) = recv_until(&mut ws, Duration::from_secs(2), |p| {
+    let Some(EnvelopePayload::Welcome(w)) = recv_until(&mut ws, Duration::from_secs(10), |p| {
         matches!(p, EnvelopePayload::Welcome(_))
     }) else {
         panic!("expected Welcome frame");
