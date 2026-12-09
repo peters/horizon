@@ -40,6 +40,7 @@ fn sample_parsed_prompt() -> PermissionPrompt {
         title: "Do you want to proceed?".to_owned(),
         target: Some("Bash command".to_owned()),
         description: None,
+        fields: Vec::new(),
         code: Some(PermissionPromptCode {
             language: Some("bash".to_owned()),
             text: "rm -rf build_dir".to_owned(),
@@ -69,6 +70,7 @@ fn sample_unknown_prompt() -> PermissionPrompt {
         title: "Unrecognized prompt".to_owned(),
         target: None,
         description: None,
+        fields: Vec::new(),
         code: Some(PermissionPromptCode {
             language: None,
             text: "Proceed? [y/N]".to_owned(),
@@ -758,4 +760,81 @@ fn key_sequences_unknown_permission_prompt() {
 #[test]
 fn key_sequences_choice_only_question() {
     run_key_sequences_for(SequenceMode::ChoiceOnlyQuestion);
+}
+
+#[test]
+fn esc_with_draft_text_closes_overlay_permission_and_question_while_keeping_draft() {
+    let overlay = PermissionPrompt {
+        kind: PermissionPromptKind::AgentOverlay,
+        title: "Settings".to_owned(),
+        target: None,
+        description: None,
+        fields: Vec::new(),
+        code: None,
+        options: Vec::new(),
+        default_option: None,
+    };
+    let parsed_prompt = sample_parsed_prompt();
+    let unknown_prompt = sample_unknown_prompt();
+    let choice_q = sample_choice_only_question();
+    let fallback_q = Question {
+        title: "Question".to_owned(),
+        prompt: Some("Ask  Tide time   Weather   Submit".to_owned()),
+        options: Vec::new(),
+        multi_select: false,
+        tabs: Vec::new(),
+        review: Vec::new(),
+        allow_free_text: false,
+    };
+
+    let asking_cases: [(&str, Option<&PermissionPrompt>, Option<&Question>); 5] = [
+        ("overlay", Some(&overlay), None),
+        ("parsed_permission", Some(&parsed_prompt), None),
+        ("unknown_permission", Some(&unknown_prompt), None),
+        ("choice_question", None, Some(&choice_q)),
+        ("fallback_question", None, Some(&fallback_q)),
+    ];
+
+    for (name, prompt, question) in asking_cases {
+        let ctx = egui::Context::default();
+        let mut state = ComposerWidgetState::new();
+        state.draft.set_text("unsent draft").expect("draft");
+        state.request_focus();
+        let id = format!("esc_draft_{name}");
+        let mut props = ComposerProps::new(&id);
+        props.agent_state = AgentState::Asking;
+        props.permission_prompt = prompt;
+        props.question = question;
+
+        arm_composer_focus(&ctx, &mut state, &props);
+        let out = run_frame(&ctx, key_input(Key::Escape, Modifiers::NONE, None), &mut state, &props);
+        assert_eq!(
+            out.actions,
+            vec![ComposerAction::ForwardKey(horizon_conversation::ForwardedKey::Esc)],
+            "{name}: Esc with draft text must close the open prompt/menu"
+        );
+        assert_eq!(
+            state.draft.text, "unsent draft",
+            "{name}: Esc must keep the composer draft intact"
+        );
+    }
+
+    // Negative cases: Idle and Working with a non-empty draft keep Esc local.
+    for (name, agent_state) in [("idle", AgentState::Idle), ("working", AgentState::Working)] {
+        let ctx = egui::Context::default();
+        let mut state = ComposerWidgetState::new();
+        state.draft.set_text("unsent draft").expect("draft");
+        state.request_focus();
+        let id = format!("esc_draft_neg_{name}");
+        let mut props = ComposerProps::new(&id);
+        props.agent_state = agent_state;
+
+        arm_composer_focus(&ctx, &mut state, &props);
+        let out = run_frame(&ctx, key_input(Key::Escape, Modifiers::NONE, None), &mut state, &props);
+        assert!(
+            out.actions.is_empty(),
+            "{name}: Esc with non-empty draft must not write to PTY when no prompt/menu is open"
+        );
+        assert_eq!(state.draft.text, "unsent draft");
+    }
 }

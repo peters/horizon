@@ -11,11 +11,12 @@ use egui::{
     Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use horizon_conversation::{
-    ComposerAction, PermissionPrompt, PermissionPromptCode, PermissionPromptForm, PermissionPromptKind,
-    escape_untrusted_display_text,
+    ComposerAction, PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptForm,
+    PermissionPromptKind, escape_untrusted_display_text,
 };
 use horizon_core::{CardNoticeTone, plan_permission_option_bytes};
 
+use super::prompt_plan::show_prompt_plan_box;
 use crate::mono_text::paint_mono_galley;
 use crate::theme;
 use crate::typeface::{self, Weight};
@@ -68,12 +69,27 @@ pub(super) fn show_permission_card(
             return;
         }
 
-        if let Some(code) = &prompt.code {
-            show_prompt_code_box(ui, id_salt, code, actions);
-        }
+        if prompt.fields.is_empty() {
+            if let Some(code) = &prompt.code {
+                if prompt.kind == PermissionPromptKind::Plan {
+                    show_prompt_plan_box(ui, id_salt, code, actions);
+                } else {
+                    show_prompt_code_box(ui, id_salt, code, actions);
+                }
+            }
 
-        if let Some(description) = prompt.description.as_deref().filter(|d| !d.trim().is_empty()) {
-            show_prompt_description(ui, description);
+            if let Some(description) = prompt.description.as_deref().filter(|d| !d.trim().is_empty()) {
+                show_prompt_description(ui, description);
+            }
+        } else {
+            if let Some(description) = prompt.description.as_deref().filter(|d| !d.trim().is_empty()) {
+                ui.label(
+                    RichText::new(escape_untrusted_display_text(description))
+                        .size(12.0)
+                        .color(theme::FG_SOFT()),
+                );
+            }
+            show_prompt_fields(ui, &prompt.fields);
         }
 
         let form = PermissionPromptForm::from_prompt(prompt);
@@ -254,6 +270,40 @@ fn show_prompt_header(ui: &mut Ui, prompt: &PermissionPrompt, yellow: Color32) {
     });
 }
 
+fn show_prompt_fields(ui: &mut Ui, fields: &[PermissionPromptField]) {
+    let box_frame = egui::Frame::new()
+        .fill(theme::BG())
+        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
+        .corner_radius(CornerRadius::same(CMD_BOX_RADIUS))
+        .inner_margin(Margin::symmetric(10, 8));
+
+    box_frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 5.0;
+        for field in fields {
+            let safe_label = escape_untrusted_display_text(&field.label);
+            let safe_value = escape_untrusted_display_text(&field.value);
+            let is_url = field.label.eq_ignore_ascii_case("url");
+            let mut job = LayoutJob::default();
+            job.append(
+                &format!("{safe_label}: "),
+                0.0,
+                typeface::format(&FontId::proportional(12.0), theme::FG_DIM(), Weight::Semibold),
+            );
+            if is_url {
+                let mut fmt = TextFormat::simple(FontId::monospace(12.0), theme::ACCENT());
+                fmt.line_height = Some(17.5);
+                job.append(&safe_value, 0.0, fmt);
+            } else {
+                let mut fmt = typeface::format(&FontId::proportional(12.5), theme::FG(), Weight::Regular);
+                fmt.line_height = Some(18.0);
+                job.append(&safe_value, 0.0, fmt);
+            }
+            ui.label(job);
+        }
+    });
+}
+
 fn show_prompt_description(ui: &mut Ui, description: &str) {
     let safe_desc = escape_untrusted_display_text(description);
     let mut job = LayoutJob::default();
@@ -360,9 +410,9 @@ fn build_prompt_code_job(text: &str, is_diff: bool) -> LayoutJob {
         let trimmed = line.trim_start();
         let color = if trimmed.starts_with("@@") {
             theme::PALETTE_CYAN()
-        } else if is_diff_addition(trimmed) {
+        } else if is_diff_addition(line) {
             theme::PALETTE_GREEN()
-        } else if is_diff_removal(trimmed) {
+        } else if is_diff_removal(line) {
             theme::PALETTE_RED()
         } else {
             theme::FG()
@@ -374,23 +424,40 @@ fn build_prompt_code_job(text: &str, is_diff: bool) -> LayoutJob {
     job
 }
 
-fn is_diff_addition(trimmed: &str) -> bool {
-    if trimmed.starts_with('+') && !trimmed.starts_with("+++") {
-        return true;
-    }
-    let rest = trimmed.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start();
-    rest.starts_with('+')
+pub(super) fn is_diff_addition(line: &str) -> bool {
+    is_diff_marker_line(line, '+', "+++")
 }
 
-fn is_diff_removal(trimmed: &str) -> bool {
-    if trimmed.starts_with('-') && !trimmed.starts_with("---") {
-        return true;
-    }
-    let rest = trimmed.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start();
-    rest.starts_with('-')
+pub(super) fn is_diff_removal(line: &str) -> bool {
+    is_diff_marker_line(line, '-', "---")
 }
 
-fn show_prompt_button(ui: &mut Ui, label: &str, key_hint: Option<&str>, primary: bool, enabled: bool) -> bool {
+fn is_diff_marker_line(line: &str, marker: char, triple: &str) -> bool {
+    if line.starts_with(marker) && !line.starts_with(triple) {
+        return true;
+    }
+    let trimmed = line.trim_start_matches(' ');
+    let digits_len = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    if digits_len == 0 {
+        return false;
+    }
+    // Claude Code numbered diff rows place the `+`/`-` marker one space after
+    // the line number (`4 +- Station C`). Two or more spaces after the number
+    // (`2  - Station A`) indicate an unchanged context line whose content starts
+    // with `-` or `+`.
+    let Some(after_sep) = trimmed[digits_len..].strip_prefix(' ') else {
+        return false;
+    };
+    after_sep.starts_with(marker)
+}
+
+pub(super) fn show_prompt_button(
+    ui: &mut Ui,
+    label: &str,
+    key_hint: Option<&str>,
+    primary: bool,
+    enabled: bool,
+) -> bool {
     let fg = if !enabled {
         theme::FG_DIM()
     } else if primary {
