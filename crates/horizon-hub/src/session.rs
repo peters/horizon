@@ -1,4 +1,5 @@
 mod input_status;
+mod ram_only;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
@@ -741,22 +742,7 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
             let _ = st.store.touch_device_seen(&dev_id, now_ms);
         }
         if let Some(nid) = &node_id
-            && !matches!(
-                payload,
-                EnvelopePayload::BrowserFrame(_)
-                    | EnvelopePayload::DeviceFrame(_)
-                    | EnvelopePayload::PanelFileChunk(_)
-                    | EnvelopePayload::PanelFileUploadReply(_)
-                    | EnvelopePayload::PanelFileDiscardReply(_)
-                    | EnvelopePayload::FolderListReply(_)
-                    | EnvelopePayload::ConversationFull(_)
-                    | EnvelopePayload::ConversationDelta(_)
-                    | EnvelopePayload::ConversationFallback(_)
-                    | EnvelopePayload::ConversationPictureChunk(_)
-                    | EnvelopePayload::RepoSearchReply(_)
-                    | EnvelopePayload::RepoCloneProbeReply(_)
-                    | EnvelopePayload::RepoCloneEvent(_)
-            )
+            && !ram_only::is_ram_only_node_payload(&payload)
         {
             let _ = st.store.touch_node_seen(nid, now_ms);
         }
