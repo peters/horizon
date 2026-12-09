@@ -292,9 +292,12 @@ impl SimulatedLinkState {
         let Some(prev) = self.active.take() else {
             return (false, None);
         };
-        let measurements = prev
+        let mut measurements = prev
             .metrics
             .snapshot_at(prev.elapsed_ns_at(now.min(prev.total_expires_at)));
+        // The simulation is now inactive; never report an open blackout after stop even if
+        // the subscriber worker thread is still unwinding its proxy.
+        measurements.blackout_in_progress = false;
         self.generation = self.generation.wrapping_add(1);
         tracing::info!(
             target: "horizon::sync::subscriber",
@@ -351,7 +354,6 @@ impl SimulatedLinkState {
         }
         let mut advanced = false;
         while active.step_expires_at <= now {
-            let transition_ns = active.elapsed_ns_at(active.step_expires_at);
             active.step_index += 1;
             let Some(next_step) = active.steps.get(active.step_index) else {
                 let label = active.current_spec().label();
@@ -364,9 +366,6 @@ impl SimulatedLinkState {
                 );
                 return true;
             };
-            active
-                .metrics
-                .set_gap_schedule_at(next_step.spec.as_network_profile().gap, transition_ns);
             active.step_expires_at = active
                 .step_expires_at
                 .checked_add(next_step.duration)
@@ -453,16 +452,13 @@ fn build_running_simulation(req: SimulatedLinkRequest, now: Instant, clamp: bool
     let total = steps
         .iter()
         .fold(Duration::ZERO, |acc, s| acc.saturating_add(s.duration));
-    let first_step = steps.first()?;
-    let first_dur = first_step.duration;
-    let first_gap = first_step.spec.as_network_profile().gap;
+    let first_dur = steps.first()?.duration;
     let total_expires_at = now.checked_add(total).unwrap_or(now);
     let step_expires_at = now
         .checked_add(first_dur)
         .unwrap_or(total_expires_at)
         .min(total_expires_at);
     let metrics = Arc::new(LinkMetrics::new());
-    metrics.set_gap_schedule_at(first_gap, 0);
     Some(RunningSimulation {
         steps,
         scheduled: req.scheduled,
@@ -664,14 +660,25 @@ mod tests {
             })
         );
 
-        // Record synthetic traffic, reset, then stop and verify final measurements are returned.
-        metrics_step1.record_connection();
-        metrics_step1.record_forwarded(horizon_netsim::Direction::Down, 256);
+        // Record synthetic traffic through an attached owner guard, reset, then expire.
+        let guard = metrics_step1
+            .attach_at(
+                horizon_netsim::LinkStateSnapshot {
+                    gap: None,
+                    manual_blackout: false,
+                    awaiting_first_frame: false,
+                },
+                0,
+            )
+            .expect("attach");
+        guard.record_connection();
+        guard.record_forwarded(horizon_netsim::Direction::Down, 256);
         let (_, before_reset) = state.report(t0 + Duration::from_secs(46)).expect("report");
         assert_eq!(before_reset.down.bytes_forwarded, 256);
 
         let (_, after_reset) = state.reset_measurements(t0 + Duration::from_secs(47)).expect("reset");
         assert_eq!(after_reset.down.bytes_forwarded, 0);
+        drop(guard);
 
         // At 60 s: schedule finishes and turns off.
         assert!(state.advance_if_due(t0 + Duration::from_secs(60)));
@@ -722,6 +729,17 @@ mod tests {
         ]);
         assert!(state.set(Some(req), t0));
         let link1 = state.snapshot().0.expect("step 1");
+        let guard1 = link1
+            .metrics
+            .attach_at(
+                horizon_netsim::LinkStateSnapshot {
+                    gap: link1.spec.as_network_profile().gap,
+                    manual_blackout: false,
+                    awaiting_first_frame: false,
+                },
+                0,
+            )
+            .expect("attach step 1 proxy");
 
         // Zero traffic: at t = 31.5 s, [30s, 31.5s) has elapsed and is in progress.
         let (_, snap1) = state.report(t0 + Duration::from_millis(31_500)).expect("report 1");
@@ -729,11 +747,23 @@ mod tests {
         assert_eq!(snap1.blackout_total_ms, 1_500);
         assert!(snap1.blackout_in_progress);
 
-        // Step change at t = 32 s (mid-blackout) preserves the same LinkMetrics and closes
-        // segment 1 at 32 s while opening segment 2 at 32 s.
+        // Step change at t = 32 s (mid-blackout) preserves the same LinkMetrics; the
+        // subscriber detaches step 1's proxy and attaches step 2's proxy at 32 s.
         assert!(state.advance_if_due(t0 + Duration::from_secs(32)));
         let link2 = state.snapshot().0.expect("step 2");
         assert!(Arc::ptr_eq(&link1.metrics, &link2.metrics));
+        guard1.detach_at(32_000_000_000);
+        let _guard2 = link2
+            .metrics
+            .attach_at(
+                horizon_netsim::LinkStateSnapshot {
+                    gap: link2.spec.as_network_profile().gap,
+                    manual_blackout: false,
+                    awaiting_first_frame: false,
+                },
+                32_000_000_000,
+            )
+            .expect("attach step 2 proxy");
 
         // Step 2 continues the blackout from [32s, 36s): continuous [30s, 36s) = 1 window, 6,000 ms.
         let (_, snap2) = state.report(t0 + Duration::from_secs(36)).expect("report 2");
@@ -746,5 +776,73 @@ mod tests {
         assert_eq!(snap3.blackout_count, 2);
         assert_eq!(snap3.blackout_total_ms, 14_000);
         assert!(!snap3.blackout_in_progress);
+    }
+
+    #[test]
+    fn replacing_schedule_mid_step_and_stopping_mid_blackout_clear_prior_levels() {
+        let mut state = SimulatedLinkState::default();
+        let t0 = Instant::now();
+        let first = SimulatedLinkRequest::schedule(vec![
+            ScheduleStep {
+                spec: LinkSpec::Profile(ProfileName::Blackout),
+                duration: Duration::from_secs(40),
+            },
+            ScheduleStep {
+                spec: LinkSpec::Profile(ProfileName::Clean),
+                duration: Duration::from_secs(40),
+            },
+        ]);
+        assert!(state.set(Some(first), t0));
+        let first_link = state.snapshot().0.expect("first link");
+        let _first_guard = first_link
+            .metrics
+            .attach_at(
+                horizon_netsim::LinkStateSnapshot {
+                    gap: first_link.spec.as_network_profile().gap,
+                    manual_blackout: true,
+                    awaiting_first_frame: false,
+                },
+                0,
+            )
+            .expect("attach first");
+
+        // Replace schedule mid-step (at t = 15 s): new schedule starts at step 1 on a fresh collector.
+        let replacement = SimulatedLinkRequest::schedule(vec![
+            ScheduleStep {
+                spec: LinkSpec::Profile(ProfileName::Clean),
+                duration: Duration::from_secs(30),
+            },
+            ScheduleStep {
+                spec: LinkSpec::Profile(ProfileName::Satellite),
+                duration: Duration::from_secs(30),
+            },
+        ]);
+        assert!(state.set(Some(replacement), t0 + Duration::from_secs(15)));
+        let next_link = state.snapshot().0.expect("replacement link");
+        assert!(!Arc::ptr_eq(&first_link.metrics, &next_link.metrics));
+        let (rep_status, rep_meas) = state.report(t0 + Duration::from_secs(16)).expect("replacement report");
+        assert_eq!(rep_status.spec, LinkSpec::Profile(ProfileName::Clean));
+        assert_eq!(rep_status.schedule.map(|s| (s.step, s.total_steps)), Some((1, 2)));
+        assert!(!rep_meas.blackout_in_progress);
+
+        // Attach a blackout owner on the replacement and stop mid-blackout: stopped snapshot
+        // reports blackout_in_progress == false and subsequent status/report return None.
+        let _next_guard = next_link
+            .metrics
+            .attach_at(
+                horizon_netsim::LinkStateSnapshot {
+                    gap: None,
+                    manual_blackout: true,
+                    awaiting_first_frame: false,
+                },
+                1_000_000_000,
+            )
+            .expect("attach replacement");
+        let (stopped, final_meas) = state.stop_with_measurements(t0 + Duration::from_secs(20));
+        assert!(stopped);
+        let final_meas = final_meas.expect("final measurements");
+        assert!(!final_meas.blackout_in_progress);
+        assert_eq!(state.status(t0 + Duration::from_secs(20)), None);
+        assert_eq!(state.report(t0 + Duration::from_secs(20)), None);
     }
 }
