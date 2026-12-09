@@ -528,9 +528,55 @@ restarts, handles deleted folders, and renders cleanly in dark and light themes.
    Result: The **GITHUB** section shows its rows again after the reconnect,
    for the same search text.
 
+### 6.20 NWP-20 - Folder name as the destination, and new parent folders
+
+1. Make sure that `$DEMO/work` does not exist. Open **New workspace**, type
+   `https://github.com/acme/billing-api`, and push `Enter`.
+
+   Result: The clone confirm view shows the destination
+   `$DEMO/github/billing-api`.
+
+2. Replace the destination text with `accesspad`.
+
+   Result: Horizon reads the text as the folder `$DEMO/github/accesspad`. The
+   reason line tells you that the folder is ready, and **Clone** is enabled.
+
+3. Replace the destination text with `team/accesspad`.
+
+   Result: Horizon reads the text as `$DEMO/github/team/accesspad`. **Clone** is
+   enabled, although `$DEMO/github/team` does not exist.
+
+4. Replace the destination text with `~/work/team/accesspad` and push `Enter`.
+
+   Result: The clone makes `$DEMO/work`, `$DEMO/work/team` and the destination,
+   then opens a new workspace in `$DEMO/work/team/accesspad`.
+
+5. Open the clone confirm view again. Replace the destination text with
+   `../outside`, then with nine new folder levels, for example
+   `a/b/c/d/e/f/g/h/i/repo`.
+
+   Result: For `../outside`, the reason line says `Folder name is not valid.`.
+   For the deep path, it says `Cannot create the folders above this folder.`.
+   **Clone** stays disabled for both.
+
+6. On a **Full access** away device, open **New workspace on home**, paste
+   `https://github.com/acme/billing-api`, and push `Enter`. When the home
+   suggests `~/github/billing-api`, replace the destination text with
+   `finter/accesspad` and push `Enter`.
+
+   Result: The away device sends `<home>/github/finter/accesspad` to the home.
+   The home makes `finter` and the destination, clones, and opens the workspace
+   on the home.
+
+7. Cancel a clone to a new nested folder, for example `~/work2/team/repo`, while
+   it runs.
+
+   Result: The clone stops, and `~/work2` does not exist after the cancel. A
+   parent folder that holds another file stays.
+
 ## 7. Pass criteria
 
-- Tasks `NWP-1` through `NWP-19` produce their expected results.
+- Tasks `NWP-1` through `NWP-20` produce their expected results.
 - **Select terminal directory** (`AddPanel`) keeps its previous heading and
   behavior.
 - No errors or panics appear in the Horizon log.

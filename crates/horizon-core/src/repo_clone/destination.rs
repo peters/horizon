@@ -15,6 +15,10 @@ use super::source::{CloneSource, parse_clone_source};
 /// available.
 const DEFAULT_CLONE_ROOT_CANDIDATES: &[&str] = &["github", "src", "code", "Projects", "dev"];
 
+/// Most folders that a clone may create above its destination folder, so a typed
+/// path such as `~/work/team/repo` works while a mistyped deep path is refused.
+pub const MAX_NEW_PARENT_FOLDERS: usize = 8;
+
 /// Maximum bytes read from an existing destination's `.git/config`.
 const MAX_GIT_CONFIG_BYTES: usize = 256 * 1024;
 
@@ -43,7 +47,7 @@ pub enum DestinationError {
     InsideGitDir,
     #[error("destination parent exists but is not a directory")]
     ParentNotDirectory,
-    #[error("destination parent does not exist and cannot be created one level deep")]
+    #[error("destination parent does not exist and cannot be created")]
     ParentNotCreatable,
     #[error("could not inspect destination: {0}")]
     Io(String),
@@ -97,7 +101,7 @@ pub fn suggest_clone_root<'a>(checkouts_parents: impl IntoIterator<Item = &'a Pa
 ///
 /// Returns a [`DestinationError`] when the path is relative, has an invalid
 /// folder name, lies inside a `.git` folder, or has a parent that cannot be
-/// used or created one level deep.
+/// used or created (at most [`MAX_NEW_PARENT_FOLDERS`] new folders).
 pub fn check_destination(path: &Path) -> Result<DestinationState, DestinationError> {
     validate_destination_path(path)?;
 
@@ -173,20 +177,35 @@ fn is_plain_folder_name(name: &str) -> bool {
 }
 
 fn validate_parent(parent: &Path) -> Result<(), DestinationError> {
-    match fs::metadata(parent) {
-        Ok(meta) if meta.is_dir() => Ok(()),
-        Ok(_) => Err(DestinationError::ParentNotDirectory),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            let Some(grandparent) = parent.parent() else {
-                return Err(DestinationError::ParentNotCreatable);
-            };
-            match fs::metadata(grandparent) {
-                Ok(meta) if meta.is_dir() => Ok(()),
-                Ok(_) | Err(_) => Err(DestinationError::ParentNotCreatable),
+    missing_parent_folders(parent).map(|_| ())
+}
+
+/// Returns the folders from `parent` upward that do not exist yet, the topmost first, so a
+/// caller can create them in order. The first folder that exists must be a directory.
+pub(crate) fn missing_parent_folders(parent: &Path) -> Result<Vec<PathBuf>, DestinationError> {
+    let mut missing = Vec::new();
+    for ancestor in parent.ancestors() {
+        match fs::metadata(ancestor) {
+            Ok(meta) if meta.is_dir() => {
+                missing.reverse();
+                return Ok(missing);
             }
+            Ok(_) if missing.is_empty() => return Err(DestinationError::ParentNotDirectory),
+            Ok(_) => return Err(DestinationError::ParentNotCreatable),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if missing.len() == MAX_NEW_PARENT_FOLDERS {
+                    return Err(DestinationError::ParentNotCreatable);
+                }
+                missing.push(ancestor.to_path_buf());
+            }
+            // A file higher up makes the lookup fail with "not a directory".
+            Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => {
+                return Err(DestinationError::ParentNotCreatable);
+            }
+            Err(error) => return Err(DestinationError::Io(error.to_string())),
         }
-        Err(error) => Err(DestinationError::Io(error.to_string())),
     }
+    Err(DestinationError::ParentNotCreatable)
 }
 
 fn read_origin_remote(dir: &Path) -> Option<CloneSource> {

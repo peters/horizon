@@ -33,8 +33,9 @@ UI thread.
   `MAX_REPO_LEN = 100`). The clone URL is rebuilt from the validated parts and
   never taken from raw input or `gh` JSON.
 - **Destination safety.** `check_destination` requires an absolute path with a
-  plain folder name, no `.git` path component in any letter case, and a parent that exists or is
-  creatable one level. Existing symlinks and non-directories are reported as
+  plain folder name, no `.git` path component in any letter case, and a parent that exists or
+  that the job can create: at most `MAX_NEW_PARENT_FOLDERS` (8) missing folders below the
+  nearest existing ancestor, which must be a directory. Existing symlinks and non-directories are reported as
   `Occupied`. Reading `.git/config` checks that both `.git` and `.git/config`
   are non-symlink directory and regular file entries, stops at 256 KiB, and
   validates the `[remote "origin"]` URL through `parse_clone_source`.
@@ -71,7 +72,10 @@ UI thread.
 - **Sanitized errors and safe cleanup.** Clone error text has escape sequences
   and control characters stripped, credentialed URLs redacted, and length
   capped. Cancel, drop, and mid-clone failure remove the destination folder
-  only when this job created it. The job makes the folder itself before it
+  only when this job created it. The job makes each missing parent folder with
+  `create_dir`, the topmost first, and records only the folders that it made.
+  Cleanup removes those folders with `remove_dir`, the deepest first, so a
+  parent folder that holds another file or is now a link stays. The job makes the folder itself before it
   starts the clone, with a call that fails if the folder exists, so two jobs or
   another process cannot both own one folder. A folder that existed before the
   job is never removed.
@@ -137,6 +141,12 @@ engine and the flow model for `WorkspaceFolder` and `NewWorkspace` pickers:
   list for 5 minutes and refreshes it on reopen after a clone.
 - `CheckDestination` runs on a worker thread (debounced when the person edits
   the destination field).
+- The destination field reads its text with `resolve_destination_input`: `~`
+  and `~/` expand against the home folder, an absolute path stays, and other
+  text such as `accesspad` or `team/accesspad` is a path below the folder of
+  the suggested destination. On a home, the folder of the destination that the
+  home suggested is that folder, and the home folder is used until the
+  suggestion arrives.
 - `StartClone` starts `CloneJob::start` on a worker thread, polled with
   `try_recv` while the step is in `Cloning`.
 - `CancelClone` calls `CloneJob::cancel` without blocking the UI thread.

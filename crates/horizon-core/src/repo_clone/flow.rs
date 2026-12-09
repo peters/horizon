@@ -26,7 +26,7 @@ pub use machine::{
 pub use remote::{
     HOME_CLONE_CANCELLING_NOTICE, HOME_CLONE_CONNECTION_LOST_NOTICE, HOME_CLONE_RECONNECT_DONE_NOTICE,
     HOME_CLONE_STILL_RUNNING_NOTICE, HOME_TOO_OLD_CLONE_NOTICE, HomeGitHubRepoRow, HomeRepoCloneAvailability,
-    abbreviate_remote_home, expand_remote_tilde, home_github_section_rows, home_github_status_line,
+    abbreviate_remote_home, home_github_section_rows, home_github_status_line,
     home_pasted_clone_row, home_pasted_old_home_notice, map_remote_clone_error, map_remote_destination_state,
     map_remote_probe_error, map_remote_progress, remote_clone_error_line, remote_destination_state_reason,
     remote_refusal_can_retry, remote_refusal_message, remote_workspace_name,
@@ -129,6 +129,37 @@ pub fn clone_root_from_destination(destination: &Path) -> Option<PathBuf> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty() && parent.is_absolute())
         .map(Path::to_path_buf)
+}
+
+/// Turns the text of the destination field into a path, with no file system access.
+///
+/// - `~` and `~/...` expand against `home` when it is known.
+/// - An absolute path stays as it is.
+/// - Other text, such as `accesspad` or `team/accesspad`, is a path below `base_folder`, the
+///   folder of the suggested destination.
+///
+/// The result is not checked: `check_destination` refuses `..`, a `.git` folder, an empty
+/// name, and a path that stays relative (empty text, `~name`, or `~` when `home` is unknown).
+#[must_use]
+pub fn resolve_destination_input(raw: &str, base_folder: &Path, home: Option<&Path>) -> PathBuf {
+    let text = raw.trim();
+    if text.is_empty() {
+        return PathBuf::new();
+    }
+    if let Some(rest) = text.strip_prefix('~') {
+        let below_home = rest.strip_prefix('/').map(|tail| tail.trim_start_matches('/'));
+        return match (home, rest.is_empty(), below_home) {
+            (Some(home), true, _) | (Some(home), false, Some("")) => home.to_path_buf(),
+            (Some(home), false, Some(tail)) => home.join(tail),
+            _ => PathBuf::from(text),
+        };
+    }
+    let path = Path::new(text);
+    if path.is_absolute() || !base_folder.is_absolute() {
+        path.to_path_buf()
+    } else {
+        base_folder.join(path)
+    }
 }
 
 fn strip_ascii_git_suffix(repo: &str) -> &str {

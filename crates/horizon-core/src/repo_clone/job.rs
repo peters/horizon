@@ -20,7 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::child::{configure_process_group, kill_child_process_group, resolve_program};
-use super::destination::{DestinationState, check_destination, validate_destination_path};
+use super::destination::{DestinationState, check_destination, missing_parent_folders, validate_destination_path};
 pub use super::progress::{CloneError, ClonePhase, CloneProgress, parse_progress_line};
 use super::progress::{classify_clone_error, sanitize_clone_error};
 use super::prompts::configure_non_interactive_env;
@@ -217,11 +217,13 @@ impl Drop for CloneJob {
     }
 }
 
-/// Records whether this job made the destination folder, so a failed or cancelled job removes
-/// only a folder that it made itself.
+/// Records whether this job made the destination folder and which parent folders it made, so a
+/// failed or cancelled job removes only folders that it made itself.
 pub(crate) struct CreatedDestinationGuard {
     destination: PathBuf,
     created_by_job: bool,
+    /// Parent folders that this job made, the topmost first.
+    created_parents: Vec<PathBuf>,
     expected_parent: Option<PathBuf>,
     expected_name: Option<OsString>,
 }
@@ -237,12 +239,12 @@ impl CreatedDestinationGuard {
                 }
                 Err(error) => return Err(CloneError::Other(error.to_string())),
             }
-        } else if let Some(parent) = destination.parent()
-            && !parent.exists()
-            && let Err(error) = fs::create_dir(parent)
-        {
-            return Err(CloneError::Other(sanitize_clone_error(&error.to_string())));
         }
+        let created_parents = if existed_before {
+            Vec::new()
+        } else {
+            create_missing_parents(destination)?
+        };
 
         // `create_dir` fails if the folder exists, so only one job, and no other process, can
         // be the one that made it. `git clone` accepts an empty folder as its destination.
@@ -251,10 +253,13 @@ impl CreatedDestinationGuard {
         } else {
             match fs::create_dir(destination) {
                 Ok(()) => true,
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    return Err(CloneError::DestinationExists);
+                Err(error) => {
+                    remove_created_parents(&created_parents);
+                    if error.kind() == std::io::ErrorKind::AlreadyExists {
+                        return Err(CloneError::DestinationExists);
+                    }
+                    return Err(CloneError::Other(sanitize_clone_error(&error.to_string())));
                 }
-                Err(error) => return Err(CloneError::Other(sanitize_clone_error(&error.to_string()))),
             }
         };
 
@@ -263,6 +268,7 @@ impl CreatedDestinationGuard {
         Ok(Self {
             destination: destination.to_path_buf(),
             created_by_job,
+            created_parents,
             expected_parent,
             expected_name,
         })
@@ -272,6 +278,11 @@ impl CreatedDestinationGuard {
         if !self.created_by_job {
             return;
         }
+        self.remove_destination_if_unchanged();
+        remove_created_parents(&self.created_parents);
+    }
+
+    fn remove_destination_if_unchanged(&self) {
         let Ok(meta) = fs::symlink_metadata(&self.destination) else {
             return;
         };
@@ -288,6 +299,38 @@ impl CreatedDestinationGuard {
             && self.expected_parent.is_some()
         {
             let _ = fs::remove_dir_all(&self.destination);
+        }
+    }
+}
+
+/// Makes each missing parent folder of `destination`, the topmost first. `create_dir` fails if a
+/// folder exists, so a folder that another process made at the same time is not recorded as made
+/// by this job.
+fn create_missing_parents(destination: &Path) -> Result<Vec<PathBuf>, CloneError> {
+    let Some(parent) = destination.parent() else {
+        return Ok(Vec::new());
+    };
+    let missing = missing_parent_folders(parent).map_err(|error| CloneError::Other(error.to_string()))?;
+    let mut created = Vec::with_capacity(missing.len());
+    for folder in missing {
+        match fs::create_dir(&folder) {
+            Ok(()) => created.push(folder),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && folder.is_dir() => {}
+            Err(error) => {
+                remove_created_parents(&created);
+                return Err(CloneError::Other(sanitize_clone_error(&error.to_string())));
+            }
+        }
+    }
+    Ok(created)
+}
+
+/// Removes parent folders that this job made, the deepest first. `remove_dir` removes only an
+/// empty folder and not a link, so a folder that holds other files stays.
+fn remove_created_parents(created_parents: &[PathBuf]) {
+    for folder in created_parents.iter().rev() {
+        if fs::remove_dir(folder).is_err() {
+            return;
         }
     }
 }

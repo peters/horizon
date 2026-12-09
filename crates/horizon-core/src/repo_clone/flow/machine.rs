@@ -524,11 +524,11 @@ pub fn destination_reason(source: &CloneSource, state: &DestinationCheckState) -
 
 fn destination_error_line(error: &DestinationError) -> String {
     match error {
-        DestinationError::NotAbsolute => "Enter a full path.".to_owned(),
+        DestinationError::NotAbsolute => "Enter a folder name or a full path.".to_owned(),
         DestinationError::InvalidName => "Folder name is not valid.".to_owned(),
         DestinationError::InsideGitDir => "Destination cannot be inside a .git folder.".to_owned(),
         DestinationError::ParentNotDirectory => "Parent path is not a folder.".to_owned(),
-        DestinationError::ParentNotCreatable => "Parent folder does not exist.".to_owned(),
+        DestinationError::ParentNotCreatable => "Cannot create the folders above this folder.".to_owned(),
         DestinationError::Io(reason) => {
             let clean = sanitize_untrusted_text(reason, MAX_DISPLAY_ERROR_CHARS);
             if clean.is_empty() {

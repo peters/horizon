@@ -7,11 +7,12 @@ use crate::repo_clone::flow::{
     CloneEffect, CloneStep, CloneStepEvent, ConfirmAction, DestinationCheckState, GitHubSectionStatus, MAX_GITHUB_ROWS,
     can_retry_clone_error, choose_clone_root, clone_error_line, clone_root_from_destination, confirm_action_label,
     default_clone_destination, destination_reason, github_section_rows, github_section_status, pasted_clone_row,
-    progress_label, same_clone_source, same_remote_repo, source_matches_remote, step_title, suggested_clone_root,
+    progress_label, resolve_destination_input, same_clone_source, same_remote_repo, source_matches_remote, step_title,
+    suggested_clone_root,
 };
 use crate::repo_clone::{
     CloneError, CloneEvent, ClonePhase, CloneProgress, CloneSource, CloneTransport, DestinationError, DestinationState,
-    GhError, GhRepo, GhStatus, parse_clone_source,
+    GhError, GhRepo, GhStatus, check_destination, parse_clone_source,
 };
 
 fn sample_source(host: &str, owner: &str, repo: &str, transport: CloneTransport) -> CloneSource {
@@ -852,4 +853,49 @@ fn clone_root_choice_prefers_last_clone_root_else_suggest_clone_root() {
         Some(last_root)
     );
     assert_eq!(clone_root_from_destination(Path::new("relative/repo")), None);
+}
+
+#[test]
+fn destination_input_resolves_names_below_the_suggested_folder_and_expands_home() {
+    let base = Path::new("/home/demo/github");
+    let home = Some(Path::new("/home/demo"));
+
+    assert_eq!(
+        resolve_destination_input(" accesspad ", base, home),
+        PathBuf::from("/home/demo/github/accesspad")
+    );
+    assert_eq!(
+        resolve_destination_input("finter/accesspad", base, home),
+        PathBuf::from("/home/demo/github/finter/accesspad")
+    );
+    assert_eq!(
+        resolve_destination_input("~/work/accesspad", base, home),
+        PathBuf::from("/home/demo/work/accesspad")
+    );
+    assert_eq!(resolve_destination_input("~", base, home), PathBuf::from("/home/demo"));
+    assert_eq!(
+        resolve_destination_input("/srv/accesspad", base, home),
+        PathBuf::from("/srv/accesspad")
+    );
+
+    // Text that cannot resolve stays relative, so the destination check refuses it.
+    assert_eq!(resolve_destination_input("", base, home), PathBuf::new());
+    assert_eq!(
+        resolve_destination_input("~other/x", base, home),
+        PathBuf::from("~other/x")
+    );
+    assert_eq!(resolve_destination_input("~/x", base, None), PathBuf::from("~/x"));
+    assert_eq!(
+        resolve_destination_input("x", Path::new("relative"), home),
+        PathBuf::from("x")
+    );
+    // `..` resolves, and the destination check refuses it.
+    assert_eq!(
+        resolve_destination_input("../x", base, home),
+        PathBuf::from("/home/demo/github/../x")
+    );
+    assert_eq!(
+        check_destination(&resolve_destination_input("../x", base, home)),
+        Err(DestinationError::InvalidName)
+    );
 }

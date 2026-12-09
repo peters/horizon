@@ -412,7 +412,7 @@ fn sync_repo_clone_probe_suggests_destination_and_maps_all_states() {
         ),
         (
             7,
-            home.join("no/such/deep/parent/repo").to_string_lossy().into_owned(),
+            occupied.join("no/parent/repo").to_string_lossy().into_owned(),
             RepoCloneDestinationState::InvalidPath,
         ),
     ];

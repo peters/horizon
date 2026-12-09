@@ -5,7 +5,7 @@ use horizon_sync_protocol::{RepoCloneDestinationState, RepoCloneErrorKind, RepoC
 use crate::repo_clone::flow::{
     CloneEffect, CloneStep, CloneStepEvent, ConfirmAction, DestinationCheckState, HOME_TOO_OLD_CLONE_NOTICE,
     HomeRepoCloneAvailability, MAX_GITHUB_ROWS, abbreviate_remote_home, clone_error_line, destination_reason,
-    expand_remote_tilde, home_github_section_rows, home_github_status_line, home_pasted_clone_row,
+    home_github_section_rows, home_github_status_line, home_pasted_clone_row,
     home_pasted_old_home_notice, map_remote_clone_error, map_remote_destination_state, map_remote_probe_error,
     map_remote_progress, remote_clone_error_line, remote_refusal_can_retry, remote_refusal_message,
     remote_workspace_name,
@@ -127,7 +127,7 @@ fn home_pasted_clone_row_and_old_home_notice_rules() {
 }
 
 #[test]
-fn remote_tilde_abbreviate_and_expand_use_only_known_home() {
+fn remote_tilde_abbreviation_uses_only_known_home() {
     assert_eq!(abbreviate_remote_home("/home/demo", Some("/home/demo")), "~");
     assert_eq!(
         abbreviate_remote_home("/home/demo/github/app", Some("/home/demo/")),
@@ -139,15 +139,6 @@ fn remote_tilde_abbreviate_and_expand_use_only_known_home() {
     );
     assert_eq!(abbreviate_remote_home("/srv/app", None), "/srv/app");
 
-    assert_eq!(
-        expand_remote_tilde("~", Some("/home/demo")),
-        PathBuf::from("/home/demo")
-    );
-    assert_eq!(
-        expand_remote_tilde("~/github/app", Some("/home/demo")),
-        PathBuf::from("/home/demo/github/app")
-    );
-    assert_eq!(expand_remote_tilde("~/github/app", None), PathBuf::from("~/github/app"));
 }
 
 fn confirm_destination(step: &CloneStep) -> (PathBuf, DestinationCheckState) {
