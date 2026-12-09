@@ -206,6 +206,18 @@ impl SyncTerminalHandle {
     }
 
     #[cfg(test)]
+    pub(crate) fn contains_output_text_with_cap(
+        &self,
+        needle: &str,
+        max_rows: usize,
+    ) -> (bool, output_search::OutputSearchStats) {
+        if needle.is_empty() || needle.len() > horizon_sync_protocol::MAX_PANEL_FILE_PATH_BYTES {
+            return (false, output_search::OutputSearchStats::default());
+        }
+        output_search::search_term_for_path_with_cap(&self.term, needle, max_rows)
+    }
+
+    #[cfg(test)]
     pub(crate) fn lock_for_test(&self) -> impl std::ops::Deref<Target = Term<TerminalEventProxy>> + '_ {
         self.term.lock()
     }

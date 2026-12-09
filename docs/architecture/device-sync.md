@@ -244,7 +244,9 @@ output verification and file opening off `horizon-sync-pub` on a bounded
 when ready) so typing echo and terminal export never stall behind a file click
 (`SYNC-148`). `contains_output_text` scans newest-first in `256`-row slices
 (`OUTPUT_SEARCH_SLICE_ROWS`), releases the terminal lock between slices, checks
-plain and hard-wrapped paths in one pass, and bounds each scan to `24_256` rows
+plain and hard-wrapped paths in one pass, carries soft-wrap boundary and
+continuation context across every slice cut so it gives the same answer as the
+unsliced scan (`false` at the caps), and bounds each scan to `24_500` rows
 (`MAX_OUTPUT_SEARCH_ROWS`). It enforces panel output presence, canonical root
 and dot-component rules, pre-open regular-file checks (never opening devices,
 sockets, or FIFOs), single-open `openat` + `O_NOFOLLOW`, `fstat` regular-file

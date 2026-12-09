@@ -381,7 +381,8 @@ Linux machine with Xvfb. Use synthetic files only.
    and type in the panel.
 
    Result: The home scans the scrollback on the `horizon-panel-file` worker in
-   256-row slices, releasing the terminal lock between slices. The away preview
+   256-row slices, releasing the terminal lock between slices, and gives the
+   same answer as the unsliced scan (`false` at the caps). The away preview
    shows the refusal, closing it clears the local busy state at once, and
    typing in the panel stays responsive.
 
@@ -389,7 +390,12 @@ Linux machine with Xvfb. Use synthetic files only.
 
 - FOPEN-01 to FOPEN-05 give the results above.
 - `cargo nextest run -p horizon-terminal -p horizon-core -p horizon-ui -- sync_fetch_handle sync_file_open sync_file_preview picture_preview sync_mirror_click full_rows_join wrapped_path sync_output_search submit_open_runs_off_session_thread sync_dropped_fetch_handle sync_panel_file_scans_long_scrollback_off_session_thread`
-  passes.
+  passes, including the sliced-scan equivalence and boundary tests
+  `sync_output_search_refuses_suffix_at_long_soft_wrap_slice_cut`,
+  `sync_output_search_matches_needle_straddling_long_soft_wrap_cut`,
+  `sync_output_search_handles_multibyte_and_wide_chars_at_slice_cut`,
+  `sync_output_search_returns_false_at_total_row_cap`, and
+  `sync_output_search_matches_main_oracle_property`.
 
 ## 8. Cleanup
 

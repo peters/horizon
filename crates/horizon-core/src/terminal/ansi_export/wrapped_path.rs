@@ -13,8 +13,9 @@ use super::{is_path_end_boundary, is_path_start_boundary};
 /// Cheap O(1) pre-filter: whether `lower` could possibly be a program-wrapped continuation of
 /// `upper`.
 pub(super) fn wrapped_path_candidate_follows(upper: &SliceRow, lower: &SliceRow) -> bool {
-    let text = lower.text.trim_start_matches(' ');
-    let indent = lower.text.len() - text.len();
+    let lower_text = lower.trimmed_text();
+    let text = lower_text.trim_start_matches(' ');
+    let indent = lower_text.len() - text.len();
     (1..=MAX_WRAP_INDENT).contains(&indent) && wrap_was_forced(upper.free_columns, text.chars())
 }
 
@@ -30,19 +31,29 @@ pub(super) fn wrapped_path_candidate_follows(upper: &SliceRow, lower: &SliceRow)
 /// with the file name ending of a served type, see [`ends_complete_path`]: a path at the end of a
 /// row and the first word of the next row are not one path. No row of the path, apart from the
 /// last, is soft-wrapped.
-pub(super) fn wrapped_path_starts_at(rows: &[SliceRow], index: usize, needle: &str, first: char) -> bool {
-    let row = &rows[index];
-    row.text
+pub(super) fn wrapped_path_starts_at(
+    rows: &[SliceRow],
+    index: usize,
+    needle: &str,
+    first: char,
+    above_wrapped: bool,
+    above_trimmed_last_char: Option<char>,
+) -> bool {
+    let row_text = rows[index].trimmed_text();
+    row_text
         .char_indices()
         .filter(|&(_, character)| character == first)
         .any(|(start, _)| {
-            let part = &row.text[start..];
-            let before = row.text[..start].chars().next_back().or_else(|| {
-                let above = index.checked_sub(1).map(|above| &rows[above])?;
-                above
-                    .soft_wrapped
-                    .then(|| above.text.trim_end_matches(' ').chars().next_back())
-                    .flatten()
+            let part = &row_text[start..];
+            let before = row_text[..start].chars().next_back().or_else(|| {
+                if let Some(above) = index.checked_sub(1).map(|above| &rows[above]) {
+                    above
+                        .soft_wrapped
+                        .then(|| above.trimmed_text().chars().next_back())
+                        .flatten()
+                } else {
+                    above_wrapped.then_some(above_trimmed_last_char).flatten()
+                }
             });
             part.len() < needle.len()
                 && needle.starts_with(part)
@@ -56,8 +67,9 @@ pub(super) fn wrapped_path_starts_at(rows: &[SliceRow], index: usize, needle: &s
 fn rest_follows(rows: &[SliceRow], mut rest: &str) -> bool {
     for pair in rows.windows(2).take(MAX_WRAPPED_PATH_ROWS - 1) {
         let (upper, lower) = (&pair[0], &pair[1]);
-        let text = lower.text.trim_start_matches(' ');
-        let indent = lower.text.len() - text.len();
+        let lower_text = lower.trimmed_text();
+        let text = lower_text.trim_start_matches(' ');
+        let indent = lower_text.len() - text.len();
         let indented = (1..=MAX_WRAP_INDENT).contains(&indent);
         if upper.soft_wrapped || !indented || !wrap_was_forced(upper.free_columns, text.chars()) {
             return false;

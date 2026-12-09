@@ -234,8 +234,16 @@ input.
      (`SyncTerminalHandle::contains_output_text` in
      `ansi_export/output_search.rs`, which scans newest-first in `256`-row
      slices, releases the terminal lock between slices, checks soft-wrapped
-     and program-wrapped rows in one pass per slice, bounds each search to
-     `MAX_OUTPUT_SEARCH_ROWS = 24_256` rows, and skips hidden cells). Before the match there must be the
+     and program-wrapped rows in one pass per slice, carries soft-wrap
+     boundary and continuation context across every slice cut so no partial
+     run is checked as a whole line, returns the same answer as the unsliced
+     scan and `false` at the caps `MAX_OUTPUT_SEARCH_ROWS = 24_500` and
+     `MAX_PLAIN_LOGICAL_LINE_BYTES`, and skips hidden cells; verified by
+     `sync_output_search_refuses_suffix_at_long_soft_wrap_slice_cut`,
+     `sync_output_search_matches_needle_straddling_long_soft_wrap_cut`,
+     `sync_output_search_handles_multibyte_and_wide_chars_at_slice_cut`,
+     `sync_output_search_returns_false_at_total_row_cap`, and
+     `sync_output_search_matches_main_oracle_property`). Before the match there must be the
      line start, whitespace, a quote, a bracket, `=`, `,` or `:`. After the
      match there must be the line end, whitespace, a quote, a bracket, `,`, `:`,
      `;`, or one `.`, `!` or `?` that the line end or whitespace follows. So a
