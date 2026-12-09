@@ -180,7 +180,21 @@ fn differential_all_terminal_fixtures_preserve_main_status_and_only_allow_proved
         "codex-perm-command-open.txt: hookless styled `Running` header above permission prompt",
     )];
 
+    let allowed_interrupt_prose_diffs: &[(&str, usize, &str)] = &[
+        (
+            "codex-stop-a-before-reply.txt",
+            93,
+            "real Codex STOP interrupt notice (`■ Conversation interrupted ...`) outside person band",
+        ),
+        (
+            "codex-stop-a-next.txt",
+            93,
+            "real Codex STOP interrupt notice (`■ Conversation interrupted ...`) before next turn",
+        ),
+    ];
+
     let mut matched_allowed = vec![false; allowed_fixture_diffs.len()];
+    let mut matched_interrupt = vec![false; allowed_interrupt_prose_diffs.len()];
 
     for path in files {
         let file_name = path
@@ -212,12 +226,19 @@ fn differential_all_terminal_fixtures_preserve_main_status_and_only_allow_proved
                     && main_class == LineClass::Prose
                     && current_class == LineClass::ToolHeader(tool.to_owned())
             });
-            assert!(
-                allowed_idx.is_some(),
-                "unlisted classification difference in {file_name}:{line_no}: main={main_class:?}, current={current_class:?}, plain={plain:?}"
-            );
             if let Some(pos) = allowed_idx {
                 matched_allowed[pos] = true;
+                continue;
+            }
+            let interrupt_idx = allowed_interrupt_prose_diffs.iter().position(|&(f, l, _)| {
+                f == file_name && l == line_no && main_class == LineClass::Other && current_class == LineClass::Prose
+            });
+            assert!(
+                interrupt_idx.is_some(),
+                "unlisted classification difference in {file_name}:{line_no}: main={main_class:?}, current={current_class:?}, plain={plain:?}"
+            );
+            if let Some(pos) = interrupt_idx {
+                matched_interrupt[pos] = true;
             }
         }
     }
@@ -226,6 +247,12 @@ fn differential_all_terminal_fixtures_preserve_main_status_and_only_allow_proved
         assert!(
             matched_allowed[pos],
             "expected allowed fixture diff was not observed: {file}:{line_no} -> ToolHeader({tool}) ({proof})"
+        );
+    }
+    for (pos, &(file, line_no, proof)) in allowed_interrupt_prose_diffs.iter().enumerate() {
+        assert!(
+            matched_interrupt[pos],
+            "expected allowed interrupt diff was not observed: {file}:{line_no} -> Prose ({proof})"
         );
     }
 }

@@ -5,6 +5,7 @@ pub(crate) mod history;
 mod question;
 
 use crate::model::{AgentKind, PermissionPromptKind};
+use crate::reader::agent_common::full_row_band_bg;
 use crate::reader::common::{
     ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, hide_model_command_echoes, is_border,
     is_empty_prompt_line, is_hint_line, parse_status, parse_tool_call, skip_leading_banner, trim_right, trim_spaces,
@@ -28,6 +29,13 @@ use question::extract_trailing_question;
 
 const MARKER_SEARCH_WINDOW: usize = 200;
 const MAX_RESULT_HOOK_INDENT: usize = 2;
+const MAX_INPUT_BOX_SCAN_LINES: usize = 64;
+
+/// Whether a trailing Claude Code interactive question card is present.
+#[must_use]
+pub(crate) fn extract_trailing_question_present(terminal_slice: &[TerminalLine], plain_slice: &[String]) -> bool {
+    extract_trailing_question(terminal_slice, plain_slice).is_some()
+}
 
 pub(crate) enum ClaudeMarker {
     Person(String),
@@ -96,7 +104,7 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
             .find(|&i| !plain_slice[i].is_empty() && !is_border(&plain_slice[i]))
             .map_or(0, |i| i + 1)
     } else {
-        drop_input_box_end(&plain_slice)
+        drop_input_box_end(&plain_slice, terminal_slice)
     };
 
     if body_end == 0 && trailing_question.is_none() && trailing_permission.is_none() {
@@ -659,8 +667,8 @@ fn is_background_notice(text: &str) -> bool {
     parts.len() == 3 && SUFFIXES.iter().any(|s| parts[2].starts_with(s))
 }
 
-fn drop_input_box_end(lines: &[String]) -> usize {
-    if let Some(upper) = input_box_start(lines) {
+fn drop_input_box_end(lines: &[String], terminal_slice: &[TerminalLine]) -> usize {
+    if let Some((upper, _lower)) = input_box_span(lines, terminal_slice) {
         let mut end = upper;
         while end > 0 {
             let line = &lines[end - 1];
@@ -704,7 +712,10 @@ fn drop_input_box_end(lines: &[String]) -> usize {
     end
 }
 
-fn input_box_start(lines: &[String]) -> Option<usize> {
+/// Locate the `(upper_border, lower_border)` line indices of Claude Code's
+/// trailing `❯` input box, if present.
+#[must_use]
+pub(crate) fn input_box_span(lines: &[String], terminal_slice: &[TerminalLine]) -> Option<(usize, usize)> {
     let mut non_empty_end = lines.len();
     while non_empty_end > 0 && lines[non_empty_end - 1].is_empty() {
         non_empty_end -= 1;
@@ -714,13 +725,18 @@ fn input_box_start(lines: &[String]) -> Option<usize> {
     if lower < 2 {
         return None;
     }
-    let min_upper = lower.saturating_sub(12);
+    let min_upper = lower.saturating_sub(MAX_INPUT_BOX_SCAN_LINES);
     for upper in (min_upper..=(lower - 2)).rev() {
         if is_border(&lines[upper]) {
             let draft = &lines[(upper + 1)..lower];
-            let is_draft = draft.first().is_some_and(|l| l.starts_with('❯'))
-                && draft[1..].iter().all(|l| l.is_empty() || l.starts_with("  "));
-            return if is_draft { Some(upper) } else { None };
+            let first_is_active_prompt = draft.first().is_some_and(|l| l.starts_with('❯'))
+                && terminal_slice
+                    .get(upper + 1)
+                    .is_none_or(|tl| full_row_band_bg(tl).is_none());
+            let rest_is_draft = draft[1..]
+                .iter()
+                .all(|l| l.is_empty() || (!l.starts_with('❯') && !l.starts_with("● ") && !l.starts_with("⏺ ")));
+            return (first_is_active_prompt && rest_is_draft).then_some((upper, lower));
         }
     }
     None
