@@ -495,17 +495,24 @@ impl BlockLayoutCache {
 #[cfg(test)]
 std::thread_local! {
     static CONTENT_HASH_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static CONTENT_HASH_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 #[inline]
-fn record_content_hash_call() {
+fn record_content_hash(bytes: u64) {
     #[cfg(test)]
-    CONTENT_HASH_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
+    {
+        CONTENT_HASH_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
+        CONTENT_HASH_BYTES.with(|total| total.set(total.get().saturating_add(bytes)));
+    }
+    #[cfg(not(test))]
+    let _ = bytes;
 }
 
 #[cfg(test)]
 pub fn reset_content_hash_count() {
     CONTENT_HASH_CALLS.with(|calls| calls.set(0));
+    CONTENT_HASH_BYTES.with(|total| total.set(0));
 }
 
 #[cfg(test)]
@@ -514,20 +521,24 @@ pub fn content_hash_count() -> u64 {
     CONTENT_HASH_CALLS.with(std::cell::Cell::get)
 }
 
+#[cfg(test)]
+#[must_use]
+pub fn content_hash_bytes() -> u64 {
+    CONTENT_HASH_BYTES.with(std::cell::Cell::get)
+}
+
 /// Compute a fast, deterministic 64-bit FNV-1a hash of an [`Inline`] slice.
 #[must_use]
 pub fn hash_inline_slice(tag: u8, inlines: &[Inline]) -> u64 {
-    record_content_hash_call();
     let mut h = Fnv64::new();
     h.write_u8(tag);
     hash_inlines(&mut h, inlines);
-    h.finish()
+    h.finish_content()
 }
 
 /// Compute a fast, deterministic 64-bit FNV-1a hash of a code block's text and tokens.
 #[must_use]
 pub fn hash_code_content(text: &str, tokens: &[CodeToken]) -> u64 {
-    record_content_hash_call();
     let mut h = Fnv64::new();
     h.write_u8(14);
     h.write_str(text);
@@ -535,33 +546,30 @@ pub fn hash_code_content(text: &str, tokens: &[CodeToken]) -> u64 {
     for token in tokens {
         hash_code_token(&mut h, token);
     }
-    h.finish()
+    h.finish_content()
 }
 
 /// Compute a fast, deterministic 64-bit FNV-1a hash of a tagged string.
 #[must_use]
 pub fn hash_tagged_str(tag: u8, value: &str) -> u64 {
-    record_content_hash_call();
     let mut h = Fnv64::new();
     h.write_u8(tag);
     h.write_str(value);
-    h.finish()
+    h.finish_content()
 }
 
 /// Compute a fast, deterministic 64-bit FNV-1a hash of a tagged `u64`.
 #[must_use]
 pub fn hash_tagged_u64(tag: u8, value: u64) -> u64 {
-    record_content_hash_call();
     let mut h = Fnv64::new();
     h.write_u8(tag);
     h.write_u64(value);
-    h.finish()
+    h.finish_content()
 }
 
 /// Compute a fast, deterministic 64-bit FNV-1a hash of a [`BlockBody`].
 #[must_use]
 pub fn hash_block_body(body: &BlockBody) -> u64 {
-    record_content_hash_call();
     let mut hasher = Fnv64::new();
     match body {
         BlockBody::Person(nodes) => {
@@ -588,7 +596,7 @@ pub fn hash_block_body(body: &BlockBody) -> u64 {
             hasher.write_str(label);
         }
     }
-    hasher.finish()
+    hasher.finish_content()
 }
 
 fn hash_nodes(h: &mut Fnv64, nodes: &[Node]) {
@@ -744,20 +752,32 @@ fn hash_opt_str(h: &mut Fnv64, value: Option<&str>) {
     }
 }
 
-struct Fnv64(u64);
+struct Fnv64 {
+    state: u64,
+    #[cfg(test)]
+    bytes_written: u64,
+}
 
 impl Fnv64 {
     const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
 
     const fn new() -> Self {
-        Self(Self::OFFSET_BASIS)
+        Self {
+            state: Self::OFFSET_BASIS,
+            #[cfg(test)]
+            bytes_written: 0,
+        }
     }
 
     fn write_bytes(&mut self, bytes: &[u8]) {
+        #[cfg(test)]
+        {
+            self.bytes_written = self.bytes_written.saturating_add(bytes.len() as u64);
+        }
         for &byte in bytes {
-            self.0 ^= u64::from(byte);
-            self.0 = self.0.wrapping_mul(Self::PRIME);
+            self.state ^= u64::from(byte);
+            self.state = self.state.wrapping_mul(Self::PRIME);
         }
     }
 
@@ -783,6 +803,14 @@ impl Fnv64 {
     }
 
     const fn finish(self) -> u64 {
-        self.0
+        self.state
+    }
+
+    fn finish_content(self) -> u64 {
+        #[cfg(test)]
+        record_content_hash(self.bytes_written);
+        #[cfg(not(test))]
+        record_content_hash(0);
+        self.state
     }
 }

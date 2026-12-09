@@ -2,18 +2,21 @@
 //! question-card cache invalidation on `active_tab` and review cursor changes.
 
 use std::fmt::Write as _;
-use std::time::Instant;
 
 use egui::Vec2;
 use horizon_conversation::{
     Block, BlockBody, BlockId, ConversationDocument, Node, Question, QuestionOption, QuestionReviewAnswer, QuestionTab,
 };
 
+use crate::test_egui::with_theme;
+use crate::theme::ResolvedTheme;
+
 use super::tests::{run_frame, test_ctx};
 use super::{ConversationView, ConversationViewOptions};
 
 #[test]
 fn question_card_cache_misses_on_active_tab_and_review_cursor_change() {
+    let _theme = with_theme(ResolvedTheme::Dark);
     let ctx = test_ctx();
     let mut view = ConversationView::new(88);
     let size = Vec2::new(720.0, 520.0);
@@ -107,37 +110,37 @@ fn question_card_cache_misses_on_active_tab_and_review_cursor_change() {
     }
 }
 
-#[test]
-fn idle_frame_large_code_block_does_zero_hashing_and_constant_time() {
-    const SAMPLES: usize = 40;
+fn make_code_doc(target_bytes: usize) -> ConversationDocument {
+    let mut code = String::with_capacity(target_bytes + 128);
+    let mut line_no = 0usize;
+    while code.len() < target_bytes {
+        let _ = writeln!(
+            code,
+            "fn tide_pool_sample_{line_no:05}(depth: u64) -> u64 {{ depth.wrapping_mul(31).wrapping_add({line_no}) }}"
+        );
+        line_no += 1;
+    }
+    ConversationDocument::from_parts(
+        true,
+        vec![Block {
+            id: BlockId(1),
+            body: BlockBody::Agent(vec![Node::Code {
+                language: Some("rust".to_owned()),
+                text: code,
+                tokens: Vec::new(),
+            }]),
+        }],
+        Some(horizon_conversation::StatusLine {
+            text: "Idle · 1 MB code block".to_owned(),
+        }),
+        1,
+        Vec::new(),
+    )
+}
 
-    let make_code_doc = |target_bytes: usize| {
-        let mut code = String::with_capacity(target_bytes + 128);
-        let mut line_no = 0usize;
-        while code.len() < target_bytes {
-            let _ = writeln!(
-                code,
-                "fn tide_pool_sample_{line_no:05}(depth: u64) -> u64 {{ depth.wrapping_mul(31).wrapping_add({line_no}) }}"
-            );
-            line_no += 1;
-        }
-        ConversationDocument::from_parts(
-            true,
-            vec![Block {
-                id: BlockId(1),
-                body: BlockBody::Agent(vec![Node::Code {
-                    language: Some("rust".to_owned()),
-                    text: code,
-                    tokens: Vec::new(),
-                }]),
-            }],
-            Some(horizon_conversation::StatusLine {
-                text: "Idle · 1 MB code block".to_owned(),
-            }),
-            1,
-            Vec::new(),
-        )
-    };
+#[test]
+fn idle_frame_large_code_block_does_zero_hashing_and_equal_counts() {
+    let _theme = with_theme(ResolvedTheme::Dark);
 
     let ctx = test_ctx();
     let size = Vec2::new(760.0, 480.0);
@@ -154,6 +157,10 @@ fn idle_frame_large_code_block_does_zero_hashing_and_constant_time() {
         "cold frame must hash block content"
     );
     assert!(
+        super::cache::content_hash_bytes() >= 1_024 * 1_024,
+        "cold frame must hash the full 1 MB code block"
+    );
+    assert!(
         view_1mb.last_frame_shaped_galleys() > 0,
         "cold frame must shape code block galleys"
     );
@@ -165,6 +172,11 @@ fn idle_frame_large_code_block_does_zero_hashing_and_constant_time() {
         super::cache::content_hash_count(),
         0,
         "idle cache-hit frame must perform zero content hashing"
+    );
+    assert_eq!(
+        super::cache::content_hash_bytes(),
+        0,
+        "idle cache-hit frame must hash zero bytes"
     );
     assert_eq!(
         view_1mb.last_frame_shaped_galleys(),
@@ -181,27 +193,35 @@ fn idle_frame_large_code_block_does_zero_hashing_and_constant_time() {
         "idle cache-hit frame must record a cache hit"
     );
 
-    // 2. Compare idle frame cost of 10 KB vs 1 MB (100x larger): must stay O(1) within noise.
+    // 2. Compare idle frame counts for 10 KB vs 1 MB (100x larger): hash calls, bytes hashed,
+    // shaped galleys, cache misses, and cache hits must be identical for both sizes.
     let doc_10kb = make_code_doc(10 * 1_024);
     let mut view_10kb = ConversationView::new(90);
     let _ = run_frame(&ctx, size, &mut view_10kb, &doc_10kb, options);
-    let _ = run_frame(&ctx, size, &mut view_10kb, &doc_10kb, options);
 
-    let measure_median_ns = |view: &mut ConversationView, doc: &ConversationDocument| -> u128 {
-        let mut samples = Vec::with_capacity(SAMPLES);
-        for _ in 0..SAMPLES {
-            let t0 = Instant::now();
-            let _ = run_frame(&ctx, size, view, doc, options);
-            samples.push(t0.elapsed().as_nanos());
-        }
-        samples.sort_unstable();
-        samples[SAMPLES / 2]
+    let measure_idle_counts = |view: &mut ConversationView, doc: &ConversationDocument| {
+        let stats_before = view.layout_stats();
+        super::cache::reset_content_hash_count();
+        let _ = run_frame(&ctx, size, view, doc, options);
+        let stats_after = view.layout_stats();
+        (
+            super::cache::content_hash_count(),
+            super::cache::content_hash_bytes(),
+            view.last_frame_shaped_galleys(),
+            stats_after.misses.saturating_sub(stats_before.misses),
+            stats_after.hits.saturating_sub(stats_before.hits),
+        )
     };
 
-    let med_10kb = measure_median_ns(&mut view_10kb, &doc_10kb);
-    let med_1mb = measure_median_ns(&mut view_1mb, &doc_1mb);
-    assert!(
-        med_1mb <= med_10kb.saturating_mul(3).saturating_add(250_000),
-        "1 MB idle frame median ({med_1mb} ns) grew relative to 10 KB ({med_10kb} ns)"
+    let counts_10kb = measure_idle_counts(&mut view_10kb, &doc_10kb);
+    let counts_1mb = measure_idle_counts(&mut view_1mb, &doc_1mb);
+    assert_eq!(
+        counts_1mb, counts_10kb,
+        "1 MB idle frame counts must match 10 KB idle frame counts"
+    );
+    assert_eq!(
+        counts_1mb,
+        (0, 0, 0, 0, 1),
+        "idle cache-hit frame must perform zero hash calls, zero hashed bytes, zero layouts, zero misses, and one hit"
     );
 }
