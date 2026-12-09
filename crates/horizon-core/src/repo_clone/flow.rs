@@ -26,10 +26,10 @@ pub use machine::{
 pub use remote::{
     HOME_CLONE_CANCELLING_NOTICE, HOME_CLONE_CONNECTION_LOST_NOTICE, HOME_CLONE_RECONNECT_DONE_NOTICE,
     HOME_CLONE_STILL_RUNNING_NOTICE, HOME_TOO_OLD_CLONE_NOTICE, HomeGitHubRepoRow, HomeRepoCloneAvailability,
-    abbreviate_remote_home, home_github_section_rows, home_github_status_line,
-    home_pasted_clone_row, home_pasted_old_home_notice, map_remote_clone_error, map_remote_destination_state,
-    map_remote_probe_error, map_remote_progress, remote_clone_error_line, remote_destination_state_reason,
-    remote_refusal_can_retry, remote_refusal_message, remote_workspace_name,
+    abbreviate_remote_home, home_github_section_rows, home_github_status_line, home_pasted_clone_row,
+    home_pasted_old_home_notice, map_remote_clone_error, map_remote_destination_state, map_remote_probe_error,
+    map_remote_progress, remote_clone_error_line, remote_destination_state_reason, remote_refusal_can_retry,
+    remote_refusal_message, remote_workspace_name,
 };
 pub use section::{
     GitHubRepoRow, GitHubSectionStatus, MAX_GITHUB_ROWS, PastedCloneRow, github_section_rows, github_section_status,
