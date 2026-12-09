@@ -631,13 +631,16 @@ home`) only when `features.conversation_view` is enabled.
 ## Conversation picture serving (`conversation-pictures-v1`)
 
 `crates/horizon-core/src/sync/conversation/pictures/` (`mod.rs`, `encode.rs`,
-`probe.rs`, and `state_machine.rs`) and
+`observe.rs`, `stamps.rs`, and `worker.rs`) and
 `crates/horizon-core/src/sync/conversation/publisher/pictures.rs` resolve,
 decode, downscale, re-encode, and chunk conversation pictures on the home
-workstation off the UI thread.
+workstation off the UI thread. They also write the pixel dimensions of each
+picture into the published conversation document.
 
 - **Untrusted input.** Every `ConversationPictureRequest` and
-  `ConversationPictureCancel` from an away device is untrusted.
+  `ConversationPictureCancel` from an away device is untrusted. The content
+  of each picture file is untrusted. An agent or another process can write,
+  replace, or remove a picture file at any time.
 - **Document identity only, same resolver as desktop.** The home never accepts
   a file path from an away device. It looks up `(panel_id, stream_epoch,
   revision, block_id, embed_index)` inside the panel's active conversation
@@ -657,122 +660,7 @@ workstation off the UI thread.
   side), and PNG or JPEG re-encoding to at most
   `CONVERSATION_PICTURE_MAX_BYTES` (`1_572_864` bytes) run on one lazily
   started worker thread (`horizon-sync-convo-pic`). Original file dimensions
-  (`1..=16_384` per side, `<= 64M` pixels) are returned in the chunks and also
-  stamped onto `Embed.width` and `Embed.height` in published documents.
-- **Identity-bound dimension stamping model.** A picture identity
-  (`PictureIdentity`) is `(canonical_path, byte_len, modified)` taken from the
-  same confined `open_resolved_asset` file handle that probes or serves the
-  file. A dimension stamp is a fact about that identity, never about an asset
-  path alone. All probe state lives in one bounded LRU map keyed by
-  `(panel_id, AssetRef)` (`MAX_PROBED_DIMENSIONS_PER_PANEL = 4_096`, matching
-  `DocumentLimits::MAX_BLOCKS`, and `MAX_PROBED_DIMENSIONS_TOTAL = 8_192`,
-  refreshed on hit and cleared on panel close or reset) with no parallel
-  pending set and no path-only carry-forward map:
-  - **States, token guard, and single transition function:** all state
-    transitions flow through one exhaustive pure function
-    `transition(state, event) -> (state, effects)` in `pictures/state_machine.rs`
-    (zero wildcard arms) over `Absent(seq)`, `Probing(seq, attempts,
-    previous_identity)`, `Found(seq, identity, dims, roots_fp, recheck_after,
-    revalidating)`, `PermanentFailure(seq, kind, identity, roots_fp)`, and
-    `TemporaryFailure(seq, kind, identity, roots_fp, attempts, retry_after)`.
-    Every state carries a monotonic observation sequence number `seq` (bumped
-    whenever a newer identity, probe start, roots change, epoch rotation,
-    eviction, or panel close is observed), the current document's `roots_fp`,
-    and the panel's `stream_epoch`. Every asynchronous or deferred job (probe or
-    bytes encode) captures `(current_identity, seq, roots_fp, stream_epoch)` in
-    a non-cloneable `JobToken` handed out by the start effect (`QueueProbe`,
-    `ReprobeChanged`, or `start_bytes_job`); every completion event
-    (`ProbeResult*`, `BytesRequest*`) requires ownership of a `JobToken` and
-    cannot be constructed without one. `transition()` drops any completion whose
-    `token.seq() < state.seq()`, whose `token.identity() !=
-    state.current_identity()`, whose `token.stream_epoch() !=
-    state.stream_epoch()`, or whose `token.roots_fp()` does not match
-    `state.current_roots_fp()` with `TransitionEffects::stale()`, unchanged
-    state, and zero revision; any caller-side disk `stat` check is an
-    optimization only, never the guard. Under the stale-while-revalidating
-    invariant, a published stamp for identity `X` is removed or replaced only by
-    positive knowledge: (a) a newer identity was observed for that key (`stat`
-    shows different size or mtime, or the file is gone), (b) a completed probe
-    or settled bytes decode failure of the current identity reports different
-    dimensions or a permanent failure, or (c) a positive policy result computed
-    against the current roots fingerprint of the current published document and
-    current `stream_epoch` reports the picture is no longer allowed by the
-    roots. A `NotAllowed` answer computed against an older revision's roots or
-    an older `stream_epoch` is dropped as stale. Revalidation is a flag
-    (`revalidating: Option<RevalidationToken>`) on `Found`, and `Probing` exists
-    only for a key with no stamp. Starting,
-    queueing, deferring past the inline budget, hitting a full worker queue,
-    backing off, evicting entries, a `RootsChange` in itself, or a timer tick
-    never clears or downgrades a visible stamp; when the LRU evicts a `Found`
-    entry of a picture still present in the previous published document of the
-    same epoch, `StampResolution::KeepPrevious` carries the stamp forward until
-    positive knowledge replaces or clears it.
-    Every opened-file failure (`NotAnImage`, `TooLarge`, `Unsettled`, opened
-    `PartialOrUnreadable`) carries `Some(identity)`; `identity: None` occurs
-    only when no file was opened (`InvalidAsset`, `NotFound`, `NotAllowedYet`,
-    pre-open `Unreadable`). A file whose size or mtime changes between two
-    checks, or whose mtime is within `PICTURE_WRITE_SETTLE_WINDOW = 250 ms`, is
-    treated as unsettled: keep the previous `Found` stamp (or none), schedule a
-    re-check, and never record `PermanentFailure`. `NotAllowedYet` retries
-    immediately on `roots_fp` change with attempts reset; `PartialOrUnreadable`
-    and `Unsettled` retry with bounded exponential backoff (`250 ms` or `1 s` up
-    to `16 s`) while documents contain the picture; `NotFound` retries on timer
-    backoff up to `MAX_DIMENSION_PROBE_ATTEMPTS = 5` and re-checks on worker
-    documents within the rotating cursor window.
-  - **Single writer of dimensions, bytes-server reporting, and liveness bound:**
-    only `ProbeResultOk` with a current `JobToken` writes `Found` dimensions.
-    The home bytes server (`resolve_and_encode_picture`) never writes `Found`
-    dimensions directly; it reports token-guarded `PictureEvent`s
-    (`BytesRequestOk`, `BytesRequestDecodeFailure`, `BytesRequestIoError`,
-    `BytesRequestNotAllowed`) carrying the opened `PictureIdentity` and settle
-    status. `BytesRequestOk` confirms the current `Found(F)` identity without
-    changing dimensions, and for any different identity or non-`Found` state it
-    bumps `seq` and emits `ReprobeChanged` so the single writer (`ProbeResultOk`)
-    probes the current file on disk ahead of the picture chunks. A bytes-path
-    failure for identity `X` never erases a `Found` stamp for a different
-    identity `F != X`, never becomes permanent for the path, and maps
-    read/metadata errors to `PartialOrUnreadable` (never `NotAllowedYet`).
-    Once a file settles as a complete valid picture within current roots and
-    stays unchanged while a document with `N <= 4_096` unique images contains
-    it, the published embed reaches its true dimensions within at most
-    `max(ceil(N / 64), 1)` worker documents or `1` timer tick (`<= 16 s`) plus
-    at most `2` probe completions with no other external event.
-  - **Identity re-check trigger and cost bound:** each time a worker document
-    contains a picture, `ConversationPublisher` (running on `horizon-sync-pub`,
-    never the UI thread) verifies `roots_fp` and runs a cheap metadata `stat`
-    on `identity.canonical_path`, rate-bounded by
-    `MAX_IDENTITY_RECHECKS_PER_DOCUMENT = 64` stats per worker document using a
-    per-panel rotating cursor. For a document with thousands of pictures, each
-    worker document or scheduled probe pass performs at most `64` `stat` calls
-    and at most `MAX_INLINE_REPROBES_PER_DOCUMENT = 8` header-only
-    `open_resolved_asset` re-probes on detected changes or root changes (O(1)
-    filesystem work per step, zero UI thread work); any additional revalidating
-    pictures keep their current `Found` stamp (`revalidating = Some(token)`) and
-    queue an async probe on `horizon-sync-convo-pic` (falling back to
-    `recheck_after` without clearing the stamp if the worker queue is full).
-    Between the last observation of a resident `Found` picture and the next
-    identity re-check (when no new worker document or bytes request arrives, or
-    while rotating through `N > 64` pictures at
-    `MAX_IDENTITY_RECHECKS_PER_DOCUMENT = 64` per worker document), a quiet
-    on-disk overwrite is not noticed until the next re-check window
-    (`ceil(N / 64)` worker documents) or bytes request.
-  - **Published document rule, properties, and served-bytes agreement:** a
-    published embed carries dimensions for the last verified identity (or
-    `(0, 0)` until first probed), kept intact while revalidating or carried
-    forward across LRU eviction until positive knowledge updates or clears it.
-    When positive knowledge observes new dimensions or a missing/disallowed/
-    permanently failed file, the next published revision carries the new
-    dimensions (or `(0, 0)`) through `PanelConversationState`, the single owner
-    of the strictly increasing published revision sequence per
-    `(panel_id, stream_epoch)` (immutable history, zero epoch rotation on probe
-    updates, monotonic stamps per unchanged resident identity, zero enrichment
-    revisions on a `RootsChange` with unchanged pictures, and zero visible flip
-    with at most one revision when rewritten bytes have equal dimensions).
-    When `resolve_and_encode_picture` serves bytes for a newer identity than
-    the current stamp, `BytesRequestOk` triggers `ReprobeChanged` and
-    `ConversationPictureService::poll` runs an immediate header-only probe
-    through `ProbeResultOk` so the new document revision is committed ahead of
-    the picture chunks in `ConversationPublisher::step`.
+  (`1..=16_384` per side, `<= 64M` pixels) are returned in the chunks.
 - **Bounded cache, fairness, and cancellation.** A bounded LRU RAM cache
   (`CONVERSATION_PICTURE_CACHE_MAX_ENTRIES = 32`,
   `CONVERSATION_PICTURE_CACHE_MAX_BYTES = 16 MiB`) keyed by content identity
@@ -784,6 +672,152 @@ workstation off the UI thread.
   pending chunks.
 - **Not guaranteed.** The home does not send raw original files or animation
   frames beyond the first frame; re-encoded JPEG output is lossy.
+
+### Dimension stamps in the published document
+
+A stamp is the `(width, height)` that the home writes into an image `Embed`
+of a published `ConversationDocument`. With a stamp, an away device can
+reserve the picture box before the picture bytes arrive. An embed with
+`(0, 0)` has no stamp. The module doc of `pictures/stamps.rs` gives the model,
+the transition table, and the table of what is compared with "current". That
+module doc and this section must agree.
+
+**Model.**
+
+- `PanelConversationState` owns the published revisions of a panel and its
+  stamps (`PanelPictureStamps`). There is no other owner and no cache that
+  more than one panel uses.
+- Each different image asset of the newest worker document has one entry, to
+  a maximum of `MAX_STAMPED_PICTURES_PER_PANEL = 512`
+  (`DocumentLimits::MAX_EMBEDS_PER_DOCUMENT`). An entry is in one of three
+  states: `Unstamped`, `Stamped`, or `Doubted`.
+- Only a job on the picture worker thread reads a picture file. An
+  *observation job* opens the file with `open_resolved_asset` and reads the
+  header with `probe_dimensions_from_opened_file`. A *bytes job* is the
+  decode for a picture request. The publisher thread (`horizon-sync-pub`) and
+  the UI thread read no picture file.
+- The picture service gives each job a sequence number that increases. The
+  one worker thread runs the jobs in queue order and returns the results in
+  that order.
+- One pure function, `transition(state, event, now)`, changes the state of an
+  entry. Its match has no wildcard arm. The events are `Picture(dimensions)`
+  and `NoPicture`.
+
+**Guarantees.**
+
+1. *One revision owner.* In one `(panel_id, stream_epoch)`, the published
+   revision increases strictly. A published `(stream_epoch, revision)` names
+   one document that does not change. A stamp change between two worker
+   outputs gets the next revision from the same counter
+   (`publish_due_picture_stamps`).
+2. *Source of a stamp.* A published stamp is a value that a job read from the
+   file that the asset named under allowed roots `R`. `R` were the roots of
+   the stamps from the time the job was put in the queue to the time its
+   result was applied. The value is the header dimensions from an observation
+   job, or the original dimensions from a bytes job that decoded the picture.
+   The two jobs use the same decoder for a file, and a test compares the two
+   values for PNG, JPEG, GIF, WebP, and BMP files.
+3. *One comparison with "current".* `PanelPictureStamps::apply` is the only
+   place that accepts a result. It accepts a result only if the panel has an
+   entry for the asset and the sequence number of the job is higher than
+   `applied_seq` of the entry. A roots change, a new entry, a new panel state,
+   and a new terminal each put `applied_seq` at the highest number that the
+   service gave out. Thus a result is dropped if its job was put in the queue
+   before one of these events. The publisher compares the roots (full values,
+   not a hash) at the start of each step, before it applies results, and when
+   it accepts a worker document.
+4. *Removal needs two looks.* An entry changes from a state with a stamp to
+   `Unstamped` only after two observation jobs gave `NoPicture`, and the
+   second job was put in the queue `PICTURE_SETTLE_WINDOW = 250 ms` or more,
+   in publisher time, after the first result was applied. These events remove
+   no stamp: a bytes job that failed, a refused or cancelled request, a full
+   queue, a roots change, a new stream epoch of the same terminal, a new
+   subscriber, and a worker document that still has the picture. An entry
+   goes away, and its stamp with it, only when its picture is not in a new
+   worker document, when the terminal of the panel is replaced, or when the
+   panel state goes away.
+5. *Stamp at publication.* The publisher writes the stamps of the entries
+   into each worker document before it publishes it. A result that does not
+   change the dimensions makes no revision. The publisher makes a revision
+   only for stamp changes at most one time in each
+   `CONVERSATION_MIN_UPDATE_INTERVAL = 100 ms` for each panel. Thus many
+   results make few revisions. While the panel publishes documents, a stamp
+   change waits at most that time for its revision.
+6. *Served bytes.* When a bytes job decodes a picture under the roots of the
+   stamps, the publisher applies its original dimensions to the stamps in the
+   step that returns the chunks. The chunks carry the same original
+   dimensions.
+7. *Bounded work.* An entry has at most one observation job in the queue or
+   in work at a time. The service holds at most
+   `MAX_QUEUED_PICTURE_OBSERVATIONS = 64` waiting observation jobs for all
+   panels, and counts them apart from bytes jobs, so observation jobs do not
+   make a picture request `Busy`. An entry that is due stays due until the
+   service accepts its job. A worker document makes at most
+   `MAX_RECHECKS_PER_DOCUMENT = 64` entries due, plus its new entries. Each
+   observation reads at most `MAX_CONVERSATION_ASSET_BYTES`. The stamps of a
+   panel go away with its panel state.
+
+**When an entry is observed.** An entry becomes due when it is made and when
+the roots change. On each new worker document, the 64 entries without an
+observation job whose accepted result is the oldest become due, so each entry
+is due again in not more than `ceil(entries / 64)` worker documents. A
+`Doubted` entry becomes due at the end of the settle window. An `Unstamped`
+entry becomes due at `1 s`, `3 s`, `7 s`, `15 s`, and `31 s` after it lost or
+did not get its stamp (`UNSTAMPED_RETRY_OFFSETS`).
+
+**Limits.** These are not defects.
+
+- *New picture.* The first revision that shows a picture has no stamp. The
+  stamp comes in a later revision, after one job result. The same applies to
+  a picture that left the newest worker document and came back, to a panel
+  that lost its last subscriber and got a new one, to a panel that closed and
+  opened again, and to a new terminal under the same panel key.
+- *Quiet change.* A file that changes keeps its old stamp until the next
+  observation of its entry. Without a worker document, a roots change, or a
+  bytes job that decodes the picture, no observation occurs and there is no
+  time limit.
+- *Retry end.* A picture without a stamp is not observed by a timer more than
+  `31 s` after it lost or did not get its stamp. A later worker document,
+  roots change, or bytes job gives the stamp.
+- *Header only.* A stamp tells that the header gave these dimensions. A file
+  with a correct header and a damaged body has a stamp, and its picture
+  request fails.
+- *No file lock.* A writer can change the file during the header read. A
+  wrong `NoPicture` removes no stamp (guarantee 4). A wrong `Picture` stays
+  until the next observation of the entry.
+- *No picture for longer than the window.* A file that cannot be read as an
+  allowed picture at two observations, as guarantee 4 tells, loses its stamp.
+  The cause can be temporary, for example an I/O error or a writer that
+  needs more than `250 ms`. The stamp comes back with the next `Picture`
+  result.
+- *Roots change.* The stamp from the old roots stays published until a
+  result under the new roots changes it. In that time the stamp can be for a
+  file that the new roots do not allow, or for another file than the new
+  roots name. The publisher sees a roots change at the start of its next
+  step, or when it accepts a worker document. A result is accepted only if
+  the roots did not change between the time its job was put in the queue and
+  the time the result is applied. While the roots change again and again, no
+  result is accepted.
+- *Stamp after the chunks.* The revision with a new stamp can be up to
+  `100 ms` later than the result (guarantee 5), and a subscriber gets a
+  document at most each `CONVERSATION_MIN_UPDATE_INTERVAL = 100 ms`. Thus
+  the revision with a new stamp can arrive at an away device after the chunks
+  of the picture. The chunks carry the original dimensions.
+- *Revision history.* A stamp revision uses one of the
+  `MAX_CONVERSATION_REVISION_HISTORY = 16` places of the revision history, as
+  a worker document does. A picture request for a revision that left the
+  history gets `NotFound`.
+- *Older revision.* A bytes job for an older revision whose roots are not the
+  roots of the stamps gives no result for the stamps. A bytes job whose
+  request was cancelled gives none.
+- *Capacity.* The document builder permits at most 512 embeds in a document,
+  so each picture of a built document has an entry. In a document with more
+  than 512 different pictures, only the first 512 in document order get a
+  stamp.
+- *One worker thread.* A result arrives after the jobs that are in the queue
+  before it, which can be 64 bytes jobs and 64 observation jobs. There is no
+  time limit for a stamp. If the worker thread cannot start, or stops because
+  of a panic, no job runs and no stamp changes.
 
 ## Repository clone on the home (`repo-clone-v1`)
 

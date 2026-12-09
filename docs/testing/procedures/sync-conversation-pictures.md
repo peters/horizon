@@ -92,18 +92,31 @@ work as specified.
    ```
 
    Result: All home resolver, downscale, cache, rate-limit, cancel, and
-   dimension-stamping tests pass. The tests confirm that `ConversationPublisher`
-   keeps one strictly increasing published revision sequence per epoch and
-   monotonic dimension stamps (carrying stamped dimensions forward from the
-   panel's previous published document first, with per-panel and global LRU
-   probe caching as fallback) when probes finish between worker outputs, with no
-   later worker output, when two probes finish in one step, across panel resize,
-   `/clear`, epoch rotation, cache eviction, and reconnect resume, and that a
-   document with 2,000 pictures settles with no further revisions. The tests
-   also confirm that temporary probe failures retry when a missing file appears,
-   a partial file finishes writing, or an attached-file catalog republishes,
-   while permanent failures are not retried and the retry cap and cache memory
-   bounds hold.
+   dimension stamp tests pass. The tests show these properties of the
+   dimension stamps:
+
+   - `ConversationPublisher` keeps one strictly increasing published revision
+     sequence in each stream epoch, also when a stamp changes between two
+     worker outputs. Many results make at most one stamp revision in each
+     `100 ms`.
+   - A stamp stays when the file is not a picture for less than `250 ms`,
+     when the allowed roots change, when a picture request fails, and when
+     another panel shows many pictures.
+   - A stamp goes away only after two observations found no picture, the
+     second one `250 ms` or more after the first.
+   - A picture that appears later, a file that was written again, and a link
+     with a new target get the correct stamp.
+   - A result for a closed panel, for an old terminal, or for old roots is
+     dropped.
+
+2. Run the model property tests of the dimension stamps with 20 times the
+   default number of cases:
+
+   ```bash
+   PROPTEST_CASES=5120 cargo nextest run --locked -p horizon-core --lib -- sync::conversation::pictures::stamps::tests::model
+   ```
+
+   Result: The two property tests pass.
 
 ### 6.3 CONVO-PIC-03: Hub relay and limit checks
 

@@ -1,20 +1,25 @@
-//! Lazily started background worker (`horizon-sync-convo-pic`) for off-UI-thread
-//! conversation picture dimension probing and bytes encoding.
+//! Lazily started background worker (`horizon-sync-convo-pic`) for conversation pictures.
+//!
+//! One thread runs all jobs one at a time, in the order in which they were put in the queue.
+//! Results go back on one channel in that same order. The picture stamps rely on this: a job
+//! with a higher sequence number looked at the file later.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
+use std::time::Instant;
 
 use horizon_conversation::AssetRef;
+use horizon_sync_protocol::ConversationPictureOutcome;
 
-use super::encode::{EncodePictureError, EncodedConversationPicture, PictureEncodeCache, resolve_and_encode_picture};
-use super::probe::{ProbeOutcome, probe_asset_dimensions};
-use super::state_machine::{JobToken, PictureIdentity};
+use super::encode::{EncodedConversationPicture, PictureEncodeCache, resolve_and_encode_picture};
+use super::observe::observe_picture_dimensions;
 use crate::conversation_assets::ConversationAssetRoots;
 use crate::panel::conversation::RepaintHook;
 
+/// Bytes job: resolve, decode, downscale and re-encode one picture for an away device.
 pub(super) struct EncodeJob {
     pub(super) node_id: String,
     pub(super) panel_id: String,
@@ -23,41 +28,48 @@ pub(super) struct EncodeJob {
     pub(super) asset: AssetRef,
     pub(super) roots: ConversationAssetRoots,
     pub(super) max_side: u32,
-    pub(super) token: JobToken,
+    /// Sequence number under which the decoded dimensions are reported to the picture stamps.
+    /// `None` when the request does not resolve under the current roots of the panel.
+    pub(super) stamp_seq: Option<u64>,
     pub(super) cancel: Arc<AtomicBool>,
     pub(super) wake: Option<RepaintHook>,
 }
 
-pub(super) struct ProbeJob {
+/// Observation job: read the dimensions of one picture from its file header.
+pub(super) struct ObserveJob {
     pub(super) panel_id: String,
     pub(super) asset: AssetRef,
-    pub(super) roots: ConversationAssetRoots,
-    pub(super) token: JobToken,
-    pub(super) previous_identity: Option<PictureIdentity>,
+    pub(super) roots: Arc<ConversationAssetRoots>,
+    pub(super) seq: u64,
+    /// Publisher time when the job was put in the queue.
+    pub(super) queued_at: Instant,
     pub(super) wake: Option<RepaintHook>,
 }
 
 pub(super) enum WorkerJob {
     Encode(EncodeJob),
-    Probe(ProbeJob),
+    Observe(ObserveJob),
+}
+
+/// Result of one bytes job.
+pub(super) struct EncodeDone {
+    pub(super) node_id: String,
+    pub(super) panel_id: String,
+    pub(super) request_id: u64,
+    pub(super) subscriber_id: u64,
+    pub(super) asset: AssetRef,
+    pub(super) stamp_seq: Option<u64>,
+    pub(super) result: Result<EncodedConversationPicture, ConversationPictureOutcome>,
 }
 
 pub(super) enum WorkerResult {
-    Encoded {
-        node_id: String,
-        panel_id: String,
-        request_id: u64,
-        subscriber_id: u64,
-        asset: AssetRef,
-        roots: ConversationAssetRoots,
-        token: JobToken,
-        result: Result<(EncodedConversationPicture, PictureIdentity), EncodePictureError>,
-    },
-    Probed {
+    Encoded(EncodeDone),
+    Observed {
         panel_id: String,
         asset: AssetRef,
-        token: JobToken,
-        outcome: ProbeOutcome,
+        seq: u64,
+        queued_at: Instant,
+        dimensions: Option<[u32; 2]>,
     },
 }
 
@@ -66,6 +78,24 @@ pub(super) struct WorkerQueue {
     pub(super) jobs: VecDeque<WorkerJob>,
     pub(super) running: bool,
     pub(super) shutdown: bool,
+}
+
+impl WorkerQueue {
+    /// Number of bytes jobs that wait in the queue.
+    pub(super) fn queued_encodes(&self) -> usize {
+        self.jobs
+            .iter()
+            .filter(|job| match job {
+                WorkerJob::Encode(_) => true,
+                WorkerJob::Observe(_) => false,
+            })
+            .count()
+    }
+
+    /// Number of observation jobs that wait in the queue.
+    pub(super) fn queued_observations(&self) -> usize {
+        self.jobs.len() - self.queued_encodes()
+    }
 }
 
 pub(super) struct WorkerShared {
@@ -121,32 +151,32 @@ fn picture_worker_loop(shared: &Arc<WorkerShared>) {
                 if req.cancel.load(Ordering::Acquire) || shared.stop.load(Ordering::Acquire) {
                     continue;
                 }
-                let _ = shared.reply_tx.send(WorkerResult::Encoded {
+                let _ = shared.reply_tx.send(WorkerResult::Encoded(EncodeDone {
                     node_id: req.node_id,
                     panel_id: req.panel_id,
                     request_id: req.request_id,
                     subscriber_id: req.subscriber_id,
                     asset: req.asset,
-                    roots: req.roots,
-                    token: req.token,
+                    stamp_seq: req.stamp_seq,
                     result,
-                });
+                }));
                 if let Some(wake) = req.wake {
                     wake();
                 }
             }
-            WorkerJob::Probe(probe) => {
+            WorkerJob::Observe(job) => {
                 if shared.stop.load(Ordering::Acquire) {
                     continue;
                 }
-                let outcome = probe_asset_dimensions(&probe.asset, &probe.roots, probe.previous_identity.as_ref());
-                let _ = shared.reply_tx.send(WorkerResult::Probed {
-                    panel_id: probe.panel_id,
-                    asset: probe.asset,
-                    token: probe.token,
-                    outcome,
+                let dimensions = observe_picture_dimensions(&job.asset, &job.roots);
+                let _ = shared.reply_tx.send(WorkerResult::Observed {
+                    panel_id: job.panel_id,
+                    asset: job.asset,
+                    seq: job.seq,
+                    queued_at: job.queued_at,
+                    dimensions,
                 });
-                if let Some(wake) = probe.wake {
+                if let Some(wake) = job.wake {
                     wake();
                 }
             }
