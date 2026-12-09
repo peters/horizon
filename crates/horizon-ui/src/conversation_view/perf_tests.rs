@@ -7,6 +7,7 @@ use super::tests::{run_frame, test_ctx};
 use super::{
     ConversationAction, ConversationView, ConversationViewOptions, DEFAULT_CACHE_MAX_BYTES, MAX_TOGGLED_TOOL_RUNS,
 };
+use crate::test_egui::DiscardTextures as _;
 
 fn plain(text: &str) -> Inline {
     Inline {
@@ -347,4 +348,382 @@ fn idle_frame_shapes_zero_galleys_for_dense_blocks() {
         0,
         "idle frame must shape zero galleys across tool runs, code headers, ordered lists, and status"
     );
+}
+
+fn baseline_layout_inputs() -> super::cache::LayoutInputs {
+    let font = egui::FontId::proportional(14.0);
+    super::cache::LayoutInputs::from_params(super::cache::LayoutKeyParams {
+        tag: super::cache::TAG_PARAGRAPH,
+        content_hash: 0x1234_5678_9abc_def0,
+        wrap_width: 420.0,
+        font: &font,
+        line_height: 22.4,
+        text_color: egui::Color32::from_rgb(230, 232, 236),
+        bg_color: egui::Color32::from_rgb(28, 30, 36),
+        theme: crate::theme::ResolvedTheme::Dark,
+        zoom: 1.0,
+        pixels_per_point: 1.0,
+        indent: 22.0,
+        marker_width: 22.0,
+        style_flags: super::cache::weight_style_bits(crate::typeface::Weight::Regular),
+    })
+}
+
+fn single_input_mutations() -> Vec<(&'static str, super::cache::LayoutInputs)> {
+    let base_font = egui::FontId::proportional(14.0);
+    let mono_font = egui::FontId::monospace(14.0);
+    let bigger_font = egui::FontId::proportional(15.0);
+    let named_font = egui::FontId::new(14.0, egui::FontFamily::Name("Custom".into()));
+    let with_font = |font: &egui::FontId, mut_fn: fn(&mut super::cache::LayoutKeyParams<'_>)| {
+        let mut params = super::cache::LayoutKeyParams {
+            tag: super::cache::TAG_PARAGRAPH,
+            content_hash: 0x1234_5678_9abc_def0,
+            wrap_width: 420.0,
+            font,
+            line_height: 22.4,
+            text_color: egui::Color32::from_rgb(230, 232, 236),
+            bg_color: egui::Color32::from_rgb(28, 30, 36),
+            theme: crate::theme::ResolvedTheme::Dark,
+            zoom: 1.0,
+            pixels_per_point: 1.0,
+            indent: 22.0,
+            marker_width: 22.0,
+            style_flags: super::cache::weight_style_bits(crate::typeface::Weight::Regular),
+        };
+        mut_fn(&mut params);
+        super::cache::LayoutInputs::from_params(params)
+    };
+    let noop: fn(&mut super::cache::LayoutKeyParams<'_>) = |_| {};
+
+    vec![
+        ("tag", with_font(&base_font, |p| p.tag = super::cache::TAG_HEADING)),
+        ("content_hash", with_font(&base_font, |p| p.content_hash ^= 1)),
+        ("wrap_width", with_font(&base_font, |p| p.wrap_width = 415.0)),
+        ("font_family_mono", with_font(&mono_font, noop)),
+        ("font_family_named", with_font(&named_font, noop)),
+        ("font_size", with_font(&bigger_font, noop)),
+        ("line_height", with_font(&base_font, |p| p.line_height = 24.0)),
+        (
+            "text_color",
+            with_font(&base_font, |p| p.text_color = egui::Color32::from_rgb(180, 184, 192)),
+        ),
+        (
+            "bg_color",
+            with_font(&base_font, |p| p.bg_color = egui::Color32::from_rgb(40, 44, 52)),
+        ),
+        (
+            "theme",
+            with_font(&base_font, |p| p.theme = crate::theme::ResolvedTheme::Light),
+        ),
+        ("zoom", with_font(&base_font, |p| p.zoom = 1.25)),
+        ("pixels_per_point", with_font(&base_font, |p| p.pixels_per_point = 2.0)),
+        ("indent", with_font(&base_font, |p| p.indent = 28.0)),
+        ("marker_width", with_font(&base_font, |p| p.marker_width = 28.0)),
+        (
+            "style_flags",
+            with_font(&base_font, |p| p.style_flags |= super::cache::STYLE_FLAG_ITALIC),
+        ),
+    ]
+}
+
+#[test]
+fn block_layout_cache_misses_when_any_layout_input_changes() {
+    let base = baseline_layout_inputs();
+    let base_key = super::cache::LayoutCacheKey {
+        block_id: BlockId(1),
+        inputs: base,
+    };
+    let mut cache = super::cache::BlockLayoutCache::default();
+    cache.insert(base_key, super::cache::CachedBlockLayout::default(), 1);
+    assert!(cache.get(&base_key, 2).is_some(), "identical key must hit");
+
+    for (field, mutated) in single_input_mutations() {
+        let mutated_key = super::cache::LayoutCacheKey {
+            block_id: BlockId(1),
+            inputs: mutated,
+        };
+        assert!(
+            cache.get(&mutated_key, 3).is_none(),
+            "BlockLayoutCache::get must miss when `{field}` changes alone"
+        );
+        if field == "content_hash" {
+            assert!(
+                cache.get_for_streaming_reuse(&mutated_key).is_some(),
+                "streaming reuse must allow reuse when only content_hash changes"
+            );
+        } else {
+            assert!(
+                cache.get_for_streaming_reuse(&mutated_key).is_none(),
+                "get_for_streaming_reuse must reject reuse when `{field}` changes alone"
+            );
+        }
+    }
+}
+
+#[test]
+fn prefix_galley_reuse_misses_when_any_layout_input_changes() {
+    let ctx = test_ctx();
+    let base = baseline_layout_inputs();
+    let build_sample = || {
+        (
+            egui::text::LayoutJob::simple(
+                "Sample prefix galley text.".to_owned(),
+                egui::FontId::proportional(14.0),
+                egui::Color32::WHITE,
+                420.0,
+            ),
+            Vec::new(),
+        )
+    };
+
+    let mut prev_galleys = Vec::new();
+    let _ = ctx
+        .run_ui(egui::RawInput::default(), |ui| {
+            let mut pool = super::inline::GalleyPool::miss();
+            let _ = pool.next_or_layout_keyed(ui, base, build_sample);
+            assert_eq!(pool.shaped_count(), 1);
+            if let Some(galleys) = pool.into_galleys() {
+                prev_galleys = galleys;
+            }
+        })
+        .discard_textures();
+
+    let _ = ctx
+        .run_ui(egui::RawInput::default(), |ui| {
+            let mut hit_pool = super::inline::GalleyPool::miss_with_reuse(&prev_galleys);
+            let _ = hit_pool.next_or_layout_keyed(ui, base, build_sample);
+            assert_eq!(hit_pool.shaped_count(), 0, "identical LayoutInputs must reuse galley");
+
+            for (field, mutated) in single_input_mutations() {
+                let mut miss_pool = super::inline::GalleyPool::miss_with_reuse(&prev_galleys);
+                let _ = miss_pool.next_or_layout_keyed(ui, mutated, build_sample);
+                assert_eq!(
+                    miss_pool.shaped_count(),
+                    1,
+                    "prefix galley reuse must miss and re-shape when `{field}` changes alone"
+                );
+            }
+        })
+        .discard_textures();
+}
+
+#[test]
+fn status_line_cache_misses_when_any_layout_input_changes() {
+    let ctx = test_ctx();
+    let base = baseline_layout_inputs();
+    let font = egui::FontId::proportional(12.5);
+    let color = egui::Color32::from_rgb(200, 200, 200);
+
+    let _ = ctx
+        .run_ui(egui::RawInput::default(), |ui| {
+            let mut cache = None;
+            let (_, first_hit) =
+                super::lookup_or_layout_status_galley(ui, "Working", 320.0, &font, color, base, 1, &mut cache);
+            assert!(!first_hit, "cold status cache must miss");
+            let (_, second_hit) =
+                super::lookup_or_layout_status_galley(ui, "Working", 320.0, &font, color, base, 1, &mut cache);
+            assert!(second_hit, "identical status inputs must hit cached galley");
+
+            for (field, mutated) in single_input_mutations() {
+                let mut slot = cache.as_ref().map(|entry| super::CachedStatusGalley {
+                    text: entry.text.clone(),
+                    inputs: entry.inputs,
+                    atlas_epoch: entry.atlas_epoch,
+                    galley: std::sync::Arc::clone(&entry.galley),
+                });
+                let (_, hit) =
+                    super::lookup_or_layout_status_galley(ui, "Working", 320.0, &font, color, mutated, 1, &mut slot);
+                assert!(!hit, "status line cache must miss when `{field}` changes alone");
+            }
+
+            let (_, text_hit) =
+                super::lookup_or_layout_status_galley(ui, "Worked for 3s", 320.0, &font, color, base, 1, &mut cache);
+            assert!(!text_hit, "status line cache must miss when text changes");
+
+            let (_, epoch_hit) =
+                super::lookup_or_layout_status_galley(ui, "Worked for 3s", 320.0, &font, color, base, 2, &mut cache);
+            assert!(!epoch_hit, "status line cache must miss when atlas_epoch changes");
+        })
+        .discard_textures();
+
+    // End-to-end check through ConversationView when pixels_per_point changes.
+    let mut view = ConversationView::new(86);
+    let size = Vec2::new(600.0, 300.0);
+    let options = ConversationViewOptions::default();
+    let doc = ConversationDocument::from_parts(
+        true,
+        vec![Block {
+            id: BlockId(1),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain("Status cache test.")])]),
+        }],
+        Some(horizon_conversation::StatusLine {
+            text: "Worked for 2s".to_owned(),
+        }),
+        1,
+        Vec::new(),
+    );
+    let _ = run_frame(&ctx, size, &mut view, &doc, options);
+    let first_status = view.cached_status_galley();
+    assert!(first_status.is_some());
+    ctx.set_pixels_per_point(2.0);
+    let _ = run_frame(&ctx, size, &mut view, &doc, options);
+    let after_ppp = view.cached_status_galley();
+    if let (Some(a), Some(b)) = (first_status, after_ppp) {
+        assert!(
+            !std::sync::Arc::ptr_eq(&a, &b),
+            "status galley must re-shape when pixels_per_point changes"
+        );
+    }
+    ctx.set_pixels_per_point(1.0);
+}
+
+fn assert_list_paragraphs_no_overflow(
+    view: &ConversationView,
+    col_w: f32,
+    min_marker_col: f32,
+    expected_items: usize,
+    label: &str,
+) {
+    let cached = view.cached_block_galleys(BlockId(1));
+    assert!(cached.is_some(), "{label}: block layout must be cached");
+    let Some(cached) = cached else {
+        return;
+    };
+    let mut paragraph_count = 0usize;
+    for entry in &cached.galleys {
+        if let Some(inputs) = entry.inputs
+            && inputs.tag == super::cache::TAG_PARAGRAPH
+        {
+            paragraph_count += 1;
+            let actual_marker = f32::from_bits(inputs.marker_width_bits);
+            let actual_wrap = f32::from_bits(inputs.wrap_width_bits);
+            assert!(
+                actual_marker >= min_marker_col - 0.5,
+                "{label}: paragraph {paragraph_count} marker_width {actual_marker} < expected {min_marker_col}"
+            );
+            assert!(
+                actual_marker + actual_wrap <= col_w + 0.5,
+                "{label}: paragraph {paragraph_count} marker ({actual_marker}) + wrap ({actual_wrap}) exceeds column {col_w}"
+            );
+            assert!(
+                (entry.galley.job.wrap.max_width - actual_wrap).abs() <= 0.5,
+                "{label}: paragraph {paragraph_count} retained stale wrap_width {} != {actual_wrap}",
+                entry.galley.job.wrap.max_width
+            );
+            assert!(
+                entry.galley.rect.max.x <= actual_wrap + 0.5,
+                "{label}: paragraph {paragraph_count} galley right edge {} exceeds item text area {actual_wrap}",
+                entry.galley.rect.max.x
+            );
+            for (row_idx, row) in entry.galley.rows.iter().enumerate() {
+                for glyph in &row.glyphs {
+                    let glyph_right = row.pos.x + glyph.pos.x + glyph.advance_width;
+                    assert!(
+                        glyph_right <= actual_wrap + 0.5,
+                        "{label}: paragraph {paragraph_count} row {row_idx} glyph right {glyph_right} exceeds item text area {actual_wrap}"
+                    );
+                    assert!(
+                        actual_marker + glyph_right <= col_w + 0.5,
+                        "{label}: paragraph {paragraph_count} row {row_idx} glyph right {} exceeds column {col_w}",
+                        actual_marker + glyph_right
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(
+        paragraph_count, expected_items,
+        "{label}: expected one paragraph galley per list item"
+    );
+}
+
+#[test]
+fn streaming_ordered_list_9_to_10_and_99_to_100_rewraps_without_overflow() {
+    let ctx = test_ctx();
+    let probe_ctx = test_ctx();
+    let mut view = ConversationView::new(87);
+    let size = Vec2::new(360.0, 4200.0);
+    let options = ConversationViewOptions::default();
+
+    let make_doc = |count: usize, rev: u64| {
+        let items: Vec<horizon_conversation::ListItem> = (1..=count)
+            .map(|i| horizon_conversation::ListItem {
+                task: None,
+                nodes: vec![Node::Paragraph(vec![plain(&format!(
+                    "Item {i:03}: tide-pool verification stream line with enough words to wrap cleanly across multiple lines inside the list text column."
+                ))])],
+            })
+            .collect();
+        ConversationDocument::from_parts(
+            true,
+            vec![Block {
+                id: BlockId(1),
+                body: BlockBody::Agent(vec![Node::List {
+                    ordered: true,
+                    start: 1,
+                    items,
+                }]),
+            }],
+            None,
+            rev,
+            Vec::new(),
+        )
+    };
+
+    let measure_marker_col = |item_count: usize, col_w: f32| -> f32 {
+        let mut measured = 0.0_f32;
+        let metrics = super::style::ConversationMetrics::for_zoom(options.zoom, crate::theme::current_theme());
+        let _ = probe_ctx
+            .run_ui(egui::RawInput::default(), |ui| {
+                measured = super::blocks::ordered_marker_col_width(ui, 1, item_count, col_w, &metrics);
+            })
+            .discard_textures();
+        measured
+    };
+
+    // Stream 9 items, then grow to 10 items.
+    let doc9 = make_doc(9, 1);
+    let _ = run_frame(&ctx, size, &mut view, &doc9, options);
+    let col_w = view.last_layout().column_rect.map_or(304.0, |rect| rect.width());
+    let marker_col_9 = measure_marker_col(9, col_w);
+    assert_list_paragraphs_no_overflow(&view, col_w, marker_col_9, 9, "9 items");
+
+    let doc10 = make_doc(10, 2);
+    let _ = run_frame(&ctx, size, &mut view, &doc10, options);
+    let col_w_10 = view.last_layout().column_rect.map_or(col_w, |rect| rect.width());
+    let marker_col_10 = measure_marker_col(10, col_w_10);
+    assert!(
+        marker_col_10 > marker_col_9,
+        "marker column must widen from 9 ({marker_col_9}) to 10 ({marker_col_10}) items"
+    );
+    assert_list_paragraphs_no_overflow(&view, col_w_10, marker_col_10, 10, "9 -> 10 streaming");
+
+    // Growing 10 -> 11 keeps the same marker column width and reuses all 10 prior paragraphs.
+    let doc11 = make_doc(11, 3);
+    let _ = run_frame(&ctx, size, &mut view, &doc11, options);
+    let marker_col_11 = measure_marker_col(11, col_w_10);
+    if (marker_col_11 - marker_col_10).abs() < 0.01 {
+        assert!(
+            view.last_frame_shaped_galleys() <= 4,
+            "10 -> 11 with unchanged marker width should reuse prior paragraphs, shaped {}",
+            view.last_frame_shaped_galleys()
+        );
+    }
+
+    // Stream 99 items, then grow to 100 items.
+    let doc99 = make_doc(99, 4);
+    let _ = run_frame(&ctx, size, &mut view, &doc99, options);
+    let col_w_99 = view.last_layout().column_rect.map_or(col_w, |rect| rect.width());
+    let marker_col_99 = measure_marker_col(99, col_w_99);
+    assert_list_paragraphs_no_overflow(&view, col_w_99, marker_col_99, 99, "99 items");
+
+    let doc100 = make_doc(100, 5);
+    let _ = run_frame(&ctx, size, &mut view, &doc100, options);
+    let col_w_100 = view.last_layout().column_rect.map_or(col_w, |rect| rect.width());
+    let marker_col_100 = measure_marker_col(100, col_w_100);
+    assert!(
+        marker_col_100 > marker_col_99,
+        "marker column must widen from 99 ({marker_col_99}) to 100 ({marker_col_100}) items"
+    );
+    assert_list_paragraphs_no_overflow(&view, col_w_100, marker_col_100, 100, "99 -> 100 streaming");
 }

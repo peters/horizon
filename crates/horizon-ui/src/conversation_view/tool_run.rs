@@ -10,7 +10,10 @@ use crate::theme;
 use crate::typeface::{self, Weight};
 
 use super::blocks::BlockRenderCtx;
-use super::cache::hash_tagged_str;
+use super::cache::{
+    LayoutInputs, LayoutKeyParams, TAG_TOOL_COUNT, TAG_TOOL_ROW_NAME, hash_tagged_str, hash_tagged_u64,
+    weight_style_bits,
+};
 use super::inline::paint_selectable_galley;
 use super::{ConversationAction, exact_clicked, exact_hovered};
 use crate::mono_text::reinforce_thin_mono_glyphs_on_painter;
@@ -21,20 +24,32 @@ fn cached_tool_summary_galleys(
     ctx: &mut BlockRenderCtx<'_, '_>,
 ) -> (std::sync::Arc<egui::Galley>, Option<std::sync::Arc<egui::Galley>>) {
     let count_font = FontId::proportional(12.5 * ctx.metrics.zoom);
-    let count_key = (calls.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x5443_4e54;
+    let count_color = theme::FG_SOFT();
+    let count_inputs = LayoutInputs::from_params(LayoutKeyParams {
+        tag: TAG_TOOL_COUNT,
+        content_hash: hash_tagged_u64(TAG_TOOL_COUNT, calls.len() as u64),
+        wrap_width: f32::INFINITY,
+        font: &count_font,
+        line_height: 0.0,
+        text_color: count_color,
+        bg_color: theme::PANEL_BG_ALT(),
+        theme: ctx.metrics.theme,
+        zoom: ctx.metrics.zoom,
+        pixels_per_point: ui.ctx().pixels_per_point(),
+        indent: 0.0,
+        marker_width: 0.0,
+        style_flags: weight_style_bits(Weight::Regular),
+    });
     let count_galley = ctx
         .pool
-        .next_or_layout_keyed(ui, count_key, || {
+        .next_or_layout_keyed(ui, count_inputs, || {
             let count_label = if calls.len() == 1 {
                 "1 tool call".to_owned()
             } else {
                 format!("{} tool calls", calls.len())
             };
             (
-                egui::text::LayoutJob::single_section(
-                    count_label,
-                    egui::TextFormat::simple(count_font, theme::FG_SOFT()),
-                ),
+                egui::text::LayoutJob::single_section(count_label, egui::TextFormat::simple(count_font, count_color)),
                 Vec::new(),
             )
         })
@@ -183,13 +198,28 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(10.0 * ctx.metrics.zoom, 0.0);
                     let name_font = FontId::proportional(12.5 * ctx.metrics.zoom);
-                    let name_key = hash_tagged_str(31, &call.name);
+                    let name_color = theme::FG();
+                    let name_inputs = LayoutInputs::from_params(LayoutKeyParams {
+                        tag: TAG_TOOL_ROW_NAME,
+                        content_hash: hash_tagged_str(TAG_TOOL_ROW_NAME, &call.name),
+                        wrap_width: f32::INFINITY,
+                        font: &name_font,
+                        line_height: 0.0,
+                        text_color: name_color,
+                        bg_color: theme::PANEL_BG(),
+                        theme: ctx.metrics.theme,
+                        zoom: ctx.metrics.zoom,
+                        pixels_per_point: ui.ctx().pixels_per_point(),
+                        indent: 0.0,
+                        marker_width: 0.0,
+                        style_flags: weight_style_bits(Weight::Semibold),
+                    });
                     let name_galley = ctx
                         .pool
-                        .next_or_layout_keyed(ui, name_key, || {
+                        .next_or_layout_keyed(ui, name_inputs, || {
                             let name_job = egui::text::LayoutJob::single_section(
                                 call.name.clone(),
-                                typeface::format(&name_font, theme::FG(), Weight::Semibold),
+                                typeface::format(&name_font, name_color, Weight::Semibold),
                             );
                             (name_job, Vec::new())
                         })

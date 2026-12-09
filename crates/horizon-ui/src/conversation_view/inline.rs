@@ -11,7 +11,7 @@ use horizon_conversation::{Inline, InlineStyle};
 use crate::theme;
 use crate::typeface::{self, Weight};
 
-use super::cache::{CachedTextGalley, LinkSpan};
+use super::cache::{CachedTextGalley, LayoutInputs, LinkSpan};
 use super::style::ConversationMetrics;
 use crate::mono_text::reinforce_thin_mono_glyphs;
 
@@ -69,15 +69,24 @@ impl<'a> GalleyPool<'a> {
 
     /// Return the next cached galley, or build and shape it when missing.
     pub fn next_or_layout(&mut self, ui: &Ui, build: impl FnOnce() -> (LayoutJob, Vec<LinkSpan>)) -> CachedTextGalley {
-        self.next_or_layout_keyed(ui, 0, build)
+        self.next_or_layout_opt(ui, None, build)
     }
 
-    /// Return the next cached galley, reusing a matching `key_hash` galley from
-    /// a previous streaming revision of the same block when available.
+    /// Return the next cached galley, reusing a matching [`LayoutInputs`] galley
+    /// from a previous streaming revision of the same block when available.
     pub fn next_or_layout_keyed(
         &mut self,
         ui: &Ui,
-        key_hash: u64,
+        inputs: LayoutInputs,
+        build: impl FnOnce() -> (LayoutJob, Vec<LinkSpan>),
+    ) -> CachedTextGalley {
+        self.next_or_layout_opt(ui, Some(inputs), build)
+    }
+
+    fn next_or_layout_opt(
+        &mut self,
+        ui: &Ui,
+        inputs: Option<LayoutInputs>,
         build: impl FnOnce() -> (LayoutJob, Vec<LinkSpan>),
     ) -> CachedTextGalley {
         match self {
@@ -90,7 +99,7 @@ impl<'a> GalleyPool<'a> {
                 CachedTextGalley {
                     galley: ui.painter().layout_job(job),
                     links: (!links.is_empty()).then(|| Arc::from(links)),
-                    key_hash,
+                    inputs,
                 }
             }
             Self::Miss {
@@ -99,10 +108,10 @@ impl<'a> GalleyPool<'a> {
                 galleys,
                 shaped_count,
             } => {
-                if key_hash != 0
+                if let Some(expected) = inputs
                     && let Some(prev_slice) = *prev
                     && let Some(existing) = prev_slice.get(*prev_cursor)
-                    && existing.key_hash == key_hash
+                    && existing.inputs == Some(expected)
                 {
                     *prev_cursor += 1;
                     galleys.push(existing.clone());
@@ -114,7 +123,7 @@ impl<'a> GalleyPool<'a> {
                 let entry = CachedTextGalley {
                     galley: ui.painter().layout_job(job),
                     links: (!links.is_empty()).then(|| Arc::from(links)),
-                    key_hash,
+                    inputs,
                 };
                 galleys.push(entry.clone());
                 entry

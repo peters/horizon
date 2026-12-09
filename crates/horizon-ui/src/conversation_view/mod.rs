@@ -43,11 +43,16 @@ use horizon_conversation::{AssetRef, BlockId, ConversationDocument, Embed, Statu
 use crate::theme;
 
 use blocks::{BlockRenderCtx, render_block};
-use cache::{BlockLayoutCache, CachedBlockLayout, LayoutCacheKey};
+use cache::{
+    BlockLayoutCache, CachedBlockLayout, LayoutCacheKey, LayoutInputs, LayoutKeyParams, STYLE_FLAG_EXPANDED,
+    STYLE_FLAG_SINGLE_LINE_ELIDE, TAG_BLOCK_LAYOUT, TAG_STATUS_LINE, hash_tagged_str, weight_style_bits,
+};
 use embed::paint_default_embed_placeholder;
 use inline::GalleyPool;
 use style::{ConversationMetrics, quantize_width_key, quantize_zoom_key};
 use virtual_list::VirtualListState;
+
+use crate::typeface::Weight;
 
 pub use cache::{DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_MAX_BYTES, LayoutCacheStats};
 
@@ -195,13 +200,11 @@ impl Default for LastLayoutSnapshot {
     }
 }
 
-struct CachedStatusGalley {
-    text: String,
-    width_px: u32,
-    zoom_key: u32,
-    theme: theme::ResolvedTheme,
-    atlas_epoch: u64,
-    galley: Arc<egui::Galley>,
+pub(super) struct CachedStatusGalley {
+    pub(super) text: String,
+    pub(super) inputs: LayoutInputs,
+    pub(super) atlas_epoch: u64,
+    pub(super) galley: Arc<egui::Galley>,
 }
 
 /// Stateful virtualized conversation renderer for one panel.
@@ -338,6 +341,18 @@ impl ConversationView {
         self.last_frame_shaped_galleys
     }
 
+    #[cfg(test)]
+    #[must_use]
+    pub(super) fn cached_block_galleys(&self, block_id: BlockId) -> Option<Arc<CachedBlockLayout>> {
+        self.cache.peek(block_id)
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(super) fn cached_status_galley(&self) -> Option<Arc<egui::Galley>> {
+        self.cached_status.as_ref().map(|entry| Arc::clone(&entry.galley))
+    }
+
     /// Number of per-panel tool-run toggle overrides currently stored.
     #[cfg(test)]
     #[must_use]
@@ -444,8 +459,6 @@ impl ConversationView {
                         viewport,
                         scroll_rect.width().max(column_width),
                         column_width,
-                        width_px,
-                        zoom_key,
                         frame,
                         doc,
                         options,
@@ -592,8 +605,6 @@ impl ConversationView {
         viewport: Rect,
         full_w: f32,
         column_width: f32,
-        width_px: u32,
-        zoom_key: u32,
         frame: u64,
         doc: &ConversationDocument,
         options: ConversationViewOptions,
@@ -624,6 +635,8 @@ impl ConversationView {
         let mut above_height_delta = 0.0_f32;
         let mut first_column_rect: Option<Rect> = None;
 
+        let pixels_per_point = ui.ctx().pixels_per_point();
+
         for idx in visible {
             let Some(block) = doc.blocks.get(idx) else {
                 continue;
@@ -643,14 +656,14 @@ impl ConversationView {
             }
 
             let expanded = self.is_tool_run_expanded(block.id, options.expand_tool_runs_by_default);
-            let cache_key = LayoutCacheKey {
-                block_id: block.id,
-                content_hash: slot.content_hash,
-                width_px,
-                zoom_key,
-                theme: metrics.theme,
+            let cache_key = block_layout_cache_key(
+                block.id,
+                slot.content_hash,
+                column_width,
+                pixels_per_point,
                 expanded,
-            };
+                metrics,
+            );
 
             let cached_hit = self.cache.get(&cache_key, frame);
             let streaming_prev = if cached_hit.is_none() {
@@ -709,6 +722,35 @@ impl ConversationView {
         }
 
         (visible_count, above_height_delta, first_column_rect)
+    }
+}
+
+fn block_layout_cache_key(
+    block_id: BlockId,
+    content_hash: u64,
+    column_width: f32,
+    pixels_per_point: f32,
+    expanded: bool,
+    metrics: &ConversationMetrics,
+) -> LayoutCacheKey {
+    let body_font = metrics.body_font();
+    LayoutCacheKey {
+        block_id,
+        inputs: LayoutInputs::from_params(LayoutKeyParams {
+            tag: TAG_BLOCK_LAYOUT,
+            content_hash,
+            wrap_width: column_width,
+            font: &body_font,
+            line_height: metrics.body_line_height,
+            text_color: theme::FG(),
+            bg_color: theme::BG(),
+            theme: metrics.theme,
+            zoom: metrics.zoom,
+            pixels_per_point,
+            indent: 0.0,
+            marker_width: 0.0,
+            style_flags: if expanded { STYLE_FLAG_EXPANDED } else { 0 },
+        }),
     }
 }
 
@@ -844,51 +886,80 @@ fn paint_status_line(
     let text_x = inner.min.x + mark_r * 2.0 + 10.0 * metrics.zoom;
     let text_clip = Rect::from_min_max(pos2(text_x, inner.min.y), inner.max);
     if text_clip.width() > 4.0 {
-        let width_px = quantize_width_key(text_clip.width());
-        let zoom_key = quantize_zoom_key(metrics.zoom);
-        let galley = if let Some(cached) = cached_status
-            && cached.width_px == width_px
-            && cached.zoom_key == zoom_key
-            && cached.theme == metrics.theme
-            && cached.atlas_epoch == atlas_epoch
-            && cached.text == status.text
-        {
-            Arc::clone(&cached.galley)
-        } else {
-            let single_line: String = status
-                .text
-                .chars()
-                .map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch })
-                .collect();
-            let mut job = egui::text::LayoutJob::single_section(
-                single_line,
-                egui::TextFormat::simple(FontId::proportional(12.5 * metrics.zoom), theme::FG_SOFT()),
-            );
-            job.wrap = egui::text::TextWrapping {
-                max_width: text_clip.width(),
-                max_rows: 1,
-                break_anywhere: true,
-                overflow_character: Some('…'),
-            };
-            let galley = ui.painter().layout_job(job);
-            *cached_status = Some(CachedStatusGalley {
-                text: status.text.clone(),
-                width_px,
-                zoom_key,
-                theme: metrics.theme,
-                atlas_epoch,
-                galley: Arc::clone(&galley),
-            });
-            galley
-        };
+        let status_font = FontId::proportional(12.5 * metrics.zoom);
+        let status_color = theme::FG_SOFT();
+        let status_inputs = LayoutInputs::from_params(LayoutKeyParams {
+            tag: TAG_STATUS_LINE,
+            content_hash: hash_tagged_str(TAG_STATUS_LINE, &status.text),
+            wrap_width: text_clip.width(),
+            font: &status_font,
+            line_height: 0.0,
+            text_color: status_color,
+            bg_color: egui::Color32::TRANSPARENT,
+            theme: metrics.theme,
+            zoom: metrics.zoom,
+            pixels_per_point: ui.ctx().pixels_per_point(),
+            indent: 0.0,
+            marker_width: 0.0,
+            style_flags: weight_style_bits(Weight::Regular) | STYLE_FLAG_SINGLE_LINE_ELIDE,
+        });
+        let (galley, _) = lookup_or_layout_status_galley(
+            ui,
+            &status.text,
+            text_clip.width(),
+            &status_font,
+            status_color,
+            status_inputs,
+            atlas_epoch,
+            cached_status,
+        );
         let rows = galley.rows.len();
         let elided = galley.elided;
         ui.painter().with_clip_rect(ui.clip_rect().intersect(text_clip)).galley(
             pos2(text_x, inner.center().y - galley.size().y * 0.5),
             galley,
-            theme::FG_SOFT(),
+            status_color,
         );
         return (rows, elided);
     }
     (0, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lookup_or_layout_status_galley(
+    ui: &Ui,
+    text: &str,
+    wrap_width: f32,
+    font: &FontId,
+    color: egui::Color32,
+    inputs: LayoutInputs,
+    atlas_epoch: u64,
+    cached_status: &mut Option<CachedStatusGalley>,
+) -> (Arc<egui::Galley>, bool) {
+    if let Some(cached) = cached_status
+        && cached.inputs == inputs
+        && cached.atlas_epoch == atlas_epoch
+        && cached.text == text
+    {
+        return (Arc::clone(&cached.galley), true);
+    }
+    let single_line: String = text
+        .chars()
+        .map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch })
+        .collect();
+    let mut job = egui::text::LayoutJob::single_section(single_line, egui::TextFormat::simple(font.clone(), color));
+    job.wrap = egui::text::TextWrapping {
+        max_width: wrap_width,
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    let galley = ui.painter().layout_job(job);
+    *cached_status = Some(CachedStatusGalley {
+        text: text.to_owned(),
+        inputs,
+        atlas_epoch,
+        galley: Arc::clone(&galley),
+    });
+    (galley, false)
 }

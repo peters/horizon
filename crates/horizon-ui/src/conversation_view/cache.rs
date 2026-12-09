@@ -8,12 +8,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use egui::Galley;
+use egui::{Color32, FontFamily, FontId, Galley};
 use horizon_conversation::{
     BlockBody, BlockId, CodeToken, Embed, EmbedKind, Inline, ListItem, Node, Question, QuestionOption, ToolCall,
 };
 
 use crate::theme::ResolvedTheme;
+use crate::typeface::Weight;
 
 /// Default maximum number of block layout entries kept in memory per panel.
 pub const DEFAULT_CACHE_CAPACITY: usize = 256;
@@ -29,12 +30,178 @@ pub struct LinkSpan {
     pub url: String,
 }
 
-/// One cached text galley plus its optional clickable `https` link spans.
+/// Cache tag constants distinguishing each layout consumer that builds a [`LayoutInputs`] key.
+pub const TAG_BLOCK_LAYOUT: u8 = 1;
+pub const TAG_STATUS_LINE: u8 = 2;
+pub const TAG_PARAGRAPH: u8 = 10;
+pub const TAG_HEADING: u8 = 11;
+pub const TAG_CODE_BODY: u8 = 14;
+pub const TAG_LIST_MARKER_ORDERED: u8 = 20;
+pub const TAG_LIST_MARKER_UNORDERED: u8 = 21;
+pub const TAG_ORDERED_MARKER_MAX: u8 = 22;
+pub const TAG_ORDERED_MARKER_ZERO: u8 = 23;
+pub const TAG_TOOL_COUNT: u8 = 30;
+pub const TAG_TOOL_ROW_NAME: u8 = 31;
+pub const TAG_CODE_LANG: u8 = 41;
+pub const TAG_CODE_COPY: u8 = 42;
+
+/// Style bit flags encoded into [`LayoutInputs::style_flags`].
+#[cfg_attr(not(test), allow(dead_code))]
+pub const STYLE_FLAG_ITALIC: u32 = 1 << 3;
+pub const STYLE_FLAG_SINGLE_LINE_ELIDE: u32 = 1 << 4;
+pub const STYLE_FLAG_EXPANDED: u32 = 1 << 5;
+pub const STYLE_FLAG_ORDERED_LIST: u32 = 1 << 6;
+
+/// Encode a typeface [`Weight`] into the low 3 bits of `style_flags`.
+#[must_use]
+pub const fn weight_style_bits(weight: Weight) -> u32 {
+    match weight {
+        Weight::Regular => 0,
+        Weight::Medium => 1,
+        Weight::Semibold => 2,
+        Weight::Bold => 3,
+        Weight::Black => 4,
+    }
+}
+
+/// Encode a heading level (`1..=6`) into bits `8..=15` of `style_flags`.
+#[must_use]
+pub const fn heading_level_style_bits(level: u8) -> u32 {
+    (level as u32) << 8
+}
+
+/// Encode a list nesting depth marker cycle into bits `16..=23` of `style_flags`.
+#[must_use]
+pub const fn list_depth_style_bits(depth: usize) -> u32 {
+    match depth % 3 {
+        0 => 0,
+        1 => 1 << 16,
+        _ => 2 << 16,
+    }
+}
+
+/// Unquantized inputs passed to [`LayoutInputs::from_params`] to construct a
+/// layout cache or prefix-galley reuse key.
+///
+/// Intentionally does not implement `Default` so every call site must supply
+/// every input that can change the laid-out result.
+#[derive(Clone, Copy, Debug)]
+pub struct LayoutKeyParams<'a> {
+    pub tag: u8,
+    pub content_hash: u64,
+    pub wrap_width: f32,
+    pub font: &'a FontId,
+    pub line_height: f32,
+    pub text_color: Color32,
+    pub bg_color: Color32,
+    pub theme: ResolvedTheme,
+    pub zoom: f32,
+    pub pixels_per_point: f32,
+    pub indent: f32,
+    pub marker_width: f32,
+    pub style_flags: u32,
+}
+
+/// Canonical, `Eq + Hash` key capturing every input that can change a shaped
+/// galley or cached block layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct LayoutInputs {
+    pub tag: u8,
+    pub content_hash: u64,
+    pub wrap_width_bits: u32,
+    pub font_family_hash: u64,
+    pub font_size_bits: u32,
+    pub line_height_bits: u32,
+    pub text_color: [u8; 4],
+    pub bg_color: [u8; 4],
+    pub theme: ResolvedTheme,
+    pub zoom_bits: u32,
+    pub pixels_per_point_bits: u32,
+    pub indent_bits: u32,
+    pub marker_width_bits: u32,
+    pub style_flags: u32,
+}
+
+impl LayoutInputs {
+    /// Build a canonical [`LayoutInputs`] key from every layout-affecting input.
+    #[must_use]
+    pub fn from_params(params: LayoutKeyParams<'_>) -> Self {
+        Self {
+            tag: params.tag,
+            content_hash: params.content_hash,
+            wrap_width_bits: canonical_f32_bits(params.wrap_width),
+            font_family_hash: hash_font_family(&params.font.family),
+            font_size_bits: canonical_f32_bits(params.font.size),
+            line_height_bits: canonical_f32_bits(params.line_height),
+            text_color: params.text_color.to_array(),
+            bg_color: params.bg_color.to_array(),
+            theme: params.theme,
+            zoom_bits: canonical_f32_bits(params.zoom),
+            pixels_per_point_bits: canonical_f32_bits(params.pixels_per_point),
+            indent_bits: canonical_f32_bits(params.indent),
+            marker_width_bits: canonical_f32_bits(params.marker_width),
+            style_flags: params.style_flags,
+        }
+    }
+
+    /// Return `true` when every layout context field except `content_hash`
+    /// matches, allowing streaming updates to attempt prefix-galley reuse.
+    #[must_use]
+    pub const fn same_layout_context(&self, other: &Self) -> bool {
+        self.tag == other.tag
+            && self.wrap_width_bits == other.wrap_width_bits
+            && self.font_family_hash == other.font_family_hash
+            && self.font_size_bits == other.font_size_bits
+            && self.line_height_bits == other.line_height_bits
+            && self.text_color[0] == other.text_color[0]
+            && self.text_color[1] == other.text_color[1]
+            && self.text_color[2] == other.text_color[2]
+            && self.text_color[3] == other.text_color[3]
+            && self.bg_color[0] == other.bg_color[0]
+            && self.bg_color[1] == other.bg_color[1]
+            && self.bg_color[2] == other.bg_color[2]
+            && self.bg_color[3] == other.bg_color[3]
+            && self.theme as u8 == other.theme as u8
+            && self.zoom_bits == other.zoom_bits
+            && self.pixels_per_point_bits == other.pixels_per_point_bits
+            && self.indent_bits == other.indent_bits
+            && self.marker_width_bits == other.marker_width_bits
+            && self.style_flags == other.style_flags
+    }
+}
+
+#[must_use]
+fn canonical_f32_bits(value: f32) -> u32 {
+    if value.is_nan() {
+        f32::NAN.to_bits()
+    } else if value == 0.0 {
+        0.0_f32.to_bits()
+    } else {
+        value.to_bits()
+    }
+}
+
+#[must_use]
+fn hash_font_family(family: &FontFamily) -> u64 {
+    let mut h = Fnv64::new();
+    match family {
+        FontFamily::Proportional => h.write_u8(1),
+        FontFamily::Monospace => h.write_u8(2),
+        FontFamily::Name(name) => {
+            h.write_u8(3);
+            h.write_str(name);
+        }
+    }
+    h.finish()
+}
+
+/// One cached text galley plus its optional clickable `https` link spans and
+/// the exact [`LayoutInputs`] used to shape it.
 #[derive(Clone)]
 pub struct CachedTextGalley {
     pub galley: Arc<Galley>,
     pub links: Option<Arc<[LinkSpan]>>,
-    pub key_hash: u64,
+    pub inputs: Option<LayoutInputs>,
 }
 
 impl CachedTextGalley {
@@ -91,16 +258,11 @@ impl CachedTextGalley {
     }
 }
 
-/// Cache key identifying one shaped block at a specific width, zoom, theme,
-/// and expansion state.
+/// Cache key identifying one shaped block by its [`BlockId`] and full [`LayoutInputs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LayoutCacheKey {
     pub block_id: BlockId,
-    pub content_hash: u64,
-    pub width_px: u32,
-    pub zoom_key: u32,
-    pub theme: ResolvedTheme,
-    pub expanded: bool,
+    pub inputs: LayoutInputs,
 }
 
 /// Cached per-block shaped galleys, indexed in deterministic traversal order.
@@ -253,21 +415,23 @@ impl BlockLayoutCache {
     }
 
     /// Return the previous layout for `key.block_id` when only `content_hash`
-    /// changed (same width, zoom, theme, and expansion state), allowing a
-    /// streaming block update to reuse unchanged prefix galleys without
-    /// re-shaping them.
+    /// changed (all other [`LayoutInputs`] match), allowing a streaming block
+    /// update to reuse unchanged prefix galleys without re-shaping them.
     #[must_use]
     pub fn get_for_streaming_reuse(&self, key: &LayoutCacheKey) -> Option<Arc<CachedBlockLayout>> {
         let entry = self.entries.get(&key.block_id)?;
-        if entry.key.width_px == key.width_px
-            && entry.key.zoom_key == key.zoom_key
-            && entry.key.theme == key.theme
-            && entry.key.expanded == key.expanded
-        {
+        if entry.key.inputs.same_layout_context(&key.inputs) {
             Some(Arc::clone(&entry.layout))
         } else {
             None
         }
+    }
+
+    /// Inspect the cached layout for `block_id` without touching LRU counters.
+    #[cfg(test)]
+    #[must_use]
+    pub fn peek(&self, block_id: BlockId) -> Option<Arc<CachedBlockLayout>> {
+        self.entries.get(&block_id).map(|entry| Arc::clone(&entry.layout))
     }
 
     /// Record a cache miss and insert the freshly built layout, replacing any
@@ -356,6 +520,15 @@ pub fn hash_tagged_str(tag: u8, value: &str) -> u64 {
     let mut h = Fnv64::new();
     h.write_u8(tag);
     h.write_str(value);
+    h.finish()
+}
+
+/// Compute a fast, deterministic 64-bit FNV-1a hash of a tagged `u64`.
+#[must_use]
+pub fn hash_tagged_u64(tag: u8, value: u64) -> u64 {
+    let mut h = Fnv64::new();
+    h.write_u8(tag);
+    h.write_u64(value);
     h.finish()
 }
 
