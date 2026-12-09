@@ -46,6 +46,11 @@ pub(crate) struct ClaudeTurn {
     /// turn's stolen suffix + completion footer from the end of this turn
     /// right before its clean replay.
     pub had_orphan_suffix_stripped: bool,
+    /// Whether this turn began on an unhidden ANSI-proved bare local command
+    /// echo (`❯ /model`, `❯ /effort`, `❯ /config`, `❯ /status`, `❯ /rewind`)
+    /// at `TurnBoundary` whose result row was not present (for example cut off
+    /// by a terminal resize repaint).
+    pub is_proved_bare_local_command_echo: bool,
 }
 
 /// Return `true` when `status` is a turn-completion footer (e.g.
@@ -308,6 +313,14 @@ fn matching_suffix_len(cur: &[BlockSignature], earlier: &[BlockSignature]) -> us
     matched
 }
 
+fn is_orphan_bare_local_echo_turn(turn: &ClaudeTurn) -> bool {
+    turn.is_proved_bare_local_command_echo
+        && turn.starts_with_person
+        && !turn.is_boundary
+        && turn.blocks.len() == 1
+        && turn.status.is_none()
+}
+
 fn find_multi_turn_replay(turns: &[ClaudeTurn]) -> Option<std::ops::Range<usize>> {
     let n = turns.len();
     for start in 0..n {
@@ -316,45 +329,54 @@ fn find_multi_turn_replay(turns: &[ClaudeTurn]) -> Option<std::ops::Range<usize>
         }
         let max_len = ((n - start) / 2).min(8);
         for len in (2..=max_len).rev() {
-            let mid = start + len;
-            let prev = &turns[start..mid];
-            let next = &turns[mid..(mid + len)];
-            if prev.iter().any(|t| !t.starts_with_person || t.is_boundary)
-                || next.iter().any(|t| !t.starts_with_person || t.is_boundary)
-            {
-                continue;
-            }
-            let seam_replay = next[0].had_redraw_seam_before;
-            let allow_last_prefix = seam_replay && prev[len - 1].status.is_none();
-            let all_match = (0..len).all(|j| {
-                let allow_prefix = j + 1 == len && allow_last_prefix;
-                let status_ok = statuses_compatible(&prev[j], &next[j])
-                    || (j + 1 == len
-                        && turn_is_strict_subset(&prev[j], &next[j], allow_prefix)
-                        && (next[j].status.is_none()
-                            || is_stale_status_from_earlier(&turns[..start + j], prev[j].status.as_deref())));
-                prev[j].person_text() == next[j].person_text()
-                    && status_ok
-                    && turn_is_subset_or_equal(&prev[j], &next[j], allow_prefix)
-            });
-            if !all_match {
-                continue;
-            }
-            let last_status_unfinished = prev[len - 1].status.is_none()
-                || (!prev[len - 1].has_agent_block()
-                    && is_stale_status_from_earlier(&turns[..start + len - 1], prev[len - 1].status.as_deref()));
-            let last_has_more_blocks =
-                prev[len - 1].normalized_signatures().len() < next[len - 1].normalized_signatures().len();
-            let last_cut_off = last_status_unfinished
-                && ((last_has_more_blocks
-                    && turn_is_subset_or_equal(&prev[len - 1], &next[len - 1], allow_last_prefix))
-                    || next[len - 1].status.as_deref().is_some_and(is_completion_status));
-            let shared_status = (0..len).any(|j| {
-                prev[j].status.as_deref().is_some_and(is_completion_status) && prev[j].status == next[j].status
-            });
-            let orphan_suffix_replay = prev[len - 1].had_orphan_suffix_stripped && prev[len - 1].status.is_none();
-            if last_cut_off || shared_status || orphan_suffix_replay {
-                return Some(start..mid);
+            for skip_orphan in 0..=1usize {
+                let mid = start + len;
+                let next_start = mid + skip_orphan;
+                if next_start + len > n {
+                    continue;
+                }
+                if skip_orphan == 1 && !is_orphan_bare_local_echo_turn(&turns[mid]) {
+                    continue;
+                }
+                let prev = &turns[start..mid];
+                let next = &turns[next_start..(next_start + len)];
+                if prev.iter().any(|t| !t.starts_with_person || t.is_boundary)
+                    || next.iter().any(|t| !t.starts_with_person || t.is_boundary)
+                {
+                    continue;
+                }
+                let seam_replay = next[0].had_redraw_seam_before || skip_orphan == 1;
+                let allow_last_prefix = seam_replay && prev[len - 1].status.is_none();
+                let all_match = (0..len).all(|j| {
+                    let allow_prefix = j + 1 == len && allow_last_prefix;
+                    let status_ok = statuses_compatible(&prev[j], &next[j])
+                        || (j + 1 == len
+                            && turn_is_strict_subset(&prev[j], &next[j], allow_prefix)
+                            && (next[j].status.is_none()
+                                || is_stale_status_from_earlier(&turns[..start + j], prev[j].status.as_deref())));
+                    prev[j].person_text() == next[j].person_text()
+                        && status_ok
+                        && turn_is_subset_or_equal(&prev[j], &next[j], allow_prefix)
+                });
+                if !all_match {
+                    continue;
+                }
+                let last_status_unfinished = prev[len - 1].status.is_none()
+                    || (!prev[len - 1].has_agent_block()
+                        && is_stale_status_from_earlier(&turns[..start + len - 1], prev[len - 1].status.as_deref()));
+                let last_has_more_blocks =
+                    prev[len - 1].normalized_signatures().len() < next[len - 1].normalized_signatures().len();
+                let last_cut_off = last_status_unfinished
+                    && ((last_has_more_blocks
+                        && turn_is_subset_or_equal(&prev[len - 1], &next[len - 1], allow_last_prefix))
+                        || next[len - 1].status.as_deref().is_some_and(is_completion_status));
+                let shared_status = (0..len).any(|j| {
+                    prev[j].status.as_deref().is_some_and(is_completion_status) && prev[j].status == next[j].status
+                });
+                let orphan_suffix_replay = prev[len - 1].had_orphan_suffix_stripped && prev[len - 1].status.is_none();
+                if last_cut_off || shared_status || orphan_suffix_replay {
+                    return Some(start..next_start);
+                }
             }
         }
     }

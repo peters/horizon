@@ -5,6 +5,67 @@
 //! seam, overlay, and model-info rule so nothing inside agent prose, a fenced
 //! code block, a tool header/result, or a person message is ever stripped,
 //! reclassified, or allowed to mutate the model chip or record a redraw seam.
+//!
+//! # Region open and end rules
+//!
+//! Each [`ClaudeLinePosition`] has an explicit open condition and structural
+//! end condition so truncated or unbalanced inputs (such as an unclosed code
+//! fence in prose or truncated Bash/Read output with `… +N lines`) never bleed
+//! across turns:
+//!
+//! - **`LeadingPreamble`**
+//!   - *Opens*: initial state at line 0 of the window.
+//!   - *Ends*: first conversation marker (`●`/`⏺` prose or tool header,
+//!     collapsed tool summary, `✻` turn-end status row, col-0 `❯` prompt or
+//!     local command echo, or `⎿` result hook). Proved startup/partial banners
+//!     and start-screen notices stay in `LeadingPreamble`. Fences never open
+//!     here.
+//! - **`TurnBoundary`**
+//!   - *Opens*: after conversation markers begin, on a `✻` turn-end status row,
+//!     a proved startup/redrawn/partial banner, a proved boundary local command
+//!     echo or muted `  ⎿ \u{00A0}` result hook, an interrupted/rejected tool
+//!     hook (`  ⎿ \u{00A0}Interrupted` / `  ⎿ \u{00A0}User rejected`), or when a
+//!     `PersonMessage` ends.
+//!   - *Ends*: next `PersonMessage`, `AgentProse`, or `ToolCallOrResult`.
+//!     Fences never open here.
+//! - **`AgentProse`**
+//!   - *Opens*: col-0 `● <text>` / `⏺ <text>` that is not a tool header.
+//!   - *Ends*: any structural boundary (`✻` status row, col-0 `●`/`⏺` prose or
+//!     tool header, collapsed tool summary, proved col-0 `❯` person prompt or
+//!     boundary local command echo, proved startup/redrawn/partial banner, or
+//!     proved boundary `  ⎿ \u{00A0}` hook). Code fences may open **only**
+//!     inside `AgentProse`.
+//! - **`CodeFence`**
+//!   - *Opens*: **only** while the active region is `AgentProse`, on a
+//!     Markdown fence opener (`` ``` `` or `~~~`). A fence never opens inside
+//!     `ToolCallOrResult`, `PersonMessage`, `LeadingPreamble`, or
+//!     `TurnBoundary`.
+//!   - *Ends*:
+//!     1. Matching closing fence, returning to `AgentProse`.
+//!     2. Any unconditional structural boundary (`✻` turn-end status row,
+//!        col-0 `●`/`⏺` prose or tool header, col-0 collapsed tool summary, or
+//!        proved col-0 non-local-command `❯` person prompt), no matter what the
+//!        fence contains.
+//!     3. A proved 3-row styled redrawn banner or proved col-0 local command
+//!        echo when no matching closing fence follows within
+//!        [`MAX_FENCED_BANNER_CLOSE_LOOKAHEAD`] lines before the next
+//!        conversation marker (recorded as an overridden fence so incremental
+//!        stability clamps across the lookahead window).
+//! - **`ToolCallOrResult`**
+//!   - *Opens*: col-0 `● ToolName(...)` / `⏺ ToolName(...)` or collapsed tool
+//!     summary (`<Tool> ... (ctrl+o to expand)`).
+//!   - *Ends*: any structural boundary (`✻` status row, col-0 `●`/`⏺` prose or
+//!     next tool header, collapsed tool summary, proved col-0 non-local-command
+//!     `❯` person prompt, proved banner, or `  ⎿ \u{00A0}Interrupted` /
+//!     `  ⎿ \u{00A0}User rejected`). Fences never open here, so truncated tool
+//!     output showing an opening fence or `… +N lines` ends cleanly at the next
+//!     boundary.
+//! - **`PersonMessage`**
+//!   - *Opens*: col-0 non-local-command `❯ <prompt>` (requiring the recorded
+//!     prompt band when ANSI styling is present).
+//!   - *Ends*: blank line or non-continuation line where the prompt background
+//!     band ends (styled), or any structural boundary (`●`/`⏺`, `✻`, collapsed
+//!     tool, col-0 `❯`, border). Fences never open here.
 
 use crate::reader::common::{
     classify_local_command_echo, is_border, parse_status, parse_tool_call, trim_spaces, update_fence,
@@ -14,7 +75,8 @@ use crate::reader::layout::collapsed_tool;
 
 use super::super::is_result_hook;
 use super::banners::{
-    MAX_FENCED_BANNER_CLOSE_LOOKAHEAD, check_fenced_redrawn_claude_banner, is_proved_claude_banner_header,
+    FencedBannerOverride, MAX_FENCED_BANNER_CLOSE_LOOKAHEAD, PartialBannerMatch, check_fenced_redrawn_claude_banner,
+    check_proved_partial_claude_banner, closes_active_fence, is_proved_claude_banner_header,
 };
 use super::local_commands::{
     CLAUDE_LOCAL_HOOK_PREFIX, has_proved_muted_hook_glyph, is_inside_claude_agent_turn,
@@ -93,26 +155,41 @@ impl ClaudeLinePositions {
         let mut active = ActiveRegion::LeadingPreamble;
 
         for idx in 0..len {
-            let trimmed = trim_spaces(&plain_slice[idx]);
+            let plain = &plain_slice[idx];
+            let term = &terminal_slice[idx];
+            let trimmed = trim_spaces(plain);
 
-            // Code fence state takes precedence over every other region,
-            // except when a proved 3-row styled redrawn Claude Code banner
-            // breaks out of an unclosed old-session fence.
-            let fence_before = in_fence;
-            update_fence(&mut in_fence, trimmed);
-            if in_fence != fence_before {
-                if in_fence.is_some() {
-                    fences.push((idx, None));
-                } else if let Some(last) = fences.last_mut() {
-                    last.1 = Some(idx);
-                }
-                positions.push(ClaudeLinePosition::CodeFence);
-                continue;
-            }
             if let Some(active_fence) = in_fence {
-                if !trimmed.is_empty()
+                if closes_active_fence(active_fence, trimmed) {
+                    in_fence = None;
+                    if let Some(last) = fences.last_mut() {
+                        last.1 = Some(idx);
+                    }
+                    positions.push(ClaudeLinePosition::CodeFence);
+                    continue;
+                }
+                if is_unconditional_fence_end_boundary(plain, term, any_ansi) {
+                    in_fence = None;
+                    if let Some(last) = fences.last_mut() {
+                        last.1 = Some(idx);
+                    }
+                    if active != ActiveRegion::LeadingPreamble {
+                        active = ActiveRegion::TurnBoundary;
+                    }
+                } else if !trimmed.is_empty()
                     && let Some(overridden) =
-                        check_fenced_redrawn_claude_banner(plain_slice, terminal_slice, idx, len, active_fence)
+                        check_fenced_redrawn_claude_banner(plain_slice, terminal_slice, idx, len, active_fence).or_else(
+                            || {
+                                check_fenced_local_command_override(
+                                    plain_slice,
+                                    terminal_slice,
+                                    idx,
+                                    len,
+                                    active_fence,
+                                    any_ansi,
+                                )
+                            },
+                        )
                 {
                     if let Some(last) = fences.last_mut() {
                         last.1 = Some(idx);
@@ -128,6 +205,16 @@ impl ClaudeLinePositions {
                         active = ActiveRegion::TurnBoundary;
                     }
                 } else {
+                    positions.push(ClaudeLinePosition::CodeFence);
+                    continue;
+                }
+            } else if active == ActiveRegion::AgentProse {
+                // Fences open only inside AgentProse (never inside
+                // ToolCallOrResult, PersonMessage, LeadingPreamble, or
+                // TurnBoundary).
+                update_fence(&mut in_fence, trimmed);
+                if in_fence.is_some() {
+                    fences.push((idx, None));
                     positions.push(ClaudeLinePosition::CodeFence);
                     continue;
                 }
@@ -240,15 +327,16 @@ fn classify_non_fence_line(
         *active = ActiveRegion::TurnBoundary;
     }
 
-    // Proved Claude Code startup or redrawn banner header sits at
+    // Proved Claude Code startup, redrawn, or partial logo banner sits at
     // LeadingPreamble or TurnBoundary.
-    if is_proved_claude_banner_header(
-        plain,
-        term,
-        plain_slice.get(idx + 1).map(String::as_str),
-        *active == ActiveRegion::LeadingPreamble,
-    ) {
-        if *active != ActiveRegion::LeadingPreamble {
+    let is_leading = *active == ActiveRegion::LeadingPreamble;
+    if is_proved_claude_banner_header(plain, term, plain_slice.get(idx + 1).map(String::as_str), is_leading)
+        || matches!(
+            check_proved_partial_claude_banner(plain_slice, terminal_slice, idx, len, is_leading),
+            PartialBannerMatch::Proved { .. }
+        )
+    {
+        if !is_leading {
             *active = ActiveRegion::TurnBoundary;
         }
         return active.to_position();
@@ -287,6 +375,81 @@ fn classify_non_fence_line(
     active.to_position()
 }
 
+fn is_local_or_session_command(plain: &str) -> bool {
+    let is_session_cmd = plain
+        .strip_prefix("❯ ")
+        .or_else(|| plain.strip_prefix("❯\u{00A0}"))
+        .is_some_and(|rest| matches!(trim_spaces(rest), "/clear" | "/compact" | "/resume"));
+    classify_local_command_echo(plain).is_some() || is_session_cmd
+}
+
+/// Return `true` when `plain` is an unconditional structural boundary that
+/// ends an open code fence regardless of its content: a column-0 `✻` turn-end
+/// status row, column-0 `●`/`⏺` agent prose or tool header, column-0 collapsed
+/// tool summary, or proved column-0 non-local-command `❯` person prompt.
+fn is_unconditional_fence_end_boundary(plain: &str, term: &TerminalLine, any_ansi: bool) -> bool {
+    if parse_status(plain).is_some() {
+        return true;
+    }
+    if !plain.starts_with(' ') && collapsed_tool(plain).is_some() {
+        return true;
+    }
+    if let Some(rest) = plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ ")) {
+        return parse_tool_call(rest).is_some() || !trim_spaces(rest).is_empty();
+    }
+    if starts_with_col0_prompt(plain) && !is_local_or_session_command(plain) {
+        return !any_ansi || is_proved_claude_person_prompt_line(plain, term);
+    }
+    false
+}
+
+/// Check whether a column-0 proved local/session command echo (`❯ /model`,
+/// `❯ /clear`, etc.) breaks out of an unclosed code fence in prose when no
+/// matching closing fence follows within [`MAX_FENCED_BANNER_CLOSE_LOOKAHEAD`]
+/// lines before the next non-local-command structural boundary.
+fn check_fenced_local_command_override(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    idx: usize,
+    body_end: usize,
+    active_fence: (char, usize),
+    any_ansi: bool,
+) -> Option<FencedBannerOverride> {
+    let plain = &plain_slice[idx];
+    let term = &terminal_slice[idx];
+    if !starts_with_col0_prompt(plain) || !is_local_or_session_command(plain) {
+        return None;
+    }
+    if any_ansi && !is_proved_claude_person_prompt_line(plain, term) {
+        return None;
+    }
+    if is_inside_claude_agent_turn(plain_slice, idx + 1, body_end) {
+        return None;
+    }
+    let after_header = idx + 1;
+    let lookahead_end = body_end.min(after_header + MAX_FENCED_BANNER_CLOSE_LOOKAHEAD);
+    for scan in after_header..lookahead_end {
+        let scan_plain = &plain_slice[scan];
+        let scan_trimmed = trim_spaces(scan_plain);
+        if scan_trimmed.is_empty() {
+            continue;
+        }
+        if closes_active_fence(active_fence, scan_trimmed) {
+            return None;
+        }
+        if is_unconditional_fence_end_boundary(scan_plain, &terminal_slice[scan], any_ansi) {
+            return Some(FencedBannerOverride {
+                after_banner: after_header,
+                resolved_at: Some(scan),
+            });
+        }
+    }
+    Some(FencedBannerOverride {
+        after_banner: after_header,
+        resolved_at: None,
+    })
+}
+
 fn classify_col0_prompt_line(
     plain_slice: &[String],
     idx: usize,
@@ -296,12 +459,7 @@ fn classify_col0_prompt_line(
     active: &mut ActiveRegion,
 ) -> ClaudeLinePosition {
     let plain = &plain_slice[idx];
-    let is_session_cmd = plain
-        .strip_prefix("❯ ")
-        .or_else(|| plain.strip_prefix("❯\u{00A0}"))
-        .is_some_and(|rest| matches!(trim_spaces(rest), "/clear" | "/compact" | "/resume"));
-    let is_local_cmd = classify_local_command_echo(plain).is_some() || is_session_cmd;
-    if is_local_cmd {
+    if is_local_or_session_command(plain) {
         if *active == ActiveRegion::ToolCallOrResult {
             return ClaudeLinePosition::ToolCallOrResult;
         }
@@ -367,4 +525,182 @@ fn starts_with_col0_prompt(plain: &str) -> bool {
 
 fn line_has_prompt_bg(term: &TerminalLine, end: usize, prompt_bg: TerminalColor) -> bool {
     all_visible_runs_match(term, 0, end, |run| run.bg == prompt_bg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reader::claude::read_with_stability;
+    use crate::reader::common::trim_right;
+    use crate::reader::input::TerminalLines;
+
+    fn classify_raw(lines: &[&str]) -> (TerminalLines, ClaudeLinePositions) {
+        let owned: Vec<String> = lines.iter().map(|s| (*s).to_owned()).collect();
+        let input = TerminalLines::from_raw_lines(0, &owned);
+        let plain: Vec<String> = input.lines.iter().map(|l| trim_right(&l.text)).collect();
+        let pos = ClaudeLinePositions::classify(&plain, &input.lines, plain.len());
+        (input, pos)
+    }
+
+    const TRUNCATED_REGION_CASES: &[(&str, &[&str])] = &[
+        (
+            "unclosed_fence_in_prose_with_footer",
+            &[
+                "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mShow snippet\x1b[39m",
+                "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Snippet:",
+                "  ```rust",
+                "  fn unclosed() {",
+                "\x1b[38;2;153;153;153m✻ Worked for 2s · done 10:00 AM\x1b[39m",
+            ],
+        ),
+        (
+            "unclosed_fence_in_prose_without_footer",
+            &[
+                "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mShow snippet\x1b[39m",
+                "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Snippet:",
+                "  ```rust",
+                "  fn unclosed_no_footer() {",
+            ],
+        ),
+        (
+            "opening_fence_in_truncated_bash_output",
+            &[
+                "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mRead README\x1b[39m",
+                "\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(cat README.md)",
+                "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39m# Tide pools",
+                "     ```bash",
+                "     cargo build",
+                "     … +20 lines (ctrl+o to expand)",
+                "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Done.",
+                "\x1b[38;2;153;153;153m✻ Worked for 3s · done 10:00 AM\x1b[39m",
+            ],
+        ),
+        (
+            "odd_number_of_fences",
+            &[
+                "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mFirst\x1b[39m",
+                "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m First:",
+                "  ```rust",
+                "  let a = 1;",
+                "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:00 AM\x1b[39m",
+                "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mSecond\x1b[39m",
+                "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Second:",
+                "  ```rust",
+                "  let b = 2;",
+                "  ```",
+                "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:01 AM\x1b[39m",
+            ],
+        ),
+        (
+            "fence_inside_person_message",
+            &[
+                "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mCheck this:\x1b[39m",
+                "\x1b[48;2;55;55;55m  \x1b[38;2;255;255;255m```rust\x1b[39m",
+                "\x1b[48;2;55;55;55m  \x1b[38;2;255;255;255mfn x() {}\x1b[39m",
+                "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Checked.",
+                "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:00 AM\x1b[39m",
+            ],
+        ),
+        (
+            "ellipsis_truncation_marker",
+            &[
+                "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mInspect\x1b[39m",
+                "\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mRead\x1b[0m(README.md)",
+                "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39m~~~md",
+                "     … +15 lines (ctrl+o to expand)",
+                "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Summarized.",
+                "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:00 AM\x1b[39m",
+            ],
+        ),
+    ];
+
+    fn assert_truncated_region_case(name: &str, prefix: &[&str]) {
+        let mut lines: Vec<String> = prefix.iter().map(|s| (*s).to_owned()).collect();
+        let boundary_idx = lines.len();
+        lines
+            .push("\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m".to_owned());
+        lines.push(
+            "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mHaiku 5.5\x1b[39m".to_owned(),
+        );
+        // Add enough subsequent turns so `stable_before_line` must advance
+        // past `boundary_idx` (not stay clamped to the truncated region).
+        for t in 0..30usize {
+            lines.push(String::new());
+            lines.push(format!(
+                "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mFollow up {t}\x1b[39m"
+            ));
+            lines.push(format!("\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Answer {t}."));
+            lines.push(format!(
+                "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:{:02} AM\x1b[39m",
+                t + 10
+            ));
+        }
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (input, pos) = classify_raw(&refs);
+
+        assert_eq!(
+            pos.at(boundary_idx),
+            ClaudeLinePosition::TurnBoundary,
+            "[{name}] /model echo must classify as TurnBoundary"
+        );
+        assert_eq!(
+            pos.at(boundary_idx + 1),
+            ClaudeLinePosition::TurnBoundary,
+            "[{name}] /model result must classify as TurnBoundary"
+        );
+        assert_eq!(
+            pos.at(boundary_idx + 3),
+            ClaudeLinePosition::PersonMessage,
+            "[{name}] next person turn must classify as PersonMessage"
+        );
+        assert_eq!(
+            pos.at(boundary_idx + 4),
+            ClaudeLinePosition::AgentProse,
+            "[{name}] next agent answer must classify as AgentProse"
+        );
+        assert_eq!(
+            pos.open_fence_start_before(lines.len()),
+            None,
+            "[{name}] no fence may remain open after subsequent turns"
+        );
+        assert_eq!(
+            pos.overridden_fence_start_before(lines.len()),
+            None,
+            "[{name}] overridden fence lookahead must resolve once subsequent turns follow"
+        );
+
+        let (_, stability) = read_with_stability(&input);
+        assert!(
+            !stability.has_open_fence,
+            "[{name}] reader stability must not report has_open_fence"
+        );
+        assert!(
+            stability.stable_before_line.is_some_and(|s| s > boundary_idx as u64),
+            "[{name}] stable_before_line {:?} stayed clamped at or before {boundary_idx}",
+            stability.stable_before_line
+        );
+    }
+
+    #[test]
+    fn truncated_and_unbalanced_regions_classify_next_turn_and_report_sane_stability() {
+        for &(name, prefix) in TRUNCATED_REGION_CASES {
+            assert_truncated_region_case(name, prefix);
+        }
+
+        // Tool result with an opening fence ending directly at the window edge
+        // must never open a fence or report `has_open_fence`.
+        let (edge_input, edge_pos) = classify_raw(&[
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mShow README\x1b[39m",
+            "\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(cat README.md)",
+            "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39m# Tide pools",
+            "     ```bash",
+            "     cargo build",
+            "     … +20 lines (ctrl+o to expand)",
+        ]);
+        assert_eq!(edge_pos.at(3), ClaudeLinePosition::ToolCallOrResult);
+        assert_eq!(edge_pos.at(5), ClaudeLinePosition::ToolCallOrResult);
+        assert_eq!(edge_pos.open_fence_start_before(6), None);
+        let (_, edge_stability) = read_with_stability(&edge_input);
+        assert!(!edge_stability.has_open_fence);
+    }
 }

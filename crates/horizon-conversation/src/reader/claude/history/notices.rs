@@ -255,6 +255,39 @@ fn scan_known_banner_notices_end(
     last_matched
 }
 
+/// Advance past blank lines and proved known start-screen notices starting at
+/// `start_idx` without consulting [`ClaudeLinePositions`].
+///
+/// Used by partial-banner proof (which runs during line-position classification
+/// to verify that a mid-body partial banner tail is followed only by proved
+/// start-screen notices before a proved column-0 `❯ ` person prompt).
+pub(super) fn scan_known_notices_without_positions(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    mut idx: usize,
+    body_end: usize,
+) -> usize {
+    let limit = body_end.min(idx + MAX_GENERIC_BANNER_NOTICE_SCAN_LINES + 8);
+    let mut last_matched = idx;
+    while idx < limit {
+        let plain = &plain_slice[idx];
+        let trimmed = trim_spaces(plain);
+        if trimmed.is_empty() {
+            idx += 1;
+            continue;
+        }
+        if is_notice_section_stop(plain, &terminal_slice[idx]) {
+            break;
+        }
+        let Some(next_idx) = match_known_notice(plain_slice, terminal_slice, idx, body_end) else {
+            break;
+        };
+        idx = next_idx;
+        last_matched = idx;
+    }
+    last_matched
+}
+
 fn is_ansi_proved_start_notice_entry(
     plain_slice: &[String],
     terminal_slice: &[TerminalLine],
@@ -440,7 +473,9 @@ fn is_proved_auto_mode_notice_start(plain: &str, terminal_line: &TerminalLine) -
     let Some(glyph_run) = run_at_byte(terminal_line, 0) else {
         return false;
     };
-    if !is_muted_fg(glyph_run.fg, glyph_run.attributes) {
+    if glyph_run.bg != TerminalColor::DefaultBackground
+        || (glyph_run.fg != TerminalColor::DefaultForeground && !is_muted_fg(glyph_run.fg, glyph_run.attributes))
+    {
         return false;
     }
     all_visible_runs_match(terminal_line, "∷ ".len(), plain.len(), |run| {

@@ -269,6 +269,7 @@ struct ClaudeParserState {
     saw_marker: bool,
     skip_compacted_saved_path: bool,
     pending_redraw_seam: bool,
+    active_is_bare_local_echo: bool,
 }
 
 struct ClaudeBodyCtx<'a> {
@@ -289,6 +290,7 @@ impl ClaudeParserState {
             saw_marker: false,
             skip_compacted_saved_path: false,
             pending_redraw_seam: false,
+            active_is_bare_local_echo: false,
         }
     }
 
@@ -312,6 +314,7 @@ impl ClaudeParserState {
             });
         if starts_new_turn {
             let had_redraw_seam_before = std::mem::take(&mut self.pending_redraw_seam);
+            let is_proved_bare_local_command_echo = is_person && std::mem::take(&mut self.active_is_bare_local_echo);
             self.turns.push(ClaudeTurn {
                 blocks: vec![block],
                 status: None,
@@ -319,8 +322,10 @@ impl ClaudeParserState {
                 is_boundary,
                 had_redraw_seam_before,
                 had_orphan_suffix_stripped: false,
+                is_proved_bare_local_command_echo,
             });
         } else if let Some(last) = self.turns.last_mut() {
+            self.active_is_bare_local_echo = false;
             last.blocks.push(block);
         }
     }
@@ -426,6 +431,7 @@ impl ClaudeParserState {
         let line_for_para = if on_answer.is_none() { Some(terminal_line) } else { None };
         match marker {
             ClaudeMarker::Person(text) => {
+                self.active_is_bare_local_echo = ctx.prepass.is_orphan_bare_local_command_echo(idx);
                 self.start_prose(true, &text, idx, line_for_para, ctx);
             }
             ClaudeMarker::Agent(text)

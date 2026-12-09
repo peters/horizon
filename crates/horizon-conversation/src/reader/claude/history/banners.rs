@@ -31,17 +31,23 @@
 //! proved banner so banner/notice stripping (see [`super::notices`]), `/clear`,
 //! `/compact`, and `model_info` all consult the same position classification.
 
-use crate::reader::common::{classify_local_command_echo, is_banner_line, parse_status, trim_spaces};
+use crate::reader::common::{LocalCommandEcho, classify_local_command_echo, is_banner_line, parse_status, trim_spaces};
 use crate::reader::input::{TerminalColor, TerminalLine};
 use crate::reader::layout::collapsed_tool;
 
-use super::local_commands::{hide_proved_claude_local_command_echoes, strip_orphaned_local_command_results};
+use super::local_commands::{
+    hide_proved_claude_local_command_echoes, is_proved_claude_local_command_echo, is_proved_claude_person_prompt_line,
+    strip_orphaned_local_command_results,
+};
 use super::notices::{
-    StandaloneNoticeOutcome, is_proved_compacted_notice_line, strip_banner_notices, strip_compact_echoes,
-    try_strip_standalone_start_notices,
+    StandaloneNoticeOutcome, is_proved_compacted_notice_line, scan_known_notices_without_positions,
+    strip_banner_notices, strip_compact_echoes, try_strip_standalone_start_notices,
 };
 use super::position::{ClaudeLinePosition, ClaudeLinePositions};
-use super::{is_block_drawing_char, leading_spaces, run_at_byte, starts_with_col0_claude_marker};
+use super::{
+    all_visible_runs_match, is_block_drawing_char, is_muted_fg, leading_spaces, run_at_byte,
+    starts_with_col0_claude_marker,
+};
 
 /// Label emitted for a `/clear` session boundary divider.
 pub(crate) const CONVERSATION_CLEARED_LABEL: &str = "Conversation cleared";
@@ -73,6 +79,11 @@ pub(crate) struct ClaudeHistoryPrepass {
     /// ANSI-proved model/effort confirmation with no paired local command above
     /// it and with prior conversation content in the window) was cleared.
     pub orphaned_local_command_results: Vec<usize>,
+    /// Line indices of unhidden ANSI-proved bare local command echo rows
+    /// (`❯ /model`, `❯ /effort`, `❯ /config`, `❯ /status`, `❯ /rewind`) at
+    /// `TurnBoundary` whose result row was not present (for example cut off by
+    /// a terminal resize repaint).
+    pub orphan_bare_local_command_echoes: Vec<usize>,
     /// Line index of a `❯ /compact` command echo whose `⎿ Compacted...`
     /// result should become a divider (only when no `∷ Conversation compacted`
     /// notice already appeared in the window).
@@ -125,11 +136,25 @@ impl ClaudeHistoryPrepass {
     pub(crate) fn is_orphaned_local_command_result(&self, idx: usize) -> bool {
         self.orphaned_local_command_results.binary_search(&idx).is_ok()
     }
+
+    #[must_use]
+    pub(crate) fn is_orphan_bare_local_command_echo(&self, idx: usize) -> bool {
+        self.orphan_bare_local_command_echoes.binary_search(&idx).is_ok()
+    }
 }
 
 pub(super) struct FencedBannerOverride {
     pub after_banner: usize,
     pub resolved_at: Option<usize>,
+}
+
+/// Result of checking whether `plain_slice[idx..]` begins a proved partial
+/// Claude Code 3-row logo banner (row 1 + row 2, or row 2 alone).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PartialBannerMatch {
+    None,
+    PendingAtTail,
+    Proved { banner_end: usize },
 }
 
 struct BannerStripResult {
@@ -217,11 +242,23 @@ pub(crate) fn preprocess_claude_history(
         first_non_empty_before_echo_hide,
     );
 
+    let orphan_bare_local_command_echoes: Vec<usize> = (start..body_end)
+        .filter(|&idx| {
+            positions.is_turn_boundary(idx)
+                && !plain_slice[idx].is_empty()
+                && matches!(
+                    is_proved_claude_local_command_echo(&plain_slice[idx], &terminal_slice[idx]),
+                    Some(LocalCommandEcho::BareOverlay)
+                )
+        })
+        .collect();
+
     ClaudeHistoryPrepass {
         clear_divider_idx,
         compacted_divider_indices,
         redrawn_banner_starts,
         orphaned_local_command_results,
+        orphan_bare_local_command_echoes,
         fallback_compact_divider_idx,
         open_fence_start,
         overridden_fence_start,
@@ -249,7 +286,19 @@ fn strip_claude_banners_and_notices(
     while idx < body_end {
         let pos = positions.at(idx);
         let trimmed = trim_spaces(&plain_slice[idx]);
-        if trimmed.is_empty() || !positions.is_boundary_or_preamble(idx) {
+        if trimmed.is_empty() {
+            idx += 1;
+            continue;
+        }
+        if !positions.is_boundary_or_preamble(idx) {
+            if matches!(
+                pos,
+                ClaudeLinePosition::AgentProse | ClaudeLinePosition::ToolCallOrResult
+            ) && check_proved_partial_claude_banner(plain_slice, terminal_slice, idx, body_end, false)
+                == PartialBannerMatch::PendingAtTail
+            {
+                pending_start_notice_start = Some(pending_start_notice_start.map_or(idx, |cur| cur.min(idx)));
+            }
             idx += 1;
             continue;
         }
@@ -273,6 +322,29 @@ fn strip_claude_banners_and_notices(
             }
             idx = next_idx;
             continue;
+        }
+
+        match check_proved_partial_claude_banner(plain_slice, terminal_slice, idx, body_end, is_leading_preamble) {
+            PartialBannerMatch::Proved { banner_end } => {
+                for line in &mut plain_slice[idx..banner_end] {
+                    line.clear();
+                }
+                let next_idx = strip_banner_notices(plain_slice, terminal_slice, positions, banner_end, body_end);
+                if !is_leading_preamble {
+                    redrawn_banner_starts.push(idx);
+                }
+                let mark = next_idx.saturating_sub(1);
+                if mark < body_end {
+                    banner_notice_end[mark] = true;
+                    last_banner_span = Some((idx, mark));
+                }
+                idx = next_idx;
+                continue;
+            }
+            PartialBannerMatch::PendingAtTail => {
+                pending_start_notice_start = Some(pending_start_notice_start.map_or(idx, |cur| cur.min(idx)));
+            }
+            PartialBannerMatch::None => {}
         }
 
         match try_strip_standalone_start_notices(plain_slice, terminal_slice, positions, idx, body_end) {
@@ -441,9 +513,92 @@ fn contains_claude_code_version(trimmed: &str) -> bool {
         .any(|window| window[..NEEDLE.len()].eq_ignore_ascii_case(NEEDLE) && window[NEEDLE.len()].is_ascii_digit())
 }
 
-fn closes_active_fence((fence_ch, fence_len): (char, usize), trimmed: &str) -> bool {
+pub(super) fn closes_active_fence((fence_ch, fence_len): (char, usize), trimmed: &str) -> bool {
     let count = trimmed.bytes().take_while(|&b| b == fence_ch as u8).count();
     count >= fence_len && trim_spaces(&trimmed[count..]).is_empty()
+}
+
+/// Check whether `plain_slice[idx..]` begins a proved partial Claude Code
+/// 3-row logo banner tail:
+/// - Row 1 (`▝▜██████▀  <model> · <plan>`) immediately followed by Row 2, or
+/// - Row 2 (` ▝▝   ▝▝   <path>`) with recorded non-default fg on both `▝▝`
+///   glyph pairs and muted path text starting with `/` or `~`.
+///
+/// Outside `LeadingPreamble`, the partial banner tail must be followed (after
+/// optional blank lines and proved start-screen notices) by a proved column-0
+/// `❯ ` person prompt row. If only blanks/notices follow through `body_end`,
+/// returns [`PartialBannerMatch::PendingAtTail`] so incremental stability clamps
+/// to `idx`.
+pub(super) fn check_proved_partial_claude_banner(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    idx: usize,
+    body_end: usize,
+    is_leading_preamble: bool,
+) -> PartialBannerMatch {
+    if idx >= body_end {
+        return PartialBannerMatch::None;
+    }
+    let banner_end = if is_proved_claude_banner_row_1(&plain_slice[idx], &terminal_slice[idx]) {
+        if idx + 1 >= body_end {
+            return PartialBannerMatch::PendingAtTail;
+        }
+        if !is_proved_claude_banner_row_2(&plain_slice[idx + 1], &terminal_slice[idx + 1]) {
+            return PartialBannerMatch::None;
+        }
+        idx + 2
+    } else if is_proved_claude_banner_row_2(&plain_slice[idx], &terminal_slice[idx]) {
+        idx + 1
+    } else {
+        return PartialBannerMatch::None;
+    };
+
+    if is_leading_preamble {
+        return PartialBannerMatch::Proved { banner_end };
+    }
+
+    let notices_end = scan_known_notices_without_positions(plain_slice, terminal_slice, banner_end, body_end);
+    let next_non_empty = (notices_end..body_end).find(|&j| !trim_spaces(&plain_slice[j]).is_empty());
+    let Some(next_idx) = next_non_empty else {
+        return PartialBannerMatch::PendingAtTail;
+    };
+    if is_proved_claude_person_prompt_line(&plain_slice[next_idx], &terminal_slice[next_idx]) {
+        PartialBannerMatch::Proved { banner_end }
+    } else {
+        PartialBannerMatch::None
+    }
+}
+
+fn is_proved_claude_banner_row_1(plain: &str, terminal_line: &TerminalLine) -> bool {
+    if leading_spaces(plain) != 0 || !plain.starts_with("▝▜") || !is_styled_logo_row(plain, terminal_line) {
+        return false;
+    }
+    plain.contains(" · ")
+}
+
+fn is_proved_claude_banner_row_2(plain: &str, terminal_line: &TerminalLine) -> bool {
+    const PREFIX: &str = " ▝▝   ▝▝  ";
+    const SECOND_GLYPH_OFFSET: usize = " ▝▝   ".len();
+    if !terminal_line.has_ansi() || !plain.starts_with(PREFIX) {
+        return false;
+    }
+    let first_ok = run_at_byte(terminal_line, 1)
+        .is_some_and(|run| run.fg != TerminalColor::DefaultForeground && run.bg == TerminalColor::DefaultBackground);
+    let second_ok = run_at_byte(terminal_line, SECOND_GLYPH_OFFSET)
+        .is_some_and(|run| run.fg != TerminalColor::DefaultForeground && run.bg == TerminalColor::DefaultBackground);
+    if !first_ok || !second_ok {
+        return false;
+    }
+    let after_prefix = &plain[PREFIX.len()..];
+    let extra_spaces = leading_spaces(after_prefix);
+    let path_start = PREFIX.len() + extra_spaces;
+    let path = trim_spaces(&plain[path_start..]);
+    if !(path.starts_with('/') || path.starts_with('~')) {
+        return false;
+    }
+    all_visible_runs_match(terminal_line, path_start, plain.len(), |run| {
+        is_muted_fg(run.fg, run.attributes) && run.bg == TerminalColor::DefaultBackground
+    })
 }
 
 fn is_non_clear_conversation_marker(plain: &str, terminal_line: &TerminalLine) -> bool {
