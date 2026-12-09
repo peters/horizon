@@ -59,6 +59,16 @@ pub struct PermissionPromptOption {
     pub is_default: bool,
 }
 
+/// One named key-value field attached to a structured [`PermissionPrompt`]
+/// (for example `url` and `prompt` on a web-fetch approval card).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionPromptField {
+    /// Short field label (for example `"url"` or `"prompt"`).
+    pub label: String,
+    /// Field value shown beside or below the label.
+    pub value: String,
+}
+
 /// Typed permission or approval prompt waiting for a person's decision.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PermissionPrompt {
@@ -72,7 +82,10 @@ pub struct PermissionPrompt {
     /// Optional agent-supplied description shown outside the command block in prose style.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Optional command or diff preview shown as a code block.
+    /// Structured key-value fields (for example `url` and `prompt` on a fetch card).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<PermissionPromptField>,
+    /// Optional command, diff, or plan preview.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<PermissionPromptCode>,
     /// Selectable options with their keys and exact terminal bytes.

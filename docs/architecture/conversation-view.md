@@ -105,11 +105,15 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   window edges and have at most 2 spaces at the start.
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
   prompts, `●` or `⏺` background notices, and footer hint lines when no block
-  is active. It parses both multi-question tab bars and single-question
-  `Ask · <topic>` headers (including `Type something else`) into typed question
-  cards without leaking the topic into the person bubble. `OpenCode` and Kilo
-  Code drop `▣` turn footers and `+ Thought` lines outside fenced code blocks
-  when indented at most 5 spaces.
+  is active. It parses both multi-question tab bars with check boxes and
+  single-question `Ask · <topic>` headers (including `Type something else`)
+  into typed question cards without leaking the topic into the person bubble.
+  When Claude Code shows its multi-question `Ask <tabs> Submit` tab bar above a
+  form with a `←/→ to switch` footer, the reader keeps the tab bar out of the
+  person bubble and shows a read-only fallback card with **Open terminal view**
+  until recordings prove every tab-advance and submit byte sequence. `OpenCode`
+  and Kilo Code drop `▣` turn footers and `+ Thought` lines outside fenced code
+  blocks when indented at most 5 spaces.
 - **Shared chrome.** All families skip startup banners at the top and remove
   embedded boxed banners outside fenced code blocks, model/effort and dismissed
   overlay command echoes with their `⎿` result lines, and embedded prompt menus.
@@ -217,6 +221,9 @@ The conversation view has a text field below the conversation.
 - While the agent works, the send button is a stop button. It sends the
   interrupt key of the agent.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
+  When a permission prompt, question card, or agent menu is open, plain `Esc`
+  always goes to the agent to cancel or close it while keeping any draft text
+  in the field.
 - While the composer of a focused agent panel has focus and the Horizon window
   is focused, Horizon reports the panel terminal as focused once on focus
   entry and emits zero repeated `ESC[O` / `ESC[I` focus bytes across frames.
@@ -225,11 +232,18 @@ The conversation view has a text field below the conversation.
   full command or diff (with control and bidi characters escaped), any agent
   description outside the command block in prose style (including descriptions
   printed above dashed separator rules in Claude Code, with the dashed rules
-  dropped), the option buttons and their keys (`1`, `2`, `3`), and an **Open
-  terminal view** button when the content is cut or the prompt form is unknown.
-  Monospace text in the prompt card, code blocks, inline code, tool output, and
-  embed labels uses one shared painter (`mono_text`) that keeps thin `-` and `_`
-  glyphs visible below zoom 1.0.
+  and right-aligned header key hints dropped), structured `key: value` fields
+  (such as `url` and `prompt` on WebFetch) rendered as fields instead of a
+  monospace box, plan approvals (`Ready to code?` / `Here is Claude's plan:`)
+  rendered as wrapped Markdown prose under **Plan approval**, the option
+  buttons and their keys (`1`, `2`, `3`), and an **Open terminal view** button
+  when the content is cut or the prompt form is unknown. In edit approval diff
+  boxes, only lines with a `+` or `-` marker in the diff marker column (column
+  0 in unified diffs, or one space after the line number in numbered diffs) get
+  addition or removal color, so unchanged lines whose text starts with `-` or
+  `+` stay neutral. Monospace text in the prompt card, code blocks, inline
+  code, tool output, and embed labels uses one shared painter (`mono_text`)
+  that keeps thin `-` and `_` glyphs visible below zoom 1.0.
 
 #### Composer PTY write table
 

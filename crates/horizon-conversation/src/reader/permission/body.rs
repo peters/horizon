@@ -1,8 +1,55 @@
 //! Body, command, diff, and dashed-rule extraction helpers for permission prompts.
 
-use crate::model::{DocumentLimits, PermissionPromptCode};
+use crate::model::{DocumentLimits, PermissionPromptCode, PermissionPromptField};
 use crate::reader::common::trim_spaces;
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine, clamp_utf8};
+
+/// Strip a right-aligned key-hint suffix (such as `ctrl+x r to report unwanted prompt`)
+/// from a permission prompt header line when separated by at least 4 spaces.
+pub(super) fn strip_right_aligned_key_hint(line: &str) -> String {
+    let trimmed = trim_spaces(line);
+    if let Some((left, right)) = split_right_aligned_hint(trimmed)
+        && is_header_key_hint(right)
+    {
+        return trim_spaces(left).to_owned();
+    }
+    trimmed.to_owned()
+}
+
+fn split_right_aligned_hint(trimmed: &str) -> Option<(&str, &str)> {
+    let bytes = trimmed.as_bytes();
+    let mut idx = bytes.len();
+    // Walk backward past the trailing hint to find a run of >= 4 spaces.
+    while idx > 0 {
+        if bytes[idx - 1] == b' ' {
+            let run_end = idx;
+            while idx > 0 && bytes[idx - 1] == b' ' {
+                idx -= 1;
+            }
+            if run_end - idx >= 4 {
+                let left = &trimmed[..idx];
+                let right = &trimmed[run_end..];
+                if !left.trim().is_empty() && !right.trim().is_empty() {
+                    return Some((left, right));
+                }
+            }
+        } else {
+            idx -= 1;
+        }
+    }
+    None
+}
+
+fn is_header_key_hint(text: &str) -> bool {
+    let lower = trim_spaces(text).to_lowercase();
+    let has_key_prefix = lower.starts_with("ctrl+")
+        || lower.starts_with("ctrl-")
+        || lower.starts_with("shift+tab ")
+        || lower.starts_with("esc ")
+        || lower.starts_with("tab ")
+        || lower.starts_with("enter ");
+    has_key_prefix && lower.contains(" to ")
+}
 
 pub(super) fn extract_command_target_and_description(
     pairs: &[(&str, &TerminalLine)],
@@ -20,7 +67,7 @@ pub(super) fn extract_command_target_and_description(
         return (None, Vec::new(), None);
     }
 
-    let first = trim_spaces(trimmed[0].0);
+    let first = strip_right_aligned_key_hint(trimmed[0].0);
     let first_lower = first.to_lowercase();
     let (target, body_slice) =
         if first_lower == "bash command" || first_lower == "run command" || first_lower == "shell command" {
@@ -28,7 +75,7 @@ pub(super) fn extract_command_target_and_description(
                 .iter()
                 .position(|(l, _)| !l.trim().is_empty())
                 .unwrap_or(trimmed.len() - 1);
-            (Some(first.to_owned()), &trimmed[(1 + skip)..])
+            (Some(first), &trimmed[(1 + skip)..])
         } else {
             (Some("Bash".to_owned()), trimmed)
         };
@@ -231,19 +278,18 @@ pub(super) fn extract_edit_target_and_diff(lines: &[&str]) -> (Option<String>, V
     let mut diff_start = 0usize;
 
     for (idx, line) in trimmed.iter().enumerate() {
-        let t = trim_spaces(line);
-        let lower = t.to_lowercase();
-        if t.is_empty()
+        let header_clean = strip_right_aligned_key_hint(line);
+        let lower = header_clean.to_lowercase();
+        if header_clean.is_empty()
             || is_dashed_rule(line)
-            || lower == "edit file"
-            || lower == "create file"
-            || lower == "write file"
+            || (target.is_none() && (lower == "edit file" || lower == "create file" || lower == "write file"))
         {
             diff_start = idx + 1;
             continue;
         }
-        if target.is_none() && !looks_like_diff_line(t) {
-            target = Some(t.to_owned());
+        let raw_trimmed = trim_spaces(line);
+        if target.is_none() && !looks_like_diff_line(raw_trimmed) {
+            target = Some(raw_trimmed.to_owned());
             diff_start = idx + 1;
             continue;
         }
@@ -272,6 +318,252 @@ pub(super) fn trim_outer_blank_lines(lines: &[&str]) -> Vec<String> {
         .rposition(|l| !l.trim().is_empty())
         .map_or(start, |idx| idx + 1);
     lines[start..end].iter().map(|s| (*s).to_owned()).collect()
+}
+
+/// Extract a Claude Code plan approval body as wrapped Markdown lines.
+///
+/// Reconstructs headings (`#`, `##`) and inline code spans from Claude Code's
+/// SGR styles when present, and preserves literal Markdown when unstyled.
+pub(super) fn extract_plan_markdown(pairs: &[(&str, &TerminalLine)]) -> Vec<String> {
+    let plan_slice = if let Some(first_rule) = pairs.iter().position(|(l, _)| is_dashed_rule(l)) {
+        let last_rule = pairs.iter().rposition(|(l, _)| is_dashed_rule(l)).unwrap_or(first_rule);
+        if first_rule < last_rule {
+            &pairs[(first_rule + 1)..last_rule]
+        } else if pairs[(first_rule + 1)..].iter().any(|(l, _)| !l.trim().is_empty()) {
+            &pairs[(first_rule + 1)..]
+        } else {
+            &pairs[..first_rule]
+        }
+    } else {
+        let skip = pairs
+            .iter()
+            .position(|(l, _)| {
+                let lower = trim_spaces(l).to_lowercase();
+                !lower.is_empty() && lower != "ready to code?" && !lower.starts_with("here is claude's plan")
+            })
+            .unwrap_or(pairs.len());
+        &pairs[skip..]
+    };
+
+    let start = plan_slice
+        .iter()
+        .position(|(l, _)| !l.trim().is_empty())
+        .unwrap_or(plan_slice.len());
+    let end = plan_slice
+        .iter()
+        .rposition(|(l, _)| !l.trim().is_empty())
+        .map_or(start, |i| i + 1);
+    let trimmed = &plan_slice[start..end];
+
+    let mut out: Vec<String> = Vec::new();
+    for &(plain, term) in trimmed {
+        if plain.trim().is_empty() {
+            if out.last().is_some_and(|l| !l.is_empty()) {
+                out.push(String::new());
+            }
+            continue;
+        }
+        let leading_spaces = plain.bytes().take_while(|&b| b == b' ').count();
+        let formatted = format_plan_line(plain, term);
+        let is_list_item = starts_with_list_marker(&formatted);
+        let is_heading = formatted.starts_with('#');
+        if leading_spaces >= 3
+            && !is_list_item
+            && !is_heading
+            && let Some(prev) = out.last_mut()
+            && !prev.is_empty()
+            && !prev.starts_with('#')
+        {
+            prev.push(' ');
+            prev.push_str(formatted.trim_start());
+        } else {
+            out.push(formatted);
+        }
+    }
+    out
+}
+
+fn format_plan_line(plain: &str, term: &TerminalLine) -> String {
+    let trimmed = trim_spaces(plain);
+    if !term.has_ansi() {
+        return trimmed.to_owned();
+    }
+    let mut all_bold = true;
+    let mut any_underline = false;
+    let mut saw_visible = false;
+    for run in &term.runs {
+        let Some(slice) = term.text.get(run.start..run.end) else {
+            continue;
+        };
+        if slice.trim().is_empty() {
+            continue;
+        }
+        saw_visible = true;
+        if !run.attributes.contains(CellAttributes::BOLD) {
+            all_bold = false;
+        }
+        if run.attributes.contains(CellAttributes::UNDERLINE) {
+            any_underline = true;
+        }
+    }
+    if saw_visible && all_bold && !starts_with_list_marker(trimmed) {
+        if any_underline {
+            return format!("# {trimmed}");
+        }
+        if trimmed.len() <= 80 {
+            return format!("## {trimmed}");
+        }
+    }
+
+    // Reconstruct inline code spans from Claude Code's lavender-blue inline-code
+    // SGR color (`rgb(177, 185, 249)`), merging adjacent code tokens separated
+    // by single spaces into one backtick span.
+    let mut out = String::with_capacity(trimmed.len() + 16);
+    let mut in_code = false;
+    let mut pending_spaces = String::new();
+    for run in &term.runs {
+        let Some(slice) = term.text.get(run.start..run.end) else {
+            continue;
+        };
+        let is_code_color = matches!(run.fg, TerminalColor::Rgb(177, 185, 249));
+        if slice.trim().is_empty() {
+            if !out.is_empty() || in_code {
+                pending_spaces.push_str(slice);
+            }
+            continue;
+        }
+        if is_code_color {
+            if !in_code {
+                out.push_str(&pending_spaces);
+                pending_spaces.clear();
+                out.push('`');
+                in_code = true;
+            } else if !pending_spaces.is_empty() {
+                out.push_str(&pending_spaces);
+                pending_spaces.clear();
+            }
+            out.push_str(slice);
+        } else {
+            if in_code {
+                out.push('`');
+                in_code = false;
+            }
+            if !out.is_empty() {
+                out.push_str(&pending_spaces);
+            }
+            pending_spaces.clear();
+            out.push_str(slice);
+        }
+    }
+    if in_code {
+        out.push('`');
+    }
+    trim_spaces(&out).to_owned()
+}
+
+fn starts_with_list_marker(trimmed: &str) -> bool {
+    if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+        return true;
+    }
+    let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0 && trimmed[digits..].starts_with(". ")
+}
+
+/// Extract target, prose description, structured fields (for the proved
+/// Claude Code `WebFetch` / `Fetch` form only), and verbatim fallback code
+/// lines from a Claude Code tool permission prompt.
+pub(super) fn extract_tool_target_description_and_payload(
+    title_lower: &str,
+    pairs: &[(&str, &TerminalLine)],
+) -> (Option<String>, Option<String>, Vec<PermissionPromptField>, Vec<String>) {
+    let start = pairs
+        .iter()
+        .position(|(l, _)| !l.trim().is_empty())
+        .unwrap_or(pairs.len());
+    let end = pairs
+        .iter()
+        .rposition(|(l, _)| !l.trim().is_empty())
+        .map_or(start, |i| i + 1);
+    let trimmed = &pairs[start..end];
+    if trimmed.is_empty() {
+        return (None, None, Vec::new(), Vec::new());
+    }
+
+    let first_clean = strip_right_aligned_key_hint(trimmed[0].0);
+    let target = (!first_clean.is_empty()).then_some(first_clean);
+    let rest = &trimmed[1..];
+
+    let is_webfetch_form = target
+        .as_deref()
+        .is_some_and(|t| t.eq_ignore_ascii_case("fetch") || t.eq_ignore_ascii_case("webfetch"))
+        && title_lower.starts_with("do you want to allow ")
+        && title_lower.contains("fetch")
+        && title_lower.ends_with('?');
+
+    if let Some(first_rule) = rest.iter().position(|(l, _)| is_dashed_rule(l)) {
+        let last_rule = rest.iter().rposition(|(l, _)| is_dashed_rule(l)).unwrap_or(first_rule);
+        let trailing_non_empty = rest[(last_rule + 1)..].iter().any(|(l, _)| !l.trim().is_empty());
+        if first_rule < last_rule && !trailing_non_empty {
+            let description = join_description_lines(&rest[..first_rule]);
+            let payload = &rest[(first_rule + 1)..last_rule];
+            if is_webfetch_form && let Some(fields) = parse_webfetch_fields(payload) {
+                return (target, description, fields, Vec::new());
+            }
+            let code_lines = clean_command_lines(payload);
+            return (target, description, Vec::new(), code_lines);
+        }
+    }
+
+    let rest_refs: Vec<&str> = rest.iter().map(|(l, _)| *l).collect();
+    let code_lines = strip_outer_dashed_rules(&rest_refs);
+    (target, None, Vec::new(), code_lines)
+}
+
+fn parse_webfetch_fields(slice: &[(&str, &TerminalLine)]) -> Option<Vec<PermissionPromptField>> {
+    let mut fields: Vec<PermissionPromptField> = Vec::new();
+    for &(line, _) in slice {
+        let t = trim_spaces(line);
+        if t.is_empty() {
+            continue;
+        }
+        let leading_spaces = line.bytes().take_while(|&b| b == b' ').count();
+        if leading_spaces <= 1
+            && let Some((label, value)) = split_webfetch_field_line(t)
+        {
+            if fields.len() >= DocumentLimits::MAX_PERMISSION_FIELDS {
+                break;
+            }
+            fields.push(PermissionPromptField {
+                label: clamp_utf8(label, DocumentLimits::MAX_ASSET_REF_BYTES).to_owned(),
+                value: clamp_utf8(value, DocumentLimits::MAX_TEXT_BYTES).to_owned(),
+            });
+        } else if leading_spaces >= 2
+            && let Some(last) = fields.last_mut()
+        {
+            if !last.value.is_empty() && last.value.len() + 1 < DocumentLimits::MAX_TEXT_BYTES {
+                last.value.push(' ');
+            }
+            let remaining = DocumentLimits::MAX_TEXT_BYTES.saturating_sub(last.value.len());
+            last.value.push_str(clamp_utf8(t, remaining));
+        } else {
+            return None;
+        }
+    }
+    let has_url = fields.iter().any(|f| f.label == "url" && !f.value.is_empty());
+    if has_url { Some(fields) } else { None }
+}
+
+fn split_webfetch_field_line(trimmed: &str) -> Option<(&str, &str)> {
+    let colon = trimmed.find(':')?;
+    let key = &trimmed[..colon];
+    if key != "url" && key != "prompt" {
+        return None;
+    }
+    let after = &trimmed[(colon + 1)..];
+    if !after.is_empty() && !after.starts_with(' ') {
+        return None;
+    }
+    Some((key, trim_spaces(after)))
 }
 
 pub(super) fn build_bounded_code(language: Option<&str>, lines: &[String]) -> Option<PermissionPromptCode> {

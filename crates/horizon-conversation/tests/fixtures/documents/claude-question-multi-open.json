@@ -1,0 +1,643 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 4,
+      "body": {
+        "Agent": [
+          {
+            "Code": {
+              "language": null,
+              "text": "  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with /model.",
+              "tokens": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "1",
+            "argument": "more notice hidden",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with markdown only (no tools): a sentence with bold, italics, inline_code, and https://example.com/tides; a 2-item bullet list; a 2-item numbered list; a 2-column markdown table of 2 tide-pool animals; and a fenced python code block with a 4-line function that includes one 130-character print statement.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 16,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Tide pools",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " are ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "busy at low tide",
+                "style": 2,
+                "link": null
+              },
+              {
+                "text": ", so check ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide_chart",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " before you visit ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "https://example.com/tides",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": ".",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Arrive about an hour before low tide.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Keep one hand free for steadying yourself on wet rocks.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Look for animals under rocks and seaweed.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Put every rock back exactly where you found it.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Animal",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Notes",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "Sea anemone",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Closes up when the tide is out",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Hermit crab",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Scavenges along the pool floor",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "def pool_report(hour):\n    status = \"low\" if hour < 12 else \"high\"\n    print(\"Low tide exposes the pool: anemones stay closed, hermit crabs wander, and sea stars cling to rocks until waves return\")\n    return status",
+              "tokens": [
+                {
+                  "range": {
+                    "start": 0,
+                    "end": 3
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 4,
+                    "end": 15
+                  },
+                  "class": "Number"
+                },
+                {
+                  "range": {
+                    "start": 36,
+                    "end": 41
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 42,
+                    "end": 44
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 52,
+                    "end": 54
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 55,
+                    "end": 59
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 60,
+                    "end": 66
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 71,
+                    "end": 76
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 77,
+                    "end": 81
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 82,
+                    "end": 86
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 87,
+                    "end": 94
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 95,
+                    "end": 98
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 99,
+                    "end": 104
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 105,
+                    "end": 113
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 114,
+                    "end": 118
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 119,
+                    "end": 126
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 127,
+                    "end": 133
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 134,
+                    "end": 139
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 140,
+                    "end": 147
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 148,
+                    "end": 151
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 152,
+                    "end": 155
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 156,
+                    "end": 161
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 162,
+                    "end": 167
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 168,
+                    "end": 170
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 171,
+                    "end": 176
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 177,
+                    "end": 182
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 183,
+                    "end": 188
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 189,
+                    "end": 196
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 202,
+                    "end": 208
+                  },
+                  "class": "Keyword"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 37,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Read README.md and run ls -la in this directory, then summarize in one sentence.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 39,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file, listed 1 directory",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 41,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The tide-pool directory is a small synthetic fixture whose README lists barnacles, periwinkles, mussels, sea anemones, sea urchins, and kelp across the high, mid, and low tide zones, and it contains ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "README.md",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "notes.txt",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "sample.png",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", and a ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "src",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " folder.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 46,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use the AskUserQuestion tool to ask me one single-select question about which tide zone (High, Mid, Low) to survey first, then wait for my answer.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 49,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Answered Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · Which tide zone should we survey first? → Mid"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 52,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "You chose the Mid zone to survey first, which has mussels and sea anemones.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 56,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use AskUserQuestion to ask one single-select question: pick tool (Camera, Notebook, Bucket). Wait for my answer.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 58,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Answered Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · Which pick tool should we use for the survey? → Bucket"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 61,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "You picked the Bucket as the survey tool, so we'll collect Mid zone specimens temporarily for closer inspection.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 65,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Call AskUserQuestion ONCE with TWO questions in the questions array: Q1 tide time (Morning, Evening) and Q2 weather (Clear, Foggy). Wait for my answer.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 68,
+      "body": {
+        "Question": {
+          "title": "Question",
+          "prompt": "  Ask  Tide time   Weather   Submit\n\n  What time of day is the tide survey?\n  ❯ 1. Morning\n       Survey during the morning low tide\n    2. Evening\n       Survey during the evening low tide\n    3. Type something else\n\n  ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel",
+          "options": [],
+          "multi_select": false,
+          "tabs": [],
+          "review": [],
+          "allow_free_text": false
+        }
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

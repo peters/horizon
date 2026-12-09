@@ -41,6 +41,7 @@ pub(crate) fn extract_trailing_question(lines: &[String]) -> Option<(usize, RawQ
     let has_footer = lower_last.contains("esc to cancel")
         || (lower_last.contains("to select")
             && (lower_last.contains("to navigate") || lower_last.contains("to confirm")));
+    let has_tab_switch_footer = lower_last.contains("←/→ to switch") || lower_last.contains("tab to switch");
     let unclosed_box = first_box.is_some_and(|i| {
         let lead = trim_spaces(&tail[i]).chars().next().unwrap_or(' ');
         matches!(lead, '┌' | '╭')
@@ -62,7 +63,7 @@ pub(crate) fn extract_trailing_question(lines: &[String]) -> Option<(usize, RawQ
         return None;
     }
 
-    let start = question_start_in_tail(tail, first_box, first_opt, review);
+    let start = question_start_in_tail(tail, first_box, first_opt, review, has_tab_switch_footer);
     if let (Some(rev_idx), Some(first_o)) = (review, first_opt)
         && rev_idx < first_o
     {
@@ -72,7 +73,10 @@ pub(crate) fn extract_trailing_question(lines: &[String]) -> Option<(usize, RawQ
         ));
     }
 
-    if has_footer && let Some(form) = parse_strict(&tail[start..]) {
+    if has_footer
+        && !has_unmodeled_multi_question_form(&tail[start..], has_tab_switch_footer)
+        && let Some(form) = parse_strict(&tail[start..])
+    {
         return Some((tail_start + start, RawQuestionState::Parsed(form)));
     }
 
@@ -113,6 +117,7 @@ fn question_start_in_tail(
     first_box: Option<usize>,
     first_opt: Option<usize>,
     review: Option<usize>,
+    has_tab_switch_footer: bool,
 ) -> usize {
     let question_idx = first_opt.map(|o| {
         let last_non_empty = (0..o).rev().find(|&i| !tail[i].is_empty());
@@ -120,13 +125,17 @@ fn question_start_in_tail(
             let mut cur = e;
             while cur > 0 {
                 let prev = cur - 1;
-                if !tail[prev].is_empty() && !is_question_header_line(&tail[prev]) && !is_border(&tail[prev]) {
+                if !tail[prev].is_empty()
+                    && !is_question_header_line(&tail[prev], has_tab_switch_footer)
+                    && !is_border(&tail[prev])
+                {
                     cur = prev;
                 } else {
                     break;
                 }
             }
-            if !tail[e].is_empty() && !is_question_header_line(&tail[e]) && !is_border(&tail[e]) {
+            if !tail[e].is_empty() && !is_question_header_line(&tail[e], has_tab_switch_footer) && !is_border(&tail[e])
+            {
                 cur
             } else {
                 o
@@ -136,8 +145,16 @@ fn question_start_in_tail(
     let anchor = review.unwrap_or_else(|| first_box.unwrap_or(tail.len()).min(question_idx.unwrap_or(tail.len())));
     let before = (0..anchor)
         .rev()
-        .find(|&i| !tail[i].is_empty() && !is_question_header_line(&tail[i]) && !is_border(&tail[i]))
-        .map_or(0, |i| i + 1);
+        .find_map(|i| {
+            if is_border(&tail[i]) {
+                Some(i)
+            } else if !tail[i].is_empty() && !is_question_header_line(&tail[i], has_tab_switch_footer) {
+                Some(i + 1)
+            } else {
+                None
+            }
+        })
+        .unwrap_or(0);
     tail[before..]
         .iter()
         .position(|l| !l.is_empty())
@@ -425,8 +442,74 @@ fn parse_single_question_header(line: &str) -> Option<&str> {
     if topic.is_empty() { None } else { Some(topic) }
 }
 
-fn is_question_header_line(line: &str) -> bool {
-    parse_tabs(line).is_some() || parse_single_question_header(line).is_some()
+/// Multi-question tab bar printed by Claude Code v2.1+ (`Ask  <tab1>  <tab2>  Submit`)
+/// above a tabbed `AskUserQuestion` form whose footer carries `←/→ to switch`.
+///
+/// Requires at least two spaces after `Ask`, at least two spaces before `Submit`,
+/// and at least two tab labels separated by runs of two or more spaces so
+/// ordinary sentences like `Ask the user to click Submit` never match.
+fn is_ask_multi_question_header(line: &str) -> bool {
+    let t = trim_spaces(line);
+    let Some(after_ask) = t.strip_prefix("Ask  ") else {
+        return false;
+    };
+    let Some(middle) = after_ask.strip_suffix("  Submit") else {
+        return false;
+    };
+    let tabs = split_multi_space_tabs(middle);
+    tabs.len() >= 2
+        && tabs
+            .iter()
+            .all(|tab| !tab.contains('❯') && !tab.contains('?') && !tab.contains('·') && !tab.chars().any(is_box_char))
+}
+
+fn split_multi_space_tabs(text: &str) -> Vec<&str> {
+    let mut tabs = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut space_run = 0usize;
+    for (idx, ch) in text.char_indices() {
+        if ch == ' ' {
+            space_run += 1;
+            if space_run == 2
+                && let Some(seg_start) = start.take()
+            {
+                let seg = text[seg_start..(idx - 1)].trim();
+                if !seg.is_empty() {
+                    tabs.push(seg);
+                }
+            }
+        } else {
+            if start.is_none() {
+                start = Some(idx);
+            }
+            space_run = 0;
+        }
+    }
+    if let Some(seg_start) = start {
+        let seg = text[seg_start..].trim();
+        if !seg.is_empty() {
+            tabs.push(seg);
+        }
+    }
+    tabs
+}
+
+/// Returns `true` when the trailing question uses Claude Code v2.1+'s
+/// multi-question `Ask <tabs> Submit` form (whose tab-advance and submit byte
+/// sequences are not yet proved by a full multi-step recording), so the reader
+/// keeps it on the safe read-only fallback card without hiding the other tabs.
+fn has_unmodeled_multi_question_form(slice: &[String], has_tab_switch_footer: bool) -> bool {
+    if !has_tab_switch_footer {
+        return false;
+    }
+    let first_non_empty = slice.iter().find(|l| !l.is_empty() && !is_border(l));
+    first_non_empty.is_some_and(|line| parse_tabs(line).is_none() && is_ask_multi_question_header(line))
+}
+
+fn is_question_header_line(line: &str, has_tab_switch_footer: bool) -> bool {
+    parse_tabs(line).is_some()
+        || parse_single_question_header(line).is_some()
+        || (has_tab_switch_footer && is_ask_multi_question_header(line))
 }
 
 fn parse_tabs(line: &str) -> Option<Vec<RawQuestionTab>> {

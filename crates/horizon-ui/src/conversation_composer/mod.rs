@@ -33,6 +33,7 @@ mod input;
 mod key_dispatch;
 mod paint;
 mod prompt_card;
+mod prompt_plan;
 mod slash_popup;
 #[cfg(test)]
 mod tests;
