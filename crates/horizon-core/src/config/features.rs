@@ -20,6 +20,7 @@ pub struct FeaturesConfig {
     pub notifications: crate::notify::NotificationSetting,
     #[serde(default = "default_true")]
     pub watch_machine_sessions: bool,
+    #[serde(default = "default_true")]
     pub conversation_view: bool,
     /// Remembered view for each agent kind that has a conversation reader.
     /// Absent entries default to [`PanelView::Conversation`] when
@@ -43,7 +44,7 @@ impl Default for FeaturesConfig {
             when_window_closes: crate::WindowCloseSetting::default(),
             notifications: crate::notify::NotificationSetting::default(),
             watch_machine_sessions: true,
-            conversation_view: false,
+            conversation_view: true,
             conversation_views: BTreeMap::new(),
         }
     }

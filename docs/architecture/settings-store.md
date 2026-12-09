@@ -132,6 +132,12 @@ is not focused, and no planned restart of the home waits. A panel restarts
 again only for another older program. The check runs on Linux only, in the
 windowless home and in a window that draws frames.
 
+`features.conversation_view` (default `true`) controls whether agent panels open
+in Conversation view with a **Terminal** tab in the title bar. A store that has
+no `conversation_view` key gets `true`. A store that holds an explicit `false`
+keeps `false`. Per-kind view choices live in `features.conversation_views` and
+stay untouched while `features.conversation_view` is `false`.
+
 ## What is not in the store
 
 | Item | Owner |

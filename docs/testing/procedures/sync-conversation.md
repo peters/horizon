@@ -91,14 +91,15 @@ names, tailnet names, IP addresses, or local paths in any report.
 
 ### CONVO-SYNC-03: Initial full document and live streaming across machines
 
-1. On the home workstation, set `features.conversation_view = true` in the
-   isolated settings store and start Horizon in Home mode (or `horizon home`
-   headless).
+1. On the home workstation, use the isolated settings store
+   (`features.conversation_view` is `true` by default) and start Horizon in
+   Home mode (or `horizon home` headless).
 2. Open one agent panel on the home workstation and start a short conversation.
-   Keep the panel hidden or in Terminal view on the home workstation to verify
-   that the away subscription drives the reader independently.
-3. On the away device, set `features.conversation_view = true`, pair with the
-   home workstation using an eight-character pairing code, and connect.
+   Keep the panel hidden or in Terminal view on the home workstation to make
+   sure that the away subscription drives the reader independently.
+3. On the away device, use the default settings (`features.conversation_view`
+   is `true` by default), pair with the home workstation with an
+   eight-character pairing code, and connect.
 4. Make sure `Welcome.capabilities` includes both `conversation-v1` and
    `conversation-epoch-v1` and that the away device receives `ConversationFull`
    with the same blocks and order as the home workstation.

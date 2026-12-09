@@ -53,10 +53,10 @@ work as specified.
 
    Result: Each computer has an empty isolated settings directory.
 
-2. Set `features.conversation_view = true` in the isolated settings store on
-   both computers.
+2. Keep the default `features.conversation_view` setting (`true` by default) in
+   the isolated settings store on both computers.
 
-   Result: Both Horizon instances enable Conversation view and advertise
+   Result: Both Horizon instances have Conversation view on and advertise
    `conversation-pictures-v1`.
 
 3. Start Horizon in Home mode (or `horizon home` headless) on the Linux home

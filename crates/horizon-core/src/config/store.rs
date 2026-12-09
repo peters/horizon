@@ -688,3 +688,53 @@ features:
         Some(PanelView::Terminal)
     );
 }
+
+#[test]
+fn settings_store_conversation_view_keeps_explicit_false_and_defaults_absent_to_true() {
+    // 1. A fresh home with no store and no YAML copy has no stored settings
+    //    and falls back to Config::default(), where conversation_view is true.
+    let fresh = Home::new();
+    assert!(
+        ConfigStore::resolve(&fresh.config_path())
+            .load()
+            .expect("check empty store")
+            .is_none(),
+        "fresh home must have no store on disk"
+    );
+    assert!(
+        Config::default().features.conversation_view,
+        "fresh settings must default conversation_view to true"
+    );
+
+    // 2. An existing SQLite store whose features row never set conversation_view
+    //    gets the new default (true).
+    let absent_home = Home::new();
+    Config::save(&absent_home.config_path(), &Config::default()).expect("create baseline store");
+    {
+        let conn = rusqlite::Connection::open(absent_home.store_path()).expect("open sqlite store");
+        conn.execute(
+            "UPDATE settings SET data = ?1 WHERE section = 'features'",
+            rusqlite::params![r#"{"sidebar_accordion":true}"#],
+        )
+        .expect("write features row without conversation_view key");
+    }
+    let absent_loaded = absent_home.load().expect("load store with absent conversation_view");
+    assert!(
+        absent_loaded.features.conversation_view,
+        "store that never set conversation_view must inherit the default true"
+    );
+    assert!(absent_loaded.features.sidebar_accordion);
+
+    // 3. An existing SQLite store holding an explicit false keeps false across reloads.
+    let explicit_false_home = Home::new();
+    let mut disabled = Config::default();
+    disabled.features.conversation_view = false;
+    Config::save(&explicit_false_home.config_path(), &disabled).expect("save explicit false");
+    let reloaded_false = explicit_false_home
+        .load()
+        .expect("reload store with explicit conversation_view = false");
+    assert!(
+        !reloaded_false.features.conversation_view,
+        "explicit conversation_view = false in settings store must be kept"
+    );
+}

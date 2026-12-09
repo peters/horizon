@@ -1,7 +1,7 @@
 # Conversation view of an agent panel
 
-- **Status:** Accepted (2026-12-07). The parts are built in sequence behind the
-  flag `features.conversation_view`.
+- **Status:** Accepted (2026-12-07). `features.conversation_view` now defaults
+  to `true` and stays available as a kill switch.
 - **Scope:** `crates/horizon-conversation/`, the conversation body of a panel in
   `crates/horizon-ui/src/app/panels/`, and the `conversation-v1` capability of
   Device Sync.
@@ -468,10 +468,8 @@ as a row.
 - **Decision.** Conversation view becomes the default view of agent panels
   (`features.conversation_view` defaults to `true`) in a dedicated follow-up
   flag pull request as soon as pull request `#2464` merges.
-  <!-- FLAG-PR-TODO: replace with the date and commit of the default change -->
-  Default change date and commit: pending the flag pull request (complete this
-  sentence with the date and commit when `features.conversation_view` changes
-  to `true`).
+  Default change date and commit: 2026-12-09, in the pull request that changes
+  the default.
 - **Conditions required and state on 2026-12-09.**
   - Core views, reader limits, Markdown escaping, composer submit, Stop
     recovery, permission cards, question cards, picture embeds, scroll tail
@@ -622,8 +620,8 @@ requirement that has the status Pass.
 1. The crate, the model and the flag (off).
 2. The readers, the Markdown step, the renderer and the composer.
 3. The panel integration, the capability, images.
-4. The flag changes to on in a separate pull request after `#2464` merges,
-   under Decision 9 above.
+4. Complete (2026-12-09, in the pull request that changes the default): the
+   flag now defaults to `true` under Decision 9 above.
 
 ## Not in this record
 

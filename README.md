@@ -422,6 +422,8 @@ features:
 
 `features.sidebar_accordion` defaults to `false`. When enabled, only the active workspace lists panels in the sidebar; other workspaces collapse to a name, accent, and panel count. Enable it from Settings → Workspaces → Layout, or by setting the flag in the YAML under Settings → Advanced. Like the other switches, the Settings editor applies the change immediately as a live preview; save to persist it, or close/revert without saving to restore the previous value.
 
+`features.conversation_view` defaults to `true`. Agent panels open in Conversation view with **Terminal** one click away in the title bar, while shell, SSH, and command panels stay as terminals. Switching an agent panel between **Conversation** and **Terminal** remembers that choice for its agent kind in `features.conversation_views` so new panels of that kind open in your preferred view without changing existing panels. Turn it off in **Settings > Agents** or set `features.conversation_view: false` to keep all agent panels in Terminal view. Details are in [Conversation view of an agent panel](docs/architecture/conversation-view.md).
+
 Use key names like `Plus`, `Minus`, `Comma`, `Escape`, and `F11` in YAML instead of punctuation-only shortcut components such as `Ctrl++`.
 
 Fresh configs already ship the shell, agent, and browser presets above. Existing configs gain missing defaults through migration (Grok, Pi, Browser, and the others) without overwriting presets you renamed.
