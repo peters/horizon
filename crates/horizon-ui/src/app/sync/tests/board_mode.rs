@@ -520,3 +520,30 @@ fn live_board_without_the_cached_workspace_selects_the_nearest_one_not_the_first
     let beta_panel = app.sync.panels[&("rig-home".to_string(), "p-beta".to_string())].0;
     assert_eq!(app.board.focused, Some(beta_panel));
 }
+
+#[test]
+fn a_finished_home_clone_selects_the_workspace_that_the_home_made() {
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    attach_stub_subscriber(&mut app, &tmp, "clone-ws");
+    let mut sum = two_workspace_home(1, ["w-alpha", "w-beta"], [900.0, 0.0]);
+    sum.workspaces[1].cwd = "/home/demo/github/billing-api".into();
+    show_home_board(&mut app, &ctx, &sum);
+    let alpha = app.sync.ws_map[&("rig-home".to_string(), "w-alpha".to_string())];
+    let beta = app.sync.ws_map[&("rig-home".to_string(), "w-beta".to_string())];
+    app.board.active_workspace = Some(alpha);
+    let workspaces = app.board.workspaces.len();
+
+    let folder = std::path::Path::new("/home/demo/github/billing-api");
+    assert!(app.select_remote_workspace_in_folder(&ctx, "rig-home", folder));
+    assert_eq!(app.board.active_workspace, Some(beta));
+    assert_eq!(
+        app.board.workspaces.len(),
+        workspaces,
+        "no second workspace for the folder"
+    );
+
+    // No workspace has this folder, and another home is not the active board.
+    assert!(!app.select_remote_workspace_in_folder(&ctx, "rig-home", std::path::Path::new("/home/demo/other")));
+    assert!(!app.select_remote_workspace_in_folder(&ctx, "other-home", folder));
+}

@@ -92,7 +92,11 @@ pub(super) enum HomePickerOutcome {
     None,
     Cancelled,
     Selected(Option<PathBuf>),
-    RemoteCloneDone { workspace_id: Option<String> },
+    RemoteCloneDone {
+        workspace_id: Option<String>,
+        /// The folder of a clone that the home completed while the device was away.
+        folder: Option<PathBuf>,
+    },
 }
 
 struct InFlightRequest {
@@ -167,9 +171,14 @@ impl HomeBrowseState {
                 }
                 CloneStepOutcome::ClosePicker => HomePickerOutcome::Cancelled,
                 CloneStepOutcome::OpenWorkspace(path) => HomePickerOutcome::Selected(Some(path)),
-                CloneStepOutcome::RemoteCloneDone { workspace_id } => {
-                    HomePickerOutcome::RemoteCloneDone { workspace_id }
-                }
+                CloneStepOutcome::RemoteCloneDone { workspace_id } => HomePickerOutcome::RemoteCloneDone {
+                    workspace_id,
+                    folder: None,
+                },
+                CloneStepOutcome::OpenFinishedRemoteClone(path) => HomePickerOutcome::RemoteCloneDone {
+                    workspace_id: None,
+                    folder: Some(path),
+                },
             };
         }
 

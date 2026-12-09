@@ -404,6 +404,44 @@ impl HorizonApp {
         Rect::from_min_size(screen_min, screen_size).intersects(canvas_rect)
     }
 
+    /// Selects the last mirrored workspace of `node_id` whose folder is `folder`. The home makes the
+    /// workspace of a clone itself, so a second one for the same folder is not necessary.
+    pub(in crate::app) fn select_remote_workspace_in_folder(
+        &mut self,
+        ctx: &Context,
+        node_id: &str,
+        folder: &std::path::Path,
+    ) -> bool {
+        if self.sync.board_mode.active_remote_node() != Some(node_id) {
+            return false;
+        }
+        // The mirrored workspace does not hold its folder: read it from the board summary of the home.
+        let folder = folder.to_string_lossy();
+        let found = self.sync.cached_summary.as_ref().and_then(|summary| {
+            summary
+                .workspaces
+                .iter()
+                .filter(|ws| ws.node_id == node_id && ws.cwd == folder)
+                .max_by_key(|ws| ws.sort_order)
+                .and_then(|ws| {
+                    self.sync
+                        .ws_map
+                        .get(&(ws.node_id.clone(), ws.workspace_id.clone()))
+                        .copied()
+                })
+                .filter(|&ws_id| self.board.workspace(ws_id).is_some())
+        });
+        let Some(ws_id) = found else {
+            return false;
+        };
+        self.board.active_workspace = Some(ws_id);
+        self.board.focused = self.board.workspace(ws_id).and_then(|ws| ws.panels.first().copied());
+        self.sync.pending_remote_workspace_select = None;
+        self.capture_current_board_mode_view();
+        ctx.request_repaint();
+        true
+    }
+
     pub(in crate::app) fn select_or_queue_remote_workspace(
         &mut self,
         ctx: &Context,

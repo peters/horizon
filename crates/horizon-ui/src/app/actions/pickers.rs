@@ -84,10 +84,18 @@ impl HorizonApp {
                 self.dir_picker = None;
                 self.execute_dir_picker_result(ctx, path.as_ref(), *purpose);
             }
-            DirPickerAction::RemoteCloneDone { node_id, workspace_id } => {
+            DirPickerAction::RemoteCloneDone {
+                node_id,
+                workspace_id,
+                folder,
+            } => {
                 self.dir_picker = None;
                 if let Some(remote_ws_id) = workspace_id {
                     self.select_or_queue_remote_workspace(ctx, &node_id, &remote_ws_id);
+                } else if let Some(folder) = folder
+                    && !self.select_remote_workspace_in_folder(ctx, &node_id, &folder)
+                {
+                    self.create_workspace_on_home(&node_id, Some(folder.as_path()));
                 }
             }
         }

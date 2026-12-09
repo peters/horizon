@@ -77,6 +77,8 @@ pub enum DirPickerAction {
     RemoteCloneDone {
         node_id: String,
         workspace_id: Option<String>,
+        /// The folder of a clone that the home completed while the device was away.
+        folder: Option<PathBuf>,
     },
     Cancelled,
 }
@@ -229,12 +231,16 @@ impl DirPicker {
                 HomePickerOutcome::None => DirPickerAction::None,
                 HomePickerOutcome::Cancelled => DirPickerAction::Cancelled,
                 HomePickerOutcome::Selected(path) => self.select(path),
-                HomePickerOutcome::RemoteCloneDone { workspace_id } => {
+                HomePickerOutcome::RemoteCloneDone { workspace_id, folder } => {
                     let node_id = match self.take_purpose() {
                         Some(DirPickerPurpose::HomeWorkspace { node_id }) => node_id,
                         _ => String::new(),
                     };
-                    DirPickerAction::RemoteCloneDone { node_id, workspace_id }
+                    DirPickerAction::RemoteCloneDone {
+                        node_id,
+                        workspace_id,
+                        folder,
+                    }
                 }
             };
         }
@@ -304,7 +310,9 @@ impl DirPicker {
                     self.modal.request_focus_on_query();
                     DirPickerAction::None
                 }
-                CloneStepOutcome::ClosePicker | CloneStepOutcome::RemoteCloneDone { .. } => DirPickerAction::Cancelled,
+                CloneStepOutcome::ClosePicker
+                | CloneStepOutcome::RemoteCloneDone { .. }
+                | CloneStepOutcome::OpenFinishedRemoteClone(_) => DirPickerAction::Cancelled,
                 CloneStepOutcome::OpenWorkspace(path) => {
                     self.github.record_completed_clone(&path);
                     self.select(Some(path))

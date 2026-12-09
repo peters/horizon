@@ -510,12 +510,23 @@ restarts, handles deleted folders, and renders cleanly in dark and light themes.
    Result: After reconnect, the away client signals `needs_probe` and the
    picker probes the destination on the home. When the home replies
    `EXISTING_SAME_REPO`, the card shows `The clone finished while disconnected.
-   Open the existing folder.` and offers **Open existing folder**.
+   Open the existing folder.` and offers **Open existing folder**. If you
+   reconnect while the clone still runs, the card shows `The clone still runs
+   at the home.` and the picker probes again each 3 seconds until the clone
+   ends.
 
 4. Push `Enter` on **Open existing folder**.
 
-   Result: Horizon opens the workspace on the home at that folder and closes
-   the picker.
+   Result: Horizon selects the workspace that the home made for the clone and
+   closes the picker. The board of the home has one workspace for that folder,
+   not two.
+
+5. Open the picker again. Let the **GITHUB** section show its rows. Disconnect
+   the away device for a short time and connect it again, with the picker
+   open.
+
+   Result: The **GITHUB** section shows its rows again after the reconnect,
+   for the same search text.
 
 ## 7. Pass criteria
 

@@ -389,6 +389,9 @@ impl HomeRepoSearchState {
                 self.retry_loading_at = None;
                 self.rows.clear();
                 self.error = None;
+                // The answer of an earlier search is gone: ask again when the home is back.
+                self.last_sent_query = None;
+                self.last_completed_query = None;
             }
             changed = true;
         }

@@ -183,7 +183,17 @@ devices or files outside the build directory.
    cloning, pasted URL without `gh`, probe states and debounced destination
    edits, start, progress, `Done` with and without workspace ID, `Failed` and
    each refusal, cancel and non-cancelling picker close, disconnect and
-   reconnect `needs_probe` recovery, and not-available gating.
+   reconnect `needs_probe` recovery, the repeated probe while the clone still
+   runs at the home, a new search after a short disconnect, and not-available
+   gating.
+
+   ```bash
+   cargo nextest run --locked -p horizon-ui -- a_finished_home_clone_selects_the_workspace_that_the_home_made
+   ```
+
+   Result: The test passes. It proves that **Open existing folder** selects
+   the workspace that the home made for the clone and makes no second
+   workspace.
 
 2. Follow tasks `NWP-17`, `NWP-18`, and `NWP-19` in
    [new-workspace-picker.md](new-workspace-picker.md) for interactive desktop

@@ -14,10 +14,10 @@ use horizon_core::dir_search;
 #[cfg(test)]
 use horizon_core::repo_clone::CloneJobOptions;
 use horizon_core::repo_clone::flow::{
-    CloneEffect, CloneStepEvent, DestinationCheckState, abbreviate_remote_home, can_retry_clone_error,
-    expand_remote_tilde, map_remote_clone_error, map_remote_destination_state, map_remote_probe_error,
-    map_remote_progress, remote_destination_state_reason, remote_refusal_can_retry, remote_refusal_message,
-    remote_workspace_name,
+    CloneEffect, CloneStepEvent, DestinationCheckState, HOME_CLONE_STILL_RUNNING_NOTICE, abbreviate_remote_home,
+    can_retry_clone_error, expand_remote_tilde, map_remote_clone_error, map_remote_destination_state,
+    map_remote_probe_error, map_remote_progress, remote_destination_state_reason, remote_refusal_can_retry,
+    remote_refusal_message, remote_workspace_name,
 };
 use horizon_core::repo_clone::{
     CloneError, CloneEvent, CloneJob, CloneSource, DestinationError, DestinationState, check_destination,
@@ -27,6 +27,8 @@ use horizon_core::sync::{RepoCloneJobEvent, RepoCloneRequest, RepoCloneWake, Syn
 use super::home_clone::{HomeRepoCloneHandle, HomeRepoCloner, HomeRepoProbeHandle};
 
 pub(super) const DEST_CHECK_DEBOUNCE: Duration = Duration::from_millis(120);
+/// Time between probes after a reconnect while the clone still runs at the home.
+pub(super) const RECONNECT_PROBE_AGAIN: Duration = Duration::from_secs(3);
 
 type DestinationCheckResult = (PathBuf, Result<DestinationState, DestinationError>);
 
@@ -73,6 +75,8 @@ pub(super) struct RemoteCloneDriver {
     reconnect_probe_started: bool,
     reconnect_probe_handle: Option<HomeRepoProbeHandle>,
     reconnect_outcome: Option<ReconnectProbeOutcome>,
+    /// When to probe again, because the clone still runs at the home.
+    reconnect_probe_again_at: Option<Instant>,
 }
 
 pub(super) enum CloneDriver {
@@ -115,6 +119,7 @@ impl CloneDriver {
             reconnect_probe_started: false,
             reconnect_probe_handle: None,
             reconnect_outcome: None,
+            reconnect_probe_again_at: None,
         }))
     }
 
@@ -189,6 +194,7 @@ impl CloneDriver {
             remote.reconnect_probe_started = false;
             remote.reconnect_probe_handle = None;
             remote.reconnect_outcome = None;
+            remote.reconnect_probe_again_at = None;
         }
     }
 
@@ -387,6 +393,7 @@ impl RemoteCloneDriver {
                 self.reconnect_probe_started = false;
                 self.reconnect_probe_handle = None;
                 self.reconnect_outcome = None;
+                self.reconnect_probe_again_at = None;
                 self.pending_start = Some((source, destination));
             }
             CloneEffect::CancelClone => {
@@ -414,7 +421,7 @@ impl RemoteCloneDriver {
         let mut updates = Vec::new();
         self.poll_probe(ctx, source, destination_edited, cloner, now, &mut updates);
         self.poll_clone_job(ctx, cloner, &mut updates);
-        self.poll_reconnect_probe(ctx, source, cloner);
+        self.poll_reconnect_probe(ctx, source, cloner, now);
         updates
     }
 
@@ -607,9 +614,24 @@ impl RemoteCloneDriver {
         ctx: &Context,
         source: &CloneSource,
         cloner: &mut Option<&mut dyn HomeRepoCloner>,
+        now: Instant,
     ) {
+        if let Some(at) = self.reconnect_probe_again_at {
+            if now >= at {
+                self.reconnect_probe_again_at = None;
+                self.reconnect_probe_started = false;
+            } else {
+                ctx.request_repaint_after(at.saturating_duration_since(now));
+            }
+        }
+        let first_or_again = match &self.reconnect_outcome {
+            None => true,
+            Some(ReconnectProbeOutcome::OtherState(text)) => text == HOME_CLONE_STILL_RUNNING_NOTICE,
+            Some(ReconnectProbeOutcome::CloneFinishedExisting(_)) => false,
+        };
         if !self.reconnect_probe_started
-            && self.reconnect_outcome.is_none()
+            && self.reconnect_probe_again_at.is_none()
+            && first_or_again
             && let Some(handle) = &self.clone_handle
             && handle.needs_probe()
             && !handle.is_terminal()
@@ -635,6 +657,12 @@ impl RemoteCloneDriver {
                         self.reconnect_outcome = Some(ReconnectProbeOutcome::CloneFinishedExisting(PathBuf::from(
                             probe.destination,
                         )));
+                    } else if probe.destination_state == SyncRepoCloneDestinationState::Occupied {
+                        // The home reports the folder of a running clone as occupied: ask again later.
+                        self.reconnect_outcome = Some(ReconnectProbeOutcome::OtherState(
+                            HOME_CLONE_STILL_RUNNING_NOTICE.to_owned(),
+                        ));
+                        self.reconnect_probe_again_at = Some(now + RECONNECT_PROBE_AGAIN);
                     } else {
                         let text = remote_destination_state_reason(probe.destination_state)
                             .unwrap_or_else(|| "Folder is free. The clone did not finish.".to_owned());

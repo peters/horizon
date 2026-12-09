@@ -261,7 +261,7 @@ fn home_picker_clone_start_progress_and_done_with_and_without_workspace_id() {
         );
         assert!(matches!(
             action,
-            DirPickerAction::RemoteCloneDone { node_id, workspace_id }
+            DirPickerAction::RemoteCloneDone { node_id, workspace_id, folder: None }
                 if node_id == "home-node" && workspace_id == ws_id
         ));
     }
@@ -591,8 +591,15 @@ fn home_picker_connection_lost_and_reconnect_needs_probe_offers_open_existing() 
         t0 + Duration::from_millis(80),
         vec![key_press(Key::Enter)],
     );
-    let DirPickerAction::Selected(Some(path), _) = action else {
-        panic!("expected Selected(Some) after reconnect ExistingSameRepo");
+    // The home made the workspace of this clone: the action carries the folder, so the app selects it.
+    let DirPickerAction::RemoteCloneDone {
+        node_id,
+        workspace_id: None,
+        folder: Some(path),
+    } = action
+    else {
+        panic!("expected RemoteCloneDone with a folder after reconnect ExistingSameRepo");
     };
+    assert_eq!(node_id, "home-node");
     assert_eq!(path, PathBuf::from("/home/demo/github/billing-api"));
 }

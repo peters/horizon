@@ -29,6 +29,9 @@ pub const HOME_CLONE_CONNECTION_LOST_NOTICE: &str =
 /// clone finished while disconnected.
 pub const HOME_CLONE_RECONNECT_DONE_NOTICE: &str = "The clone finished while disconnected. Open the existing folder.";
 
+/// Notice shown after reconnecting while the clone still runs at the home.
+pub const HOME_CLONE_STILL_RUNNING_NOTICE: &str = "The clone still runs at the home.";
+
 /// Notice shown while waiting for the home to confirm cancellation of a
 /// running clone.
 pub const HOME_CLONE_CANCELLING_NOTICE: &str = "Cancelling clone...";

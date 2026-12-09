@@ -32,7 +32,11 @@ pub(super) enum CloneStepOutcome {
     BackToList,
     ClosePicker,
     OpenWorkspace(PathBuf),
-    RemoteCloneDone { workspace_id: Option<String> },
+    RemoteCloneDone {
+        workspace_id: Option<String>,
+    },
+    /// The home completed the clone while the device was away, and made its workspace.
+    OpenFinishedRemoteClone(PathBuf),
 }
 
 /// Owns the [`CloneStep`] state machine and delegates destination checks and
@@ -514,7 +518,7 @@ impl CloneStepController {
                     return CloneStepOutcome::ClosePicker;
                 }
                 if open_clicked || enter {
-                    return CloneStepOutcome::OpenWorkspace(path);
+                    return CloneStepOutcome::OpenFinishedRemoteClone(path);
                 }
             }
             ReconnectProbeOutcome::OtherState(message) => {

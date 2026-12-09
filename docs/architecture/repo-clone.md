@@ -196,7 +196,12 @@ home stops. The **New workspace on home** picker
 (`horizon_core::repo_clone::flow::remote`) behind a local/remote driver split
 to search repositories on the home, probe and edit destinations, stream
 progress, handle disconnect/reconnect probes, and select the created workspace
-on the mirrored board. The remote driver asks the home for a suggestion one
+on the mirrored board. After a reconnect, an `OCCUPIED` reply means that the
+clone still runs: the picker shows that and probes again each 3 seconds. When
+the clone is complete, **Open existing folder** selects the workspace that the
+home made for that folder (found by the folder in the board summary of the
+home) and makes a new one only if there is none. A search that a disconnect
+interrupted is sent again when the home is available again. The remote driver asks the home for a suggestion one
 time only, when the step opens. After that, an empty destination field sends
 no probe, shows the invalid text and cannot start a clone, and the reply of an
 edit applies to the folder that the person typed. A failed sign-in or a

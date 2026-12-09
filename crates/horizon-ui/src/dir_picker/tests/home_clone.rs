@@ -95,6 +95,10 @@ impl FakeHomeCloner {
         }
     }
 
+    pub(super) fn set_availability(&mut self, availability: HomeRepoCloneAvailability) {
+        self.availability = availability;
+    }
+
     pub(super) fn push_search(&mut self, result: Result<RepoSearchListing, RepoSearchError>) {
         self.search_queue.push_back(HomeRepoSearchHandle::ready(result));
     }
