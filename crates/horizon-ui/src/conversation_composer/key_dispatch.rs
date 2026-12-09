@@ -299,9 +299,6 @@ fn apply_resolved_key_action(
                     if state.draft.text.trim().is_empty() {
                         state.draft.text.clear();
                     }
-                    if props.question.is_some_and(|q| !q.multi_select) {
-                        state.selected_question_option = Some(option);
-                    }
                     actions.push(ComposerAction::AnswerQuestion { option });
                 }
             }

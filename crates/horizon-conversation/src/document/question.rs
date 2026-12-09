@@ -29,7 +29,7 @@ fn convert_parsed_form(form: &RawQuestionForm) -> Question {
             let selected = if form.is_multi_select {
                 opt.is_checked
             } else {
-                opt.number == form.cursor_number
+                form.cursor_number == Some(opt.number)
             };
             QuestionOption {
                 label: clamp_text(&opt.label),
@@ -73,12 +73,21 @@ fn convert_parsed_form(form: &RawQuestionForm) -> Question {
             .collect()
     });
 
+    let active_tab = form.active_tab.filter(|&idx| {
+        if form.review.is_some() {
+            idx == tabs.len()
+        } else {
+            idx < tabs.len()
+        }
+    });
+
     Question {
         title,
         prompt: None,
         options,
         multi_select: form.is_multi_select,
         tabs,
+        active_tab,
         review,
         allow_free_text: form.other_option_number.is_some(),
     }
@@ -112,6 +121,7 @@ fn convert_fallback(raw_lines: &[String]) -> Question {
         options: Vec::new(),
         multi_select: false,
         tabs: Vec::new(),
+        active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
     }

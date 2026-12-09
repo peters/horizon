@@ -42,7 +42,6 @@ const QUESTION_OPT_RADIUS: u8 = 8;
 pub(super) fn show_question_card(
     ui: &mut Ui,
     question: &Question,
-    selected: &mut Option<usize>,
     enabled: bool,
     card_notice: Option<(&str, CardNoticeTone)>,
     actions: &mut Vec<ComposerAction>,
@@ -58,19 +57,7 @@ pub(super) fn show_question_card(
         ui.spacing_mut().item_spacing.y = 8.0;
 
         if !question.tabs.is_empty() {
-            let tab_line = question
-                .tabs
-                .iter()
-                .map(|tab| {
-                    if tab.answered {
-                        format!("[x] {}", tab.title)
-                    } else {
-                        format!("[ ] {}", tab.title)
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("  ·  ");
-            ui.label(RichText::new(tab_line).size(11.5).color(theme::FG_DIM()));
+            show_question_tabs(ui, question, enabled, actions);
         }
 
         let title_job = egui::text::LayoutJob::single_section(
@@ -94,23 +81,15 @@ pub(super) fn show_question_card(
         }
 
         for (index, option) in question.options.iter().enumerate() {
-            let is_selected = if question.multi_select {
-                option.selected
-            } else {
-                selected.map_or(option.selected, |sel| sel == index)
-            };
             if show_question_option(
                 ui,
                 index,
                 &option.label,
                 option.description.as_deref(),
-                is_selected,
+                option.selected,
                 question.multi_select,
                 enabled,
             ) {
-                if !question.multi_select {
-                    *selected = Some(index);
-                }
                 actions.push(ComposerAction::AnswerQuestion { option: index });
             }
         }
@@ -140,6 +119,102 @@ pub(super) fn show_question_card(
             ui.label(RichText::new(notice_text).size(11.5).color(notice_color));
         }
     });
+}
+
+fn show_question_tabs(ui: &mut Ui, question: &Question, enabled: bool, actions: &mut Vec<ComposerAction>) {
+    let Some(active) = question.active_tab else {
+        let tab_line = question
+            .tabs
+            .iter()
+            .map(|tab| {
+                if tab.answered {
+                    format!("[x] {}", tab.title)
+                } else {
+                    format!("[ ] {}", tab.title)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("  ·  ");
+        ui.label(RichText::new(tab_line).size(11.5).color(theme::FG_DIM()));
+        return;
+    };
+
+    let can_switch = enabled && question.tabs.len() > 1;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+        for (idx, tab) in question.tabs.iter().enumerate() {
+            let label = if tab.answered {
+                format!("[x] {}", tab.title)
+            } else {
+                format!("[ ] {}", tab.title)
+            };
+            let is_active = active == idx;
+            let clickable = can_switch && !is_active;
+            if show_question_tab_chip(ui, &label, is_active, clickable) {
+                actions.push(ComposerAction::SwitchQuestionTab { tab: idx });
+            }
+        }
+        if !question.review.is_empty() || active == question.tabs.len() {
+            let is_active = active == question.tabs.len();
+            let _ = show_question_tab_chip(ui, "Submit", is_active, false);
+        }
+    });
+}
+
+fn show_question_tab_chip(ui: &mut Ui, label: &str, active: bool, clickable: bool) -> bool {
+    let (fg, weight) = if active {
+        (theme::FG(), Weight::Semibold)
+    } else if clickable {
+        (theme::FG_SOFT(), Weight::Regular)
+    } else {
+        (theme::FG_DIM(), Weight::Regular)
+    };
+    let job = egui::text::LayoutJob::single_section(
+        label.to_owned(),
+        typeface_format(&FontId::proportional(11.5), fg, weight),
+    );
+    let galley = ui.painter().layout_job(job);
+    let width = galley.size().x + 14.0;
+    let height = 22.0;
+    let sense = if clickable { Sense::click() } else { Sense::hover() };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), sense);
+    let response = if clickable {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    };
+    if ui.is_rect_visible(rect) {
+        let (fill, border) = if active {
+            (
+                theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.18),
+                theme::ACCENT(),
+            )
+        } else if clickable && response.hovered() {
+            (
+                theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06),
+                theme::BORDER_STRONG(),
+            )
+        } else {
+            (theme::PANEL_BG_ALT(), theme::BORDER_SUBTLE())
+        };
+        let painter = ui.painter();
+        painter.rect(
+            rect,
+            CornerRadius::same(6),
+            fill,
+            Stroke::new(1.0, border),
+            StrokeKind::Inside,
+        );
+        painter.galley(
+            pos2(
+                rect.center().x - galley.size().x * 0.5,
+                rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            fg,
+        );
+    }
+    clickable && response.clicked()
 }
 
 fn show_question_action_button(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> bool {

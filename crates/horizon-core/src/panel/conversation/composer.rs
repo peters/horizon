@@ -318,7 +318,9 @@ const fn question_card_messages(
     has_non_whitespace_draft: bool,
 ) -> (Option<(&'static str, CardNoticeTone)>, Option<&'static str>) {
     match form {
-        QuestionCardForm::SingleSelect { .. } => {
+        QuestionCardForm::SingleSelect {
+            tab_count, has_cursor, ..
+        } => {
             if has_non_whitespace_draft {
                 let msg = if form.accepts_free_text() {
                     "Option keys off while draft has text · Enter sends · clear draft to use keys"
@@ -326,25 +328,26 @@ const fn question_card_messages(
                     "Option keys off while draft has text · clear draft to use keys or click an option"
                 };
                 (Some((msg, CardNoticeTone::Warning)), None)
-            } else if form.accepts_free_text() {
-                (
-                    Some((
-                        "Enter to select · ↑/↓ to navigate · Type to answer · Esc to cancel",
-                        CardNoticeTone::Subtle,
-                    )),
-                    None,
-                )
             } else {
-                (
-                    Some((
-                        "Enter to select · ↑/↓ to navigate · Esc to cancel",
-                        CardNoticeTone::Subtle,
-                    )),
-                    None,
-                )
+                let has_tabs = tab_count > 1;
+                let msg = match (has_cursor, has_tabs, form.accepts_free_text()) {
+                    (true, true, true) => {
+                        "Enter to select · ↑/↓ to navigate · ←/→ to switch · Type to answer · Esc to cancel"
+                    }
+                    (true, true, false) => "Enter to select · ↑/↓ to navigate · ←/→ to switch · Esc to cancel",
+                    (true, false, true) => "Enter to select · ↑/↓ to navigate · Type to answer · Esc to cancel",
+                    (true, false, false) => "Enter to select · ↑/↓ to navigate · Esc to cancel",
+                    (false, true, true) => "↑/↓ to navigate · ←/→ to switch · Type to answer · Esc to cancel",
+                    (false, true, false) => "↑/↓ to navigate · ←/→ to switch · Esc to cancel",
+                    (false, false, true) => "↑/↓ to navigate · Type to answer · Esc to cancel",
+                    (false, false, false) => "↑/↓ to navigate · Esc to cancel",
+                };
+                (Some((msg, CardNoticeTone::Subtle)), None)
             }
         }
-        QuestionCardForm::MultiSelect { .. } => {
+        QuestionCardForm::MultiSelect {
+            tab_count, has_cursor, ..
+        } => {
             if has_non_whitespace_draft {
                 let msg = if form.accepts_free_text() {
                     "Option keys off while draft has text · Enter sends · clear draft to use keys"
@@ -352,25 +355,32 @@ const fn question_card_messages(
                     "Option keys off while draft has text · clear draft to use keys or click an option"
                 };
                 (Some((msg, CardNoticeTone::Warning)), None)
-            } else if form.accepts_free_text() {
-                (
-                    Some((
-                        "Space to toggle · Enter to submit · ↑/↓ to navigate · Type to answer · Esc to cancel",
-                        CardNoticeTone::Subtle,
-                    )),
-                    None,
-                )
             } else {
-                (
-                    Some((
-                        "Space to toggle · Enter to submit · ↑/↓ to navigate · Esc to cancel",
-                        CardNoticeTone::Subtle,
-                    )),
-                    None,
-                )
+                let has_tabs = tab_count > 1;
+                let msg = match (has_cursor, has_tabs, form.accepts_free_text()) {
+                    (true, true, true) => {
+                        "Space to toggle · Enter to submit · ↑/↓ to navigate · ←/→ to switch · Type to answer · Esc to cancel"
+                    }
+                    (true, true, false) => {
+                        "Space to toggle · Enter to submit · ↑/↓ to navigate · ←/→ to switch · Esc to cancel"
+                    }
+                    (true, false, true) => {
+                        "Space to toggle · Enter to submit · ↑/↓ to navigate · Type to answer · Esc to cancel"
+                    }
+                    (true, false, false) => "Space to toggle · Enter to submit · ↑/↓ to navigate · Esc to cancel",
+                    (false, true, true) => {
+                        "Space to toggle · ↑/↓ to navigate · ←/→ to switch · Type to answer · Esc to cancel"
+                    }
+                    (false, true, false) => "Space to toggle · ↑/↓ to navigate · ←/→ to switch · Esc to cancel",
+                    (false, false, true) => "Space to toggle · ↑/↓ to navigate · Type to answer · Esc to cancel",
+                    (false, false, false) => "Space to toggle · ↑/↓ to navigate · Esc to cancel",
+                };
+                (Some((msg, CardNoticeTone::Subtle)), None)
             }
         }
-        QuestionCardForm::Review { .. } => {
+        QuestionCardForm::Review {
+            tab_count, has_cursor, ..
+        } => {
             if has_non_whitespace_draft {
                 (
                     Some((
@@ -380,13 +390,13 @@ const fn question_card_messages(
                     None,
                 )
             } else {
-                (
-                    Some((
-                        "Enter to select · ↑/↓ to navigate · Esc to cancel",
-                        CardNoticeTone::Subtle,
-                    )),
-                    None,
-                )
+                let msg = match (has_cursor, tab_count > 1) {
+                    (true, true) => "Enter to select · ↑/↓ to navigate · ←/→ to switch · Esc to cancel",
+                    (true, false) => "Enter to select · ↑/↓ to navigate · Esc to cancel",
+                    (false, true) => "↑/↓ to navigate · ←/→ to switch · Esc to cancel",
+                    (false, false) => "↑/↓ to navigate · Esc to cancel",
+                };
+                (Some((msg, CardNoticeTone::Subtle)), None)
             }
         }
         QuestionCardForm::Fallback => (None, Some("Open Terminal view to respond · Esc cancels")),
@@ -613,6 +623,45 @@ pub fn plan_question_skip_bytes(form: QuestionCardForm) -> Option<TerminalWriteP
     }
 }
 
+/// Plan the terminal bytes (`Left` or `Right` arrow keys) for clicking tab
+/// `target` on an active multi-question card whose active tab is proved by the
+/// terminal's styling.
+#[must_use]
+pub fn plan_question_tab_switch_bytes(form: QuestionCardForm, target: usize) -> Option<TerminalWritePlan> {
+    let (tab_count, active_tab) = match form {
+        QuestionCardForm::SingleSelect {
+            tab_count, active_tab, ..
+        }
+        | QuestionCardForm::MultiSelect {
+            tab_count, active_tab, ..
+        }
+        | QuestionCardForm::Review {
+            tab_count, active_tab, ..
+        } => (tab_count, active_tab),
+        QuestionCardForm::Fallback => return None,
+    };
+    if tab_count <= 1 || target >= tab_count {
+        return None;
+    }
+    let current = active_tab?;
+    if current > tab_count || target == current {
+        return None;
+    }
+    let (step_bytes, steps) = if target < current {
+        (ForwardedKey::ArrowLeft.terminal_bytes(), current - target)
+    } else {
+        (ForwardedKey::ArrowRight.terminal_bytes(), target - current)
+    };
+    let mut initial = Vec::with_capacity(step_bytes.len() * steps);
+    for _ in 0..steps {
+        initial.extend_from_slice(step_bytes);
+    }
+    Some(TerminalWritePlan {
+        initial,
+        follow_up: None,
+    })
+}
+
 /// Plan the terminal bytes for forwarding an empty-field control key in `state`.
 ///
 /// Derived directly from [`plan_composer_key_rule`] so terminal writes, event
@@ -759,6 +808,18 @@ pub fn plan_composer_action_with_prompt(
         },
         ComposerAction::SkipQuestion => match state {
             PanelAgentState::QuestionOpen(form) => match plan_question_skip_bytes(form) {
+                Some(plan) => ComposerWriteOutcome::Write(plan),
+                None => ComposerWriteOutcome::NoWrite,
+            },
+            PanelAgentState::PermissionOpen(_)
+            | PanelAgentState::OverlayOpen
+            | PanelAgentState::WaitingForInput
+            | PanelAgentState::Working
+            | PanelAgentState::Exited
+            | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
+        },
+        ComposerAction::SwitchQuestionTab { tab } => match state {
+            PanelAgentState::QuestionOpen(form) => match plan_question_tab_switch_bytes(form, *tab) {
                 Some(plan) => ComposerWriteOutcome::Write(plan),
                 None => ComposerWriteOutcome::NoWrite,
             },

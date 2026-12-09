@@ -45,6 +45,7 @@ fn single_select_question(option_count: usize, allow_free_text: bool, tab_count:
                 answered: false,
             })
             .collect(),
+        active_tab: None,
         review: Vec::new(),
         allow_free_text,
     }
@@ -68,6 +69,7 @@ fn multi_select_question(option_count: usize, allow_free_text: bool, tab_count: 
                 answered: false,
             })
             .collect(),
+        active_tab: None,
         review: Vec::new(),
         allow_free_text,
     }
@@ -96,6 +98,7 @@ fn review_question(tab_count: usize) -> Question {
                 answered: true,
             })
             .collect(),
+        active_tab: None,
         review: vec![QuestionReviewAnswer {
             question: "Which color?".to_owned(),
             answer: "Blue".to_owned(),
@@ -111,6 +114,7 @@ fn fallback_question() -> Question {
         options: Vec::new(),
         multi_select: false,
         tabs: Vec::new(),
+        active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
     }
@@ -153,6 +157,8 @@ fn derive_agent_state_covers_all_five_states_and_precedence() {
             option_count: 2,
             free_text_option: Some(3),
             tab_count: 2,
+            active_tab: None,
+            has_cursor: true,
         })
     );
     // Alternate screen takes precedence over question and working.
@@ -208,6 +214,7 @@ fn raw_review_question() -> RawQuestionState {
             title: "Color".to_owned(),
             is_answered: true,
         }],
+        active_tab: None,
         question: "Review your answers".to_owned(),
         options: vec![
             RawQuestionOption {
@@ -226,7 +233,7 @@ fn raw_review_question() -> RawQuestionState {
         other_option_number: None,
         submit_option_number: None,
         is_multi_select: false,
-        cursor_number: 1,
+        cursor_number: Some(1),
         review: Some(RawQuestionReview {
             tabs: vec!["Color".to_owned()],
             answers: vec![RawReviewAnswer {
@@ -240,6 +247,7 @@ fn raw_review_question() -> RawQuestionState {
 fn raw_custom_other_question(other_option_number: Option<usize>) -> RawQuestionState {
     RawQuestionState::Parsed(RawQuestionForm {
         tabs: Vec::new(),
+        active_tab: None,
         question: "Pick".to_owned(),
         options: vec![
             RawQuestionOption {
@@ -258,7 +266,7 @@ fn raw_custom_other_question(other_option_number: Option<usize>) -> RawQuestionS
         other_option_number,
         submit_option_number: None,
         is_multi_select: false,
-        cursor_number: 1,
+        cursor_number: Some(1),
         review: None,
     })
 }
@@ -303,6 +311,8 @@ fn reviewer_cases_refuse_free_text_on_review_fallback_and_digit_above_nine() {
             option_count: 9,
             free_text_option: Some(10),
             tab_count: 1,
+            active_tab: None,
+            has_cursor: true,
         }
     );
     assert_eq!(
@@ -396,6 +406,8 @@ fn interrupt_bytes_match_agent_kind_and_state() {
         option_count: 2,
         free_text_option: Some(3),
         tab_count: 1,
+        active_tab: None,
+        has_cursor: true,
     });
     for kind in [
         AgentKind::Claude,
@@ -467,6 +479,35 @@ fn delayed_terminal_writes_fire_in_order_and_cancel_on_close() {
     assert_eq!(queue.next_due_delay(t0 + PROMPT_SUBMIT_ENTER_DELAY), None);
 }
 
+fn test_single_card(option_count: usize, free_text_option: Option<usize>, tab_count: usize) -> PanelAgentState {
+    PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
+        option_count,
+        free_text_option,
+        tab_count,
+        active_tab: None,
+        has_cursor: true,
+    })
+}
+
+fn test_multi_card(option_count: usize, free_text_option: Option<usize>, tab_count: usize) -> PanelAgentState {
+    PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
+        option_count,
+        free_text_option,
+        tab_count,
+        active_tab: None,
+        has_cursor: true,
+    })
+}
+
+fn test_review_card(option_count: usize, tab_count: usize) -> PanelAgentState {
+    PanelAgentState::QuestionOpen(QuestionCardForm::Review {
+        option_count,
+        tab_count,
+        active_tab: None,
+        has_cursor: true,
+    })
+}
+
 #[test]
 fn delayed_submit_write_revalidates_state_at_fire_time() {
     // Same free-text state -> Write.
@@ -483,19 +524,12 @@ fn delayed_submit_write_revalidates_state_at_fire_time() {
     let cases = [
         (
             PanelAgentState::WaitingForInput,
-            PanelAgentState::QuestionOpen(QuestionCardForm::Review {
-                option_count: 2,
-                tab_count: 1,
-            }),
+            test_review_card(2, 1),
             ComposerError::SubmitStateChanged,
         ),
         (
             PanelAgentState::WaitingForInput,
-            PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
-                option_count: 2,
-                free_text_option: Some(3),
-                tab_count: 1,
-            }),
+            test_single_card(2, Some(3), 1),
             ComposerError::SubmitStateChanged,
         ),
         (
@@ -524,11 +558,7 @@ fn delayed_submit_write_revalidates_state_at_fire_time() {
     // Free-text card still open (initial form or transitional Fallback while
     // typed text replaces "Type something.") -> Write; changed to Review,
     // different card, WaitingForInput, Working, Exited, or AltScreen -> Dropped.
-    let ft_card = PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
-        option_count: 2,
-        free_text_option: Some(3),
-        tab_count: 1,
-    });
+    let ft_card = test_single_card(2, Some(3), 1);
     assert_eq!(
         validate_delayed_submit_write(ft_card, ft_card, b"\r".to_vec()),
         DelayedWriteDecision::Write(b"\r".to_vec())
@@ -542,14 +572,7 @@ fn delayed_submit_write_revalidates_state_at_fire_time() {
         DelayedWriteDecision::Write(b"\r".to_vec())
     );
     assert_eq!(
-        validate_delayed_submit_write(
-            ft_card,
-            PanelAgentState::QuestionOpen(QuestionCardForm::Review {
-                option_count: 2,
-                tab_count: 1,
-            }),
-            b"\r".to_vec()
-        ),
+        validate_delayed_submit_write(ft_card, test_review_card(2, 1), b"\r".to_vec()),
         DelayedWriteDecision::Dropped {
             reason: ComposerError::SubmitStateChanged,
         }
@@ -561,15 +584,7 @@ fn delayed_submit_write_revalidates_state_at_fire_time() {
         }
     );
     assert_eq!(
-        validate_delayed_submit_write(
-            ft_card,
-            PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
-                option_count: 4,
-                free_text_option: Some(5),
-                tab_count: 1,
-            }),
-            b"\r".to_vec()
-        ),
+        validate_delayed_submit_write(ft_card, test_single_card(4, Some(5), 1), b"\r".to_vec()),
         DelayedWriteDecision::Dropped {
             reason: ComposerError::SubmitStateChanged,
         }
@@ -635,20 +650,9 @@ fn property_submit_never_emits_bare_enter_unless_state_accepts_free_text() {
             1 => PanelAgentState::Working,
             2 => PanelAgentState::Exited,
             3 => PanelAgentState::AlternateScreen,
-            4 => PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
-                option_count: opt_count,
-                free_text_option: free_text_opt,
-                tab_count,
-            }),
-            5 => PanelAgentState::QuestionOpen(QuestionCardForm::MultiSelect {
-                option_count: opt_count,
-                free_text_option: free_text_opt,
-                tab_count,
-            }),
-            6 => PanelAgentState::QuestionOpen(QuestionCardForm::Review {
-                option_count: opt_count,
-                tab_count,
-            }),
+            4 => test_single_card(opt_count, free_text_opt, tab_count),
+            5 => test_multi_card(opt_count, free_text_opt, tab_count),
+            6 => test_review_card(opt_count, tab_count),
             _ => PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
         };
         let draft = DRAFTS[rng.range(DRAFTS.len())].to_owned();

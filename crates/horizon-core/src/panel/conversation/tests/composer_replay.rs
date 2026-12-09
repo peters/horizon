@@ -27,7 +27,7 @@ pub(super) fn read_fixture_text(name: &str) -> String {
     raw.replace("\\x1b", "\x1b").replace("\\x20", " ")
 }
 
-fn parse_screen(kind: AgentKind, screen: &str) -> ConversationDocument {
+pub(super) fn parse_screen(kind: AgentKind, screen: &str) -> ConversationDocument {
     let lines: Vec<&str> = screen.split('\n').collect();
     let input = TerminalLines::from_raw_lines(0, &lines);
     document::build(kind, &input, None)
@@ -226,6 +226,7 @@ fn assert_multi_select_checked_sequence() {
         option_count,
         free_text_option,
         tab_count,
+        ..
     }) = q3_state
     else {
         panic!("expected multi-select for q3, got {q3_state:?}");
@@ -841,6 +842,8 @@ fn real_claude_ask_question_and_overlays_replay_safely_through_total_write_rule(
             option_count: 3,
             free_text_option: Some(4),
             tab_count: 0,
+            active_tab: None,
+            has_cursor: true,
         })
     );
     assert_eq!(

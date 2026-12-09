@@ -399,6 +399,7 @@
     },
     {
       "form": {
+        "activeTab": 0,
         "cursorNumber": 1,
         "isMultiSelect": false,
         "options": [

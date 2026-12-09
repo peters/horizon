@@ -232,13 +232,15 @@ const fn rule_overlay_open(key: ComposerKeyClass) -> ComposerKeyRule {
 
 const fn rule_question_open(key: ComposerKeyClass, form: QuestionCardForm) -> ComposerKeyRule {
     match form {
-        QuestionCardForm::SingleSelect { tab_count, .. } => {
-            rule_structured_question(key, form.accepts_free_text(), tab_count, false)
-        }
-        QuestionCardForm::MultiSelect { tab_count, .. } => {
-            rule_structured_question(key, form.accepts_free_text(), tab_count, true)
-        }
-        QuestionCardForm::Review { tab_count, .. } => rule_structured_question(key, false, tab_count, false),
+        QuestionCardForm::SingleSelect {
+            tab_count, has_cursor, ..
+        } => rule_structured_question(key, form.accepts_free_text(), tab_count, false, has_cursor),
+        QuestionCardForm::MultiSelect {
+            tab_count, has_cursor, ..
+        } => rule_structured_question(key, form.accepts_free_text(), tab_count, true, has_cursor),
+        QuestionCardForm::Review {
+            tab_count, has_cursor, ..
+        } => rule_structured_question(key, false, tab_count, false, has_cursor),
         QuestionCardForm::Fallback => match key {
             ComposerKeyClass::SubmitText => ComposerKeyRule::new(ComposerKeyWrite::Refuse, true, false),
             ComposerKeyClass::Esc | ComposerKeyClass::CtrlC => {
@@ -264,6 +266,7 @@ const fn rule_structured_question(
     accepts_free_text: bool,
     tab_count: usize,
     space_writes: bool,
+    has_cursor: bool,
 ) -> ComposerKeyRule {
     match key {
         ComposerKeyClass::SubmitText => {
@@ -277,8 +280,15 @@ const fn rule_structured_question(
         | ComposerKeyClass::Esc
         | ComposerKeyClass::CtrlC
         | ComposerKeyClass::ShiftTab
-        | ComposerKeyClass::EnterEmpty
         | ComposerKeyClass::ArrowUpDown => ComposerKeyRule::new(ComposerKeyWrite::Write, true, false),
+        ComposerKeyClass::EnterEmpty => {
+            let write = if has_cursor {
+                ComposerKeyWrite::Write
+            } else {
+                ComposerKeyWrite::NoWrite
+            };
+            ComposerKeyRule::new(write, true, false)
+        }
         ComposerKeyClass::Tab | ComposerKeyClass::ArrowLeftRight => {
             let write = if tab_count > 1 {
                 ComposerKeyWrite::Write

@@ -123,6 +123,7 @@ fn sample_question_block() -> Block {
                 title: "Step 1".to_owned(),
                 answered: true,
             }],
+            active_tab: Some(0),
             review: vec![QuestionReviewAnswer {
                 question: "Target?".to_owned(),
                 answer: "tide-pool".to_owned(),
