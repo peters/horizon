@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::NetSimError;
-use crate::model::{Clock, DirectionShaper, SystemClock, ns_to_duration};
+use crate::model::{Clock, DirectionShaper, LinkMeasurements, LinkMetrics, SystemClock, ns_to_duration};
 use crate::profile::{Direction, GapSchedule, NetworkProfile};
 
 /// Default loopback listen address for the CLI binary.
@@ -47,6 +47,8 @@ pub struct ProxyConfig {
     pub max_connections: usize,
     /// When `true`, accept at most one TCP connection and close the listener immediately.
     pub single_connection: bool,
+    /// Optional shared metrics collector so counters persist across reconnects and schedule steps.
+    pub metrics: Option<Arc<LinkMetrics>>,
 }
 
 impl ProxyConfig {
@@ -61,7 +63,15 @@ impl ProxyConfig {
             gap: profile.gap,
             max_connections: DEFAULT_MAX_CONNECTIONS,
             single_connection: false,
+            metrics: None,
         }
+    }
+
+    /// Attaches a shared [`LinkMetrics`] collector to this proxy.
+    #[must_use]
+    pub fn with_metrics(mut self, metrics: Arc<LinkMetrics>) -> Self {
+        self.metrics = Some(metrics);
+        self
     }
 
     /// Restricts the listener to accept exactly one connection and then close.
@@ -165,6 +175,7 @@ struct ProxyCtrl {
     stalls_up: AtomicU64,
     stalls_down: AtomicU64,
     gaps: AtomicU64,
+    metrics: Arc<LinkMetrics>,
     wake_mu: Mutex<WakeState>,
     wake_cv: Condvar,
     sockets: Mutex<HashMap<u64, (TcpStream, TcpStream)>>,
@@ -190,6 +201,7 @@ impl ProxyCtrl {
             stalls_up: AtomicU64::new(0),
             stalls_down: AtomicU64::new(0),
             gaps: AtomicU64::new(0),
+            metrics: config.metrics.clone().unwrap_or_else(|| Arc::new(LinkMetrics::new())),
             wake_mu: Mutex::new(WakeState {
                 stop: false,
                 blackout: false,
@@ -308,6 +320,18 @@ impl LinkProxy {
         self.ctrl.stats()
     }
 
+    /// Returns a snapshot of detailed per-direction measurements and delay percentiles.
+    #[must_use]
+    pub fn measurements(&self) -> LinkMeasurements {
+        self.ctrl.metrics.snapshot()
+    }
+
+    /// Returns a shared handle to this proxy's lock-free metrics collector.
+    #[must_use]
+    pub fn metrics(&self) -> Arc<LinkMetrics> {
+        Arc::clone(&self.ctrl.metrics)
+    }
+
     /// Enables or disables a manual full blackout (severs active sockets and refuses new ones).
     pub fn set_blackout(&self, down: bool) {
         self.ctrl.blackout.store(down, Ordering::Release);
@@ -422,6 +446,7 @@ fn handle_accepted(client: TcpStream, target_addr: SocketAddr, ctrl: &Arc<ProxyC
 
     let conn_id = ctrl.next_conn_id.fetch_add(1, Ordering::Relaxed);
     ctrl.connections.fetch_add(1, Ordering::Relaxed);
+    ctrl.metrics.record_connection();
     {
         let mut guard = ctrl.sockets.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.insert(conn_id, (client, upstream));
@@ -487,6 +512,7 @@ fn spawn_direction(
                     Direction::Up => w_ctrl.bytes_up.fetch_add(len, Ordering::Relaxed),
                     Direction::Down => w_ctrl.bytes_down.fetch_add(len, Ordering::Relaxed),
                 };
+                w_ctrl.metrics.record_forwarded(direction, len);
             }
             let eof = matches!(
                 *w_end.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
@@ -526,6 +552,8 @@ fn spawn_direction(
                         if decision.entered_new_gap {
                             ctrl.gaps.fetch_add(1, Ordering::Relaxed);
                         }
+                        ctrl.metrics
+                            .record_scheduled(direction, decision, ctrl.gap.map_or(0, |g| g.duration_ms));
                         if q_tx.send((decision.depart_ns, buf[..n].to_vec())).is_err() {
                             break;
                         }

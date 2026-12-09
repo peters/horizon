@@ -160,6 +160,7 @@ fn run_proxy(args: &[String]) -> Result<(), NetSimError> {
         gap: profile.gap,
         max_connections: horizon_netsim::proxy::DEFAULT_MAX_CONNECTIONS,
         single_connection: false,
+        metrics: None,
     };
     let proxy = LinkProxy::start(config)?;
     let bound = proxy.local_addr();

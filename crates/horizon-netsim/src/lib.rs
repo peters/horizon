@@ -20,8 +20,16 @@ use std::io;
 
 use thiserror::Error;
 
-pub use model::{ChunkDecision, Clock, DirectionShaper, ScheduleOutcome, SeededRng, SystemClock, TokenBucket};
-pub use profile::{Direction, GapSchedule, NetworkProfile, ProfileName, format_profile_table};
+pub use model::{
+    ChunkDecision, Clock, DelayHistogram, DirectionMeasurement, DirectionShaper, LinkMeasurements, LinkMetrics,
+    ScheduleOutcome, SeededRng, SystemClock, TokenBucket,
+};
+pub use profile::{
+    CustomLinkParams, CustomParamError, Direction, GapSchedule, LinkSpec, MAX_BLACKOUT_EVERY_SECS,
+    MAX_BLACKOUT_FOR_SECS, MAX_CUSTOM_DELAY_MS, MAX_CUSTOM_JITTER_MS, MAX_CUSTOM_LOSS_PERCENT, MAX_CUSTOM_RATE_KBIT,
+    MIN_BLACKOUT_EVERY_SECS, MIN_BLACKOUT_FOR_SECS, MIN_CUSTOM_RATE_KBIT, NetworkProfile, ProfileName,
+    format_profile_table,
+};
 pub use proxy::{DEFAULT_LISTEN_ADDR, DEFAULT_SEED, LinkProxy, LinkStats, ProxyConfig};
 
 /// Typed errors returned by `horizon-netsim` operations.
