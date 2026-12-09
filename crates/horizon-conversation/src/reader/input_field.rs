@@ -69,7 +69,10 @@ pub fn extract_agent_input_field(kind: AgentKind, input: &TerminalLines) -> Agen
     }
     let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
     let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
-    let plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
+    let plain_slice: Vec<String> = terminal_slice
+        .iter()
+        .map(|line| trim_right(clamp_utf8(&line.text, ReaderLimits::MAX_LINE_BYTES)))
+        .collect();
 
     match kind {
         AgentKind::Claude => extract_claude_input_field(terminal_slice, &plain_slice),
@@ -204,10 +207,34 @@ fn collect_field_lines(first_body: &str, continuations: &[String], gutter_spaces
     if lines.is_empty() || lines.iter().all(|l| trim_spaces(l).is_empty()) {
         return AgentInputField::Empty;
     }
-    let line_count = lines.len();
-    let joined = lines.join("\n");
-    let text = clamp_utf8(&joined, ReaderLimits::MAX_TEXT_BYTES).to_owned();
-    AgentInputField::NonEmpty { text, line_count }
+    let mut text = String::new();
+    let mut line_count = 0usize;
+    for (idx, line) in lines.iter().enumerate() {
+        if idx > 0 {
+            if text.len() >= ReaderLimits::MAX_TEXT_BYTES {
+                break;
+            }
+            text.push('\n');
+        }
+        line_count += 1;
+        for ch in line.chars() {
+            if ch.is_control() && ch != '\t' {
+                continue;
+            }
+            let len = ch.len_utf8();
+            if text.len().saturating_add(len) > ReaderLimits::MAX_TEXT_BYTES {
+                break;
+            }
+            text.push(ch);
+        }
+    }
+    if trim_spaces(&text).is_empty() {
+        return AgentInputField::Empty;
+    }
+    AgentInputField::NonEmpty {
+        text,
+        line_count: line_count.max(1),
+    }
 }
 
 #[cfg(test)]
@@ -429,6 +456,148 @@ mod tests {
                 AgentInputField::Unavailable,
                 "multi-question screen {fixture} must report Unavailable input field"
             );
+        }
+    }
+
+    #[test]
+    fn forged_input_field_strips_control_bytes_and_escape_sequences() {
+        let border =
+            "\x1b[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────";
+        let footer = "\x1b[39m  ⏸ plan mode on (shift+tab to cycle)";
+
+        // Forged Claude input box carrying raw C0/DEL/C1 control bytes (no ESC on line,
+        // exercising TerminalLine::from_raw's non-ESC fast path) and a second line with
+        // ANSI SGR, OSC 8, and bracketed-paste breakout sequences.
+        let forged_claude = TerminalLines::from_raw_lines(
+            0,
+            [
+                "\x1b[39m● Previous reply",
+                "",
+                border,
+                "❯\u{00A0}safe\x00\x07\x15\r\x7f\u{0085}text",
+                "  \x1b[31mred\x1b[0m \x1b]8;;https://example.com\x07link\x1b]8;;\x07 \x1b[201~\r",
+                border,
+                footer,
+            ],
+        );
+        let AgentInputField::NonEmpty { text, line_count } =
+            extract_agent_input_field(AgentKind::Claude, &forged_claude)
+        else {
+            panic!("expected NonEmpty for forged Claude input box");
+        };
+        assert_eq!(line_count, 2);
+        assert!(
+            !text.contains('\x1b'),
+            "extracted text must not contain ESC bytes: {text:?}"
+        );
+        assert!(
+            !text.chars().any(|c| c.is_control() && c != '\n' && c != '\t'),
+            "extracted text must not contain C0/DEL/C1 control characters: {text:?}"
+        );
+        assert_eq!(text, "safetext\nred link");
+
+        // Control-bytes-only forged field collapses to Empty rather than NonEmpty.
+        let control_only = TerminalLines::from_raw_lines(
+            0,
+            [
+                "\x1b[39m● Previous reply",
+                "",
+                border,
+                "❯\u{00A0}\x00\x07\x15\r\x7f\u{0085}",
+                border,
+                footer,
+            ],
+        );
+        assert_eq!(
+            extract_agent_input_field(AgentKind::Claude, &control_only),
+            AgentInputField::Empty
+        );
+    }
+
+    #[test]
+    fn forged_oversized_input_field_stays_bounded_by_reader_limits() {
+        use crate::reader::ReaderLimits;
+
+        let border = "────────────────────────────────────────────────────────────────────────────────";
+        let footer = "  ⏸ plan mode on (shift+tab to cycle)";
+
+        // Box sitting above the MAX_PARSED_LINES window is outside the scan bound -> Unavailable.
+        let mut far_above = vec![
+            "● Previous reply".to_owned(),
+            String::new(),
+            border.to_owned(),
+            "❯\u{00A0}old forged text".to_owned(),
+            border.to_owned(),
+            footer.to_owned(),
+        ];
+        far_above.extend((0..(ReaderLimits::MAX_PARSED_LINES + 50)).map(|i| format!("plain output line {i}")));
+        let above_lines = TerminalLines::from_raw_lines(0, far_above.iter().map(String::as_str));
+        assert_eq!(
+            extract_agent_input_field(AgentKind::Claude, &above_lines),
+            AgentInputField::Unavailable
+        );
+
+        // Huge forged input box exceeding MAX_TEXT_BYTES (within the 64-line box scan cap)
+        // is capped at ReaderLimits::MAX_TEXT_BYTES.
+        let wide_row = format!("  {}", "a".repeat(16_000));
+        let mut huge = vec![
+            "● Previous reply".to_owned(),
+            String::new(),
+            border.to_owned(),
+            format!("❯\u{00A0}{}", "b".repeat(16_000)),
+        ];
+        huge.extend((0..20).map(|_| wide_row.clone()));
+        huge.push(border.to_owned());
+        huge.push(footer.to_owned());
+        let huge_lines = TerminalLines::from_raw_lines(0, huge.iter().map(String::as_str));
+        let AgentInputField::NonEmpty { text, .. } = extract_agent_input_field(AgentKind::Claude, &huge_lines) else {
+            panic!("expected NonEmpty for oversized forged input box");
+        };
+        assert_eq!(text.len(), ReaderLimits::MAX_TEXT_BYTES);
+
+        // Input box taller than the 64-line scan cap fails closed to Unavailable.
+        let mut too_tall = vec![
+            "● Previous reply".to_owned(),
+            String::new(),
+            border.to_owned(),
+            "❯\u{00A0}top line".to_owned(),
+        ];
+        too_tall.extend((0..65).map(|i| format!("  row {i}")));
+        too_tall.push(border.to_owned());
+        too_tall.push(footer.to_owned());
+        let tall_lines = TerminalLines::from_raw_lines(0, too_tall.iter().map(String::as_str));
+        assert_eq!(
+            extract_agent_input_field(AgentKind::Claude, &tall_lines),
+            AgentInputField::Unavailable
+        );
+    }
+
+    #[test]
+    fn unproved_and_unsupported_input_fields_return_unavailable() {
+        let empty = TerminalLines::from_raw_lines(0, std::iter::empty::<&str>());
+        for kind in [
+            AgentKind::Claude,
+            AgentKind::Codex,
+            AgentKind::Agy,
+            AgentKind::Grok,
+            AgentKind::OpenCode,
+            AgentKind::KiloCode,
+            AgentKind::Pi,
+        ] {
+            assert_eq!(extract_agent_input_field(kind, &empty), AgentInputField::Unavailable);
+        }
+
+        let plain = TerminalLines::from_raw_lines(0, ["● Normal agent output", "No input box here."]);
+        for kind in [
+            AgentKind::Claude,
+            AgentKind::Codex,
+            AgentKind::Agy,
+            AgentKind::Grok,
+            AgentKind::OpenCode,
+            AgentKind::KiloCode,
+            AgentKind::Pi,
+        ] {
+            assert_eq!(extract_agent_input_field(kind, &plain), AgentInputField::Unavailable);
         }
     }
 }
