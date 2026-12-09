@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/folder_list.rs,crates/horizon-hub/src/folder_list.rs,crates/horizon-core/src/sync/folder_list.rs"
+applyTo: "crates/horizon-sync-protocol/src/folder_list.rs,crates/horizon-hub/src/folder_list.rs,crates/horizon-core/src/sync/folder_list.rs,crates/horizon-core/src/sync/folder_list_client.rs,crates/horizon-core/src/sync/subscriber/folder_list.rs"
 ---
 
 # Trust boundary of sync folder listing
@@ -8,8 +8,10 @@ Horizon Sync v2 lets an away device with the Full access role list subfolders
 under the home folder of a connected home node so the person can choose a folder
 for a new workspace. The files live in
 `crates/horizon-sync-protocol/src/folder_list.rs`,
-`crates/horizon-hub/src/folder_list.rs`, and
-`crates/horizon-core/src/sync/folder_list.rs`. The architecture notes are in
+`crates/horizon-hub/src/folder_list.rs`,
+`crates/horizon-core/src/sync/folder_list.rs`,
+`crates/horizon-core/src/sync/folder_list_client.rs`, and
+`crates/horizon-core/src/sync/subscriber/folder_list.rs`. The architecture notes are in
 `docs/architecture/device-sync.md` and the contract rows are in
 `docs/architecture/sync-contract.md`.
 
@@ -71,6 +73,21 @@ directory entry read from the home filesystem is untrusted input.
   request, `recent` contains at most `12` deduplicated canonical paths from the
   publisher's known workspace folders and open panel working folders, newest
   first, filtered to existing directories inside the canonical home folder.
+- **The away subscriber client re-validates untrusted replies and bounds in-flight state (`SYNC-138`).**
+  `SyncSubscriber::request_folder_list` and
+  `SyncSubscriber::request_folder_list_with_wake`
+  (`crates/horizon-core/src/sync/subscriber/folder_list.rs`) refuse invalid
+  arguments, offline sessions, hubs without `folder-list-v1` (`HomeTooOld`),
+  and non-`Full` roles (`RoleDenied`) before sending a frame.
+  `SubscriberFolderListState`
+  (`crates/horizon-core/src/sync/folder_list_client.rs`) matches each inbound
+  `FolderListReply` by `node_id` and `request_id` against an open request,
+  supersedes older requests for the same consumer (`Superseded`), caps open
+  requests at `4`, enforces a `5` s time limit (`TimedOut`), resolves open
+  handles to `HomeOffline` on disconnect or reconnect, re-validates every
+  path, entry name, and count with the protocol validators (`Invalid` and a
+  warning on bad replies), writes nothing to SQLite, and never touches the
+  local filesystem with a path from a reply.
 
 ## What the guarantees do not cover
 

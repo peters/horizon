@@ -26,6 +26,11 @@ use crate::network_share::{
 use crate::osc8;
 use crate::panel_file::{sanitize_panel_file_chunk, sanitize_panel_file_chunk_ack, sanitize_panel_file_request};
 use crate::prompt_detail::{sanitize_prompt_detail, sanitize_prompt_tool};
+use crate::repo_clone::{
+    sanitize_repo_clone_cancel, sanitize_repo_clone_event, sanitize_repo_clone_probe_reply,
+    sanitize_repo_clone_probe_request, sanitize_repo_clone_start, sanitize_repo_search_reply,
+    sanitize_repo_search_request,
+};
 use crate::{
     Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello, INPUT_MODES_KNOWN,
     InputOutcome, MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_CAPABILITIES, MAX_COORDINATE_MAGNITUDE, MAX_ID_BYTES,
@@ -363,6 +368,17 @@ fn sanitize_extension_payload(payload: EnvelopePayload) -> VResult<EnvelopePaylo
         EnvelopePayload::ConversationPictureCancel(m) => {
             EnvelopePayload::ConversationPictureCancel(sanitize_conversation_picture_cancel(m)?)
         }
+        EnvelopePayload::RepoSearchRequest(m) => EnvelopePayload::RepoSearchRequest(sanitize_repo_search_request(m)?),
+        EnvelopePayload::RepoSearchReply(m) => EnvelopePayload::RepoSearchReply(sanitize_repo_search_reply(m)?),
+        EnvelopePayload::RepoCloneProbeRequest(m) => {
+            EnvelopePayload::RepoCloneProbeRequest(sanitize_repo_clone_probe_request(m)?)
+        }
+        EnvelopePayload::RepoCloneProbeReply(m) => {
+            EnvelopePayload::RepoCloneProbeReply(sanitize_repo_clone_probe_reply(m)?)
+        }
+        EnvelopePayload::RepoCloneStart(m) => EnvelopePayload::RepoCloneStart(sanitize_repo_clone_start(m)?),
+        EnvelopePayload::RepoCloneEvent(m) => EnvelopePayload::RepoCloneEvent(sanitize_repo_clone_event(m)?),
+        EnvelopePayload::RepoCloneCancel(m) => EnvelopePayload::RepoCloneCancel(sanitize_repo_clone_cancel(m)?),
         other => other,
     })
 }

@@ -16,6 +16,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/cache.rs`,
 `crates/horizon-core/src/sync/discover.rs`,
 `crates/horizon-core/src/sync/discover/probe.rs`,
+`crates/horizon-core/src/sync/folder_list_client.rs`,
 `crates/horizon-core/src/sync/home.rs`,
 `crates/horizon-core/src/sync/home/tailnet.rs`,
 `crates/horizon-core/src/sync/latency.rs`,
@@ -29,6 +30,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/subscriber/browser_video.rs`,
 `crates/horizon-core/src/sync/subscriber/connection.rs`,
 `crates/horizon-core/src/sync/subscriber/dead_link.rs`,
+`crates/horizon-core/src/sync/subscriber/folder_list.rs`,
 `crates/horizon-core/src/sync/subscriber/panel_files.rs`,
 `crates/horizon-core/src/sync/subscriber/simulated_link.rs`,
 `crates/horizon-core/src/sync/device_video/decoder.rs`, and
@@ -71,7 +73,7 @@ terminals. The architecture decisions and verification matrix are in
 Every HTTP upgrade header and binary WebSocket frame from a hub (`Welcome`,
 `BoardSummary`, `Ping`, `Pong`, `LineLogBatch`, `ScreenSnapshot`,
 `ScrollbackPageResponse`, `InputAck`, `InputStatus`, `PanelFileChunk`,
-`ProtocolError`) and every
+`FolderListReply`, `ProtocolError`) and every
 blob or row read back from `SyncSubscriberCache` is untrusted input.
 
 - A hub can echo, delay or omit its heartbeat reply. The subscriber accepts one reply
@@ -309,6 +311,29 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   variant, replies with `PanelFileChunkAck` for 1-in-flight pacing, drops
   buffers when the handle drops or the socket disconnects, and writes zero file
   bytes to `SyncSubscriberCache`.
+- **Away folder list requests validate every untrusted reply, enforce limits, and never touch the local filesystem (`SYNC-138`).**
+  `SyncSubscriber` declares `CAPABILITY_FOLDER_LIST_V1` in `Hello` and records
+  it from `Welcome.capabilities` (`supports_folder_list`).
+  `request_folder_list` and `request_folder_list_with_wake`
+  (`crates/horizon-core/src/sync/subscriber/folder_list.rs`) validate `node_id`
+  and `path` in memory and return `HomeOffline`, `HomeTooOld`, `RoleDenied`, or
+  `Invalid` without a wire frame when the connection, hub capability, role, or
+  arguments do not permit the request. `SubscriberFolderListState`
+  (`crates/horizon-core/src/sync/folder_list_client.rs`) allocates unique
+  request IDs per connection, supersedes an older open request for the same
+  consumer with `Superseded`, bounds open requests to
+  `MAX_INFLIGHT_FOLDER_LIST_REQUESTS` (`4`), serializes outbound wire frames to
+  one in flight at a time, enforces a `5` s time limit (`TimedOut`), resolves
+  all open handles to `HomeOffline` on disconnect or reconnect, and frees a
+  slot when its handle drops. Every inbound `FolderListReply` is untrusted. The
+  client matches both `node_id` and `request_id` against an open request, drops
+  unmatched or expired replies, re-validates `home`, `path`, `parent`, entry
+  count (`MAX_FOLDER_LIST_ENTRIES`), entry names (`validate_folder_entry_name`),
+  recent count (`MAX_FOLDER_LIST_RECENT`), recent paths
+  (`validate_folder_abs_path`), and empty payload fields on non-`Ok` outcomes,
+  returns `FolderListError::Invalid` with a `tracing` warning on malformed
+  replies without a panic, writes zero bytes to `SyncSubscriberCache`, and
+  never accesses the local filesystem with a path from a reply.
 - **A click on a file path in a mirrored panel shows only a checked image or PDF from the home, under a local name that the home does not select.**
   The terminal widget (`crates/horizon-ui/src/terminal_widget/open_target.rs`)
   gives a Ctrl+click or Cmd+click on a path or a `file://` link in a mirror

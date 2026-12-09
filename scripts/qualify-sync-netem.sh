@@ -26,7 +26,7 @@ Run Sync v2 qualification across real Linux network namespaces and kernel tc net
 Default profile is 'blackout' (150ms +- 20ms each way, 2% loss, 5s gap every 30s).
 
 Options:
-  --profile NAME      Network profile: clean, mid-haul, long-haul, satellite, lossy-mobile, blackout (default: blackout)
+  --profile NAME      Network profile: clean, mid-haul, long-haul, satellite, lossy-mobile, blackout, train, weak-cell, geo-satellite (default: blackout)
   --cycles N          Number of periodic gap cycles (default: 2)
   --interval-secs N   Healthy interval before each gap in seconds (default: from profile)
   --blackout-secs N   Gap duration in seconds, 0 disables periodic gaps (default: from profile)

@@ -48,7 +48,7 @@ This procedure proves that a person on an away desktop can turn on a simulated n
 
 1. On the connected away window, open **Settings** and select **Developer**.
 
-   Result: The **Simulate network** card lists `Off` and all six canonical profiles (`clean`, `mid-haul`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`) with their numeric summaries, plus durations `15 min`, `1 h` (default), and `4 h`.
+   Result: The **Simulate network** card lists `Off` and all nine canonical profiles (`clean`, `mid-haul`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`, `train`, `weak-cell`, `geo-satellite`) with their numeric summaries, plus durations `15 min`, `1 h` (default), and `4 h`.
 
 2. Select `satellite` and click **Start**.
 

@@ -38,5 +38,8 @@ Read `docs/architecture/repo-clone.md` for the guarantees and limits.
   non-blockingly when the person presses `Escape`, clicks **Cancel**, or closes
   the picker. When Horizon exits, cancel the job and wait for its cleanup with
   a time limit (`CloneJob::cancel_and_wait_for`), on each exit path.
+- When a home node runs this engine on request of an away device over Device
+  Sync (`repo-clone-v1`), the sync trust boundary in
+  `docs/review/trust-boundaries/sync-repo-clone.md` also applies.
 - Update `docs/architecture/repo-clone.md` and this file in the same change
   when a guarantee or limit changes.

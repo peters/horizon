@@ -1,4 +1,11 @@
 mod outbound;
+mod picture_outbound;
+mod pictures;
+
+pub(crate) use self::pictures::{
+    ConversationPictureRelayState, handle_conversation_picture_cancel, handle_conversation_picture_chunk,
+    handle_conversation_picture_request, sweep_expired_picture_relays,
+};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::Ordering;
@@ -12,6 +19,7 @@ use horizon_sync_protocol::{
 };
 
 use self::outbound::{ConversationOutboundQueue, PanelKey};
+use self::picture_outbound::PictureOutboundQueue;
 use crate::MAX_REGISTERED_DEVICES;
 use crate::server::HubState;
 
@@ -33,6 +41,7 @@ pub(crate) struct ConversationRelayState {
     rate_windows: HashMap<String, VecDeque<Instant>>,
     pending_unsubscribes: VecDeque<(String, String, u64)>,
     pending_unsub_set: HashSet<(String, String, u64)>,
+    pub(crate) pictures: ConversationPictureRelayState,
     #[cfg(any(test, feature = "test-support"))]
     received_frames: usize,
     #[cfg(any(test, feature = "test-support"))]
@@ -136,11 +145,16 @@ impl ConversationRelayState {
 pub(crate) struct ConversationSlotState {
     subscriptions: HashMap<PanelKey, SubscriptionEntry>,
     outbound: ConversationOutboundQueue,
+    pub(crate) pictures: PictureOutboundQueue,
 }
 
 impl ConversationSlotState {
     pub(crate) fn has_outbound(&self) -> bool {
-        self.outbound.has_outbound()
+        self.outbound.has_outbound() || self.pictures.has_outbound()
+    }
+
+    pub(crate) fn has_subscription(&self, key: &PanelKey) -> bool {
+        self.subscriptions.contains_key(key)
     }
 
     pub(crate) fn has_pending_resyncs(&self) -> bool {
@@ -159,10 +173,12 @@ impl ConversationSlotState {
                 entry.last_revision = rev;
             }
         }
+        self.pictures.drain_outbound(max, out);
     }
 
     pub(crate) fn take_subscriptions(&mut self) -> Vec<PanelKey> {
         self.outbound.clear();
+        self.pictures.clear();
         self.subscriptions.drain().map(|(k, _)| k).collect()
     }
 }
@@ -299,6 +315,9 @@ pub(crate) fn flush_pending_node_control(st: &mut HubState, node_id: &str) {
     }
     st.conversations.pending_unsubscribes = deferred_remaining;
 
+    // 1b. Drain deferred picture cancels for this node ahead of new subscribes.
+    pictures::flush_pending_picture_cancels(st, node_id);
+
     // 2. Flush any deferred ConversationSubscribe entries for this node.
     let mut pending_subs: Vec<(u64, PanelKey, u64, u64)> = Vec::new();
     for (&cid, slot) in &st.sessions {
@@ -350,6 +369,7 @@ pub(crate) fn flush_pending_node_control(st: &mut HubState, node_id: &str) {
 /// that were deferred while a node's control queue was full.
 pub(crate) fn flush_all_pending_conversation_control(st: &mut HubState) {
     let any_pending = st.conversations.has_pending_unsubscribes()
+        || st.conversations.pictures.has_pending_cancels()
         || st.sessions.values().any(|s| {
             s.node_id.is_none()
                 && (s.conversation.has_pending_resyncs() || s.conversation.has_pending_home_subscribes())
@@ -442,6 +462,7 @@ pub(crate) fn handle_conversation_subscribe(
             },
         );
     }
+    pictures::on_panel_epoch_changed_pictures(st, cid, &sub.node_id, &sub.panel_id, sub.stream_epoch);
     true
 }
 
@@ -474,6 +495,7 @@ pub(crate) fn handle_conversation_unsubscribe(
     };
     if removed {
         st.conversations.record_unsubscribe(&dev_id, 1);
+        pictures::on_panel_unsubscribed_pictures(st, cid, &unsub.node_id, &unsub.panel_id);
         send_or_defer_unsubscribe(st, unsub.node_id, unsub.panel_id, cid);
     }
     true
@@ -518,6 +540,7 @@ pub(crate) fn handle_conversation_resync(
     if !subscribed {
         return true;
     }
+    pictures::on_panel_epoch_changed_pictures(st, cid, &resync.node_id, &resync.panel_id, resync.stream_epoch);
 
     if let Some(node_cid) = node_supports_conversation(st, &resync.node_id) {
         resync.subscriber_id = cid;
@@ -552,6 +575,7 @@ pub(crate) fn handle_conversation_full(st: &mut HubState, owned: Option<&str>, m
         return true;
     }
     let target_cid = msg.subscriber_id;
+    let stream_epoch = msg.stream_epoch;
     let needs_resync = {
         let Some(slot) = st.sessions.get_mut(&target_cid) else {
             return true;
@@ -571,6 +595,7 @@ pub(crate) fn handle_conversation_full(st: &mut HubState, owned: Option<&str>, m
         slot.wake();
         resync
     };
+    pictures::on_panel_epoch_changed_pictures(st, target_cid, &key.0, &key.1, stream_epoch);
     if needs_resync {
         flush_pending_resyncs_for_session(st, target_cid);
     }
@@ -588,6 +613,7 @@ pub(crate) fn handle_conversation_delta(st: &mut HubState, owned: Option<&str>, 
         return true;
     }
     let target_cid = msg.subscriber_id;
+    let stream_epoch = msg.stream_epoch;
     let needs_resync = {
         let Some(slot) = st.sessions.get_mut(&target_cid) else {
             return true;
@@ -607,6 +633,7 @@ pub(crate) fn handle_conversation_delta(st: &mut HubState, owned: Option<&str>, 
         slot.wake();
         resync
     };
+    pictures::on_panel_epoch_changed_pictures(st, target_cid, &key.0, &key.1, stream_epoch);
     if needs_resync {
         flush_pending_resyncs_for_session(st, target_cid);
     }
@@ -639,8 +666,9 @@ pub(crate) fn handle_conversation_fallback(
         entry.stream_epoch = 0;
         entry.last_revision = 0;
     }
-    slot.conversation.outbound.enqueue_fallback(key, msg, true);
+    slot.conversation.outbound.enqueue_fallback(key.clone(), msg, true);
     slot.wake();
+    pictures::on_panel_closed_pictures(st, target_cid, &key.0, &key.1);
     true
 }
 
@@ -694,6 +722,7 @@ pub(crate) fn sync_node_conversation_subscriptions(st: &mut HubState, node_id: &
 }
 
 pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
+    pictures::on_node_disconnect_pictures(st, node_id);
     st.conversations.clear_deferred_unsubscribes_for_node(node_id);
     for slot in st.sessions.values_mut() {
         if slot.node_id.is_some() {
@@ -715,6 +744,7 @@ pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
 }
 
 pub(crate) fn on_client_disconnect(st: &mut HubState, cid: u64, device_id: &str, subs: Vec<PanelKey>) {
+    pictures::on_client_disconnect_pictures(st, cid);
     st.conversations.record_unsubscribe(device_id, subs.len());
     for (node_id, panel_id) in subs {
         send_or_defer_unsubscribe(st, node_id, panel_id, cid);
@@ -722,6 +752,7 @@ pub(crate) fn on_client_disconnect(st: &mut HubState, cid: u64, device_id: &str,
 }
 
 pub(crate) fn on_device_revoked(st: &mut HubState, dev_id: &str) {
+    pictures::on_device_revoked_pictures(st, dev_id);
     st.conversations.remove_device(dev_id);
     let mut revoked_subs: Vec<(u64, Vec<PanelKey>)> = Vec::new();
     for (&cid, slot) in &mut st.sessions {
@@ -757,6 +788,7 @@ pub(crate) fn prune_conversation_state(st: &mut HubState) {
     }
     for (cid, dev_id, (node_id, panel_id)) in closed {
         st.conversations.record_unsubscribe(&dev_id, 1);
+        pictures::on_panel_closed_pictures(st, cid, &node_id, &panel_id);
         push_fallback_to_client(
             st,
             cid,
@@ -766,4 +798,5 @@ pub(crate) fn prune_conversation_state(st: &mut HubState) {
             true,
         );
     }
+    pictures::prune_orphan_picture_relays(st);
 }

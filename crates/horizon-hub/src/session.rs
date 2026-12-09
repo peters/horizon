@@ -10,13 +10,14 @@ use std::time::{Duration, Instant};
 use horizon_sync_protocol::{
     CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
     CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_CONVERSATION_EPOCH_V1,
-    CAPABILITY_CONVERSATION_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_SELF_REVOKE_V1,
-    CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1,
-    CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1,
-    CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1,
-    CAPABILITY_PANEL_RESTART_V1, DeviceRole, EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION,
-    PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError,
-    ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
+    CAPABILITY_CONVERSATION_PICTURES_V1, CAPABILITY_CONVERSATION_V1, CAPABILITY_DEVICE_FRAMES_V1,
+    CAPABILITY_DEVICE_SELF_REVOKE_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1,
+    CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
+    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
+    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1, DeviceRole, EnvelopePayload, Hello, InputAck,
+    MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk, PanelSyncCursor, PanelSyncRequest,
+    Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome, decode_and_sanitize_envelope, decode_hello_frame,
+    encode_envelope,
 };
 use socket2::{SockRef, TcpKeepalive};
 use tungstenite::{Message, WebSocket};
@@ -29,9 +30,11 @@ use crate::browser::{
 };
 use crate::conversation::{
     ConversationSlotState, flush_pending_node_control, flush_pending_resyncs_for_session, handle_conversation_delta,
-    handle_conversation_fallback, handle_conversation_full, handle_conversation_resync, handle_conversation_subscribe,
-    handle_conversation_unsubscribe, on_client_disconnect as on_conversation_client_disconnect,
-    on_node_disconnect as on_conversation_node_disconnect, sync_node_conversation_subscriptions,
+    handle_conversation_fallback, handle_conversation_full, handle_conversation_picture_cancel,
+    handle_conversation_picture_chunk, handle_conversation_picture_request, handle_conversation_resync,
+    handle_conversation_subscribe, handle_conversation_unsubscribe,
+    on_client_disconnect as on_conversation_client_disconnect, on_node_disconnect as on_conversation_node_disconnect,
+    sync_node_conversation_subscriptions,
 };
 use crate::device::{
     DeviceSlotState, apply_device_frame_ack, apply_device_watch, flush_deferred_key_frame_requests,
@@ -94,7 +97,7 @@ pub(crate) struct SessionSlot {
 }
 
 impl SessionSlot {
-    fn new(
+    pub(crate) fn new(
         auth: &AuthenticatedDevice,
         display_name: String,
         node_id: Option<String>,
@@ -298,6 +301,7 @@ fn negotiate_capabilities(
         CAPABILITY_BROWSER_VIDEO_V1.into(),
         CAPABILITY_CONVERSATION_V1.into(),
         CAPABILITY_CONVERSATION_EPOCH_V1.into(),
+        CAPABILITY_CONVERSATION_PICTURES_V1.into(),
         CAPABILITY_DEVICE_FRAMES_V1.into(),
         CAPABILITY_DEVICE_SELF_REVOKE_V1.into(),
         CAPABILITY_DEVICE_VIDEO_V1.into(),
@@ -730,6 +734,7 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
                     | EnvelopePayload::ConversationFull(_)
                     | EnvelopePayload::ConversationDelta(_)
                     | EnvelopePayload::ConversationFallback(_)
+                    | EnvelopePayload::ConversationPictureChunk(_)
             )
         {
             let _ = st.store.touch_node_seen(nid, now_ms);
@@ -833,21 +838,41 @@ fn dispatch_payload(
         EnvelopePayload::FolderListReply(reply) if owned.is_some() => {
             return handle_folder_list_reply(st, owned, reply);
         }
-        EnvelopePayload::ConversationSubscribe(sub) => {
-            return handle_conversation_subscribe(st, cid, sub, Instant::now());
+        EnvelopePayload::ConversationSubscribe(_)
+        | EnvelopePayload::ConversationUnsubscribe(_)
+        | EnvelopePayload::ConversationResync(_)
+        | EnvelopePayload::ConversationFull(_)
+        | EnvelopePayload::ConversationDelta(_)
+        | EnvelopePayload::ConversationFallback(_)
+        | EnvelopePayload::ConversationPictureRequest(_)
+        | EnvelopePayload::ConversationPictureChunk(_)
+        | EnvelopePayload::ConversationPictureCancel(_) => {
+            return dispatch_conversation_payload(st, cid, owned, payload);
         }
-        EnvelopePayload::ConversationUnsubscribe(unsub) => {
-            return handle_conversation_unsubscribe(st, cid, unsub, Instant::now());
-        }
-        EnvelopePayload::ConversationResync(resync) => {
-            return handle_conversation_resync(st, cid, resync, Instant::now());
-        }
-        EnvelopePayload::ConversationFull(full) => return handle_conversation_full(st, owned, full),
-        EnvelopePayload::ConversationDelta(delta) => return handle_conversation_delta(st, owned, delta),
-        EnvelopePayload::ConversationFallback(fb) => return handle_conversation_fallback(st, owned, fb),
         other => return dispatch_network_share_payload(st, cid, owned, other),
     }
     true
+}
+
+fn dispatch_conversation_payload(st: &mut HubState, cid: u64, owned: Option<&str>, payload: EnvelopePayload) -> bool {
+    match payload {
+        EnvelopePayload::ConversationSubscribe(sub) => handle_conversation_subscribe(st, cid, sub, Instant::now()),
+        EnvelopePayload::ConversationUnsubscribe(unsub) => {
+            handle_conversation_unsubscribe(st, cid, unsub, Instant::now())
+        }
+        EnvelopePayload::ConversationResync(resync) => handle_conversation_resync(st, cid, resync, Instant::now()),
+        EnvelopePayload::ConversationFull(full) => handle_conversation_full(st, owned, full),
+        EnvelopePayload::ConversationDelta(delta) => handle_conversation_delta(st, owned, delta),
+        EnvelopePayload::ConversationFallback(fb) => handle_conversation_fallback(st, owned, fb),
+        EnvelopePayload::ConversationPictureRequest(req) => {
+            handle_conversation_picture_request(st, cid, req, Instant::now())
+        }
+        EnvelopePayload::ConversationPictureChunk(chunk) => {
+            handle_conversation_picture_chunk(st, owned, chunk, Instant::now())
+        }
+        EnvelopePayload::ConversationPictureCancel(cancel) => handle_conversation_picture_cancel(st, cid, &cancel),
+        _ => true,
+    }
 }
 
 fn dispatch_client_input(
@@ -914,9 +939,7 @@ fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
         on_folder_list_client_disconnect(&mut st, conn_id);
         on_network_share_client_disconnect(&mut st, conn_id);
         let convo_subs = slot.conversation.take_subscriptions();
-        if !convo_subs.is_empty() {
-            on_conversation_client_disconnect(&mut st, conn_id, &slot.device_id, convo_subs);
-        }
+        on_conversation_client_disconnect(&mut st, conn_id, &slot.device_id, convo_subs);
         let watched = slot.browser.watched_keys();
         if !watched.is_empty() {
             recompute_browser_demands(&mut st, watched);

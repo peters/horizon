@@ -185,7 +185,7 @@ impl HorizonMcpServer {
 
     #[tool(
         name = "sync_simulated_link",
-        description = "Control the in-process simulated network link on the active away Device Sync connection in memory (never persisted; away side only; loopback proxy; auto-off on timer expiry or restart). Operations: start(profile, duration_secs?), stop, status. Profiles are clean, mid-haul, long-haul, satellite, lossy-mobile, and blackout. duration_secs defaults to 3600 (1 h) and must be within 60..=28800 seconds (1 min to 8 h). Returns away_connected, active, profile, and remaining_secs. Typed error codes: unknown_profile, duration_out_of_bounds, no_away_connection, host_unavailable, ambiguous_host, host_timeout."
+        description = "Control the in-process simulated network link on the active away Device Sync connection in memory (never persisted; away side only; loopback proxy; auto-off on timer expiry or restart). Operations: start(profile, duration_secs?), stop, status. Profiles are clean, mid-haul, long-haul, satellite, lossy-mobile, blackout, train, weak-cell, and geo-satellite. duration_secs defaults to 3600 (1 h) and must be within 60..=28800 seconds (1 min to 8 h). Returns away_connected, active, profile, and remaining_secs. Typed error codes: unknown_profile, duration_out_of_bounds, no_away_connection, host_unavailable, ambiguous_host, host_timeout."
     )]
     async fn sync_simulated_link(
         &self,

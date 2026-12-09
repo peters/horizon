@@ -7,8 +7,8 @@ applyTo: "crates/horizon-netsim/**,crates/horizon-core/src/sync/subscriber/simul
 The `horizon-netsim` crate runs a userspace TCP proxy for network impairment
 testing, both as a standalone CLI and in-process inside the away
 `SyncSubscriber`. `scripts/netsim-shape.sh` and `scripts/qualify-sync-netem.sh`
-apply the same six profiles (`clean`, `mid-haul`, `long-haul`, `satellite`,
-`lossy-mobile`, `blackout`) through Linux `tc netem`. The files live in
+apply the same nine profiles (`clean`, `mid-haul`, `long-haul`, `satellite`,
+`lossy-mobile`, `blackout`, `train`, `weak-cell`, `geo-satellite`) through Linux `tc netem`. The files live in
 `crates/horizon-netsim/src/lib.rs`, `crates/horizon-netsim/src/profile.rs`,
 `crates/horizon-netsim/src/model.rs`, `crates/horizon-netsim/src/proxy.rs`,
 `crates/horizon-netsim/src/main.rs`,
