@@ -481,6 +481,110 @@ A run of tool calls shows as one row, `N tool calls`. A click opens the list.
 The status line tells what the agent does now. A setting shows each tool call
 as a row.
 
+### 9. Conversation view is the default view of agent panels
+
+- **Context.** Four real-agent rounds on 2026-12-08 and 2026-12-09 proved that
+  the Conversation view works on real Claude Code 2.1.340 and real Codex
+  0.174.0 (with the default `--no-alt-screen` preset), and drove fixes for the
+  defects those rounds found. Keeping the feature off by default hides it from
+  normal desktop use.
+- **Decision.** Conversation view becomes the default view of agent panels
+  (`features.conversation_view` defaults to `true`) in a dedicated follow-up
+  flag pull request as soon as pull request `#2464` merges.
+  <!-- FLAG-PR-TODO: replace with the date and commit of the default change -->
+  Default change date and commit: pending the flag pull request (complete this
+  sentence with the date and commit when `features.conversation_view` changes
+  to `true`).
+- **Conditions required and state on 2026-12-09.**
+  - Core views, reader limits, Markdown escaping, composer submit, Stop
+    recovery, permission cards, question cards, picture embeds, scroll tail
+    anchoring and away-device sync (`CONV-01` to `CONV-07`, `CONV-09` to
+    `CONV-12`, `CONV-14`, `CONV-15`, `CONV-17` to `CONV-35`, `CONV-40` to
+    `CONV-44` in [the conversation contract](conversation-contract.md)): **Pass**
+    on `origin/main` (`ab0515002`).
+  - Real-agent verification procedure
+    ([the real-agent conversation procedure](../testing/procedures/conversation-real-agents.md))
+    and report
+    ([the 2026-12-09 real-agent report](../testing/reports/2026-12-09-conversation-real-agents.md)):
+    recorded for Claude Code 2.1.340 and Codex 0.174.0.
+  - Gate before the flag pull request: pull request `#2464` (working state by
+    position and positive structure, paired with `#2463`) must merge first so
+    false Working and false Idle cases stay closed.
+- **What stays behind the Terminal tab.** The **Terminal** tab keeps the raw
+  PTY grid, full scrollback across `/clear`, alternate-screen programs
+  (`Full-screen app`), start screens before Turn 1 (`No conversation yet`),
+  startup (`Starting...`), interactive agent menus and unmodeled prompts
+  (**Open terminal view**), and direct editing when the agent's own input box
+  holds foreign text.
+- **Fallback.** A person can return one panel or all new panels of an agent
+  kind to Terminal view at any time:
+  - Clicking **Terminal** in the panel title bar, running
+    **Toggle conversation view** from the command palette, or pressing a
+    user-bound shortcut from **Settings > Shortcuts** switches that panel to
+    Terminal view immediately and keeps that choice in runtime state across
+    restarts.
+  - That switch also records `PanelView::Terminal` for that agent kind in
+    `features.conversation_views` (`BTreeMap<PanelKind, PanelView>` in
+    `~/.horizon/settings.sqlite`, defined in
+    `crates/horizon-core/src/config/features.rs`). Each new panel of that kind
+    then opens in Terminal view while existing panels keep their own views.
+    Automatic fallbacks never write to `features.conversation_views`, and
+    non-agent kinds are filtered out.
+  - Setting `features.conversation_view` to `false` in `settings.sqlite`
+    disables Conversation view for every agent panel and leaves stored
+    `features.conversation_views` entries unread and untouched.
+- **Consequences.** New agent panels open directly in Conversation view with
+  one click to Terminal view, and every away device with `conversation-v1`
+  receives structured blocks by default.
+- **Known limits accepted at the time of the decision.**
+  - Doubled agent or turn blocks during full-screen Ink redraws or resize seams
+    on Claude Code (tracked in open PR `#2437`).
+  - Narrow-panel chrome and box-drawing code block leaks at 40 to 62 columns
+    (tracked in open PR `#2436`).
+  - Stale badges after Stop on agents that emit no post-interrupt hook
+    (Claude Code is fixed in `#2422`; Codex `request_user_input` cancel can
+    still wait until the next turn).
+  - Codex 0.174.0 enters alternate screen unless `--no-alt-screen` is passed;
+    Horizon's default Codex preset passes `--no-alt-screen`, while custom
+    presets without it fall back to Terminal view.
+  - Keyboard scroll keys (`Page_Up`, `Page_Down`, `Home`, `End`) are not wired
+    yet; wheel scroll, thumb drag and **Jump to live** work (`#2458`).
+  - `CONV-13` (release-build 5 ms reader budget) and `CONV-16` (visual
+    sharpness at 50 % and 200 % zoom) remain `Not tested`; `CONV-08` and
+    `CONV-36` to `CONV-39` remain `Not built`.
+  - Agy (needs operator sign-in), Grok (not tested; browser sign-in and
+    alternate screen default), Pi (executable absent), OpenCode and Kilo Code
+    (not installed) were not checked with real programs.
+
+### 10. Screen-reading rules need a check with the real program before merge
+
+- **Lesson.** Across four rounds on 2026-12-08 and 2026-12-09, green code
+  reviews and green unit or fixture tests did not catch what real Claude Code
+  2.1.340 and real Codex 0.174.0 paint on a real terminal: hard newlines
+  (`WRAPLINE = false`) at narrow widths, the ASCII `*` spinner frame when a
+  multi-line draft sits in Claude's input box, mid-banner Ink repaints after
+  `/model`, fast idle return that lets trailing `Esc` presses open Rewind, and
+  quoted `✽ esc to interrupt` sticking Codex on **Stop**.
+- **Rule.** Any pull request that adds or changes screen-reading, working-state
+  or chrome-stripping rules must follow three invariants and pass a check with
+  the real agent program before merge:
+  1. **Position and positive structure, never text alone.** Classify live
+     working state, prompts, overlays and chrome from terminal position,
+     borders, indentation and SGR styling, not from matching phrases in free
+     text.
+  2. **Never hide real content without proof.** Drop banners, notices, local
+     command echoes or redraw duplicates only when a proved structural signal
+     holds; when in doubt, keep the content visible.
+  3. **Never worse than `origin/main`, guarded by replay tests.** Run the
+     candidate and `origin/main` against the same real recordings; a candidate
+     that regresses on any recording does not merge. Commit sanitized failing
+     recordings as permanent replay tests so the regression cannot return.
+- **Where recordings live.** Sanitized terminal recordings and expected
+  snapshots live in `crates/horizon-conversation/tests/fixtures/terminal/`,
+  `crates/horizon-conversation/tests/fixtures/expected/` and
+  `crates/horizon-conversation/tests/fixtures/documents/`. Raw screenshots and
+  full run logs stay outside the public repository.
+
 ## Trust boundary
 
 The text of an agent is untrusted input. The rules are in
@@ -523,9 +627,15 @@ The feature has three levels of checks. Each requirement in
    Markdown step. Input above each limit is cut and does not stop the reader.
 3. **Smoke procedures with real agents.**
    [The conversation view procedure](../testing/procedures/conversation-view.md)
-   runs each agent kind in an isolated desktop, in the dark theme and the
-   light theme, and compares the window with the design. A cross-machine run
-   proves the `conversation-v1` capability between Linux and macOS.
+   and
+   [the real-agent conversation procedure](../testing/procedures/conversation-real-agents.md)
+   run real agents in an isolated desktop, in the dark theme and the light
+   theme, and compare the window with the design. The 2026-12-08 and 2026-12-09
+   real-agent rounds are recorded in
+   [the 2026-12-09 real-agent report](../testing/reports/2026-12-09-conversation-real-agents.md).
+   A cross-machine run proves the `conversation-v1` capability between Linux
+   and macOS
+   ([the 2026-12-08 cross-machine report](../testing/reports/2026-12-08-sync-conversation-cross-machine.md)).
 
 A change to the crate, the renderer or the capability must keep each
 requirement that has the status Pass.
@@ -535,8 +645,8 @@ requirement that has the status Pass.
 1. The crate, the model and the flag (off).
 2. The readers, the Markdown step, the renderer and the composer.
 3. The panel integration, the capability, images.
-4. The flag changes to on after the smoke procedure passes for each agent
-   kind.
+4. The flag changes to on in a separate pull request after `#2464` merges,
+   under Decision 9 above.
 
 ## Not in this record
 
