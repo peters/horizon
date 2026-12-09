@@ -110,12 +110,45 @@ panel.
    Result: The `Claude` panel row shows **Background** with a static muted green
    ring and center dot. `Alpha` shows the muted green ring and `1`.
 
-2. Send `UserPromptSubmit` and then `StopFailure` on the `Claude` panel while
+2. Click `Beta`. Send `UserPromptSubmit` and then `Stop` on the `Claude` panel
+   for the same turn. In the `Stop` event, set `background_tasks` to this list.
+   This is the payload that Claude Code sends for a teammate agent that
+   answered and waits for messages:
+
+   ```json
+   [{"id": "tjak17tad", "type": "teammate", "status": "running", "description": "Wait for orders"}]
+   ```
+
+   Result: The turn ends, and the `Claude` panel row shows **Done**, not
+   **Background**.
+
+3. Send `UserPromptSubmit` and then `Stop` again. In this `Stop` event, set
+   `background_tasks` to a list with the same teammate entry and one shell
+   entry:
+
+   ```json
+   [{"id": "tjak17tad", "type": "teammate", "status": "running", "description": "Wait for orders"}, {"id": "bsm0pxqsj", "type": "shell", "status": "running", "description": "Sleep", "command": "sleep 40"}]
+   ```
+
+   Result: The `Claude` panel row shows **Background**, because the shell
+   entry counts.
+
+4. Send `UserPromptSubmit` and then `Stop` with only the teammate list of
+   step 2. Then click the `Claude` panel row in the sidebar.
+
+   Result: The `Claude` panel row changes to **Idle**, not **Background**.
+
+   NOTE: Claude Code reports an idle teammate and a working teammate in the
+   same way. Thus a teammate that still works after the turn of the lead ends
+   also shows **Done** or **Idle**, until it answers and the lead starts a new
+   turn. This is the expected limit.
+
+5. Send `UserPromptSubmit` and then `StopFailure` on the `Claude` panel while
    `Beta` holds focus.
 
    Result: The `Claude` panel row shows **Needs you**.
 
-3. Click the `Claude` panel row in the sidebar.
+6. Click the `Claude` panel row in the sidebar.
 
    Result: Focus moves to the `Claude` panel, and **Needs you** clears because a
    failed turn has no open question.
@@ -280,8 +313,9 @@ panel.
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
   preserves open questions across focus changes.
-- 6.2 shows `Background` when background tasks remain, and clears failed
-  `Needs you` states when the operator looks at the panel.
+- 6.2 shows `Background` when background tasks remain, and shows `Done` or
+  `Idle` when only a teammate remains (idle or working, see the note in 6.2). It clears failed `Needs you` states
+  when the operator looks at the panel.
 - 6.3 derives `Working`, `Needs you`, and `Done` from `Codex` state titles
   without label jitter.
 - 6.4 jumps to `Needs you` before `Done`, cycles across panels that wait, and

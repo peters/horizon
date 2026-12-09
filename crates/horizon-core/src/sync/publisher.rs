@@ -19,10 +19,10 @@ use horizon_sync_protocol::{
     InputStatus, MAX_LABEL_CHARS, MAX_SYNC_MACHINE_SESSIONS, MAX_SYNC_MACHINES, MAX_SYNC_PANELS_PER_WORKSPACE,
     MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MachineSessionSummary, MachineSummary, NodePublish, PanelFileChunk,
     PanelFileChunkAck, PanelFileDiscard, PanelFileRequest, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart,
-    Pong, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms, conversation_usable_on_connection,
-    decode_and_sanitize_envelope, effective_client_input_ttl_ms, evaluate_node_input, sanitize_brief_field,
-    sanitize_label, sanitize_path_display, sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name,
-    validate_machine_session, validate_sync_id,
+    Pong, Welcome, WorkspaceSummary, clamp_machine_timestamp_ms, conversation_pictures_usable_on_connection,
+    conversation_usable_on_connection, decode_and_sanitize_envelope, effective_client_input_ttl_ms,
+    evaluate_node_input, sanitize_brief_field, sanitize_label, sanitize_path_display, sanitize_prompt_detail,
+    sanitize_prompt_tool, validate_machine_name, validate_machine_session, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
@@ -112,6 +112,7 @@ struct PublisherRuntime {
     device_pictures: PictureTracker,
     conversation: ConversationPublisher,
     conversation_usable: bool,
+    conversation_pictures_usable: bool,
     panel_files: PanelFileNodeService,
     folder_lists: FolderListNodeService,
     hub_epochs: HashMap<String, u64>,
@@ -131,6 +132,8 @@ impl PublisherRuntime {
         self.device_pictures.clear(None);
         self.conversation.reset();
         self.conversation_usable = conversation_usable_on_connection(enable_conversation_sync, &welcome.capabilities);
+        self.conversation_pictures_usable =
+            conversation_pictures_usable_on_connection(enable_conversation_sync, &welcome.capabilities);
         self.encode_budget.reset();
         self.panel_files.clear();
         self.folder_lists.clear();
@@ -341,6 +344,7 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
                 rt.device_pictures.clear(Some(&slot.device_pictures));
                 rt.conversation.reset();
                 rt.conversation_usable = false;
+                rt.conversation_pictures_usable = false;
                 rt.encode_budget.reset();
                 slot.set_online(false);
                 let _ = ws.close(None);
@@ -555,17 +559,13 @@ impl SessionCtx<'_> {
                         Some(EnvelopePayload::PanelFileDiscard(req)) => self.handle_panel_discard(&req),
                         Some(EnvelopePayload::PanelFileChunkAck(ack)) => self.handle_panel_file_chunk_ack(&ack),
                         Some(EnvelopePayload::FolderListRequest(req)) => self.handle_folder_list_request(req),
-                        Some(EnvelopePayload::ConversationSubscribe(sub)) if self.rt.conversation_usable => {
-                            session::handle_conversation_subscribe(self, &sub)
-                        }
-                        Some(EnvelopePayload::ConversationUnsubscribe(unsub)) if self.rt.conversation_usable => {
-                            self.rt.conversation.handle_unsubscribe(&self.cfg.node_id, &unsub);
-                            true
-                        }
-                        Some(EnvelopePayload::ConversationResync(resync)) if self.rt.conversation_usable => {
-                            self.rt.conversation.handle_resync(&self.cfg.node_id, &resync);
-                            true
-                        }
+                        Some(
+                            payload @ (EnvelopePayload::ConversationSubscribe(_)
+                            | EnvelopePayload::ConversationUnsubscribe(_)
+                            | EnvelopePayload::ConversationResync(_)
+                            | EnvelopePayload::ConversationPictureRequest(_)
+                            | EnvelopePayload::ConversationPictureCancel(_)),
+                        ) => self.handle_conversation_inbound(&payload),
                         Some(EnvelopePayload::Error(err)) => {
                             let is_mismatch = err.code == "identity_mismatch";
                             self.slot.set_error(Some(format!("{}: {}", err.code, err.message)));
@@ -596,6 +596,30 @@ impl SessionCtx<'_> {
             }
         }
         (true, false)
+    }
+
+    fn handle_conversation_inbound(&mut self, payload: &EnvelopePayload) -> bool {
+        match payload {
+            EnvelopePayload::ConversationSubscribe(sub) if self.rt.conversation_usable => {
+                session::handle_conversation_subscribe(self, sub)
+            }
+            EnvelopePayload::ConversationUnsubscribe(unsub) if self.rt.conversation_usable => {
+                self.rt.conversation.handle_unsubscribe(&self.cfg.node_id, unsub);
+                true
+            }
+            EnvelopePayload::ConversationResync(resync) if self.rt.conversation_usable => {
+                self.rt.conversation.handle_resync(&self.cfg.node_id, resync);
+                true
+            }
+            EnvelopePayload::ConversationPictureRequest(req) if self.rt.conversation_pictures_usable => {
+                session::handle_conversation_picture_request(self, req)
+            }
+            EnvelopePayload::ConversationPictureCancel(cancel) if self.rt.conversation_pictures_usable => {
+                self.rt.conversation.handle_picture_cancel(&self.cfg.node_id, cancel);
+                true
+            }
+            _ => true,
+        }
     }
 
     fn flush_board_action_results(&mut self) -> bool {
@@ -1160,6 +1184,7 @@ mod tests {
             browser: None,
             device: None,
             file_working_dir: None,
+            conversation_assets: crate::conversation_assets::PanelConversationAssetSource::disallowed(),
             active_prompt: Some(SyncActivePrompt {
                 prompt_id: "prompt:p1:1".into(),
                 label: crate::SYNC_PROMPT_LABEL_QUESTION.into(),
@@ -1226,6 +1251,7 @@ mod tests {
             browser: None,
             device: None,
             file_working_dir: None,
+            conversation_assets: crate::conversation_assets::PanelConversationAssetSource::disallowed(),
             active_prompt: None,
         });
         rt.flush_pending_prompt_submits(now + Duration::from_millis(250), Some(&cat));

@@ -1,0 +1,68 @@
+{
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Call AskUserQuestion ONCE with THREE questions in the questions array: Q1 tide time (Morning, Evening), Q2 weather (Clear, Foggy), Q3 gear (Bucket, Camera). No other tools. Wait for my answer."
+                }
+              ]
+            }
+          ],
+          "text": "Call AskUserQuestion ONCE with THREE questions in the questions array: Q1 tide time (Morning, Evening), Q2 weather (Clear, Foggy), Q3 gear (Bucket, Camera). No other tools. Wait for my answer."
+        }
+      ]
+    },
+    {
+      "form": {
+        "cursorNumber": 1,
+        "isMultiSelect": false,
+        "options": [
+          {
+            "description": "Clear skies and good visibility.",
+            "isChecked": false,
+            "label": "Clear",
+            "number": 1
+          },
+          {
+            "description": "Fog rolling over the shore.",
+            "isChecked": false,
+            "label": "Foggy",
+            "number": 2
+          }
+        ],
+        "otherOptionNumber": 3,
+        "question": "What weather should the tidepool outing have?",
+        "review": null,
+        "submitOptionNumber": null,
+        "tabs": [
+          {
+            "isAnswered": true,
+            "title": "Tide time"
+          },
+          {
+            "isAnswered": false,
+            "title": "Weather"
+          },
+          {
+            "isAnswered": false,
+            "title": "Gear"
+          }
+        ]
+      },
+      "id": 3,
+      "kind": "question",
+      "questionState": "parsed"
+    }
+  ],
+  "hasConversationForm": true,
+  "status": null
+}

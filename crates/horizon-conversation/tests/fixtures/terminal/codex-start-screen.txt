@@ -1,0 +1,43 @@
+
+
+  \x1b[38;2;99;168;248m>_ \x1b[1m\x1b[39mOpenAI Codex\x1b[0;2m (v0.174.0)\x1b[0m
+     \x1b[2m/home/demo/tide-pool\x1b[0m
+
+  \x1b[1m\x1b[38;2;243;139;168mTip:\x1b[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower cost.
+
+\x1b[48;2;43;47;55m
+\x1b[1m›\x1b[0m\x1b[48;2;43;47;55m \x1b[49m^[[?1;2;4c^[[3;1R\x1b[2m\x1b[48;2;43;47;55mnything\x1b[0m\x1b[48;2;43;47;55m
+
+\x1b[49m  \x1b[38;2;246;226;183mGPT-6.2-Sol default\x1b[38;2;140;145;155m · \x1b[38;2;171;223;167m/home/demo/tide-pool\x1b[39m
+  \x1b[1m\x1b[38;2;224;230;241m←\x1b[0m\x1b[38;2;140;145;155m for agents · \x1b[1m\x1b[38;2;224;230;241m?\x1b[0m\x1b[38;2;140;145;155m for shortcuts\x1b[39m                                                                             \x1b[38;2;140;145;155m⚠ \x1b[38;2;196;167;103m2 warnings\x1b[38;2;140;145;155m · \x1b[1m\x1b[38;2;224;230;241mf2\x1b[0m\x1b[38;2;140;145;155m to view\x1b[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -294,6 +294,9 @@ fn validate_permission_prompt(prompt: &PermissionPrompt) -> Result<(), DocumentE
     if let Some(target) = &prompt.target {
         check_text_len("permission.target", target, DocumentLimits::MAX_TEXT_BYTES)?;
     }
+    if let Some(environment) = &prompt.environment {
+        check_text_len("permission.environment", environment, DocumentLimits::MAX_TEXT_BYTES)?;
+    }
     if let Some(description) = &prompt.description {
         check_text_len("permission.description", description, DocumentLimits::MAX_TEXT_BYTES)?;
     }

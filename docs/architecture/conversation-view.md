@@ -102,7 +102,14 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   `esc to dismiss` and Grok `╶╶ ` or `▾ ` lines. In Codex, it drops
   `Worked for <duration> • <clock>` (or `·`) only when the line is all dim
   (`DIM` or `Ansi(8)`) and alone. The line must sit between blank lines or
-  window edges and have at most 2 spaces at the start.
+  window edges and have at most 2 spaces at the start. Codex tool headers
+  (`• Explored`, `• Ran`, `• Running`, `• Edited`) parse into tool rows when
+  followed by a `└` result hook or when the tool verb alone is styled bold;
+  unbolded prose and all-bold sentences stay as agent prose, and `└` result
+  hooks with their indented continuation lines are not marked as code blocks.
+  When Codex streams an answer without a spinner above the composer, a live
+  footer line containing `esc to interrupt` in the trimmed tail sets the active
+  working status so the composer shows the Stop button (`\x1b`).
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
   prompts, `●` or `⏺` background notices, and footer hint lines when no block
   is active. Immediately after a proved Claude Code startup or redrawn banner
@@ -131,17 +138,23 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   `Type something else`) into typed question cards without leaking the topic
   into the person bubble. When Claude Code shows its multi-question
   `Ask <tabs> Submit` tab bar above a form with a `←/→ to switch` footer, the
-  reader keeps the tab bar out of the person bubble and shows a read-only
-  fallback card with **Open terminal view** until recordings prove every
-  tab-advance and submit byte sequence. `OpenCode` and Kilo Code drop `▣` turn
-  footers and `+ Thought` lines outside fenced code blocks when indented at most
-  5 spaces.
+  reader keeps the tab bar out of the person bubble and reads the tab titles (a
+  title that ends with ` ✔` is answered) and the question and options of the
+  open tab into a typed question card. A digit answers the open tab, and Claude
+  Code then shows the next tab. When all tabs are answered, the
+  `Submit answers` / `Cancel` screen becomes a review card with one
+  `<tab>: <answer>` row for each tab. A multi-select tab stays on a read-only
+  card with **Open terminal view**, because Enter toggles the option under the
+  cursor there instead of moving to the next tab. `OpenCode` and Kilo Code drop
+  `▣` turn footers and `+ Thought` lines outside fenced code blocks when
+  indented at most 5 spaces.
 - **Shared chrome.** All families skip startup banners at the top and remove
   embedded boxed banners outside fenced code blocks, model/effort and dismissed
   overlay command echoes with their `⎿` result lines, and embedded prompt menus.
   The same hint or time text inside an answer stays as content.
 - **Interactive agent overlays.** Interactive menus and dialogs of the agent's
-  own UI (such as Claude Code `/model`, expanded `More models`, and `/status`)
+  own UI (such as Claude Code `/model`, expanded `More models`, and `/status`,
+  and Codex `/model` `Select Model and Effort` and `Select Reasoning Level`)
   are not permission prompts, not person text, and not tool calls. Any
   unmodeled interactive overlay maps to `PermissionPromptKind::AgentOverlay`
   (`PanelAgentState::OverlayOpen`), trims its terminal lines out of the
@@ -254,21 +267,23 @@ The conversation view has a text field below the conversation.
   entry and emits zero repeated `ESC[O` / `ESC[I` focus bytes across frames.
   Window or panel blur emits `ESC[O` once.
 - A prompt that waits for permission shows as a card above the field, with the
-  full command or diff (with control and bidi characters escaped), any agent
-  description outside the command block in prose style (including descriptions
+  full command or diff (with control and bidi characters escaped), any execution
+  environment label (`Environment:` in Codex) as a quiet field outside the
+  command block, any agent description or reason (`Reason:` in Codex, or lines
   printed above dashed separator rules in Claude Code, with the dashed rules
-  and right-aligned header key hints dropped), structured `key: value` fields
-  (such as `url` and `prompt` on WebFetch) rendered as fields instead of a
-  monospace box, plan approvals (`Ready to code?` / `Here is Claude's plan:`)
-  rendered as wrapped Markdown prose under **Plan approval**, the option
-  buttons and their keys (`1`, `2`, `3`), and an **Open terminal view** button
-  when the content is cut or the prompt form is unknown. In edit approval diff
-  boxes, only lines with a `+` or `-` marker in the diff marker column (column
-  0 in unified diffs, or one space after the line number in numbered diffs) get
-  addition or removal color, so unchanged lines whose text starts with `-` or
-  `+` stay neutral. Monospace text in the prompt card, code blocks, inline
-  code, tool output, and embed labels uses one shared painter (`mono_text`)
-  that keeps thin `-` and `_` glyphs visible below zoom 1.0.
+  and right-aligned header key hints dropped) outside the command block in prose
+  style, structured `key: value` fields (such as `url` and `prompt` on WebFetch)
+  rendered as fields instead of a monospace box, plan approvals (`Ready to
+  code?` / `Here is Claude's plan:`) rendered as wrapped Markdown prose under
+  **Plan approval**, the option buttons and their keys (`1`, `2`, `3`), and an
+  **Open terminal view** button when the content is cut or the prompt form is
+  unknown. In edit approval diff boxes, only lines with a `+` or `-` marker in
+  the diff marker column (column 0 in unified diffs, or one space after the line
+  number in numbered diffs) get addition or removal color, so unchanged lines
+  whose text starts with `-` or `+` stay neutral. Monospace text in the prompt
+  card, code blocks, inline code, tool output, and embed labels uses one shared
+  painter (`mono_text`) that keeps thin `-` and `_` glyphs visible below zoom
+  1.0.
 
 #### Composer PTY write table
 

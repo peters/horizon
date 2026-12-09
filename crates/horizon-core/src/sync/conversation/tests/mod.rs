@@ -587,6 +587,7 @@ fn sample_permission_prompt() -> horizon_conversation::PermissionPrompt {
         kind: PermissionPromptKind::Command,
         title: "Do you want to proceed?".into(),
         target: Some("Bash command".into()),
+        environment: None,
         description: None,
         fields: Vec::new(),
         code: None,

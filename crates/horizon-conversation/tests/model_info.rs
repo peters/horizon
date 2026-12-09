@@ -113,7 +113,7 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         file: "codex-plain-answer-links.txt",
         kind: AgentKind::Codex,
         origin: FixtureOrigin::RealRecording,
-        expected: None, // Codex footer model parsing is owned by the Codex forms lane.
+        expected: Some(("GPT-6.2-Sol", None)), // Footer: `GPT-6.2-Sol default · /home/demo/tide-pool`.
     },
     // Claude question recordings (no banner, question footer only).
     FixtureCase {
@@ -448,6 +448,20 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Terminal,
+        file: "claude-question-multi-next.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-question-multi-review.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
         file: "claude-perm-plan-approval.txt",
         kind: AgentKind::Claude,
         origin: FixtureOrigin::RealRecording,
@@ -552,6 +566,55 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         kind: AgentKind::Codex,
         origin: FixtureOrigin::RealRecording,
         expected: Some(("GPT-6.2-Astra", Some("max"))), // Status: `GPT-6.2-Astra max ultrafast · Context 93% left · ...`
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-start-screen.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("GPT-6.2-Sol", None)), // Footer: `GPT-6.2-Sol default · /home/demo/tide-pool`.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-tool-rows.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("GPT-6.2-Sol", None)), // Footer: `GPT-6.2-Sol default · /home/demo/tide-pool · ...`.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-perm-command-open.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("gpt-6-luna", Some("medium"))), // Confirmation: `• Model changed to gpt-6-luna medium`.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-model-picker-open.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: None, // /model picker replaced footer; no confirmation yet.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-effort-picker-open.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: None, // Effort picker replaced footer; no confirmation yet.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-model-confirmed.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("GPT-6-Luna", Some("medium"))), // Footer: `GPT-6-Luna medium · /home/demo/tide-pool · ...`.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-streaming-busy.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("GPT-6-Luna", Some("medium"))), // Footer: `GPT-6-Luna medium · /home/demo/tide-pool · ...`.
     },
     FixtureCase {
         dir: FixtureDir::Terminal,
@@ -1149,5 +1212,65 @@ fn claude_banner_notice_before_clear_keeps_model_beyond_max_parsed_lines() {
             effort: Some("high".to_owned()),
         }),
         "styled banner notices before /clear past MAX_PARSED_LINES must read styling from the windowed slice"
+    );
+}
+
+#[test]
+fn codex_live_footer_reads_fresh_model_and_rejects_prose_negatives() {
+    let fresh = load_fixture(FixtureDir::Terminal, "codex-start-screen.txt");
+    assert_eq!(
+        extract_model_info(AgentKind::Codex, &fresh),
+        Some(ModelInfo {
+            model: "GPT-6.2-Sol".to_owned(),
+            effort: None,
+        })
+    );
+
+    let confirmed = load_fixture(FixtureDir::Terminal, "codex-model-confirmed.txt");
+    assert_eq!(
+        extract_model_info(AgentKind::Codex, &confirmed),
+        Some(ModelInfo {
+            model: "GPT-6-Luna".to_owned(),
+            effort: Some("medium".to_owned()),
+        })
+    );
+
+    let unconfirmed = append_lines(confirmed, &["› /model"]);
+    assert_eq!(extract_model_info(AgentKind::Codex, &unconfirmed), None);
+
+    // Negative cases: prose lines containing `· /path` (including indented continuations
+    // with qualifier words like `default` or `high` and inline-code path coloring) must
+    // not spoof a Codex model footer.
+    let prose_only = TerminalLines {
+        base_line: 0,
+        lines: vec![
+            TerminalLine::from_raw("› Show workspace info."),
+            TerminalLine::from_raw("• Note default · /home/demo/tide-pool"),
+            TerminalLine::from_raw("  Cache default · /home/demo/tide-pool"),
+            TerminalLine::from_raw("  Profile high · ~/projects/app"),
+            TerminalLine::from_raw("  See docs · \x1b[38;2;166;227;161m/home/demo/tide-pool\x1b[39m"),
+            TerminalLine::from_raw(""),
+            TerminalLine::from_raw("  Cache default · \x1b[38;2;166;227;161m/home/demo/tide-pool\x1b[39m"),
+            TerminalLine::from_raw("  ← for agents · ? for shortcuts"),
+        ],
+    };
+    assert_eq!(extract_model_info(AgentKind::Codex, &prose_only), None);
+
+    // Regression: Codex footer with `Context` in a later segment or >4 tokens in the
+    // model segment still parses as before.
+    let third_segment_context = TerminalLines {
+        base_line: 0,
+        lines: vec![
+            TerminalLine::from_raw("› Status"),
+            TerminalLine::from_raw(""),
+            TerminalLine::from_raw("  GPT-6.2-Astra max · /home/demo/tide-pool · Context 93% left"),
+        ],
+    };
+    assert_eq!(
+        extract_model_info(AgentKind::Codex, &third_segment_context),
+        Some(ModelInfo {
+            model: "GPT-6.2-Astra".to_owned(),
+            effort: Some("max".to_owned()),
+        })
     );
 }
