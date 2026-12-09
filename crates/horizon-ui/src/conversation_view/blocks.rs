@@ -223,15 +223,39 @@ fn render_paragraph(
     layout: NodeLayoutCtx,
     ctx: &mut BlockRenderCtx<'_, '_>,
 ) {
+    if let Some(chunk_count) = ctx.pool.peek_hit_chunk_count() {
+        if chunk_count > 1 {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                for _ in 0..chunk_count {
+                    if let Some(cached) = ctx.pool.next_hit_galley() {
+                        let (_, clicked) = paint_selectable_galley(ui, &cached);
+                        if let Some(url) = clicked {
+                            ctx.actions.push(ConversationAction::LinkClicked(url));
+                        }
+                    }
+                }
+            });
+        } else if let Some(cached) = ctx.pool.next_hit_galley() {
+            let (_, clicked) = paint_selectable_galley(ui, &cached);
+            if let Some(url) = clicked {
+                ctx.actions.push(ConversationAction::LinkClicked(url));
+            }
+        }
+        return;
+    }
+
     let font = ctx.metrics.body_font();
     if count_inline_newlines(inlines) > PARAGRAPH_CHUNK_LINES {
         let chunks = split_inlines_into_line_chunks(inlines, PARAGRAPH_CHUNK_LINES);
+        let start_idx = ctx.pool.miss_len();
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             for chunk in &chunks {
                 render_paragraph_chunk(ui, chunk, &font, layout, ctx);
             }
         });
+        ctx.pool.set_chunk_count_at(start_idx, chunks.len());
     } else {
         render_paragraph_chunk(ui, inlines, &font, layout, ctx);
     }

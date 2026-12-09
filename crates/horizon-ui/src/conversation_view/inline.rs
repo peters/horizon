@@ -67,6 +67,48 @@ impl<'a> GalleyPool<'a> {
         }
     }
 
+    /// If this pool is serving a cache hit and has a cached galley at the
+    /// current cursor, return its logical paragraph chunk count without
+    /// advancing the cursor.
+    #[must_use]
+    pub fn peek_hit_chunk_count(&self) -> Option<usize> {
+        match self {
+            Self::Hit { galleys, cursor } => galleys.get(*cursor).map(|entry| entry.chunk_count.max(1) as usize),
+            Self::Miss { .. } => None,
+        }
+    }
+
+    /// Pop the next cached galley when serving a cache hit.
+    pub fn next_hit_galley(&mut self) -> Option<CachedTextGalley> {
+        match self {
+            Self::Hit { galleys, cursor } => {
+                let entry = galleys.get(*cursor)?.clone();
+                *cursor += 1;
+                Some(entry)
+            }
+            Self::Miss { .. } => None,
+        }
+    }
+
+    /// Current number of galleys recorded in a miss pool.
+    #[must_use]
+    pub fn miss_len(&self) -> usize {
+        match self {
+            Self::Hit { .. } => 0,
+            Self::Miss { galleys, .. } => galleys.len(),
+        }
+    }
+
+    /// Record the total chunk count on the first galley of a split paragraph
+    /// in a miss pool so subsequent cache-hit frames skip rescanning the text.
+    pub fn set_chunk_count_at(&mut self, index: usize, count: usize) {
+        if let Self::Miss { galleys, .. } = self
+            && let Some(entry) = galleys.get_mut(index)
+        {
+            entry.chunk_count = u32::try_from(count.max(1)).unwrap_or(u32::MAX);
+        }
+    }
+
     /// Return the next cached galley, or build and shape it when missing.
     pub fn next_or_layout(&mut self, ui: &Ui, build: impl FnOnce() -> (LayoutJob, Vec<LinkSpan>)) -> CachedTextGalley {
         self.next_or_layout_impl(ui, || None, build)
@@ -104,6 +146,7 @@ impl<'a> GalleyPool<'a> {
                     galley: ui.painter().layout_job(job),
                     links: (!links.is_empty()).then(|| Arc::from(links)),
                     inputs,
+                    chunk_count: 1,
                 }
             }
             Self::Miss {
@@ -129,6 +172,7 @@ impl<'a> GalleyPool<'a> {
                     galley: ui.painter().layout_job(job),
                     links: (!links.is_empty()).then(|| Arc::from(links)),
                     inputs,
+                    chunk_count: 1,
                 };
                 galleys.push(entry.clone());
                 entry

@@ -115,7 +115,7 @@ fn paragraph_chunk_reuse_misses_when_any_layout_input_changes() {
     let _ = ctx
         .run_ui(egui::RawInput::default(), |ui| {
             let mut pool = super::inline::GalleyPool::miss();
-            let _ = pool.next_or_layout_keyed(ui, base_inputs, build_chunk);
+            let _ = pool.next_or_layout_keyed(ui, || base_inputs, build_chunk);
             if let Some(galleys) = pool.into_galleys() {
                 prev_galleys = galleys;
             }
@@ -125,7 +125,7 @@ fn paragraph_chunk_reuse_misses_when_any_layout_input_changes() {
     let _ = ctx
         .run_ui(egui::RawInput::default(), |ui| {
             let mut hit_pool = super::inline::GalleyPool::miss_with_reuse(&prev_galleys);
-            let _ = hit_pool.next_or_layout_keyed(ui, base_inputs, build_chunk);
+            let _ = hit_pool.next_or_layout_keyed(ui, || base_inputs, build_chunk);
             assert_eq!(hit_pool.shaped_count(), 0, "identical chunk inputs must reuse galley");
 
             for (field, mut mutated) in single_input_mutations() {
@@ -135,7 +135,7 @@ fn paragraph_chunk_reuse_misses_when_any_layout_input_changes() {
                     mutated.content_hash = base_inputs.content_hash;
                 }
                 let mut miss_pool = super::inline::GalleyPool::miss_with_reuse(&prev_galleys);
-                let _ = miss_pool.next_or_layout_keyed(ui, mutated, build_chunk);
+                let _ = miss_pool.next_or_layout_keyed(ui, || mutated, build_chunk);
                 assert_eq!(
                     miss_pool.shaped_count(),
                     1,
@@ -210,4 +210,54 @@ fn streaming_ordered_list_with_chunked_paragraph_9_to_10_rewraps_without_overflo
         .discard_textures();
     // 10 items where item 1 has 20 lines (2 chunks) + 9 single-chunk items = 11 paragraph galleys.
     assert_list_paragraphs_no_overflow(&view, col_w_10, marker_col_10, 11, "chunked 9 -> 10");
+}
+
+#[test]
+fn idle_frame_chunked_paragraph_does_zero_hashing_and_zero_layout() {
+    let _theme = crate::test_egui::with_theme(crate::theme::ResolvedTheme::Dark);
+    let ctx = test_ctx();
+    let mut view = ConversationView::new(91);
+    let size = Vec2::new(800.0, 900.0);
+    let options = ConversationViewOptions::default();
+
+    let mut text = String::new();
+    for line in 0..200 {
+        if line > 0 {
+            text.push('\n');
+        }
+        let _ = write!(text, "Chunked paragraph line {line:03}: tide-pool idle hit check.");
+    }
+    let doc = ConversationDocument::from_parts(
+        true,
+        vec![Block {
+            id: BlockId(1),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(&text)])]),
+        }],
+        None,
+        1,
+        Vec::new(),
+    );
+
+    let _ = run_frame(&ctx, size, &mut view, &doc, options);
+    assert!(view.last_frame_shaped_galleys() > 1);
+
+    super::cache::reset_content_hash_count();
+    let _ = run_frame(&ctx, size, &mut view, &doc, options);
+    assert_eq!(
+        super::cache::content_hash_count(),
+        0,
+        "idle frame on a chunked paragraph must perform zero content hashing"
+    );
+    assert_eq!(
+        super::cache::content_hash_bytes(),
+        0,
+        "idle frame on a chunked paragraph must hash zero bytes"
+    );
+    assert_eq!(
+        view.last_frame_shaped_galleys(),
+        0,
+        "idle frame on a chunked paragraph must perform zero layout"
+    );
+    assert_eq!(view.layout_stats().hits, 1);
+    assert_eq!(view.layout_stats().misses, 1);
 }
