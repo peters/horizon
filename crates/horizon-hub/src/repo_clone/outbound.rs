@@ -4,6 +4,7 @@ use horizon_sync_protocol::{EnvelopePayload, RepoCloneEvent, RepoCloneState, Syn
 
 const MAX_QUEUED_PROGRESS_EVENTS: usize = 8;
 const MAX_QUEUED_TERMINAL_EVENTS: usize = 32;
+const MAX_QUEUED_STARTED_EVENTS: usize = 4;
 
 const fn env_of(payload: EnvelopePayload) -> SyncEnvelope {
     SyncEnvelope { payload: Some(payload) }
@@ -18,7 +19,8 @@ pub(crate) fn is_terminal_clone_state(state: i32) -> bool {
 
 /// Per-session bounded outbound queue for relayed `RepoCloneEvent` frames.
 ///
-/// `PROGRESS` events are dropped when the session's control queue or progress
+/// At most one `STARTED` event is queued for each request, and at most
+/// `MAX_QUEUED_STARTED_EVENTS` in total. `PROGRESS` events are dropped when the session's control queue or progress
 /// buffer is full, while terminal events (`DONE`, `FAILED`, `CANCELLED`,
 /// `REFUSED`) for active clones are kept and delivered in order.
 #[derive(Default)]
@@ -44,7 +46,15 @@ impl RepoCloneSlotOutbound {
             return;
         }
         if state == RepoCloneState::Started {
-            self.events.push_back(ev);
+            // One `STARTED` for each request is enough: a home that repeats it cannot grow the queue.
+            let started = RepoCloneState::Started as i32;
+            let queued_started = self.events.iter().filter(|queued| queued.state == started).count();
+            let duplicate = self.events.iter().any(|queued| {
+                queued.state == started && queued.node_id == ev.node_id && queued.request_id == ev.request_id
+            });
+            if !duplicate && queued_started < MAX_QUEUED_STARTED_EVENTS {
+                self.events.push_back(ev);
+            }
             return;
         }
         // Terminal event: supersede any queued progress events for the same request.
@@ -152,5 +162,30 @@ mod tests {
             Some(EnvelopePayload::RepoCloneEvent(ev))
                 if ev.state == RepoCloneState::Done as i32 && ev.request_id == 42
         ));
+    }
+
+    #[test]
+    fn outbound_keeps_one_started_event_for_each_request() {
+        let mut q = RepoCloneSlotOutbound::default();
+        for _ in 0..100 {
+            q.enqueue_event(
+                mk_event(RepoCloneState::Started, RepoClonePhase::Unspecified, None),
+                false,
+                false,
+            );
+        }
+        assert_eq!(q.events.len(), 1);
+
+        for request_id in 100..200u64 {
+            let mut ev = mk_event(RepoCloneState::Started, RepoClonePhase::Unspecified, None);
+            ev.request_id = request_id;
+            q.enqueue_event(ev, false, false);
+        }
+        assert_eq!(q.events.len(), MAX_QUEUED_STARTED_EVENTS);
+
+        let mut out = Vec::new();
+        q.drain_outbound(16, &mut out);
+        assert_eq!(out.len(), MAX_QUEUED_STARTED_EVENTS);
+        assert!(!q.has_outbound());
     }
 }
