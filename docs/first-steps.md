@@ -21,7 +21,7 @@ These functions are available:
 | Function | What it does | Platforms | In v0.2.7 |
 |---|---|---|---|
 | Shell panels | A terminal in the workspace directory. | Linux and macOS | Yes |
-| Agent panels | Claude Code, Codex, Grok and other coding agents in a panel. | Linux and macOS | Yes |
+| Agent panels | Claude Code, Codex, Grok and other coding agents in a panel. On `main`, agent panels open in Conversation view by default with a **Terminal** tab in the title bar. | Linux and macOS | Yes |
 | Browser panels | Chromium, Firefox or Safari on the board. You and an agent use the same page. | Linux and macOS. Safari on macOS only | No |
 | Device panels | A VNC view of a desktop on this computer or on an SSH host. | Linux and macOS | No |
 | Device Sync | One home runs your work, and away devices show its board over Tailscale. | Linux and macOS | No |

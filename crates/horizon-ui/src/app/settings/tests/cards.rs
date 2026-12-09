@@ -110,6 +110,9 @@ fn toggle_conversation_view_shortcut_is_hidden_when_flag_off_and_refuses_duplica
     let viewport = [2200.0_f32, 1400.0];
 
     // Flag off: Toggle Conversation View is absent from Settings > Shortcuts.
+    let mut off_cfg = app.template_config.clone();
+    off_cfg.features.conversation_view = false;
+    app.apply_runtime_config(&off_cfg);
     app.toggle_settings();
     if let Some(editor) = app.settings.as_mut() {
         editor.active_tab = SettingsTab::Shortcuts;

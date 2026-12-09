@@ -117,8 +117,12 @@ fn create_new_panel(app: &mut HorizonApp, kind: PanelKind) -> PanelId {
 
 #[test]
 fn all_seven_agent_kinds_open_in_conversation_and_non_agent_panels_hide_control() {
-    let mut config = fixture_config();
-    config.features.conversation_view = true;
+    // Fresh default config (no explicit conversation_view override) must default to on.
+    let config = fixture_config();
+    assert!(
+        config.features.conversation_view,
+        "fresh default config must enable conversation_view"
+    );
 
     let agent_kinds = [
         PanelKind::Claude,
@@ -141,9 +145,12 @@ fn all_seven_agent_kinds_open_in_conversation_and_non_agent_panels_hide_control(
         let _ = frame(&ctx, &mut app, Vec::new());
         let output = frame(&ctx, &mut app, Vec::new());
         assert_eq!(
-            app.board.panel(id).expect("panel").effective_view(true),
+            app.board
+                .panel(id)
+                .expect("panel")
+                .effective_view(app.template_config.features.conversation_view),
             PanelView::Conversation,
-            "{kind:?} must open in Conversation view when flag is on"
+            "{kind:?} must open in Conversation view by default in a fresh state"
         );
         assert!(
             find_text_rect(&output, "Conversation").is_some(),
@@ -167,7 +174,10 @@ fn all_seven_agent_kinds_open_in_conversation_and_non_agent_panels_hide_control(
         let _ = frame(&ctx, &mut app, Vec::new());
         let output = frame(&ctx, &mut app, Vec::new());
         assert_eq!(
-            app.board.panel(id).expect("panel").effective_view(true),
+            app.board
+                .panel(id)
+                .expect("panel")
+                .effective_view(app.template_config.features.conversation_view),
             PanelView::Terminal,
             "{kind:?} must stay in Terminal view"
         );

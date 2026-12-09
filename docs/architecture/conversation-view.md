@@ -1,7 +1,7 @@
 # Conversation view of an agent panel
 
-- **Status:** Accepted (2026-12-07). The parts are built in sequence behind the
-  flag `features.conversation_view`.
+- **Status:** Accepted (2026-12-07). `features.conversation_view` now defaults
+  to `true` and stays available as a kill switch.
 - **Scope:** `crates/horizon-conversation/`, the conversation body of a panel in
   `crates/horizon-ui/src/app/panels/`, and the `conversation-v1` capability of
   Device Sync.
@@ -532,13 +532,18 @@ as a row.
   0.174.0 (with the default `--no-alt-screen` preset), and drove fixes for the
   defects those rounds found. Keeping the feature off by default hides it from
   normal desktop use.
-- **Decision.** Conversation view becomes the default view of agent panels
-  (`features.conversation_view` defaults to `true`) in a dedicated follow-up
-  flag pull request as soon as pull request `#2464` merges.
-  <!-- FLAG-PR-TODO: replace with the date and commit of the default change -->
-  Default change date and commit: pending the flag pull request (complete this
-  sentence with the date and commit when `features.conversation_view` changes
-  to `true`).
+- **Decision.** Pull request `#2464` is merged (`4f18210d9`), and this pull
+  request changes the default of `features.conversation_view` to `true` on
+  2026-12-09 so Conversation view is the default view of agent panels. A
+  one-time configuration migration (`v16 -> v17`) moves existing settings
+  stores below version 17 to `features.conversation_view = true`, because
+  earlier builds saved the old default `false` whenever the store was written.
+  A person who had turned Conversation view off on purpose before this version
+  must turn it off once more in **Settings > Agents**; after that, the explicit
+  `false` saved at version 17 stays `false` across reloads and restarts.
+  Per-kind choices in `features.conversation_views` stay untouched.
+  An older Horizon binary reading a version 17 store under schema version 1
+  skips higher config-version migrations and reads the stored value as is.
 - **Conditions required and state on 2026-12-09.**
   - Core views, reader limits, Markdown escaping, composer submit, Stop
     recovery, permission cards, question cards, picture embeds, scroll tail
@@ -552,8 +557,8 @@ as a row.
     ([the 2026-12-09 real-agent report](../testing/reports/2026-12-09-conversation-real-agents.md)):
     recorded for Claude Code 2.1.340 and Codex 0.174.0.
   - Gate before the flag pull request: pull request `#2464` (working state by
-    position and positive structure, paired with `#2463`) must merge first so
-    false Working and false Idle cases stay closed.
+    position and positive structure, paired with `#2463`) merged (`4f18210d9`)
+    so false Working and false Idle cases stay closed.
 - **What stays behind the Terminal tab.** The **Terminal** tab keeps the raw
   PTY grid, full scrollback across `/clear`, alternate-screen programs
   (`Full-screen app`), start screens before Turn 1 (`No conversation yet`),
@@ -582,7 +587,7 @@ as a row.
   receives structured blocks by default.
 - **Known limits accepted at the time of the decision.**
   - Doubled agent or turn blocks during full-screen Ink redraws or resize seams
-    on Claude Code (tracked in open PR `#2437`).
+    on Claude Code (merged in `#2437`, `517a1b025`).
   - Narrow-panel chrome and box-drawing code block leaks at 40 to 62 columns
     (tracked in open PR `#2436`).
   - Stale badges after Stop on agents that emit no post-interrupt hook
@@ -689,8 +694,9 @@ requirement that has the status Pass.
 1. The crate, the model and the flag (off).
 2. The readers, the Markdown step, the renderer and the composer.
 3. The panel integration, the capability, images.
-4. The flag changes to on in a separate pull request after `#2464` merges,
-   under Decision 9 above.
+4. Complete (2026-12-09): `#2464` is merged (`4f18210d9`), and this pull
+   request changes `features.conversation_view` to default to `true` under
+   Decision 9 above.
 
 ## Not in this record
 
