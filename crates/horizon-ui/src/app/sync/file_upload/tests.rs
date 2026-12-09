@@ -600,7 +600,7 @@ fn sync_pasted_path_view_and_approve_mirror_keeps_refusal_notice() {
 }
 
 #[test]
-fn sync_pasted_path_ssh_panel_takes_ssh_file_drop_path() {
+fn sync_pasted_path_ssh_panel_types_the_text_and_starts_no_upload() {
     let (tmp, mut app) = test_app();
     let ctx = Context::default();
     let image = tmp.path().join("upload.png");
@@ -620,7 +620,7 @@ fn sync_pasted_path_ssh_panel_takes_ssh_file_drop_path() {
     });
     app.board.panels.push(panel);
 
-    assert!(app.panel_routes_pasted_local_paths(PanelId(91)));
+    assert!(!app.panel_routes_pasted_local_paths(PanelId(91)));
     app.route_or_paste_text(
         &ctx,
         PanelId(91),
@@ -628,10 +628,13 @@ fn sync_pasted_path_ssh_panel_takes_ssh_file_drop_path() {
         PastedTextKind::TerminalEventPaste,
         &image.display().to_string(),
     );
-    drain_pasted_path_checks(&mut app, &ctx, PanelId(91));
     assert!(
-        app.ssh_upload_flow.is_some(),
-        "SSH panel must take the SSH file drop path for a pasted local file"
+        !app.pasted_path_checker.has_pending_for(PanelId(91)),
+        "an SSH panel starts no file check for pasted text"
+    );
+    assert!(
+        app.ssh_upload_flow.is_none(),
+        "a path pasted into an SSH panel is often a remote path, so no upload dialog opens"
     );
 }
 

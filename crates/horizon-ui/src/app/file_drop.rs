@@ -239,13 +239,10 @@ impl HorizonApp {
 
     /// Whether a local filesystem path pasted as text is wrong for `panel_id`
     /// and should be checked as local files for remote upload.
+    /// Only a panel that mirrors a home routes pasted path text to the upload: its card can still type the
+    /// original text. An SSH panel keeps pasted text unchanged, because a path there is often a remote path.
     pub(in crate::app) fn panel_routes_pasted_local_paths(&self, panel_id: PanelId) -> bool {
-        if self.sync.is_mirror_panel(panel_id) {
-            return true;
-        }
-        self.board.panel(panel_id).is_some_and(|panel| {
-            panel.kind == PanelKind::Ssh || panel.remote_workspace().is_some() || panel.cloud_wait().is_some()
-        })
+        self.sync.is_mirror_panel(panel_id)
     }
 
     /// Routes pasted text on remote panels through the off-UI-thread regular

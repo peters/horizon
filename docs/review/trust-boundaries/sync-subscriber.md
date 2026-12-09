@@ -370,7 +370,7 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   quoted for a POSIX shell by `format_posix_path` and through the paste
   encoder of the mirror terminal. It never types a path of this device into a
   mirrored panel on a drag or file drop, and it types nothing when a file fails.
-  When a person pastes text into a mirrored panel or an SSH panel, the pasted
+  When a person pastes text into a mirrored panel, the pasted
   text is untrusted clipboard input: the pure parser
   (`crates/horizon-core/src/pasted_paths.rs`) refuses empty text, text over
   `64 KiB`, paths over `4096` bytes, more than `8` non-empty lines, control

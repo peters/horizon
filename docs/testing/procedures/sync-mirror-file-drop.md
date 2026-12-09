@@ -288,6 +288,12 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
    Result: The panel shows the **View & approve** notice, starts no upload,
    and types nothing.
 
+6. Put the path of `shot.png` on the clipboard as plain text and paste it into
+   a local terminal panel, and into an SSH panel if one is open.
+
+   Result: Horizon types the path into the panel unchanged. No card and no
+   upload window opens.
+
 ## 7. Pass criteria
 
 - FDROP-01 to FDROP-06 give the results above.
