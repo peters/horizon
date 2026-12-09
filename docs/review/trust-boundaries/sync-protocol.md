@@ -414,3 +414,30 @@ protocol version `2` capability `conversation-v1`.
   and `conversation_delta_from_diff` explicitly refuse any document that carries
   `permission_prompt = Some(_)` with `ProtocolValidationError::InvalidPayload`
   so an open permission prompt is never silently stripped on the wire.
+
+## Conversation pictures (`conversation-pictures-v1`)
+
+`crates/horizon-sync-protocol/src/conversation/pictures.rs` defines wire
+validation and limits for `ConversationPictureRequest` (field `96`),
+`ConversationPictureChunk` (field `97`), and `ConversationPictureCancel`
+(field `98`) under protocol version `2` capability `conversation-pictures-v1`
+(which requires `conversation-v1` and `conversation-epoch-v1`).
+
+- **Identity only, never a path.** `ConversationPictureRequest` carries only
+  `(node_id, panel_id, request_id, subscriber_id, stream_epoch, revision,
+  block_id, embed_index, max_side)`. No file path field exists on the wire.
+  `embed_index` is bounded to `< DocumentLimits::MAX_EMBEDS_PER_BLOCK` (`16`).
+- **Bounded payload and chunking.** Each `ConversationPictureChunk` carries at
+  most `CONVERSATION_PICTURE_CHUNK_BYTES` (`262_144` bytes) of `data`, at most
+  `CONVERSATION_PICTURE_MAX_CHUNKS` (`6`) chunks, and `total_bytes` at most
+  `CONVERSATION_PICTURE_MAX_BYTES` (`1_572_864` bytes). `original_width` and
+  `original_height` are bounded to `1..=16_384` (and `width * height <= 64M`).
+  `encoded_width` and `encoded_height` are bounded to
+  `1..=CONVERSATION_PICTURE_MAX_SIDE` (`1_600`). `format` must be `Png` or
+  `Jpeg` on `Ok` chunks and `Unspecified` on error chunks.
+- **Typed outcomes.** `ConversationPictureOutcome` carries `Ok`, `NotFound`,
+  `TooLarge`, `NotAPicture`, `NotAllowed`, or `Busy`. `Unspecified` is rejected.
+  Error chunks must have `last = true`, empty `data`, `seq = 0`, and zeroed
+  size and format fields.
+- **Not guaranteed.** Protocol validation does not verify that encoded bytes
+  decode cleanly; the receiver validates and decodes bytes on a worker thread.

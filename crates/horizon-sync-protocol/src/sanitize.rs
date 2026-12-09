@@ -11,6 +11,7 @@ use crate::browser::{
 };
 use crate::conversation::{
     sanitize_conversation_delta, sanitize_conversation_fallback, sanitize_conversation_full,
+    sanitize_conversation_picture_cancel, sanitize_conversation_picture_chunk, sanitize_conversation_picture_request,
     sanitize_conversation_resync, sanitize_conversation_subscribe, sanitize_conversation_unsubscribe,
 };
 use crate::device::{
@@ -352,6 +353,15 @@ fn sanitize_extension_payload(payload: EnvelopePayload) -> VResult<EnvelopePaylo
         EnvelopePayload::ConversationDelta(m) => EnvelopePayload::ConversationDelta(sanitize_conversation_delta(m)?),
         EnvelopePayload::ConversationFallback(m) => {
             EnvelopePayload::ConversationFallback(sanitize_conversation_fallback(m)?)
+        }
+        EnvelopePayload::ConversationPictureRequest(m) => {
+            EnvelopePayload::ConversationPictureRequest(sanitize_conversation_picture_request(m)?)
+        }
+        EnvelopePayload::ConversationPictureChunk(m) => {
+            EnvelopePayload::ConversationPictureChunk(sanitize_conversation_picture_chunk(m)?)
+        }
+        EnvelopePayload::ConversationPictureCancel(m) => {
+            EnvelopePayload::ConversationPictureCancel(sanitize_conversation_picture_cancel(m)?)
         }
         other => other,
     })
