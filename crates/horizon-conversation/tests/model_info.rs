@@ -441,6 +441,27 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Terminal,
+        file: "claude-question-multi-open.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-perm-plan-approval.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-perm-webfetch.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
         file: "status-and-premarker.txt",
         kind: AgentKind::Claude,
         origin: FixtureOrigin::SyntheticUnitFixture,

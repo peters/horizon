@@ -1410,5 +1410,38 @@
       "CONV-07",
       "CONV-14"
     ]
+  },
+  {
+    "file": "claude-question-multi-open.txt",
+    "expected": "claude-question-multi-open.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-31"
+    ]
+  },
+  {
+    "file": "claude-perm-plan-approval.txt",
+    "expected": "claude-perm-plan-approval.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-30"
+    ]
+  },
+  {
+    "file": "claude-perm-webfetch.txt",
+    "expected": "claude-perm-webfetch.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-30"
+    ]
   }
 ]

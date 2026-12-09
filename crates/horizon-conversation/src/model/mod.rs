@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 pub use limits::{ConversationDocumentBuilder, DocumentError, DocumentLimits};
 pub use node::{AssetRef, CodeToken, Embed, EmbedKind, Inline, InlineStyle, ListItem, Node, TokenClass};
 pub use permission::{
-    PermissionPrompt, PermissionPromptCode, PermissionPromptKind, PermissionPromptOption,
+    PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptKind, PermissionPromptOption,
     escape_untrusted_display_text, is_deceptive_display_char,
 };
 

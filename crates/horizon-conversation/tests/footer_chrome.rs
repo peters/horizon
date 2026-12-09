@@ -544,6 +544,33 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Terminal,
+        file: "claude-question-multi-open.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-perm-plan-approval.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &["Would you like to proceed?", "ctrl+g to edit in Vim"],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-perm-webfetch.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Do you want to allow Claude to fetch this content?",
+            "ctrl+x r to report unwanted prompt",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
         file: "status-and-premarker.txt",
         kind: AgentKind::Claude,
         origin: FixtureOrigin::SyntheticUnitFixture,

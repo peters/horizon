@@ -32,7 +32,8 @@ pub use links::is_allowed_link_target;
 pub use model::{
     AgentKind, AssetRef, Block, BlockBody, BlockId, CodeToken, ConversationDocument, ConversationDocumentBuilder,
     DocumentError, DocumentLimits, Embed, EmbedKind, Inline, InlineStyle, ListItem, Node, PermissionPrompt,
-    PermissionPromptCode, PermissionPromptKind, PermissionPromptOption, Question, QuestionOption, QuestionReviewAnswer,
-    QuestionTab, StatusLine, TokenClass, ToolCall, escape_untrusted_display_text, is_deceptive_display_char,
+    PermissionPromptCode, PermissionPromptField, PermissionPromptKind, PermissionPromptOption, Question,
+    QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall, escape_untrusted_display_text,
+    is_deceptive_display_char,
 };
 pub use reader::{ModelInfo, extract_model_info};

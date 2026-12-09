@@ -1610,6 +1610,7 @@ fn conversation_wire_refuses_document_with_active_permission_prompt() {
         title: "Do you want to proceed?".into(),
         target: Some("Bash command".into()),
         description: None,
+        fields: Vec::new(),
         code: None,
         options: vec![PermissionPromptOption {
             key: "1".into(),

@@ -846,3 +846,193 @@ fn command_with_interior_dashed_line_and_grey_trailing_comment_stays_intact() {
     let grey_code = grey_prompt.code.as_ref().expect("grey code");
     assert_eq!(grey_code.text, "echo 'start'\n# keep this trailing comment");
 }
+
+#[test]
+fn real_claude_multi_question_ask_form_falls_back_read_only_without_leaking_tab_header() {
+    let doc = build_from_terminal_fixture(AgentKind::Claude, "claude-question-multi-open.txt");
+    assert!(doc.permission_prompt.is_none());
+
+    let person_text: String = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::Person(nodes) => Some(collect_nodes_text(nodes)),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !person_text.contains("Ask  Tide time") && !person_text.contains("Weather   Submit"),
+        "multi-question tab header must not leak into the person bubble: {person_text:?}"
+    );
+
+    let question = doc
+        .blocks
+        .iter()
+        .find_map(|b| match &b.body {
+            BlockBody::Question(q) => Some(q),
+            _ => None,
+        })
+        .expect("multi-question form must produce a Question block");
+    assert!(
+        question.options.is_empty(),
+        "unmodeled multi-question tab form must stay on the safe read-only fallback card: {question:?}"
+    );
+    let raw_prompt = question.prompt.as_deref().expect("fallback prompt text");
+    assert!(raw_prompt.contains("Tide time"));
+    assert!(raw_prompt.contains("Weather"));
+    assert!(raw_prompt.contains("Submit"));
+    assert!(raw_prompt.contains("What time of day is the tide survey?"));
+}
+
+#[test]
+fn negative_person_message_matching_multi_question_header_is_kept() {
+    let idle_screen = "\
+❯ Call AskUserQuestion with header:
+  Ask  Tide time   Weather   Submit
+
+● Understood.
+──────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────
+  ? for shortcuts";
+    let idle_doc = build_from_screen(AgentKind::Claude, idle_screen);
+    let idle_person: String = idle_doc
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::Person(nodes) => Some(collect_nodes_text(nodes)),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        idle_person.contains("Ask  Tide time   Weather   Submit"),
+        "person text matching tab header syntax must be kept when no multi-question form is open: {idle_person:?}"
+    );
+
+    let single_q_screen = "\
+❯ Ask  Tide time   Weather   Submit
+  Ask · Tide zone
+
+  Which tide zone should we survey first?
+  ❯ 1. High
+    2. Mid
+    3. Type something else
+
+  Enter to select · ↑/↓ to navigate · Esc to cancel";
+    let single_doc = build_from_screen(AgentKind::Claude, single_q_screen);
+    let single_person: String = single_doc
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::Person(nodes) => Some(collect_nodes_text(nodes)),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        single_person.contains("Ask  Tide time   Weather   Submit"),
+        "person text must be kept above a single-question form without tab-switch footer: {single_person:?}"
+    );
+}
+
+#[test]
+fn real_claude_plan_approval_parses_as_plan_markdown_with_real_options() {
+    let doc = build_from_terminal_fixture(AgentKind::Claude, "claude-perm-plan-approval.txt");
+    let prompt = doc.permission_prompt.as_ref().expect("plan approval prompt must parse");
+    assert_eq!(prompt.kind, PermissionPromptKind::Plan);
+    assert_eq!(prompt.title, "Would you like to proceed?");
+    assert_eq!(prompt.target, None);
+    assert_eq!(prompt.description, None);
+    assert!(prompt.fields.is_empty());
+
+    let code = prompt.code.as_ref().expect("plan markdown body");
+    assert_eq!(code.language.as_deref(), Some("markdown"));
+    assert!(code.text.contains("# Plan: Add Station D to notes.txt"));
+    assert!(code.text.contains("## Context"));
+    assert!(code.text.contains("## Steps"));
+    assert!(code.text.contains("`notes.txt`"));
+    assert!(!code.text.contains('╌'), "dashed rules must be stripped from plan body");
+    assert!(
+        !code.text.contains("Ready to code?"),
+        "plan header chrome must not stay inside the plan body"
+    );
+
+    assert_eq!(prompt.options.len(), 3);
+    assert_eq!(prompt.options[0].key, "1");
+    assert_eq!(prompt.options[0].label, "Yes, and use auto mode");
+    assert_eq!(prompt.options[1].key, "2");
+    assert_eq!(prompt.options[1].label, "Yes, manually approve edits");
+    assert_eq!(prompt.options[2].key, "3");
+    assert_eq!(prompt.options[2].label, "Tell Claude what to change");
+    assert_eq!(prompt.default_option, Some(0));
+}
+
+#[test]
+fn real_claude_webfetch_permission_parses_fields_and_strips_key_hint_chrome() {
+    let doc = build_from_terminal_fixture(AgentKind::Claude, "claude-perm-webfetch.txt");
+    let prompt = doc
+        .permission_prompt
+        .as_ref()
+        .expect("webfetch permission prompt must parse");
+    assert_eq!(prompt.kind, PermissionPromptKind::Tool);
+    assert_eq!(prompt.target.as_deref(), Some("Fetch"));
+    assert_eq!(prompt.title, "Do you want to allow Claude to fetch this content?");
+    assert_eq!(
+        prompt.description.as_deref(),
+        Some("Claude wants to fetch content from example.com")
+    );
+    assert!(
+        prompt.code.is_none(),
+        "webfetch should render url and prompt as fields rather than a monospace code box"
+    );
+    assert_eq!(prompt.fields.len(), 2);
+    assert_eq!(prompt.fields[0].label, "url");
+    assert_eq!(prompt.fields[0].value, "https://example.com/");
+    assert_eq!(prompt.fields[1].label, "prompt");
+    assert_eq!(
+        prompt.fields[1].value,
+        "What is the title of this page? Reply with the title only."
+    );
+    assert!(!prompt.title.contains("ctrl+x"));
+    assert!(
+        !prompt
+            .target
+            .as_deref()
+            .unwrap_or_default()
+            .contains("ctrl+x r to report")
+    );
+    assert_eq!(prompt.options.len(), 3);
+    assert_eq!(prompt.options[0].label, "Yes");
+    assert_eq!(prompt.options[1].label, "Yes, and don't ask again for example.com");
+    assert_eq!(prompt.options[2].label, "No, and tell Claude what to do differently");
+}
+
+#[test]
+fn negative_command_containing_key_hint_text_stays_intact() {
+    let screen = "\
+❯ Echo a hint string.
+● Running bash.
+──────────────────────────────────────────────────────────
+ Bash command
+ Print a literal key hint
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ echo \"status    ctrl+x r to report unwanted prompt\"
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ Esc to cancel";
+
+    let doc = build_from_screen(AgentKind::Claude, screen);
+    let prompt = doc.permission_prompt.as_ref().expect("command prompt");
+    let code = prompt.code.as_ref().expect("command code");
+    assert_eq!(
+        code.text, "echo \"status    ctrl+x r to report unwanted prompt\"",
+        "literal key-hint text inside a command must never be stripped"
+    );
+}
