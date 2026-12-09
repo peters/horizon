@@ -10,8 +10,8 @@
 pub(super) mod banners;
 pub(super) mod dedup;
 pub(super) mod local_commands;
+pub(super) mod position;
 
-use crate::reader::common::{parse_tool_call, trim_spaces};
 use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine};
 
 use super::is_result_hook;
@@ -22,9 +22,10 @@ pub(crate) use banners::{
 };
 pub(crate) use dedup::{ClaudeTurn, dedup_claude_redraw_turns};
 pub(crate) use local_commands::{
-    CLAUDE_LOCAL_HOOK_PREFIX, is_inside_claude_agent_turn, is_proved_claude_local_command_echo,
-    is_proved_claude_person_prompt_line, is_proved_paired_local_command_result, update_claude_tool_call_state,
+    CLAUDE_LOCAL_HOOK_PREFIX, is_proved_claude_local_command_echo, is_proved_claude_person_prompt_line,
+    is_proved_paired_local_command_result,
 };
+pub(crate) use position::{ClaudeLinePosition, ClaudeLinePositions};
 
 pub(super) fn starts_with_col0_claude_marker(plain: &str) -> bool {
     plain.starts_with("❯ ")
@@ -32,23 +33,6 @@ pub(super) fn starts_with_col0_claude_marker(plain: &str) -> bool {
         || plain.starts_with("● ")
         || plain.starts_with("⏺ ")
         || is_result_hook(plain)
-}
-
-pub(super) fn marker_opens_prose(plain: &str, plain_slice: &[String], idx: usize, body_end: usize) -> bool {
-    if plain.starts_with("❯ ") || plain.starts_with("❯\u{00A0}") {
-        return true;
-    }
-    if let Some(rest) = plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ ")) {
-        if parse_tool_call(rest).is_some() {
-            return false;
-        }
-        let trimmed = trim_spaces(rest);
-        if trimmed.chars().count() <= 40 && idx + 1 < body_end && is_result_hook(&plain_slice[idx + 1]) {
-            return false;
-        }
-        return !trimmed.is_empty();
-    }
-    false
 }
 
 pub(super) fn leading_spaces(plain: &str) -> usize {
@@ -66,7 +50,7 @@ const ACCENT_MIN_CHROMA: u8 = 20;
 /// Standard xterm 6-level channel values for the 256-color 6x6x6 cube (`16..=231`).
 const XTERM_CUBE_LEVELS: [u8; 6] = [0, 95, 135, 175, 215, 255];
 
-pub(super) fn is_muted_fg(color: TerminalColor, attrs: CellAttributes) -> bool {
+pub(crate) fn is_muted_fg(color: TerminalColor, attrs: CellAttributes) -> bool {
     if attrs.contains(CellAttributes::DIM) {
         return true;
     }
@@ -125,13 +109,13 @@ const fn is_chromatic_rgb(r: u8, g: u8, b: u8) -> bool {
     max.saturating_sub(min) >= ACCENT_MIN_CHROMA
 }
 
-pub(super) fn run_at_byte(line: &TerminalLine, byte_offset: usize) -> Option<&StyleRun> {
+pub(crate) fn run_at_byte(line: &TerminalLine, byte_offset: usize) -> Option<&StyleRun> {
     line.runs
         .iter()
         .find(|run| byte_offset >= run.start && byte_offset < run.end)
 }
 
-pub(super) fn all_visible_runs_match(
+pub(crate) fn all_visible_runs_match(
     line: &TerminalLine,
     start: usize,
     end: usize,

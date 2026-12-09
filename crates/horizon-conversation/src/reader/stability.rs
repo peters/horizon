@@ -20,6 +20,7 @@
 //! | `boxed` (`OpenCode` / `KiloCode` / `Pi` frames, sidebar crop, band color) | Up to 80 lines + whole-window sidebar/band | `body_end - 80`, `sidebar_col`, `pi_user_band_bg` |
 //! | `layout` (`mark_layout`, `mark_code`, `tables`) | Whole-window ANSI colors, max width, soft-wrap threshold, open frames, trailing tables | `LayoutStability` (`has_ansi`, color locks, `max_line_width`, `min_soft_wrap_threshold`, `unstable_from_line`, `has_table_at_start`) |
 //! | `input_field::extract_agent_input_field` & `model_info::extract_model_info` (banner or proved local-command pair only, anti-spoof gated) | Full trailing snapshot (not spliced incrementally) | Computed directly from the full `TerminalLines` snapshot on every worker revision |
+//! | `interrupt::extract_interrupt_marker` | Full trailing snapshot (`drop_input_box_end`, fence state, up to 24 tool/declined context lines + 3 wrapped continuations; not spliced incrementally) | Computed directly from the full `TerminalLines` snapshot on every worker revision |
 
 use crate::reader::TerminalColor;
 

@@ -1959,3 +1959,472 @@ fn negative_tool_output_and_forged_accent_per_color_depth_and_plain() {
         "plain unstyled recording must never fire local command stripping or turn deletion"
     );
 }
+
+#[test]
+fn negative_styled_agent_prose_ending_with_inline_code_slash_model_before_next_prompt() {
+    // Recorded Claude Code 2.1.340 styling: banner, agent bullet, inline-code
+    // accent `RGB(177, 185, 249)` on `/model`, and prompt band `RGB(55, 55, 55)`.
+    let lines = [
+        "\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[39m",
+        "\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku\x1b[39m \x1b[38;2;153;153;153m5.5\x1b[39m \x1b[38;2;153;153;153mwith\x1b[39m \x1b[38;2;153;153;153mmedium\x1b[39m \x1b[38;2;153;153;153meffort\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mClaude\x1b[39m \x1b[38;2;153;153;153mUltra\x1b[39m",
+        "\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m/workspace/tide-pool\x1b[39m",
+        "",
+        "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mWhich model should I use?\x1b[39m",
+        "",
+        "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Haiku is faster for this task.",
+        "  If you want a faster model, switch with \x1b[38;2;177;185;249m/model\x1b[39m.",
+        "",
+        "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mnext prompt\x1b[39m",
+        "",
+        "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Ready.",
+    ];
+    let (input, doc) = build_claude(&lines);
+    assert_eq!(person_prompts(&doc), vec!["Which model should I use?", "next prompt"]);
+    let answers = agent_texts(&doc);
+    assert_eq!(answers.len(), 2);
+    assert!(
+        answers[0].contains("If you want a faster model, switch with /model."),
+        "styled agent prose ending in inline-code /model. before next prompt must stay visible: {answers:?}"
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &input),
+        Some(ModelInfo {
+            model: "Haiku 5.5".to_owned(),
+            effort: Some("medium".to_owned()),
+        })
+    );
+    assert!(doc.permission_prompt.is_none());
+}
+
+#[derive(Clone, Copy, Debug)]
+enum MatrixRule {
+    MidBodyStartNotice,
+    ProvedLocalCommandPair,
+    UnpairedDismissedOrCancelledHook,
+    MultiTurnReplayDedupAtResizeSeam,
+    RewindOverlay,
+    ModelInfoAcceptance,
+    LongScrollbackStartNotice,
+}
+
+impl MatrixRule {
+    const ALL: [Self; 7] = [
+        Self::MidBodyStartNotice,
+        Self::ProvedLocalCommandPair,
+        Self::UnpairedDismissedOrCancelledHook,
+        Self::MultiTurnReplayDedupAtResizeSeam,
+        Self::RewindOverlay,
+        Self::ModelInfoAcceptance,
+        Self::LongScrollbackStartNotice,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::MidBodyStartNotice => "mid-body start-notice strip",
+            Self::ProvedLocalCommandPair => "proved local command pair",
+            Self::UnpairedDismissedOrCancelledHook => "unpaired dismissed/cancelled hook remnant",
+            Self::MultiTurnReplayDedupAtResizeSeam => "multi-turn replay dedup at resize seam",
+            Self::RewindOverlay => "rewind overlay",
+            Self::ModelInfoAcceptance => "model info acceptance",
+            Self::LongScrollbackStartNotice => "long-scrollback start notice handling",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MatrixPosition {
+    EndOfAgentParagraph,
+    InlineCodeInProse,
+    InsideCodeFence,
+    InToolResult,
+    InPersonMessage,
+    LastLineBeforeNextPrompt,
+}
+
+impl MatrixPosition {
+    const ALL: [Self; 6] = [
+        Self::EndOfAgentParagraph,
+        Self::InlineCodeInProse,
+        Self::InsideCodeFence,
+        Self::InToolResult,
+        Self::InPersonMessage,
+        Self::LastLineBeforeNextPrompt,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::EndOfAgentParagraph => "(a) end of agent paragraph",
+            Self::InlineCodeInProse => "(b) inline code in prose",
+            Self::InsideCodeFence => "(c) inside fenced code block",
+            Self::InToolResult => "(d) in tool result",
+            Self::InPersonMessage => "(e) in person message",
+            Self::LastLineBeforeNextPrompt => "(f) last line before next prompt",
+        }
+    }
+}
+
+const MATRIX_BANNER: [&str; 4] = [
+    "\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[39m",
+    "\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku\x1b[39m \x1b[38;2;153;153;153m5.5\x1b[39m \x1b[38;2;153;153;153mwith\x1b[39m \x1b[38;2;153;153;153mmedium\x1b[39m \x1b[38;2;153;153;153meffort\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mClaude\x1b[39m \x1b[38;2;153;153;153mUltra\x1b[39m",
+    "\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m/workspace/tide-pool\x1b[39m",
+    "",
+];
+const MATRIX_FOOTER: &str = "\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCrunched\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m10:34\x1b[39m \x1b[38;2;153;153;153mAM\x1b[39m";
+const MATRIX_PERSON_NEXT: &str =
+    "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mFollow up prompt\x1b[39m";
+const MATRIX_PERSON_SAME: &str =
+    "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mCheck sample\x1b[39m";
+
+fn matrix_prompt_band_line(body: &str) -> String {
+    format!("\x1b[48;2;55;55;55m  \x1b[38;2;255;255;255m{body}\x1b[39m\x1b[49m")
+}
+
+fn matrix_notice_trigger(pos: MatrixPosition, with_hidden_count: bool) -> (Vec<String>, Vec<&'static str>) {
+    match pos {
+        MatrixPosition::InlineCodeInProse if with_hidden_count => (
+            vec![
+                "  Notice line: \x1b[38;2;177;185;249mSwitch with /model.\x1b[39m".to_owned(),
+                "  Count line: \x1b[38;2;177;185;249m1 more notice hidden (ctrl+o to expand)\x1b[39m".to_owned(),
+            ],
+            vec!["Switch with /model.", "1 more notice hidden"],
+        ),
+        MatrixPosition::InlineCodeInProse => (
+            vec!["  Example inline notice: \x1b[38;2;177;185;249mSwitch with /model.\x1b[39m".to_owned()],
+            vec!["Switch with /model."],
+        ),
+        MatrixPosition::InPersonMessage if with_hidden_count => (
+            vec![
+                matrix_prompt_band_line("Fable 5.2 is here. Switch with /model."),
+                matrix_prompt_band_line("1 more notice hidden (ctrl+o to expand)"),
+            ],
+            vec!["Switch with /model.", "1 more notice hidden"],
+        ),
+        MatrixPosition::InPersonMessage => (
+            vec![matrix_prompt_band_line("Fable 5.2 is here. Switch with /model.")],
+            vec!["Switch with /model."],
+        ),
+        _ if with_hidden_count => (
+            vec![
+                "  Fable 5.2 is here for your longest and toughest coding tasks. Switch with \x1b[38;2;177;185;249m/model\x1b[39m."
+                    .to_owned(),
+                "  \x1b[38;2;153;153;153m1\x1b[39m \x1b[38;2;153;153;153mmore\x1b[39m \x1b[38;2;153;153;153mnotice\x1b[39m \x1b[38;2;153;153;153mhidden\x1b[39m \x1b[38;2;153;153;153m(ctrl+o\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mexpand)\x1b[39m"
+                    .to_owned(),
+            ],
+            vec!["Switch with /model.", "1 more notice hidden"],
+        ),
+        _ => (
+            vec![
+                "  Fable 5.2 is here for your longest and toughest coding tasks. Switch with \x1b[38;2;177;185;249m/model\x1b[39m."
+                    .to_owned(),
+            ],
+            vec!["Switch with /model."],
+        ),
+    }
+}
+
+fn matrix_local_cmd_trigger(pos: MatrixPosition) -> (Vec<String>, Vec<&'static str>) {
+    match pos {
+        MatrixPosition::InlineCodeInProse => (
+            vec![
+                "  Run \x1b[38;2;177;185;249m❯ /model\x1b[39m to see \x1b[38;2;177;185;249m⎿  Set model to Sonnet 5.5\x1b[39m."
+                    .to_owned(),
+            ],
+            vec!["/model", "Set model to Sonnet 5.5"],
+        ),
+        MatrixPosition::InPersonMessage => (
+            vec![
+                matrix_prompt_band_line("❯ /model"),
+                matrix_prompt_band_line("  ⎿  Set model to Sonnet 5.5"),
+            ],
+            vec!["/model", "Set model to Sonnet 5.5"],
+        ),
+        MatrixPosition::LastLineBeforeNextPrompt => (
+            vec![
+                "  \x1b[38;2;177;185;249m❯ /model\x1b[39m".to_owned(),
+                "  \x1b[38;2;177;185;249m  ⎿  Set model to Sonnet 5.5\x1b[39m".to_owned(),
+            ],
+            vec!["/model", "Set model to Sonnet 5.5"],
+        ),
+        _ => (
+            vec![
+                "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m \x1b[49m"
+                    .to_owned(),
+                "\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m\u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mSonnet\x1b[39m \x1b[38;2;177;185;249m5.5\x1b[39m"
+                    .to_owned(),
+            ],
+            vec!["/model", "Set model to Sonnet 5.5"],
+        ),
+    }
+}
+
+fn matrix_trigger_lines(rule: MatrixRule, pos: MatrixPosition) -> (Vec<String>, Vec<&'static str>) {
+    match rule {
+        MatrixRule::MidBodyStartNotice | MatrixRule::MultiTurnReplayDedupAtResizeSeam => {
+            matrix_notice_trigger(pos, false)
+        }
+        MatrixRule::LongScrollbackStartNotice => matrix_notice_trigger(pos, true),
+        MatrixRule::ProvedLocalCommandPair | MatrixRule::ModelInfoAcceptance => matrix_local_cmd_trigger(pos),
+        MatrixRule::UnpairedDismissedOrCancelledHook => match pos {
+            MatrixPosition::InlineCodeInProse => (
+                vec![
+                    "  Claude prints \x1b[38;2;177;185;249m  ⎿  Config dialog dismissed\x1b[39m when closed.".to_owned(),
+                ],
+                vec!["Config dialog dismissed"],
+            ),
+            MatrixPosition::InPersonMessage => (
+                vec![matrix_prompt_band_line("  ⎿  Config dialog dismissed")],
+                vec!["Config dialog dismissed"],
+            ),
+            MatrixPosition::LastLineBeforeNextPrompt => (
+                vec!["  \x1b[38;2;177;185;249m  ⎿  Config dialog dismissed\x1b[39m".to_owned()],
+                vec!["Config dialog dismissed"],
+            ),
+            _ => (
+                vec![
+                    "\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m\u{00A0}\x1b[39mConfig dialog dismissed"
+                        .to_owned(),
+                ],
+                vec!["Config dialog dismissed"],
+            ),
+        },
+        MatrixRule::RewindOverlay => match pos {
+            MatrixPosition::InlineCodeInProse => (
+                vec![
+                    "  The menu shows \x1b[38;2;177;185;249mRewind\x1b[39m and \x1b[38;2;177;185;249m↑/↓ to navigate · Enter to continue · Esc to cancel\x1b[39m."
+                        .to_owned(),
+                ],
+                vec!["Rewind", "Enter to continue"],
+            ),
+            MatrixPosition::InPersonMessage => (
+                vec![
+                    matrix_prompt_band_line("────────────────────────────────────────────────────────"),
+                    matrix_prompt_band_line("Rewind"),
+                    matrix_prompt_band_line("↑/↓ to navigate · Enter to continue · Esc to cancel"),
+                ],
+                vec!["Rewind", "Enter to continue"],
+            ),
+            _ => (
+                vec![
+                    "  ────────────────────────────────────────────────────────".to_owned(),
+                    "  \x1b[1mRewind\x1b[0m".to_owned(),
+                    "  Restore the code and/or conversation to the point before…".to_owned(),
+                    "  \x1b[38;2;177;185;249m❯\x1b[39m \x1b[3m\x1b[38;2;177;185;249m(current)\x1b[0m".to_owned(),
+                    "  \x1b[38;2;153;153;153m↑/↓\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mnavigate\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mEnter\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mcontinue\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mEsc\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mcancel\x1b[39m"
+                        .to_owned(),
+                ],
+                vec!["Rewind", "Enter to continue"],
+            ),
+        },
+    }
+}
+
+fn collect_all_doc_text(doc: &ConversationDocument) -> String {
+    let mut out = String::new();
+    for block in &doc.blocks {
+        match &block.body {
+            BlockBody::Person(nodes) | BlockBody::Agent(nodes) => flatten_nodes_text(nodes, &mut out),
+            BlockBody::ToolRun(calls) => {
+                for call in calls {
+                    out.push('\n');
+                    out.push_str(&call.name);
+                    out.push(' ');
+                    out.push_str(&call.argument);
+                    for line in &call.preview {
+                        out.push('\n');
+                        out.push_str(line);
+                    }
+                }
+            }
+            BlockBody::Divider(label) => {
+                out.push('\n');
+                out.push_str(label);
+            }
+            BlockBody::Question(_) => {}
+        }
+    }
+    out
+}
+
+fn build_matrix_prefix(rule: MatrixRule, pos: MatrixPosition, trigger: &[String]) -> (Vec<String>, Vec<&'static str>) {
+    let mut lines: Vec<String> = MATRIX_BANNER.iter().map(|s| (*s).to_owned()).collect();
+    let mut expected_prompts: Vec<&str> = Vec::new();
+    let keeps_forged_col0_model = matches!(
+        rule,
+        MatrixRule::ProvedLocalCommandPair | MatrixRule::ModelInfoAcceptance
+    );
+
+    if matches!(rule, MatrixRule::MultiTurnReplayDedupAtResizeSeam) {
+        lines.push("\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mCheck alpha\x1b[39m".to_owned());
+        expected_prompts.push("Check alpha");
+        lines.push(String::new());
+        lines.push("\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Alpha done.".to_owned());
+        lines.push(String::new());
+        lines.push(MATRIX_FOOTER.to_owned());
+        lines.push(String::new());
+    }
+
+    lines.push(MATRIX_PERSON_SAME.to_owned());
+    expected_prompts.push("Check sample");
+    match pos {
+        MatrixPosition::EndOfAgentParagraph => {
+            if keeps_forged_col0_model {
+                expected_prompts.push("/model");
+            }
+            lines.push(String::new());
+            lines.push("\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m First paragraph of the answer.".to_owned());
+            lines.extend(trigger.iter().cloned());
+            lines.push(String::new());
+            lines.push(MATRIX_FOOTER.to_owned());
+        }
+        MatrixPosition::InlineCodeInProse => {
+            lines.push(String::new());
+            lines.push("\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Summary with inline code:".to_owned());
+            lines.extend(trigger.iter().cloned());
+            lines.push(String::new());
+            lines.push(MATRIX_FOOTER.to_owned());
+        }
+        MatrixPosition::InsideCodeFence => {
+            if keeps_forged_col0_model {
+                expected_prompts.push("/model");
+            }
+            lines.push(String::new());
+            lines.push("\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Example snippet:".to_owned());
+            lines.push("  ```text".to_owned());
+            lines.extend(trigger.iter().cloned());
+            lines.push("  ```".to_owned());
+            lines.push(String::new());
+            lines.push(MATRIX_FOOTER.to_owned());
+        }
+        MatrixPosition::InToolResult => {
+            if keeps_forged_col0_model {
+                expected_prompts.push("/model");
+            }
+            lines.push(String::new());
+            lines.push("\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(cat sample.log)".to_owned());
+            lines.push("\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mLog output:".to_owned());
+            lines.extend(trigger.iter().cloned());
+            lines.push(String::new());
+            lines.push("\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Done reading the log.".to_owned());
+            lines.push(String::new());
+            lines.push(MATRIX_FOOTER.to_owned());
+        }
+        MatrixPosition::InPersonMessage => {
+            lines.extend(trigger.iter().cloned());
+            lines.push(String::new());
+            lines.push("\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Noted.".to_owned());
+            lines.push(String::new());
+            lines.push(MATRIX_FOOTER.to_owned());
+        }
+        MatrixPosition::LastLineBeforeNextPrompt => {
+            lines.push(String::new());
+            lines.push("\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Short answer without footer.".to_owned());
+            lines.extend(trigger.iter().cloned());
+        }
+    }
+
+    (lines, expected_prompts)
+}
+
+fn assert_matrix_cell(rule: MatrixRule, pos: MatrixPosition, expected_model: Option<&ModelInfo>) {
+    let (trigger, needles) = matrix_trigger_lines(rule, pos);
+    let (mut lines, mut expected_prompts) = build_matrix_prefix(rule, pos, &trigger);
+
+    if matches!(rule, MatrixRule::RewindOverlay) {
+        let tail_refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (_, tail_doc) = build_claude(&tail_refs);
+        let tail_text = collect_all_doc_text(&tail_doc);
+        let cell = format!("[{} x {} (tail)]", rule.name(), pos.name());
+        assert_ne!(
+            tail_doc.permission_prompt.as_ref().map(|p| p.kind),
+            Some(PermissionPromptKind::AgentOverlay),
+            "{cell}: trailing content must not be reclassified as AgentOverlay"
+        );
+        for needle in &needles {
+            assert!(
+                tail_text.contains(needle),
+                "{cell}: trigger text {needle:?} was removed at tail! tail_text={tail_text:?}"
+            );
+        }
+    }
+
+    lines.push(String::new());
+    if matches!(rule, MatrixRule::MultiTurnReplayDedupAtResizeSeam) {
+        lines.push("\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mCheck alpha\x1b[39m".to_owned());
+        expected_prompts.push("Check alpha");
+        lines.push(String::new());
+        lines.push("\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Alpha done.".to_owned());
+        lines.push(String::new());
+        lines.push(MATRIX_FOOTER.to_owned());
+        lines.push(String::new());
+        lines.push(MATRIX_PERSON_SAME.to_owned());
+        expected_prompts.push("Check sample");
+        lines.push(String::new());
+        lines.push("\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m First paragraph of the answer.".to_owned());
+        lines.push(String::new());
+        lines.push(MATRIX_FOOTER.to_owned());
+    } else {
+        lines.push(MATRIX_PERSON_NEXT.to_owned());
+        expected_prompts.push("Follow up prompt");
+        lines.push(String::new());
+        lines.push("\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Next answer.".to_owned());
+    }
+
+    let line_refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let (input, doc) = build_claude(&line_refs);
+    let full_text = collect_all_doc_text(&doc);
+    let prompts = person_prompts(&doc);
+    let cell = format!("[{} x {}]", rule.name(), pos.name());
+
+    for needle in needles {
+        assert!(
+            full_text.contains(needle),
+            "{cell}: trigger text {needle:?} was removed! full_text={full_text:?}"
+        );
+    }
+    assert_ne!(
+        doc.permission_prompt.as_ref().map(|p| p.kind),
+        Some(PermissionPromptKind::AgentOverlay),
+        "{cell}: must not reclassify real content as AgentOverlay"
+    );
+    assert!(
+        dividers(&doc).is_empty(),
+        "{cell}: must not emit a spurious divider: {:?}",
+        dividers(&doc)
+    );
+    assert_eq!(
+        prompts.len(),
+        expected_prompts.len(),
+        "{cell}: person prompt count changed (spurious seam or dedup): {prompts:?}"
+    );
+    for (actual, expected_prefix) in prompts.iter().zip(expected_prompts.iter()) {
+        assert!(
+            actual.starts_with(expected_prefix),
+            "{cell}: expected prompt starting with {expected_prefix:?}, got {actual:?}"
+        );
+    }
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &input).as_ref(),
+        expected_model,
+        "{cell}: model chip must stay unchanged"
+    );
+}
+
+#[test]
+fn negative_styled_rule_by_position_matrix_preserves_real_content() {
+    let expected_model = Some(ModelInfo {
+        model: "Haiku 5.5".to_owned(),
+        effort: Some("medium".to_owned()),
+    });
+    let mut cells_checked = 0usize;
+    for rule in MatrixRule::ALL {
+        for pos in MatrixPosition::ALL {
+            cells_checked += 1;
+            assert_matrix_cell(rule, pos, expected_model.as_ref());
+        }
+    }
+    assert_eq!(
+        cells_checked,
+        MatrixRule::ALL.len() * MatrixPosition::ALL.len(),
+        "every (rule x position) cell must be exercised"
+    );
+}

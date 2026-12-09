@@ -198,7 +198,12 @@ rows are in `docs/architecture/sync-contract.md`.
   and never parsed as a command or used to touch the local filesystem.
 - **No local path expansion.** `~` abbreviation and expansion in the home
   picker and remote clone step use only the `known_home` path reported by the
-  home node, never the local `$HOME` environment variable.
+  home node, never the local `$HOME` environment variable. A typed folder name
+  without a leading `/` or `~` resolves below the folder of the destination
+  that the home suggested (or `known_home` before that reply) with
+  `resolve_destination_input`. The home still runs `check_destination` on the
+  result, so `..`, `.git`, and more than `MAX_NEW_PARENT_FOLDERS` new folders
+  are refused there.
 - **Non-blocking UI loop and non-cancelling close.** The frame loop only polls
   handles (`try_recv`, `try_next`) with repaint wakes. Closing the picker or
   dropping the controller detaches without sending `RepoCloneCancel`; only

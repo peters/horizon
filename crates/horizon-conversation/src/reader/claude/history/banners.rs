@@ -2,15 +2,15 @@
 //! removal, `/clear` and `/compact` session dividers, and local command echo /
 //! orphaned result cleanup.
 
-use crate::reader::common::{classify_local_command_echo, is_banner_line, parse_status, trim_spaces, update_fence};
+use crate::reader::common::{classify_local_command_echo, is_banner_line, trim_spaces};
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine};
-use crate::reader::layout::collapsed_tool;
 
 use super::local_commands::{
     hide_proved_claude_local_command_echoes, is_proved_claude_person_prompt_line, strip_orphaned_local_command_results,
 };
+use super::position::{ClaudeLinePosition, ClaudeLinePositions};
 use super::{
-    all_visible_runs_match, is_block_drawing_char, is_muted_fg, leading_spaces, marker_opens_prose, run_at_byte,
+    all_visible_runs_match, is_block_drawing_char, is_claude_accent_fg, is_muted_fg, leading_spaces, run_at_byte,
     starts_with_col0_claude_marker, starts_with_list_or_box,
 };
 
@@ -93,19 +93,21 @@ impl ClaudeHistoryPrepass {
 pub(crate) fn preprocess_claude_history(
     plain_slice: &mut [String],
     terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
     body_end: usize,
 ) -> ClaudeHistoryPrepass {
     let BannerStripResult {
         banner_notice_end,
         mut redrawn_banner_starts,
-        open_fence_start,
         trailing_banner_start,
         pending_start_notice_start,
-    } = strip_claude_banners_and_notices(plain_slice, terminal_slice, body_end);
+    } = strip_claude_banners_and_notices(plain_slice, terminal_slice, positions, body_end);
+    let open_fence_start = positions.open_fence_start_before(body_end);
 
     // Locate the latest standalone `❯ /clear` at column 0 immediately preceded
     // by a stripped Claude Code startup banner (only blank lines between them).
-    let clear_divider_idx = find_latest_clear_after_banner(plain_slice, terminal_slice, body_end, &banner_notice_end);
+    let clear_divider_idx =
+        find_latest_clear_after_banner(plain_slice, terminal_slice, positions, body_end, &banner_notice_end);
     if let Some(clear_idx) = clear_divider_idx {
         for line in &mut plain_slice[..=clear_idx] {
             line.clear();
@@ -117,11 +119,23 @@ pub(crate) fn preprocess_claude_history(
 
     // Locate proved `∷ Conversation compacted` notices (column 0, muted/italic
     // cells, immediately after a stripped redrawn banner).
-    let compacted_divider_indices =
-        find_compacted_dividers_after_banner(plain_slice, terminal_slice, start, body_end, &banner_notice_end);
+    let compacted_divider_indices = find_compacted_dividers_after_banner(
+        plain_slice,
+        terminal_slice,
+        positions,
+        start,
+        body_end,
+        &banner_notice_end,
+    );
     let has_compacted_notice = !compacted_divider_indices.is_empty();
-    let (fallback_compact_divider_idx, pending_compact_echo_start) =
-        strip_compact_echoes(plain_slice, terminal_slice, start, body_end, has_compacted_notice);
+    let (fallback_compact_divider_idx, pending_compact_echo_start) = strip_compact_echoes(
+        plain_slice,
+        terminal_slice,
+        positions,
+        start,
+        body_end,
+        has_compacted_notice,
+    );
 
     // Record the first non-empty body line before paired echo hiding so that
     // an ANSI-proved result row cut at the very top of the parse window is not
@@ -135,11 +149,12 @@ pub(crate) fn preprocess_claude_history(
     // ordinary conversation flow and never mark a redraw seam; plain (unstyled)
     // recordings are left untouched.
     let pending_local_command_start =
-        hide_proved_claude_local_command_echoes(plain_slice, terminal_slice, start, body_end);
+        hide_proved_claude_local_command_echoes(plain_slice, terminal_slice, positions, start, body_end);
 
     let (orphaned_local_command_results, pending_orphan_result_start) = strip_orphaned_local_command_results(
         plain_slice,
         terminal_slice,
+        positions,
         start,
         body_end,
         first_non_empty_before_echo_hide,
@@ -164,7 +179,6 @@ pub(crate) fn preprocess_claude_history(
 struct BannerStripResult {
     banner_notice_end: Vec<bool>,
     redrawn_banner_starts: Vec<usize>,
-    open_fence_start: Option<usize>,
     trailing_banner_start: Option<usize>,
     pending_start_notice_start: Option<usize>,
 }
@@ -172,56 +186,36 @@ struct BannerStripResult {
 fn strip_claude_banners_and_notices(
     plain_slice: &mut [String],
     terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
     body_end: usize,
 ) -> BannerStripResult {
     let mut banner_notice_end = vec![false; body_end];
     let mut redrawn_banner_starts = Vec::new();
-    let mut in_fence: Option<(char, usize)> = None;
-    let mut open_fence_start: Option<usize> = None;
     let mut last_banner_span: Option<(usize, usize)> = None;
     let mut pending_start_notice_start: Option<usize> = None;
-    let mut in_prose = false;
-    let mut saw_conversation_marker = false;
     let mut idx = 0usize;
 
     while idx < body_end {
+        let pos = positions.at(idx);
         let plain = &plain_slice[idx];
         let trimmed = trim_spaces(plain);
-        let fence_before = in_fence;
-        update_fence(&mut in_fence, trimmed);
-        if in_fence != fence_before {
-            open_fence_start = if in_fence.is_some() { Some(idx) } else { None };
-        }
-        if in_fence != fence_before || in_fence.is_some() || trimmed.is_empty() {
+        if trimmed.is_empty() || !positions.is_boundary_or_preamble(idx) {
             idx += 1;
             continue;
         }
-        if starts_with_col0_claude_marker(plain) {
-            saw_conversation_marker = true;
-            in_prose = marker_opens_prose(plain, plain_slice, idx, body_end);
-            idx += 1;
-            continue;
-        }
-        if parse_status(plain).is_some() || collapsed_tool(plain).is_some() {
-            saw_conversation_marker = true;
-            in_prose = false;
-            idx += 1;
-            continue;
-        }
+        let is_leading_preamble = pos == ClaudeLinePosition::LeadingPreamble;
 
         // Boxed startup banner at column 0 (`╭...╮` or `┌...┐`).
-        if !in_prose
-            && (plain.starts_with('╭') || plain.starts_with('┌'))
+        if (plain.starts_with('╭') || plain.starts_with('┌'))
             && let Some(close) = find_claude_banner_box_close(plain_slice, idx, body_end)
         {
             let banner_start = idx;
-            if saw_conversation_marker && terminal_slice[idx].has_ansi() {
+            if !is_leading_preamble && terminal_slice[idx].has_ansi() {
                 redrawn_banner_starts.push(idx);
             }
             for line in &mut plain_slice[idx..=close] {
                 line.clear();
             }
-            in_prose = false;
             idx = strip_banner_notices(plain_slice, terminal_slice, close + 1, body_end);
             let mark = idx.saturating_sub(1);
             if mark < body_end {
@@ -231,12 +225,11 @@ fn strip_claude_banners_and_notices(
             continue;
         }
 
-        match try_strip_standalone_start_notices(plain_slice, terminal_slice, idx, body_end, saw_conversation_marker) {
+        match try_strip_standalone_start_notices(plain_slice, terminal_slice, positions, idx, body_end) {
             StandaloneNoticeOutcome::Stripped(notice_end) => {
-                if saw_conversation_marker {
+                if !is_leading_preamble {
                     redrawn_banner_starts.push(idx);
                 }
-                in_prose = false;
                 idx = notice_end;
                 continue;
             }
@@ -250,7 +243,7 @@ fn strip_claude_banners_and_notices(
             &plain_slice[idx],
             &terminal_slice[idx],
             plain_slice.get(idx + 1).map(String::as_str),
-            !saw_conversation_marker,
+            is_leading_preamble,
         ) {
             idx += 1;
             continue;
@@ -259,11 +252,10 @@ fn strip_claude_banners_and_notices(
         // Clear the contiguous banner block (including consecutive redrawn
         // banners such as after `/clear`).
         let banner_start = idx;
-        if saw_conversation_marker && terminal_slice[idx].has_ansi() {
+        if !is_leading_preamble && terminal_slice[idx].has_ansi() {
             redrawn_banner_starts.push(idx);
         }
-        in_prose = false;
-        idx = clear_plain_banner_run(plain_slice, terminal_slice, idx, body_end, !saw_conversation_marker);
+        idx = clear_plain_banner_run(plain_slice, terminal_slice, idx, body_end, is_leading_preamble);
 
         // Clear proved start-screen notice chrome immediately following the
         // banner, before the first conversation marker.
@@ -283,7 +275,6 @@ fn strip_claude_banners_and_notices(
     BannerStripResult {
         banner_notice_end,
         redrawn_banner_starts,
-        open_fence_start,
         trailing_banner_start,
         pending_start_notice_start,
     }
@@ -328,16 +319,23 @@ enum StandaloneNoticeOutcome {
 }
 
 /// Strip an ANSI-proved start-screen notice block without a preceding 3-line
-/// logo banner (when the logo scrolled off the top of a long session before
-/// the first marker, or when an Ink resize/overlay redraw cuts in at the
-/// notices right before a column-0 `❯ ` prompt).
+/// logo banner (when the logo scrolled off the top of a long session in
+/// `LeadingPreamble`, or when an Ink resize/overlay redraw cuts in at the
+/// notices at a `TurnBoundary` right before a proved column-0 `❯ ` prompt).
 fn try_strip_standalone_start_notices(
     plain_slice: &mut [String],
     terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
     idx: usize,
     body_end: usize,
-    saw_conversation_marker: bool,
 ) -> StandaloneNoticeOutcome {
+    let pos = positions.at(idx);
+    if !matches!(
+        pos,
+        ClaudeLinePosition::LeadingPreamble | ClaudeLinePosition::TurnBoundary
+    ) {
+        return StandaloneNoticeOutcome::None;
+    }
     if !is_ansi_proved_start_notice_entry(plain_slice, terminal_slice, idx, body_end) {
         return StandaloneNoticeOutcome::None;
     }
@@ -345,7 +343,7 @@ fn try_strip_standalone_start_notices(
     if notice_end <= idx {
         return StandaloneNoticeOutcome::None;
     }
-    if saw_conversation_marker {
+    if pos == ClaudeLinePosition::TurnBoundary {
         let next_non_empty = (notice_end..body_end).find(|&j| !trim_spaces(&plain_slice[j]).is_empty());
         let Some(next_idx) = next_non_empty else {
             return StandaloneNoticeOutcome::PendingAtTail;
@@ -502,11 +500,23 @@ fn is_proved_indented_update_notice_ansi(plain: &str, terminal_line: &TerminalLi
         return false;
     }
     let lower = trimmed.to_lowercase();
-    lower.ends_with("switch with /model.")
-        && plain
-            .rfind("/model")
-            .and_then(|pos| run_at_byte(terminal_line, pos))
-            .is_some_and(|run| run.fg != TerminalColor::DefaultForeground)
+    if !lower.ends_with("switch with /model.") {
+        return false;
+    }
+    let Some(slash_pos) = plain.rfind("/model") else {
+        return false;
+    };
+    let slash_end = slash_pos + "/model".len();
+    let is_plain_notice_body = |run: &crate::reader::input::StyleRun| {
+        run.bg == TerminalColor::DefaultBackground
+            && run.attributes.is_empty()
+            && (run.fg == TerminalColor::DefaultForeground || is_muted_fg(run.fg, run.attributes))
+    };
+    all_visible_runs_match(terminal_line, 2, slash_pos, is_plain_notice_body)
+        && all_visible_runs_match(terminal_line, slash_pos, slash_end, |run| {
+            is_claude_accent_fg(run.fg) && run.bg == TerminalColor::DefaultBackground && run.attributes.is_empty()
+        })
+        && all_visible_runs_match(terminal_line, slash_end, plain.len(), is_plain_notice_body)
 }
 
 fn is_proved_indented_update_notice(plain: &str, terminal_line: &TerminalLine) -> bool {
@@ -519,16 +529,12 @@ fn is_proved_indented_update_notice(plain: &str, terminal_line: &TerminalLine) -
     }
     let lower = trimmed.to_lowercase();
     if lower.ends_with("switch with /model.") {
-        return !terminal_line.has_ansi()
-            || plain
-                .rfind("/model")
-                .and_then(|pos| run_at_byte(terminal_line, pos))
-                .is_some_and(|run| run.fg != TerminalColor::DefaultForeground);
+        return !terminal_line.has_ansi() || is_proved_indented_update_notice_ansi(plain, terminal_line);
     }
     lower.contains("of your weekly limit") || lower.contains("· run /mcp")
 }
 
-fn is_proved_claude_banner_header(
+pub(super) fn is_proved_claude_banner_header(
     plain: &str,
     terminal_line: &TerminalLine,
     next_plain: Option<&str>,
@@ -660,16 +666,13 @@ fn strip_banner_notices(
 fn find_latest_clear_after_banner(
     plain_slice: &[String],
     terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
     body_end: usize,
     banner_notice_end: &[bool],
 ) -> Option<usize> {
     let mut latest = None;
-    let mut in_fence: Option<(char, usize)> = None;
     for idx in 0..body_end {
-        let fence_before = in_fence;
-        update_fence(&mut in_fence, trim_spaces(&plain_slice[idx]));
-        if in_fence != fence_before
-            || in_fence.is_some()
+        if !positions.is_boundary_or_preamble(idx)
             || !is_proved_standalone_clear_command(&plain_slice[idx], &terminal_slice[idx])
         {
             continue;
@@ -684,16 +687,14 @@ fn find_latest_clear_after_banner(
 fn find_compacted_dividers_after_banner(
     plain_slice: &[String],
     terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
     start: usize,
     body_end: usize,
     banner_notice_end: &[bool],
 ) -> Vec<usize> {
     let mut indices = Vec::new();
-    let mut in_fence: Option<(char, usize)> = None;
     for idx in start..body_end {
-        let fence_before = in_fence;
-        update_fence(&mut in_fence, trim_spaces(&plain_slice[idx]));
-        if in_fence != fence_before || in_fence.is_some() {
+        if !positions.is_boundary_or_preamble(idx) {
             continue;
         }
         if is_proved_compacted_notice_line(&plain_slice[idx], &terminal_slice[idx])
@@ -734,18 +735,16 @@ fn is_proved_standalone_clear_command(line: &str, terminal_line: &TerminalLine) 
 fn strip_compact_echoes(
     plain_slice: &mut [String],
     terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
     start: usize,
     body_end: usize,
     has_compacted_notice: bool,
 ) -> (Option<usize>, Option<usize>) {
     let mut fallback_idx = None;
     let mut pending_compact_echo_start: Option<usize> = None;
-    let mut in_fence: Option<(char, usize)> = None;
     let mut idx = start;
     while idx < body_end {
-        let fence_before = in_fence;
-        update_fence(&mut in_fence, trim_spaces(&plain_slice[idx]));
-        if in_fence != fence_before || in_fence.is_some() {
+        if !positions.is_boundary_or_preamble(idx) {
             idx += 1;
             continue;
         }

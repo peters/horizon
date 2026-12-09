@@ -39,12 +39,11 @@
 //! - Paired local command echoes are ordinary flow and never mark a redraw seam.
 
 use crate::reader::common::{
-    LocalCommandEcho, classify_local_command_echo, match_local_command_model_result_prefix, parse_status,
-    parse_tool_call, trim_spaces, update_fence,
+    LocalCommandEcho, classify_local_command_echo, match_local_command_model_result_prefix, parse_status, trim_spaces,
 };
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine};
-use crate::reader::layout::collapsed_tool;
 
+use super::position::ClaudeLinePositions;
 use super::{
     all_visible_runs_match, is_claude_accent_fg, is_muted_fg, leading_spaces, run_at_byte,
     starts_with_col0_claude_marker,
@@ -124,41 +123,6 @@ pub(crate) fn is_proved_paired_local_command_result(plain: &str, terminal_line: 
     })
 }
 
-/// Track whether scanning is currently inside a Claude Code tool call
-/// (`● ToolName(...)` or collapsed tool line).
-///
-/// A local slash-command echo (`❯ /model`, `❯ /effort`, ...) does NOT clear
-/// `in_tool_call`, so tool output forging a command echo cannot escape the
-/// active tool header.
-pub(crate) fn update_claude_tool_call_state(in_tool_call: &mut bool, plain: &str, terminal_line: &TerminalLine) {
-    if parse_status(plain).is_some() {
-        *in_tool_call = false;
-        return;
-    }
-    if let Some(rest) = plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ ")) {
-        *in_tool_call = parse_tool_call(rest).is_some();
-        return;
-    }
-    if collapsed_tool(plain).is_some() {
-        *in_tool_call = true;
-        return;
-    }
-    if let Some(body) = plain.strip_prefix(CLAUDE_LOCAL_HOOK_PREFIX)
-        && (body.starts_with("Interrupted") || body.starts_with("User rejected"))
-    {
-        *in_tool_call = false;
-        return;
-    }
-    let is_non_command_person_prompt = if terminal_line.has_ansi() {
-        is_proved_claude_person_prompt_line(plain, terminal_line) && classify_local_command_echo(plain).is_none()
-    } else {
-        (plain.starts_with("❯ ") || plain.starts_with("❯\u{00A0}")) && classify_local_command_echo(plain).is_none()
-    };
-    if is_non_command_person_prompt {
-        *in_tool_call = false;
-    }
-}
-
 /// Check whether lines at `candidate_end..body_end` show a turn-completion
 /// status (`✻ <Verb> for <dur>`) before any next `❯`, `●`, or `⏺` marker.
 ///
@@ -189,7 +153,7 @@ fn check_inside_claude_agent_turn(plain_slice: &[String], candidate_end: usize, 
 /// proving the candidate sat inside an open agent turn rather than at a turn
 /// boundary.
 #[must_use]
-pub(crate) fn is_inside_claude_agent_turn(plain_slice: &[String], candidate_end: usize, body_end: usize) -> bool {
+pub(super) fn is_inside_claude_agent_turn(plain_slice: &[String], candidate_end: usize, body_end: usize) -> bool {
     check_inside_claude_agent_turn(plain_slice, candidate_end, body_end).0
 }
 
@@ -197,8 +161,10 @@ pub(crate) fn is_inside_claude_agent_turn(plain_slice: &[String], candidate_end:
 /// `❯ /config`, `❯ /status`, etc.) and their immediate proved result rows
 /// (plus wrapped result continuation lines).
 ///
-/// Plain (unstyled) recordings are left untouched, and paired echoes never mark
-/// a redraw seam.
+/// Consults the shared [`ClaudeLinePositions`] pass: only echoes at
+/// `TurnBoundary` (never inside agent prose, a code fence, a tool call/result,
+/// or a person message) are eligible. Plain (unstyled) recordings are left
+/// untouched, and paired echoes never mark a redraw seam.
 ///
 /// Returns the earliest local command echo line index whose pairing, wrapped
 /// continuation, or `is_inside_claude_agent_turn` boundary check could still be
@@ -206,22 +172,14 @@ pub(crate) fn is_inside_claude_agent_turn(plain_slice: &[String], candidate_end:
 pub(crate) fn hide_proved_claude_local_command_echoes(
     plain_slice: &mut [String],
     terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
     start: usize,
     body_end: usize,
 ) -> Option<usize> {
     let mut pending_start: Option<usize> = None;
-    let mut in_fence: Option<(char, usize)> = None;
-    let mut in_tool_call = false;
     let mut row = start;
     while row < body_end {
-        let fence_before = in_fence;
-        update_fence(&mut in_fence, trim_spaces(&plain_slice[row]));
-        if in_fence != fence_before || in_fence.is_some() {
-            row += 1;
-            continue;
-        }
-        update_claude_tool_call_state(&mut in_tool_call, &plain_slice[row], &terminal_slice[row]);
-        if in_tool_call {
+        if !positions.is_turn_boundary(row) {
             row += 1;
             continue;
         }
@@ -230,6 +188,7 @@ pub(crate) fn hide_proved_claude_local_command_echoes(
             continue;
         };
         let answer_row = (row + 1 < body_end
+            && positions.is_turn_boundary(row + 1)
             && is_proved_paired_local_command_result(&plain_slice[row + 1], &terminal_slice[row + 1]))
         .then_some(row + 1);
 
@@ -243,7 +202,10 @@ pub(crate) fn hide_proved_claude_local_command_echoes(
 
         let mut end_row = answer_row.map_or(row + 1, |idx| idx + 1);
         if answer_row.is_some() {
-            while end_row < body_end && is_result_continuation_line(&plain_slice[end_row]) {
+            while end_row < body_end
+                && positions.is_turn_boundary(end_row)
+                && is_result_continuation_line(&plain_slice[end_row])
+            {
                 end_row += 1;
             }
         }
@@ -272,11 +234,14 @@ pub(crate) fn hide_proved_claude_local_command_echoes(
 ///   `Cancelled`) only when immediately followed (skipping blank lines in the
 ///   original terminal slice) by a proved column-0 `❯` prompt row.
 ///
-/// Rows inside code fences, rows under a tool header (`● ToolName(...)`), and
-/// plain (unstyled) rows are never stripped. A stripped row is recorded as a
-/// redraw seam only when it appeared *after* earlier non-empty body content in
-/// the parse window AND the next non-empty line in the original terminal slice
-/// is a proved Claude person prompt row.
+/// Consults the shared [`ClaudeLinePositions`] pass: only rows at
+/// `TurnBoundary` (never inside agent prose, a code fence, a tool header or
+/// result, or a person message) are eligible. Plain (unstyled) rows are never
+/// stripped. A stripped row is recorded as a redraw seam only when it appeared
+/// *after* earlier non-empty body content in the parse window AND the next
+/// non-empty line in the original terminal slice is a proved Claude person
+/// prompt row.
+///
 /// Returns `(cleared_seams, pending_orphan_start)` where `pending_orphan_start`
 /// is the earliest candidate orphan result row that had only blank lines after
 /// it through `body_end` (so a future proved `❯` prompt could still trigger
@@ -284,22 +249,15 @@ pub(crate) fn hide_proved_claude_local_command_echoes(
 pub(crate) fn strip_orphaned_local_command_results(
     plain_slice: &mut [String],
     terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
     start: usize,
     body_end: usize,
     first_non_empty_before_echo_hide: Option<usize>,
 ) -> (Vec<usize>, Option<usize>) {
     let mut cleared_seams = Vec::new();
     let mut pending_orphan_start: Option<usize> = None;
-    let mut in_fence: Option<(char, usize)> = None;
-    let mut in_tool_call = false;
     for idx in start..body_end {
-        let fence_before = in_fence;
-        update_fence(&mut in_fence, trim_spaces(&plain_slice[idx]));
-        if in_fence != fence_before || in_fence.is_some() {
-            continue;
-        }
-        update_claude_tool_call_state(&mut in_tool_call, &plain_slice[idx], &terminal_slice[idx]);
-        if in_tool_call {
+        if !positions.is_turn_boundary(idx) {
             continue;
         }
         let is_model_orphan = is_proved_orphaned_model_result(&plain_slice[idx], &terminal_slice[idx]);
@@ -335,7 +293,7 @@ fn is_result_continuation_line(plain: &str) -> bool {
         && !trimmed.starts_with('⎿')
 }
 
-fn has_proved_muted_hook_glyph(terminal_line: &TerminalLine) -> bool {
+pub(super) fn has_proved_muted_hook_glyph(terminal_line: &TerminalLine) -> bool {
     let Some(hook_run) = run_at_byte(terminal_line, 2) else {
         return false;
     };

@@ -14,7 +14,7 @@ use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8
 use crate::reader::layout::tables::clamp_pipe_table_columns;
 use crate::reader::layout::{AnswerLine, LayoutColors, TABLE_RULE, collapsed_tool, mark_layout};
 use crate::reader::permission::{
-    extract_trailing_permission, is_prompt_option_line_in_list, permission_tail_lookback_start,
+    extract_trailing_permission_with_claude_positions, is_prompt_option_line_in_list, permission_tail_lookback_start,
     strip_embedded_prompt_menus,
 };
 use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, RawQuestionState, RawStatus};
@@ -23,7 +23,7 @@ use crate::reader::stability::{ReaderStability, TurnDedupKey};
 pub(crate) use blank_marker::is_known_tool_name;
 use blank_marker::{detect_blank_marker, find_blank_marker_index};
 use history::{
-    CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeTurn,
+    CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeLinePositions, ClaudeTurn,
     dedup_claude_redraw_turns, is_proved_compacted_saved_path_line, preprocess_claude_history,
 };
 use question::extract_trailing_question;
@@ -77,11 +77,17 @@ pub(crate) fn read_with_stability(input: &TerminalLines) -> (RawDocument, Reader
     let window_base = input.base_line.saturating_add(slice_start as u64);
     let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
+    let positions = ClaudeLinePositions::classify(&plain_slice, terminal_slice, plain_slice.len());
 
     let raw_question = extract_trailing_question(terminal_slice, &plain_slice);
     let (trailing_question, trailing_permission) = match raw_question {
         Some((start, RawQuestionState::Parsed(form))) => (Some((start, RawQuestionState::Parsed(form))), None),
-        other_question => match extract_trailing_permission(AgentKind::Claude, terminal_slice, &plain_slice) {
+        other_question => match extract_trailing_permission_with_claude_positions(
+            AgentKind::Claude,
+            terminal_slice,
+            &plain_slice,
+            Some(&positions),
+        ) {
             Some((start, prompt)) if prompt.kind != PermissionPromptKind::Unknown => (None, Some((start, prompt))),
             unknown_perm => {
                 if other_question.is_some() {
@@ -120,7 +126,7 @@ pub(crate) fn read_with_stability(input: &TerminalLines) -> (RawDocument, Reader
             line.clear();
         }
     }
-    let prepass = preprocess_claude_history(&mut plain_slice, terminal_slice, body_end);
+    let prepass = preprocess_claude_history(&mut plain_slice, terminal_slice, &positions, body_end);
     let unstripped_menu_start = strip_embedded_prompt_menus(&mut plain_slice, body_end);
     promote_indented_tool_calls(&mut plain_slice, body_end);
     let permission_lookback_start = permission_tail_lookback_start(AgentKind::Claude, &plain_slice, body_end);
@@ -795,7 +801,7 @@ fn is_background_notice(text: &str) -> bool {
     parts.len() == 3 && SUFFIXES.iter().any(|s| parts[2].starts_with(s))
 }
 
-fn drop_input_box_end(lines: &[String], terminal_slice: &[TerminalLine]) -> usize {
+pub(crate) fn drop_input_box_end(lines: &[String], terminal_slice: &[TerminalLine]) -> usize {
     if let Some((upper, _lower)) = input_box_span(lines, terminal_slice) {
         let mut end = upper;
         while end > 0 {

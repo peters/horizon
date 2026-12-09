@@ -153,6 +153,104 @@ panel.
    Result: Focus moves to the `Claude` panel, and **Needs you** clears because a
    failed turn has no open question.
 
+7. Keep focus on the `Claude` panel in `Alpha`. Send `UserPromptSubmit` and
+   `PreToolUse` with tool name `AskUserQuestion` and a tool ID. Then send
+   `PostToolUseFailure` with the same tool ID and `is_interrupt` set to `true`.
+
+   Result: The `Claude` panel row and title bar show **Needs you**, and then
+   clear to **Idle** when `PostToolUseFailure` arrives.
+
+8. Keep focus on the `Claude` panel in `Alpha`. Send `UserPromptSubmit` and
+   `PreToolUse` with tool name `Bash` and a tool ID. Then send
+   `PostToolUseFailure` with the same tool ID and `is_interrupt` set to `true`.
+
+   Result: The `Claude` panel row and title bar show **Working**, and then clear
+   to **Idle** when `PostToolUseFailure` arrives.
+
+   NOTE: Claude Code 2.1.340 sends no hook after `Esc`. Steps 9 to 15 test
+   the terminal-state reconciliation, which is the path that clears the badge
+   with that version. In these steps, the stand-in `Claude` panel writes the
+   recorded screens from `crates/horizon-conversation/tests/fixtures/terminal/`
+   and OSC terminal titles to its terminal.
+
+9. Click `Beta`. Send `UserPromptSubmit` and `PreToolUse` with tool name
+   `AskUserQuestion` and a tool ID. Make the stand-in write the screen
+   `claude-question-ask-open.txt` and the idle title `\u{2733} Ready status check`.
+   Wait one second so the background reader sees the open question card. Then
+   make the stand-in write the declined-question screen and return to the idle
+   prompt. Send no hook.
+
+   Result: The `Claude` panel row shows **Needs you** while the question card
+   shows. Within two seconds after the idle prompt shows, the row clears while
+   `Beta` stays active and shows no state word. It does not show **Done**.
+
+10. Send `UserPromptSubmit` and `PreToolUse` with tool name `AskUserQuestion`
+    and a tool ID. Do not write a question screen. Keep the idle prompt on the
+    screen for ten seconds.
+
+    Result: The `Claude` panel row shows **Needs you** for the full ten
+    seconds, because the reader did not see that prompt open.
+
+11. Send `PostToolUse` for that tool ID and then `Stop`. Then send
+    `UserPromptSubmit` and an `Elicitation` event. Keep the idle prompt on the
+    screen for ten seconds.
+
+    Result: The row shows **Done** after `Stop`. After the `Elicitation` event
+    it shows **Needs you** for the full ten seconds.
+
+12. Send `ElicitationResult` and then `Stop`. Then send `UserPromptSubmit` and
+    `PreToolUse` with tool name `Bash` and a tool ID. Make the stand-in write a
+    spinning title (`\u{25D0} Ready status check`) and a running `Bash` row, and
+    then write the recorded interrupted tool row
+    (`  ⎿  Interrupted · What should Claude do instead?`), return to the idle
+    prompt, and set the idle title (`\u{2733} Ready status check`). Send no
+    hook. Repeat once with `Claude` focused and once with `Beta` active.
+
+    Result: The row shows **Working** while the tool runs. Within two seconds
+    after the interrupted row and idle title appear, the row clears and shows
+    no state word in both focused and other-workspace runs.
+
+13. Send `UserPromptSubmit` for a plain prose answer with no tool call. Make
+    the stand-in write a spinning title (`\u{25D0} Ready status check`), show
+    the initial thinking line, and then stream plain prose lines from
+    `claude-plain-turn1.txt` with the bottom `❯` prompt visible and no working
+    line for ten seconds. Then send `Stop`. Repeat once with `Claude` focused
+    and once with `Beta` active.
+
+    Result: The `Claude` panel row and title bar keep **Working** for the full
+    ten seconds while prose streams with the prompt visible, and transition to
+    **Done** (when `Beta` is active) or **Idle** (when `Claude` is focused)
+    only after `Stop` arrives.
+
+14. Send `UserPromptSubmit` and `PreToolUse` with tool name `Bash` and a tool
+    ID. Do not write an interrupt marker. Keep the idle prompt on the screen
+    for ten seconds.
+
+    Result: The row shows **Working** for the full ten seconds, because no
+    positive interrupt marker appeared for this turn.
+
+15. Do step 12 again, but send `Stop` for the turn one second after the row
+    clears.
+
+    Result: The row clears, and then shows **Done** with the accent check
+    circle. **Done** stays until the operator clicks the `Claude` panel row.
+
+   NOTE: When no closing hook arrives, terminal-state reconciliation clears
+   **Needs you** only for a recorded question tool or permission request after
+   the reader saw that exact prompt open, saw the settled idle prompt with no
+   working title spinner, and a fresh ledger read taken after that idle screen
+   found no newer hook. It clears **Working** only when the reader positively
+   sees a trailing structural interrupt marker for the current turn, the
+   terminal title stops spinning, and a fresh ledger read finds no newer hook.
+   It never clears by a timer, never changes what the operator has seen, and
+   lets any hook that arrives later (**Done**, **Needs you**, **Background**,
+   or **Working**) win with its own timestamp. An `Elicitation` form, an
+   unrecognised prompt, a prompt that the reader did not see open, a streamed
+   prose answer with no interrupt marker, or a **Working** turn with a quiet
+   screen stays in its hooked state. Reconciliation keeps any recorded
+   `background_tasks` count so a turn with background work shows
+   **Background**.
+
 ### 6.3 A3 — Terminal title states on a Codex panel
 
 1. Click `Beta`, and make the stand-in `Codex` panel write a plain ready title
@@ -347,7 +445,19 @@ panel.
   preserves open questions across focus changes.
 - 6.2 shows `Background` when background tasks remain, and shows `Done` or
   `Idle` when only a teammate remains (idle or working, see the note in 6.2). It clears failed `Needs you` states
-  when the operator looks at the panel.
+  when the operator looks at the panel, clears `Needs you` and `Working`
+  when `PostToolUseFailure` arrives with `is_interrupt` set to `true`. With no
+  hook after `Esc`, it clears `Needs you` only after the reader saw that
+  question or permission prompt open and then the settled idle prompt with an
+  idle title (step 9). It clears `Working` only after the interrupt marker of
+  the program shows for the current turn and the title stops spinning, with
+  the panel focused and with `Beta` active (step 12). It keeps `Working` for
+  the full streamed prose answer while the prompt shows with no working line
+  (step 13), and for a turn with no interrupt marker (step 14). It shows
+  `Done` when a later `Stop` arrives (step 15). It keeps `Elicitation`,
+  unrecognised prompts, and prompts that the reader did not see open in
+  `Needs you` (steps 10 and 11), and keeps recorded `background_tasks` counts
+  under terminal-state reconciliation.
 - 6.3 derives `Working`, `Needs you`, and `Done` from `Codex` state titles
   without label jitter.
 - 6.4 jumps to `Needs you` before `Done`, cycles across panels that wait, and

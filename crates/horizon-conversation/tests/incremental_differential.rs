@@ -12,7 +12,8 @@ use std::path::PathBuf;
 use horizon_conversation::document::build;
 use horizon_conversation::reader::{TerminalLine, TerminalLines};
 use horizon_conversation::{
-    AgentKind, ConversationDocument, IncrementalDocumentBuilder, extract_agent_input_field, extract_model_info,
+    AgentKind, ConversationDocument, IncrementalDocumentBuilder, InterruptMarkerKind, extract_agent_input_field,
+    extract_interrupt_marker, extract_model_info,
 };
 use serde::Deserialize;
 
@@ -112,9 +113,11 @@ fn replay_with_lengths(
         };
         let full = build(kind, &prefix, prev_full.as_ref());
         let full_model_info = extract_model_info(kind, &prefix);
+        let full_interrupt_marker = extract_interrupt_marker(kind, &prefix);
         let full_input_field = extract_agent_input_field(kind, &prefix);
         let inc_doc = inc.build(&prefix).clone();
         let inc_model_info = extract_model_info(kind, &prefix);
+        let inc_interrupt_marker = extract_interrupt_marker(kind, &prefix);
         let inc_input_field = extract_agent_input_field(kind, &prefix);
         assert_eq!(
             inc_doc,
@@ -126,6 +129,12 @@ fn replay_with_lengths(
             inc_model_info,
             full_model_info,
             "{label} (kind={kind:?}) model_info diverged at step {step} (prefix_len={clamped}/{})",
+            full_input.lines.len(),
+        );
+        assert_eq!(
+            inc_interrupt_marker,
+            full_interrupt_marker,
+            "{label} (kind={kind:?}) interrupt_marker diverged at step {step} (prefix_len={clamped}/{})",
             full_input.lines.len(),
         );
         assert_eq!(
@@ -807,6 +816,95 @@ fn run_sliding_window_2000_lines(steps: usize) -> (usize, usize, Vec<f64>, Vec<f
     }
 
     (block_count, inc_hits, full_us, inc_us)
+}
+
+#[test]
+fn claude_interrupt_marker_rows_match_full_build_incrementally() {
+    let border = "\x1b[38;2;136;136;136m────────────────────────────────────────\x1b[39m";
+    let mut lines: Vec<String> = Vec::new();
+    for t in 0..24usize {
+        lines.push(format!("❯ Question {t} about tide-pool"));
+        lines.push(String::new());
+        lines.push(format!("● Answer {t} with details for tide-pool."));
+        lines.push(String::new());
+    }
+    let mut steps: Vec<Vec<String>> = Vec::new();
+    let push_with_box = |steps: &mut Vec<Vec<String>>, body: &[String]| {
+        let mut frame = body.to_vec();
+        frame.push(border.to_owned());
+        frame.push("❯\u{00A0}".to_owned());
+        frame.push(border.to_owned());
+        steps.push(frame);
+    };
+
+    push_with_box(&mut steps, &lines);
+
+    // 1. Stream interrupted marker at tail.
+    lines.push("❯ Write an essay about tide-pool.".to_owned());
+    lines.push(String::new());
+    lines.push("● 1. Tide pools form in rocky hollows.".to_owned());
+    lines.push(String::new());
+    lines.push("\x1b[38;2;153;153;153m∷\x1b[39m \x1b[3m\x1b[38;2;153;153;153mInterrupted · What should Claude do instead?\x1b[0m".to_owned());
+    lines.push(String::new());
+    push_with_box(&mut steps, &lines);
+
+    // 2. Tool interrupted marker at tail.
+    lines.push("❯ Run sleep 15".to_owned());
+    lines.push(String::new());
+    lines.push("● Bash(sleep 15)".to_owned());
+    lines.push("\x1b[38;2;153;153;153m  ⎿ \u{00A0}Interrupted · What should Claude do instead?\x1b[39m".to_owned());
+    lines.push(String::new());
+    push_with_box(&mut steps, &lines);
+
+    // 3. Question declined marker at tail.
+    lines.push("❯ Ask tide zone.".to_owned());
+    lines.push(String::new());
+    lines.push("\x1b[38;2;153;153;153m●\x1b[39m Declined to answer Claude's questions:".to_owned());
+    lines.push("\x1b[38;2;153;153;153m  ⎿ \u{00A0}· Which tide zone? (High / Low)\x1b[39m".to_owned());
+    lines.push(String::new());
+    push_with_box(&mut steps, &lines);
+
+    // 4. Subsequent normal reply clears the trailing interrupt marker.
+    lines.push("❯ Continue with high tide.".to_owned());
+    lines.push(String::new());
+    lines.push("● Continuing with high tide notes.".to_owned());
+    lines.push(String::new());
+    push_with_box(&mut steps, &lines);
+
+    let expected_kinds = [
+        None,
+        Some(InterruptMarkerKind::StreamInterrupted),
+        Some(InterruptMarkerKind::ToolInterrupted),
+        Some(InterruptMarkerKind::QuestionDeclined),
+        None,
+    ];
+
+    let mut inc = IncrementalDocumentBuilder::new(AgentKind::Claude);
+    let mut prev_full: Option<ConversationDocument> = None;
+    let mut inc_hits = 0usize;
+
+    for (idx, (frame, expected_kind)) in steps.iter().zip(expected_kinds).enumerate() {
+        let refs: Vec<&str> = frame.iter().map(String::as_str).collect();
+        let input = TerminalLines::from_raw_lines(0, refs);
+        let full = build(AgentKind::Claude, &input, prev_full.as_ref());
+        let inc_doc = inc.build(&input).clone();
+        assert_eq!(inc_doc, full, "interrupt marker step {idx} diverged from full build");
+        let marker = extract_interrupt_marker(AgentKind::Claude, &input);
+        assert_eq!(
+            marker.map(|m| m.kind),
+            expected_kind,
+            "unexpected interrupt marker at step {idx}"
+        );
+        if idx > 0 && inc.last_was_incremental() {
+            inc_hits += 1;
+        }
+        prev_full = Some(full);
+    }
+
+    assert!(
+        inc_hits >= 2,
+        "expected incremental hits across interrupt marker turns, got {inc_hits}/4"
+    );
 }
 
 #[test]
