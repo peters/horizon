@@ -1,0 +1,74 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Call AskUserQuestion ONCE with THREE questions in the questions array: Q1 tide time (Morning, Evening), Q2 weather (Clear, Foggy), Q3 gear (Bucket, Camera). No other tools. Wait for my answer.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "body": {
+        "Question": {
+          "title": "Review your answers",
+          "prompt": null,
+          "options": [
+            {
+              "label": "Submit answers",
+              "description": "Tide time: Evening Weather: Clear Gear: Camera",
+              "selected": true
+            },
+            {
+              "label": "Cancel",
+              "description": null,
+              "selected": false
+            }
+          ],
+          "multi_select": false,
+          "tabs": [
+            {
+              "title": "Tide time",
+              "answered": true
+            },
+            {
+              "title": "Weather",
+              "answered": true
+            },
+            {
+              "title": "Gear",
+              "answered": true
+            }
+          ],
+          "review": [
+            {
+              "question": "Tide time",
+              "answer": "Evening"
+            },
+            {
+              "question": "Weather",
+              "answer": "Clear"
+            },
+            {
+              "question": "Gear",
+              "answer": "Camera"
+            }
+          ],
+          "allow_free_text": false
+        }
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

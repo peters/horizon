@@ -601,13 +601,33 @@
       "id": 68,
       "body": {
         "Question": {
-          "title": "Question",
-          "prompt": "  Ask  Tide time   Weather   Submit\n\n  What time of day is the tide survey?\n  ❯ 1. Morning\n       Survey during the morning low tide\n    2. Evening\n       Survey during the evening low tide\n    3. Type something else\n\n  ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel",
-          "options": [],
+          "title": "What time of day is the tide survey?",
+          "prompt": null,
+          "options": [
+            {
+              "label": "Morning",
+              "description": "Survey during the morning low tide",
+              "selected": true
+            },
+            {
+              "label": "Evening",
+              "description": "Survey during the evening low tide",
+              "selected": false
+            }
+          ],
           "multi_select": false,
-          "tabs": [],
+          "tabs": [
+            {
+              "title": "Tide time",
+              "answered": false
+            },
+            {
+              "title": "Weather",
+              "answered": false
+            }
+          ],
           "review": [],
-          "allow_free_text": false
+          "allow_free_text": true
         }
       }
     }

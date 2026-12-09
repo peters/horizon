@@ -1,0 +1,61 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 0,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Call AskUserQuestion ONCE with THREE questions in the questions array: Q1 tide time (Morning, Evening), Q2 weather (Clear, Foggy), Q3 gear (Bucket, Camera). No other tools. Wait for my answer.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "body": {
+        "Question": {
+          "title": "What weather should the tidepool outing have?",
+          "prompt": null,
+          "options": [
+            {
+              "label": "Clear",
+              "description": "Clear skies and good visibility.",
+              "selected": true
+            },
+            {
+              "label": "Foggy",
+              "description": "Fog rolling over the shore.",
+              "selected": false
+            }
+          ],
+          "multi_select": false,
+          "tabs": [
+            {
+              "title": "Tide time",
+              "answered": true
+            },
+            {
+              "title": "Weather",
+              "answered": false
+            },
+            {
+              "title": "Gear",
+              "answered": false
+            }
+          ],
+          "review": [],
+          "allow_free_text": true
+        }
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

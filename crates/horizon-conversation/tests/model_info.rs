@@ -448,6 +448,20 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Terminal,
+        file: "claude-question-multi-next.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-question-multi-review.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
         file: "claude-perm-plan-approval.txt",
         kind: AgentKind::Claude,
         origin: FixtureOrigin::RealRecording,

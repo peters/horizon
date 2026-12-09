@@ -1,0 +1,88 @@
+{
+  "blocks": [
+    {
+      "id": 0,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Call AskUserQuestion ONCE with THREE questions in the questions array: Q1 tide time (Morning, Evening), Q2 weather (Clear, Foggy), Q3 gear (Bucket, Camera). No other tools. Wait for my answer."
+                }
+              ]
+            }
+          ],
+          "text": "Call AskUserQuestion ONCE with THREE questions in the questions array: Q1 tide time (Morning, Evening), Q2 weather (Clear, Foggy), Q3 gear (Bucket, Camera). No other tools. Wait for my answer."
+        }
+      ]
+    },
+    {
+      "form": {
+        "cursorNumber": 1,
+        "isMultiSelect": false,
+        "options": [
+          {
+            "description": "Tide time: Evening Weather: Clear Gear: Camera",
+            "isChecked": false,
+            "label": "Submit answers",
+            "number": 1
+          },
+          {
+            "description": "",
+            "isChecked": false,
+            "label": "Cancel",
+            "number": 2
+          }
+        ],
+        "otherOptionNumber": null,
+        "question": "Review your answers",
+        "review": {
+          "answers": [
+            {
+              "question": "Tide time",
+              "value": "Evening"
+            },
+            {
+              "question": "Weather",
+              "value": "Clear"
+            },
+            {
+              "question": "Gear",
+              "value": "Camera"
+            }
+          ],
+          "tabs": [
+            "Tide time",
+            "Weather",
+            "Gear"
+          ]
+        },
+        "submitOptionNumber": null,
+        "tabs": [
+          {
+            "isAnswered": true,
+            "title": "Tide time"
+          },
+          {
+            "isAnswered": true,
+            "title": "Weather"
+          },
+          {
+            "isAnswered": true,
+            "title": "Gear"
+          }
+        ]
+      },
+      "id": 3,
+      "kind": "question",
+      "questionState": "parsed"
+    }
+  ],
+  "hasConversationForm": true,
+  "status": null
+}

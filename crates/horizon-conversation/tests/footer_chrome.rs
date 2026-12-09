@@ -552,6 +552,22 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Terminal,
+        file: "claude-question-multi-next.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &["to navigate · ←/→ to switch"],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-question-multi-review.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &["to navigate · ←/→ to switch"],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
         file: "claude-perm-plan-approval.txt",
         kind: AgentKind::Claude,
         origin: FixtureOrigin::RealRecording,

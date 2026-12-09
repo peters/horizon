@@ -21,7 +21,7 @@ use crate::panel::conversation::composer::{
     plan_composer_action_with_prompt,
 };
 
-fn read_fixture_text(name: &str) -> String {
+pub(super) fn read_fixture_text(name: &str) -> String {
     let path = conversation_fixtures_root().join("terminal").join(name);
     let raw = fs::read_to_string(&path).unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()));
     raw.replace("\\x1b", "\x1b").replace("\\x20", " ")
@@ -33,7 +33,7 @@ fn parse_screen(kind: AgentKind, screen: &str) -> ConversationDocument {
     document::build(kind, &input, None)
 }
 
-fn state_from_screen(kind: AgentKind, screen: &str) -> PanelAgentState {
+pub(super) fn state_from_screen(kind: AgentKind, screen: &str) -> PanelAgentState {
     let doc = parse_screen(kind, screen);
     derive_agent_state(Some(&doc), true, false)
 }
