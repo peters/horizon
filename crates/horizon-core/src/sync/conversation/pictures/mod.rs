@@ -34,7 +34,8 @@ use self::probe::{
 };
 #[cfg(test)]
 pub(crate) use self::probe::{
-    MAX_DIMENSION_PROBE_ATTEMPTS, PermanentProbeFailure, TemporaryProbeFailure, retry_backoff_interval,
+    MAX_DIMENSION_PROBE_ATTEMPTS, MAX_PROBED_DIMENSIONS_PER_PANEL, MAX_PROBED_DIMENSIONS_TOTAL, PermanentProbeFailure,
+    ProbeFileIdentity as TestProbeFileIdentity, TemporaryProbeFailure, retry_backoff_interval,
 };
 use crate::conversation_assets::ConversationAssetRoots;
 use crate::panel::conversation::RepaintHook;
@@ -162,7 +163,7 @@ fn picture_worker_loop(shared: &Arc<WorkerShared>) {
                 if shared.stop.load(Ordering::Acquire) {
                     continue;
                 }
-                let outcome = probe_asset_dimensions(&probe.asset, &probe.roots, probe.previous_identity);
+                let outcome = probe_asset_dimensions(&probe.asset, &probe.roots, probe.previous_identity.as_ref());
                 let _ = shared.reply_tx.send(WorkerResult::Probed {
                     panel_id: probe.panel_id,
                     asset: probe.asset,
@@ -244,10 +245,18 @@ impl ConversationPictureService {
         shared
     }
 
-    /// Return cached original `[width, height]` if already probed for `(panel_id, asset)`.
+    /// Return cached original `[width, height]` if already probed for `(panel_id, asset)`,
+    /// refreshing its LRU recency on hit.
     #[must_use]
-    pub(crate) fn cached_dimensions(&self, panel_id: &str, asset: &AssetRef) -> Option<[u32; 2]> {
+    pub(crate) fn cached_dimensions(&mut self, panel_id: &str, asset: &AssetRef) -> Option<[u32; 2]> {
         self.probe_cache.cached_dimensions(panel_id, asset)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_probe_cache_limits(max_per_panel: usize, max_total: usize) -> Self {
+        let mut svc = Self::default();
+        svc.probe_cache = ProbeCache::with_limits(max_per_panel, max_total);
+        svc
     }
 
     #[cfg(test)]
@@ -258,6 +267,30 @@ impl ConversationPictureService {
     #[cfg(test)]
     pub(crate) fn cached_probe_outcome(&self, panel_id: &str, asset: &AssetRef) -> Option<ProbeOutcome> {
         self.probe_cache.outcome(panel_id, asset)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_probe_outcome_for_test(
+        &mut self,
+        panel_id: &str,
+        asset: AssetRef,
+        outcome: ProbeOutcome,
+        roots_fp: u64,
+        now: Instant,
+    ) {
+        let key = (panel_id.to_owned(), asset);
+        self.pending_probes.remove(&key);
+        self.probe_cache.record(key, outcome, roots_fp, now);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn probe_cache_len(&self) -> usize {
+        self.probe_cache.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn probe_cache_panel_len(&self, panel_id: &str) -> usize {
+        self.probe_cache.panel_len(panel_id)
     }
 
     /// Queue a non-blocking header probe for `(panel_id, asset)` if eligible at `now`.
@@ -462,8 +495,9 @@ impl ConversationPictureService {
                 } => {
                     let key = (panel_id.clone(), asset);
                     self.pending_probes.remove(&key);
+                    let is_found = matches!(outcome, ProbeOutcome::Found { .. });
                     self.probe_cache.record(key, outcome, roots_fp, now);
-                    if matches!(outcome, ProbeOutcome::Found(_)) && !probed_panels.contains(&panel_id) {
+                    if is_found && !probed_panels.contains(&panel_id) {
                         probed_panels.push(panel_id);
                     }
                 }

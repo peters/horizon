@@ -661,21 +661,27 @@ workstation off the UI thread.
   stamped onto `Embed.width` and `Embed.height` in published documents once
   probed. `PanelConversationState` is the sole owner of the published revision
   sequence per `(panel_id, stream_epoch)`: revisions are strictly increasing,
-  committed history entries are immutable, cached dimensions are stamped into
-  worker outputs before commit, and late probe completions allocate the next
-  published revision through the same owner without rotating the epoch or
-  colliding with subsequent worker outputs. The bounded dimension probe cache
-  (`MAX_PROBED_DIMENSIONS_CACHE = 512`, cleared on panel close or reset) stores
-  typed outcomes (`Found`, permanent failures `InvalidAsset`, `TooLarge`, and
-  `NotAnImage` that are never retried, and temporary failures `NotAllowedYet`,
-  `NotFound`, and `PartialOrUnreadable` cached only while their cause can still
-  hold). `NotAllowedYet` retries immediately when the panel's allowed roots
-  fingerprint changes (for example after an attached-file catalog republish) and
-  never polls on a timer; `NotFound` and `PartialOrUnreadable` retry on
-  `horizon-sync-convo-pic` with bounded exponential backoff (`1 s` to `16 s`)
-  capped at `MAX_DIMENSION_PROBE_ATTEMPTS = 5`, comparing opened-file
-  `(byte_len, modified)` identity on partial retries so unchanged files skip
-  header re-parsing and missing files cannot cause endless work.
+  committed history entries are immutable, stamps are monotonic per panel
+  (worker outputs first carry forward already-stamped dimensions from the
+  panel's previous published document and use the probe cache only as a
+  fallback for embeds not yet stamped), and late probe completions allocate the
+  next published revision through the same owner without rotating the epoch or
+  colliding with subsequent worker outputs. The bounded LRU dimension probe
+  cache (`MAX_PROBED_DIMENSIONS_PER_PANEL = 256` per panel,
+  `MAX_PROBED_DIMENSIONS_TOTAL = 1_024` globally, refreshed on hit and cleared
+  on panel close or reset) stores typed outcomes (`Found` with opened-file
+  `(canonical_path, byte_len, modified)` identity, permanent failures
+  `InvalidAsset`, `TooLarge`, and `NotAnImage` that are never retried, and
+  temporary failures `NotAllowedYet`, `NotFound`, and `PartialOrUnreadable`
+  cached only while their cause can still hold). `NotAllowedYet` retries
+  immediately when the panel's allowed roots fingerprint changes (for example
+  after an attached-file catalog republish) and never polls on a timer;
+  `NotFound` and `PartialOrUnreadable` retry on `horizon-sync-convo-pic` with
+  bounded exponential backoff (`1 s` to `16 s`) capped at
+  `MAX_DIMENSION_PROBE_ATTEMPTS = 5`, comparing opened-file
+  `(canonical_path, byte_len, modified)` identity on partial retries so
+  unchanged files skip header re-parsing and missing files cannot cause endless
+  work.
 - **Bounded cache, fairness, and cancellation.** A bounded LRU RAM cache
   (`CONVERSATION_PICTURE_CACHE_MAX_ENTRIES = 32`,
   `CONVERSATION_PICTURE_CACHE_MAX_BYTES = 16 MiB`) keyed by content identity

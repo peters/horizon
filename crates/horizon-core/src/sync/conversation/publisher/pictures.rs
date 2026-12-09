@@ -1,10 +1,11 @@
 //! `conversation-pictures-v1` document dimension stamping and picture request handling
 //! for [`super::ConversationPublisher`].
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
-use horizon_conversation::{BlockBody, ConversationDocument, EmbedKind, Node};
+use horizon_conversation::{AssetRef, BlockBody, ConversationDocument, EmbedKind, Node};
 use horizon_sync_protocol::{
     ConversationPictureCancel, ConversationPictureOutcome, ConversationPictureRequest, EnvelopePayload,
     conversation_picture_error_chunk, find_block_embed_by_index,
@@ -15,33 +16,42 @@ use crate::panel::conversation::RepaintHook;
 use crate::sync::SyncPanelRegistration;
 use crate::sync::conversation::pictures::ConversationPictureService;
 
-/// Stamp already-probed original pixel dimensions onto image embeds in `doc`, and queue
+/// Stamp original pixel dimensions onto unstamped image embeds in `doc`, and queue
 /// non-blocking header probes for any remaining unprobed image embeds.
 ///
+/// Enforces monotonic stamps per panel: dimensions already carried on `previous_doc`
+/// (the panel's previous published document) are carried forward first, and the bounded
+/// LRU probe cache is consulted only as a fallback for embeds not yet stamped.
+///
 /// Returns `true` if at least one embed's `(width, height)` changed in `doc`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn stamp_and_probe_document_embeds(
     pictures: &mut ConversationPictureService,
     panel_id: &str,
     reg: &SyncPanelRegistration,
+    previous_doc: Option<&ConversationDocument>,
     doc: &mut Arc<ConversationDocument>,
     wake: Option<&RepaintHook>,
     now: Instant,
     next_wake: &mut Option<Instant>,
 ) -> bool {
+    let prev_dims = previous_doc.map(collect_stamped_dimensions).unwrap_or_default();
     let mut missing_probes = Vec::new();
-    let mut updates = Vec::new();
+    let mut missing_seen = HashSet::new();
+    let mut resolved_dims = HashMap::new();
+    let mut any_update = false;
 
-    for (block_idx, block) in doc.blocks.iter().enumerate() {
+    for block in &doc.blocks {
         if let BlockBody::Person(nodes) | BlockBody::Agent(nodes) = &block.body {
-            let mut embed_idx = 0usize;
             collect_embed_updates(
                 pictures,
                 panel_id,
+                &prev_dims,
                 nodes,
-                block_idx,
-                &mut embed_idx,
-                &mut updates,
+                &mut resolved_dims,
+                &mut any_update,
                 &mut missing_probes,
+                &mut missing_seen,
             );
         }
     }
@@ -55,17 +65,14 @@ pub(super) fn stamp_and_probe_document_embeds(
         }
     }
 
-    if updates.is_empty() {
+    if !any_update {
         return false;
     }
 
     let doc_mut = Arc::make_mut(doc);
-    for (block_idx, target_embed_idx, dims) in updates {
-        if let Some(block) = doc_mut.blocks.get_mut(block_idx)
-            && let BlockBody::Person(nodes) | BlockBody::Agent(nodes) = &mut block.body
-        {
-            let mut current = 0usize;
-            let _ = apply_embed_dims(nodes, target_embed_idx, dims, &mut current);
+    for block in &mut doc_mut.blocks {
+        if let BlockBody::Person(nodes) | BlockBody::Agent(nodes) = &mut block.body {
+            apply_resolved_dims(nodes, &resolved_dims);
         }
     }
     true
@@ -83,9 +90,10 @@ pub(super) fn schedule_document_embed_probes(
     next_wake: &mut Option<Instant>,
 ) {
     let mut missing_probes = Vec::new();
+    let mut missing_seen = HashSet::new();
     for block in &doc.blocks {
         if let BlockBody::Person(nodes) | BlockBody::Agent(nodes) = &block.body {
-            collect_unprobed_embeds(pictures, panel_id, nodes, &mut missing_probes);
+            collect_unprobed_embeds(pictures, panel_id, nodes, &mut missing_probes, &mut missing_seen);
         }
     }
     if missing_probes.is_empty() {
@@ -99,29 +107,30 @@ pub(super) fn schedule_document_embed_probes(
     }
 }
 
-fn collect_unprobed_embeds(
-    pictures: &ConversationPictureService,
-    panel_id: &str,
-    nodes: &[Node],
-    missing_probes: &mut Vec<horizon_conversation::AssetRef>,
-) {
+fn collect_stamped_dimensions(doc: &ConversationDocument) -> HashMap<&AssetRef, [u32; 2]> {
+    let mut stamped = HashMap::new();
+    for block in &doc.blocks {
+        if let BlockBody::Person(nodes) | BlockBody::Agent(nodes) = &block.body {
+            collect_stamped_dimensions_in_nodes(nodes, &mut stamped);
+        }
+    }
+    stamped
+}
+
+fn collect_stamped_dimensions_in_nodes<'a>(nodes: &'a [Node], stamped: &mut HashMap<&'a AssetRef, [u32; 2]>) {
     for node in nodes {
         match node {
             Node::Embed(embed) => {
-                if embed.kind == EmbedKind::Image
-                    && (embed.width == 0 || embed.height == 0)
-                    && pictures.cached_dimensions(panel_id, &embed.asset).is_none()
-                    && !missing_probes.contains(&embed.asset)
-                {
-                    missing_probes.push(embed.asset.clone());
+                if embed.kind == EmbedKind::Image && embed.width > 0 && embed.height > 0 {
+                    stamped.entry(&embed.asset).or_insert([embed.width, embed.height]);
                 }
             }
             Node::Quote(children) => {
-                collect_unprobed_embeds(pictures, panel_id, children, missing_probes);
+                collect_stamped_dimensions_in_nodes(children, stamped);
             }
             Node::List { items, .. } => {
                 for item in items {
-                    collect_unprobed_embeds(pictures, panel_id, &item.nodes, missing_probes);
+                    collect_stamped_dimensions_in_nodes(&item.nodes, stamped);
                 }
             }
             Node::Paragraph(_) | Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } => {}
@@ -129,24 +138,61 @@ fn collect_unprobed_embeds(
     }
 }
 
-fn collect_embed_updates(
-    pictures: &ConversationPictureService,
+fn collect_unprobed_embeds(
+    pictures: &mut ConversationPictureService,
     panel_id: &str,
     nodes: &[Node],
-    block_idx: usize,
-    embed_idx: &mut usize,
-    updates: &mut Vec<(usize, usize, [u32; 2])>,
-    missing_probes: &mut Vec<horizon_conversation::AssetRef>,
+    missing_probes: &mut Vec<AssetRef>,
+    missing_seen: &mut HashSet<AssetRef>,
 ) {
     for node in nodes {
         match node {
             Node::Embed(embed) => {
-                let idx = *embed_idx;
-                *embed_idx = embed_idx.saturating_add(1);
+                if embed.kind == EmbedKind::Image
+                    && (embed.width == 0 || embed.height == 0)
+                    && pictures.cached_dimensions(panel_id, &embed.asset).is_none()
+                    && missing_seen.insert(embed.asset.clone())
+                {
+                    missing_probes.push(embed.asset.clone());
+                }
+            }
+            Node::Quote(children) => {
+                collect_unprobed_embeds(pictures, panel_id, children, missing_probes, missing_seen);
+            }
+            Node::List { items, .. } => {
+                for item in items {
+                    collect_unprobed_embeds(pictures, panel_id, &item.nodes, missing_probes, missing_seen);
+                }
+            }
+            Node::Paragraph(_) | Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } => {}
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_embed_updates(
+    pictures: &mut ConversationPictureService,
+    panel_id: &str,
+    prev_dims: &HashMap<&AssetRef, [u32; 2]>,
+    nodes: &[Node],
+    resolved_dims: &mut HashMap<AssetRef, [u32; 2]>,
+    any_update: &mut bool,
+    missing_probes: &mut Vec<AssetRef>,
+    missing_seen: &mut HashSet<AssetRef>,
+) {
+    for node in nodes {
+        match node {
+            Node::Embed(embed) => {
                 if embed.kind == EmbedKind::Image && (embed.width == 0 || embed.height == 0) {
-                    if let Some(dims) = pictures.cached_dimensions(panel_id, &embed.asset) {
-                        updates.push((block_idx, idx, dims));
-                    } else if !missing_probes.contains(&embed.asset) {
+                    let dims = prev_dims
+                        .get(&embed.asset)
+                        .copied()
+                        .or_else(|| resolved_dims.get(&embed.asset).copied())
+                        .or_else(|| pictures.cached_dimensions(panel_id, &embed.asset));
+                    if let Some(dims) = dims {
+                        resolved_dims.entry(embed.asset.clone()).or_insert(dims);
+                        *any_update = true;
+                    } else if missing_seen.insert(embed.asset.clone()) {
                         missing_probes.push(embed.asset.clone());
                     }
                 }
@@ -155,11 +201,12 @@ fn collect_embed_updates(
                 collect_embed_updates(
                     pictures,
                     panel_id,
+                    prev_dims,
                     children,
-                    block_idx,
-                    embed_idx,
-                    updates,
+                    resolved_dims,
+                    any_update,
                     missing_probes,
+                    missing_seen,
                 );
             }
             Node::List { items, .. } => {
@@ -167,11 +214,12 @@ fn collect_embed_updates(
                     collect_embed_updates(
                         pictures,
                         panel_id,
+                        prev_dims,
                         &item.nodes,
-                        block_idx,
-                        embed_idx,
-                        updates,
+                        resolved_dims,
+                        any_update,
                         missing_probes,
+                        missing_seen,
                     );
                 }
             }
@@ -180,33 +228,29 @@ fn collect_embed_updates(
     }
 }
 
-fn apply_embed_dims(nodes: &mut [Node], target: usize, dims: [u32; 2], current: &mut usize) -> bool {
+fn apply_resolved_dims(nodes: &mut [Node], resolved_dims: &HashMap<AssetRef, [u32; 2]>) {
     for node in nodes {
         match node {
             Node::Embed(embed) => {
-                if *current == target {
+                if embed.kind == EmbedKind::Image
+                    && (embed.width == 0 || embed.height == 0)
+                    && let Some(&dims) = resolved_dims.get(&embed.asset)
+                {
                     embed.width = dims[0];
                     embed.height = dims[1];
-                    return true;
                 }
-                *current = current.saturating_add(1);
             }
             Node::Quote(children) => {
-                if apply_embed_dims(children, target, dims, current) {
-                    return true;
-                }
+                apply_resolved_dims(children, resolved_dims);
             }
             Node::List { items, .. } => {
                 for item in items {
-                    if apply_embed_dims(&mut item.nodes, target, dims, current) {
-                        return true;
-                    }
+                    apply_resolved_dims(&mut item.nodes, resolved_dims);
                 }
             }
             Node::Paragraph(_) | Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } => {}
         }
     }
-    false
 }
 
 impl ConversationPublisher {
@@ -303,7 +347,7 @@ impl ConversationPublisher {
                 continue;
             };
             state.record_enrichment(|doc| {
-                stamp_and_probe_document_embeds(&mut self.pictures, &pid, reg, doc, wake, now, next_wake)
+                stamp_and_probe_document_embeds(&mut self.pictures, &pid, reg, None, doc, wake, now, next_wake)
             });
         }
         payloads
@@ -328,6 +372,7 @@ mod tests {
         ConversationPictureRequest, ConversationSubscribe, EnvelopePayload, PanelKind as SyncPanelKind,
     };
     use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
+    use proptest::prelude::*;
     use tempfile::TempDir;
 
     use super::*;
@@ -338,8 +383,8 @@ mod tests {
     use crate::panel::conversation::BuildOutcome;
     use crate::picture::MAX_PICTURE_SIDE;
     use crate::sync::conversation::pictures::{
-        MAX_DIMENSION_PROBE_ATTEMPTS, PermanentProbeFailure, ProbeOutcome, TemporaryProbeFailure,
-        retry_backoff_interval,
+        MAX_DIMENSION_PROBE_ATTEMPTS, MAX_PROBED_DIMENSIONS_PER_PANEL, MAX_PROBED_DIMENSIONS_TOTAL,
+        PermanentProbeFailure, ProbeOutcome, TemporaryProbeFailure, TestProbeFileIdentity, retry_backoff_interval,
     };
     use crate::sync::conversation::publisher::{
         CONVERSATION_MIN_UPDATE_INTERVAL, PanelConversationState, SubscriberSendState,
@@ -381,6 +426,7 @@ mod tests {
             &mut pictures,
             "p1",
             &reg,
+            None,
             &mut doc,
             None,
             now,
@@ -406,6 +452,7 @@ mod tests {
             &mut pictures,
             "p1",
             &reg,
+            None,
             &mut doc,
             None,
             now,
@@ -1650,6 +1697,645 @@ mod tests {
             publisher.pictures.probe_submissions(),
             u64::from(MAX_DIMENSION_PROBE_ATTEMPTS)
         );
+
+        publisher.reset();
+    }
+
+    fn found_outcome_for_test(name: &str, dims: [u32; 2]) -> ProbeOutcome {
+        ProbeOutcome::Found {
+            dims,
+            file_identity: TestProbeFileIdentity {
+                canonical_path: PathBuf::from(format!("/home/demo/tide-pool/{name}")),
+                byte_len: u64::from(dims[0]) * u64::from(dims[1]),
+                modified: None,
+            },
+        }
+    }
+
+    fn doc_embed_dims_map(doc: &ConversationDocument) -> HashMap<AssetRef, [u32; 2]> {
+        let mut out = HashMap::new();
+        for block in &doc.blocks {
+            if let BlockBody::Person(nodes) | BlockBody::Agent(nodes) = &block.body {
+                for node in nodes {
+                    if let Node::Embed(embed) = node
+                        && embed.kind == EmbedKind::Image
+                    {
+                        out.insert(embed.asset.clone(), [embed.width, embed.height]);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn evict_panel_probe_cache(publisher: &mut ConversationPublisher, panel_id: &str, now: Instant) {
+        for idx in 0..(MAX_PROBED_DIMENSIONS_PER_PANEL + 16) {
+            let name = format!("evict-{idx}.png");
+            publisher.pictures.record_probe_outcome_for_test(
+                panel_id,
+                AssetRef::new(&name),
+                found_outcome_for_test(&name, [16, 16]),
+                1,
+                now,
+            );
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    enum PropOp {
+        WorkerDoc(Vec<u8>),
+        ProbeComplete(u8),
+        OtherPanelEvict(u8),
+    }
+
+    fn prop_op_strategy() -> impl Strategy<Value = PropOp> {
+        prop_oneof![
+            3 => prop::collection::vec(0u8..24, 0..14).prop_map(PropOp::WorkerDoc),
+            4 => (0u8..24).prop_map(PropOp::ProbeComplete),
+            2 => (0u8..24).prop_map(PropOp::OtherPanelEvict),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(96))]
+
+        #[test]
+        fn monotonic_stamps_property_holds_under_arbitrary_docs_probes_and_evictions(
+            ops in prop::collection::vec(prop_op_strategy(), 1..80),
+        ) {
+            const SMALL_PER_PANEL: usize = 6;
+            const SMALL_TOTAL: usize = 10;
+
+            let reg = SyncPanelRegistration::new("p1", "w1", "Agent", SyncPanelKind::Claude, None);
+            let mut pictures = ConversationPictureService::with_probe_cache_limits(SMALL_PER_PANEL, SMALL_TOTAL);
+            let mut state = PanelConversationState::new(PanelId(1), AgentKind::Claude, 1);
+            let initial_epoch = state.stream_epoch;
+            let now = Instant::now();
+            let mut next_wake = None;
+            let mut source_rev = 0u64;
+            let mut last_pub_rev = 0u64;
+            let mut prev_stamped: HashMap<AssetRef, [u32; 2]> = HashMap::new();
+
+            let dims_for = |id: u8| -> [u32; 2] { [100 + u32::from(id) * 10, 200 + u32::from(id) * 5] };
+            let asset_for = |id: u8| -> AssetRef { AssetRef::new(format!("pic-{id}.png")) };
+
+            for op in ops {
+                match op {
+                    PropOp::WorkerDoc(pic_ids) => {
+                        source_rev += 1;
+                        let mut blocks = Vec::with_capacity(pic_ids.len());
+                        let mut seen = HashSet::new();
+                        for (idx, pic_id) in pic_ids.into_iter().enumerate() {
+                            if !seen.insert(pic_id) {
+                                continue;
+                            }
+                            let name = format!("pic-{pic_id}.png");
+                            let block_id = u64::try_from(idx + 1).expect("fits u64") * 10;
+                            blocks.push(image_block(block_id, &name));
+                        }
+                        let doc = doc_with_blocks(source_rev, blocks);
+                        state.record_source_document(doc, |prev_doc, doc_mut| {
+                            let _ = stamp_and_probe_document_embeds(
+                                &mut pictures,
+                                "p1",
+                                &reg,
+                                prev_doc,
+                                doc_mut,
+                                None,
+                                now,
+                                &mut next_wake,
+                            );
+                        });
+                    }
+                    PropOp::ProbeComplete(pic_id) => {
+                        let name = format!("pic-{pic_id}.png");
+                        pictures.record_probe_outcome_for_test(
+                            "p1",
+                            AssetRef::new(&name),
+                            found_outcome_for_test(&name, dims_for(pic_id)),
+                            1,
+                            now,
+                        );
+                        let _ = state.record_enrichment(|doc_mut| {
+                            stamp_and_probe_document_embeds(
+                                &mut pictures,
+                                "p1",
+                                &reg,
+                                None,
+                                doc_mut,
+                                None,
+                                now,
+                                &mut next_wake,
+                            )
+                        });
+                    }
+                    PropOp::OtherPanelEvict(pic_id) => {
+                        let name = format!("other-{pic_id}.png");
+                        pictures.record_probe_outcome_for_test(
+                            "p2",
+                            AssetRef::new(&name),
+                            found_outcome_for_test(&name, [32, 32]),
+                            1,
+                            now,
+                        );
+                    }
+                }
+
+                prop_assert_eq!(state.stream_epoch, initial_epoch);
+                prop_assert!(pictures.probe_cache_panel_len("p1") <= SMALL_PER_PANEL);
+                prop_assert!(pictures.probe_cache_len() <= SMALL_TOTAL);
+
+                if let Some(cur) = state.current_doc.as_ref() {
+                    if cur.revision != last_pub_rev {
+                        prop_assert!(cur.revision > last_pub_rev);
+                        last_pub_rev = cur.revision;
+                    }
+                    let cur_map = doc_embed_dims_map(cur);
+                    for (asset, prev_dims) in &prev_stamped {
+                        if let Some(&cur_dims) = cur_map.get(asset) {
+                            prop_assert_eq!(
+                                cur_dims,
+                                *prev_dims,
+                                "monotonic stamp violated for {}",
+                                asset.as_str()
+                            );
+                        }
+                    }
+                    for pic_id in 0u8..24 {
+                        let asset = asset_for(pic_id);
+                        if let Some(&cur_dims) = cur_map.get(&asset)
+                            && cur_dims != [0, 0]
+                        {
+                            prop_assert_eq!(cur_dims, dims_for(pic_id));
+                        }
+                    }
+                    prev_stamped = cur_map
+                        .into_iter()
+                        .filter(|(_, dims)| dims[0] > 0 && dims[1] > 0)
+                        .collect();
+                }
+            }
+
+            // Finish all remaining probes for currently active pictures and verify settling.
+            if let Some(cur) = state.current_doc.clone() {
+                for pic_id in 0u8..24 {
+                    let asset = asset_for(pic_id);
+                    if doc_embed_dims_map(&cur).contains_key(&asset) {
+                        pictures.record_probe_outcome_for_test(
+                            "p1",
+                            asset,
+                            found_outcome_for_test(&format!("pic-{pic_id}.png"), dims_for(pic_id)),
+                            1,
+                            now,
+                        );
+                    }
+                }
+                let _ = state.record_enrichment(|doc_mut| {
+                    stamp_and_probe_document_embeds(
+                        &mut pictures,
+                        "p1",
+                        &reg,
+                        None,
+                        doc_mut,
+                        None,
+                        now,
+                        &mut next_wake,
+                    )
+                });
+                let settled_rev = state.published_revision;
+                // No further enrichment revisions after all probes finished.
+                let extra_enriched = state.record_enrichment(|doc_mut| {
+                    stamp_and_probe_document_embeds(
+                        &mut pictures,
+                        "p1",
+                        &reg,
+                        None,
+                        doc_mut,
+                        None,
+                        now,
+                        &mut next_wake,
+                    )
+                });
+                prop_assert!(!extra_enriched);
+                prop_assert_eq!(state.published_revision, settled_rev);
+                prop_assert_eq!(state.stream_epoch, initial_epoch);
+            }
+            pictures.reset();
+        }
+    }
+
+    fn assert_stamped_subset_preserved(doc: &ConversationDocument, stamped_so_far: &HashMap<AssetRef, [u32; 2]>) {
+        let cur_map = doc_embed_dims_map(doc);
+        for (asset, expected_dims) in stamped_so_far {
+            assert_eq!(
+                cur_map.get(asset),
+                Some(expected_dims),
+                "stamped picture {} must never un-stamp after eviction",
+                asset.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn document_with_two_thousand_pictures_settles_with_monotonic_stamps() {
+        const COUNT: usize = 2_000;
+
+        let reg = SyncPanelRegistration::new("p1", "w1", "Agent", SyncPanelKind::Claude, None);
+        let mut pictures = ConversationPictureService::default();
+        let mut state = PanelConversationState::new(PanelId(1), AgentKind::Claude, 1);
+        let initial_epoch = state.stream_epoch;
+        let now = Instant::now();
+        let mut next_wake = None;
+
+        let make_all_blocks = || -> Vec<Block> {
+            (0..COUNT)
+                .map(|idx| {
+                    let block_id = u64::try_from(idx + 1).expect("fits u64") * 10;
+                    image_block(block_id, &format!("pic-{idx}.png"))
+                })
+                .collect()
+        };
+        let dims_for = |idx: usize| -> [u32; 2] {
+            let n = u32::try_from(idx).expect("fits u32");
+            [100 + n, 200 + n]
+        };
+
+        state.record_source_document(doc_with_blocks(1, make_all_blocks()), |prev_doc, doc| {
+            let _ =
+                stamp_and_probe_document_embeds(&mut pictures, "p1", &reg, prev_doc, doc, None, now, &mut next_wake);
+        });
+        let mut last_rev = state.published_revision;
+        assert_eq!(last_rev, 1);
+
+        let mut stamped_so_far: HashMap<AssetRef, [u32; 2]> = HashMap::new();
+        let mut source_rev = 1u64;
+
+        for batch_start in (0..COUNT).step_by(100).rev() {
+            for idx in batch_start..(batch_start + 100).min(COUNT) {
+                let name = format!("pic-{idx}.png");
+                let asset = AssetRef::new(&name);
+                let dims = dims_for(idx);
+                pictures.record_probe_outcome_for_test(
+                    "p1",
+                    asset.clone(),
+                    found_outcome_for_test(&name, dims),
+                    1,
+                    now,
+                );
+                stamped_so_far.insert(asset, dims);
+            }
+            assert!(state.record_enrichment(|doc| {
+                stamp_and_probe_document_embeds(&mut pictures, "p1", &reg, None, doc, None, now, &mut next_wake)
+            }));
+            assert!(state.published_revision > last_rev);
+            last_rev = state.published_revision;
+            assert_eq!(state.stream_epoch, initial_epoch);
+            assert!(pictures.probe_cache_panel_len("p1") <= MAX_PROBED_DIMENSIONS_PER_PANEL);
+            assert!(pictures.probe_cache_len() <= MAX_PROBED_DIMENSIONS_TOTAL);
+
+            if batch_start % 400 == 0 {
+                source_rev += 1;
+                state.record_source_document(doc_with_blocks(source_rev, make_all_blocks()), |prev_doc, doc| {
+                    let _ = stamp_and_probe_document_embeds(
+                        &mut pictures,
+                        "p1",
+                        &reg,
+                        prev_doc,
+                        doc,
+                        None,
+                        now,
+                        &mut next_wake,
+                    );
+                });
+                assert!(state.published_revision > last_rev);
+                last_rev = state.published_revision;
+                assert_eq!(state.stream_epoch, initial_epoch);
+            }
+            assert_stamped_subset_preserved(state.current_doc.as_ref().expect("current_doc"), &stamped_so_far);
+        }
+
+        let settled_rev = state.published_revision;
+        assert!(!state.record_enrichment(|doc| {
+            stamp_and_probe_document_embeds(&mut pictures, "p1", &reg, None, doc, None, now, &mut next_wake)
+        }));
+        assert_eq!(state.published_revision, settled_rev);
+
+        let subs_before = pictures.probe_submissions();
+        source_rev += 1;
+        state.record_source_document(doc_with_blocks(source_rev, make_all_blocks()), |prev_doc, doc| {
+            let _ =
+                stamp_and_probe_document_embeds(&mut pictures, "p1", &reg, prev_doc, doc, None, now, &mut next_wake);
+        });
+        assert_eq!(pictures.probe_submissions(), subs_before);
+        assert_eq!(state.published_revision, settled_rev + 1);
+        assert_eq!(state.stream_epoch, initial_epoch);
+        assert_stamped_subset_preserved(state.current_doc.as_ref().expect("final doc"), &stamped_so_far);
+        assert!(!state.record_enrichment(|doc| {
+            stamp_and_probe_document_embeds(&mut pictures, "p1", &reg, None, doc, None, now, &mut next_wake)
+        }));
+        assert_eq!(state.published_revision, settled_rev + 1);
+        pictures.reset();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn panel_resize_preserves_stamps_across_block_id_shift_and_cache_eviction() {
+        let dir = TempDir::new().expect("dir");
+        fs::write(dir.path().join("chart.png"), make_png(640, 360)).expect("write");
+
+        let term = make_live_term(dir.path());
+        let reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+        push_worker_doc(
+            &mut publisher,
+            1,
+            doc_with_blocks(1, vec![image_block(10, "chart.png")]),
+        );
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx), 1);
+        let epoch = rx.stream_epoch();
+
+        wait_for_wakes(&wakes, 1);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out2, 7, &mut rx), 1);
+        assert_eq!(home_current_doc(&publisher).revision, 2);
+
+        // Evict `chart.png` completely from the probe cache.
+        evict_panel_probe_cache(&mut publisher, "p1", now);
+        assert_eq!(
+            publisher.pictures.cached_dimensions("p1", &AssetRef::new("chart.png")),
+            None
+        );
+
+        // Simulate a panel resize: re-wrapped lines shift the image embed from BlockId(10) to
+        // BlockId(42) with raw (0, 0) parser dimensions.
+        let subs_before = publisher.pictures.probe_submissions();
+        push_worker_doc(
+            &mut publisher,
+            2,
+            doc_with_blocks(2, vec![text_block(12, "wrapped line"), image_block(42, "chart.png")]),
+        );
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out3, next_wake_after_resize) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(next_wake_after_resize.is_none());
+        assert_eq!(publisher.pictures.probe_submissions(), subs_before);
+        assert_eq!(apply_for_subscriber(&out3, 7, &mut rx), 1);
+
+        let home_rev3 = home_current_doc(&publisher);
+        assert_eq!(home_rev3.revision, 3);
+        assert_eq!(publisher.panel_stream_epoch("p1"), Some(epoch));
+        let embed = find_block_embed_by_index(&home_rev3.blocks[1], 0).expect("resized embed");
+        assert_eq!((embed.width, embed.height), (640, 360));
+        assert_eq!(rx.document().as_deref(), Some(home_rev3.as_ref()));
+
+        publisher.reset();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clear_removes_and_re_added_picture_recovers_stamp_and_detects_file_change() {
+        let dir = TempDir::new().expect("dir");
+        fs::write(dir.path().join("kept.png"), make_png(320, 240)).expect("write kept");
+        fs::write(dir.path().join("replaced.png"), make_png(500, 300)).expect("write replaced");
+
+        let term = make_live_term(dir.path());
+        let reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+        push_worker_doc(
+            &mut publisher,
+            1,
+            doc_with_blocks(1, vec![image_block(10, "kept.png"), image_block(20, "replaced.png")]),
+        );
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx), 1);
+        let epoch = rx.stream_epoch();
+
+        wait_for_wakes(&wakes, 2);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out2, 7, &mut rx), 1);
+
+        // Simulate `/clear`: worker emits higher source revision with empty block list.
+        push_worker_doc(&mut publisher, 2, doc_with_blocks(2, Vec::new()));
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_clear, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out_clear, 7, &mut rx), 1);
+        assert!(home_current_doc(&publisher).blocks.is_empty());
+        assert_eq!(publisher.panel_stream_epoch("p1"), Some(epoch));
+
+        // Re-add `kept.png` while still hot in the LRU cache: stamps immediately without re-probing.
+        let subs_before = publisher.pictures.probe_submissions();
+        push_worker_doc(&mut publisher, 3, doc_with_blocks(3, vec![image_block(10, "kept.png")]));
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_readd, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(publisher.pictures.probe_submissions(), subs_before);
+        assert_eq!(apply_for_subscriber(&out_readd, 7, &mut rx), 1);
+        let doc_readd = home_current_doc(&publisher);
+        let kept_embed = find_block_embed_by_index(&doc_readd.blocks[0], 0).expect("kept");
+        assert_eq!((kept_embed.width, kept_embed.height), (320, 240));
+
+        // Evict `replaced.png` while it is absent, overwrite it on disk with new dimensions,
+        // and re-add it: re-probing picks up the new file identity and stamps (800, 600).
+        evict_panel_probe_cache(&mut publisher, "p1", now);
+        fs::write(dir.path().join("replaced.png"), make_png(800, 600)).expect("overwrite replaced");
+        push_worker_doc(
+            &mut publisher,
+            4,
+            doc_with_blocks(4, vec![image_block(10, "kept.png"), image_block(20, "replaced.png")]),
+        );
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_reprobe, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out_reprobe, 7, &mut rx), 1);
+        // `kept.png` stayed stamped (320, 240) via carry-forward even though cache was evicted!
+        let doc_mid = home_current_doc(&publisher);
+        let kept_mid = find_block_embed_by_index(&doc_mid.blocks[0], 0).expect("kept mid");
+        assert_eq!((kept_mid.width, kept_mid.height), (320, 240));
+
+        wait_for_wakes(&wakes, 3);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_final, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out_final, 7, &mut rx), 1);
+        let doc_final = home_current_doc(&publisher);
+        let replaced_embed = find_block_embed_by_index(&doc_final.blocks[1], 0).expect("replaced");
+        assert_eq!((replaced_embed.width, replaced_embed.height), (800, 600));
+        assert_eq!(rx.document().as_deref(), Some(doc_final.as_ref()));
+        assert_eq!(publisher.panel_stream_epoch("p1"), Some(epoch));
+
+        publisher.reset();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn new_epoch_from_source_reset_carries_forward_stamps_for_surviving_pictures() {
+        let dir = TempDir::new().expect("dir");
+        fs::write(dir.path().join("chart.png"), make_png(640, 360)).expect("write");
+
+        let term = make_live_term(dir.path());
+        let reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+        push_worker_doc(
+            &mut publisher,
+            1,
+            doc_with_blocks(5, vec![image_block(10, "chart.png")]),
+        );
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx), 1);
+        let old_epoch = rx.stream_epoch();
+
+        wait_for_wakes(&wakes, 1);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out2, 7, &mut rx), 1);
+
+        // Evict `chart.png` from the probe cache before the upstream source revision resets.
+        evict_panel_probe_cache(&mut publisher, "p1", now);
+
+        // Worker emits source rev 1 (< 5), triggering a new stream epoch while `chart.png` survives.
+        let subs_before = publisher.pictures.probe_submissions();
+        push_worker_doc(
+            &mut publisher,
+            2,
+            doc_with_blocks(1, vec![image_block(10, "chart.png")]),
+        );
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_new_epoch, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(publisher.pictures.probe_submissions(), subs_before);
+        assert!(matches!(
+            out_new_epoch.as_slice(),
+            [EnvelopePayload::ConversationFull(f)] if f.stream_epoch != old_epoch && f.revision == 1
+        ));
+        assert_eq!(apply_for_subscriber(&out_new_epoch, 7, &mut rx), 1);
+
+        let home_new = home_current_doc(&publisher);
+        assert_ne!(rx.stream_epoch(), old_epoch);
+        assert_eq!(home_new.revision, 1);
+        let embed = find_block_embed_by_index(&home_new.blocks[0], 0).expect("embed");
+        assert_eq!((embed.width, embed.height), (640, 360));
+        assert_eq!(rx.document().as_deref(), Some(home_new.as_ref()));
+
+        publisher.reset();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resume_from_old_revision_after_eviction_keeps_monotonic_stamps() {
+        let dir = TempDir::new().expect("dir");
+        fs::write(dir.path().join("chart.png"), make_png(640, 360)).expect("write");
+
+        let term = make_live_term(dir.path());
+        let reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx_old_delta = RemoteConversationState::new();
+        let mut rx_stamped_delta = RemoteConversationState::new();
+        let mut rx_evicted_history = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        // Subscriber 10 receives rev 1 (unstamped).
+        subscribe_panel(&mut publisher, &reg, 10, 0, 0);
+        push_worker_doc(
+            &mut publisher,
+            1,
+            doc_with_blocks(1, vec![image_block(10, "chart.png")]),
+        );
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 10, &mut rx_old_delta), 1);
+        let epoch = rx_old_delta.stream_epoch();
+
+        // Probe completes -> rev 2 (stamped). Subscriber 11 receives rev 2.
+        wait_for_wakes(&wakes, 1);
+        subscribe_panel(&mut publisher, &reg, 11, 0, 0);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out2, 11, &mut rx_stamped_delta), 1);
+
+        // Evict `chart.png` from probe cache, then publish rev 3 with raw (0, 0) embed.
+        evict_panel_probe_cache(&mut publisher, "p1", now);
+        push_worker_doc(
+            &mut publisher,
+            2,
+            doc_with_blocks(2, vec![image_block(10, "chart.png"), text_block(20, "after eviction")]),
+        );
+
+        // Reconnect: sub 10 from rev 1 (delta), sub 11 from rev 2 (delta), sub 12 from stale rev 99 (full).
+        subscribe_panel(&mut publisher, &reg, 10, epoch, 1);
+        subscribe_panel(&mut publisher, &reg, 11, epoch, 2);
+        subscribe_panel(&mut publisher, &reg, 12, epoch, 99);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out3, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+
+        assert!(out3.iter().any(|p| matches!(
+            p,
+            EnvelopePayload::ConversationDelta(d)
+                if d.subscriber_id == 10 && d.base_revision == 1 && d.revision == 3
+        )));
+        assert!(out3.iter().any(|p| matches!(
+            p,
+            EnvelopePayload::ConversationDelta(d)
+                if d.subscriber_id == 11 && d.base_revision == 2 && d.revision == 3
+        )));
+        assert!(out3.iter().any(|p| matches!(
+            p,
+            EnvelopePayload::ConversationFull(f)
+                if f.subscriber_id == 12 && f.revision == 3
+        )));
+
+        assert_eq!(apply_for_subscriber(&out3, 10, &mut rx_old_delta), 1);
+        assert_eq!(apply_for_subscriber(&out3, 11, &mut rx_stamped_delta), 1);
+        assert_eq!(apply_for_subscriber(&out3, 12, &mut rx_evicted_history), 1);
+
+        let home_rev3 = home_current_doc(&publisher);
+        for rx in [&rx_old_delta, &rx_stamped_delta, &rx_evicted_history] {
+            assert_eq!(rx.stream_epoch(), epoch);
+            assert_eq!(rx.document().as_deref(), Some(home_rev3.as_ref()));
+            let doc = rx.document().expect("doc");
+            let embed = find_block_embed_by_index(&doc.blocks[0], 0).expect("embed");
+            assert_eq!((embed.width, embed.height), (640, 360));
+        }
 
         publisher.reset();
     }
