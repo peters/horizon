@@ -67,6 +67,48 @@ impl<'a> GalleyPool<'a> {
         }
     }
 
+    /// If this pool is serving a cache hit and has a cached galley at the
+    /// current cursor, return its logical paragraph chunk count without
+    /// advancing the cursor.
+    #[must_use]
+    pub fn peek_hit_chunk_count(&self) -> Option<usize> {
+        match self {
+            Self::Hit { galleys, cursor } => galleys.get(*cursor).map(|entry| entry.chunk_count.max(1) as usize),
+            Self::Miss { .. } => None,
+        }
+    }
+
+    /// Pop the next cached galley when serving a cache hit.
+    pub fn next_hit_galley(&mut self) -> Option<CachedTextGalley> {
+        match self {
+            Self::Hit { galleys, cursor } => {
+                let entry = galleys.get(*cursor)?.clone();
+                *cursor += 1;
+                Some(entry)
+            }
+            Self::Miss { .. } => None,
+        }
+    }
+
+    /// Current number of galleys recorded in a miss pool.
+    #[must_use]
+    pub fn miss_len(&self) -> usize {
+        match self {
+            Self::Hit { .. } => 0,
+            Self::Miss { galleys, .. } => galleys.len(),
+        }
+    }
+
+    /// Record the total chunk count on the first galley of a split paragraph
+    /// in a miss pool so subsequent cache-hit frames skip rescanning the text.
+    pub fn set_chunk_count_at(&mut self, index: usize, count: usize) {
+        if let Self::Miss { galleys, .. } = self
+            && let Some(entry) = galleys.get_mut(index)
+        {
+            entry.chunk_count = u32::try_from(count.max(1)).unwrap_or(u32::MAX);
+        }
+    }
+
     /// Return the next cached galley, or build and shape it when missing.
     pub fn next_or_layout(&mut self, ui: &Ui, build: impl FnOnce() -> (LayoutJob, Vec<LinkSpan>)) -> CachedTextGalley {
         self.next_or_layout_impl(ui, || None, build)
@@ -104,6 +146,7 @@ impl<'a> GalleyPool<'a> {
                     galley: ui.painter().layout_job(job),
                     links: (!links.is_empty()).then(|| Arc::from(links)),
                     inputs,
+                    chunk_count: 1,
                 }
             }
             Self::Miss {
@@ -129,6 +172,7 @@ impl<'a> GalleyPool<'a> {
                     galley: ui.painter().layout_job(job),
                     links: (!links.is_empty()).then(|| Arc::from(links)),
                     inputs,
+                    chunk_count: 1,
                 };
                 galleys.push(entry.clone());
                 entry
@@ -143,6 +187,71 @@ impl<'a> GalleyPool<'a> {
             Self::Miss { galleys, .. } => Some(galleys),
         }
     }
+}
+
+/// Number of newline-delimited lines per layout chunk for very long paragraphs
+/// so streaming into a single multi-line paragraph reuses all completed prefix
+/// chunks without re-shaping them.
+pub const PARAGRAPH_CHUNK_LINES: usize = 16;
+
+/// Count newline characters across `inlines`.
+#[must_use]
+pub fn count_inline_newlines(inlines: &[Inline]) -> usize {
+    inlines
+        .iter()
+        .map(|inline| inline.text.bytes().filter(|&b| b == b'\n').count())
+        .sum()
+}
+
+/// Split a multi-line [`Inline`] sequence into chunks of at most `lines_per_chunk`
+/// newline-separated lines, stripping the boundary `'\n'` between consecutive
+/// chunks because each chunk paints as its own vertical row with zero spacing.
+#[must_use]
+pub fn split_inlines_into_line_chunks(inlines: &[Inline], lines_per_chunk: usize) -> Vec<Vec<Inline>> {
+    let limit = lines_per_chunk.max(1);
+    let mut chunks: Vec<Vec<Inline>> = Vec::new();
+    let mut current: Vec<Inline> = Vec::new();
+    let mut lines_in_current = 0usize;
+
+    for inline in inlines {
+        let mut rest = inline.text.as_str();
+        while let Some(nl_pos) = rest.find('\n') {
+            let before = &rest[..nl_pos];
+            lines_in_current += 1;
+            if lines_in_current >= limit {
+                if !before.is_empty() {
+                    current.push(Inline {
+                        text: before.to_owned(),
+                        style: inline.style,
+                        link: inline.link.clone(),
+                    });
+                }
+                chunks.push(std::mem::take(&mut current));
+                lines_in_current = 0;
+            } else {
+                let mut piece = String::with_capacity(before.len() + 1);
+                piece.push_str(before);
+                piece.push('\n');
+                current.push(Inline {
+                    text: piece,
+                    style: inline.style,
+                    link: inline.link.clone(),
+                });
+            }
+            rest = &rest[nl_pos + 1..];
+        }
+        if !rest.is_empty() {
+            current.push(Inline {
+                text: rest.to_owned(),
+                style: inline.style,
+                link: inline.link.clone(),
+            });
+        }
+    }
+    if !current.is_empty() || chunks.is_empty() {
+        chunks.push(current);
+    }
+    chunks
 }
 
 /// Build an egui [`LayoutJob`] and clickable link spans for a sequence of [`Inline`]s.
