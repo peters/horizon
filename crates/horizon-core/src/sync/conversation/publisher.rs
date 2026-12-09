@@ -17,10 +17,11 @@ use horizon_sync_protocol::{
 };
 
 use self::deferred::DeferredSubscribes;
+use self::pictures::PictureStampInput;
 #[cfg(test)]
 pub(crate) use self::test_support::SyntheticPanelState;
-use super::pictures::ConversationPictureService;
-
+use super::pictures::{ConversationPictureService, PanelPictureStamps};
+use crate::conversation_assets::PanelConversationAssetSource;
 use crate::panel::PanelId;
 use crate::panel::conversation::{
     BuildOutcome, BuildRequest, CONVERSATION_MIN_BUILD_INTERVAL, ConversationScrollTracker, ConversationWorker,
@@ -94,6 +95,28 @@ struct PanelConversationState {
     agent_kind: AgentKind,
     term_id: u64,
     stream_epoch: u64,
+    /// Sole monotonic published revision sequence for `stream_epoch`.
+    ///
+    /// Invariants per `(panel_id, stream_epoch)`:
+    /// - `published_revision` is strictly increasing (`>= 1` once a document has been
+    ///   published, reset to `0` on epoch rotation).
+    /// - One `(stream_epoch, revision)` pair never names two different documents:
+    ///   committed entries in `current_doc` and `history` are never mutated in place.
+    /// - A change of picture stamps between worker outputs gets the next revision from this
+    ///   owner (`publish_due_picture_stamps`). There is no second revision counter.
+    published_revision: u64,
+    /// Last raw source revision accepted from the conversation worker in `stream_epoch`.
+    /// Compared only against subsequent source outputs, so a revision that the publisher made
+    /// for picture stamps never looks like a source reset and never collides with the next
+    /// worker revision.
+    last_source_revision: Option<u64>,
+    /// Dimension stamps of the pictures in the newest worker document. They live and die with
+    /// this panel state.
+    pictures: PanelPictureStamps,
+    /// A job result changed a stamp, and `current_doc` does not have that change yet.
+    stamps_unpublished: bool,
+    /// Publisher time of the last revision that was made only for picture stamps.
+    last_stamp_revision_at: Option<Instant>,
     scroll_tracker: ConversationScrollTracker,
     last_submitted_gen: Option<u64>,
     last_build_submitted_at: Option<Instant>,
@@ -115,6 +138,11 @@ impl PanelConversationState {
             agent_kind,
             term_id,
             stream_epoch: generate_stream_epoch(None),
+            published_revision: 0,
+            last_source_revision: None,
+            pictures: PanelPictureStamps::default(),
+            stamps_unpublished: false,
+            last_stamp_revision_at: None,
             scroll_tracker: ConversationScrollTracker::default(),
             last_submitted_gen: None,
             last_build_submitted_at: None,
@@ -131,6 +159,8 @@ impl PanelConversationState {
 
     fn rotate_epoch(&mut self) {
         self.stream_epoch = generate_stream_epoch(Some(self.stream_epoch));
+        self.published_revision = 0;
+        self.last_source_revision = None;
         self.history.clear();
         for sub in self.subscribers.values_mut() {
             sub.last_sent_revision = 0;
@@ -148,6 +178,10 @@ impl PanelConversationState {
         self.last_build_submitted_at = None;
         self.alternate_screen = false;
         self.current_doc = None;
+        // A new terminal is a new conversation: its pictures start without a stamp.
+        self.pictures = PanelPictureStamps::default();
+        self.stamps_unpublished = false;
+        self.last_stamp_revision_at = None;
         let (reply_tx, reply_rx) = mpsc::channel();
         self.reply_tx = reply_tx;
         self.reply_rx = reply_rx;
@@ -157,31 +191,103 @@ impl PanelConversationState {
         }
     }
 
-    fn record_document(&mut self, doc: Arc<ConversationDocument>) {
-        if let Some(prev) = &self.current_doc
-            && doc.revision < prev.revision
-        {
-            // Source revision reset: start a new revision chain epoch so no peer compares old and new revisions.
+    fn commit_published_document(&mut self, mut doc: Arc<ConversationDocument>, min_revision: u64) {
+        let next_revision = if let Some(min_next) = self.published_revision.checked_add(1) {
+            min_revision.max(min_next)
+        } else {
             self.rotate_epoch();
+            1
+        };
+        if doc.revision != next_revision {
+            Arc::make_mut(&mut doc).revision = next_revision;
         }
-        let is_new_rev = self
-            .current_doc
-            .as_ref()
-            .is_none_or(|prev| prev.revision != doc.revision);
-        if is_new_rev {
-            if self.history.len() >= MAX_CONVERSATION_REVISION_HISTORY {
-                self.history.pop_front();
-            }
-            self.history.push_back(Arc::clone(&doc));
+        debug_assert!(next_revision > self.published_revision);
+        self.published_revision = next_revision;
+        if self.history.len() >= MAX_CONVERSATION_REVISION_HISTORY {
+            self.history.pop_front();
         }
+        self.history.push_back(Arc::clone(&doc));
         self.current_doc = Some(doc);
     }
 
-    fn poll_worker_results(&mut self) {
+    /// Commit a new worker output as the next published revision.
+    ///
+    /// With `pictures`, the picture stamps are first made equal to the pictures of `doc` and
+    /// written into it, so the published document carries each stamp that is known at this time.
+    pub(super) fn record_source_document(
+        &mut self,
+        mut doc: Arc<ConversationDocument>,
+        pictures: Option<PictureStampInput<'_>>,
+    ) {
+        let source_revision = doc.revision;
+        if let Some(prev_source) = self.last_source_revision {
+            if source_revision < prev_source {
+                // Upstream source revision reset: start a new epoch so no peer compares old and new chains.
+                self.rotate_epoch();
+            } else if source_revision == prev_source {
+                // Source output is unchanged; keep `current_doc` (including its picture stamps).
+                return;
+            }
+        }
+        if let Some(input) = pictures {
+            let roots = input.source.roots_for_document(&doc);
+            self.pictures.sync_roots(roots, input.issued_seq, input.now);
+            self.pictures.sync_document(&doc, input.issued_seq, input.now);
+            self.pictures.stamp_document(&mut doc);
+            self.stamps_unpublished = false;
+        }
+        self.last_source_revision = Some(source_revision);
+        self.commit_published_document(doc, source_revision);
+    }
+
+    /// Publish the current picture stamps as the next revision if they differ from the current
+    /// document. Returns `true` if a revision was published.
+    fn publish_picture_stamps(&mut self) -> bool {
+        let Some(mut doc) = self.current_doc.clone() else {
+            return false;
+        };
+        if !self.pictures.stamp_document(&mut doc) {
+            return false;
+        }
+        self.commit_published_document(doc, 0);
+        true
+    }
+
+    /// Publish the stamp changes that `current_doc` does not have, as one new revision.
+    ///
+    /// Makes at most one such revision in each [`CONVERSATION_MIN_UPDATE_INTERVAL`]. A
+    /// subscriber gets a document at most that often, so more revisions would only use places
+    /// in the revision history. A change that must wait sets `next_wake`.
+    fn publish_due_picture_stamps(&mut self, now: Instant, next_wake: &mut Option<Instant>) {
+        if !self.stamps_unpublished {
+            return;
+        }
+        if let Some(due) = self
+            .last_stamp_revision_at
+            .map(|at| at + CONVERSATION_MIN_UPDATE_INTERVAL)
+            && now < due
+        {
+            *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
+            return;
+        }
+        self.stamps_unpublished = false;
+        if self.publish_picture_stamps() {
+            self.last_stamp_revision_at = Some(now);
+        }
+    }
+
+    fn poll_worker_results(&mut self, source: &PanelConversationAssetSource, issued_seq: u64, now: Instant) {
         while let Ok(outcome) = self.reply_rx.try_recv() {
             if outcome.request_seq >= self.last_applied_seq {
                 self.last_applied_seq = outcome.request_seq;
-                self.record_document(outcome.document);
+                self.record_source_document(
+                    outcome.document,
+                    Some(PictureStampInput {
+                        source,
+                        issued_seq,
+                        now,
+                    }),
+                );
             }
         }
     }
@@ -444,13 +550,13 @@ impl ConversationPublisher {
         if self.panels.is_empty() && !self.pictures.has_pending_work() {
             return (Vec::new(), None);
         }
-        let mut picture_out = self.poll_picture_results(now);
+        let panel_map: HashMap<&str, &SyncPanelRegistration> =
+            panels.iter().map(|p| (p.summary.panel_id.as_str(), *p)).collect();
+        let mut picture_out = self.poll_picture_results(&panel_map, now);
         if self.panels.is_empty() {
             return (picture_out, None);
         }
         let _ = self.ensure_worker();
-        let panel_map: HashMap<&str, &SyncPanelRegistration> =
-            panels.iter().map(|p| (p.summary.panel_id.as_str(), *p)).collect();
 
         // Rotate round-robin order by one panel per step so one busy panel cannot starve another.
         if let Some(first) = self.panel_order.pop_front() {
@@ -477,6 +583,7 @@ impl ConversationPublisher {
                 state,
                 reg,
                 self.worker.as_ref(),
+                &mut self.pictures,
                 wake,
                 now,
                 &mut fallbacks_out,
@@ -504,6 +611,7 @@ fn step_panel(
     state: &mut PanelConversationState,
     reg: &SyncPanelRegistration,
     worker: Option<&ConversationWorker>,
+    pictures: &mut ConversationPictureService,
     wake: &RepaintHook,
     now: Instant,
     fallbacks_out: &mut Vec<EnvelopePayload>,
@@ -551,7 +659,7 @@ fn step_panel(
         state.reset_terminal(term_id, agent_kind, worker);
     }
 
-    state.poll_worker_results();
+    state.poll_worker_results(&reg.conversation_assets, pictures.issued_seq(), now);
     submit_panel_build_if_due(state, term, worker, wake, now, next_wake);
 
     if state.alternate_screen {
@@ -567,6 +675,8 @@ fn step_panel(
         return;
     }
 
+    state.queue_picture_observations(pictures, pid, wake, now, next_wake);
+    state.publish_due_picture_stamps(now, next_wake);
     let Some(doc) = state.current_doc.clone() else {
         return;
     };

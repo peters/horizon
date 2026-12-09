@@ -105,17 +105,19 @@ impl ConversationPublisher {
                 }
                 SyntheticPanelState::Doc(doc) => {
                     state.alternate_screen = false;
-                    state.record_document(Arc::clone(doc));
-                    emit_panel_document(
-                        node_id,
-                        pid,
-                        state,
-                        doc,
-                        now,
-                        &mut fallbacks_out,
-                        &mut data_out,
-                        &mut next_wake,
-                    );
+                    state.record_source_document(Arc::clone(doc), None);
+                    if let Some(current) = state.current_doc.clone() {
+                        emit_panel_document(
+                            node_id,
+                            pid,
+                            state,
+                            &current,
+                            now,
+                            &mut fallbacks_out,
+                            &mut data_out,
+                            &mut next_wake,
+                        );
+                    }
                 }
             }
         }

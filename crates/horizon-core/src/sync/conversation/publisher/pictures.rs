@@ -1,5 +1,14 @@
-//! `conversation-pictures-v1` picture request handling for [`super::ConversationPublisher`].
+//! `conversation-pictures-v1` picture request handling and dimension stamps for
+//! [`super::ConversationPublisher`].
+//!
+//! The model of the stamps, the transition table and the limits are in
+//! [`crate::sync::conversation::pictures`] (module `stamps`). This module connects that model to
+//! the publisher. It reads the allowed roots of each panel, gives observation jobs to the picture
+//! worker, and applies the job results. The panel step in the parent module publishes a new
+//! revision when a stamp changed. All of this runs on the publisher thread, which reads no
+//! picture file.
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use horizon_conversation::EmbedKind;
@@ -8,9 +17,55 @@ use horizon_sync_protocol::{
     conversation_picture_error_chunk, find_block_embed_by_index,
 };
 
-use super::ConversationPublisher;
+use super::{ConversationPublisher, PanelConversationState};
+use crate::conversation_assets::PanelConversationAssetSource;
 use crate::panel::conversation::RepaintHook;
 use crate::sync::SyncPanelRegistration;
+use crate::sync::conversation::pictures::ConversationPictureService;
+
+/// Inputs to bring the picture stamps of a panel in step with a new worker document.
+pub(super) struct PictureStampInput<'a> {
+    /// Panel-owned inputs to the allowed roots of the document.
+    pub(super) source: &'a PanelConversationAssetSource,
+    /// Highest job sequence number that the picture service gave out up to now.
+    pub(super) issued_seq: u64,
+    pub(super) now: Instant,
+}
+
+impl PanelConversationState {
+    /// Give the picture stamps the allowed roots of the panel as they are at this time.
+    ///
+    /// The registration of a panel can change (for example a new attached file) with no new
+    /// worker document. `step` calls this before it applies job results, so a result that a job
+    /// computed under other roots is stale when it is applied.
+    pub(super) fn sync_picture_roots(&mut self, reg: &SyncPanelRegistration, issued_seq: u64, now: Instant) {
+        if self.pictures.is_empty() {
+            return;
+        }
+        let Some(doc) = self.current_doc.as_deref() else {
+            return;
+        };
+        let roots = reg.conversation_assets.roots_for_document(doc);
+        self.pictures.sync_roots(roots, issued_seq, now);
+    }
+
+    /// Give the picture worker an observation job for each picture of this panel that is due.
+    pub(super) fn queue_picture_observations(
+        &mut self,
+        pictures: &mut ConversationPictureService,
+        panel_id: &str,
+        wake: &RepaintHook,
+        now: Instant,
+        next_wake: &mut Option<Instant>,
+    ) {
+        let next_due = self.pictures.queue_due(now, |asset, roots| {
+            pictures.submit_observation(panel_id, asset, roots, now, Some(wake))
+        });
+        if let Some(due) = next_due {
+            *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
+        }
+    }
+}
 
 impl ConversationPublisher {
     /// Handle an inbound `ConversationPictureRequest` for a subscribed panel.
@@ -67,6 +122,9 @@ impl ConversationPublisher {
         };
         let roots = reg.conversation_assets.roots_for_document(doc);
         let asset = embed.asset.clone();
+        // The decoded dimensions are a result for the stamps only if this request resolves the
+        // asset under the current roots of the panel. An older revision can have other roots.
+        let report_dimensions = state.pictures.observes_under(&roots);
 
         self.pictures
             .submit_request(
@@ -77,6 +135,7 @@ impl ConversationPublisher {
                 asset,
                 roots,
                 req.max_side,
+                report_dimensions,
                 wake,
             )
             .map(EnvelopePayload::ConversationPictureChunk)
@@ -89,9 +148,33 @@ impl ConversationPublisher {
         }
     }
 
-    /// Poll completed picture encode jobs.
-    pub(super) fn poll_picture_results(&mut self, now: Instant) -> Vec<EnvelopePayload> {
-        self.pictures.poll(now)
+    /// Poll completed picture jobs. Applies each job result to the stamps of its panel and
+    /// returns the ready picture chunks.
+    ///
+    /// First reads the allowed roots of each panel again from `panels`, so each result is
+    /// compared with the roots of this step. `step` calls this before it steps the panels, and
+    /// the panel step publishes the stamp changes (`publish_due_picture_stamps`).
+    pub(super) fn poll_picture_results(
+        &mut self,
+        panels: &HashMap<&str, &SyncPanelRegistration>,
+        now: Instant,
+    ) -> Vec<EnvelopePayload> {
+        let issued_seq = self.pictures.issued_seq();
+        for (panel_id, state) in &mut self.panels {
+            if let Some(reg) = panels.get(panel_id.as_str()) {
+                state.sync_picture_roots(reg, issued_seq, now);
+            }
+        }
+        let (payloads, reports) = self.pictures.poll(now);
+        for report in reports {
+            let Some(state) = self.panels.get_mut(&report.panel_id) else {
+                continue;
+            };
+            if state.pictures.apply(&report.asset, report.seq, report.event, now) {
+                state.stamps_unpublished = true;
+            }
+        }
+        payloads
     }
 }
 
@@ -261,7 +344,7 @@ mod tests {
             let mut found = None;
             while Instant::now() < deadline {
                 if let Some(EnvelopePayload::ConversationPictureChunk(chunk)) = publisher
-                    .poll_picture_results(Instant::now())
+                    .poll_picture_results(&HashMap::new(), Instant::now())
                     .into_iter()
                     .find(|p| matches!(p, EnvelopePayload::ConversationPictureChunk(_)))
                 {
@@ -468,4 +551,8 @@ mod tests {
             );
         }
     }
+
+    // The tests use a Unix shell and Unix links.
+    #[cfg(unix)]
+    mod stamps;
 }
