@@ -232,7 +232,7 @@ fn subscriber_simulated_link_adds_profile_delay_and_clears_back_to_direct() {
         .with_seed(1);
     sub.set_simulated_link(Some(req));
     let status = sub.simulated_link().expect("simulated link status active");
-    assert_eq!(status.profile, ProfileName::LongHaul);
+    assert_eq!(status.profile(), Some(ProfileName::LongHaul));
     assert!(status.remaining <= Duration::from_secs(300));
     assert!(status.remaining > Duration::from_secs(200));
 

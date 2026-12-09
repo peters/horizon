@@ -101,12 +101,21 @@ workstation. The receiver examines the block again.
   block-drawing logo cells, or column-0 boxed/leading banners) and their
   immediately following notices (`⚠ ... · run /...` at column 0 with warning
   color, muted `<N> more notice(s) hidden (ctrl+o to expand)`, indented banner
-  notices, and column-0 muted italic `∷ Auto mode ...` blocks) drop only when
-  they appear outside fenced code and outside active prose; equal text quoted
-  on unfenced continuation lines inside an agent reply or code block stays
-  intact. A `/clear` boundary drops earlier turns from the Conversation view
-  only when standalone column-0 `❯ /clear` immediately follows a proved Claude
-  Code startup banner (emitting a bounded `BlockBody::Divider` capped at
+  notices, column-0 muted italic `∷ Auto mode ...` blocks, and bounded generic
+  start-screen notices up to `MAX_GENERIC_BANNER_NOTICE_LINES` = 8 non-empty
+  lines and 16 scanned lines) drop only when they appear outside active prose
+  and outside closed fenced code blocks. A proved 3-row styled redrawn banner
+  (`Claude Code v<digit>` at column 0 or 1 with non-default foreground ANSI
+  color on block-drawing cells on all three rows and no closing fence within
+  `MAX_FENCED_BANNER_CLOSE_LOOKAHEAD` = 24 lines before the next non-`/clear`
+  conversation marker) breaks out of an unclosed old-session code fence so a
+  subsequent `/clear` still removes earlier turns and restarts fence state;
+  equal text quoted on unfenced continuation lines or inside a closed fenced
+  code block of an agent reply stays intact, and an oversized generic notice
+  block (> 8 non-empty lines) is left untouched. A `/clear` boundary drops
+  earlier turns from the Conversation view only when standalone column-0
+  `❯ /clear` immediately follows a proved Claude Code startup banner and its
+  stripped notices (emitting a bounded `BlockBody::Divider` capped at
   `DocumentLimits::MAX_STATUS_BYTES` while the Terminal view keeps raw
   scrollback). A `Conversation compacted` divider fires only on column-0
   `∷ Conversation compacted` with muted `∷` and muted italic body cells

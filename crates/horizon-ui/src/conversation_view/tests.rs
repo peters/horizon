@@ -410,7 +410,8 @@ fn scroll_position_compensates_when_block_above_viewport_grows() {
     };
 
     let mut list = VirtualListState::default();
-    list.sync_document(&doc, 720, 100, false, &metrics);
+    let inputs = super::block_layout_cache_key(BlockId(0), 0, 720.0, 1.0, false, &metrics).inputs;
+    list.sync_document(&doc, inputs, false, &metrics);
     let old_h = list.slots()[0].height;
     let delta = list.record_measured_height(0, old_h + 60.0, 200.0);
     assert!((delta - 60.0).abs() < 0.01);

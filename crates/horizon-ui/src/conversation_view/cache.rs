@@ -202,6 +202,10 @@ pub struct CachedTextGalley {
     pub galley: Arc<Galley>,
     pub links: Option<Arc<[LinkSpan]>>,
     pub inputs: Option<LayoutInputs>,
+    /// Number of consecutive galleys belonging to this logical paragraph node
+    /// (`1` for ordinary single-galley entries, `> 1` on the first chunk of a
+    /// line-chunked paragraph so cache hits skip newline scanning and splitting).
+    pub chunk_count: u32,
 }
 
 impl CachedTextGalley {
@@ -527,7 +531,7 @@ pub fn content_hash_bytes() -> u64 {
     CONTENT_HASH_BYTES.with(std::cell::Cell::get)
 }
 
-/// Compute a fast, deterministic 64-bit FNV-1a hash of an [`Inline`] slice.
+/// Compute a fast, deterministic 64-bit hash of an [`Inline`] slice.
 #[must_use]
 pub fn hash_inline_slice(tag: u8, inlines: &[Inline]) -> u64 {
     let mut h = Fnv64::new();
@@ -536,7 +540,7 @@ pub fn hash_inline_slice(tag: u8, inlines: &[Inline]) -> u64 {
     h.finish_content()
 }
 
-/// Compute a fast, deterministic 64-bit FNV-1a hash of a code block's text and tokens.
+/// Compute a fast, deterministic 64-bit hash of a code block's text and tokens.
 #[must_use]
 pub fn hash_code_content(text: &str, tokens: &[CodeToken]) -> u64 {
     let mut h = Fnv64::new();
@@ -549,7 +553,7 @@ pub fn hash_code_content(text: &str, tokens: &[CodeToken]) -> u64 {
     h.finish_content()
 }
 
-/// Compute a fast, deterministic 64-bit FNV-1a hash of a tagged string.
+/// Compute a fast, deterministic 64-bit hash of a tagged string.
 #[must_use]
 pub fn hash_tagged_str(tag: u8, value: &str) -> u64 {
     let mut h = Fnv64::new();
@@ -558,7 +562,7 @@ pub fn hash_tagged_str(tag: u8, value: &str) -> u64 {
     h.finish_content()
 }
 
-/// Compute a fast, deterministic 64-bit FNV-1a hash of a tagged `u64`.
+/// Compute a fast, deterministic 64-bit hash of a tagged `u64`.
 #[must_use]
 pub fn hash_tagged_u64(tag: u8, value: u64) -> u64 {
     let mut h = Fnv64::new();
@@ -567,7 +571,7 @@ pub fn hash_tagged_u64(tag: u8, value: u64) -> u64 {
     h.finish_content()
 }
 
-/// Compute a fast, deterministic 64-bit FNV-1a hash of a [`BlockBody`].
+/// Compute a fast, deterministic 64-bit hash of a [`BlockBody`].
 #[must_use]
 pub fn hash_block_body(body: &BlockBody) -> u64 {
     let mut hasher = Fnv64::new();
@@ -761,6 +765,7 @@ struct Fnv64 {
 impl Fnv64 {
     const OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const PRIME: u64 = 0x0000_0100_0000_01b3;
+    const WORD_MIX: u64 = 0x517c_c1b7_2722_0a95;
 
     const fn new() -> Self {
         Self {
@@ -770,33 +775,63 @@ impl Fnv64 {
         }
     }
 
+    #[cfg(test)]
+    #[inline]
+    fn record_bytes(&mut self, count: u64) {
+        self.bytes_written = self.bytes_written.saturating_add(count);
+    }
+
+    #[inline]
+    fn write_word(&mut self, word: u64) {
+        self.state = (self.state.rotate_left(5) ^ word).wrapping_mul(Self::WORD_MIX);
+    }
+
     fn write_bytes(&mut self, bytes: &[u8]) {
         #[cfg(test)]
-        {
-            self.bytes_written = self.bytes_written.saturating_add(bytes.len() as u64);
+        self.record_bytes(bytes.len() as u64);
+        let (chunks, rem) = bytes.as_chunks::<8>();
+        for &chunk in chunks {
+            self.write_word(u64::from_le_bytes(chunk));
         }
-        for &byte in bytes {
-            self.state ^= u64::from(byte);
-            self.state = self.state.wrapping_mul(Self::PRIME);
+        if !rem.is_empty() {
+            let mut tail = 0u64;
+            for (i, &byte) in rem.iter().enumerate() {
+                tail |= u64::from(byte) << (i * 8);
+            }
+            self.write_word(tail ^ ((rem.len() as u64) << 56));
         }
     }
 
+    #[inline]
     fn write_u8(&mut self, value: u8) {
-        self.write_bytes(&[value]);
+        #[cfg(test)]
+        self.record_bytes(1);
+        self.state ^= u64::from(value);
+        self.state = self.state.wrapping_mul(Self::PRIME);
     }
 
+    #[inline]
     fn write_u32(&mut self, value: u32) {
-        self.write_bytes(&value.to_le_bytes());
+        #[cfg(test)]
+        self.record_bytes(4);
+        self.write_word(u64::from(value));
     }
 
+    #[inline]
     fn write_u64(&mut self, value: u64) {
-        self.write_bytes(&value.to_le_bytes());
+        #[cfg(test)]
+        self.record_bytes(8);
+        self.write_word(value);
     }
 
+    #[inline]
     fn write_usize(&mut self, value: usize) {
-        self.write_u64(value as u64);
+        #[cfg(test)]
+        self.record_bytes(8);
+        self.write_word(value as u64);
     }
 
+    #[inline]
     fn write_str(&mut self, value: &str) {
         self.write_usize(value.len());
         self.write_bytes(value.as_bytes());

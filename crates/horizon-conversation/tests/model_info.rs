@@ -1349,6 +1349,73 @@ fn claude_banner_notice_before_clear_keeps_model_beyond_max_parsed_lines() {
 }
 
 #[test]
+fn claude_banner_unknown_privacy_notice_before_clear_keeps_model_within_bound() {
+    let within_bound = TerminalLines::from_raw_lines(
+        0,
+        [
+            " ▐▛███▛█   Claude Code v2.1.340",
+            "▝▜██████▀  Fable 5.2 with medium effort · Claude Ultra",
+            " ▝▝   ▝▝   ~/tide-pool",
+            "",
+            "  As we enter the new year, take a moment to review your privacy settings in Claude.",
+            "  You can update them anytime. \x1b[38;2;177;185;249mhttps://claude.ai/settings/data-privacy-controls\x1b[39m",
+            "",
+            "❯ /clear",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &within_bound),
+        Some(ModelInfo {
+            model: "Fable 5.2".to_owned(),
+            effort: Some("medium".to_owned()),
+        })
+    );
+
+    let left_bar = TerminalLines::from_raw_lines(
+        0,
+        [
+            " ▐▛███▛█   Claude Code v2.1.340",
+            "▝▜██████▀  Fable 5.2 with medium effort · Claude Ultra",
+            " ▝▝   ▝▝   ~/tide-pool",
+            "",
+            "  │ As we enter the new year, take a moment to review your privacy settings in Claude.",
+            "  │ You can update them anytime. https://claude.ai/settings/data-privacy-controls",
+            "",
+            "❯ /clear",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &left_bar),
+        Some(ModelInfo {
+            model: "Fable 5.2".to_owned(),
+            effort: Some("medium".to_owned()),
+        })
+    );
+
+    let over_bound = TerminalLines::from_raw_lines(
+        0,
+        [
+            " ▐▛███▛█   Claude Code v2.1.340",
+            "▝▜██████▀  Fable 5.2 with medium effort · Claude Ultra",
+            " ▝▝   ▝▝   ~/tide-pool",
+            "",
+            "  Notice line 1",
+            "  Notice line 2",
+            "  Notice line 3",
+            "  Notice line 4",
+            "  Notice line 5",
+            "  Notice line 6",
+            "  Notice line 7",
+            "  Notice line 8",
+            "  Notice line 9",
+            "",
+            "❯ /clear",
+        ],
+    );
+    assert_eq!(extract_model_info(AgentKind::Claude, &over_bound), None);
+}
+
+#[test]
 fn codex_live_footer_reads_fresh_model_and_rejects_prose_negatives() {
     let fresh = load_fixture(FixtureDir::Terminal, "codex-start-screen.txt");
     assert_eq!(

@@ -67,10 +67,10 @@ pub(in crate::app::sync) fn render_simulated_link_banner(ui: &mut Ui, status: Si
     let tint = theme::PALETTE_YELLOW();
     let title = format!(
         "Simulated: {} ({} left)",
-        status.profile.as_str(),
+        status.label(),
         format_simulated_link_remaining(status.remaining)
     );
-    let body = status.profile.profile().one_line_summary();
+    let body = status.spec.one_line_summary();
     Frame::new()
         .fill(theme::alpha(tint, 24))
         .corner_radius(CornerRadius::same(10))

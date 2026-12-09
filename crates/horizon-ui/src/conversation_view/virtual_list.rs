@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use horizon_conversation::{BlockBody, BlockId, ConversationDocument, Node};
 
-use super::cache::hash_block_body;
+use super::cache::{LayoutInputs, hash_block_body};
 use super::style::ConversationMetrics;
 
 /// Tracked vertical slot for one block in the virtual list.
@@ -22,9 +22,9 @@ pub struct BlockSlot {
 /// Persistent virtual-list geometry and scroll state for one [`super::ConversationView`].
 pub struct VirtualListState {
     slots: Vec<BlockSlot>,
+    scratch_slots: Vec<BlockSlot>,
     synced_revision: Option<u64>,
-    last_width_px: u32,
-    last_zoom_key: u32,
+    last_layout_inputs: Option<LayoutInputs>,
     last_viewport_height: f32,
     last_hide_trailing_question: bool,
     total_height: f32,
@@ -40,9 +40,9 @@ impl Default for VirtualListState {
     fn default() -> Self {
         Self {
             slots: Vec::new(),
+            scratch_slots: Vec::new(),
             synced_revision: None,
-            last_width_px: 0,
-            last_zoom_key: 0,
+            last_layout_inputs: None,
             last_viewport_height: 0.0,
             last_hide_trailing_question: false,
             total_height: 0.0,
@@ -113,16 +113,17 @@ impl VirtualListState {
     }
 
     /// Synchronize slot metadata with `doc`, reusing existing hashes and measured
-    /// heights whenever `(revision, block_count, width, zoom, hide_trailing_question)` are unchanged.
+    /// heights whenever `(revision, block_count, layout_inputs, hide_trailing_question)` are unchanged.
     pub fn sync_document(
         &mut self,
         doc: &ConversationDocument,
-        width_px: u32,
-        zoom_key: u32,
+        layout_inputs: LayoutInputs,
         hide_trailing_question: bool,
         metrics: &ConversationMetrics,
     ) {
-        let geometry_changed = self.last_width_px != width_px || self.last_zoom_key != zoom_key;
+        let geometry_changed = self
+            .last_layout_inputs
+            .is_none_or(|prev| !prev.same_layout_context(&layout_inputs));
         let hide_changed = self.last_hide_trailing_question != hide_trailing_question;
         if !geometry_changed
             && !hide_changed
@@ -149,19 +150,64 @@ impl VirtualListState {
             None
         };
 
-        let previous: HashMap<BlockId, BlockSlot> = if geometry_changed {
-            HashMap::new()
+        let tail_changed = self.rebuild_slots(doc, geometry_changed, hide_changed, hide_trailing_question, metrics);
+        self.synced_revision = Some(doc.revision);
+        self.last_layout_inputs = Some(layout_inputs);
+        self.last_hide_trailing_question = hide_trailing_question;
+        self.recompute_offsets(metrics.block_gap);
+
+        let grew = self.slots.len() > prev_len || self.total_height > prev_total + 0.5 || tail_changed;
+        if self.follow_tail && (grew || geometry_changed) {
+            self.pending_scroll_to_bottom = true;
+        } else if let Some((anchor_id, within)) = anchor_before_resize
+            && let Some(slot) = self.slots.iter().find(|slot| slot.id == anchor_id)
+        {
+            self.pending_scroll_offset = Some((slot.y_start + within.min(slot.height)).max(0.0));
+        }
+    }
+
+    fn rebuild_slots(
+        &mut self,
+        doc: &ConversationDocument,
+        geometry_changed: bool,
+        hide_changed: bool,
+        hide_trailing_question: bool,
+        metrics: &ConversationMetrics,
+    ) -> bool {
+        let use_sorted_merge = !geometry_changed && is_sorted_by_id(&self.slots) && is_blocks_sorted_by_id(&doc.blocks);
+        let fallback_previous: Option<HashMap<BlockId, BlockSlot>> = if geometry_changed || use_sorted_merge {
+            None
         } else {
-            self.slots.iter().copied().map(|slot| (slot.id, slot)).collect()
+            Some(self.slots.iter().copied().map(|slot| (slot.id, slot)).collect())
         };
 
-        let mut next_slots = Vec::with_capacity(doc.blocks.len());
+        let mut next_slots = std::mem::take(&mut self.scratch_slots);
+        next_slots.clear();
+        next_slots.reserve(doc.blocks.len().saturating_sub(next_slots.capacity()));
+        let mut prev_cursor = 0usize;
         let mut tail_changed = false;
 
         for (idx, block) in doc.blocks.iter().enumerate() {
             let content_hash = hash_block_body(&block.body);
             let hidden_trailing_question =
                 hide_trailing_question && idx + 1 == doc.blocks.len() && matches!(block.body, BlockBody::Question(_));
+            let prev_slot = if geometry_changed {
+                None
+            } else if use_sorted_merge {
+                while prev_cursor < self.slots.len() && self.slots[prev_cursor].id < block.id {
+                    prev_cursor += 1;
+                }
+                if prev_cursor < self.slots.len() && self.slots[prev_cursor].id == block.id {
+                    let matched = self.slots[prev_cursor];
+                    prev_cursor += 1;
+                    Some(matched)
+                } else {
+                    None
+                }
+            } else {
+                fallback_previous.as_ref().and_then(|map| map.get(&block.id).copied())
+            };
+
             if hidden_trailing_question {
                 next_slots.push(BlockSlot {
                     id: block.id,
@@ -170,11 +216,11 @@ impl VirtualListState {
                     height: 0.0,
                     measured: true,
                 });
-            } else if let Some(prev) = previous.get(&block.id)
+            } else if let Some(prev) = prev_slot
                 && prev.content_hash == content_hash
                 && (!hide_changed || prev.height > 0.0)
             {
-                next_slots.push(*prev);
+                next_slots.push(prev);
             } else {
                 let height = estimate_block_height(&block.body, metrics);
                 if idx + 1 >= doc.blocks.len() {
@@ -190,21 +236,8 @@ impl VirtualListState {
             }
         }
 
-        self.slots = next_slots;
-        self.synced_revision = Some(doc.revision);
-        self.last_width_px = width_px;
-        self.last_zoom_key = zoom_key;
-        self.last_hide_trailing_question = hide_trailing_question;
-        self.recompute_offsets(metrics.block_gap);
-
-        let grew = self.slots.len() > prev_len || self.total_height > prev_total + 0.5 || tail_changed;
-        if self.follow_tail && (grew || geometry_changed) {
-            self.pending_scroll_to_bottom = true;
-        } else if let Some((anchor_id, within)) = anchor_before_resize
-            && let Some(slot) = self.slots.iter().find(|slot| slot.id == anchor_id)
-        {
-            self.pending_scroll_offset = Some((slot.y_start + within.min(slot.height)).max(0.0));
-        }
+        self.scratch_slots = std::mem::replace(&mut self.slots, next_slots);
+        tail_changed
     }
 
     /// Compute the half-open index range of blocks intersecting `[min_y - overscan, max_y + overscan]`.
@@ -337,6 +370,14 @@ impl VirtualListState {
         self.total_height = y;
         self.offsets_dirty = false;
     }
+}
+
+fn is_sorted_by_id(slots: &[BlockSlot]) -> bool {
+    slots.windows(2).all(|w| w[0].id <= w[1].id)
+}
+
+fn is_blocks_sorted_by_id(blocks: &[horizon_conversation::Block]) -> bool {
+    blocks.windows(2).all(|w| w[0].id <= w[1].id)
 }
 
 /// Fast, zero-allocation height heuristic for blocks not yet scrolled into view.

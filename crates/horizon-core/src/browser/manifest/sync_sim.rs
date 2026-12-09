@@ -133,7 +133,7 @@ impl SimulatedLinkOutcome {
             ok: true,
             away_connected,
             active: status.is_some(),
-            profile: status.map(|s| s.profile.as_str().to_owned()),
+            profile: status.map(|s| s.label().to_owned()),
             remaining_secs: status.map(|s| s.remaining.as_secs()),
             code: None,
             message: None,
@@ -382,8 +382,9 @@ mod tests {
             "start",
             true,
             Some(SimulatedLinkStatus {
-                profile: ProfileName::Satellite,
+                spec: crate::sync::LinkSpec::Profile(ProfileName::Satellite),
                 remaining: Duration::from_mins(15),
+                schedule: None,
             }),
         );
         complete_at(root.path(), &claimed[0], expected.clone()).expect("complete");

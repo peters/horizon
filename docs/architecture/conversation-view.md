@@ -117,17 +117,26 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   leading banner before the next conversation marker), it drops proved banner
   notice lines (`⚠ ... · run /...` at column 0 with warning color, muted
   `<N> more notice(s) hidden (ctrl+o to expand)`, indented banner notices, and
-  column-0 muted italic `∷ Auto mode ...` blocks) and never turns a
+  column-0 muted italic `∷ Auto mode ...` blocks) and bounded generic
+  start-screen notice chrome (at most 8 non-empty notice-like lines, indented 1
+  to 2 spaces or prefixed with a left bar or notice glyph, that are not
+  conversation markers, borders, hints, or code fences) and never turns a
   digit-leading notice count into a tool call. When the 3-line logo banner has
   scrolled off the top of a long session before the first prompt, or when an
   Ink redraw cuts in at ANSI-styled start-screen notices immediately before a
   column-0 `❯ ` prompt, those proved notices are stripped under the same cell
   styling rules while plain unstyled content before the first prompt on a
-  resumed session survives. When column-0 `❯ /clear`
-  immediately follows a redrawn Claude Code banner, the reader drops earlier
+  resumed session survives. A proved 3-row styled redrawn banner (`Claude Code
+  v<digit>` at column 0 or 1 with colored block-drawing cells on all three rows
+  and no closing fence within 24 lines before the next non-`/clear`
+  conversation marker) also breaks out of an unclosed code fence from an
+  earlier session, while a banner quoted inside a closed fenced block of an
+  answer stays content. When column-0 `❯ /clear` immediately follows a redrawn
+  Claude Code banner and its stripped notices, the reader drops earlier
   turns from the Conversation view (the Terminal view keeps the full
-  scrollback), emits a quiet `Conversation cleared` divider
-  (`BlockBody::Divider`), and keeps the model name from that redrawn banner.
+  scrollback), restarts fence state for the new session, emits a quiet
+  `Conversation cleared` divider (`BlockBody::Divider`), and keeps the model
+  name from that redrawn banner.
   When `∷ Conversation compacted` appears at column 0 with muted `∷` and muted
   italic body cells immediately after a redrawn banner while no prose block is
   active, the reader emits a quiet `Conversation compacted` divider, skips the
@@ -272,7 +281,9 @@ The conversation view has a text field below the conversation.
   out of `ReaderLimits::MAX_PARSED_LINES` drops the stale value to neutral
   (`Model` for kinds with a model command; hidden for read-only kinds). When
   Claude Code redraws its startup banner immediately before `❯ /clear` (after
-  `/clear` or `--resume`), that banner is current evidence for the new session. `OpenCode`, `KiloCode`, `Pi`, and `Grok` have no
+  `/clear` or `--resume`, with any proved or bounded generic start-screen
+  notices between the banner and `❯ /clear`), that banner is current evidence
+  for the new session. `OpenCode`, `KiloCode`, `Pi`, and `Grok` have no
   recorded confirmation lines in the repository, so after a model command with
   no newer live footer below it the chip stays neutral. Clicking the chip sends
   `/model` through the same total write rule and checked multi-step write;

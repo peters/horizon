@@ -121,12 +121,16 @@ that names the design.
   Result: the run passes. All recorded captures match with zero skipped,
   adversarial marker and plain-versus-raw checks pass for every family, and
   Claude Code history integrity checks verify start-screen notices (including
-  when the logo scrolls off in a long session), expanded `/model` confirmation
-  and session-only redraw deduplication, Rewind overlay classification with
-  differential preservation checks, Turn 1 numbered list scrollback, `/compact`,
-  `/clear`, and `--resume` along with negative preservation tests. Every fixture
-  file is in the `footer_chrome` table, and real captures keep agent chrome out
-  of blocks. The same footer or time text stays inside code, quotes, and prose.
+  when the logo scrolls off in a long session and bounded unknown notices
+  between a redrawn banner and `/clear` or `/compact`), expanded `/model`
+  confirmation and session-only redraw deduplication, Rewind overlay
+  classification with differential preservation checks, Turn 1 numbered list
+  scrollback, `/compact`, `/clear` (including after an unclosed code fence in
+  an earlier session), and `--resume` along with negative preservation tests
+  for unfenced and closed fenced quotes and oversized notice blocks. Every
+  fixture file is in the `footer_chrome` table, and real captures keep agent
+  chrome out of blocks. The same footer or time text stays inside code, quotes,
+  and prose.
 - **CV-18** In the checkout, run
   `cargo nextest run -p horizon-conversation --test document`. Result:
   the run passes. All 113 fixtures match their snapshots under

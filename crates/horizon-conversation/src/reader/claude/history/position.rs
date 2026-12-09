@@ -13,7 +13,9 @@ use crate::reader::input::{TerminalColor, TerminalLine};
 use crate::reader::layout::collapsed_tool;
 
 use super::super::is_result_hook;
-use super::banners::is_proved_claude_banner_header;
+use super::banners::{
+    MAX_FENCED_BANNER_CLOSE_LOOKAHEAD, check_fenced_redrawn_claude_banner, is_proved_claude_banner_header,
+};
 use super::local_commands::{
     CLAUDE_LOCAL_HOOK_PREFIX, has_proved_muted_hook_glyph, is_inside_claude_agent_turn,
     is_proved_claude_person_prompt_line,
@@ -61,10 +63,19 @@ impl ActiveRegion {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct OverriddenFence {
+    fence_open: usize,
+    banner_start: usize,
+    after_banner: usize,
+    resolved_at: Option<usize>,
+}
+
 /// Precomputed per-line structural positions for a Claude Code terminal slice.
 pub(crate) struct ClaudeLinePositions {
     positions: Vec<ClaudeLinePosition>,
     fences: Vec<(usize, Option<usize>)>,
+    overridden_fences: Vec<OverriddenFence>,
 }
 
 impl ClaudeLinePositions {
@@ -77,13 +88,16 @@ impl ClaudeLinePositions {
         let any_ansi = terminal_slice[..len].iter().any(TerminalLine::has_ansi);
         let mut positions = Vec::with_capacity(len);
         let mut fences: Vec<(usize, Option<usize>)> = Vec::new();
+        let mut overridden_fences: Vec<OverriddenFence> = Vec::new();
         let mut in_fence: Option<(char, usize)> = None;
         let mut active = ActiveRegion::LeadingPreamble;
 
         for idx in 0..len {
             let trimmed = trim_spaces(&plain_slice[idx]);
 
-            // Code fence state takes precedence over every other region.
+            // Code fence state takes precedence over every other region,
+            // except when a proved 3-row styled redrawn Claude Code banner
+            // breaks out of an unclosed old-session fence.
             let fence_before = in_fence;
             update_fence(&mut in_fence, trimmed);
             if in_fence != fence_before {
@@ -95,16 +109,39 @@ impl ClaudeLinePositions {
                 positions.push(ClaudeLinePosition::CodeFence);
                 continue;
             }
-            if in_fence.is_some() {
-                positions.push(ClaudeLinePosition::CodeFence);
-                continue;
+            if let Some(active_fence) = in_fence {
+                if !trimmed.is_empty()
+                    && let Some(overridden) =
+                        check_fenced_redrawn_claude_banner(plain_slice, terminal_slice, idx, len, active_fence)
+                {
+                    if let Some(last) = fences.last_mut() {
+                        last.1 = Some(idx);
+                        overridden_fences.push(OverriddenFence {
+                            fence_open: last.0,
+                            banner_start: idx,
+                            after_banner: overridden.after_banner,
+                            resolved_at: overridden.resolved_at,
+                        });
+                    }
+                    in_fence = None;
+                    if active != ActiveRegion::LeadingPreamble {
+                        active = ActiveRegion::TurnBoundary;
+                    }
+                } else {
+                    positions.push(ClaudeLinePosition::CodeFence);
+                    continue;
+                }
             }
 
             let pos = classify_non_fence_line(plain_slice, terminal_slice, idx, len, any_ansi, &mut active);
             positions.push(pos);
         }
 
-        Self { positions, fences }
+        Self {
+            positions,
+            fences,
+            overridden_fences,
+        }
     }
 
     /// Return the classified position of line `idx` (defaults to
@@ -143,6 +180,22 @@ impl ClaudeLinePositions {
             .iter()
             .find(|&&(open, close)| open < body_end && close.is_none_or(|c| c >= body_end))
             .map(|&(open, _)| open)
+    }
+
+    /// Return the earliest start line of an open code fence overridden by a
+    /// proved redrawn banner whose closing-fence lookahead still reaches
+    /// `body_end`.
+    #[must_use]
+    pub(crate) fn overridden_fence_start_before(&self, body_end: usize) -> Option<usize> {
+        self.overridden_fences
+            .iter()
+            .filter(|of| {
+                of.banner_start < body_end
+                    && of.resolved_at.is_none_or(|r| r >= body_end)
+                    && of.after_banner + MAX_FENCED_BANNER_CLOSE_LOOKAHEAD > body_end
+            })
+            .map(|of| of.fence_open)
+            .min()
     }
 }
 

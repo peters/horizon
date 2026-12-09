@@ -163,9 +163,15 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `connect_sub_ws` starts a loopback-only single-accept `horizon_netsim::LinkProxy`
   (`127.0.0.1:0`) for that session, connects the TCP stream through it while
   keeping the WebSocket URL, `Host` header, and auth headers unchanged, and
-  drops the proxy when the session ends. Simulated link state stays in memory
-  only (clamped to `1` minute through `8` hours, default `1` hour), never
-  writes to disk, and clears itself on expiry to reconnect directly. See
+  drops the proxy when the session ends. `SimulatedLinkRequest` supports
+  canonical profiles, validated custom `LinkSpec` runs, and schedules of `1` to
+  `16` steps. Total duration clamps to `1` minute through `8` hours (default `1`
+  hour). Simulated link state stays in memory only and never writes to disk. One
+  bounded `Arc<LinkMetrics>` collector stays shared across reconnects and
+  schedule steps, and a replacement starts a fresh collector. `SyncSubscriber`
+  also provides `stop_simulated_link`, `simulated_link_report`, and
+  `reset_simulated_link_measurements`, and reconnects on step change, stop,
+  clear, or expiry. See
   `docs/review/trust-boundaries/sync-link-simulator.md`.
 - **Private per-row SQLite cache enforces `0600` permissions, `store_id` resets, and TTLs.**
   `SyncSubscriberCache::open` refuses symlinks, non-regular files, and Unix file

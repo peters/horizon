@@ -67,7 +67,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{AgentKind, is_deceptive_display_char};
 use crate::reader::claude::history::{
-    CLAUDE_LOCAL_HOOK_PREFIX, ClaudeLinePosition, ClaudeLinePositions, is_banner_notice_line,
+    CLAUDE_LOCAL_HOOK_PREFIX, ClaudeLinePosition, ClaudeLinePositions, claude_banner_preamble_end_after,
     is_proved_claude_local_command_echo, is_proved_claude_person_prompt_line, is_proved_paired_local_command_result,
 };
 use crate::reader::common::{
@@ -144,7 +144,7 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
         (kind == AgentKind::Claude).then(|| ClaudeLinePositions::classify(&plain, windowed, plain.len()));
     let mut current_model: Option<String> = None;
     let mut current_effort: Option<String> = None;
-    let mut in_claude_banner_preamble = false;
+    let mut claude_banner_preamble_end: Option<usize> = None;
     let mut in_fence: Option<(char, usize)> = None;
     let mut in_tool_call = false;
 
@@ -165,17 +165,18 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
                 ClaudeLinePosition::CodeFence
                 | ClaudeLinePosition::ToolCallOrResult
                 | ClaudeLinePosition::PersonMessage => {
-                    in_claude_banner_preamble = false;
+                    claude_banner_preamble_end = None;
                     continue;
                 }
                 ClaudeLinePosition::AgentProse => {
                     handle_claude_agent_prose_line(
                         &plain,
+                        windowed,
+                        positions,
                         idx,
-                        raw_line,
                         &mut current_model,
                         &mut current_effort,
-                        &mut in_claude_banner_preamble,
+                        &mut claude_banner_preamble_end,
                     );
                     continue;
                 }
@@ -194,19 +195,19 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
             if let Some(info) = parse_banner_after_header(kind, &plain, idx) {
                 (current_model, current_effort) = (Some(info.model), info.effort);
             }
-            in_claude_banner_preamble = kind == AgentKind::Claude && current_model.is_some();
+            claude_banner_preamble_end = if kind == AgentKind::Claude
+                && current_model.is_some()
+                && let Some(positions) = &claude_positions
+            {
+                Some(claude_banner_preamble_end_after(&plain, windowed, positions, idx))
+            } else {
+                None
+            };
             continue;
         }
-        if in_claude_banner_preamble {
-            if is_banner_line(trimmed) || is_banner_notice_line(line, raw_line) {
-                continue;
-            }
-            in_claude_banner_preamble = false;
-            if !line.starts_with(' ')
-                && extract_user_slash_command(trimmed).is_some_and(|cmd| cmd.eq_ignore_ascii_case("/clear"))
-            {
-                continue;
-            }
+
+        if skip_claude_banner_preamble_or_clear(line, trimmed, idx, &mut claude_banner_preamble_end) {
+            continue;
         }
         if in_tool_call {
             continue;
@@ -231,6 +232,22 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
     })
 }
 
+fn skip_claude_banner_preamble_or_clear(
+    line: &str,
+    trimmed: &str,
+    idx: usize,
+    claude_banner_preamble_end: &mut Option<usize>,
+) -> bool {
+    let Some(preamble_end) = *claude_banner_preamble_end else {
+        return false;
+    };
+    if idx < preamble_end || is_banner_line(trimmed) {
+        return true;
+    }
+    *claude_banner_preamble_end = None;
+    !line.starts_with(' ') && extract_user_slash_command(trimmed).is_some_and(|cmd| cmd.eq_ignore_ascii_case("/clear"))
+}
+
 fn apply_confirmation_evidence(
     confirm: ConfirmationEvidence,
     current_model: &mut Option<String>,
@@ -248,11 +265,12 @@ fn apply_confirmation_evidence(
 
 fn handle_claude_agent_prose_line(
     plain: &[String],
+    windowed: &[TerminalLine],
+    positions: &ClaudeLinePositions,
     idx: usize,
-    raw_line: &TerminalLine,
     current_model: &mut Option<String>,
     current_effort: &mut Option<String>,
-    in_claude_banner_preamble: &mut bool,
+    claude_banner_preamble_end: &mut Option<usize>,
 ) {
     let line = &plain[idx];
     let trimmed = trim_spaces(line);
@@ -262,13 +280,15 @@ fn handle_claude_agent_prose_line(
         if let Some(info) = parse_banner_after_header(AgentKind::Claude, plain, idx) {
             (*current_model, *current_effort) = (Some(info.model), info.effort);
         }
-        *in_claude_banner_preamble = current_model.is_some();
+        *claude_banner_preamble_end = current_model
+            .is_some()
+            .then(|| claude_banner_preamble_end_after(plain, windowed, positions, idx));
         return;
     }
-    if *in_claude_banner_preamble && (is_banner_line(trimmed) || is_banner_notice_line(line, raw_line)) {
+    if claude_banner_preamble_end.is_some_and(|end| idx < end || is_banner_line(trimmed)) {
         return;
     }
-    *in_claude_banner_preamble = false;
+    *claude_banner_preamble_end = None;
     if col0_or_col1 && is_shell_agent_launch(AgentKind::Claude, trimmed) {
         (*current_model, *current_effort) = (None, None);
     }
