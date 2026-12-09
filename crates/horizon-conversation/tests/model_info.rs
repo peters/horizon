@@ -108,6 +108,13 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         origin: FixtureOrigin::RealRecording,
         expected: Some(("Haiku 5.5", None)), // Banner: `Haiku 5.5 · Claude Ultra`.
     },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-plain-answer-links.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: None, // Codex footer model parsing is owned by the Codex forms lane.
+    },
     // Claude question recordings (no banner, question footer only).
     FixtureCase {
         dir: FixtureDir::Terminal,
