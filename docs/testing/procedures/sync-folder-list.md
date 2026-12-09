@@ -18,10 +18,11 @@ enforce role, capability, routing, rate, timeout, and home-confinement rules.
 
 ## 2. Applicability
 
-- Candidate: a source build of the `horizon-sync-protocol`, `horizon-hub`, and
-  `horizon-core` crates.
+- Candidate: a source build of the `horizon-sync-protocol`, `horizon-hub`,
+  `horizon-core`, and `horizon-ui` crates.
 - Platforms: Linux and macOS.
-- This procedure does not test: away-device folder picker UI controls.
+- Interactive away-device picker UI checks live in task `NWP-15` of
+  [the new workspace picker procedure](new-workspace-picker.md).
 
 ## 3. Equipment and preconditions
 

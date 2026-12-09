@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-sync-protocol/src/folder_list.rs,crates/horizon-hub/src/folder_list.rs,crates/horizon-core/src/sync/folder_list.rs,crates/horizon-core/src/sync/folder_list_client.rs,crates/horizon-core/src/sync/subscriber/folder_list.rs"
+applyTo: "crates/horizon-sync-protocol/src/folder_list.rs,crates/horizon-hub/src/folder_list.rs,crates/horizon-core/src/sync/folder_list.rs,crates/horizon-core/src/sync/folder_list_client.rs,crates/horizon-core/src/sync/subscriber/folder_list.rs,crates/horizon-core/src/dir_search/home_browse.rs,crates/horizon-ui/src/dir_picker/home.rs"
 ---
 
 # Trust boundary of sync folder listing
@@ -10,8 +10,10 @@ for a new workspace. The files live in
 `crates/horizon-sync-protocol/src/folder_list.rs`,
 `crates/horizon-hub/src/folder_list.rs`,
 `crates/horizon-core/src/sync/folder_list.rs`,
-`crates/horizon-core/src/sync/folder_list_client.rs`, and
-`crates/horizon-core/src/sync/subscriber/folder_list.rs`. The architecture notes are in
+`crates/horizon-core/src/sync/folder_list_client.rs`,
+`crates/horizon-core/src/sync/subscriber/folder_list.rs`,
+`crates/horizon-core/src/dir_search/home_browse.rs`, and
+`crates/horizon-ui/src/dir_picker/home.rs`. The architecture notes are in
 `docs/architecture/device-sync.md` and the contract rows are in
 `docs/architecture/sync-contract.md`.
 
@@ -88,6 +90,14 @@ directory entry read from the home filesystem is untrusted input.
   path, entry name, and count with the protocol validators (`Invalid` and a
   warning on bad replies), writes nothing to SQLite, and never touches the
   local filesystem with a path from a reply.
+- **The home workspace picker treats listing text as untrusted plain display text.**
+  The pure browse model (`crates/horizon-core/src/dir_search/home_browse.rs`)
+  and the away picker controller (`crates/horizon-ui/src/dir_picker/home.rs`)
+  consume validated `FolderListing` values, paint folder names and paths as
+  plain text only, expand `~` strictly against the home's reported `home` path
+  (never sending `~` to the home), and never pass any home path or entry name
+  to local filesystem APIs (`std::fs`, `Path::exists`, or local `dir_search`
+  walks).
 
 ## What the guarantees do not cover
 
