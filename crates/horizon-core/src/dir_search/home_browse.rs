@@ -68,12 +68,15 @@ pub struct HomeBrowseView {
 /// Result of resolving what path to send to the home when confirming the picker.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HomeSubmitPath {
-    /// Send this expanded absolute path to the home. Never starts with `~`.
+    /// Send this expanded absolute path to the home. Always starts with `/`.
     Path(String),
     /// Empty query with no selected row: use the home's default folder.
     DefaultFolder,
     /// Query starts with `~` or `~/`, but the home's `home` folder is not known yet.
     UnexpandedTilde,
+    /// The text is not an absolute path and no row is selected (for example `myproj` or `~name`).
+    /// Nothing is sent to the home.
+    NotAbsolute,
 }
 
 #[derive(Debug)]
@@ -304,7 +307,8 @@ pub fn complete_home_row(row_path: &str, known_home: Option<&str>) -> String {
 ///
 /// - When `selected_row` is `Some`, uses that row's absolute path.
 /// - When `selected_row` is `None` and `query` is empty, returns [`HomeSubmitPath::DefaultFolder`].
-/// - Otherwise expands leading `~` or `~/` with `known_home` (never returning `~`).
+/// - Otherwise expands leading `~` or `~/` with `known_home` (never returning `~`), and returns
+///   [`HomeSubmitPath::NotAbsolute`] for any other text that does not start with `/`.
 #[must_use]
 pub fn resolve_home_submit_path(
     query: &str,
@@ -323,6 +327,9 @@ pub fn resolve_home_submit_path(
             Some(expanded) => HomeSubmitPath::Path(strip_trailing_slash(&expanded).to_string()),
             None => HomeSubmitPath::UnexpandedTilde,
         };
+    }
+    if !trimmed.starts_with('/') {
+        return HomeSubmitPath::NotAbsolute;
     }
     HomeSubmitPath::Path(strip_trailing_slash(trimmed).to_string())
 }
@@ -744,5 +751,16 @@ mod tests {
             resolve_home_submit_path("/srv/app/", None, None),
             HomeSubmitPath::Path("/srv/app".to_string())
         );
+    }
+
+    #[test]
+    fn submit_text_that_is_not_absolute_sends_nothing() {
+        for text in ["myproj", "~name", "~name/app", "github/app", "./app", "../app"] {
+            assert_eq!(
+                resolve_home_submit_path(text, None, Some("/home/demo")),
+                HomeSubmitPath::NotAbsolute,
+                "{text}"
+            );
+        }
     }
 }
