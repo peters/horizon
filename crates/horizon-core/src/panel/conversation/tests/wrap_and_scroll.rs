@@ -420,3 +420,86 @@ fn column_resize_200_to_60_to_200_preserves_lines_base_line_and_block_ids() {
         );
     }
 }
+
+#[test]
+fn property_document_identical_across_scrollback_screen_splits_and_resize_sequences() {
+    let fixtures = [
+        "c26-claude-plain-answer.txt",
+        "c27-claude-perm-bash-open.txt",
+        "c28-claude-perm-edit-open.txt",
+        "c29-claude-scrollback-redraw.txt",
+    ];
+
+    for file in fixtures {
+        let fixture_path = conversation_fixtures_root().join("terminal").join(file);
+        let raw_text = fs::read_to_string(&fixture_path)
+            .unwrap_or_else(|err| panic!("failed to read {}: {err}", fixture_path.display()));
+        let unescaped = raw_text.replace("\\x1b", "\x1b").replace("\\x20", " ");
+        let raw_lines: Vec<&str> = unescaped.split('\n').collect();
+
+        let mut bytes = Vec::new();
+        for (idx, line) in raw_lines.iter().enumerate() {
+            if idx > 0 {
+                bytes.extend_from_slice(b"\x1b[0m\x1b]8;;\x1b\\\r\n");
+            }
+            bytes.extend_from_slice(line.as_bytes());
+        }
+
+        let replay_at = |rows: usize, cols: usize| {
+            let mut term = Term::new(
+                term::Config {
+                    scrolling_history: 4_096,
+                    ..term::Config::default()
+                },
+                &SimpleDims { rows, cols },
+                alacritty_terminal::event::VoidListener,
+            );
+            let mut parser = ansi::Processor::<ansi::StdSyncHandler>::default();
+            parser.advance(&mut term, &bytes);
+            let mut tracker = ConversationScrollTracker::default();
+            let lines = extract_grid_snapshot_from_term(&term, &mut tracker).into_terminal_lines();
+            let doc = document::build(AgentKind::Claude, &lines, None);
+            (term, tracker, doc)
+        };
+
+        // Reference: tall terminal where all lines sit on screen (zero scrollback).
+        let (_, _, ref_doc) = replay_at(200, 160);
+        assert!(
+            !ref_doc.blocks.is_empty(),
+            "{file} must produce conversation blocks in reference replay"
+        );
+
+        // Split the exact same terminal content across scrollback and screen at many row heights.
+        for rows in [8, 12, 17, 23, 30, 40, 55, 75, 100] {
+            let (_, _, split_doc) = replay_at(rows, 160);
+            assert_eq!(
+                split_doc, ref_doc,
+                "{file}: document differed when split across scrollback/screen at rows={rows}"
+            );
+        }
+
+        // Apply a deterministic sequence of row and column resizes on one live terminal.
+        let (mut term, mut tracker, initial_doc) = replay_at(32, 160);
+        assert_eq!(initial_doc, ref_doc);
+
+        let mut seed: u64 = 0x5EED_CAFE_1234_5678;
+        let mut next_u64 = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+
+        for step in 0..30 {
+            let rows = 10 + usize::try_from(next_u64() % 70).unwrap_or(0);
+            let cols = 52 + usize::try_from(next_u64() % 130).unwrap_or(0);
+            term.resize(SimpleDims { rows, cols });
+            let lines = extract_grid_snapshot_from_term(&term, &mut tracker).into_terminal_lines();
+            let doc = document::build(AgentKind::Claude, &lines, None);
+            assert_eq!(
+                doc, ref_doc,
+                "{file}: document diverged at resize step {step} ({rows}x{cols})"
+            );
+        }
+    }
+}

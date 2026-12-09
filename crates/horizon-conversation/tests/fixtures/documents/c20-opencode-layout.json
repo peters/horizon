@@ -225,7 +225,78 @@
             "Code": {
               "language": null,
               "text": "for creature in [\"anemone\", \"crab\", \"barnacle\"]:\n    print(f\"Found a {creature} in the pool\")",
-              "tokens": []
+              "tokens": [
+                {
+                  "range": {
+                    "start": 0,
+                    "end": 3
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 4,
+                    "end": 12
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 13,
+                    "end": 15
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 17,
+                    "end": 26
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 28,
+                    "end": 34
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 36,
+                    "end": 46
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 53,
+                    "end": 58
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 59,
+                    "end": 70
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 70,
+                    "end": 78
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 78,
+                    "end": 92
+                  },
+                  "class": "Function"
+                }
+              ]
             }
           }
         ]

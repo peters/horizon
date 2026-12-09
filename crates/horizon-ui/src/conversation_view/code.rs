@@ -1,8 +1,8 @@
 //! Syntax-highlighted code block renderer with copy action and horizontal scroll.
 
-use egui::scroll_area::ScrollSource;
+use egui::scroll_area::{ScrollBarVisibility, ScrollSource};
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Align, Frame, Label, Layout, Margin, ScrollArea, Sense, Stroke, Ui, Vec2, WidgetText, pos2};
+use egui::{Align, Color32, Frame, Label, Layout, Margin, Rect, ScrollArea, Sense, Stroke, Ui, Vec2, WidgetText, pos2};
 use horizon_conversation::{BlockId, CodeToken, TokenClass};
 
 use crate::theme;
@@ -52,8 +52,7 @@ pub fn render_code_block(
         let lang_label = language
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .unwrap_or("text")
-            .to_ascii_uppercase();
+            .map(str::to_ascii_uppercase);
 
         let pad_left = 12.0 * metrics.zoom;
         let pad_right = 6.0 * metrics.zoom;
@@ -70,11 +69,13 @@ pub fn render_code_block(
                 .max_rect(header_content)
                 .layout(Layout::left_to_right(Align::Center)),
         );
-        header_ui.label(
-            egui::RichText::new(lang_label)
-                .font(egui::FontId::monospace(10.5 * metrics.zoom))
-                .color(theme::FG_DIM()),
-        );
+        if let Some(label) = lang_label {
+            header_ui.label(
+                egui::RichText::new(label)
+                    .font(egui::FontId::monospace(10.5 * metrics.zoom))
+                    .color(theme::FG_DIM()),
+            );
+        }
         header_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if copy_button(ui, metrics) {
                 actions.push(ConversationAction::CopyCode {
@@ -84,7 +85,7 @@ pub fn render_code_block(
             }
         });
 
-        // Body: never wrap, horizontally scrollable when wider than the column.
+        // Body: never wrap, horizontally scrollable with a visible scrollbar when wider than the column.
         let cached = pool.next_or_layout(ui, || (build_code_job(text, tokens, metrics), Vec::new()));
         let pad_x = super::style::scale_i8(12.0, metrics.zoom);
         let pad_y = super::style::scale_i8(10.0, metrics.zoom);
@@ -92,8 +93,10 @@ pub fn render_code_block(
             .inner_margin(Margin::symmetric(pad_x, pad_y))
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                ScrollArea::horizontal()
+                configure_visible_code_scrollbar(ui, metrics.zoom);
+                let scroll_out = ScrollArea::horizontal()
                     .id_salt(("conv_code_scroll", block_id.line(), node_index))
+                    .scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)
                     .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL)
                     .show(ui, |ui| {
                         let response = ui.add(
@@ -101,8 +104,47 @@ pub fn render_code_block(
                         );
                         let _ = reinforce_thin_mono_glyphs(ui, response.rect.min, &cached.galley, theme::FG());
                     });
+                paint_horizontal_overflow_cue(
+                    ui,
+                    scroll_out.inner_rect,
+                    scroll_out.state.clamped_offset().x,
+                    scroll_out.content_size.x,
+                    theme::BG_ELEVATED(),
+                    metrics.zoom,
+                );
             });
     });
+}
+
+fn configure_visible_code_scrollbar(ui: &mut Ui, zoom: f32) {
+    let mut scroll = egui::style::ScrollStyle::solid();
+    scroll.bar_width = (6.0 * zoom).clamp(4.0, 8.0);
+    scroll.bar_inner_margin = (4.0 * zoom).clamp(2.0, 6.0);
+    scroll.bar_outer_margin = 0.0;
+    scroll.handle_min_length = (24.0 * zoom).max(16.0);
+    ui.style_mut().spacing.scroll = scroll;
+}
+
+fn paint_horizontal_overflow_cue(ui: &Ui, inner_rect: Rect, scroll_x: f32, content_w: f32, bg: Color32, zoom: f32) {
+    if content_w <= inner_rect.width() + 1.0 || scroll_x + inner_rect.width() >= content_w - 1.0 {
+        return;
+    }
+    let fade_w = (22.0 * zoom).min(inner_rect.width() * 0.25);
+    if fade_w <= 2.0 {
+        return;
+    }
+    let steps = 4u8;
+    let step_w = fade_w / f32::from(steps);
+    let painter = ui.painter();
+    for step in 0..steps {
+        let frac = (f32::from(step) + 1.0) / f32::from(steps);
+        let alpha = (frac * frac * 215.0).round();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let fill = theme::alpha(bg, alpha.clamp(0.0, 255.0) as u8);
+        let x0 = inner_rect.max.x - fade_w + f32::from(step) * step_w;
+        let strip = Rect::from_min_max(pos2(x0, inner_rect.min.y), pos2(x0 + step_w + 0.5, inner_rect.max.y));
+        painter.rect_filled(strip, 0.0, fill);
+    }
 }
 
 fn copy_button(ui: &mut Ui, metrics: &ConversationMetrics) -> bool {

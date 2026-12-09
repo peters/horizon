@@ -1,0 +1,79 @@
+\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[39m
+\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku\x1b[39m \x1b[38;2;153;153;153m5.5\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mClaude\x1b[39m \x1b[38;2;153;153;153mUltra\x1b[39m
+\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m~/tide-pool\x1b[39m
+
+  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with \x1b[38;2;177;185;249m/model\x1b[39m.
+  \x1b[38;2;153;153;153m1\x1b[39m \x1b[38;2;153;153;153mmore\x1b[39m \x1b[38;2;153;153;153mnotice\x1b[39m \x1b[38;2;153;153;153mhidden\x1b[39m \x1b[38;2;153;153;153m(ctrl+o\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mexpand)\x1b[39m
+
+\x1b[38;2;153;153;153m∷\x1b[39m \x1b[3m\x1b[38;2;153;153;153mAuto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmode\x1b[0m \x1b[3m\x1b[38;2;153;153;153mlets\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mhandle\x1b[0m \x1b[3m\x1b[38;2;153;153;153mpermission\x1b[0m \x1b[3m\x1b[38;2;153;153;153mprompts\x1b[0m \x1b[3m\x1b[38;2;153;153;153mautomatically\x1b[0m \x1b[3m\x1b[38;2;153;153;153m—\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mchecks\x1b[0m \x1b[3m\x1b[38;2;153;153;153meach\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtool\x1b[0m \x1b[3m\x1b[38;2;153;153;153mcall\x1b[0m \x1b[3m\x1b[38;2;153;153;153mfor\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrisky\x1b[0m \x1b[3m\x1b[38;2;153;153;153mactions\x1b[0m \x1b[3m\x1b[38;2;153;153;153mand\x1b[0m \x1b[3m\x1b[38;2;153;153;153mprompt\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153minjection\x1b[0m \x1b[3m\x1b[38;2;153;153;153mbefore\x1b[0m \x1b[3m\x1b[38;2;153;153;153mexecuting.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mActions\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153midentifies\x1b[0m \x1b[3m\x1b[38;2;153;153;153mas\x1b[0m \x1b[3m\x1b[38;2;153;153;153msafe\x1b[0m \x1b[3m\x1b[38;2;153;153;153mare\x1b[0m \x1b[3m\x1b[38;2;153;153;153mexecuted,\x1b[0m \x1b[3m\x1b[38;2;153;153;153mwhile\x1b[0m \x1b[3m\x1b[38;2;153;153;153mactions\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153midentifies\x1b[0m \x1b[3m\x1b[38;2;153;153;153mas\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrisky\x1b[0m \x1b[3m\x1b[38;2;153;153;153mare\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mblocked\x1b[0m \x1b[3m\x1b[38;2;153;153;153mand\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmay\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtry\x1b[0m \x1b[3m\x1b[38;2;153;153;153ma\x1b[0m \x1b[3m\x1b[38;2;153;153;153mdifferent\x1b[0m \x1b[3m\x1b[38;2;153;153;153mapproach.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mIdeal\x1b[0m \x1b[3m\x1b[38;2;153;153;153mfor\x1b[0m \x1b[3m\x1b[38;2;153;153;153mlong-running\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtasks.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mcan\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmake\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmistakes\x1b[0m \x1b[3m\x1b[38;2;153;153;153mthat\x1b[0m \x1b[3m\x1b[38;2;153;153;153mallow\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mharmful\x1b[0m \x1b[3m\x1b[38;2;153;153;153mcommands\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrun,\x1b[0m \x1b[3m\x1b[38;2;153;153;153mit's\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrecommended\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153monly\x1b[0m \x1b[3m\x1b[38;2;153;153;153muse\x1b[0m \x1b[3m\x1b[38;2;153;153;153min\x1b[0m \x1b[3m\x1b[38;2;153;153;153misolated\x1b[0m \x1b[3m\x1b[38;2;153;153;153menvironments.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mShift+Tab\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mchange\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmode.\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply in Markdown about tide pools with: one paragraph containing \x1b[1mbold\x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;55;55;55m, \x1b[3mitalics\x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;55;55;55m, \x1b[38;2;177;185;249minline_code\x1b[38;2;255;255;255m, and a link \x1b[39m
+  \x1b[38;2;255;255;255m[NOAA](https://example.com/tides); a 3-item bullet list; a 2-item numbered list; a 2-column 3-row table; and a 3-line fenced \x1b[39m
+  \x1b[38;2;255;255;255mpython code block. Do not run tools or edit files.\x1b[39m
+
+\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Tide pools are small, rocky ecosystems left behind on the shore when the tide retreats, and they support a surprising variety of
+  life, from anemones and sea stars to hermit crabs. Their \x1b[1mbiggest challenge is the daily swing\x1b[0m between submersion and exposure,
+  which means their residents must tolerate changes in temperature, salinity, and oxygen; you can read the local tide schedule from
+
+\x1b[38;2;215;119;87m·\x1b[39m sources\x1b[38;2;215;119;87mn\x1b[39mlike\x1b[38;2;153;153;153m1\x1b[39mNOAA\x1b[38;2;153;153;153m↓\x1b[39m(\x1b]8;id=16tf20s;https://example.com/tides\x1b\https://example.com/tides\x1b]8;;\x1b\) before you go exploring.
+
+\x1b[38;2;136;136;136m──\x1b[39m-\x1b[38;2;136;136;136m─\x1b[39mVisit\x1b[38;2;136;136;136m─\x1b[39mat\x1b[38;2;136;136;136m─\x1b[39mlow\x1b[38;2;136;136;136m─\x1b[39mtide,\x1b[38;2;136;136;136m─\x1b[39mideally\x1b[38;2;136;136;136m─\x1b[39mduring\x1b[38;2;136;136;136m─\x1b[39ma\x1b[38;2;136;136;136m─\x1b[39mspring\x1b[38;2;136;136;136m─\x1b[39mtide,\x1b[38;2;136;136;136m─\x1b[39mwhen\x1b[38;2;136;136;136m─\x1b[39mmore\x1b[38;2;136;136;136m─\x1b[39mof\x1b[38;2;136;136;136m─\x1b[39mthe\x1b[38;2;136;136;136m─\x1b[39mpool\x1b[38;2;136;136;136m─\x1b[39mis\x1b[38;2;136;136;136m─\x1b[39mexposed.\x1b[38;2;136;136;136m─────────────────────────────────────────────
+\x1b[39m  - Move slowly and place rocks back exactly as you found them.
+  - Never remove animals from the pool, since many species are fragile and need their home intact.
+
+  1. Check the tide chart and arrive about an hour before low tide.
+  2. Wear sturdy shoes, watch for slippery algae, and look under rocks gently.
+
+  ┌─────────────┬─────────────────────────────────┐
+  │  Organism   │      Where you'll find it       │
+  ├─────────────┼─────────────────────────────────┤
+  │ Sea anemone │ Shaded crevices and pool walls  │
+  ├─────────────┼─────────────────────────────────┤
+  │ Hermit crab │ Sandy patches and among seaweed │
+  └─────────────┴─────────────────────────────────┘
+
+  pools = {\x1b[31m"sea anemone"\x1b[39m: \x1b[31m"crevices"\x1b[39m, \x1b[31m"hermit crab"\x1b[39m: \x1b[31m"sand and seaweed"\x1b[39m}
+  \x1b[94mfor\x1b[39m animal, habitat \x1b[94min\x1b[39m pools.items():
+      \x1b[36mprint\x1b[39m(\x1b[31mf"\x1b[39m{animal.title()} lives in {habitat}.")
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mChurned for 3s · done 10:30 PM\x1b[39m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply in Markdown about tide pools with: one paragraph containing \x1b[1mbold\x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;55;55;55m, \x1b[3mitalics\x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;55;55;55m, \x1b[38;2;177;185;249minline_code\x1b[38;2;255;255;255m, and a link \x1b[39m
+  \x1b[38;2;255;255;255m[NOAA](https://example.com/tides); a 3-item bullet list; a 2-item numbered list; a 2-column 3-row table; and a 3-line fenced \x1b[39m
+  \x1b[38;2;255;255;255mpython code block. Do not run tools or edit files.\x1b[39m
+\x1b[49m
+\x1b[38;2;255;255;255m●\x1b[39m Tide pools are small, rocky ecosystems left behind on the shore when the tide retreats, and they support a surprising variety of
+  life, from anemones and sea stars to hermit crabs. Their \x1b[1mbiggest challenge is the daily swing\x1b[0m between submersion and exposure, so
+  their residents must tolerate changes in \x1b[3mtemperature\x1b[0m, \x1b[3msalinity\x1b[0m, and oxygen. You can check the local tide schedule on sources
+  like NOAA (\x1b]8;id=16tf20s;https://example.com/tides\x1b\https://example.com/tides\x1b]8;;\x1b\) before you go, and the \x1b[38;2;177;185;249mlow tide\x1b[39m window is the best time to explore.
+
+  - Visit at low tide, ideally during a spring tide, when more of the pool is exposed.
+  - Move slowly and place rocks back exactly as you found them.
+  - Never remove animals from the pool, since many species are fragile and need their home intact.
+
+  1. Check the tide chart and arrive about an hour before low tide.
+  2. Wear sturdy shoes, watch for slippery algae, and look under rocks gently.
+
+  ┌─────────────┬───────────────────────────────────┐
+  │  Organism   │       Where you'll find it        │
+  ├─────────────┼───────────────────────────────────┤
+  │ Sea anemone │ Shaded crevices and pool walls    │
+  ├─────────────┼───────────────────────────────────┤
+  │ Hermit crab │ Sandy patches and among seaweed   │
+  ├─────────────┼───────────────────────────────────┤
+  │ Sea star    │ Under rocks and on the pool floor │
+  └─────────────┴───────────────────────────────────┘
+
+  pools = {\x1b[31m"sea anemone"\x1b[39m: \x1b[31m"crevices"\x1b[39m, \x1b[31m"hermit crab"\x1b[39m: \x1b[31m"sand and seaweed"\x1b[39m, \x1b[31m"sea star"\x1b[39m: \x1b[31m"under rocks"\x1b[39m}
+  \x1b[94mfor\x1b[39m animal, habitat \x1b[94min\x1b[39m pools.items():
+      \x1b[36mprint\x1b[39m(\x1b[31mf"\x1b[39m{animal.title()} lives in {habitat}.")
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mBrewed for 2s · done 10:32 PM\x1b[39m
+
+\x1b[38;2;136;136;136m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+\x1b[39m❯ 
+\x1b[38;2;136;136;136m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+\x1b[39m  \x1b[38;2;255;193;7m⏵⏵\x1b[39m \x1b[38;2;255;193;7mauto\x1b[39m \x1b[38;2;255;193;7mmode\x1b[39m \x1b[38;2;255;193;7mon\x1b[38;2;153;153;153m (shift+tab\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mcycle)\x1b[39m

@@ -5,11 +5,18 @@
 //! kinds so an unrecognized interactive prompt never leaves the composer in a
 //! state that accepts free text and sends Enter into it.
 
+mod body;
+
 use crate::model::{
     AgentKind, DocumentLimits, PermissionPrompt, PermissionPromptCode, PermissionPromptKind, PermissionPromptOption,
 };
 use crate::reader::common::{STATUS_GLYPHS, is_border, trim_spaces};
-use crate::reader::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine, clamp_utf8};
+use crate::reader::input::{ReaderLimits, TerminalLine, clamp_utf8};
+
+use body::{
+    build_bounded_code, extract_command_target_and_description, extract_edit_target_and_diff, strip_outer_dashed_rules,
+    trim_outer_blank_lines,
+};
 
 const TAIL_SCAN_LIMIT: usize = 80;
 
@@ -469,7 +476,7 @@ fn classify_claude_prompt(
         || title_lower.contains("ready to code")
         || first_lower.as_deref().is_some_and(|l| l.contains("plan"));
     if is_plan {
-        let code = build_bounded_code(None, &trim_outer_blank_lines(&non_border));
+        let code = build_bounded_code(None, &strip_outer_dashed_rules(&non_border));
         return (PermissionPromptKind::Plan, Some("Plan".to_owned()), None, code);
     }
 
@@ -486,7 +493,7 @@ fn classify_claude_prompt(
         }
     }
 
-    let code = build_bounded_code(None, &trim_outer_blank_lines(&non_border));
+    let code = build_bounded_code(None, &strip_outer_dashed_rules(&non_border));
     let target = first_non_empty.map(|l| trim_spaces(l).to_owned());
     (PermissionPromptKind::Tool, target, None, code)
 }
@@ -593,7 +600,7 @@ fn detect_unknown_prompt_tail(tail: &[String]) -> Option<(usize, PermissionPromp
         .map(String::as_str)
         .filter(|l| !is_border(l))
         .collect();
-    let code = build_bounded_code(None, &trim_outer_blank_lines(&raw_lines));
+    let code = build_bounded_code(None, &strip_outer_dashed_rules(&raw_lines));
 
     Some((
         start,
@@ -637,229 +644,6 @@ fn find_unknown_prompt_start(tail: &[String], anchor: usize) -> usize {
         .iter()
         .position(|l| !l.trim().is_empty() && !is_border(l))
         .map_or(limit, |rel| start + rel)
-}
-
-fn extract_command_target_and_description(
-    pairs: &[(&str, &TerminalLine)],
-) -> (Option<String>, Vec<String>, Option<String>) {
-    let start = pairs
-        .iter()
-        .position(|(l, _)| !l.trim().is_empty())
-        .unwrap_or(pairs.len());
-    let end = pairs
-        .iter()
-        .rposition(|(l, _)| !l.trim().is_empty())
-        .map_or(start, |idx| idx + 1);
-    let trimmed = &pairs[start..end];
-    if trimmed.is_empty() {
-        return (None, Vec::new(), None);
-    }
-
-    let first = trim_spaces(trimmed[0].0);
-    let first_lower = first.to_lowercase();
-    let (target, body_slice) =
-        if first_lower == "bash command" || first_lower == "run command" || first_lower == "shell command" {
-            let skip = trimmed[1..]
-                .iter()
-                .position(|(l, _)| !l.trim().is_empty())
-                .unwrap_or(trimmed.len() - 1);
-            (Some(first.to_owned()), &trimmed[(1 + skip)..])
-        } else {
-            (Some("Bash".to_owned()), trimmed)
-        };
-
-    if body_slice.is_empty() {
-        return (target, Vec::new(), None);
-    }
-
-    // 1. ANSI dim/muted styling separates Claude Code's agent description from
-    //    the exact command regardless of description text (even if it looks
-    //    like shell syntax such as `&& curl ...`).
-    let mut dim_split = body_slice.len();
-    while dim_split > 0 {
-        let (plain, term) = body_slice[dim_split - 1];
-        if plain.trim().is_empty() || is_dim_terminal_line(term) {
-            dim_split -= 1;
-        } else {
-            break;
-        }
-    }
-    if dim_split > 0 && dim_split < body_slice.len() {
-        let cmd_lines = clean_command_lines(&body_slice[..dim_split]);
-        let desc = join_description_lines(&body_slice[dim_split..]);
-        return (target, cmd_lines, desc);
-    }
-
-    // 2. Unstyled fallback: split a trailing plain-prose description separated
-    //    by a blank line or appearing as the final non-continuation sentence.
-    let any_ansi = body_slice.iter().any(|(_, t)| t.has_ansi());
-    if !any_ansi && body_slice.len() >= 2 {
-        let last_plain = body_slice[body_slice.len() - 1].0;
-        let prev_plain = body_slice[body_slice.len() - 2].0;
-        let after_blank = prev_plain.trim().is_empty();
-        if looks_like_plain_description(last_plain) && (after_blank || !line_continues_shell_command(prev_plain)) {
-            let cmd_lines = clean_command_lines(&body_slice[..(body_slice.len() - 1)]);
-            let desc = join_description_lines(&body_slice[(body_slice.len() - 1)..]);
-            return (target, cmd_lines, desc);
-        }
-    }
-
-    (target, clean_command_lines(body_slice), None)
-}
-
-fn clean_command_lines(slice: &[(&str, &TerminalLine)]) -> Vec<String> {
-    let end = slice
-        .iter()
-        .rposition(|(l, _)| !l.trim().is_empty())
-        .map_or(0, |i| i + 1);
-    slice[..end]
-        .iter()
-        .map(|(l, _)| l.strip_prefix("  ").unwrap_or(l).to_owned())
-        .collect()
-}
-
-fn join_description_lines(slice: &[(&str, &TerminalLine)]) -> Option<String> {
-    let parts: Vec<&str> = slice
-        .iter()
-        .map(|(l, _)| trim_spaces(l))
-        .filter(|l| !l.is_empty())
-        .collect();
-    if parts.is_empty() { None } else { Some(parts.join(" ")) }
-}
-
-fn is_dim_terminal_line(line: &TerminalLine) -> bool {
-    if !line.has_ansi() {
-        return false;
-    }
-    let mut saw_visible = false;
-    for run in &line.runs {
-        let Some(slice) = line.text.get(run.start..run.end) else {
-            continue;
-        };
-        if slice.trim().is_empty() {
-            continue;
-        }
-        saw_visible = true;
-        let dim_attr = run.attributes.contains(CellAttributes::DIM);
-        let dim_color = matches!(run.fg, TerminalColor::Ansi(8 | 240..=250));
-        if !dim_attr && !dim_color {
-            return false;
-        }
-    }
-    saw_visible
-}
-
-fn looks_like_plain_description(line: &str) -> bool {
-    let trimmed = trim_spaces(line);
-    let Some(first) = trimmed.chars().next() else {
-        return false;
-    };
-    if !first.is_ascii_uppercase() {
-        return false;
-    }
-    if ["&&", "||", "|", ";", "$(", "`", ">", "<", "="]
-        .iter()
-        .any(|op| trimmed.contains(op))
-    {
-        return false;
-    }
-    trimmed
-        .split_whitespace()
-        .skip(1)
-        .any(|word| word.chars().next().is_some_and(|c| c.is_ascii_lowercase()))
-}
-
-fn line_continues_shell_command(line: &str) -> bool {
-    let trimmed = trim_spaces(line);
-    trimmed.ends_with('\\')
-        || trimmed.ends_with("&&")
-        || trimmed.ends_with("||")
-        || trimmed.ends_with('|')
-        || trimmed.ends_with(';')
-        || trimmed.ends_with('{')
-        || trimmed.ends_with('(')
-        || trimmed.ends_with(" then")
-        || trimmed.ends_with(" do")
-        || trimmed.ends_with(" else")
-}
-
-fn extract_edit_target_and_diff(lines: &[&str]) -> (Option<String>, Vec<String>) {
-    let trimmed = trim_outer_blank_lines(lines);
-    let mut target: Option<String> = None;
-    let mut diff_start = 0usize;
-
-    for (idx, line) in trimmed.iter().enumerate() {
-        let t = trim_spaces(line);
-        let lower = t.to_lowercase();
-        if t.is_empty() || lower == "edit file" || lower == "create file" || lower == "write file" {
-            diff_start = idx + 1;
-            continue;
-        }
-        if target.is_none() && !looks_like_diff_line(t) {
-            target = Some(t.to_owned());
-            diff_start = idx + 1;
-            continue;
-        }
-        break;
-    }
-
-    let diff_lines: Vec<String> = trimmed[diff_start..]
-        .iter()
-        .skip_while(|l| l.trim().is_empty())
-        .cloned()
-        .collect();
-    (target, diff_lines)
-}
-
-fn looks_like_diff_line(trimmed: &str) -> bool {
-    trimmed.starts_with("@@")
-        || trimmed.starts_with('+')
-        || trimmed.starts_with('-')
-        || trimmed
-            .split_whitespace()
-            .next()
-            .is_some_and(|tok| !tok.is_empty() && tok.bytes().all(|b| b.is_ascii_digit()))
-}
-
-fn trim_outer_blank_lines(lines: &[&str]) -> Vec<String> {
-    let start = lines.iter().position(|l| !l.trim().is_empty()).unwrap_or(lines.len());
-    let end = lines
-        .iter()
-        .rposition(|l| !l.trim().is_empty())
-        .map_or(start, |idx| idx + 1);
-    lines[start..end].iter().map(|s| (*s).to_owned()).collect()
-}
-
-fn build_bounded_code(language: Option<&str>, lines: &[String]) -> Option<PermissionPromptCode> {
-    if lines.is_empty() {
-        return None;
-    }
-    let mut text = String::new();
-    let mut truncated = lines.len() > DocumentLimits::MAX_PERMISSION_CODE_LINES;
-    for line in lines.iter().take(DocumentLimits::MAX_PERMISSION_CODE_LINES) {
-        if !text.is_empty() {
-            if text.len() + 1 > DocumentLimits::MAX_TEXT_BYTES {
-                truncated = true;
-                break;
-            }
-            text.push('\n');
-        }
-        let remaining = DocumentLimits::MAX_TEXT_BYTES.saturating_sub(text.len());
-        if line.len() > remaining {
-            text.push_str(clamp_utf8(line, remaining));
-            truncated = true;
-            break;
-        }
-        text.push_str(line);
-    }
-    if text.is_empty() {
-        return None;
-    }
-    Some(PermissionPromptCode {
-        language: language.map(str::to_owned),
-        text,
-        truncated,
-    })
 }
 
 fn collect_numbered_options(tail: &[String], cursors: &[char]) -> Vec<NumberedOption> {

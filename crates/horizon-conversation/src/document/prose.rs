@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use crate::embeds::{self, SentFileSegment};
 use crate::markdown::parse::{allowed_https_link, truncate_utf8};
 use crate::markdown::{self, write};
-use crate::model::{AgentKind, DocumentLimits, Inline, InlineStyle, Node};
+use crate::model::{AgentKind, CodeToken, DocumentLimits, Inline, InlineStyle, Node};
 use crate::reader::layout::{CODE_MARK, QUOTE_BAR};
 use crate::reader::{RawInlineRun, RawParagraph};
 
@@ -156,15 +156,34 @@ pub(crate) fn agent_nodes(paragraphs: &[RawParagraph], is_monospace: bool) -> Ve
         let para = &paragraphs[idx];
         if para.text.starts_with(CODE_MARK) {
             let mut code = String::new();
+            let mut sgr_tokens: Vec<CodeToken> = Vec::new();
             while idx < limit && paragraphs[idx].text.starts_with(CODE_MARK) {
                 if !code.is_empty() {
                     code.push_str("\n\n");
                 }
-                append_stripped_code(&mut code, &paragraphs[idx].text);
+                append_stripped_code_with_tokens(&mut code, &mut sgr_tokens, &paragraphs[idx]);
                 idx += 1;
             }
             let (language, body) = extract_explicit_fence(&code);
-            md_blocks.push(write::code_block(language, body));
+            if language.is_none() && !sgr_tokens.is_empty() {
+                flush_md_blocks(&mut md_blocks, &mut nodes);
+                let md = write::code_block(None, body);
+                let remaining = DocumentLimits::MAX_NODES_PER_CONTAINER.saturating_sub(nodes.len());
+                for mut node in markdown::to_nodes(&md, &DocumentLimits).into_iter().take(remaining) {
+                    if let Node::Code {
+                        language: None,
+                        text,
+                        tokens,
+                    } = &mut node
+                        && tokens.is_empty()
+                    {
+                        *tokens = clamp_sgr_tokens(&sgr_tokens, text);
+                    }
+                    nodes.push(node);
+                }
+            } else {
+                md_blocks.push(write::code_block(language, body));
+            }
             continue;
         }
 
@@ -623,6 +642,78 @@ fn append_stripped_code(out: &mut String, text: &str) {
             out.push_str(line);
         }
     }
+}
+
+fn append_stripped_code_with_tokens(out: &mut String, out_tokens: &mut Vec<CodeToken>, para: &RawParagraph) {
+    let base_out = out.len();
+    let mut removed_marks: Vec<usize> = Vec::new();
+    let mut raw_offset = 0usize;
+    for (idx, line) in para.text.split('\n').enumerate() {
+        if idx > 0 {
+            out.push('\n');
+            raw_offset += 1;
+        }
+        if let Some(pos) = line.find(CODE_MARK) {
+            removed_marks.push(raw_offset + pos);
+            out.push_str(&line[..pos]);
+            out.push_str(&line[pos + CODE_MARK.len_utf8()..]);
+        } else {
+            out.push_str(line);
+        }
+        raw_offset += line.len();
+    }
+
+    let mark_len = CODE_MARK.len_utf8();
+    let map_offset = |raw: usize| -> usize {
+        let mut shift = 0usize;
+        for &mark_pos in &removed_marks {
+            if raw >= mark_pos + mark_len {
+                shift += mark_len;
+            } else if raw > mark_pos {
+                shift += raw - mark_pos;
+            }
+        }
+        base_out + raw.saturating_sub(shift)
+    };
+
+    for tok in para.code_tokens() {
+        if out_tokens.len() >= DocumentLimits::MAX_CODE_TOKENS {
+            break;
+        }
+        let s = map_offset(tok.range.start as usize);
+        let e = map_offset(tok.range.end as usize);
+        if s < e
+            && e <= out.len()
+            && out.is_char_boundary(s)
+            && out.is_char_boundary(e)
+            && let (Ok(su), Ok(eu)) = (u32::try_from(s), u32::try_from(e))
+            && out_tokens.last().is_none_or(|last| last.range.end <= su)
+        {
+            out_tokens.push(CodeToken {
+                range: su..eu,
+                class: tok.class,
+            });
+        }
+    }
+}
+
+fn clamp_sgr_tokens(tokens: &[CodeToken], text: &str) -> Vec<CodeToken> {
+    let mut out = Vec::with_capacity(tokens.len().min(DocumentLimits::MAX_CODE_TOKENS));
+    for tok in tokens.iter().take(DocumentLimits::MAX_CODE_TOKENS) {
+        let s = tok.range.start as usize;
+        let e = (tok.range.end as usize).min(text.len());
+        if s < e
+            && text.is_char_boundary(s)
+            && text.is_char_boundary(e)
+            && let (Ok(su), Ok(eu)) = (u32::try_from(s), u32::try_from(e))
+        {
+            out.push(CodeToken {
+                range: su..eu,
+                class: tok.class,
+            });
+        }
+    }
+    out
 }
 
 /// Extract an explicit fence language only when the code block begins with a

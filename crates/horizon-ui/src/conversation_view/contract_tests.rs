@@ -695,3 +695,62 @@ fn plain_text_is_never_markup_and_embeds_delegate_to_embed_painter() {
     let click_res = click_at(&ctx, size, markup_rect.center(), &mut view, &doc, options);
     assert!(click_res.output.actions.is_empty());
 }
+
+#[test]
+fn unlabeled_code_block_omits_text_header_and_paints_sgr_tokens() {
+    use horizon_conversation::{CodeToken, TokenClass};
+
+    let _guard = with_theme(ResolvedTheme::Dark);
+    let ctx = test_ctx();
+    let code = "for x in items:\n    print(\"ok\")";
+    let doc = ConversationDocument {
+        has_conversation_form: true,
+        blocks: vec![Block {
+            id: BlockId::new(1),
+            body: BlockBody::Agent(vec![Node::Code {
+                language: None,
+                text: code.to_owned(),
+                tokens: vec![
+                    CodeToken {
+                        range: 0..3,
+                        class: TokenClass::Keyword,
+                    },
+                    CodeToken {
+                        range: 20..25,
+                        class: TokenClass::Function,
+                    },
+                ],
+            }]),
+        }],
+        status: None,
+        revision: 1,
+        agent_sent_files: Vec::new(),
+        permission_prompt: None,
+    };
+    let mut view = ConversationView::new(73);
+    let output = ctx
+        .run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 320.0))),
+                ..RawInput::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = view.show(ui, &doc, ConversationViewOptions::default());
+                });
+            },
+        )
+        .discard_textures();
+    assert!(
+        find_text_rect(&output.shapes, "TEXT").is_none(),
+        "unlabeled code block must not paint a loud TEXT header"
+    );
+    assert!(
+        find_text_rect(&output.shapes, "Copy").is_some(),
+        "unlabeled code block must still paint Copy button"
+    );
+    assert!(
+        find_text_rect(&output.shapes, "for x in items:").is_some(),
+        "unlabeled code block must paint code body"
+    );
+}

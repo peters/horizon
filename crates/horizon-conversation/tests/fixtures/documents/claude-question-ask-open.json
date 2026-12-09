@@ -234,7 +234,64 @@
             "Code": {
               "language": null,
               "text": "pools = {\"sea anemone\": \"crevices\", \"hermit crab\": \"sand and seaweed\"}\nfor animal, habitat in pools.items():\n    print(f\"{animal.title()} lives in {habitat}.\")",
-              "tokens": []
+              "tokens": [
+                {
+                  "range": {
+                    "start": 9,
+                    "end": 22
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 24,
+                    "end": 34
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 36,
+                    "end": 49
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 51,
+                    "end": 69
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 71,
+                    "end": 74
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 91,
+                    "end": 93
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 113,
+                    "end": 118
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 119,
+                    "end": 121
+                  },
+                  "class": "String"
+                }
+              ]
             }
           }
         ]
@@ -479,7 +536,78 @@
             "Code": {
               "language": null,
               "text": "pools = {\"sea anemone\": \"crevices\", \"hermit crab\": \"sand and seaweed\", \"sea star\": \"under rocks\"}\nfor animal, habitat in pools.items():\nfor animal, habitat in pools.items():",
-              "tokens": []
+              "tokens": [
+                {
+                  "range": {
+                    "start": 9,
+                    "end": 22
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 24,
+                    "end": 34
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 36,
+                    "end": 49
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 51,
+                    "end": 69
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 71,
+                    "end": 81
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 83,
+                    "end": 96
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 98,
+                    "end": 101
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 118,
+                    "end": 120
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 136,
+                    "end": 139
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 156,
+                    "end": 158
+                  },
+                  "class": "Keyword"
+                }
+              ]
             }
           },
           {
@@ -556,7 +684,120 @@
             "Code": {
               "language": null,
               "text": "pools = {\"sea anemone\": \"crevices\", \"hermit crab\": \"sand and seaweed\", \"sea star\": \"under rocks\"}\nfor animal, habitat in pools.items():\n    print(f\"{animal.title()} lives in {habitat}.\")",
-              "tokens": []
+              "tokens": [
+                {
+                  "range": {
+                    "start": 9,
+                    "end": 13
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 14,
+                    "end": 22
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 24,
+                    "end": 34
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 36,
+                    "end": 43
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 44,
+                    "end": 49
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 51,
+                    "end": 56
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 57,
+                    "end": 60
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 61,
+                    "end": 69
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 71,
+                    "end": 75
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 76,
+                    "end": 81
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 83,
+                    "end": 89
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 90,
+                    "end": 96
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 98,
+                    "end": 101
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 118,
+                    "end": 120
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 140,
+                    "end": 145
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 146,
+                    "end": 148
+                  },
+                  "class": "String"
+                }
+              ]
             }
           }
         ]
