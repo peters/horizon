@@ -156,7 +156,15 @@ rows are in `docs/architecture/sync-contract.md`.
   the home. The hub keeps all relay state in bounded RAM maps and writes zero
   SQLite transactions.
 
-## Away client state (`crates/horizon-core/src/sync/repo_clone_client.rs`)
+## Away client (`crates/horizon-core/src/sync/repo_clone_client.rs`, `subscriber/repo_clone.rs`)
+
+- **Capability, role, and input gating.** `SyncSubscriber` declares
+  `CAPABILITY_REPO_CLONE_V1` in `Hello` and records it from
+  `Welcome.capabilities` (`supports_repo_clone`). `request_repo_search`,
+  `request_repo_clone_probe`, and `start_repo_clone` check online state,
+  `repo-clone-v1` capability, `DeviceRole::Full`, and protocol input bounds in
+  memory and return `HomeOffline`, `HomeTooOld`, `RoleDenied`, or `Invalid`
+  without sending a frame.
 
 - **Bounds, coalescing, and reconnect.** Searches and probes supersede older
   requests for the same node (`Superseded`), enforce `12` s and `7` s timeouts
@@ -172,8 +180,8 @@ rows are in `docs/architecture/sync-contract.md`.
   `(node_id, request_id)` and validated again with protocol validators and
   limits. Unmatched frames are dropped with a `tracing` warning, malformed
   replies resolve to `Invalid` without a panic, `error_detail` is sanitized to
-  one line of at most `200` characters, and no path from the home touches the
-  local filesystem.
+  one line of at most `200` characters, zero bytes are written to
+  `SyncSubscriberCache`, and no path from the home touches the local filesystem.
 
 ## What the guarantees do not cover
 

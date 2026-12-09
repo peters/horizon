@@ -223,6 +223,22 @@ const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
         "claude-long-60turns.json",
         "Strips scrolled-off start-screen notices (<model> ... Switch with /model. + hidden notice count) above Turn 1 instead of emitting a leaked code block",
     ),
+    (
+        "claude-stop-a-before-reply.json",
+        "Deduplicates multi-turn overlay redraw and truncated plan-mode redraw across orphaned Kept model as seam, and strips leaked Set model result from tool preview",
+    ),
+    (
+        "claude-stop-b-streaming.json",
+        "Deduplicates multi-turn overlay redraw and truncated plan-mode redraw across orphaned Kept model as seam, and strips leaked Set model result from tool preview",
+    ),
+    (
+        "claude-stop-c-tool.json",
+        "Deduplicates Turn 1 prompt redraw separated by a hidden-notice seam instead of keeping the stale copy with leaked notice chrome",
+    ),
+    (
+        "claude-stop-d-queued.json",
+        "Deduplicates Turn 1 prompt redraw separated by a hidden-notice seam instead of keeping the stale copy with leaked notice chrome",
+    ),
 ];
 
 /// Standard FIPS 180-4 SHA-256 digest formatted as lowercase hex, used to compare

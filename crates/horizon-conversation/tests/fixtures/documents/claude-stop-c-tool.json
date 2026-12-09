@@ -1,0 +1,328 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 10,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Give a 2-item numbered list of tide-pool tips: 1) Look gently, 2) Replace rocks. Keep it very short.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "body": {
+        "Agent": [
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Look",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " ",
+                          "style": 0,
+                          "link": null
+                        },
+                        {
+                          "text": "gently.",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " Move slowly, crouch low, and watch without touching. Many animals are small and hide in plain sight.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Replace",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " ",
+                          "style": 0,
+                          "link": null
+                        },
+                        {
+                          "text": "rocks.",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " Turn stones over carefully, then set them back exactly as you found them, since creatures live on the underside.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 20,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Call AskUserQuestion once with TWO single-select questions: (1) header Tide time, question Preferred tide?, options Morning and Evening; (2) header Weather, question Sky?, options Clear and Foggy. After I submit, state m",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 23,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Answered Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · Preferred tide? → Evening",
+              "· Sky? → Foggy"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 27,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Your answers: Evening tide and Foggy sky.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 31,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Call AskUserQuestion once with TWO questions: (1) header Zone, question Which zone?, options High and Low; (2) header Tool, question Which tool?, op",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 33,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Declined to answer Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · Which zone? (High / Low)",
+              "· Which tool? (Net / Magnifying lens)"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 37,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "tions Net and Lens.22/status",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 39,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Declined to answer Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · Which zone? (High / Low)",
+              "· Which tool? (Net / Lens)",
+              "",
+              "∷ Unknown command: /statusCall",
+              "",
+              "∷ Args from unknown skill: AskUserQuestion: 2 questions: Zone (High, Low) and Tool (Net, Lens)."
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 47,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "22",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 49,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "I've stopped. The last two ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "AskUserQuestion",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " calls were rejected, and \"22\" doesn't tell me what you want. Should I try the Zone and Tool questions again with High/Low and Net/Lens, or do you want something different?",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 54,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Call AskUserQuestion once: 2 questions, Zone (High/Low) and Tool (Net/Lens).",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 56,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Answered Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · Which zone? → Low",
+              "· Which tool? → Lens"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 60,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Your answers: Low zone and Lens tool.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 64,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Run bash command: sleep 15 && echo DONE_SLEEP",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 66,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Bash",
+            "argument": "sleep 15 && echo DONE_SLEEP",
+            "preview": [
+              " Interrupted · What should Claude do instead?"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

@@ -282,6 +282,7 @@ fn repo_clone_hub_relays_search_probe_start_events_and_cancel_with_id_rewrite() 
     send(&mut node, search_ok("node-1", 999));
     send(&mut node, probe_ok("node-1", 999));
     send(&mut node, clone_ev("node-1", 999, RepoCloneState::Done, None));
+    barrier(&mut node, 21, |_| {});
     barrier(&mut asker, 1, |p| {
         assert!(!matches!(
             p,
@@ -710,6 +711,9 @@ fn repo_clone_hub_keeps_clone_on_device_disconnect_and_cancels_on_revoke() {
         &mut node,
         clone_ev("node-1", fwd_a.request_id, RepoCloneState::Done, None),
     );
+    // The hub must read the two events of the home before the checks below:
+    // a Pong on the socket of the home proves it.
+    barrier(&mut node, 20, |_| {});
     barrier(&mut a_new, 2, |p| {
         assert!(!matches!(p, EnvelopePayload::RepoCloneEvent(_)));
     });

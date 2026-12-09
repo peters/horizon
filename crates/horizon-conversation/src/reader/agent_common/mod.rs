@@ -16,7 +16,7 @@ use crate::reader::layout::tables::clamp_pipe_table_columns;
 use crate::reader::layout::{AnswerLine, LayoutColors, QUOTE_BAR, TABLE_RULE};
 use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, RawStatus};
 
-pub(crate) use tail::{drop_agent_tail, is_agent_empty_prompt, open_code_composer_bottom_edge};
+pub(crate) use tail::{drop_agent_tail, is_agent_empty_prompt, is_agent_footer_hint, open_code_composer_bottom_edge};
 
 /// Number of trailing lines searched for a conversation marker.
 pub(crate) const MARKER_SEARCH_WINDOW: usize = 200;
@@ -608,7 +608,7 @@ pub(crate) fn is_dim_placeholder(line: &TerminalLine) -> bool {
             if col + w > 80 {
                 return false;
             }
-            if !matches!(ch, ' ' | '›' | '>' | '❯') {
+            if !matches!(ch, ' ' | '\u{00A0}' | '›' | '>' | '❯') {
                 return run.attributes.contains(CellAttributes::DIM) || run.fg == TerminalColor::Ansi(8);
             }
             col += w;

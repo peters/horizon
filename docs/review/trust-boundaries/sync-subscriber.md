@@ -334,6 +334,13 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   returns `FolderListError::Invalid` with a `tracing` warning on malformed
   replies without a panic, writes zero bytes to `SyncSubscriberCache`, and
   never accesses the local filesystem with a path from a reply.
+- **Away repository clone requests validate every untrusted reply and event, bound in-flight work, keep running clones across disconnect, and never touch the local filesystem (`SYNC-144`, `SYNC-145`).**
+  `SyncSubscriber` declares `CAPABILITY_REPO_CLONE_V1` in `Hello` and gates
+  `request_repo_search`, `request_repo_clone_probe`, and `start_repo_clone`
+  (`crates/horizon-core/src/sync/repo_clone_client.rs`,
+  `crates/horizon-core/src/sync/subscriber/repo_clone.rs`) on connection state,
+  `Welcome` capability, `DeviceRole::Full`, and protocol bounds before sending.
+  See `docs/review/trust-boundaries/sync-repo-clone.md`.
 - **A click on a file path in a mirrored panel shows only a checked image or PDF from the home, under a local name that the home does not select.**
   The terminal widget (`crates/horizon-ui/src/terminal_widget/open_target.rs`)
   gives a Ctrl+click or Cmd+click on a path or a `file://` link in a mirror

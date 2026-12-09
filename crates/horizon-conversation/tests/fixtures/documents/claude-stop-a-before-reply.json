@@ -1,0 +1,873 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 12,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply concisely with: a sentence with bold, italic, inline [P>|tmux 3.6^[\\^[[?1;2;4c249mtide_cm, and link [tide guide](https://example.com/tides); a 2-item bullet list; a 12-item numbered list (1 to 12, 2-word tide pool items); a 2-column 2-row table of zones and depths; and a 4-line python code block with one 120-char line.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 17,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide pool",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " shows a ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "living",
+                "style": 2,
+                "link": null
+              },
+              {
+                "text": " zone with ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide_cm",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " readings, see the tide guide (",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "https://example.com/tides",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": ").",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Rocky shores hold the most species",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sandy flats hold the fewest",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sea anemone",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Hermit crab",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sea star",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Green crab",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Periwinkle snail",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Coralline algae",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sea urchin",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Limpet shell",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Bladder wrack",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Blue mussel",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Barnacle colony",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sculpin fish",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Zone",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Depth",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "High intertidal",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "0 to 1 m",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Low intertidal",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "1 to 2 m",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "import sys\nnote = \"abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijk\"\nprint(len(note))\nsys.exit(0)",
+              "tokens": [
+                {
+                  "range": {
+                    "start": 0,
+                    "end": 6
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 18,
+                    "end": 141
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 142,
+                    "end": 147
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 148,
+                    "end": 151
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 168,
+                    "end": 169
+                  },
+                  "class": "String"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 69,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Read README.md and run ls -la in this directory, then summarize in one sentence.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 71,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file, listed 1 directory",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 73,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The README describes \"Tide Pool Explorer,\" a small synthetic project for tidal zone observations that lists barnacles, mussels, and kelp across the high, mid, and low tide zones, and the directory holds that README, a ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "notes.txt",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", a ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "sample.png",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", and a ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "src",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " folder.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 78,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use AskUserQuestion to ask TWO questions in one call: Q1 header Tide time with options Morning and Evening; Q2 header Weather with options Sunny and Foggy.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 81,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Answered Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · Which tide time do you want to observe? → Evening",
+              "· What weather do you expect for the observation? → Foggy"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 85,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "You chose ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "Evening",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " for the tide time and ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "Foggy",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " for the weather.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 89,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use AskUserQuestion with TWO questions: Q1 Zone (High, Low) and Q2 Tool (Net, Bucket).",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 91,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Declined to answer Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · Which tide zone do you want to observe? (High / Low)",
+              "· Which tool do you want to use? (Net / Bucket)"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 120,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use WebFetch to fetch https://example.com/ and tell me the page title.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 122,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Fetch",
+            "argument": "https://example.com/",
+            "preview": [
+              " Interrupted · What should Claude do instead?"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 125,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Enter plan mode, write a 3-line plan to add Station D to notes.txt, then call ExitPlanMode to ask for plan approval.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 127,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Entered plan mode ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "Claude",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "is",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "exploring",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "and",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "planning",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "an",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "approach.",
+                "style": 4,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 130,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file",
+            "preview": []
+          },
+          {
+            "name": "Read",
+            "argument": "1 file",
+            "preview": []
+          },
+          {
+            "name": "Updated plan",
+            "argument": "",
+            "preview": [
+              " /plan to preview",
+              " Rejected Claude's plan:",
+              "",
+              "Plan: Add Station D to notes.txt",
+              "",
+              "1. Context: /workspace/tide-pool/notes.txt lists Station A and Station B as - Station X: description bullets (no Station C exists yet).",
+              "2. Edit: append one line - Station D: <description> after line 3, matching the existing bullet format (description to be confirmed, since none",
+              "was given).",
+              "3. Verify: Read notes.txt and confirm the new line follows the same format with nothing else changed."
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 155,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use WebFetch to fetch https://example.com/ and tell me the page title.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 157,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Fetch",
+            "argument": "https://example.com/",
+            "preview": [
+              " Interrupted · What should Claude do instead?"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 160,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Enter plan mode, write a 3-line plan to add Station D to notes.txt, then call ExitPlanMode to ask for plan approval.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 162,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Entered plan mode ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "Claude",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "is",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "exploring",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "and",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "planning",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "an",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "approach.",
+                "style": 4,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 165,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file",
+            "preview": []
+          },
+          {
+            "name": "Updated plan",
+            "argument": "",
+            "preview": [
+              " /plan to preview",
+              " Rejected Claude's plan:",
+              "",
+              "Plan: Add Station D to notes.txt",
+              "",
+              "1. Context: /workspace/tide-pool/notes.txt lists Station A and Station B as - Station X: description bullets (no Station C exists yet).",
+              "2. Edit: append one line - Station D: <description> after line 3, matching the existing bullet format (description to be confirmed, since none",
+              "was given).",
+              "3. Verify: Read notes.txt and confirm the new line follows the same format with nothing else changed."
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}
