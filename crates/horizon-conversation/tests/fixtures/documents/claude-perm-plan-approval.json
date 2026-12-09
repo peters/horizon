@@ -2,32 +2,6 @@
   "has_conversation_form": true,
   "blocks": [
     {
-      "id": 4,
-      "body": {
-        "Agent": [
-          {
-            "Code": {
-              "language": null,
-              "text": "  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with /model.",
-              "tokens": []
-            }
-          }
-        ]
-      }
-    },
-    {
-      "id": 5,
-      "body": {
-        "ToolRun": [
-          {
-            "name": "1",
-            "argument": "more notice hidden",
-            "preview": []
-          }
-        ]
-      }
-    },
-    {
       "id": 12,
       "body": {
         "Person": [
@@ -504,82 +478,6 @@
       }
     },
     {
-      "id": 44,
-      "body": {
-        "Person": [
-          {
-            "Paragraph": [
-              {
-                "text": "Use the AskUserQuestion tool to ask me one single-select question about which tide zone (High, Mid, Low) to survey first, then wait for my answer.",
-                "style": 0,
-                "link": null
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 46,
-      "body": {
-        "ToolRun": [
-          {
-            "name": "",
-            "argument": "",
-            "preview": [
-              " · Which tide zone should we survey first? → Mid"
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 48,
-      "body": {
-        "Agent": [
-          {
-            "Paragraph": [
-              {
-                "text": "You chose the Mid zone to survey first, which has mussels and sea anemones.",
-                "style": 0,
-                "link": null
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 52,
-      "body": {
-        "Person": [
-          {
-            "Paragraph": [
-              {
-                "text": "Use AskUserQuestion to ask one single-select question: pick tool (Camera, Notebook, Bucket). Wait for my answer.",
-                "style": 0,
-                "link": null
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 54,
-      "body": {
-        "ToolRun": [
-          {
-            "name": "Answered Claude's questions:",
-            "argument": "",
-            "preview": [
-              " · Which pick tool should we use for the survey? → Bucket"
-            ]
-          }
-        ]
-      }
-    },
-    {
       "id": 56,
       "body": {
         "Person": [
@@ -626,68 +524,6 @@
       }
     },
     {
-      "id": 66,
-      "body": {
-        "Person": [
-          {
-            "Paragraph": [
-              {
-                "text": "Use AskUserQuestion to ask one single-select question: pick tool (Camera, Notebook, Bucket). Wait for my answer.",
-                "style": 0,
-                "link": null
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 68,
-      "body": {
-        "ToolRun": [
-          {
-            "name": "Answered Claude's questions:",
-            "argument": "",
-            "preview": [
-              " · Which pick tool should we use for the survey? → Bucket"
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 71,
-      "body": {
-        "Agent": [
-          {
-            "Paragraph": [
-              {
-                "text": "You picked the Bucket as the survey tool, so we'll collect Mid zone specimens temporarily for closer inspection.",
-                "style": 0,
-                "link": null
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 74,
-      "body": {
-        "Person": [
-          {
-            "Paragraph": [
-              {
-                "text": "Call AskUserQuestion ONCE with TWO questions in the questions array: Q1 tide time (Morning, Evening) and Q2 weather (Clear, Foggy). Wait for my answer.",
-                "style": 0,
-                "link": null
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
       "id": 78,
       "body": {
         "Person": [
@@ -719,83 +555,6 @@
     },
     {
       "id": 83,
-      "body": {
-        "Agent": [
-          {
-            "Paragraph": [
-              {
-                "text": "You picked the Bucket as the survey tool, so we'll collect Mid zone specimens temporarily for closer inspection.",
-                "style": 0,
-                "link": null
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 87,
-      "body": {
-        "Person": [
-          {
-            "Paragraph": [
-              {
-                "text": "Call AskUserQuestion ONCE with TWO questions in the questions array: Q1 tide time (Morning, Evening) and Q2 weather (Clear, Foggy). Wait for my answer.",
-                "style": 0,
-                "link": null
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 90,
-      "body": {
-        "ToolRun": [
-          {
-            "name": "Declined to answer Claude's questions:",
-            "argument": "",
-            "preview": [
-              " · What time of day is the tide survey? (Morning / Evening)",
-              "· What is the weather like for the survey? (Clear / Foggy)"
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 94,
-      "body": {
-        "Person": [
-          {
-            "Paragraph": [
-              {
-                "text": "Call AskUserQuestion with ONE question where multiSelect is true: which species to log (Barnacles, Mussels, Kelp). Wait for my answer.",
-                "style": 0,
-                "link": null
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 97,
-      "body": {
-        "ToolRun": [
-          {
-            "name": "Declined to answer Claude's questions:",
-            "argument": "",
-            "preview": [
-              " · Which species should we log? (Barnacles / Mussels / Kelp)"
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 106,
       "body": {
         "Agent": [
           {

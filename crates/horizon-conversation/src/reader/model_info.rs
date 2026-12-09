@@ -129,17 +129,15 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
         return None;
     }
     let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
-    let plain: Vec<String> = input.lines[slice_start..]
-        .iter()
-        .map(|line| trim_right(&line.text))
-        .collect();
+    let windowed = &input.lines[slice_start..];
+    let plain: Vec<String> = windowed.iter().map(|line| trim_right(&line.text)).collect();
 
     let footer_start = footer_window_start(kind, &plain);
     let mut current_model: Option<String> = None;
     let mut current_effort: Option<String> = None;
     let mut in_claude_banner_preamble = false;
 
-    for (idx, line) in plain.iter().enumerate() {
+    for (idx, (line, raw_line)) in plain.iter().zip(windowed.iter()).enumerate() {
         let trimmed = trim_spaces(line);
         if trimmed.is_empty() {
             continue;
@@ -157,7 +155,7 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
         }
 
         if in_claude_banner_preamble {
-            if is_banner_line(trimmed) || is_banner_notice_line(line, &input.lines[idx]) {
+            if is_banner_line(trimmed) || is_banner_notice_line(line, raw_line) {
                 continue;
             }
             in_claude_banner_preamble = false;

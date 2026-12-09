@@ -13,8 +13,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use horizon_conversation::document::build;
-use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, ModelInfo, Node, extract_model_info};
+use horizon_conversation::reader::{ReaderLimits, TerminalLine, TerminalLines};
+use horizon_conversation::{
+    AgentKind, BlockBody, ConversationDocument, ModelInfo, Node, PermissionPromptKind, extract_model_info,
+};
 
 fn load_claude_fixture(file: &str) -> (TerminalLines, ConversationDocument) {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -608,4 +610,78 @@ fn negative_clear_and_compact_without_proved_signal_are_kept() {
         None,
         "mid-session /clear without a redrawn banner must still drop model to neutral"
     );
+}
+
+#[test]
+fn long_input_over_max_parsed_lines_preserves_windowed_cell_and_line_indexing() {
+    let prefix_len = ReaderLimits::MAX_PARSED_LINES + 100;
+    let make_prefixed = |file: &str| -> (TerminalLines, ConversationDocument) {
+        let (fixture, _) = load_claude_fixture(file);
+        // Use a single multi-line prefix block so `slice_start > 0` without
+        // saturating `ReaderLimits::MAX_BLOCKS`.
+        let mut lines = Vec::with_capacity(prefix_len + fixture.lines.len());
+        lines.push(TerminalLine::from_raw("● Prefix header"));
+        for i in 1..prefix_len {
+            lines.push(TerminalLine::from_raw(&format!("  prefix continuation {i}")));
+        }
+        lines.extend(fixture.lines);
+        assert!(lines.len() > ReaderLimits::MAX_PARSED_LINES);
+        let input = TerminalLines { base_line: 50, lines };
+        let doc = build(AgentKind::Claude, &input, None);
+        assert_eq!(doc.validate(), Ok(()), "{file} (prefixed): document must validate");
+        (input, doc)
+    };
+
+    // 1. Claude `/clear` with styled redrawn banner and notices beyond 2,000 lines.
+    let (clear_input, clear_doc) = make_prefixed("claude-after-clear.txt");
+    let (_, baseline_clear_doc) = load_claude_fixture("claude-after-clear.txt");
+    assert_eq!(dividers(&clear_doc), vec!["Conversation cleared"]);
+    assert_eq!(person_prompts(&clear_doc), person_prompts(&baseline_clear_doc));
+    assert_eq!(agent_texts(&clear_doc), agent_texts(&baseline_clear_doc));
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &clear_input),
+        Some(ModelInfo {
+            model: "Haiku 5.5".to_owned(),
+            effort: None,
+        })
+    );
+    let expected_window_base =
+        clear_input.base_line + (clear_input.lines.len() - ReaderLimits::MAX_PARSED_LINES) as u64;
+    assert!(
+        clear_doc.blocks.iter().all(|b| b.id.line() >= expected_window_base),
+        "block IDs must reflect base_line + slice_start"
+    );
+
+    // 2. Claude `/compact` with styled redrawn banner, muted italic divider,
+    //    muted saved-path line, and styled `/compact` + `⎿ Compacted` echo beyond 2,000 lines.
+    let (_, compact_doc) = make_prefixed("claude-after-compact.txt");
+    let (_, baseline_compact_doc) = load_claude_fixture("claude-after-compact.txt");
+    assert_eq!(dividers(&compact_doc), vec!["Conversation compacted"]);
+    assert_eq!(person_prompts(&compact_doc), person_prompts(&baseline_compact_doc));
+    let compact_answers = agent_texts(&compact_doc);
+    let baseline_answers = agent_texts(&baseline_compact_doc);
+    assert!(
+        compact_answers.ends_with(&baseline_answers),
+        "post-prefix compacted answers must match baseline exactly"
+    );
+    assert!(
+        !compact_answers
+            .iter()
+            .any(|text| text.contains("Earlier messages are saved in") || text.contains("/compact")),
+        "saved-path line and /compact echo must stay stripped past MAX_PARSED_LINES"
+    );
+
+    // 3. Claude permission prompt with dim-styled description beyond 2,000 lines.
+    let (_, perm_doc) = make_prefixed("c27-claude-perm-bash-open.txt");
+    let (_, baseline_perm_doc) = load_claude_fixture("c27-claude-perm-bash-open.txt");
+    let perm = perm_doc
+        .permission_prompt
+        .as_ref()
+        .expect("long-input Bash permission prompt must be detected");
+    let baseline_perm = baseline_perm_doc
+        .permission_prompt
+        .as_ref()
+        .expect("baseline Bash permission prompt");
+    assert_eq!(perm.kind, PermissionPromptKind::Command);
+    assert_eq!(perm, baseline_perm);
 }
