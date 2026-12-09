@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::mpsc;
+use std::time::Instant;
 
 use egui::{Event, Key, Modifiers, RawInput};
 use horizon_core::dir_search::{Checkout, RemoteName};
@@ -305,6 +306,37 @@ fn enter_on_github_row_shows_confirm_with_default_destination() {
     let (_, texts) = run_frame(&ctx, &mut picker, Vec::new());
     assert!(texts.iter().any(|text| text == "Clone acme/billing-api"));
     assert!(texts.iter().any(|text| text == "/tmp/github/billing-api"));
+}
+
+#[test]
+fn a_typed_folder_name_is_a_folder_in_the_suggested_clone_folder() {
+    let repos = vec![sample_repo("acme/billing-api", None, false, false, false)];
+    let mut picker = picker_with_github(
+        Vec::new(),
+        Vec::new(),
+        Some(GhStatus::Ready),
+        Some(Ok(repos)),
+        PathBuf::from("/tmp/github"),
+    );
+    picker.set_query_for_test("billing");
+    let ctx = egui::Context::default();
+    let _ = run_frame(&ctx, &mut picker, Vec::new());
+    let _ = run_frame(&ctx, &mut picker, vec![key_press(Key::Enter)]);
+
+    let home = horizon_core::dir_search::expand_tilde("~");
+    for (typed, expected) in [
+        ("accesspad", PathBuf::from("/tmp/github/accesspad")),
+        ("team/accesspad", PathBuf::from("/tmp/github/team/accesspad")),
+        ("~/work/accesspad", home.join("work/accesspad")),
+        ("/srv/accesspad", PathBuf::from("/srv/accesspad")),
+    ] {
+        let controller = picker.clone_step.as_mut().expect("in confirm");
+        controller.set_destination_input_for_test(typed, Instant::now());
+        let CloneStep::Confirm { destination, .. } = controller.step() else {
+            panic!("expected Confirm after editing {typed:?}");
+        };
+        assert_eq!(destination, &expected, "typed {typed:?}");
+    }
 }
 
 #[test]

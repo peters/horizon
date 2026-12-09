@@ -127,6 +127,32 @@ fn only_the_job_that_made_the_destination_removes_it() {
 }
 
 #[test]
+fn a_job_makes_missing_parent_folders_and_removes_only_the_empty_ones_it_made() {
+    use crate::repo_clone::job::CreatedDestinationGuard;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let work = dir.path().join("work");
+    let destination = work.join("team").join("web");
+
+    let guard = CreatedDestinationGuard::capture(&destination).expect("job makes the parents");
+    assert!(destination.is_dir(), "the job makes the destination and both parents");
+    guard.cleanup_if_created();
+    assert!(!work.exists(), "cleanup removes the parents that the job made");
+
+    let keep = work.join("team").join("notes.txt");
+    let guard = CreatedDestinationGuard::capture(&destination).expect("job makes the parents again");
+    fs::write(&keep, "x").expect("another file in a made parent");
+    guard.cleanup_if_created();
+    assert!(!destination.exists(), "the destination goes");
+    assert!(keep.is_file(), "a parent that holds another file stays");
+
+    let blocked = dir.path().join("a-file");
+    fs::write(&blocked, "x").expect("file in the way");
+    assert!(CreatedDestinationGuard::capture(&blocked.join("sub").join("web")).is_err());
+    assert!(!blocked.join("sub").exists());
+}
+
+#[test]
 fn batch_mode_ssh_is_used_only_when_the_person_chose_no_ssh_command() {
     use std::ffi::OsString;
 
@@ -445,6 +471,28 @@ fn failure_removes_created_folder_but_never_removes_preexisting_folder() {
         other => panic!("expected Failed(Other), got {other:?}"),
     }
     assert!(!created_dest.exists(), "partial folder created by job must be removed");
+
+    // Case 1b: parent folders that the job made are removed with the destination.
+    let new_parent = temp.path().join("new-team");
+    let nested_dest = new_parent.join("deeper").join("web");
+    let fail_nested = write_executable_script(
+        temp.path(),
+        "fake-git-fail-nested",
+        "#!/bin/sh\necho 'fatal: network is unreachable' >&2\nexit 128\n",
+    );
+    let nested_job = CloneJob::start_with_options(
+        source.clone(),
+        nested_dest.clone(),
+        CloneJobOptions {
+            git_program: Some(fail_nested),
+            ..CloneJobOptions::default()
+        },
+    );
+    assert_eq!(
+        nested_job.recv_timeout(Duration::from_secs(5)).expect("event"),
+        CloneEvent::Failed(CloneError::Network)
+    );
+    assert!(!new_parent.exists(), "parent folders made by the job must be removed");
 
     // Case 2: pre-existing empty folder is NEVER removed on failure.
     let existing_dest = temp.path().join("existing-empty");

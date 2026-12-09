@@ -70,6 +70,9 @@ impl CloneStepController {
             #[cfg(test)]
             git_program_for_test,
         );
+        if let CloneStep::Confirm { destination, .. } = &step {
+            driver.set_base_folder_from_destination(destination);
+        }
         driver.run_effect(initial_effect, false, Instant::now());
         Self {
             step,
@@ -126,6 +129,7 @@ impl CloneStepController {
             return;
         }
         self.destination_input = new_dest.to_string_lossy().into_owned();
+        self.driver.set_base_folder_from_destination(&new_dest);
         if let Some(effect) = self.step.handle(CloneStepEvent::EditDestination(new_dest)) {
             self.driver.run_effect(effect, false, Instant::now());
         }

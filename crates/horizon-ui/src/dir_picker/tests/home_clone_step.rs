@@ -174,6 +174,52 @@ fn home_picker_clone_step_keeps_the_typed_folder_and_refuses_an_empty_field() {
 }
 
 #[test]
+fn home_picker_clone_step_resolves_a_typed_name_in_the_suggested_folder() {
+    let ctx = egui::Context::default();
+    let mut picker = new_home_picker();
+    let mut lister = SimpleHomeLister::with_demo_home();
+    let mut cloner = FakeHomeCloner::available();
+    cloner.push_search(Ok(RepoSearchListing {
+        rows: Vec::new(),
+        truncated: false,
+    }));
+    cloner.push_probe_ok("/home/demo/github/billing-api", SyncRepoCloneDestinationState::Free);
+    cloner.push_probe_ok("/home/demo/github/accesspad", SyncRepoCloneDestinationState::Free);
+    cloner.push_probe_ok(
+        "/home/demo/github/finter/accesspad",
+        SyncRepoCloneDestinationState::Free,
+    );
+
+    let t0 = Instant::now();
+    enter_pasted_clone_step(&ctx, &mut picker, &mut lister, &mut cloner, t0);
+    let mut now = t0 + Duration::from_millis(30);
+    let _ = run_frame(&ctx, &mut picker, &mut lister, &mut cloner, now, Vec::new());
+    assert_eq!(cloner.probe_calls.len(), 1, "the home suggests the first folder");
+
+    for (typed, sent) in [
+        ("accesspad", "/home/demo/github/accesspad"),
+        ("finter/accesspad", "/home/demo/github/finter/accesspad"),
+    ] {
+        picker
+            .home_browse
+            .as_mut()
+            .unwrap()
+            .clone_step_mut()
+            .unwrap()
+            .set_destination_input_for_test(typed, now);
+        now += DEST_CHECK_DEBOUNCE;
+        let _ = run_frame(&ctx, &mut picker, &mut lister, &mut cloner, now, Vec::new());
+        now += Duration::from_millis(10);
+        let _ = run_frame(&ctx, &mut picker, &mut lister, &mut cloner, now, Vec::new());
+        assert_eq!(
+            cloner.probe_calls.last().unwrap().destination.as_deref(),
+            Some(sent),
+            "typed {typed:?}"
+        );
+    }
+}
+
+#[test]
 fn home_picker_clone_start_progress_and_done_with_and_without_workspace_id() {
     for ws_id in [Some("ws-42".to_owned()), None] {
         let ctx = egui::Context::default();

@@ -15,9 +15,9 @@ use horizon_core::dir_search;
 use horizon_core::repo_clone::CloneJobOptions;
 use horizon_core::repo_clone::flow::{
     CloneEffect, CloneStepEvent, DestinationCheckState, HOME_CLONE_STILL_RUNNING_NOTICE, abbreviate_remote_home,
-    can_retry_clone_error, expand_remote_tilde, map_remote_clone_error, map_remote_destination_state,
-    map_remote_probe_error, map_remote_progress, remote_destination_state_reason, remote_refusal_can_retry,
-    remote_refusal_message, remote_workspace_name,
+    can_retry_clone_error, map_remote_clone_error, map_remote_destination_state, map_remote_probe_error,
+    map_remote_progress, remote_destination_state_reason, remote_refusal_can_retry, remote_refusal_message,
+    remote_workspace_name, resolve_destination_input,
 };
 use horizon_core::repo_clone::{
     CloneError, CloneEvent, CloneJob, CloneSource, DestinationError, DestinationState, check_destination,
@@ -49,6 +49,8 @@ pub(super) enum DriverPollUpdate {
 }
 
 pub(super) struct LocalCloneDriver {
+    /// Folder of the suggested destination. A typed name without `/` or `~` is a folder in it.
+    base_folder: Option<PathBuf>,
     pending_check: Option<(PathBuf, Instant)>,
     check_rx: Option<mpsc::Receiver<DestinationCheckResult>>,
     clone_job: Option<CloneJob>,
@@ -62,6 +64,9 @@ pub(super) struct LocalCloneDriver {
 pub(super) struct RemoteCloneDriver {
     node_id: String,
     known_home: Option<String>,
+    /// Folder of the destination that the home suggested. A typed name without `/` or `~` is a
+    /// folder in it, or in the home folder until the suggestion arrives.
+    base_folder: Option<PathBuf>,
     pending_probe: Option<(Option<String>, Instant)>,
     probe_handle: Option<HomeRepoProbeHandle>,
     probe_target: Option<PathBuf>,
@@ -91,6 +96,7 @@ impl CloneDriver {
         #[cfg(test)] git_program_for_test: Option<PathBuf>,
     ) -> Self {
         Self::Local(LocalCloneDriver {
+            base_folder: None,
             pending_check: None,
             check_rx: None,
             clone_job: None,
@@ -106,6 +112,7 @@ impl CloneDriver {
         Self::Remote(Box::new(RemoteCloneDriver {
             node_id,
             known_home,
+            base_folder: None,
             pending_probe: None,
             probe_handle: None,
             probe_target: None,
@@ -142,17 +149,35 @@ impl CloneDriver {
         }
     }
 
+    /// Remembers the folder of a suggested destination for [`Self::parse_destination_input`].
+    pub(super) fn set_base_folder_from_destination(&mut self, destination: &Path) {
+        let folder = destination
+            .parent()
+            .filter(|parent| parent.is_absolute())
+            .map(Path::to_path_buf);
+        match self {
+            Self::Local(local) => local.base_folder = folder,
+            Self::Remote(remote) => remote.base_folder = folder,
+        }
+    }
+
     pub(super) fn parse_destination_input(&self, raw: &str) -> PathBuf {
         match self {
-            Self::Local(_) => {
-                let trimmed = raw.trim();
-                if trimmed == "~" || trimmed.starts_with("~/") {
-                    dir_search::expand_tilde(trimmed)
-                } else {
-                    PathBuf::from(trimmed)
-                }
+            Self::Local(local) => {
+                let home = dir_search::expand_tilde("~");
+                let base = local.base_folder.as_deref().unwrap_or(&home);
+                resolve_destination_input(raw, base, Some(&home))
             }
-            Self::Remote(remote) => expand_remote_tilde(raw, remote.known_home.as_deref()),
+            Self::Remote(remote) => {
+                let home = remote
+                    .known_home
+                    .as_deref()
+                    .map(|home| home.trim_end_matches('/'))
+                    .filter(|home| home.starts_with('/'))
+                    .map(Path::new);
+                let base = remote.base_folder.as_deref().or(home).unwrap_or_else(|| Path::new(""));
+                resolve_destination_input(raw, base, home)
+            }
         }
     }
 
@@ -475,6 +500,10 @@ impl RemoteCloneDriver {
                         _ => PathBuf::from(&probe.destination),
                     };
                     if fill {
+                        self.base_folder = Path::new(&probe.destination)
+                            .parent()
+                            .filter(|parent| parent.is_absolute())
+                            .map(Path::to_path_buf);
                         let display = abbreviate_remote_home(&probe.destination, self.known_home.as_deref());
                         updates.push(DriverPollUpdate::FillDestinationInput(display));
                     }

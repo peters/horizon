@@ -16,8 +16,8 @@ Read `docs/architecture/repo-clone.md` for the guarantees and limits.
 - Accept only `https` and `ssh` transports and refuse leading `-`, control
   characters, `ext::`, `file:`, `fd::`, `..`, and empty segments.
 - For a destination, require an absolute path, a plain folder name, no `.git`
-  component in any letter case, and a parent that exists or is creatable one
-  level.
+  component in any letter case, and a parent that exists or has at most
+  `MAX_NEW_PARENT_FOLDERS` (8) missing folders below an existing directory.
 - Open `.git/config` only when both `.git` and `.git/config` are non-symlink
   directory and regular file entries, stop at 256 KiB, and parse the origin URL
   through `parse_clone_source`.
@@ -29,7 +29,9 @@ Read `docs/architecture/repo-clone.md` for the guarantees and limits.
   and process-group kills on every child process. Filter listed repositories
   locally in `match_repos` instead of spawning a process per keystroke.
 - Remove a partial clone folder only when this `CloneJob` created it and it
-  still resolves to that created path. Never remove a pre-existing folder.
+  still resolves to that created path. Remove a parent folder only when this
+  `CloneJob` created it and it is empty (`remove_dir`). Never remove a
+  pre-existing folder.
 - Strip control characters and terminal escape sequences from error text and
   repository metadata before returning them.
 - In the **New workspace** picker (`crates/horizon-ui/src/dir_picker/`), run

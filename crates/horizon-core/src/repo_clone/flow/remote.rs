@@ -1,8 +1,6 @@
 //! Pure, I/O-free model for the home-picker GITHUB section, pasted clone row,
 //! and remote clone-step text and state mappings.
 
-use std::path::PathBuf;
-
 use horizon_sync_protocol::{RepoCloneDestinationState, RepoCloneErrorKind, RepoClonePhase};
 
 use crate::sync::{RepoCloneProbeError, RepoCloneRefusalReason, RepoSearchError, RepoSearchRow};
@@ -167,22 +165,6 @@ pub fn abbreviate_remote_home(path: &str, known_home: Option<&str>) -> String {
         return format!("~{rest}");
     }
     path.to_owned()
-}
-
-/// Expands a leading `~` or `~/` against the home's `known_home`. Never reads
-/// the local `$HOME` environment variable.
-#[must_use]
-pub fn expand_remote_tilde(raw: &str, known_home: Option<&str>) -> PathBuf {
-    let trimmed = raw.trim();
-    if let Some(home) = known_home.map(|h| h.trim_end_matches('/')).filter(|h| !h.is_empty()) {
-        if trimmed == "~" {
-            return PathBuf::from(home);
-        }
-        if let Some(rest) = trimmed.strip_prefix("~/") {
-            return PathBuf::from(format!("{home}/{rest}"));
-        }
-    }
-    PathBuf::from(trimmed)
 }
 
 /// Maps a wire [`RepoCloneDestinationState`] into the shared

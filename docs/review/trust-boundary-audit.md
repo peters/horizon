@@ -399,8 +399,8 @@ guarantee that the code gives, and what the code does not guarantee.
     within `MAX_SOURCE_INPUT_LEN` (`512`), `MAX_HOST_LEN` (`253`),
     `MAX_OWNER_LEN` (`100`), and `MAX_REPO_LEN` (`100`), and rebuild URLs from
     validated parts; `check_destination` requires an absolute path, a plain
-    folder name, no `.git` component in any letter case, and a parent that exists or is creatable
-    one level, treats symlinks as `Occupied`, and reads `.git/config` only as a
+    folder name, no `.git` component in any letter case, and a parent that exists or has at most
+    `MAX_NEW_PARENT_FOLDERS` (8) missing folders below an existing directory, treats symlinks as `Occupied`, and reads `.git/config` only as a
     non-symlink regular file up to 256 KiB; `GhClient` runs `gh auth status`
     and `gh api --method GET user/repos` (`per_page=100`, `sort=pushed`,
     `affiliation=owner,collaborator,organization_member`, pages 1 to 3,
