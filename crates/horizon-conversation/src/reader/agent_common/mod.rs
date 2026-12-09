@@ -6,7 +6,7 @@ pub(crate) mod tail;
 use std::collections::BTreeMap;
 
 use crate::reader::common::{
-    ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, has_ellipsis_word, is_border, parse_status, trim_spaces,
+    ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, has_ellipsis_word, parse_status, trim_spaces,
     truncate_argument, update_fence,
 };
 use crate::reader::input::{
@@ -354,29 +354,9 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
     }
 }
 
-/// Return the index of the last unindented non-empty, non-border line in `plain_slice[..body_end]`.
-#[must_use]
-pub(crate) fn last_unindented_body_line(plain_slice: &[String], body_end: usize) -> Option<usize> {
-    plain_slice
-        .get(..body_end)?
-        .iter()
-        .rposition(|line| !line.is_empty() && !is_border(line) && !line.starts_with(' '))
-}
-
 /// Parse a transient activity status line across agent formats.
 #[must_use]
 pub(crate) fn parse_agent_status(plain: &str) -> Option<RawStatus> {
-    parse_agent_status_line(plain, None, true)
-}
-
-/// Parse a transient activity status line with optional terminal cell styles
-/// and live-tail position context.
-#[must_use]
-pub(crate) fn parse_agent_status_line(
-    plain: &str,
-    terminal_line: Option<&TerminalLine>,
-    at_live_tail: bool,
-) -> Option<RawStatus> {
     if let Some((symbol, text)) = parse_status(plain) {
         return Some(RawStatus {
             symbol,
@@ -396,12 +376,7 @@ pub(crate) fn parse_agent_status_line(
             .iter()
             .any(|prefix| t.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix)));
     let prefix_window = &t.as_bytes()[..t.len().min(256)];
-    let matches_interrupt_status = if matches!(first, '•' | '●') {
-        at_live_tail && is_bullet_parenthesized_status(t, first, indent, terminal_line)
-    } else {
-        (is_spinner_or_bullet || is_status_word) && contains_ascii_icase(prefix_window, b"esc to interrupt")
-    };
-    if matches_interrupt_status {
+    if (is_spinner_or_bullet || is_status_word) && contains_ascii_icase(prefix_window, b"esc to interrupt") {
         if is_spinner_or_bullet {
             let text = trim_spaces(&t[first.len_utf8()..]);
             if !text.is_empty() {
@@ -427,54 +402,6 @@ pub(crate) fn parse_agent_status_line(
         }
     }
     None
-}
-
-fn is_bullet_parenthesized_status(
-    trimmed: &str,
-    bullet: char,
-    indent: usize,
-    terminal_line: Option<&TerminalLine>,
-) -> bool {
-    if terminal_line.is_some_and(|line| has_dim_default_bullet(line, indent, bullet)) {
-        return false;
-    }
-    let after_bullet = trim_spaces(&trimmed[bullet.len_utf8()..]);
-    let Some((label, after_open)) = after_bullet.rsplit_once('(') else {
-        return false;
-    };
-    let Some((inside, after_close)) = after_open.split_once(')') else {
-        return false;
-    };
-    if trim_spaces(label).is_empty() {
-        return false;
-    }
-    let after_close = trim_spaces(after_close);
-    if !after_close.is_empty()
-        && (after_close.split_whitespace().count() > 1 || after_close.chars().any(|c| matches!(c, '.' | '!' | '?')))
-    {
-        return false;
-    }
-    inside
-        .split(['•', '·'])
-        .any(|segment| trim_spaces(segment).eq_ignore_ascii_case("esc to interrupt"))
-}
-
-fn has_dim_default_bullet(line: &TerminalLine, indent: usize, bullet: char) -> bool {
-    if !line.has_ansi() {
-        return false;
-    }
-    let bullet_start = indent;
-    let bullet_end = indent + bullet.len_utf8();
-    let mut saw_bullet_run = false;
-    for run in &line.runs {
-        if run.end > bullet_start && run.start < bullet_end {
-            if !run.attributes.contains(CellAttributes::DIM) || run.fg != TerminalColor::DefaultForeground {
-                return false;
-            }
-            saw_bullet_run = true;
-        }
-    }
-    saw_bullet_run
 }
 
 fn contains_ascii_icase(haystack: &[u8], needle: &[u8]) -> bool {

@@ -4,8 +4,7 @@
 use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::{
     AGENT_TOOL_VERBS, MARKER_SEARCH_WINDOW, MAX_RAIL_INDENT, TranscriptBuilder, drop_agent_tail, full_row_band_bg,
-    has_bold_text, is_agent_empty_prompt, is_heavy_rail, last_unindented_body_line, parse_agent_status,
-    parse_agent_status_line, parse_result_hook, split_verb_arg,
+    has_bold_text, is_agent_empty_prompt, is_heavy_rail, parse_agent_status, parse_result_hook, split_verb_arg,
 };
 use crate::reader::claude::is_known_tool_name;
 use crate::reader::common::{
@@ -121,7 +120,6 @@ struct LineFormatState<'a, 'b> {
     person_is_bold: bool,
     person_ended_sentence: bool,
     tool_has_rail: bool,
-    last_unindented_line: Option<usize>,
 }
 
 impl<'a, 'b> LineFormatState<'a, 'b> {
@@ -130,7 +128,6 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         window_base: u64,
         colors: &'a LayoutColors,
         on_answer: Option<&'b mut dyn FnMut(AnswerLine)>,
-        last_unindented_line: Option<usize>,
     ) -> Self {
         Self {
             kind,
@@ -140,7 +137,6 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             person_is_bold: false,
             person_ended_sentence: false,
             tool_has_rail: false,
-            last_unindented_line,
         }
     }
 
@@ -179,8 +175,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             }
             return;
         }
-        let at_live_tail = self.last_unindented_line.is_none_or(|last| idx >= last);
-        if let Some(status) = parse_agent_status_line(plain, Some(terminal_line), at_live_tail) {
+        if let Some(status) = parse_agent_status(plain) {
             self.builder.flush();
             self.builder.latest_status = Some(status);
             self.tool_has_rail = false;
@@ -319,7 +314,6 @@ fn parse_line_format(
     colors: &LayoutColors,
     on_answer: Option<&mut dyn FnMut(AnswerLine)>,
 ) -> RawDocument {
-    let last_unindented_line = last_unindented_body_line(plain_slice, body_end);
     let search_start = body_end.saturating_sub(MARKER_SEARCH_WINDOW);
     let has_marker = (search_start..body_end).any(|idx| {
         parse_line_person(
@@ -340,13 +334,7 @@ fn parse_line_format(
                 kind,
             )
             .is_some()
-            || (kind == AgentKind::Codex
-                && parse_agent_status_line(
-                    &plain_slice[idx],
-                    Some(&terminal_slice[idx]),
-                    last_unindented_line.is_none_or(|last| idx >= last),
-                )
-                .is_some())
+            || (kind == AgentKind::Codex && parse_agent_status(&plain_slice[idx]).is_some())
     });
     if !has_marker {
         return RawDocument::no_conversation_form();
@@ -370,7 +358,7 @@ fn parse_line_format(
         }
     });
 
-    let mut state = LineFormatState::new(kind, window_base, colors, on_answer, last_unindented_line);
+    let mut state = LineFormatState::new(kind, window_base, colors, on_answer);
     for idx in body_start..body_end {
         state.process_line(terminal_slice, plain_slice, body_end, idx);
     }
@@ -770,3 +758,6 @@ fn is_codex_styled_tool_header(line: &TerminalLine, verb: &str, arg: &str) -> bo
     }
     bullet_colored_non_dim && verb_covered_default_bold && arg_has_color
 }
+
+#[cfg(test)]
+mod tests;
