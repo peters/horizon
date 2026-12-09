@@ -272,6 +272,30 @@ fn sync_repo_clone_client_clone_coalesces_progress_bounds_one_active_and_cancels
 }
 
 #[test]
+fn sync_repo_clone_client_keeps_an_unsent_cancel_across_a_disconnect() {
+    let mut state = SubscriberRepoCloneState::default();
+    let now = Instant::now();
+    let (job, _) = state.start_clone("node-a", sample_clone_request("/home/user/github/live"), None);
+    assert!(matches!(
+        state.take_outbound(now).0,
+        Some(EnvelopePayload::RepoCloneStart(_))
+    ));
+
+    // The cancel is queued, and the connection drops before it goes out.
+    job.cancel();
+    let _ = state.cancel_clone(job.node_id(), job.request_id());
+    let _ = state.on_disconnected();
+    let _ = state.on_connected();
+
+    let Some(EnvelopePayload::RepoCloneCancel(cancel)) = state.take_outbound(now).0 else {
+        panic!("the cancel must go out after the reconnect");
+    };
+    assert_eq!(cancel.request_id, job.request_id());
+    assert_eq!(cancel.node_id, "node-a");
+    assert!(state.take_outbound(now).0.is_none());
+}
+
+#[test]
 fn sync_repo_clone_client_disconnect_keeps_clone_emits_connection_lost_once_and_sets_needs_probe() {
     let mut state = SubscriberRepoCloneState::default();
     let now = Instant::now();

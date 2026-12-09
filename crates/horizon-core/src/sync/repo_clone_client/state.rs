@@ -534,9 +534,12 @@ impl SubscriberRepoCloneState {
         self.probes.fail_all(RepoCloneProbeError::HomeOffline, &mut wakes);
 
         let mut unsent_starts = Vec::new();
+        let mut unsent_cancels = Vec::new();
         for payload in self.pending_clone_send.drain(..) {
-            if let EnvelopePayload::RepoCloneStart(start) = payload {
-                unsent_starts.push((start.node_id, start.request_id));
+            match payload {
+                EnvelopePayload::RepoCloneStart(start) => unsent_starts.push((start.node_id, start.request_id)),
+                EnvelopePayload::RepoCloneCancel(cancel) => unsent_cancels.push(cancel),
+                _ => {}
             }
         }
         for (node_id, req_id) in unsent_starts {
@@ -552,6 +555,17 @@ impl SubscriberRepoCloneState {
                 }) {
                     wakes.push(w);
                 }
+            }
+        }
+        // The clone still runs on the home, so a cancel that did not go out is sent after the reconnect.
+        for cancel in unsent_cancels {
+            if self
+                .clones
+                .iter()
+                .any(|c| c.node_id == cancel.node_id && c.request_id == cancel.request_id)
+            {
+                self.pending_clone_send
+                    .push_back(EnvelopePayload::RepoCloneCancel(cancel));
             }
         }
         for job in &mut self.clones {
