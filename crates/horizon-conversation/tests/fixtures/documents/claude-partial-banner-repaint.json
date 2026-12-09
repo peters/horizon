@@ -1,0 +1,233 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 30,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T1_ALPHA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 32,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T1_ALPHA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 36,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T2_BRAVO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 38,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T2_BRAVO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 42,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T3_CHARLIE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 44,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T3_CHARLIE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 48,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T4_DELTA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 50,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T4_DELTA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 54,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T5_ECHO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 56,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T5_ECHO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 63,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T6_FOXTROT",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 65,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T6_FOXTROT",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 69,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T7_GOLF",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 71,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T7_GOLF",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": {
+    "text": "Crunched for 1s · done 12:51 PM"
+  },
+  "revision": 1
+}

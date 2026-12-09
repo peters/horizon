@@ -1,0 +1,226 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 12,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T1_ALPHA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 14,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T1_ALPHA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 18,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T2_BRAVO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "●PT2_BRAVO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 24,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T3_CHARLIE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 26,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T3_CHARLIE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 30,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T4_DELTA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 32,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T4_DELTA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 36,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T5_ECHO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 38,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T5_ECHO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 45,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T6_FOXTROT",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 47,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T6_FOXTROT",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 51,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T7_GOLF",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 53,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T7_GOLF",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": {
+    "text": "Cooked for 1s · done 10:32 AM"
+  },
+  "revision": 1
+}

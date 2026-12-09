@@ -1,13 +1,18 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    ConversationDelta, ConversationFallback, ConversationFallbackReason, ConversationFull, ConversationResync,
-    ConversationSubscribe, ConversationUnsubscribe, EnvelopePayload, MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE,
-    PanelRef, conversation_usable_on_connection, validate_sync_id,
+    ConversationDelta, ConversationFallback, ConversationFallbackReason, ConversationFull, ConversationPictureChunk,
+    ConversationResync, ConversationSubscribe, ConversationUnsubscribe, EnvelopePayload,
+    MAX_CONVERSATION_SUBSCRIPTIONS_PER_DEVICE, PanelRef, conversation_usable_on_connection, validate_sync_id,
 };
 
+use super::conversation_pictures::{
+    ConversationPictureDelivery, ConversationPictureFetchRequest, ConversationPictureSubState,
+};
 use super::{PanelKey, SubRun, SyncSubscriber, send_payload};
+use crate::panel::conversation::RepaintHook;
 use crate::sync::conversation::{DeltaApplyOutcome, RemoteConversationSnapshot, RemoteConversationState};
 
 /// Initial backoff before retrying an unanswered `ConversationResync` for a panel.
@@ -56,6 +61,7 @@ pub(super) struct ConversationSubState {
     resync_order: VecDeque<PanelKey>,
     /// Per-panel in-flight resync backoff tracker so each gap asks ONCE and waits.
     in_flight_resyncs: HashMap<PanelKey, ResyncWaitState>,
+    pictures: ConversationPictureSubState,
 }
 
 impl ConversationSubState {
@@ -63,29 +69,66 @@ impl ConversationSubState {
         self.hub_supported
     }
 
+    pub(super) fn pictures_supported(&self) -> bool {
+        self.pictures.supported()
+    }
+
+    pub(super) fn pictures_session_epoch(&self) -> u64 {
+        self.pictures.session_epoch()
+    }
+
+    pub(super) fn request_picture(
+        &mut self,
+        req: ConversationPictureFetchRequest,
+        correlation_id: u64,
+        reply_tx: Sender<ConversationPictureDelivery>,
+        wake: Option<RepaintHook>,
+        now: Instant,
+    ) -> Option<u64> {
+        self.pictures.request(req, correlation_id, reply_tx, wake, now)
+    }
+
+    pub(super) fn cancel_picture(&mut self, request_id: u64) -> bool {
+        self.pictures.cancel(request_id)
+    }
+
+    pub(super) fn apply_picture_chunk(&mut self, chunk: &ConversationPictureChunk) {
+        self.pictures.apply_chunk(chunk);
+    }
+
     pub(super) fn has_pending_outbound(&self, now: Instant) -> bool {
-        self.hub_supported
+        (self.hub_supported
             && (self.dirty
                 || !self.resync_order.is_empty()
                 || self
                     .in_flight_resyncs
                     .values()
-                    .any(|w| w.attempts < CONVERSATION_RESYNC_MAX_RETRIES && now >= w.next_retry_at))
+                    .any(|w| w.attempts < CONVERSATION_RESYNC_MAX_RETRIES && now >= w.next_retry_at)))
+            || self.pictures.has_pending_work(now)
     }
 
     pub(super) fn next_resync_wait(&self, now: Instant) -> Option<Duration> {
-        if !self.hub_supported {
-            return None;
+        let resync_wait = if self.hub_supported {
+            self.in_flight_resyncs
+                .values()
+                .filter(|w| w.attempts < CONVERSATION_RESYNC_MAX_RETRIES)
+                .map(|w| w.next_retry_at.saturating_duration_since(now))
+                .min()
+        } else {
+            None
+        };
+        let pic_wait = self.pictures.next_timeout_wait(now);
+        match (resync_wait, pic_wait) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
         }
-        self.in_flight_resyncs
-            .values()
-            .filter(|w| w.attempts < CONVERSATION_RESYNC_MAX_RETRIES)
-            .map(|w| w.next_retry_at.saturating_duration_since(now))
-            .min()
     }
 
     pub(super) fn connected(&mut self, local_enabled: bool, caps: &[String], store_changed: bool) {
         self.hub_supported = conversation_usable_on_connection(local_enabled, caps);
+        self.pictures.connected(local_enabled, caps);
         self.sent.clear();
         self.clear_pending_resyncs();
         if store_changed {
@@ -100,6 +143,7 @@ impl ConversationSubState {
 
     pub(super) fn disconnected(&mut self) {
         self.hub_supported = false;
+        self.pictures.disconnected();
         self.sent.clear();
         self.clear_pending_resyncs();
         for state in self.states.values_mut() {
@@ -112,6 +156,12 @@ impl ConversationSubState {
             return false;
         }
         let wanted: HashSet<PanelKey> = clean.iter().map(|r| (r.node_id.clone(), r.panel_id.clone())).collect();
+        for r in &self.desired {
+            let key = (r.node_id.clone(), r.panel_id.clone());
+            if !wanted.contains(&key) {
+                self.pictures.on_panel_unsubscribed(&key.0, &key.1);
+            }
+        }
         self.states.retain(|k, _| wanted.contains(k));
         self.pending_resyncs.retain(|k, _| wanted.contains(k));
         self.resync_order.retain(|k| wanted.contains(k));
@@ -138,6 +188,7 @@ impl ConversationSubState {
             for key in removed {
                 self.sent.remove(&key);
                 self.clear_panel_resync(&key);
+                self.pictures.on_panel_unsubscribed(&key.0, &key.1);
                 out.push(EnvelopePayload::ConversationUnsubscribe(ConversationUnsubscribe {
                     node_id: key.0,
                     panel_id: key.1,
@@ -172,6 +223,8 @@ impl ConversationSubState {
                 }));
             }
         }
+        self.pictures.expire_timed_out(now);
+        out.extend(self.pictures.take_outbound());
         out
     }
 
@@ -253,8 +306,15 @@ impl ConversationSubState {
             return;
         }
         let entry = self.states.entry(key.clone()).or_default();
+        let prev_epoch = entry.stream_epoch();
         match entry.apply_full(msg) {
-            Ok(true) => self.clear_panel_resync(&key),
+            Ok(true) => {
+                let new_epoch = entry.stream_epoch();
+                if new_epoch != prev_epoch {
+                    self.pictures.on_panel_epoch_changed(&key.0, &key.1, new_epoch);
+                }
+                self.clear_panel_resync(&key);
+            }
             Ok(false) => {}
             Err(_) => {
                 self.queue_resync(key, 0, 0, now);
@@ -268,6 +328,7 @@ impl ConversationSubState {
             return;
         }
         let entry = self.states.entry(key.clone()).or_default();
+        let prev_epoch = entry.stream_epoch();
         match entry.apply_delta(msg) {
             Ok(DeltaApplyOutcome::NeedsResync {
                 stream_epoch,
@@ -278,7 +339,13 @@ impl ConversationSubState {
             Err(_) => {
                 self.queue_resync(key, 0, 0, now);
             }
-            Ok(DeltaApplyOutcome::Applied) => self.clear_panel_resync(&key),
+            Ok(DeltaApplyOutcome::Applied) => {
+                let new_epoch = entry.stream_epoch();
+                if new_epoch != prev_epoch {
+                    self.pictures.on_panel_epoch_changed(&key.0, &key.1, new_epoch);
+                }
+                self.clear_panel_resync(&key);
+            }
             Ok(DeltaApplyOutcome::Duplicate) => {}
         }
     }
@@ -291,6 +358,7 @@ impl ConversationSubState {
         let reason =
             ConversationFallbackReason::try_from(msg.reason).unwrap_or(ConversationFallbackReason::Unavailable);
         self.states.entry(key.clone()).or_default().apply_fallback(reason);
+        self.pictures.on_panel_fallback(&key.0, &key.1);
         self.clear_panel_resync(&key);
     }
 
@@ -360,6 +428,11 @@ pub(super) fn apply_conversation_delta(ctx: &mut SubRun<'_>, msg: ConversationDe
 
 pub(super) fn apply_conversation_fallback(ctx: &mut SubRun<'_>, msg: &ConversationFallback) -> bool {
     ctx.2.lock().conversation.apply_fallback(msg);
+    true
+}
+
+pub(super) fn apply_conversation_picture_chunk(ctx: &mut SubRun<'_>, msg: &ConversationPictureChunk) -> bool {
+    ctx.2.lock().conversation.apply_picture_chunk(msg);
     true
 }
 

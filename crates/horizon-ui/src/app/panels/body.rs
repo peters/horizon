@@ -73,6 +73,7 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) repaint_hook: &'a RepaintHook,
     pub(super) pending_actions: &'a mut Option<PendingComposerFrameActions>,
     pub(super) frame_index: u64,
+    pub(super) remote_sync: Option<(&'a horizon_core::sync::SyncSubscriber, &'a str, &'a str)>,
 }
 
 fn show_sync_placeholder_body(ui: &mut egui::Ui, panel_name: &str, placeholder: &horizon_core::SyncPlaceholderState) {
@@ -157,6 +158,7 @@ pub(super) fn show_panel_body_contents(
                     conv.embed_opener,
                     conv.repaint_hook,
                     conv.frame_index,
+                    conv.remote_sync,
                     body_context.terminal_scrollbar_bottom_clearance,
                     body_context.terminal_resize_locked,
                     terminal_keyboard_context(&mut body_context),
@@ -351,6 +353,8 @@ impl HorizonApp {
                             let conversation_image_caches = &mut self.panel_render_caches.conversation_image_caches;
                             let conversation_image_worker = &self.conversation_image_worker;
                             let conversation_embed_opener = &self.conversation_embed_opener;
+                            let remote_sync_key = self.sync.remote_panel_key(panel_id);
+                            let remote_sync_sub = self.sync.subscriber();
                             let conversation = conversation_repaint.as_ref().and_then(|repaint_hook| {
                                 (panel.effective_view(true) == PanelView::Conversation).then(|| {
                                     ConversationBodyContext {
@@ -372,6 +376,9 @@ impl HorizonApp {
                                         repaint_hook,
                                         pending_actions: &mut pending_composer_actions,
                                         frame_index: conversation_frame_index,
+                                        remote_sync: remote_sync_sub
+                                            .zip(remote_sync_key.as_ref())
+                                            .map(|(sub, key)| (sub, key.0.as_str(), key.1.as_str())),
                                     }
                                 })
                             });
