@@ -1,0 +1,719 @@
+{
+  "blocks": [
+    {
+      "id": 16,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply concisely with: a sentence with "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "bold"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 2,
+                  "text": "italic"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", inline "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "tide_cm"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", and link "
+                },
+                {
+                  "linkURI": "https://example.com/tides",
+                  "style": 0,
+                  "text": "tide guide"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " ("
+                },
+                {
+                  "linkURI": "https://example.com/tides",
+                  "style": 0,
+                  "text": "https://example.com/tides"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "); a 2-item bullet list; a 12-item numbered list (1 to 12, 2-word tide pool items); a 2-column 2-row table of zones and depths; and a 4-line python code block with one 120-char line."
+                }
+              ]
+            }
+          ],
+          "text": "Reply concisely with: a sentence with bold, italic, inline tide_cm, and link tide guide (https://example.com/tides); a 2-item bullet list; a 12-item numbered list (1 to 12, 2-word tide pool items); a 2-column 2-row table of zones and depths; and a 4-line python code block with one 120-char line."
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Check the "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "low tide"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " forecast, record "
+                },
+                {
+                  "linkURI": null,
+                  "style": 2,
+                  "text": "water depth"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " as "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "tide_cm"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", and consult the "
+                },
+                {
+                  "linkURI": "https://example.com/tides",
+                  "style": 0,
+                  "text": "tide guide"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " ("
+                },
+                {
+                  "linkURI": "https://example.com/tides",
+                  "style": 0,
+                  "text": "https://example.com/tides"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ")."
+                }
+              ]
+            }
+          ],
+          "text": "Check the low tide forecast, record water depth as tide_cm, and consult the tide guide (https://example.com/tides)."
+        },
+        {
+          "rows": [
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Step on bare rock."
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Leave animals in place."
+                }
+              ]
+            }
+          ],
+          "text": "• Step on bare rock.\n• Leave animals in place."
+        },
+        {
+          "rows": [
+            {
+              "marker": "1.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Sea star"
+                }
+              ]
+            },
+            {
+              "marker": "2.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Hermit crab"
+                }
+              ]
+            },
+            {
+              "marker": "3.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Sea anemone"
+                }
+              ]
+            },
+            {
+              "marker": "4.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Rock barnacle"
+                }
+              ]
+            },
+            {
+              "marker": "5.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Blue mussel"
+                }
+              ]
+            },
+            {
+              "marker": "6.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Shore crab"
+                }
+              ]
+            },
+            {
+              "marker": "7.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Sea lettuce"
+                }
+              ]
+            },
+            {
+              "marker": "8.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Purple urchin"
+                }
+              ]
+            },
+            {
+              "marker": "9.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Chiton shell"
+                }
+              ]
+            },
+            {
+              "marker": "10.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Snail eggs"
+                }
+              ]
+            },
+            {
+              "marker": "11.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Sculpin fry"
+                }
+              ]
+            },
+            {
+              "marker": "12.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Kelp blade"
+                }
+              ]
+            }
+          ],
+          "text": "1. Sea star\n2. Hermit crab\n3. Sea anemone\n4. Rock barnacle\n5. Blue mussel\n6. Shore crab\n7. Sea lettuce\n8. Purple urchin\n9. Chiton shell\n10. Snail eggs\n11. Sculpin fry\n12. Kelp blade"
+        },
+        {
+          "rows": null,
+          "text": "| Zone | Example depth |\n|---|\n| Upper intertidal | 5 cm |\n|---|\n| Lower intertidal | 20 cm |"
+        },
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "# Depths:  123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789"
+                }
+              ]
+            }
+          ],
+          "text": "# Depths:  123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789"
+        },
+        {
+          "rows": null,
+          "text": "⁣upper_cm = 5\n⁣lower_cm = 20\n⁣print(upper_cm, lower_cm)"
+        }
+      ]
+    },
+    {
+      "id": 52,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Read README.md and run ls -la in this directory, then summarize in one sentence."
+                }
+              ]
+            }
+          ],
+          "text": "Read README.md and run ls -la in this directory, then summarize in one sentence."
+        }
+      ]
+    },
+    {
+      "id": 55,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "I’ll read the README and list the directory, then summarize both in one sentence."
+                }
+              ]
+            }
+          ],
+          "text": "I’ll read the README and list the directory, then summarize both in one sentence."
+        },
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "✔ "
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "You "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "approved"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " codex to run cat README.md && ls -la"
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": " this time"
+                }
+              ]
+            }
+          ],
+          "text": "✔ You approved codex to run cat README.md && ls -la this time"
+        }
+      ]
+    },
+    {
+      "argument": "",
+      "id": 59,
+      "kind": "tool",
+      "name": "Explored",
+      "preview": ""
+    },
+    {
+      "id": 60,
+      "kind": "result",
+      "plainLines": [
+        "List ls -la (exit 1)",
+        "Read README.md (exit 1)",
+        "Read README.md",
+        "List ls -la"
+      ],
+      "rawLines": [
+        "\u001b[2m\u001b[0m\u001b[38;2;99;168;248mList\u001b[39m ls -la\u001b[38;5;1m (exit 1)\u001b[39m",
+        "\u001b[38;2;99;168;248mRead\u001b[39m README.md\u001b[38;5;1m (exit 1)\u001b[39m",
+        "\u001b[38;2;99;168;248mRead\u001b[39m README.md",
+        "\u001b[38;2;99;168;248mList\u001b[39m ls -la"
+      ]
+    },
+    {
+      "id": 65,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Tide Pool Explorer is a small synthetic project that lists organisms found in high, mid, and low tidal zones, and its directory contains "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "README.md"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "notes.txt"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "sample.png"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", and "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "src/"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "."
+                }
+              ]
+            }
+          ],
+          "text": "Tide Pool Explorer is a small synthetic project that lists organisms found in high, mid, and low tidal zones, and its directory contains README.md, notes.txt, sample.png, and src/."
+        }
+      ]
+    },
+    {
+      "id": 71,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Run cp sample.png tide_chart.png and append - Station C to notes.txt, then mention both sample.png and tide_chart.png."
+                }
+              ]
+            }
+          ],
+          "text": "Run cp sample.png tide_chart.png and append - Station C to notes.txt, then mention both sample.png and tide_chart.png."
+        }
+      ]
+    },
+    {
+      "id": 74,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "I’ll copy the image and append the station entry to "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "notes.txt"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "."
+                }
+              ]
+            }
+          ],
+          "text": "I’ll copy the image and append the station entry to notes.txt."
+        },
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "✔ "
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "You "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "approved"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " codex to run cp sample.png tide_chart.png && printf '%s\\n' '- Station C' >> notes.txt && c..."
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": " this time"
+                }
+              ]
+            }
+          ],
+          "text": "✔ You approved codex to run cp sample.png tide_chart.png && printf '%s\\n' '- Station C' >> notes.txt && c... this time"
+        }
+      ]
+    },
+    {
+      "argument": "cp sample.png tide_chart.png && printf '%s\\n' '- Station C' >> notes.txt && cmp sample.png tide_chart.png && tail -n 2 notes.txt",
+      "id": 78,
+      "kind": "tool",
+      "name": "Ran",
+      "preview": "cp sample.png tide_chart.png && printf '%s\\n' '- Station C' …"
+    },
+    {
+      "id": 79,
+      "kind": "result",
+      "plainLines": [
+        "- Station B: north cove, kelp bed",
+        "- Station C"
+      ],
+      "rawLines": [
+        "\u001b[2m- Station B: north cove, kelp bed\u001b[0m",
+        "\u001b[2m- Station C\u001b[0m"
+      ]
+    },
+    {
+      "id": 82,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Copied "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "sample.png"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " to "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "tide_chart.png"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", verified the files are identical, and appended "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "- Station C"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " to "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "notes.txt"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "."
+                }
+              ]
+            }
+          ],
+          "text": "Copied sample.png to tide_chart.png, verified the files are identical, and appended - Station C to notes.txt."
+        }
+      ]
+    },
+    {
+      "id": 86,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Model changed to gpt-6-luna low"
+                }
+              ]
+            }
+          ],
+          "text": "Model changed to gpt-6-luna low"
+        }
+      ]
+    },
+    {
+      "id": 89,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Write a detailed 50-line essay about intertidal barnacles."
+                }
+              ]
+            }
+          ],
+          "text": "Write a detailed 50-line essay about intertidal barnacles."
+        }
+      ]
+    },
+    {
+      "id": 92,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "Conversation interrupted - use /feedback if something went wrong"
+                }
+              ]
+            }
+          ],
+          "text": "Conversation interrupted - use /feedback if something went wrong"
+        }
+      ]
+    }
+  ],
+  "hasConversationForm": true,
+  "status": null
+}
