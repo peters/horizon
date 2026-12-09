@@ -469,9 +469,26 @@ until validated.
   when a permission prompt opens before the delayed `\r` fires), the remaining
   steps are dropped with a visible inline reason and the snapshotted
   `ComposerDraft` (text and attachments) is restored so typed text is never
-  lost silently. Stop, forwarded keys, question-card actions, and
-  permission-card answers emit only the fixed bytes permitted by that state and
-  card form.
+  lost silently. `derive_agent_state_with_status` derives
+  `PanelAgentState::Working` from three sources: a position-verified live
+  status row directly above the input box, a live `esc to interrupt` footer
+  below the input box with no spinner row, or panel `AgentStatus::Working`
+  when no higher-precedence state (`Exited`, `AlternateScreen`,
+  `PermissionOpen`, `OverlayOpen`, or `QuestionOpen`) or completed turn summary
+  is active. `AgentStatus::Idle` does not promote `WaitingForInput` to
+  `Working`, and `detect_agent_status_from_bottom_lines` stops before completed
+  turn markers. While `Working`, clicking **Stop** or pressing plain `Esc`
+  (with or without a draft) emits `ComposerAction::Interrupt`, keeps the draft,
+  and is guarded by `StopEpisodeGuard`: at most one interrupt byte sequence
+  (`\x1b`, or `\x03` for Grok) is written per working episode (repeated Stop
+  clicks or `Esc` presses in the same episode write zero bytes until a new
+  working episode starts), and if the panel stays quiet (`AgentStatus::Idle`)
+  with unchanged active status for `STOP_FALLBACK_RELEASE_AFTER` (2 s) after
+  Stop, the composer falls back to `WaitingForInput` (**Send**) so a wrong
+  working state cannot lock out sends forever. While `Idle` with a draft, plain
+  `Esc` writes zero bytes. Stop, forwarded keys, question-card
+  actions, and permission-card answers emit only the fixed bytes permitted by
+  that state and card form.
 - **Permission prompt display and unknown-prompt safety net.** Terminal text
   inside a permission prompt (command, environment, agent description, diff,
   structured fields, plan Markdown, path, title, option labels) is untrusted
