@@ -949,6 +949,11 @@ fn offscreen_other_workspace_claude_keeps_working_while_streaming_and_clears_aft
     // 2. Esc during streamed prose clears off-screen Alpha from Working -> Idle.
     std::fs::write(&gate_stream_esc, b"1").expect("gate_stream_esc");
     wait_offscreen_attention(&mut app, &ctx, claude, &local, Attention::Idle, "stream esc cleared");
+    assert_eq!(
+        app.board.panel(claude).expect("panel").conversation().input_field(),
+        &horizon_conversation::AgentInputField::Empty,
+        "off-screen background worker must also compute the agent input field"
+    );
 
     // 3. Esc on Bash tool clears off-screen Alpha from Working -> Idle.
     send_hook("p2", "UserPromptSubmit", None, None, 2_000);
@@ -962,7 +967,15 @@ fn offscreen_other_workspace_claude_keeps_working_while_streaming_and_clears_aft
     send_hook("p3", "PreToolUse", Some("AskUserQuestion"), Some("q1"), 3_010);
     wait_offscreen_attention(&mut app, &ctx, claude, &local, Attention::NeedsYou, "turn 3 blocked");
     std::fs::write(&gate_q_open, b"1").expect("gate_q_open");
-    let q_deadline = Instant::now() + PATIENCE;
+    wait_offscreen_question_open(&mut app, &ctx, claude);
+    assert_eq!(app.panel_attention(&local), Attention::NeedsYou);
+    std::fs::write(&gate_q_esc, b"1").expect("gate_q_esc");
+    wait_offscreen_attention(&mut app, &ctx, claude, &local, Attention::Idle, "question esc cleared");
+}
+
+#[cfg(unix)]
+fn wait_offscreen_question_open(app: &mut crate::app::HorizonApp, ctx: &egui::Context, claude: PanelId) {
+    let deadline = Instant::now() + PATIENCE;
     while !matches!(
         app.board
             .panel(claude)
@@ -971,14 +984,11 @@ fn offscreen_other_workspace_claude_keeps_working_while_streaming_and_clears_aft
         Some(horizon_core::PanelAgentState::QuestionOpen(_))
     ) {
         assert!(
-            Instant::now() < q_deadline,
+            Instant::now() < deadline,
             "timed out waiting for off-screen QuestionOpen"
         );
         let _ = app.board.process_output();
-        app.refresh_attention(&ctx);
+        app.refresh_attention(ctx);
         std::thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(app.panel_attention(&local), Attention::NeedsYou);
-    std::fs::write(&gate_q_esc, b"1").expect("gate_q_esc");
-    wait_offscreen_attention(&mut app, &ctx, claude, &local, Attention::Idle, "question esc cleared");
 }

@@ -68,6 +68,10 @@ pub enum ComposerError {
     OverlayRequiresTerminal,
     #[error("terminal state changed before Enter was sent; check the terminal before retrying")]
     SubmitStateChanged,
+    #[error("the terminal input field is not empty; clear it in Terminal view before sending")]
+    TerminalInputNotEmpty,
+    #[error("clearing the stopped prompt from the terminal; send again in a moment")]
+    StopClearInProgress,
 }
 
 /// Exact parsed form of an active permission or approval prompt.

@@ -164,7 +164,8 @@ struct PendingProbe {
     node_id: String,
     request_id: u64,
     deadline: Instant,
-    rx: Receiver<RepoCloneProbeReply>,
+    /// The reply and, for a checked destination, its key resolved against the disk.
+    rx: Receiver<(RepoCloneProbeReply, Option<PathBuf>)>,
 }
 
 struct ActiveClone {
@@ -373,7 +374,7 @@ impl RepoCloneNodeService {
             .name("horizon-repo-probe".into())
             .spawn(move || {
                 let _guard = ActiveWorkerGuard(worker_counter);
-                let reply = run_probe_worker(
+                let (reply, dest_path) = run_probe_worker(
                     node_id,
                     request_id,
                     &source,
@@ -382,7 +383,8 @@ impl RepoCloneNodeService {
                     last_clone_root.as_deref(),
                     &checkouts,
                 );
-                let _ = tx.send(reply);
+                let resolved = dest_path.as_deref().map(resolved_dest_key);
+                let _ = tx.send((reply, resolved));
             });
         if spawned.is_err() {
             self.active_probe_workers.fetch_sub(1, Ordering::AcqRel);
@@ -637,7 +639,7 @@ impl RepoCloneNodeService {
         let mut idx = 0;
         while idx < self.pending_probes.len() {
             let reply = match self.pending_probes[idx].rx.try_recv() {
-                Ok(reply) => Some(reply),
+                Ok((reply, resolved)) => Some(self.mark_running_clone_destination(reply, resolved.as_deref())),
                 Err(TryRecvError::Disconnected) => {
                     let item = &self.pending_probes[idx];
                     Some(repo_clone_probe_error_reply(
@@ -663,6 +665,25 @@ impl RepoCloneNodeService {
                 idx += 1;
             }
         }
+    }
+
+    /// A folder that a clone still writes can look like a complete checkout. Report it as occupied,
+    /// so no workspace opens in it before the clone ends.
+    fn mark_running_clone_destination(
+        &self,
+        mut reply: RepoCloneProbeReply,
+        resolved: Option<&Path>,
+    ) -> RepoCloneProbeReply {
+        let running = resolved.is_some_and(|key| {
+            self.active_clones.values().any(|active| {
+                !matches!(active.stage, ActiveCloneStage::AwaitingWorkspace { .. })
+                    && active.resolved_key.as_deref() == Some(key)
+            })
+        });
+        if running {
+            reply.destination_state = RepoCloneDestinationState::Occupied as i32;
+        }
+        reply
     }
 
     fn poll_active_clones(&mut self, now: Instant, out: &mut RepoClonePollOutput) {
@@ -710,10 +731,13 @@ fn run_probe_worker(
     home_dir: Option<&Path>,
     last_clone_root: Option<&Path>,
     checkouts: &[Checkout],
-) -> RepoCloneProbeReply {
+) -> (RepoCloneProbeReply, Option<PathBuf>) {
     let dest_path = if requested_dest.is_empty() {
         let Some(home) = home_dir else {
-            return repo_clone_probe_error_reply(node_id, request_id, RepoCloneProbeOutcome::Unavailable);
+            return (
+                repo_clone_probe_error_reply(node_id, request_id, RepoCloneProbeOutcome::Unavailable),
+                None,
+            );
         };
         let suggested = suggested_clone_root(checkouts, home);
         default_clone_destination(source, last_clone_root, &suggested)
@@ -726,13 +750,16 @@ fn run_probe_worker(
         .filter(|path| validate_folder_abs_path(path, "repo_clone_probe_reply.destination").is_ok())
         .map(str::to_owned)
     else {
-        return repo_clone_probe_error_reply(node_id, request_id, RepoCloneProbeOutcome::Invalid);
+        return (
+            repo_clone_probe_error_reply(node_id, request_id, RepoCloneProbeOutcome::Invalid),
+            None,
+        );
     };
 
     let check_result = check_destination(&dest_path);
     let dest_state = map_destination_state(source, &check_result);
 
-    RepoCloneProbeReply {
+    let reply = RepoCloneProbeReply {
         node_id,
         request_id,
         outcome: RepoCloneProbeOutcome::Ok as i32,
@@ -740,7 +767,8 @@ fn run_probe_worker(
         name_with_owner: source.owner_repo(),
         destination: dest_str,
         destination_state: dest_state as i32,
-    }
+    };
+    (reply, Some(dest_path))
 }
 
 struct ClonePollStep {
