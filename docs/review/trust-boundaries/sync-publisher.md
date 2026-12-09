@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/sync/repo_clone_node.rs,crates/horizon-core/src/sync/repo_clone_node/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/browser_mirror_stamp.rs,crates/horizon-ui/src/app/device_mirror_status.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
+applyTo: "crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/agent_models.rs,crates/horizon-core/src/sync/browser.rs,crates/horizon-core/src/sync/browser/**,crates/horizon-core/src/sync/capabilities.rs,crates/horizon-core/src/sync/conversation/**,crates/horizon-core/src/sync/device.rs,crates/horizon-core/src/sync/device_video/encoder.rs,crates/horizon-core/src/sync/device_video/budget.rs,crates/horizon-core/src/sync/frame_jpeg.rs,crates/horizon-core/src/sync/frame_pacing.rs,crates/horizon-core/src/sync/panel_file.rs,crates/horizon-core/src/sync/panel_file_refuse.rs,crates/horizon-core/src/sync/panel_file_worker.rs,crates/horizon-core/src/sync/panel_upload.rs,crates/horizon-core/src/sync/panel_upload/**,crates/horizon-core/src/sync/publisher.rs,crates/horizon-core/src/sync/publisher/**,crates/horizon-core/src/sync/repo_clone_node.rs,crates/horizon-core/src/sync/repo_clone_node/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/device/sync_mirror.rs,crates/horizon-core/src/terminal/ansi_export.rs,crates/horizon-core/src/terminal/ansi_export/**,crates/horizon-ui/src/app/browser_mirror_stamp.rs,crates/horizon-ui/src/app/device_mirror_status.rs,crates/horizon-ui/src/app/sync/catalog.rs,crates/horizon-core/src/sync/output_coalesce.rs,crates/horizon-core/src/sync/ws_poll.rs,crates/horizon-core/src/terminal/wake.rs"
 ---
 
 # Trust boundary of the sync node publisher
@@ -224,12 +224,18 @@ input.
   returns `PanelFileOutcome::Disabled` with an empty `detail` field before
   inspecting any path or file, so an away device can tell the user to turn the
   setting on without learning anything about files. When the setting is `true`,
-  `PanelFileNodeService` on `horizon-sync-pub` serves a `PanelFileRequest` only
-  when all six checks pass:
+  `PanelFileNodeService` dispatches verification and file opening off
+  `horizon-sync-pub` onto a bounded `horizon-panel-file` worker
+  (`crates/horizon-core/src/sync/panel_file_worker.rs`, at most `4` concurrent
+  opens with a `15 s` timeout, waking the publisher session on completion) and
+  serves a `PanelFileRequest` only when all six checks pass:
   1. The exact requested path text occurs as a whole path token in the
      retained scrollback or screen of that panel
-     (`SyncTerminalHandle::contains_output_text`, which joins soft-wrapped
-     terminal rows and skips hidden cells). Before the match there must be the
+     (`SyncTerminalHandle::contains_output_text` in
+     `ansi_export/output_search.rs`, which scans newest-first in `256`-row
+     slices, releases the terminal lock between slices, checks soft-wrapped
+     and program-wrapped rows in one pass per slice, bounds each search to
+     `MAX_OUTPUT_SEARCH_ROWS = 24_256` rows, and skips hidden cells). Before the match there must be the
      line start, whitespace, a quote, a bracket, `=`, `,` or `:`. After the
      match there must be the line end, whitespace, a quote, a bracket, `,`, `:`,
      `;`, or one `.`, `!` or `?` that the line end or whitespace follows. So a
