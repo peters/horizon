@@ -668,13 +668,25 @@ workstation off the UI thread.
   `DocumentLimits::MAX_BLOCKS`, and `MAX_PROBED_DIMENSIONS_TOTAL = 8_192`,
   refreshed on hit and cleared on panel close or reset) with no parallel
   pending set and no path-only carry-forward map:
-  - **States and single transition function:** all state transitions flow through
-    one exhaustive pure function `transition(state, event) -> (state, effects)` in
-    `pictures/state_machine.rs` (zero wildcard arms) over `Absent`,
-    `Probing(attempts, previous_identity)`, `Found(identity, dims, roots_fp,
-    recheck_after)`, `PermanentFailure(kind, identity, roots_fp)`, and
-    `TemporaryFailure(kind, identity, roots_fp, attempts, retry_after)`. Every
-    opened-file failure (`NotAnImage`, `TooLarge`, `Unsettled`, opened
+  - **States, token guard, and single transition function:** all state
+    transitions flow through one exhaustive pure function
+    `transition(state, event) -> (state, effects)` in `pictures/state_machine.rs`
+    (zero wildcard arms) over `Absent(seq)`, `Probing(seq, attempts,
+    previous_identity)`, `Found(seq, identity, dims, roots_fp, recheck_after)`,
+    `PermanentFailure(seq, kind, identity, roots_fp)`, and
+    `TemporaryFailure(seq, kind, identity, roots_fp, attempts, retry_after)`.
+    Every state carries a monotonic observation sequence number `seq` bumped
+    whenever a newer identity, probe start, roots change, eviction, or panel
+    close is observed. Every asynchronous or deferred job (probe or bytes
+    encode) captures `(current_identity, seq)` in a non-cloneable `JobToken`
+    handed out by the start effect (`QueueProbe`, `ReprobeChanged`, or
+    `start_bytes_job`); every completion event (`ProbeResult*`, `BytesRequest*`)
+    requires ownership of a `JobToken` and cannot be constructed without one.
+    `transition()` drops any completion whose `token.seq() < state.seq()` or
+    whose `token.identity() != state.current_identity()` with
+    `TransitionEffects::stale()`, unchanged state, and zero revision; any
+    caller-side disk `stat` check is an optimization only, never the guard.
+    Every opened-file failure (`NotAnImage`, `TooLarge`, `Unsettled`, opened
     `PartialOrUnreadable`) carries `Some(identity)`; `identity: None` occurs
     only when no file was opened (`InvalidAsset`, `NotFound`, `NotAllowedYet`,
     pre-open `Unreadable`). A file whose size or mtime changes between two
@@ -686,14 +698,19 @@ workstation off the UI thread.
     to `16 s`) while documents contain the picture; `NotFound` retries on timer
     backoff up to `MAX_DIMENSION_PROBE_ATTEMPTS = 5` and re-checks on worker
     documents within the rotating cursor window.
-  - **Bytes-server event reporting and liveness bound:** the home bytes server
-    (`resolve_and_encode_picture`) never writes probe states directly; it
-    reports typed `PictureEvent`s (`BytesRequestOk`,
-    `BytesRequestDecodeFailure`, `BytesRequestIoError`,
+  - **Single writer of dimensions, bytes-server reporting, and liveness bound:**
+    only `ProbeResultOk` with a current `JobToken` writes `Found` dimensions.
+    The home bytes server (`resolve_and_encode_picture`) never writes `Found`
+    dimensions directly; it reports token-guarded `PictureEvent`s
+    (`BytesRequestOk`, `BytesRequestDecodeFailure`, `BytesRequestIoError`,
     `BytesRequestNotAllowed`) carrying the opened `PictureIdentity` and settle
-    status. A bytes-path failure for identity `X` never erases a `Found` stamp
-    for a different identity `F != X`, never becomes permanent for the path, and
-    maps read/metadata errors to `PartialOrUnreadable` (never `NotAllowedYet`).
+    status. `BytesRequestOk` confirms the current `Found(F)` identity without
+    changing dimensions, and for any different identity or non-`Found` state it
+    bumps `seq` and emits `ReprobeChanged` so the single writer (`ProbeResultOk`)
+    probes the current file on disk ahead of the picture chunks. A bytes-path
+    failure for identity `X` never erases a `Found` stamp for a different
+    identity `F != X`, never becomes permanent for the path, and maps
+    read/metadata errors to `PartialOrUnreadable` (never `NotAllowedYet`).
     Once a file settles as a complete valid picture within current roots and
     stays unchanged while a document with `N <= 4_096` unique images contains
     it, the published embed reaches its true dimensions within at most
@@ -709,10 +726,12 @@ workstation off the UI thread.
     `MAX_INLINE_REPROBES_PER_DOCUMENT = 8` header-only `open_resolved_asset`
     re-probes on detected changes (O(1) filesystem work per step, zero UI
     thread work); any additional changed pictures publish `(0, 0)` and queue an
-    async probe on `horizon-sync-convo-pic`. When an async probe completes with
-    `Found(identity, dims)`, the publisher verifies `identity_matches_disk`
-    before stamping so a stale probe whose file changed in flight is discarded
-    and re-probed rather than stamping old dimensions.
+    async probe on `horizon-sync-convo-pic`. Between the last observation of a
+    resident `Found` picture and the next identity re-check (when no new worker
+    document or bytes request arrives, or while rotating through `N > 64`
+    pictures at `MAX_IDENTITY_RECHECKS_PER_DOCUMENT = 64` per worker document),
+    a quiet on-disk overwrite is not noticed until the next re-check window
+    (`ceil(N / 64)` worker documents) or bytes request.
   - **Published document rule, properties, and served-bytes agreement:** a
     published embed carries dimensions only for the current identity (or
     `(0, 0)` until probed). When the identity changes, the next published
@@ -723,10 +742,10 @@ workstation off the UI thread.
     updates, monotonic stamps per unchanged resident identity, and zero visible
     flip with at most one revision when rewritten bytes have equal dimensions).
     When `resolve_and_encode_picture` serves bytes for a newer identity than
-    the current stamp, `ConversationPictureService::poll` updates the single
-    map from the same opened handle's `(file_identity, original_size)` and
-    commits a new document revision emitted ahead of the picture chunks in
-    `ConversationPublisher::step`.
+    the current stamp, `BytesRequestOk` triggers `ReprobeChanged` and
+    `ConversationPictureService::poll` runs an immediate header-only probe
+    through `ProbeResultOk` so the new document revision is committed ahead of
+    the picture chunks in `ConversationPublisher::step`.
 - **Bounded cache, fairness, and cancellation.** A bounded LRU RAM cache
   (`CONVERSATION_PICTURE_CACHE_MAX_ENTRIES = 32`,
   `CONVERSATION_PICTURE_CACHE_MAX_BYTES = 16 MiB`) keyed by content identity

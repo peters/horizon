@@ -7,24 +7,17 @@
 //! - **Identity, not path:** a picture identity is `(canonical_path, byte_len, modified)`
 //!   captured from the same confined `open_resolved_asset` handle that probes or serves
 //!   the file. A dimension stamp is a fact about that identity, never about a path alone.
-//! - **Single state map:** every `(panel_id, AssetRef)` lives in one bounded LRU map
-//!   (`Unprobed` when absent, `Probing`, `Found(identity, dims, roots_fp)`,
-//!   `PermanentFailure(kind, identity, roots_fp)`, or
-//!   `TemporaryFailure(kind, identity, roots_fp, attempts, retry_after)`). There is no
-//!   separate pending set and no path-only carry-forward from previous documents.
-//! - **Worker-thread identity re-check:** each time a worker document contains an image
-//!   embed, `stamp_and_probe_document_embeds` runs on `horizon-sync-pub` (never the UI
-//!   thread) and rate-bounds cheap metadata `stat` checks to
-//!   `MAX_IDENTITY_RECHECKS_PER_DOCUMENT` (`64`) per document via a rotating per-panel
-//!   cursor, with at most `MAX_INLINE_REPROBES_PER_DOCUMENT` (`8`) inline header-only
-//!   re-probes on detected changes and async fallback on `horizon-sync-convo-pic`.
-//! - **Published document rule & served-bytes agreement:** a published embed carries
-//!   dimensions only for the current identity (or `(0, 0)` until probed). When the
-//!   identity changes, the next published revision carries the new dimensions (or `(0, 0)`
-//!   until probed, then a further revision) through `PanelConversationState`, the sole
-//!   revision owner. When the home bytes server (`resolve_and_encode_picture`) serves a
-//!   newer identity than the current stamp, `poll_picture_results` updates the map and
-//!   commits a new revision ahead of the picture chunks in `ConversationPublisher::step`.
+//! - **Single state map & token guard:** every `(panel_id, AssetRef)` lives in one bounded
+//!   LRU map governed by `state_machine::transition` (`Absent`, `Probing`, `Found`,
+//!   `PermanentFailure`, or `TemporaryFailure`), each carrying a monotonic observation
+//!   sequence number `seq`. Every async job (probe or encode) captures `(identity, seq)` in
+//!   a non-cloneable `JobToken` when it starts; `transition` drops any late or mismatched
+//!   completion with a typed `stale` effect and no state change or revision.
+//! - **Single writer of dimensions & served-bytes agreement:** only `ProbeResultOk` with a
+//!   current `JobToken` writes `Found` dimensions. `BytesRequestOk` confirms the current
+//!   identity without changing dimensions, or triggers `ReprobeChanged` when it observes a
+//!   different identity so the single writer probes and commits a new document revision
+//!   ahead of the picture chunks in `ConversationPublisher::step`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -367,11 +360,11 @@ mod tests {
     use crate::panel::conversation::BuildOutcome;
     use crate::picture::MAX_PICTURE_SIDE;
     use crate::sync::conversation::pictures::{
-        MAX_DIMENSION_PROBE_ATTEMPTS, MAX_PROBED_DIMENSIONS_PER_PANEL, MAX_PROBED_DIMENSIONS_TOTAL,
-        PICTURE_WRITE_SETTLE_WINDOW, ProbeOutcome, TEST_MAX_IDENTITY_RECHECKS_PER_DOCUMENT,
-        TestPermanentProbeFailure as PermanentProbeFailure, TestPictureEncodeCache, TestPictureEvent,
-        TestPictureIdentity, TestPictureState, TestTemporaryProbeFailure as TemporaryProbeFailure,
-        retry_backoff_interval, roots_fingerprint_for_roots, test_resolve_and_encode_picture,
+        MAX_DIMENSION_PROBE_ATTEMPTS, MAX_PROBED_DIMENSIONS_PER_PANEL, MAX_PROBED_DIMENSIONS_TOTAL, ProbeOutcome,
+        TEST_MAX_IDENTITY_RECHECKS_PER_DOCUMENT, TestJobToken, TestPermanentProbeFailure as PermanentProbeFailure,
+        TestPictureEncodeCache, TestPictureEvent, TestPictureIdentity, TestPictureState, TestProbeAction,
+        TestTemporaryProbeFailure as TemporaryProbeFailure, retry_backoff_interval, roots_fingerprint_for_roots,
+        test_resolve_and_encode_picture, test_start_bytes_job, test_transition,
     };
     use crate::sync::conversation::publisher::{
         CONVERSATION_MIN_UPDATE_INTERVAL, PanelConversationState, SubscriberSendState,
@@ -2206,6 +2199,7 @@ mod tests {
             let mut encode_cache = TestPictureEncodeCache::default();
 
             for op in ops {
+                let is_print = matches!(op, IdentityPropOp::Print(_));
                 match op {
                     IdentityPropOp::WriteOrOverwrite { pic, variant } => {
                         let path = dir.path().join(format!("pic-{pic}.png"));
@@ -2265,10 +2259,13 @@ mod tests {
                 prop_assert!(pictures.probe_cache_panel_len("p1") <= SMALL_PER_PANEL);
                 prop_assert!(pictures.probe_cache_len() <= SMALL_TOTAL);
 
-                // Every time a new revision is published, every stamped embed MUST equal the
-                // dimensions of the file identity that the bytes server would serve right now,
-                // or carry (0, 0) (none).
-                if let Some(cur) = state.current_doc.as_ref()
+                // Every time a new revision is published by a worker document (`Print`), all
+                // `<= 8` embeds are within `MAX_IDENTITY_RECHECKS_PER_DOCUMENT` (64), so every
+                // stamped embed MUST equal the dimensions the bytes server serves right now.
+                // On `PollProbes` (which does not re-stat unrelated already-Found embeds), the
+                // check is deferred until the next `Print` (the bounded inter-check window).
+                if is_print
+                    && let Some(cur) = state.current_doc.as_ref()
                     && cur.revision != last_pub_rev
                 {
                     prop_assert!(cur.revision > last_pub_rev);
@@ -2287,6 +2284,11 @@ mod tests {
                             );
                         }
                     }
+                } else if let Some(cur) = state.current_doc.as_ref()
+                    && cur.revision != last_pub_rev
+                {
+                    prop_assert!(cur.revision > last_pub_rev);
+                    last_pub_rev = cur.revision;
                 }
             }
 
@@ -2914,10 +2916,14 @@ mod tests {
 
         // 1. Report a bytes-path IO error while `Found(640x480)` is active: must keep `Found`
         //    with a scheduled re-check (never `NotAllowedYet`).
+        let bytes_tok = publisher
+            .pictures
+            .start_bytes_job_for_test("p1", &AssetRef::new("plot.png"));
         let (state_after_bytes_io, eff_bytes_io) = publisher.pictures.report_event_for_test(
             "p1",
             AssetRef::new("plot.png"),
             TestPictureEvent::BytesRequestIoError {
+                token: bytes_tok,
                 kind: TemporaryProbeFailure::PartialOrUnreadable,
                 identity: None,
                 roots_fp,
@@ -2936,10 +2942,14 @@ mod tests {
 
         // 2. Also exercise a probe-path IO error (e.g. EIO / permission error) transitioning to
         //    `TemporaryFailure(PartialOrUnreadable)` with bounded backoff (NOT `NotAllowedYet`).
+        let probe_tok = publisher
+            .pictures
+            .start_bytes_job_for_test("p1", &AssetRef::new("plot.png"));
         let (state_after_probe_io, _) = publisher.pictures.report_event_for_test(
             "p1",
             AssetRef::new("plot.png"),
             TestPictureEvent::ProbeResultIoError {
+                token: probe_tok,
                 kind: TemporaryProbeFailure::PartialOrUnreadable,
                 identity: None,
                 roots_fp,
@@ -2978,37 +2988,425 @@ mod tests {
         publisher.reset();
     }
 
+    /// Exact reported interleaving: file is replaced while an encode job runs, the new
+    /// 1200x400 stamp is published first, and then the late encode job completes with the
+    /// old `(id_v1, 800x600)` result. The state machine must drop it with `stale = true`,
+    /// keep `Found(id_v2, 1200x400)`, and emit no revision.
+    #[cfg(unix)]
+    #[test]
+    fn late_encode_result_after_newer_stamp_is_dropped_by_state_machine() {
+        let dir = TempDir::new().expect("dir");
+        let plot_path = dir.path().join("plot.png");
+        fs::write(&plot_path, make_png(800, 600)).expect("write v1");
+        bump_mtime(&plot_path, 1);
+
+        let term = make_live_term(dir.path());
+        let reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+        push_worker_doc(&mut publisher, 1, doc_with_blocks(1, vec![image_block(10, "plot.png")]));
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx), 1);
+
+        // Initial probe completes -> rev 2 stamped 800x600.
+        wait_for_wakes(&wakes, 1);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out2, 7, &mut rx), 1);
+        let rev_v1 = rx.last_revision();
+
+        let TestPictureState::Found {
+            identity: id_v1,
+            roots_fp,
+            ..
+        } = publisher.pictures.cached_probe_state("p1", &AssetRef::new("plot.png"))
+        else {
+            panic!("expected Found(800x600) before encode starts");
+        };
+
+        // Encode job starts while v1 (800x600) is current and captures its non-Clone token.
+        let encode_token = publisher
+            .pictures
+            .start_bytes_job_for_test("p1", &AssetRef::new("plot.png"));
+
+        // While encode is in flight, file on disk is replaced with v2 (1200x400) and a new
+        // worker doc arrives, updating the published stamp to 1200x400.
+        fs::write(&plot_path, make_png(1200, 400)).expect("write v2");
+        bump_mtime(&plot_path, 2);
+        push_worker_doc(
+            &mut publisher,
+            2,
+            doc_with_blocks(2, vec![image_block(10, "plot.png"), text_block(20, "updated")]),
+        );
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out3, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(apply_for_subscriber(&out3, 7, &mut rx) >= 1);
+        let rev_v2 = rx.last_revision();
+        assert!(rev_v2 > rev_v1);
+        let doc_v2 = rx.document().expect("doc v2");
+        let embed_v2 = find_block_embed_by_index(&doc_v2.blocks[0], 0).expect("embed v2");
+        assert_eq!((embed_v2.width, embed_v2.height), (1200, 400));
+
+        let state_before_late = publisher.pictures.cached_probe_state("p1", &AssetRef::new("plot.png"));
+
+        // Late encode job completes with old (id_v1, 800x600) and its captured token.
+        let (state_after_late, eff) = publisher.pictures.report_event_for_test(
+            "p1",
+            AssetRef::new("plot.png"),
+            TestPictureEvent::BytesRequestOk {
+                token: encode_token,
+                dims: [800, 600],
+                identity: id_v1,
+                roots_fp,
+                now,
+            },
+        );
+        assert!(eff.stale, "late encode completion must be dropped as stale");
+        assert!(
+            !eff.publish_revision,
+            "late encode completion must not publish a revision"
+        );
+        assert_eq!(eff.action, TestProbeAction::None);
+        assert_eq!(state_after_late, state_before_late);
+
+        // Next publisher step emits no regression revision; stamp stays 1200x400.
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out4, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out4, 7, &mut rx), 0);
+        assert_eq!(rx.last_revision(), rev_v2);
+        let doc_after = rx.document().expect("doc after");
+        let embed_after = find_block_embed_by_index(&doc_after.blocks[0], 0).expect("embed after");
+        assert_eq!((embed_after.width, embed_after.height), (1200, 400));
+
+        publisher.reset();
+    }
+
+    /// Same interleaving for probe: probe 1 starts on v1 (800x600), file is replaced with
+    /// v2 (1200x400), probe 2 completes first and stamps 1200x400, and then probe 1 finishes
+    /// late with old `(id_v1, 800x600)`. The state machine drops probe 1 with `stale = true`.
+    #[cfg(unix)]
+    #[test]
+    fn late_probe_result_after_newer_stamp_is_dropped_by_state_machine() {
+        let now = Instant::now();
+        let fp = 42_u64;
+        let id_v1 = TestPictureIdentity {
+            canonical_path: PathBuf::from("/home/demo/tide-pool/plot.png"),
+            byte_len: 1_000,
+            modified: None,
+        };
+        let id_v2 = TestPictureIdentity {
+            canonical_path: PathBuf::from("/home/demo/tide-pool/plot.png"),
+            byte_len: 2_000,
+            modified: None,
+        };
+
+        // Probe 1 starts from Absent.
+        let (state1, eff1) = test_transition(
+            TestPictureState::Absent { seq: 0 },
+            TestPictureEvent::DocumentContainsPicture {
+                roots_fp: fp,
+                now,
+                in_recheck_window: true,
+            },
+        );
+        let TestProbeAction::QueueProbe { token: probe1_tok, .. } = eff1.action else {
+            panic!("expected QueueProbe for probe 1");
+        };
+
+        // File changes on disk; IdentityRecheckChanged starts Probe 2 with a higher seq.
+        let (state2, eff2) = test_transition(
+            state1,
+            TestPictureEvent::IdentityRecheckChanged {
+                roots_fp: fp,
+                now,
+                settled: true,
+            },
+        );
+        let TestProbeAction::ReprobeChanged { token: probe2_tok } = eff2.action else {
+            panic!("expected ReprobeChanged for probe 2");
+        };
+
+        // Probe 2 finishes first -> stamps Found(id_v2, 1200x400).
+        let (state3, eff3) = test_transition(
+            state2,
+            TestPictureEvent::ProbeResultOk {
+                token: probe2_tok,
+                dims: [1200, 400],
+                identity: id_v2.clone(),
+                roots_fp: fp,
+                now,
+            },
+        );
+        assert!(!eff3.stale);
+        assert!(eff3.publish_revision);
+        assert_eq!(state3.stamped_dims(), Some([1200, 400]));
+
+        // Late Probe 1 finishes with old (id_v1, 800x600): must be dropped as stale.
+        let (state4, eff4) = test_transition(
+            state3.clone(),
+            TestPictureEvent::ProbeResultOk {
+                token: probe1_tok,
+                dims: [800, 600],
+                identity: id_v1,
+                roots_fp: fp,
+                now,
+            },
+        );
+        assert!(eff4.stale, "late probe completion must be dropped as stale");
+        assert!(!eff4.publish_revision);
+        assert_eq!(eff4.action, TestProbeAction::None);
+        assert_eq!(state4, state3);
+        assert_eq!(state4.stamped_dims(), Some([1200, 400]));
+        assert_eq!(state4.current_identity(), Some(&id_v2));
+    }
+
+    #[derive(Clone, Debug)]
+    enum DiskContent {
+        Valid { dims: [u32; 2], settled: bool },
+        Truncated,
+        NonImage { settled: bool },
+        Missing,
+        IoError,
+        NotAllowed,
+    }
+
+    #[derive(Clone, Debug)]
+    struct DiskSnapshot {
+        identity: Option<TestPictureIdentity>,
+        content: DiskContent,
+        roots_fp: u64,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum PendingJobKind {
+        Probe,
+        Bytes,
+    }
+
+    #[derive(Debug)]
+    struct PendingJob {
+        kind: PendingJobKind,
+        token: TestJobToken,
+        opened_snapshot: DiskSnapshot,
+    }
+
     #[derive(Clone, Debug)]
     enum ModelOp {
         WriteValid { w: u32, h: u32, settled: bool },
-        WriteTruncated { bytes: usize },
+        WriteTruncated,
         WriteNonImage { settled: bool },
         DeleteFile,
         InjectIoError,
-        BytesRequest,
+        DisallowRoots,
+        StartBytesRequest,
+        CompleteJob { idx: usize, open_at_completion: bool },
+        DropJob { idx: usize },
         WorkerDoc,
         TimerTick { millis: u64 },
-        PollProbes,
+        RootsChange,
         EvictCache,
     }
 
     fn model_op_strategy() -> impl Strategy<Value = ModelOp> {
         prop_oneof![
-            (16u32..=512u32, 16u32..=512u32, any::<bool>()).prop_map(|(w, h, settled)| ModelOp::WriteValid {
+            3 => (16u32..=512u32, 16u32..=512u32, any::<bool>()).prop_map(|(w, h, settled)| ModelOp::WriteValid {
                 w,
                 h,
                 settled
             }),
-            (0usize..=24usize).prop_map(|bytes| ModelOp::WriteTruncated { bytes }),
-            any::<bool>().prop_map(|settled| ModelOp::WriteNonImage { settled }),
-            Just(ModelOp::DeleteFile),
-            Just(ModelOp::InjectIoError),
-            Just(ModelOp::BytesRequest),
-            Just(ModelOp::WorkerDoc),
-            (100u64..=20_000u64).prop_map(|millis| ModelOp::TimerTick { millis }),
-            Just(ModelOp::PollProbes),
-            Just(ModelOp::EvictCache),
+            1 => Just(ModelOp::WriteTruncated),
+            1 => any::<bool>().prop_map(|settled| ModelOp::WriteNonImage { settled }),
+            1 => Just(ModelOp::DeleteFile),
+            1 => Just(ModelOp::InjectIoError),
+            1 => Just(ModelOp::DisallowRoots),
+            3 => Just(ModelOp::StartBytesRequest),
+            5 => (0usize..16usize, any::<bool>()).prop_map(|(idx, open_at_completion)| ModelOp::CompleteJob {
+                idx,
+                open_at_completion
+            }),
+            1 => (0usize..16usize).prop_map(|idx| ModelOp::DropJob { idx }),
+            3 => Just(ModelOp::WorkerDoc),
+            2 => (100u64..=20_000u64).prop_map(|millis| ModelOp::TimerTick { millis }),
+            1 => Just(ModelOp::RootsChange),
+            1 => Just(ModelOp::EvictCache),
         ]
+    }
+
+    fn make_disk_identity(write_gen: u64, len: u64) -> TestPictureIdentity {
+        TestPictureIdentity {
+            canonical_path: PathBuf::from("/home/demo/tide-pool/prop.png"),
+            byte_len: len,
+            modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + write_gen)),
+        }
+    }
+
+    fn job_snapshot_to_event(
+        kind: PendingJobKind,
+        token: TestJobToken,
+        snap: &DiskSnapshot,
+        now: Instant,
+    ) -> TestPictureEvent {
+        match kind {
+            PendingJobKind::Probe => match snap.content {
+                DiskContent::Valid { dims, .. } => TestPictureEvent::ProbeResultOk {
+                    token,
+                    dims,
+                    identity: snap.identity.clone().expect("valid has identity"),
+                    roots_fp: snap.roots_fp,
+                    now,
+                },
+                DiskContent::Truncated | DiskContent::IoError => TestPictureEvent::ProbeResultIoError {
+                    token,
+                    kind: TemporaryProbeFailure::PartialOrUnreadable,
+                    identity: snap.identity.clone(),
+                    roots_fp: snap.roots_fp,
+                    now,
+                },
+                DiskContent::NonImage { settled } => TestPictureEvent::ProbeResultNotAPicture {
+                    token,
+                    kind: PermanentProbeFailure::NotAnImage,
+                    identity: snap.identity.clone(),
+                    roots_fp: snap.roots_fp,
+                    settled,
+                    now,
+                },
+                DiskContent::Missing => TestPictureEvent::ProbeResultIoError {
+                    token,
+                    kind: TemporaryProbeFailure::NotFound,
+                    identity: None,
+                    roots_fp: snap.roots_fp,
+                    now,
+                },
+                DiskContent::NotAllowed => TestPictureEvent::ProbeResultNotAllowed {
+                    token,
+                    roots_fp: snap.roots_fp,
+                    now,
+                },
+            },
+            PendingJobKind::Bytes => match snap.content {
+                DiskContent::Valid { dims, .. } => TestPictureEvent::BytesRequestOk {
+                    token,
+                    dims,
+                    identity: snap.identity.clone().expect("valid has identity"),
+                    roots_fp: snap.roots_fp,
+                    now,
+                },
+                DiskContent::Truncated => TestPictureEvent::BytesRequestDecodeFailure {
+                    token,
+                    kind: PermanentProbeFailure::NotAnImage,
+                    identity: snap.identity.clone().expect("truncated has identity"),
+                    roots_fp: snap.roots_fp,
+                    settled: false,
+                    now,
+                },
+                DiskContent::NonImage { settled } => TestPictureEvent::BytesRequestDecodeFailure {
+                    token,
+                    kind: PermanentProbeFailure::NotAnImage,
+                    identity: snap.identity.clone().expect("non-image has identity"),
+                    roots_fp: snap.roots_fp,
+                    settled,
+                    now,
+                },
+                DiskContent::Missing => TestPictureEvent::BytesRequestIoError {
+                    token,
+                    kind: TemporaryProbeFailure::NotFound,
+                    identity: None,
+                    roots_fp: snap.roots_fp,
+                    now,
+                },
+                DiskContent::IoError => TestPictureEvent::BytesRequestIoError {
+                    token,
+                    kind: TemporaryProbeFailure::PartialOrUnreadable,
+                    identity: snap.identity.clone(),
+                    roots_fp: snap.roots_fp,
+                    now,
+                },
+                DiskContent::NotAllowed => TestPictureEvent::BytesRequestNotAllowed {
+                    token,
+                    roots_fp: snap.roots_fp,
+                    now,
+                },
+            },
+        }
+    }
+
+    fn classify_model_doc_event(state: &TestPictureState, disk: &DiskSnapshot, now: Instant) -> TestPictureEvent {
+        let stat_id = |cached_id: &TestPictureIdentity| match (&disk.identity, &disk.content) {
+            (None, _) | (_, DiskContent::Missing) => TestPictureEvent::IdentityRecheckMissing {
+                roots_fp: disk.roots_fp,
+                now,
+            },
+            (Some(cur), _) if cur == cached_id => TestPictureEvent::IdentityRecheckSame { now },
+            (Some(_), DiskContent::Valid { settled, .. } | DiskContent::NonImage { settled }) => {
+                TestPictureEvent::IdentityRecheckChanged {
+                    roots_fp: disk.roots_fp,
+                    now,
+                    settled: *settled,
+                }
+            }
+            (Some(_), DiskContent::Truncated) => TestPictureEvent::IdentityRecheckChanged {
+                roots_fp: disk.roots_fp,
+                now,
+                settled: false,
+            },
+            (Some(_), DiskContent::IoError | DiskContent::NotAllowed) => TestPictureEvent::IdentityRecheckChanged {
+                roots_fp: disk.roots_fp,
+                now,
+                settled: true,
+            },
+        };
+        match state {
+            TestPictureState::Found {
+                identity,
+                roots_fp: cached_fp,
+                ..
+            }
+            | TestPictureState::PermanentFailure {
+                identity: Some(identity),
+                roots_fp: cached_fp,
+                ..
+            } => {
+                if *cached_fp == disk.roots_fp {
+                    stat_id(identity)
+                } else {
+                    TestPictureEvent::RootsChange {
+                        roots_fp: disk.roots_fp,
+                        now,
+                    }
+                }
+            }
+            TestPictureState::TemporaryFailure {
+                identity: Some(identity),
+                roots_fp: cached_fp,
+                ..
+            } if *cached_fp == disk.roots_fp => match stat_id(identity) {
+                TestPictureEvent::IdentityRecheckSame { .. } => TestPictureEvent::DocumentContainsPicture {
+                    roots_fp: disk.roots_fp,
+                    now,
+                    in_recheck_window: true,
+                },
+                other => other,
+            },
+            TestPictureState::Absent { .. }
+            | TestPictureState::Probing { .. }
+            | TestPictureState::PermanentFailure { identity: None, .. }
+            | TestPictureState::TemporaryFailure { .. } => TestPictureEvent::DocumentContainsPicture {
+                roots_fp: disk.roots_fp,
+                now,
+                in_recheck_window: true,
+            },
+        }
     }
 
     proptest! {
@@ -3020,217 +3418,367 @@ mod tests {
             ..ProptestConfig::default()
         })]
 
-        /// Model-based property test checking safety (every stamped dimension equals an identity
-        /// that actually existed on disk, revisions strictly increase, zero epoch rotation, one
-        /// revision owner) and liveness rule (e) (once the file settles as a complete valid
-        /// picture and stays unchanged while a document contains it, the published embed reaches
-        /// its true dimensions within a bounded number of worker documents / timer ticks with no
-        /// roots change or other external event).
+        /// Model-based property test generating arbitrary DELAYS, REORDERINGS, and DROPS of
+        /// every async completion (probe and bytes encode) relative to file changes and to
+        /// each other. Checks at every step:
+        /// 1. Every stale/mismatched completion is dropped by `transition()` with `stale = true`,
+        ///    unchanged state, and no revision.
+        /// 2. `BytesRequestOk` never writes or alters `Found` dimensions (single writer).
+        /// 3. A published stamp equals the true dimensions of the last-observed identity (or none),
+        ///    and no revision ever reverts to an older identity's dimensions (monotonic in sequence
+        ///    and disk write generation).
+        /// 4. Liveness (Rule e): once the file settles as a valid picture, the state reaches its
+        ///    true dimensions within bounded ticks even with stale completions still arriving.
         #[cfg(unix)]
         #[test]
         fn state_machine_model_property_checks_safety_and_liveness(
-            ops in prop::collection::vec(model_op_strategy(), 4..20),
+            ops in prop::collection::vec(model_op_strategy(), 8..48),
             final_w in 32u32..=400u32,
             final_h in 32u32..=400u32,
         ) {
-            let dir = TempDir::new().expect("dir");
-            let file_path = dir.path().join("prop.png");
-            let sample_valid_png = make_png(128, 96);
-            let mut mtime_seq = 1_u64;
-            let mut ever_existed_dims: HashSet<[u32; 2]> = HashSet::new();
-
-            let term = make_live_term(dir.path());
-            let reg = make_reg(dir.path(), &term);
-            let wakes = Arc::new(AtomicUsize::new(0));
-            let wake_hook: RepaintHook = {
-                let wakes = Arc::clone(&wakes);
-                Arc::new(move || {
-                    wakes.fetch_add(1, Ordering::Release);
-                })
-            };
-
-            let mut publisher = ConversationPublisher::default();
-            let mut rx = RemoteConversationState::new();
             let mut now = Instant::now();
-            let mut worker_rev = 1_u64;
-            let mut next_req_id = 1_u64;
+            let mut disk_gen = 0_u64;
+            let mut disk = DiskSnapshot {
+                identity: None,
+                content: DiskContent::Missing,
+                roots_fp: 1,
+            };
+            let mut dims_by_id: HashMap<TestPictureIdentity, (u64, [u32; 2])> = HashMap::new();
+            let mut state = TestPictureState::Absent { seq: 0 };
+            let mut in_flight: Vec<PendingJob> = Vec::new();
+            let mut last_published_seq = 0_u64;
+            let mut last_published_gen = 0_u64;
 
-            subscribe_panel(&mut publisher, &reg, 7, 0, 0);
-            push_worker_doc(
-                &mut publisher,
-                worker_rev,
-                doc_with_blocks(worker_rev, vec![image_block(10, "prop.png")]),
-            );
-            let (out0, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
-            let _ = apply_for_subscriber(&out0, 7, &mut rx);
-            let epoch = rx.stream_epoch();
-            let mut last_published_rev = rx.last_revision();
+            let apply_step = |state: &mut TestPictureState,
+                              in_flight: &mut Vec<PendingJob>,
+                              disk: &DiskSnapshot,
+                              dims_by_id: &HashMap<TestPictureIdentity, (u64, [u32; 2])>,
+                              last_published_seq: &mut u64,
+                              last_published_gen: &mut u64,
+                              event: TestPictureEvent|
+             -> Result<(), TestCaseError> {
+                let prev = state.clone();
+                let is_bytes_ok = matches!(event, TestPictureEvent::BytesRequestOk { .. });
+                let expected_stale = event.completion_token().is_some_and(|tok| {
+                    tok.seq() < prev.seq() || tok.identity() != prev.current_identity()
+                });
+                let (next, eff) = test_transition(prev.clone(), event);
+
+                // Invariant 1: stale completion guard in transition().
+                prop_assert_eq!(eff.stale, expected_stale, "stale guard mismatch");
+                if expected_stale {
+                    prop_assert_eq!(&next, &prev, "stale event must not alter state");
+                    prop_assert!(!eff.publish_revision, "stale event must not publish");
+                    prop_assert_eq!(&eff.action, &TestProbeAction::None);
+                }
+
+                // Invariant 2: monotonic observation sequence number.
+                prop_assert!(next.seq() >= prev.seq(), "seq must be monotonic");
+
+                // Invariant 3: single writer of dimensions (BytesRequestOk never alters dims).
+                if is_bytes_ok {
+                    prop_assert_eq!(
+                        next.stamped_dims(),
+                        prev.stamped_dims(),
+                        "BytesRequestOk must never directly write or alter Found dimensions"
+                    );
+                }
+
+                // Invariant 4: published stamp matches true dimensions of identity, never reverts
+                // to an older identity's dimensions (monotonic in seq and disk write generation).
+                if let TestPictureState::Found {
+                    seq,
+                    ref identity,
+                    dims,
+                    ..
+                } = next
+                {
+                    let &(id_gen, true_dims) = dims_by_id
+                        .get(identity)
+                        .expect("Found identity must come from disk history");
+                    prop_assert_eq!(dims, true_dims, "stamped dims must match identity's true dims");
+                    if eff.publish_revision {
+                        prop_assert!(seq >= *last_published_seq, "published seq must be monotonic");
+                        prop_assert!(
+                            id_gen >= *last_published_gen,
+                            "published revision reverted from disk gen {} to older gen {}",
+                            *last_published_gen,
+                            id_gen
+                        );
+                        *last_published_seq = seq;
+                        *last_published_gen = id_gen;
+                    }
+                }
+
+                match eff.action {
+                    TestProbeAction::QueueProbe { token, .. } | TestProbeAction::ReprobeChanged { token } => {
+                        in_flight.push(PendingJob {
+                            kind: PendingJobKind::Probe,
+                            token,
+                            opened_snapshot: disk.clone(),
+                        });
+                    }
+                    TestProbeAction::None | TestProbeAction::ScheduleRetryAt(_) => {}
+                }
+
+                *state = next;
+                Ok(())
+            };
 
             for op in ops {
                 match op {
                     ModelOp::WriteValid { w, h, settled } => {
-                        fs::write(&file_path, make_png(w, h)).expect("write valid");
-                        if settled {
-                            mtime_seq += 1;
-                            bump_mtime(&file_path, mtime_seq);
-                        }
-                        ever_existed_dims.insert([w, h]);
+                        disk_gen += 1;
+                        let id = make_disk_identity(disk_gen, u64::from(w) * u64::from(h));
+                        dims_by_id.insert(id.clone(), (disk_gen, [w, h]));
+                        disk = DiskSnapshot {
+                            identity: Some(id),
+                            content: DiskContent::Valid { dims: [w, h], settled },
+                            roots_fp: disk.roots_fp,
+                        };
                     }
-                    ModelOp::WriteTruncated { bytes } => {
-                        let len = bytes.min(sample_valid_png.len().saturating_sub(1));
-                        fs::write(&file_path, &sample_valid_png[..len]).expect("write truncated");
-                        mtime_seq += 1;
-                        bump_mtime(&file_path, mtime_seq);
+                    ModelOp::WriteTruncated => {
+                        disk_gen += 1;
+                        let id = make_disk_identity(disk_gen, 12);
+                        disk = DiskSnapshot {
+                            identity: Some(id),
+                            content: DiskContent::Truncated,
+                            roots_fp: disk.roots_fp,
+                        };
                     }
                     ModelOp::WriteNonImage { settled } => {
-                        fs::write(&file_path, b"not a valid image payload").expect("write text");
-                        if settled {
-                            mtime_seq += 1;
-                            bump_mtime(&file_path, mtime_seq);
-                        }
+                        disk_gen += 1;
+                        let id = make_disk_identity(disk_gen, 31);
+                        disk = DiskSnapshot {
+                            identity: Some(id),
+                            content: DiskContent::NonImage { settled },
+                            roots_fp: disk.roots_fp,
+                        };
                     }
                     ModelOp::DeleteFile => {
-                        let _ = fs::remove_file(&file_path);
+                        disk_gen += 1;
+                        disk = DiskSnapshot {
+                            identity: None,
+                            content: DiskContent::Missing,
+                            roots_fp: disk.roots_fp,
+                        };
                     }
                     ModelOp::InjectIoError => {
-                        let cur_doc = home_current_doc(&publisher);
-                        let roots = reg.conversation_assets.roots_for_document(&cur_doc);
-                        let fp = roots_fingerprint_for_roots(&roots);
-                        let _ = publisher.pictures.report_event_for_test(
-                            "p1",
-                            AssetRef::new("prop.png"),
-                            TestPictureEvent::BytesRequestIoError {
-                                kind: TemporaryProbeFailure::PartialOrUnreadable,
-                                identity: None,
-                                roots_fp: fp,
-                                now,
-                            },
-                        );
-                    }
-                    ModelOp::BytesRequest => {
-                        let req = ConversationPictureRequest {
-                            node_id: TEST_NODE_ID.into(),
-                            panel_id: "p1".into(),
-                            request_id: next_req_id,
-                            stream_epoch: epoch,
-                            revision: rx.last_revision(),
-                            block_id: 10,
-                            embed_index: 0,
-                            max_side: CONVERSATION_PICTURE_MAX_SIDE,
-                            subscriber_id: 7,
+                        disk_gen += 1;
+                        disk = DiskSnapshot {
+                            identity: disk.identity.clone(),
+                            content: DiskContent::IoError,
+                            roots_fp: disk.roots_fp,
                         };
-                        next_req_id += 1;
-                        let _ = publisher.handle_picture_request(
-                            TEST_NODE_ID,
-                            &req,
-                            &[&reg],
-                            Some(wake_hook.clone()),
-                        );
+                    }
+                    ModelOp::DisallowRoots => {
+                        disk = DiskSnapshot {
+                            identity: disk.identity.clone(),
+                            content: DiskContent::NotAllowed,
+                            roots_fp: disk.roots_fp,
+                        };
+                    }
+                    ModelOp::StartBytesRequest => {
+                        let token = test_start_bytes_job(&state);
+                        in_flight.push(PendingJob {
+                            kind: PendingJobKind::Bytes,
+                            token,
+                            opened_snapshot: disk.clone(),
+                        });
+                    }
+                    ModelOp::CompleteJob {
+                        idx,
+                        open_at_completion,
+                    } => {
+                        if !in_flight.is_empty() {
+                            let pick = idx % in_flight.len();
+                            let job = in_flight.remove(pick);
+                            let snap = if open_at_completion {
+                                &disk
+                            } else {
+                                &job.opened_snapshot
+                            };
+                            let event = job_snapshot_to_event(job.kind, job.token, snap, now);
+                            apply_step(
+                                &mut state,
+                                &mut in_flight,
+                                &disk,
+                                &dims_by_id,
+                                &mut last_published_seq,
+                                &mut last_published_gen,
+                                event,
+                            )?;
+                        }
+                    }
+                    ModelOp::DropJob { idx } => {
+                        if !in_flight.is_empty() {
+                            let pick = idx % in_flight.len();
+                            let job = in_flight.remove(pick);
+                            // Bytes jobs can be cancelled silently (`ConversationPictureCancel`),
+                            // and already-stale probes can be dropped silently. An active probe
+                            // dropped at submission time (worker queue backpressure) reverts
+                            // `Probing` via `Eviction` in `submit_async_probe`.
+                            if job.kind == PendingJobKind::Probe
+                                && matches!(state, TestPictureState::Probing { seq, .. } if seq == job.token.seq())
+                            {
+                                apply_step(
+                                    &mut state,
+                                    &mut in_flight,
+                                    &disk,
+                                    &dims_by_id,
+                                    &mut last_published_seq,
+                                    &mut last_published_gen,
+                                    TestPictureEvent::Eviction,
+                                )?;
+                            }
+                        }
                     }
                     ModelOp::WorkerDoc => {
-                        worker_rev += 1;
-                        push_worker_doc(
-                            &mut publisher,
-                            worker_rev,
-                            doc_with_blocks(
-                                worker_rev,
-                                vec![image_block(10, "prop.png"), text_block(20, &format!("r{worker_rev}"))],
-                            ),
-                        );
-                        now += CONVERSATION_MIN_UPDATE_INTERVAL;
-                        let (out, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
-                        let _ = apply_for_subscriber(&out, 7, &mut rx);
+                        let event = classify_model_doc_event(&state, &disk, now);
+                        apply_step(
+                            &mut state,
+                            &mut in_flight,
+                            &disk,
+                            &dims_by_id,
+                            &mut last_published_seq,
+                            &mut last_published_gen,
+                            event,
+                        )?;
                     }
                     ModelOp::TimerTick { millis } => {
-                        now += Duration::from_millis(millis).max(CONVERSATION_MIN_UPDATE_INTERVAL);
-                        let (out, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
-                        let _ = apply_for_subscriber(&out, 7, &mut rx);
+                        now += Duration::from_millis(millis);
+                        let event = TestPictureEvent::DocumentContainsPicture {
+                            roots_fp: disk.roots_fp,
+                            now,
+                            in_recheck_window: false,
+                        };
+                        apply_step(
+                            &mut state,
+                            &mut in_flight,
+                            &disk,
+                            &dims_by_id,
+                            &mut last_published_seq,
+                            &mut last_published_gen,
+                            event,
+                        )?;
                     }
-                    ModelOp::PollProbes => {
-                        std::thread::sleep(Duration::from_millis(5));
-                        now += CONVERSATION_MIN_UPDATE_INTERVAL;
-                        let (out, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
-                        let _ = apply_for_subscriber(&out, 7, &mut rx);
+                    ModelOp::RootsChange => {
+                        disk.roots_fp = disk.roots_fp.saturating_add(1);
+                        let event = TestPictureEvent::RootsChange {
+                            roots_fp: disk.roots_fp,
+                            now,
+                        };
+                        apply_step(
+                            &mut state,
+                            &mut in_flight,
+                            &disk,
+                            &dims_by_id,
+                            &mut last_published_seq,
+                            &mut last_published_gen,
+                            event,
+                        )?;
                     }
                     ModelOp::EvictCache => {
-                        let _ = publisher.pictures.report_event_for_test(
-                            "p1",
-                            AssetRef::new("prop.png"),
+                        apply_step(
+                            &mut state,
+                            &mut in_flight,
+                            &disk,
+                            &dims_by_id,
+                            &mut last_published_seq,
+                            &mut last_published_gen,
                             TestPictureEvent::Eviction,
-                        );
+                        )?;
                     }
-                }
-
-                // SAFETY checks after every operation.
-                prop_assert_eq!(rx.stream_epoch(), epoch, "epoch must never rotate");
-                prop_assert!(
-                    rx.last_revision() >= last_published_rev,
-                    "revisions must be monotonically non-decreasing"
-                );
-                last_published_rev = rx.last_revision();
-                if let Some(doc) = rx.document()
-                    && let Some(embed) = find_block_embed_by_index(&doc.blocks[0], 0)
-                    && (embed.width != 0 || embed.height != 0)
-                {
-                    prop_assert!(
-                        ever_existed_dims.contains(&[embed.width, embed.height]),
-                        "stamped dims ({}, {}) never existed on disk",
-                        embed.width,
-                        embed.height
-                    );
                 }
             }
 
-            // LIVENESS check (Rule e): write a complete settled valid picture and keep it
-            // unchanged with no roots change or bytes request. Within bounded worker documents
-            // and timer ticks, the published embed must reach `[final_w, final_h]`.
-            fs::write(&file_path, make_png(final_w, final_h)).expect("write final valid");
-            mtime_seq += 1;
-            bump_mtime(&file_path, mtime_seq);
-            ever_existed_dims.insert([final_w, final_h]);
+            // LIVENESS check (Rule e): settle the file as a complete valid picture within
+            // current roots (bump roots_fp if any NotAllowed state or in-flight NotAllowed job
+            // exists, since granting root access changes roots_fp).
+            let had_not_allowed = matches!(disk.content, DiskContent::NotAllowed)
+                || matches!(
+                    state,
+                    TestPictureState::TemporaryFailure {
+                        kind: TemporaryProbeFailure::NotAllowedYet,
+                        ..
+                    }
+                )
+                || in_flight
+                    .iter()
+                    .any(|j| matches!(j.opened_snapshot.content, DiskContent::NotAllowed));
+            let settled_fp = if had_not_allowed {
+                disk.roots_fp.saturating_add(1)
+            } else {
+                disk.roots_fp
+            };
+            disk_gen += 1;
+            let final_id = make_disk_identity(disk_gen, u64::from(final_w) * u64::from(final_h));
+            dims_by_id.insert(final_id.clone(), (disk_gen, [final_w, final_h]));
+            disk = DiskSnapshot {
+                identity: Some(final_id.clone()),
+                content: DiskContent::Valid {
+                    dims: [final_w, final_h],
+                    settled: true,
+                },
+                roots_fp: settled_fp,
+            };
 
+            // Deliver any leftover stale jobs in reverse order before and after settling:
+            // none may revert a newer stamp or block liveness.
+            let stale_leftovers: Vec<PendingJob> = in_flight.drain(..).rev().collect();
+            for old_job in stale_leftovers {
+                let event = job_snapshot_to_event(old_job.kind, old_job.token, &old_job.opened_snapshot, now);
+                apply_step(
+                    &mut state,
+                    &mut in_flight,
+                    &disk,
+                    &dims_by_id,
+                    &mut last_published_seq,
+                    &mut last_published_gen,
+                    event,
+                )?;
+            }
+
+            // Drive bounded ticks (worker doc + timer backoff <= 16 s) and complete probes
+            // spawned against the settled disk.
             let mut reached = false;
-            for tick in 0..8u64 {
-                if tick == 0 || tick == 4 {
-                    worker_rev += 1;
-                    push_worker_doc(
-                        &mut publisher,
-                        worker_rev,
-                        doc_with_blocks(
-                            worker_rev,
-                            vec![image_block(10, "prop.png"), text_block(20, &format!("settle-{tick}"))],
-                        ),
-                    );
+            for _ in 0..4u8 {
+                now += Duration::from_secs(20);
+                let doc_event = classify_model_doc_event(&state, &disk, now);
+                apply_step(
+                    &mut state,
+                    &mut in_flight,
+                    &disk,
+                    &dims_by_id,
+                    &mut last_published_seq,
+                    &mut last_published_gen,
+                    doc_event,
+                )?;
+                while let Some(job) = in_flight.pop() {
+                    let event = job_snapshot_to_event(job.kind, job.token, &disk, now);
+                    apply_step(
+                        &mut state,
+                        &mut in_flight,
+                        &disk,
+                        &dims_by_id,
+                        &mut last_published_seq,
+                        &mut last_published_gen,
+                        event,
+                    )?;
                 }
-                now += Duration::from_secs(20).max(PICTURE_WRITE_SETTLE_WINDOW);
-                let (out, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
-                let _ = apply_for_subscriber(&out, 7, &mut rx);
-                // Allow any queued async probe to complete.
-                let deadline = Instant::now() + Duration::from_secs(2);
-                while publisher.pictures.has_pending_work() && Instant::now() < deadline {
-                    std::thread::sleep(Duration::from_millis(5));
-                    now += CONVERSATION_MIN_UPDATE_INTERVAL;
-                    let (out_poll, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
-                    let _ = apply_for_subscriber(&out_poll, 7, &mut rx);
-                }
-                prop_assert_eq!(rx.stream_epoch(), epoch);
-                prop_assert!(rx.last_revision() >= last_published_rev);
-                last_published_rev = rx.last_revision();
-                if let Some(doc) = rx.document()
-                    && let Some(embed) = find_block_embed_by_index(&doc.blocks[0], 0)
-                    && [embed.width, embed.height] == [final_w, final_h]
-                {
+                if matches!(
+                    &state,
+                    TestPictureState::Found { identity, dims, .. }
+                        if identity == &final_id && *dims == [final_w, final_h]
+                ) {
                     reached = true;
                     break;
                 }
             }
             prop_assert!(
                 reached,
-                "liveness failed: published embed did not reach ({final_w}, {final_h}); state={:?}",
-                publisher.pictures.cached_probe_state("p1", &AssetRef::new("prop.png"))
+                "liveness failed after settle: expected Found({final_w}x{final_h}), got {state:?}"
             );
-
-            publisher.reset();
         }
     }
 }

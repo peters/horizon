@@ -42,16 +42,17 @@ use self::probe::{
 };
 pub(crate) use self::probe::{ProbeOutcome, roots_fingerprint as roots_fingerprint_for_roots};
 use self::state_machine::{
-    DIMENSION_PROBE_RETRY_BASE_INTERVAL, MAX_IDENTITY_RECHECKS_PER_DOCUMENT, MAX_INLINE_REPROBES_PER_DOCUMENT,
-    PictureEvent, PictureIdentity, PictureState, ProbeAction,
+    DIMENSION_PROBE_RETRY_BASE_INTERVAL, JobToken, MAX_IDENTITY_RECHECKS_PER_DOCUMENT,
+    MAX_INLINE_REPROBES_PER_DOCUMENT, PictureEvent, PictureIdentity, PictureState, ProbeAction,
 };
 #[cfg(test)]
 pub(crate) use self::state_machine::{
-    MAX_DIMENSION_PROBE_ATTEMPTS, MAX_IDENTITY_RECHECKS_PER_DOCUMENT as TEST_MAX_IDENTITY_RECHECKS_PER_DOCUMENT,
-    MAX_PROBED_DIMENSIONS_PER_PANEL, MAX_PROBED_DIMENSIONS_TOTAL, PICTURE_WRITE_SETTLE_WINDOW,
-    PermanentProbeFailure as TestPermanentProbeFailure, PictureEvent as TestPictureEvent,
-    PictureIdentity as TestPictureIdentity, PictureState as TestPictureState,
+    JobToken as TestJobToken, MAX_DIMENSION_PROBE_ATTEMPTS,
+    MAX_IDENTITY_RECHECKS_PER_DOCUMENT as TEST_MAX_IDENTITY_RECHECKS_PER_DOCUMENT, MAX_PROBED_DIMENSIONS_PER_PANEL,
+    MAX_PROBED_DIMENSIONS_TOTAL, PermanentProbeFailure as TestPermanentProbeFailure, PictureEvent as TestPictureEvent,
+    PictureIdentity as TestPictureIdentity, PictureState as TestPictureState, ProbeAction as TestProbeAction,
     TemporaryProbeFailure as TestTemporaryProbeFailure, retry_backoff_interval,
+    start_bytes_job as test_start_bytes_job, transition as test_transition,
 };
 use self::worker::{EncodeJob, ProbeJob, WorkerJob, WorkerQueue, WorkerResult, WorkerShared};
 use crate::conversation_assets::ConversationAssetRoots;
@@ -147,7 +148,7 @@ impl ConversationPictureService {
     #[must_use]
     pub(crate) fn needs_scheduled_check(&self, panel_id: &str, asset: &AssetRef, roots_fp: u64) -> bool {
         match self.probe_cache.state(panel_id, asset) {
-            PictureState::Absent | PictureState::TemporaryFailure { .. } => true,
+            PictureState::Absent { .. } | PictureState::TemporaryFailure { .. } => true,
             PictureState::Found {
                 recheck_after,
                 roots_fp: cached_fp,
@@ -205,9 +206,15 @@ impl ConversationPictureService {
         roots_fp: u64,
         now: Instant,
     ) {
+        let token = self.probe_cache.start_bytes_job(panel_id, &asset);
         let _ = self
             .probe_cache
-            .apply((panel_id.to_owned(), asset), outcome.into_event(roots_fp, now));
+            .apply((panel_id.to_owned(), asset), outcome.into_event(token, roots_fp, now));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_bytes_job_for_test(&self, panel_id: &str, asset: &AssetRef) -> JobToken {
+        self.probe_cache.start_bytes_job(panel_id, asset)
     }
 
     #[cfg(test)]
@@ -301,24 +308,29 @@ impl ConversationPictureService {
             ProbeAction::ScheduleRetryAt(due) => {
                 *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
             }
-            ProbeAction::QueueProbe { previous_identity } => {
+            ProbeAction::QueueProbe {
+                token,
+                previous_identity,
+            } => {
                 self.submit_async_probe(
                     panel_id,
                     asset,
                     roots,
                     roots_fp,
+                    token,
                     previous_identity,
                     wake.cloned(),
                     now,
                     next_wake,
                 );
             }
-            ProbeAction::ReprobeChanged => {
+            ProbeAction::ReprobeChanged { token } => {
                 if self.reprobe_changed_entry(
                     panel_id,
                     asset,
                     roots,
                     roots_fp,
+                    token,
                     inline_reprobes_used,
                     wake.cloned(),
                     now,
@@ -397,7 +409,7 @@ impl ConversationPictureService {
                 IdentityStatResult::Missing => PictureEvent::IdentityRecheckMissing { roots_fp, now },
                 IdentityStatResult::Same => doc_event(in_window),
             },
-            PictureState::Absent
+            PictureState::Absent { .. }
             | PictureState::Probing { .. }
             | PictureState::PermanentFailure { identity: None, .. }
             | PictureState::TemporaryFailure { .. } => doc_event(in_window),
@@ -411,6 +423,7 @@ impl ConversationPictureService {
         asset: &AssetRef,
         roots: &ConversationAssetRoots,
         roots_fp: u64,
+        token: JobToken,
         inline_reprobes_used: &mut usize,
         wake: Option<RepaintHook>,
         now: Instant,
@@ -420,14 +433,24 @@ impl ConversationPictureService {
         if *inline_reprobes_used < MAX_INLINE_REPROBES_PER_DOCUMENT {
             *inline_reprobes_used += 1;
             let outcome = probe_asset_dimensions(asset, roots, None);
-            let (_, effects) = self.probe_cache.apply(key, outcome.into_event(roots_fp, now));
+            let (_, effects) = self.probe_cache.apply(key, outcome.into_event(token, roots_fp, now));
             if let ProbeAction::ScheduleRetryAt(due) = effects.action {
                 *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
             }
             return effects.publish_revision;
         }
-        self.probe_cache.set_probing(key, 0, None);
-        self.submit_async_probe(panel_id, asset, roots, roots_fp, None, wake, now, next_wake);
+        let async_token = self.probe_cache.defer_reprobe_to_async(key, token);
+        self.submit_async_probe(
+            panel_id,
+            asset,
+            roots,
+            roots_fp,
+            async_token,
+            None,
+            wake,
+            now,
+            next_wake,
+        );
         true
     }
 
@@ -438,6 +461,7 @@ impl ConversationPictureService {
         asset: &AssetRef,
         roots: &ConversationAssetRoots,
         roots_fp: u64,
+        token: JobToken,
         previous_identity: Option<PictureIdentity>,
         wake: Option<RepaintHook>,
         now: Instant,
@@ -466,6 +490,7 @@ impl ConversationPictureService {
             asset: asset.clone(),
             roots: roots.clone(),
             roots_fp,
+            token,
             previous_identity,
             wake,
         }));
@@ -536,6 +561,7 @@ impl ConversationPictureService {
         }
 
         let roots_fp = roots_fingerprint(&roots);
+        let token = self.probe_cache.start_bytes_job(&panel_id, &asset);
         let cancel = Arc::new(AtomicBool::new(false));
         let shared = Arc::clone(self.ensure_worker());
         {
@@ -568,6 +594,7 @@ impl ConversationPictureService {
                 roots,
                 roots_fp,
                 max_side,
+                token,
                 cancel: Arc::clone(&cancel),
                 wake,
             }));
@@ -649,10 +676,13 @@ impl ConversationPictureService {
                     request_id,
                     subscriber_id,
                     asset,
+                    roots,
                     roots_fp,
+                    token,
                     result,
                 } => {
-                    let probe_updated = self.report_encode_event(&panel_id, &asset, roots_fp, &result, now);
+                    let probe_updated =
+                        self.report_encode_event(&panel_id, &asset, &roots, roots_fp, token, &result, now);
                     if probe_updated && !updated_panels.contains(&panel_id) {
                         updated_panels.push(panel_id.clone());
                     }
@@ -663,13 +693,16 @@ impl ConversationPictureService {
                     panel_id,
                     asset,
                     roots_fp,
+                    token,
                     outcome,
                 } => {
-                    if let ProbeOutcome::Found { ref file_identity, .. } = outcome
+                    // Caller-side disk stat optimization runs only when the token is still current
+                    // so a late stale probe never evicts a newer Found state. The state machine
+                    // token check in `transition()` remains the structural correctness guard.
+                    if self.probe_cache.is_token_current(&panel_id, &asset, &token)
+                        && let ProbeOutcome::Found { ref file_identity, .. } = outcome
                         && !self.check_identity_matches_disk(file_identity)
                     {
-                        // File changed on disk while the probe was in flight: discard stale
-                        // dimensions via `Eviction` so the next step re-probes.
                         let _ = self
                             .probe_cache
                             .apply((panel_id.clone(), asset), PictureEvent::Eviction);
@@ -679,8 +712,8 @@ impl ConversationPictureService {
                         continue;
                     }
                     let key = (panel_id.clone(), asset);
-                    let _ = self.probe_cache.apply(key, outcome.into_event(roots_fp, now));
-                    if !updated_panels.contains(&panel_id) {
+                    let (_, effects) = self.probe_cache.apply(key, outcome.into_event(token, roots_fp, now));
+                    if !effects.stale && !updated_panels.contains(&panel_id) {
                         updated_panels.push(panel_id);
                     }
                 }
@@ -695,31 +728,54 @@ impl ConversationPictureService {
         (payloads, updated_panels)
     }
 
-    /// Report a bytes-server outcome as a [`PictureEvent`] to the state machine.
+    /// Report a bytes-server outcome as a token-guarded [`PictureEvent`] to the state machine.
     ///
-    /// The bytes server never writes probe states directly.
+    /// The bytes server never writes `Found` dimensions directly: if it observes a different
+    /// identity, `transition()` emits `ReprobeChanged { token }` and this method runs an
+    /// immediate header-only probe so the single writer (`ProbeResultOk`) updates dimensions
+    /// ahead of the outbound picture chunks.
+    #[allow(clippy::too_many_arguments)]
     fn report_encode_event(
         &mut self,
         panel_id: &str,
         asset: &AssetRef,
+        roots: &ConversationAssetRoots,
         roots_fp: u64,
+        token: JobToken,
         result: &Result<(EncodedConversationPicture, PictureIdentity), EncodePictureError>,
         now: Instant,
     ) -> bool {
         let event = match result {
             Ok((encoded, file_identity)) => Some(PictureEvent::BytesRequestOk {
+                token,
                 dims: encoded.original_size,
                 identity: file_identity.clone(),
                 roots_fp,
                 now,
             }),
-            Err(err) => err.cause.clone().into_event(roots_fp, now),
+            Err(err) => err.cause.clone().into_event(token, roots_fp, now),
         };
         let Some(event) = event else {
             return false;
         };
-        let (_, effects) = self.probe_cache.apply((panel_id.to_owned(), asset.clone()), event);
-        effects.publish_revision || !matches!(effects.action, ProbeAction::None)
+        let key = (panel_id.to_owned(), asset.clone());
+        let (_, effects) = self.probe_cache.apply(key.clone(), event);
+        if effects.stale {
+            return false;
+        }
+        let mut updated = effects.publish_revision || !matches!(effects.action, ProbeAction::None);
+        if let ProbeAction::ReprobeChanged { token: reprobe_token } = effects.action {
+            let outcome = probe_asset_dimensions(asset, roots, None);
+            let (_, probe_effects) = self
+                .probe_cache
+                .apply(key, outcome.into_event(reprobe_token, roots_fp, now));
+            if !probe_effects.stale
+                && (probe_effects.publish_revision || !matches!(probe_effects.action, ProbeAction::None))
+            {
+                updated = true;
+            }
+        }
+        updated
     }
 
     fn handle_encoded_result(

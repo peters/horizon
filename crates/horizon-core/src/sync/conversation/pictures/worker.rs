@@ -11,7 +11,7 @@ use horizon_conversation::AssetRef;
 
 use super::encode::{EncodePictureError, EncodedConversationPicture, PictureEncodeCache, resolve_and_encode_picture};
 use super::probe::{ProbeOutcome, probe_asset_dimensions};
-use super::state_machine::PictureIdentity;
+use super::state_machine::{JobToken, PictureIdentity};
 use crate::conversation_assets::ConversationAssetRoots;
 use crate::panel::conversation::RepaintHook;
 
@@ -24,6 +24,7 @@ pub(super) struct EncodeJob {
     pub(super) roots: ConversationAssetRoots,
     pub(super) roots_fp: u64,
     pub(super) max_side: u32,
+    pub(super) token: JobToken,
     pub(super) cancel: Arc<AtomicBool>,
     pub(super) wake: Option<RepaintHook>,
 }
@@ -33,6 +34,7 @@ pub(super) struct ProbeJob {
     pub(super) asset: AssetRef,
     pub(super) roots: ConversationAssetRoots,
     pub(super) roots_fp: u64,
+    pub(super) token: JobToken,
     pub(super) previous_identity: Option<PictureIdentity>,
     pub(super) wake: Option<RepaintHook>,
 }
@@ -49,13 +51,16 @@ pub(super) enum WorkerResult {
         request_id: u64,
         subscriber_id: u64,
         asset: AssetRef,
+        roots: ConversationAssetRoots,
         roots_fp: u64,
+        token: JobToken,
         result: Result<(EncodedConversationPicture, PictureIdentity), EncodePictureError>,
     },
     Probed {
         panel_id: String,
         asset: AssetRef,
         roots_fp: u64,
+        token: JobToken,
         outcome: ProbeOutcome,
     },
 }
@@ -126,7 +131,9 @@ fn picture_worker_loop(shared: &Arc<WorkerShared>) {
                     request_id: req.request_id,
                     subscriber_id: req.subscriber_id,
                     asset: req.asset,
+                    roots: req.roots,
                     roots_fp: req.roots_fp,
+                    token: req.token,
                     result,
                 });
                 if let Some(wake) = req.wake {
@@ -142,6 +149,7 @@ fn picture_worker_loop(shared: &Arc<WorkerShared>) {
                     panel_id: probe.panel_id,
                     asset: probe.asset,
                     roots_fp: probe.roots_fp,
+                    token: probe.token,
                     outcome,
                 });
                 if let Some(wake) = probe.wake {

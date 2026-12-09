@@ -20,7 +20,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::probe::identity_matches_disk;
 use super::state_machine::{
-    PermanentProbeFailure, PictureEvent, PictureIdentity, TemporaryProbeFailure, is_within_settle_window,
+    JobToken, PermanentProbeFailure, PictureEvent, PictureIdentity, TemporaryProbeFailure, is_within_settle_window,
 };
 use crate::conversation_assets::{AssetResolveError, ConversationAssetRoots, open_resolved_asset};
 use crate::picture::{PictureError, decode_preview_cancellable, read_bounded_opened_file_cancellable};
@@ -57,23 +57,26 @@ impl EncodeFailureCause {
     /// Convert this bytes-server failure into the corresponding [`PictureEvent`], or `None`
     /// if the request was cancelled before completion.
     #[must_use]
-    pub(crate) fn into_event(self, roots_fp: u64, now: std::time::Instant) -> Option<PictureEvent> {
+    pub(crate) fn into_event(self, token: JobToken, roots_fp: u64, now: std::time::Instant) -> Option<PictureEvent> {
         match self {
             Self::Cancelled => None,
             Self::NotFound => Some(PictureEvent::BytesRequestIoError {
+                token,
                 kind: TemporaryProbeFailure::NotFound,
                 identity: None,
                 roots_fp,
                 now,
             }),
-            Self::NotAllowed => Some(PictureEvent::BytesRequestNotAllowed { roots_fp, now }),
+            Self::NotAllowed => Some(PictureEvent::BytesRequestNotAllowed { token, roots_fp, now }),
             Self::IoError { identity } => Some(PictureEvent::BytesRequestIoError {
+                token,
                 kind: TemporaryProbeFailure::PartialOrUnreadable,
                 identity,
                 roots_fp,
                 now,
             }),
             Self::Unsettled { identity } => Some(PictureEvent::BytesRequestIoError {
+                token,
                 kind: TemporaryProbeFailure::Unsettled,
                 identity: Some(identity),
                 roots_fp,
@@ -84,6 +87,7 @@ impl EncodeFailureCause {
                 identity,
                 settled,
             } => Some(PictureEvent::BytesRequestDecodeFailure {
+                token,
                 kind,
                 identity,
                 roots_fp,

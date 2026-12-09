@@ -59,6 +59,8 @@ impl PictureIdentity {
     }
 }
 
+use super::state_machine::JobToken;
+
 /// Return whether a file modification timestamp is within [`PICTURE_WRITE_SETTLE_WINDOW`]
 /// of `wall_now`, indicating the file may still be in the middle of a rewrite.
 #[must_use]
@@ -102,27 +104,35 @@ pub(crate) enum TemporaryProbeFailure {
 
 /// Typed state of one `(panel_id, AssetRef)` in the single probe state map.
 ///
+/// Every variant carries a monotonic observation sequence number `seq` bumped whenever a
+/// newer identity, root change, probe start, eviction, or panel close is observed.
 /// [`PictureState::Absent`] represents absence from the bounded LRU map (initial state,
 /// after LRU eviction, or after panel close).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PictureState {
-    Absent,
+    Absent {
+        seq: u64,
+    },
     Probing {
+        seq: u64,
         attempts: u8,
         previous_identity: Option<PictureIdentity>,
     },
     Found {
+        seq: u64,
         identity: PictureIdentity,
         dims: [u32; 2],
         roots_fp: u64,
         recheck_after: Option<Instant>,
     },
     PermanentFailure {
+        seq: u64,
         kind: PermanentProbeFailure,
         identity: Option<PictureIdentity>,
         roots_fp: u64,
     },
     TemporaryFailure {
+        seq: u64,
         kind: TemporaryProbeFailure,
         identity: Option<PictureIdentity>,
         roots_fp: u64,
@@ -132,18 +142,46 @@ pub(crate) enum PictureState {
 }
 
 impl PictureState {
+    /// Return the monotonic observation sequence number of this state.
+    #[must_use]
+    pub(crate) const fn seq(&self) -> u64 {
+        match self {
+            Self::Absent { seq }
+            | Self::Probing { seq, .. }
+            | Self::Found { seq, .. }
+            | Self::PermanentFailure { seq, .. }
+            | Self::TemporaryFailure { seq, .. } => *seq,
+        }
+    }
+
+    /// Return the current observed [`PictureIdentity`] bound to this state, if any.
+    #[must_use]
+    pub(crate) const fn current_identity(&self) -> Option<&PictureIdentity> {
+        match self {
+            Self::Found { identity, .. } => Some(identity),
+            Self::PermanentFailure { identity, .. } | Self::TemporaryFailure { identity, .. } => identity.as_ref(),
+            Self::Absent { .. } | Self::Probing { .. } => None,
+        }
+    }
+
     /// Return the stamped `[width, height]` represented by this state (`None` when `[0, 0]`).
     #[must_use]
     pub(crate) const fn stamped_dims(&self) -> Option<[u32; 2]> {
         match self {
             Self::Found { dims, .. } => Some(*dims),
-            Self::Absent | Self::Probing { .. } | Self::PermanentFailure { .. } | Self::TemporaryFailure { .. } => None,
+            Self::Absent { .. }
+            | Self::Probing { .. }
+            | Self::PermanentFailure { .. }
+            | Self::TemporaryFailure { .. } => None,
         }
     }
 }
 
 /// Every event that can drive a `(panel_id, AssetRef)` state transition.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// Every completion event (`ProbeResult*` and `BytesRequest*`) requires a non-cloneable
+/// [`JobToken`] handed out when the corresponding job started.
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PictureEvent {
     DocumentContainsPicture {
         roots_fp: u64,
@@ -163,12 +201,14 @@ pub(crate) enum PictureEvent {
         now: Instant,
     },
     ProbeResultOk {
+        token: JobToken,
         dims: [u32; 2],
         identity: PictureIdentity,
         roots_fp: u64,
         now: Instant,
     },
     ProbeResultNotAPicture {
+        token: JobToken,
         kind: PermanentProbeFailure,
         identity: Option<PictureIdentity>,
         roots_fp: u64,
@@ -176,28 +216,33 @@ pub(crate) enum PictureEvent {
         now: Instant,
     },
     ProbeResultTooLarge {
+        token: JobToken,
         identity: Option<PictureIdentity>,
         roots_fp: u64,
         settled: bool,
         now: Instant,
     },
     ProbeResultIoError {
+        token: JobToken,
         kind: TemporaryProbeFailure,
         identity: Option<PictureIdentity>,
         roots_fp: u64,
         now: Instant,
     },
     ProbeResultNotAllowed {
+        token: JobToken,
         roots_fp: u64,
         now: Instant,
     },
     BytesRequestOk {
+        token: JobToken,
         dims: [u32; 2],
         identity: PictureIdentity,
         roots_fp: u64,
         now: Instant,
     },
     BytesRequestDecodeFailure {
+        token: JobToken,
         kind: PermanentProbeFailure,
         identity: PictureIdentity,
         roots_fp: u64,
@@ -205,12 +250,14 @@ pub(crate) enum PictureEvent {
         now: Instant,
     },
     BytesRequestIoError {
+        token: JobToken,
         kind: TemporaryProbeFailure,
         identity: Option<PictureIdentity>,
         roots_fp: u64,
         now: Instant,
     },
     BytesRequestNotAllowed {
+        token: JobToken,
         roots_fp: u64,
         now: Instant,
     },
@@ -222,21 +269,51 @@ pub(crate) enum PictureEvent {
     PanelClose,
 }
 
+impl PictureEvent {
+    /// Return the completion [`JobToken`] carried by this event, if it is a completion of
+    /// earlier asynchronous or deferred work.
+    #[must_use]
+    pub(crate) const fn completion_token(&self) -> Option<&JobToken> {
+        match self {
+            Self::ProbeResultOk { token, .. }
+            | Self::ProbeResultNotAPicture { token, .. }
+            | Self::ProbeResultTooLarge { token, .. }
+            | Self::ProbeResultIoError { token, .. }
+            | Self::ProbeResultNotAllowed { token, .. }
+            | Self::BytesRequestOk { token, .. }
+            | Self::BytesRequestDecodeFailure { token, .. }
+            | Self::BytesRequestIoError { token, .. }
+            | Self::BytesRequestNotAllowed { token, .. } => Some(token),
+            Self::DocumentContainsPicture { .. }
+            | Self::IdentityRecheckSame { .. }
+            | Self::IdentityRecheckChanged { .. }
+            | Self::IdentityRecheckMissing { .. }
+            | Self::RootsChange { .. }
+            | Self::Eviction
+            | Self::PanelClose => None,
+        }
+    }
+}
+
 /// Probe or timer action requested by one [`super::state_machine::transition`] step.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) enum ProbeAction {
     #[default]
     None,
-    /// Queue an async probe on `horizon-sync-convo-pic`.
-    QueueProbe { previous_identity: Option<PictureIdentity> },
-    /// Re-probe a changed/re-checked entry (inline if within per-document budget, else async).
-    ReprobeChanged,
+    /// Queue an async probe on `horizon-sync-convo-pic` using the issued [`JobToken`].
+    QueueProbe {
+        token: JobToken,
+        previous_identity: Option<PictureIdentity>,
+    },
+    /// Re-probe a changed/re-checked entry (inline if within per-document budget, else async)
+    /// using the issued [`JobToken`].
+    ReprobeChanged { token: JobToken },
     /// Schedule a wake/retry at this monotonic instant.
     ScheduleRetryAt(Instant),
 }
 
 /// Side effects returned by [`super::state_machine::transition`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct TransitionEffects {
     /// Caller should publish a new document revision if the active document's embed dims differ.
     pub(crate) publish_revision: bool,
@@ -244,6 +321,21 @@ pub(crate) struct TransitionEffects {
     pub(crate) action: ProbeAction,
     /// Refresh LRU recency on a `Found` cache hit.
     pub(crate) touch_lru: bool,
+    /// True when a late or mismatched completion event was dropped without changing state.
+    pub(crate) stale: bool,
+}
+
+impl TransitionEffects {
+    /// Construct the typed stale-completion effect (no state change, no revision, no action).
+    #[must_use]
+    pub(crate) const fn stale() -> Self {
+        Self {
+            publish_revision: false,
+            action: ProbeAction::None,
+            touch_lru: false,
+            stale: true,
+        }
+    }
 }
 
 /// Compute the bounded exponential backoff interval after `attempts` failed probes.

@@ -14,8 +14,9 @@ use std::time::{Instant, SystemTime};
 use horizon_conversation::AssetRef;
 
 use super::state_machine::{
-    MAX_PROBED_DIMENSIONS_PER_PANEL, MAX_PROBED_DIMENSIONS_TOTAL, PermanentProbeFailure, PictureEvent, PictureIdentity,
-    PictureState, TemporaryProbeFailure, TransitionEffects, is_within_settle_window, transition,
+    JobToken, MAX_PROBED_DIMENSIONS_PER_PANEL, MAX_PROBED_DIMENSIONS_TOTAL, PermanentProbeFailure, PictureEvent,
+    PictureIdentity, PictureState, TemporaryProbeFailure, TransitionEffects, defer_reprobe_to_async, is_token_current,
+    is_within_settle_window, start_bytes_job, transition,
 };
 use crate::conversation_assets::{AssetResolveError, ConversationAssetRoots, open_resolved_asset};
 use crate::picture::{PictureError, probe_dimensions_from_opened_file};
@@ -74,11 +75,13 @@ pub(crate) enum ProbeOutcome {
 }
 
 impl ProbeOutcome {
-    /// Convert a completed probe outcome into the corresponding [`PictureEvent`].
+    /// Convert a completed probe outcome into the corresponding [`PictureEvent`],
+    /// consuming the [`JobToken`] captured when the probe started.
     #[must_use]
-    pub(crate) fn into_event(self, roots_fp: u64, now: Instant) -> PictureEvent {
+    pub(crate) fn into_event(self, token: JobToken, roots_fp: u64, now: Instant) -> PictureEvent {
         match self {
             Self::Found { dims, file_identity } => PictureEvent::ProbeResultOk {
+                token,
                 dims,
                 identity: file_identity,
                 roots_fp,
@@ -89,6 +92,7 @@ impl ProbeOutcome {
                 file_identity,
                 settled,
             } => PictureEvent::ProbeResultTooLarge {
+                token,
                 identity: file_identity,
                 roots_fp,
                 settled,
@@ -99,6 +103,7 @@ impl ProbeOutcome {
                 file_identity,
                 settled,
             } => PictureEvent::ProbeResultNotAPicture {
+                token,
                 kind,
                 identity: file_identity,
                 roots_fp,
@@ -108,7 +113,7 @@ impl ProbeOutcome {
             Self::Temporary {
                 kind: TemporaryProbeFailure::NotAllowedYet,
                 ..
-            } => PictureEvent::ProbeResultNotAllowed { roots_fp, now },
+            } => PictureEvent::ProbeResultNotAllowed { token, roots_fp, now },
             Self::Temporary {
                 kind:
                     kind @ (TemporaryProbeFailure::NotFound
@@ -116,6 +121,7 @@ impl ProbeOutcome {
                     | TemporaryProbeFailure::Unsettled),
                 file_identity,
             } => PictureEvent::ProbeResultIoError {
+                token,
                 kind,
                 identity: file_identity,
                 roots_fp,
@@ -156,6 +162,7 @@ pub(crate) struct ProbeCache {
     panel_counts: HashMap<String, usize>,
     recheck_cursors: HashMap<String, usize>,
     access_seq: u64,
+    eviction_floor_seq: u64,
     max_per_panel: usize,
     max_total: usize,
 }
@@ -174,6 +181,7 @@ impl ProbeCache {
             panel_counts: HashMap::new(),
             recheck_cursors: HashMap::new(),
             access_seq: 0,
+            eviction_floor_seq: 0,
             max_per_panel,
             max_total,
         }
@@ -187,7 +195,8 @@ impl ProbeCache {
     fn evict_key(&mut self, key: &(String, AssetRef)) {
         if let Some(removed) = self.entries.remove(key) {
             let (next, _) = transition(removed.state, PictureEvent::Eviction);
-            debug_assert_eq!(next, PictureState::Absent);
+            debug_assert!(matches!(next, PictureState::Absent { .. }));
+            self.eviction_floor_seq = self.eviction_floor_seq.max(next.seq());
             if let Some(count) = self.panel_counts.get_mut(&key.0) {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
@@ -233,7 +242,8 @@ impl ProbeCache {
     }
 
     fn upsert_entry(&mut self, key: (String, AssetRef), state: PictureState) {
-        if matches!(state, PictureState::Absent) {
+        if matches!(state, PictureState::Absent { .. }) {
+            self.eviction_floor_seq = self.eviction_floor_seq.max(state.seq());
             self.evict_key(&key);
             return;
         }
@@ -264,12 +274,18 @@ impl ProbeCache {
     /// Apply one [`PictureEvent`] to `(panel_id, asset)` through [`transition`], storing
     /// the resulting [`PictureState`] under LRU bounds and returning `(next_state, effects)`.
     pub(crate) fn apply(&mut self, key: (String, AssetRef), event: PictureEvent) -> (PictureState, TransitionEffects) {
-        let prev = self
-            .entries
-            .get(&key)
-            .map_or(PictureState::Absent, |entry| entry.state.clone());
+        let prev = self.entries.get(&key).map_or(
+            PictureState::Absent {
+                seq: self.eviction_floor_seq,
+            },
+            |entry| entry.state.clone(),
+        );
         let (next, effects) = transition(prev, event);
-        if matches!(next, PictureState::Absent) {
+        if effects.stale {
+            return (next, effects);
+        }
+        if matches!(next, PictureState::Absent { .. }) {
+            self.eviction_floor_seq = self.eviction_floor_seq.max(next.seq());
             self.evict_key(&key);
         } else if self.entries.contains_key(&key) {
             let refresh = effects.touch_lru || !matches!(next, PictureState::Found { .. });
@@ -286,21 +302,26 @@ impl ProbeCache {
         (next, effects)
     }
 
-    /// Directly store `PictureState::Probing` when transitioning to an async probe after
-    /// inline budget exhaustion or queue submission.
-    pub(crate) fn set_probing(
-        &mut self,
-        key: (String, AssetRef),
-        attempts: u8,
-        previous_identity: Option<PictureIdentity>,
-    ) {
-        self.upsert_entry(
-            key,
-            PictureState::Probing {
-                attempts,
-                previous_identity,
-            },
-        );
+    /// Issue a non-cloneable [`JobToken`] for a bytes encode/read job starting on
+    /// `(panel_id, asset)`.
+    #[must_use]
+    pub(crate) fn start_bytes_job(&self, panel_id: &str, asset: &AssetRef) -> JobToken {
+        start_bytes_job(&self.state(panel_id, asset))
+    }
+
+    /// Return whether `token` is still current for `(panel_id, asset)`.
+    #[must_use]
+    pub(crate) fn is_token_current(&self, panel_id: &str, asset: &AssetRef, token: &JobToken) -> bool {
+        is_token_current(&self.state(panel_id, asset), token)
+    }
+
+    /// Transition an inline-budget-overflowed `ReprobeChanged` into `PictureState::Probing`
+    /// and return a fresh [`JobToken`] bound to the queued async probe.
+    pub(crate) fn defer_reprobe_to_async(&mut self, key: (String, AssetRef), inline_token: JobToken) -> JobToken {
+        let prev = self.state(&key.0, &key.1);
+        let (next, async_token) = defer_reprobe_to_async(&prev, inline_token);
+        self.upsert_entry(key, next);
+        async_token
     }
 
     /// Return whether any entry in the store is currently in [`PictureState::Probing`].
@@ -314,9 +335,12 @@ impl ProbeCache {
     /// Read the current state for `(panel_id, asset)` without modifying LRU recency.
     #[must_use]
     pub(crate) fn state(&self, panel_id: &str, asset: &AssetRef) -> PictureState {
-        self.entries
-            .get(&(panel_id.to_owned(), asset.clone()))
-            .map_or(PictureState::Absent, |entry| entry.state.clone())
+        self.entries.get(&(panel_id.to_owned(), asset.clone())).map_or(
+            PictureState::Absent {
+                seq: self.eviction_floor_seq,
+            },
+            |entry| entry.state.clone(),
+        )
     }
 
     /// Return cached original `[width, height]` if the entry is in [`PictureState::Found`],
@@ -351,21 +375,27 @@ impl ProbeCache {
 
     /// Remove all cached entries and re-check cursor belonging to `panel_id` via `PanelClose`.
     pub(crate) fn remove_panel(&mut self, panel_id: &str) {
+        let mut max_seq = self.eviction_floor_seq;
         self.entries.retain(|(pid, _), entry| {
             if pid == panel_id {
                 let (next, _) = transition(entry.state.clone(), PictureEvent::PanelClose);
-                debug_assert_eq!(next, PictureState::Absent);
+                debug_assert!(matches!(next, PictureState::Absent { .. }));
+                max_seq = max_seq.max(next.seq());
                 false
             } else {
                 true
             }
         });
+        self.eviction_floor_seq = max_seq;
         self.panel_counts.remove(panel_id);
         self.recheck_cursors.remove(panel_id);
     }
 
     /// Clear all cached probe entries and cursors.
     pub(crate) fn clear(&mut self) {
+        for entry in self.entries.values() {
+            self.eviction_floor_seq = self.eviction_floor_seq.max(entry.state.seq().saturating_add(1));
+        }
         self.entries.clear();
         self.panel_counts.clear();
         self.recheck_cursors.clear();
@@ -397,7 +427,7 @@ impl ProbeCache {
                 kind,
                 file_identity: identity,
             }),
-            PictureState::Absent | PictureState::Probing { .. } => None,
+            PictureState::Absent { .. } | PictureState::Probing { .. } => None,
         }
     }
 }
@@ -681,9 +711,11 @@ mod tests {
         let now = Instant::now();
         for idx in 0..14usize {
             let name = format!("pic-{idx}.png");
-            let key = ("p1".to_owned(), AssetRef::new(&name));
+            let asset = AssetRef::new(&name);
+            let tok = cache.start_bytes_job("p1", &asset);
+            let key = ("p1".to_owned(), asset);
             let side = u32::try_from(idx + 1).expect("fits u32");
-            let _ = cache.apply(key, sample_found(&name, side).into_event(1, now));
+            let _ = cache.apply(key, sample_found(&name, side).into_event(tok, 1, now));
             assert!(cache.panel_len("p1") <= 8);
             assert!(cache.len() <= 12);
         }
@@ -694,9 +726,11 @@ mod tests {
         // Touch the oldest surviving entry (`pic-6.png`) so LRU refreshes its recency;
         // inserting one more entry must evict `pic-7.png` instead of `pic-6.png`.
         assert_eq!(cache.cached_dimensions("p1", &AssetRef::new("pic-6.png")), Some([7, 7]));
+        let a14 = AssetRef::new("pic-14.png");
+        let tok14 = cache.start_bytes_job("p1", &a14);
         let _ = cache.apply(
-            ("p1".to_owned(), AssetRef::new("pic-14.png")),
-            sample_found("pic-14.png", 15).into_event(1, now),
+            ("p1".to_owned(), a14),
+            sample_found("pic-14.png", 15).into_event(tok14, 1, now),
         );
         assert_eq!(
             cache.cached_dimensions("p1", &AssetRef::new("pic-6.png")),
@@ -710,9 +744,11 @@ mod tests {
         );
 
         // Panel isolation: another panel keeps its own entries even when p1 is at its per-panel cap.
+        let other = AssetRef::new("other.png");
+        let tok_other = cache.start_bytes_job("p2", &other);
         let _ = cache.apply(
-            ("p2".to_owned(), AssetRef::new("other.png")),
-            sample_found("other.png", 42).into_event(1, now),
+            ("p2".to_owned(), other),
+            sample_found("other.png", 42).into_event(tok_other, 1, now),
         );
         assert_eq!(cache.panel_len("p1"), 8);
         assert_eq!(cache.panel_len("p2"), 1);
@@ -727,10 +763,9 @@ mod tests {
             let pid = format!("panel-{panel_idx}");
             for pic_idx in 0..2 {
                 let name = format!("p{panel_idx}-{pic_idx}.png");
-                let _ = small.apply(
-                    (pid.clone(), AssetRef::new(&name)),
-                    sample_found(&name, 16).into_event(1, now),
-                );
+                let asset = AssetRef::new(&name);
+                let tok = small.start_bytes_job(&pid, &asset);
+                let _ = small.apply((pid.clone(), asset), sample_found(&name, 16).into_event(tok, 1, now));
             }
         }
         assert_eq!(small.len(), 6);
@@ -738,9 +773,11 @@ mod tests {
             small.cached_dimensions("panel-0", &AssetRef::new("p0-0.png")),
             Some([16, 16])
         );
+        let p3_asset = AssetRef::new("p3-0.png");
+        let tok_p3 = small.start_bytes_job("panel-3", &p3_asset);
         let _ = small.apply(
-            ("panel-3".to_owned(), AssetRef::new("p3-0.png")),
-            sample_found("p3-0.png", 32).into_event(1, now),
+            ("panel-3".to_owned(), p3_asset),
+            sample_found("p3-0.png", 32).into_event(tok_p3, 1, now),
         );
         assert_eq!(small.len(), 6);
         assert_eq!(
@@ -764,24 +801,28 @@ mod tests {
             now: at,
             in_recheck_window,
         };
-        let not_found = |at| PictureEvent::ProbeResultIoError {
+        let not_found = |token, at| PictureEvent::ProbeResultIoError {
+            token,
             kind: TemporaryProbeFailure::NotFound,
             identity: None,
             roots_fp: 1,
             now: at,
         };
-        let queue_none = ProbeAction::QueueProbe {
-            previous_identity: None,
-        };
 
         for attempt in 1..MAX_DIMENSION_PROBE_ATTEMPTS {
-            assert_eq!(cache.apply(key.clone(), doc_event(now, false)).1.action, queue_none);
+            let ProbeAction::QueueProbe {
+                token,
+                previous_identity: None,
+            } = cache.apply(key.clone(), doc_event(now, false)).1.action
+            else {
+                panic!("expected QueueProbe on attempt {attempt}");
+            };
             assert_eq!(
                 cache.apply(key.clone(), doc_event(now, false)).1.action,
                 ProbeAction::None
             );
 
-            let _ = cache.apply(key.clone(), not_found(now));
+            let _ = cache.apply(key.clone(), not_found(token, now));
             let expected_due = now + retry_backoff_interval(attempt);
             assert_eq!(
                 cache.apply(key.clone(), doc_event(now, false)).1.action,
@@ -796,8 +837,14 @@ mod tests {
         }
 
         // Final allowed timer-driven attempt.
-        assert_eq!(cache.apply(key.clone(), doc_event(now, false)).1.action, queue_none);
-        let _ = cache.apply(key.clone(), not_found(now));
+        let ProbeAction::QueueProbe {
+            token: final_token,
+            previous_identity: None,
+        } = cache.apply(key.clone(), doc_event(now, false)).1.action
+        else {
+            panic!("expected QueueProbe on final attempt");
+        };
+        let _ = cache.apply(key.clone(), not_found(final_token, now));
 
         // Timer-driven polling stops at cap when not in a new worker document recheck window.
         let far = now + Duration::from_secs(3600);
@@ -807,7 +854,13 @@ mod tests {
         );
 
         // A new worker document in the recheck window retries so liveness holds if the file appears.
-        assert_eq!(cache.apply(key, doc_event(far, true)).1.action, queue_none);
+        assert!(matches!(
+            cache.apply(key, doc_event(far, true)).1.action,
+            ProbeAction::QueueProbe {
+                previous_identity: None,
+                ..
+            }
+        ));
     }
 
     #[test]
