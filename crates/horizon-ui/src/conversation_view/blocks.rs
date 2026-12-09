@@ -204,10 +204,18 @@ fn render_list(
 
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(0.0, ctx.metrics.list_item_gap);
+        let ordered_marker_col = if ordered {
+            ordered_marker_col_width(ui, start, items.len(), wrap_width, ctx.metrics)
+        } else {
+            ctx.metrics.list_indent
+        };
+        let marker_gap = ORDERED_MARKER_GAP * ctx.metrics.zoom;
         for (i, item) in items.iter().enumerate() {
             let is_task = item.task.is_some();
             let marker_col = if is_task {
                 ctx.metrics.task_checkbox_size + ctx.metrics.task_gap + 2.0 * ctx.metrics.zoom
+            } else if ordered {
+                ordered_marker_col
             } else {
                 ctx.metrics.list_indent
             };
@@ -242,7 +250,7 @@ fn render_list(
                         .painter()
                         .layout_no_wrap(marker, ctx.metrics.body_font(), theme::FG_SOFT());
                     let pos = pos2(
-                        marker_rect.min.x + (marker_col - galley.size().x - 6.0 * ctx.metrics.zoom).max(0.0),
+                        marker_rect.min.x + (marker_col - galley.size().x - marker_gap).max(0.0),
                         marker_rect.min.y + (line_height - galley.size().y) * 0.5,
                     );
                     ui.painter().galley(pos, galley, theme::FG_SOFT());
@@ -256,6 +264,40 @@ fn render_list(
             });
         }
     });
+}
+
+/// Clear gap between an ordered or unordered list marker and the item body, in unscaled points.
+pub(super) const ORDERED_MARKER_GAP: f32 = 6.0;
+
+/// Compute a uniform marker column width for an ordered list so multi-digit
+/// markers (`10.`, `100.`, etc.) keep [`ORDERED_MARKER_GAP`] of clear space
+/// after the period while 1-digit lists keep [`ConversationMetrics::list_indent`].
+pub(super) fn ordered_marker_col_width(
+    ui: &Ui,
+    start: u64,
+    item_count: usize,
+    wrap_width: f32,
+    metrics: &ConversationMetrics,
+) -> f32 {
+    let max_num = start.saturating_add(item_count.saturating_sub(1) as u64);
+    let max_label = format!("{max_num}.");
+    let digits = max_label.len().saturating_sub(1);
+    let zero_sample = format!("{}.", "0".repeat(digits));
+    let font = metrics.body_font();
+    let max_width = ui
+        .painter()
+        .layout_no_wrap(max_label, font.clone(), theme::FG_SOFT())
+        .size()
+        .x
+        .max(
+            ui.painter()
+                .layout_no_wrap(zero_sample, font, theme::FG_SOFT())
+                .size()
+                .x,
+        );
+    let needed = max_width + ORDERED_MARKER_GAP * metrics.zoom;
+    let cap = (wrap_width * 0.4).max(metrics.list_indent);
+    needed.max(metrics.list_indent).min(cap)
 }
 
 /// Paint a rounded task/multi-select checkbox inside `box_rect`.
