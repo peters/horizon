@@ -110,15 +110,24 @@ untrusted input.
   rule: an `Interrupt` with a non-empty `pending_questions` list stays in
   `TurnState::Blocked`.
 - **Terminal-state reconciliation clears only positively observed prompts and
-  working lines.** Terminal text is agent-controlled output.
-  `AttentionBoard::reconcile_terminal_state` (`crates/horizon-core/src/attention.rs`)
-  accepts only a typed `TerminalStateObservation` derived from a parsed
-  `ConversationDocument` and the terminal working indicator. It never clears
-  `Blocked` or `Working` by a timer. For `TurnState::Blocked`, it clears toward
-  `Attention::Idle` (or `Attention::Background` when `background_tasks > 0`)
-  only when `TurnLedger::blocked_kind` matches an explicit clearable
-  `BlockedKind` (`QuestionTool` or `PermissionRequest`, with no wildcard arm),
-  the conversation reader positively observed that exact screen open after the
+  working lines after a fresh ledger read.** Terminal text is agent-controlled
+  output. `AttentionBoard::reconcile_terminal_state`
+  (`crates/horizon-core/src/attention.rs`) accepts only a typed
+  `TerminalStateObservation` derived from a parsed `ConversationDocument` and
+  the terminal working indicator. It never clears `Blocked` or `Working` by a
+  timer, never changes acknowledgement state (`seen_at_millis` or
+  `marked_unread`), and never overwrites ledger-derived fields (`state`,
+  `blocked_cause`, `blocked_kind`, `state_since_millis`, `ended_at_millis`).
+  Before clearing, it requires one fresh ledger read started strictly after the
+  screen settled at `PanelAgentState::WaitingForInput`
+  (`AttentionBoard::begin_fresh_ledger_read` / `finish_fresh_ledger_read`,
+  triggered immediately via `AttentionJob::PollNow` on `AttentionWorker`), so
+  reconciliation does not race with an already-written unread hook. For
+  `TurnState::Blocked`, it clears toward `Attention::Idle` (or
+  `Attention::Background` when `background_tasks > 0`) only when
+  `TurnLedger::blocked_kind` matches an explicit clearable `BlockedKind`
+  (`QuestionTool` or `PermissionRequest`, with no wildcard arm), the
+  conversation reader positively observed that exact screen open after the
   blocking hook (`PanelAgentState::QuestionOpen` or
   `PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed { .. })`), and
   the reader has now settled back at `PanelAgentState::WaitingForInput` with no
@@ -129,10 +138,13 @@ untrusted input.
   settled back at `PanelAgentState::WaitingForInput` with no working indicator;
   quiet-screen work (a long tool with no working line, a background task, a
   sub-agent, a hidden spinner in a narrow panel, or an alternate layout) keeps
-  `Working`. Reconciliation preserves `background_tasks`, never raises
-  attention, never escalates `Working` to `NeedsYou`, never marks `Done`,
-  `Background`, or `Failed` work as approved or seen, and never mutates the
-  on-disk `WorkStore` ledger.
+  `Working`. Reconciliation stores only a non-destructive overlay: any ledger
+  state that arrives after reconciliation clears the overlay and is shown
+  exactly as if reconciliation had not happened (`Done`, `Failed`, `NeedsYou`,
+  `Background`, or `Working` with its original timestamps). Reconciliation
+  preserves `background_tasks`, never raises attention, never escalates
+  `Working` to `NeedsYou`, never marks `Done`, `Background`, or `Failed` work as
+  approved or seen, and never mutates the on-disk `WorkStore` ledger.
 
 ## Horizon guarantees
 

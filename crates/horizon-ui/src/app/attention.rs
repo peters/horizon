@@ -461,11 +461,15 @@ impl HorizonApp {
             return;
         };
         let mut latest = None;
+        let mut confirmed_seq: Option<u64> = None;
         loop {
             match worker.take() {
                 Ok(Some(result)) => {
                     if result.generation == self.attention.generation {
                         self.attention.in_flight = false;
+                        if let Some(seq) = result.confirm_seq {
+                            confirmed_seq = Some(confirmed_seq.map_or(seq, |prev| prev.max(seq)));
+                        }
                         latest = Some((
                             result.entries,
                             result.sessions,
@@ -519,6 +523,9 @@ impl HorizonApp {
                 self.attention.external_claude_sessions = external_claude_sessions;
             }
             let attention_changed = self.apply_attention_values(read, ctx);
+            if let Some(seq) = confirmed_seq {
+                self.attention.states.finish_fresh_ledger_read(seq);
+            }
             if (facts_changed || external_changed) && !attention_changed {
                 self.attention.count_change();
                 ctx.request_repaint();
@@ -673,6 +680,11 @@ impl HorizonApp {
                 changed = true;
                 moved.push(panel.local_id.clone());
             }
+        }
+        if let Some(worker) = &self.attention.worker
+            && let Some(confirm_seq) = self.attention.states.begin_fresh_ledger_read()
+        {
+            let _ = worker.poll_now(self.attention.generation, confirm_seq);
         }
         (changed, moved)
     }

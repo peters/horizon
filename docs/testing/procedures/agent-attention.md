@@ -169,11 +169,15 @@ panel.
 
    NOTE: When no closing hook arrives, terminal-state reconciliation clears
    **Needs you** only for a recorded question tool or permission request after
-   the reader saw that exact prompt open and then saw the settled idle prompt.
-   It never clears by a timer. An `Elicitation` form, an unrecognised prompt, a
-   prompt that the reader did not see open, or a **Working** turn with a quiet
-   screen stays in its hooked state. Reconciliation keeps any recorded
-   `background_tasks` count so a turn with background work shows **Background**.
+   the reader saw that exact prompt open, saw the settled idle prompt, and a
+   fresh ledger read taken after that idle screen found no newer hook. It never
+   clears by a timer, never changes what the operator has seen, and lets any
+   hook that arrives later (**Done**, **Needs you**, **Background**, or
+   **Working**) win with its own timestamp. An `Elicitation` form, an
+   unrecognised prompt, a prompt that the reader did not see open, or a
+   **Working** turn with a quiet screen stays in its hooked state.
+   Reconciliation keeps any recorded `background_tasks` count so a turn with
+   background work shows **Background**.
 
 ### 6.3 A3 — Terminal title states on a Codex panel
 

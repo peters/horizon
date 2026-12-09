@@ -1,355 +1,8 @@
-use super::{Attention, AttentionBoard, AttentionTarget, TerminalStateObservation, Waiting, next_attention_target};
-use crate::agent_work::{BlockedCause, BlockedKind, HookEvent, TITLE_SETTLE_MILLIS, TitleState, TurnLedger, TurnState};
+use super::super::{Attention, AttentionBoard, TerminalStateObservation, next_attention_target};
+use super::{ledger, target};
+use crate::agent_work::{BlockedCause, BlockedKind, HookEvent, TurnLedger, TurnState};
 use crate::{PanelAgentState, PanelId};
 use horizon_conversation::{PermissionPromptForm, QuestionCardForm};
-
-fn ledger(state: TurnState, updated_at_millis: i64) -> TurnLedger {
-    let mut ledger = TurnLedger::default();
-    ledger.session_id = "session".into();
-    ledger.prompt_id = Some("prompt".into());
-    ledger.state = state;
-    ledger.updated_at_millis = updated_at_millis;
-    ledger
-}
-
-fn quiet_ledger(session: &str, generation: u64) -> TurnLedger {
-    let mut ledger = TurnLedger::default();
-    ledger.session_id = session.into();
-    ledger.generation = generation;
-    ledger
-}
-
-fn target(panel: u64, attention: Attention, since_millis: i64) -> AttentionTarget {
-    AttentionTarget {
-        panel: PanelId(panel),
-        attention,
-        since_millis,
-    }
-}
-
-const LAUNCH: i64 = 1_000;
-
-#[test]
-fn every_turn_state_of_a_ledger_maps_to_its_attention_state() {
-    let cases = [
-        (TurnState::Working, Attention::Working),
-        (TurnState::Blocked, Attention::NeedsYou),
-        (TurnState::Failed, Attention::NeedsYou),
-        (TurnState::Finished, Attention::Done),
-        (TurnState::Interrupted, Attention::Done),
-        (TurnState::Unknown, Attention::Idle),
-    ];
-    for (state, expected) in cases {
-        let mut board = AttentionBoard::default();
-        board.observe_ledger("panel", &ledger(TurnState::Working, 10), 10);
-        board.observe_ledger("panel", &ledger(state, 20), 20);
-        assert_eq!(board.state("panel"), expected, "{state:?}");
-        assert_eq!(board.turn_state("panel"), state);
-        assert!(board.from_ledger("panel"));
-    }
-}
-
-#[test]
-fn finished_and_failed_turns_clear_on_look_while_open_questions_persist() {
-    let mut board = AttentionBoard::default();
-    board.observe_ledger("panel", &ledger(TurnState::Working, 10), 10);
-    assert!(board.observe_ledger("panel", &ledger(TurnState::Finished, 20), 20));
-    assert_eq!(board.state("panel"), Attention::Done);
-    assert!(board.note_look("panel", 30));
-    assert_eq!(board.state("panel"), Attention::Idle);
-
-    // Blocked questions survive a look until the ledger reports progress.
-    board.observe_ledger("panel", &ledger(TurnState::Blocked, 40), 40);
-    assert_eq!(board.state("panel"), Attention::NeedsYou);
-    assert!(!board.note_look("panel", 50));
-    assert_eq!(board.state("panel"), Attention::NeedsYou);
-    assert!(board.observe_ledger("panel", &ledger(TurnState::Working, 60), 60));
-    assert_eq!(board.state("panel"), Attention::Working);
-
-    // Failed turns clear when the person looks at the panel.
-    board.observe_ledger("panel", &ledger(TurnState::Failed, 70), 70);
-    assert_eq!(board.state("panel"), Attention::NeedsYou);
-    assert!(board.note_look("panel", 80));
-    assert_eq!(board.state("panel"), Attention::Idle);
-}
-
-#[test]
-fn background_tasks_keep_panel_in_background_attention() {
-    let mut board = AttentionBoard::default();
-    let mut finished = ledger(TurnState::Finished, 20);
-    finished.background_tasks = 2;
-    board.observe_ledger("panel", &finished, 10);
-    assert_eq!(board.state("panel"), Attention::Background);
-    assert_eq!(board.state("panel").word(), Some("Background"));
-    assert_eq!(board.state("panel").workspace_word(), Some("background"));
-    assert_eq!(board.state("panel").spoken(), Some("Works in the background"));
-    assert_eq!(board.state("panel").rank(), Attention::Working.rank());
-    board.note_look("panel", 30);
-    assert_eq!(board.state("panel"), Attention::Background);
-
-    let mut teammate_ledger = TurnLedger::default();
-    let start: HookEvent = serde_json::from_value(serde_json::json!({
-        "session_id": "session",
-        "prompt_id": "p",
-        "hook_event_name": "UserPromptSubmit"
-    }))
-    .expect("start event");
-    let stop: HookEvent = serde_json::from_value(serde_json::json!({
-        "session_id": "session",
-        "prompt_id": "p",
-        "hook_event_name": "Stop",
-        "background_tasks": [{
-            "id": "tjak17tad",
-            "type": "teammate",
-            "status": "running",
-            "description": "Wait for orders"
-        }]
-    }))
-    .expect("stop event");
-    teammate_ledger.apply(&start, 10);
-    board.observe_ledger("teammate-panel", &teammate_ledger, 10);
-    teammate_ledger.apply(&stop, 20);
-    board.observe_ledger("teammate-panel", &teammate_ledger, 20);
-    assert_eq!(board.state("teammate-panel"), Attention::Done);
-    board.note_look("teammate-panel", 30);
-    assert_eq!(board.state("teammate-panel"), Attention::Idle);
-}
-
-#[test]
-fn stale_reads_first_reads_and_relaunches_behave_conservatively() {
-    let mut board = AttentionBoard::default();
-    // First read of an already-finished ledger is not marked unread.
-    board.observe_ledger("panel", &ledger(TurnState::Finished, 20), 30);
-    assert_eq!(board.state("panel"), Attention::Idle);
-
-    board.observe_ledger("panel", &ledger(TurnState::Working, 40), 40);
-    assert!(!board.observe_ledger("panel", &ledger(TurnState::Finished, 25), 50));
-    assert_eq!(board.state("panel"), Attention::Working);
-
-    board.observe_ledger("panel", &ledger(TurnState::Finished, 50), 50);
-    assert_eq!(board.state("panel"), Attention::Done);
-
-    // Relaunch resets to the screen rule until its own first event arrives.
-    let mut relaunched = quiet_ledger("fresh-session", 1);
-    assert!(board.observe_ledger("panel", &relaunched, 60));
-    assert!(!board.from_ledger("panel"));
-    assert_eq!(board.state("panel"), Attention::Idle);
-    relaunched.generation = 0;
-    assert!(!board.observe_ledger("panel", &relaunched, 70), "older generation");
-}
-
-#[test]
-fn screen_working_indicator_falls_back_when_no_ledger_or_title_answers() {
-    let mut board = AttentionBoard::default();
-    board.observe_ledger("panel", &quiet_ledger("session", 1), 10);
-    assert!(!board.from_ledger("panel"));
-    assert!(board.observe_working("panel", true, false, 20));
-    assert_eq!(board.state("panel"), Attention::Working);
-    assert!(board.observe_working("panel", false, false, 30));
-    assert_eq!(board.state("panel"), Attention::Done);
-    assert!(board.note_look("panel", 40));
-    assert_eq!(board.state("panel"), Attention::Idle);
-
-    // Focused completion stays Idle immediately.
-    board.observe_working("panel", true, true, 50);
-    board.observe_working("panel", false, true, 60);
-    assert_eq!(board.state("panel"), Attention::Idle);
-}
-
-#[test]
-fn mark_unread_survives_passive_focus_polls_and_clears_on_explicit_look() {
-    let mut board = AttentionBoard::default();
-    board.observe_ledger("panel", &ledger(TurnState::Working, 10), 10);
-    board.observe_ledger("panel", &ledger(TurnState::Finished, 20), 20);
-    board.note_look("panel", 30);
-    assert_eq!(board.state("panel"), Attention::Idle);
-
-    assert!(board.mark_unread("panel"));
-    assert_eq!(board.state("panel"), Attention::Done);
-    assert!(!board.note_focused("panel", 40), "passive focus poll preserves unread");
-    assert_eq!(board.state("panel"), Attention::Done);
-
-    assert!(board.note_look("panel", 50));
-    assert_eq!(board.state("panel"), Attention::Idle);
-}
-
-#[test]
-fn title_claims_drive_attention_and_yield_to_hook_ledgers() {
-    let mut board = AttentionBoard::default();
-    board.observe_title("panel", LAUNCH, TitleState::Plain, LAUNCH);
-    assert!(!board.from_title("panel"));
-
-    assert!(board.observe_title("panel", LAUNCH, TitleState::Working, LAUNCH + 10));
-    assert!(board.from_title("panel"));
-    assert_eq!(board.state("panel"), Attention::Working);
-
-    board.observe_title("panel", LAUNCH, TitleState::NeedsYou, LAUNCH + 20);
-    assert_eq!(board.state("panel"), Attention::NeedsYou);
-
-    board.observe_title("panel", LAUNCH, TitleState::Plain, LAUNCH + 30);
-    assert!(board.has_pending_settle());
-    board.observe_title("panel", LAUNCH, TitleState::Plain, LAUNCH + 30 + TITLE_SETTLE_MILLIS);
-    assert!(!board.has_pending_settle());
-    assert_eq!(board.state("panel"), Attention::Done);
-
-    // Hook ledger overrides title claims.
-    board.observe_ledger("panel", &ledger(TurnState::Working, LAUNCH + 500), LAUNCH + 500);
-    assert!(board.from_ledger("panel"));
-    assert!(!board.from_title("panel"));
-    assert!(!board.observe_title("panel", LAUNCH, TitleState::NeedsYou, LAUNCH + 600));
-    assert_eq!(board.state("panel"), Attention::Working);
-}
-
-#[test]
-fn title_exit_and_empty_title_clear_pending_settle() {
-    const LAUNCH: i64 = 1_000;
-    let mut board = AttentionBoard::default();
-    board.observe_title("exiting", LAUNCH, TitleState::Plain, LAUNCH + 1);
-    board.observe_title("exiting", LAUNCH, TitleState::Working, LAUNCH + 10);
-    board.observe_title("exiting", LAUNCH, TitleState::Plain, LAUNCH + 20);
-    assert!(board.has_pending_settle());
-
-    // Child exits 50ms into the 400ms settle window while focused: pending
-    // settle clears immediately and focused exit settles to Idle.
-    assert!(board.note_title_exit("exiting", true, LAUNCH + 70));
-    assert!(!board.has_pending_settle());
-    assert_eq!(board.state("exiting"), Attention::Idle);
-
-    // Unfocused exit closes an open turn into Done and clears pending settle.
-    board.observe_title("unfocused", LAUNCH, TitleState::Plain, LAUNCH + 1);
-    board.observe_title("unfocused", LAUNCH, TitleState::Working, LAUNCH + 10);
-    board.observe_title("unfocused", LAUNCH, TitleState::Plain, LAUNCH + 20);
-    assert!(board.has_pending_settle());
-    assert!(board.note_title_exit("unfocused", false, LAUNCH + 50));
-    assert!(!board.has_pending_settle());
-    assert_eq!(board.state("unfocused"), Attention::Done);
-
-    // Empty title while child stays alive still finishes settling at 400ms.
-    board.observe_title("cleared", LAUNCH, TitleState::Plain, LAUNCH + 1);
-    board.observe_title("cleared", LAUNCH, TitleState::Working, LAUNCH + 10);
-    board.observe_title("cleared", LAUNCH, TitleState::Plain, LAUNCH + 20);
-    assert!(board.has_pending_settle());
-    assert!(!board.settle_title("cleared", false, LAUNCH + 100));
-    assert!(board.has_pending_settle());
-    assert!(board.settle_title("cleared", false, LAUNCH + 20 + TITLE_SETTLE_MILLIS));
-    assert!(!board.has_pending_settle());
-    assert_eq!(board.state("cleared"), Attention::Done);
-}
-
-#[test]
-fn heaviest_waiting_summary_and_jump_ordering_prioritize_needs_you_then_oldest_done() {
-    assert_eq!(
-        Attention::heaviest([Attention::Idle, Attention::Working, Attention::Background]),
-        Attention::Working
-    );
-    assert_eq!(
-        Attention::heaviest([Attention::Done, Attention::NeedsYou, Attention::Background]),
-        Attention::NeedsYou
-    );
-    let waiting = Waiting::from_states([
-        Attention::NeedsYou,
-        Attention::Done,
-        Attention::Done,
-        Attention::Working,
-    ]);
-    assert_eq!(waiting.line().as_deref(), Some("1 needs you \u{00B7} 2 done"));
-
-    let targets = [
-        target(1, Attention::Done, 5),
-        target(2, Attention::NeedsYou, 40),
-        target(3, Attention::Working, 1),
-        target(4, Attention::NeedsYou, 20),
-        target(5, Attention::Done, 2),
-    ];
-    assert_eq!(next_attention_target(&targets, None), Some(PanelId(4)));
-    assert_eq!(next_attention_target(&targets, Some(PanelId(4))), Some(PanelId(2)));
-    assert_eq!(next_attention_target(&targets, Some(PanelId(2))), Some(PanelId(5)));
-    assert_eq!(next_attention_target(&targets, Some(PanelId(5))), Some(PanelId(1)));
-    assert_eq!(next_attention_target(&targets, Some(PanelId(1))), Some(PanelId(4)));
-    assert_eq!(next_attention_target(&[target(3, Attention::Working, 1)], None), None);
-}
-
-#[test]
-fn needs_you_cause_and_since_millis_track_hooks_title_claims_and_screen_fallback() {
-    let event = |prompt: &str, name: &str, tool_use_id: Option<&str>| HookEvent {
-        session_id: "s1".into(),
-        prompt_id: Some(prompt.into()),
-        hook_event_name: name.into(),
-        tool_use_id: tool_use_id.map(str::to_owned),
-        ..HookEvent::default()
-    };
-    let snap = |b: &AttentionBoard, id| (b.state(id), b.needs_you_cause(id), b.since_millis(id));
-    let mut hooked = TurnLedger::default();
-    let mut board = AttentionBoard::default();
-
-    hooked.apply(&event("p1", "UserPromptSubmit", None), 50);
-    board.observe_ledger("claude", &hooked, 50);
-    assert_eq!(snap(&board, "claude"), (Attention::Working, None, 50));
-
-    // Multiple overlapping blockers keep the original Blocked entry timestamp (t=100).
-    hooked.apply(&event("p1", "PermissionRequest", Some("perm-1")), 100);
-    board.observe_ledger("claude", &hooked, 100);
-    assert_eq!(
-        snap(&board, "claude"),
-        (Attention::NeedsYou, Some(BlockedCause::Permission), 100)
-    );
-
-    hooked.apply(&event("p1", "Elicitation", Some("ask-1")), 500);
-    board.observe_ledger("claude", &hooked, 500);
-    assert_eq!(
-        snap(&board, "claude"),
-        (Attention::NeedsYou, Some(BlockedCause::Permission), 100)
-    );
-
-    hooked.apply(&event("p1", "PostToolUse", Some("perm-1")), 600);
-    board.observe_ledger("claude", &hooked, 600);
-    assert_eq!(
-        snap(&board, "claude"),
-        (Attention::NeedsYou, Some(BlockedCause::Question), 100)
-    );
-
-    let mut late_board = AttentionBoard::default();
-    late_board.observe_ledger("claude", &hooked, 600);
-    assert_eq!(late_board.since_millis("claude"), 100);
-
-    hooked.apply(&event("p1", "ElicitationResult", Some("ask-1")), 700);
-    board.observe_ledger("claude", &hooked, 700);
-    assert_eq!(snap(&board, "claude"), (Attention::Working, None, 700));
-
-    // Starting a new prompt while already Working advances since_millis to the new turn.
-    hooked.apply(&event("p2", "UserPromptSubmit", None), 800);
-    board.observe_ledger("claude", &hooked, 800);
-    assert_eq!(snap(&board, "claude"), (Attention::Working, None, 800));
-
-    // Unseen failed turns in the same session are NeedsYou without claiming Permission or Question.
-    let mut failed = ledger(TurnState::Failed, 900);
-    failed.session_id = "s1".into();
-    board.observe_ledger("claude", &failed, 900);
-    assert_eq!(snap(&board, "claude"), (Attention::NeedsYou, None, 900));
-
-    // Codex title claims record timestamps and Permission cause.
-    board.observe_title("codex", LAUNCH, TitleState::Plain, LAUNCH);
-    board.observe_title("codex", LAUNCH, TitleState::Working, LAUNCH + 10);
-    assert_eq!(board.since_millis("codex"), LAUNCH + 10);
-    board.observe_title("codex", LAUNCH, TitleState::NeedsYou, LAUNCH + 25);
-    board.observe_ledger("codex", &TurnLedger::default(), LAUNCH + 30);
-    assert_eq!(
-        snap(&board, "codex"),
-        (Attention::NeedsYou, Some(BlockedCause::Permission), LAUNCH + 25)
-    );
-    board.observe_title("codex", LAUNCH, TitleState::Plain, LAUNCH + 40);
-    board.observe_title("codex", LAUNCH, TitleState::Plain, LAUNCH + 40 + TITLE_SETTLE_MILLIS);
-    assert_eq!(
-        snap(&board, "codex"),
-        (Attention::Done, None, LAUNCH + 40 + TITLE_SETTLE_MILLIS)
-    );
-
-    // Screen indicator fallback records start and completion timestamps.
-    board.observe_working("pi", true, false, 500);
-    assert_eq!(board.since_millis("pi"), 500);
-    board.observe_working("pi", false, false, 750);
-    assert_eq!((board.state("pi"), board.since_millis("pi")), (Attention::Done, 750));
-}
 
 fn idle_observation() -> TerminalStateObservation {
     TerminalStateObservation {
@@ -357,6 +10,29 @@ fn idle_observation() -> TerminalStateObservation {
         settled: true,
         terminal_working: false,
     }
+}
+
+/// Drives one full fresh-ledger-read confirmation cycle after the screen has
+/// settled at idle: first call queues the fresh read, an unchanged ledger poll
+/// completes it, and the next call clears the stale state.
+fn reconcile_after_fresh_read(
+    board: &mut AttentionBoard,
+    panel: &str,
+    unchanged_ledger: &TurnLedger,
+    idle_at: i64,
+    read_at: i64,
+) -> bool {
+    assert!(
+        !board.reconcile_terminal_state(panel, idle_observation(), idle_at),
+        "must not clear before a fresh ledger read taken after the screen settled at idle"
+    );
+    let seq = board
+        .begin_fresh_ledger_read()
+        .expect("idle screen should request a fresh ledger read");
+    assert_eq!(board.begin_fresh_ledger_read(), None, "duplicate read not requested");
+    assert!(!board.observe_ledger(panel, unchanged_ledger, read_at));
+    board.finish_fresh_ledger_read(seq);
+    board.reconcile_terminal_state(panel, idle_observation(), read_at)
 }
 
 #[test]
@@ -449,8 +125,8 @@ fn terminal_reconciliation_clears_stale_blocked_and_working_without_hooks_and_ac
     ));
     assert_eq!(board.state("claude"), Attention::NeedsYou);
 
-    // Esc closes question and returns to idle prompt -> clears to Idle immediately.
-    assert!(board.reconcile_terminal_state("claude", idle_observation(), 300));
+    // Esc closes question and returns to idle prompt -> clears to Idle after one fresh ledger read.
+    assert!(reconcile_after_fresh_read(&mut board, "claude", &claude, 300, 310));
     assert_eq!(board.state("claude"), Attention::Idle);
     assert_eq!(board.needs_you_cause("claude"), None);
 
@@ -481,7 +157,7 @@ fn terminal_reconciliation_clears_stale_blocked_and_working_without_hooks_and_ac
         1_100,
     ));
     assert_eq!(board.state("claude"), Attention::Working);
-    assert!(board.reconcile_terminal_state("claude", idle_observation(), 1_200));
+    assert!(reconcile_after_fresh_read(&mut board, "claude", &claude, 1_200, 1_210));
     assert_eq!(board.state("claude"), Attention::Idle);
     assert!(!board.observe_ledger("claude", &claude, 1_700));
     assert_eq!(board.state("claude"), Attention::Idle);
@@ -667,7 +343,7 @@ fn question_and_permission_require_matching_observed_screen_and_new_question_rai
     assert!(!board.reconcile_terminal_state("claude", idle_observation(), 3_600_000));
     assert_eq!(board.state("claude"), Attention::NeedsYou);
 
-    // Once QuestionOpen is observed and then gone, it clears to Idle.
+    // Once QuestionOpen is observed and then gone, it clears to Idle after a fresh ledger read.
     assert!(!board.reconcile_terminal_state(
         "claude",
         TerminalStateObservation {
@@ -677,7 +353,9 @@ fn question_and_permission_require_matching_observed_screen_and_new_question_rai
         },
         3_600_100,
     ));
-    assert!(board.reconcile_terminal_state("claude", idle_observation(), 3_600_200));
+    assert!(reconcile_after_fresh_read(
+        &mut board, "claude", &claude, 3_600_200, 3_600_210
+    ));
     assert_eq!(board.state("claude"), Attention::Idle);
 
     // A new question after a cleared one raises NeedsYou again at once, and requires seeing QuestionOpen again.
@@ -710,7 +388,13 @@ fn question_and_permission_require_matching_observed_screen_and_new_question_rai
         },
         60_100,
     ));
-    assert!(perm_board.reconcile_terminal_state("claude", idle_observation(), 60_200));
+    assert!(reconcile_after_fresh_read(
+        &mut perm_board,
+        "claude",
+        &perm_ledger,
+        60_200,
+        60_210
+    ));
     assert_eq!(perm_board.state("claude"), Attention::Idle);
 }
 
@@ -764,7 +448,7 @@ fn reconciliation_preserves_background_task_count_and_shows_background() {
         },
         1_100,
     ));
-    assert!(board.reconcile_terminal_state("claude", idle_observation(), 1_200));
+    assert!(reconcile_after_fresh_read(&mut board, "claude", &active, 1_200, 1_210));
     assert_eq!(board.state("claude"), Attention::Background);
     assert_eq!(board.turn_state("claude"), TurnState::Interrupted);
 
@@ -777,4 +461,221 @@ fn reconciliation_preserves_background_task_count_and_shows_background() {
     finished.background_tasks = 0;
     assert!(board.observe_ledger("claude", &finished, 2_000));
     assert_eq!(board.state("claude"), Attention::Done);
+}
+
+#[test]
+fn reconcile_never_marks_normal_stop_or_stop_failure_seen_on_unfocused_panel() {
+    let hook = |prompt: &str, name: &str| HookEvent {
+        session_id: "s1".into(),
+        prompt_id: Some(prompt.into()),
+        hook_event_name: name.into(),
+        ..HookEvent::default()
+    };
+    let working_obs = TerminalStateObservation {
+        panel_state: PanelAgentState::Working,
+        settled: true,
+        terminal_working: true,
+    };
+
+    // Case A: normal Stop written at t=200 while reconcile ran at t=250 (later clock!).
+    // Reconcile must never touch seen_at_millis; Stop arrives at t=500 with ended_at=200 < 250
+    // and must show Done and stay unseen until the person looks at the panel.
+    let mut board = AttentionBoard::default();
+    let mut claude = TurnLedger::default();
+    claude.apply(&hook("p1", "UserPromptSubmit"), 100);
+    board.observe_ledger("claude", &claude, 100);
+    assert_eq!(board.state("claude"), Attention::Working);
+    assert!(!board.reconcile_terminal_state("claude", working_obs, 150));
+
+    // Reconcile runs first at t=250 (e.g., an async hook had not landed yet).
+    assert!(reconcile_after_fresh_read(&mut board, "claude", &claude, 220, 250));
+    assert_eq!(board.state("claude"), Attention::Idle);
+
+    // Now the normal Stop hook (timestamped t=200, earlier than reconcile's t=250) arrives at t=500.
+    claude.apply(&hook("p1", "Stop"), 200);
+    assert!(board.observe_ledger("claude", &claude, 500));
+    assert_eq!(board.state("claude"), Attention::Done);
+    assert_eq!(board.since_millis("claude"), 200);
+
+    // Stays Done across further polls until the panel is explicitly looked at or focused.
+    assert!(!board.observe_ledger("claude", &claude, 1_000));
+    assert_eq!(board.state("claude"), Attention::Done);
+    assert!(board.note_look("claude", 1_100));
+    assert_eq!(board.state("claude"), Attention::Idle);
+
+    // Case B: StopFailure written at t=1_200 while reconcile ran at t=1_250.
+    // Must show NeedsYou (Failed) and stay unseen until looked at.
+    claude.apply(&hook("p2", "UserPromptSubmit"), 1_150);
+    board.observe_ledger("claude", &claude, 1_150);
+    assert_eq!(board.state("claude"), Attention::Working);
+    assert!(!board.reconcile_terminal_state("claude", working_obs, 1_180));
+    assert!(reconcile_after_fresh_read(&mut board, "claude", &claude, 1_220, 1_250));
+    assert_eq!(board.state("claude"), Attention::Idle);
+
+    claude.apply(&hook("p2", "StopFailure"), 1_200);
+    assert!(board.observe_ledger("claude", &claude, 1_500));
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+    assert_eq!(board.needs_you_cause("claude"), None);
+    assert_eq!(board.since_millis("claude"), 1_200);
+    assert!(board.note_look("claude", 1_600));
+    assert_eq!(board.state("claude"), Attention::Idle);
+}
+
+#[test]
+fn fresh_ledger_read_prevents_flicker_when_stop_is_already_written_and_isolates_panels() {
+    let hook = |prompt: &str, name: &str| HookEvent {
+        session_id: "s1".into(),
+        prompt_id: Some(prompt.into()),
+        hook_event_name: name.into(),
+        ..HookEvent::default()
+    };
+    let working_obs = TerminalStateObservation {
+        panel_state: PanelAgentState::Working,
+        settled: true,
+        terminal_working: true,
+    };
+
+    let mut board = AttentionBoard::default();
+    let mut ledger_a = TurnLedger::default();
+    let mut ledger_b = TurnLedger::default();
+    ledger_a.apply(&hook("p1", "UserPromptSubmit"), 100);
+    ledger_b.apply(&hook("p1", "UserPromptSubmit"), 100);
+    board.observe_ledger("a", &ledger_a, 100);
+    board.observe_ledger("b", &ledger_b, 100);
+    assert!(!board.reconcile_terminal_state("a", working_obs, 150));
+    assert!(!board.reconcile_terminal_state("b", working_obs, 150));
+
+    // Panel A's screen clears at t=200 when Stop was already written at t=200.
+    // Reconcile must NOT clear on this frame; it requests a fresh read (seq 1).
+    assert!(!board.reconcile_terminal_state("a", idle_observation(), 200));
+    assert_eq!(board.state("a"), Attention::Working);
+    let seq1 = board.begin_fresh_ledger_read().expect("seq 1");
+
+    // While seq 1 is in flight, panel B's screen clears at t=205 -> needs its own read (seq 2).
+    assert!(!board.reconcile_terminal_state("b", idle_observation(), 205));
+    let seq2 = board.begin_fresh_ledger_read().expect("seq 2");
+    assert!(seq2 > seq1);
+
+    // Read seq 1 returns Stop for panel A and unchanged Working for panel B.
+    ledger_a.apply(&hook("p1", "Stop"), 200);
+    assert!(board.observe_ledger("a", &ledger_a, 210));
+    assert!(!board.observe_ledger("b", &ledger_b, 210));
+    board.finish_fresh_ledger_read(seq1);
+
+    // Panel A moved straight from Working -> Done with zero Idle flicker.
+    assert_eq!(board.state("a"), Attention::Done);
+    assert_eq!(board.since_millis("a"), 200);
+
+    // Panel B must NOT clear from seq 1 (which started before B became idle).
+    assert!(!board.reconcile_terminal_state("b", idle_observation(), 210));
+    assert_eq!(board.state("b"), Attention::Working);
+
+    // Once seq 2 (started after B became idle) completes with unchanged ledger, B clears.
+    assert!(!board.observe_ledger("b", &ledger_b, 220));
+    board.finish_fresh_ledger_read(seq2);
+    assert!(board.reconcile_terminal_state("b", idle_observation(), 220));
+    assert_eq!(board.state("b"), Attention::Idle);
+}
+
+#[test]
+fn reconcile_then_permission_question_background_or_late_post_tool_use_wins_with_original_since() {
+    let hook = |prompt: &str, name: &str, tool: Option<&str>, id: Option<&str>| HookEvent {
+        session_id: "s1".into(),
+        prompt_id: Some(prompt.into()),
+        hook_event_name: name.into(),
+        tool_name: tool.map(Into::into),
+        tool_use_id: id.map(Into::into),
+        ..HookEvent::default()
+    };
+    let working_obs = TerminalStateObservation {
+        panel_state: PanelAgentState::Working,
+        settled: true,
+        terminal_working: true,
+    };
+
+    // 1. Reconcile then new PermissionRequest raises NeedsYou at once with hook's since_millis.
+    let mut board = AttentionBoard::default();
+    let mut claude = TurnLedger::default();
+    claude.apply(&hook("p1", "UserPromptSubmit", None, None), 100);
+    board.observe_ledger("claude", &claude, 100);
+    assert!(!board.reconcile_terminal_state("claude", working_obs, 120));
+    assert!(reconcile_after_fresh_read(&mut board, "claude", &claude, 200, 250));
+    assert_eq!(board.state("claude"), Attention::Idle);
+
+    claude.apply(&hook("p1", "PermissionRequest", Some("Bash"), Some("perm-1")), 210);
+    assert!(board.observe_ledger("claude", &claude, 300));
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+    assert_eq!(board.needs_you_cause("claude"), Some(BlockedCause::Permission));
+    assert_eq!(board.since_millis("claude"), 210);
+
+    // 1b. Reconcile then new AskUserQuestion raises NeedsYou at once with Question cause.
+    let mut q_board = AttentionBoard::default();
+    let mut q_ledger = TurnLedger::default();
+    q_ledger.apply(&hook("p1", "UserPromptSubmit", None, None), 100);
+    q_board.observe_ledger("claude", &q_ledger, 100);
+    assert!(!q_board.reconcile_terminal_state("claude", working_obs, 120));
+    assert!(reconcile_after_fresh_read(&mut q_board, "claude", &q_ledger, 200, 250));
+    assert_eq!(q_board.state("claude"), Attention::Idle);
+
+    // Explicit mark_unread on a reconciled-idle panel survives unchanged ledger polls.
+    assert!(q_board.mark_unread("claude"));
+    assert_eq!(q_board.state("claude"), Attention::Done);
+    assert!(!q_board.observe_ledger("claude", &q_ledger, 260));
+    assert_eq!(q_board.state("claude"), Attention::Done);
+
+    q_ledger.apply(&hook("p1", "PreToolUse", Some("AskUserQuestion"), Some("q1")), 220);
+    assert!(q_board.observe_ledger("claude", &q_ledger, 300));
+    assert_eq!(q_board.state("claude"), Attention::NeedsYou);
+    assert_eq!(q_board.needs_you_cause("claude"), Some(BlockedCause::Question));
+    assert_eq!(q_board.since_millis("claude"), 220);
+
+    // 2. Reconcile then late PostToolUse of the same turn restores Working with original turn since_millis.
+    let mut board2 = AttentionBoard::default();
+    let mut turn = TurnLedger::default();
+    turn.apply(&hook("p1", "UserPromptSubmit", None, None), 100);
+    turn.apply(&hook("p1", "PreToolUse", Some("Bash"), Some("b1")), 150);
+    board2.observe_ledger("claude", &turn, 150);
+    assert_eq!(board2.since_millis("claude"), 100);
+    assert!(!board2.reconcile_terminal_state("claude", working_obs, 160));
+    assert!(reconcile_after_fresh_read(&mut board2, "claude", &turn, 200, 250));
+    assert_eq!(board2.state("claude"), Attention::Idle);
+
+    turn.apply(&hook("p1", "PostToolUse", Some("Bash"), Some("b1")), 300);
+    assert!(board2.observe_ledger("claude", &turn, 300));
+    assert_eq!(board2.state("claude"), Attention::Working);
+    assert_eq!(board2.since_millis("claude"), 100);
+
+    // 3. Reconcile then Stop with background_tasks shows Background with Stop's since_millis.
+    let mut bg_stop = ledger(TurnState::Finished, 350);
+    bg_stop.session_id = "s1".into();
+    bg_stop.prompt_id = Some("p1".into());
+    bg_stop.state_changed_at_millis = 350;
+    bg_stop.background_tasks = 2;
+    assert!(!board2.reconcile_terminal_state("claude", working_obs, 310));
+    assert!(reconcile_after_fresh_read(&mut board2, "claude", &turn, 360, 400));
+    assert_eq!(board2.state("claude"), Attention::Idle);
+    assert!(board2.observe_ledger("claude", &bg_stop, 500));
+    assert_eq!(board2.state("claude"), Attention::Background);
+    assert_eq!(board2.since_millis("claude"), 350);
+
+    // 4. Reconcile does not disturb jump ordering (next_attention_target) when Stop arrives later.
+    let mut order_board = AttentionBoard::default();
+    let mut older = TurnLedger::default();
+    let mut newer = TurnLedger::default();
+    older.apply(&hook("p1", "UserPromptSubmit", None, None), 100);
+    newer.apply(&hook("p1", "UserPromptSubmit", None, None), 100);
+    order_board.observe_ledger("older", &older, 100);
+    order_board.observe_ledger("newer", &newer, 100);
+    assert!(!order_board.reconcile_terminal_state("older", working_obs, 150));
+    // older reconciles at t=900, then its Stop (t=200) arrives; newer stops at t=300 without reconcile.
+    assert!(reconcile_after_fresh_read(&mut order_board, "older", &older, 850, 900));
+    older.apply(&hook("p1", "Stop", None, None), 200);
+    newer.apply(&hook("p1", "Stop", None, None), 300);
+    assert!(order_board.observe_ledger("older", &older, 950));
+    assert!(order_board.observe_ledger("newer", &newer, 300));
+    let targets = [
+        target(1, order_board.state("older"), order_board.since_millis("older")),
+        target(2, order_board.state("newer"), order_board.since_millis("newer")),
+    ];
+    assert_eq!(next_attention_target(&targets, None), Some(PanelId(1)));
 }
