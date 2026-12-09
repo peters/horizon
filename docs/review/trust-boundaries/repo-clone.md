@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/repo_clone.rs,crates/horizon-core/src/repo_clone/**,crates/horizon-ui/src/dir_picker/github.rs,crates/horizon-ui/src/dir_picker/clone_step.rs"
+applyTo: "crates/horizon-core/src/repo_clone.rs,crates/horizon-core/src/repo_clone/**,crates/horizon-ui/src/dir_picker/github.rs,crates/horizon-ui/src/dir_picker/clone_step.rs,crates/horizon-ui/src/dir_picker/clone_step_driver.rs"
 ---
 
 # Repository clone engine boundary

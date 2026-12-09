@@ -1,5 +1,6 @@
 mod chrome;
 mod clone_step;
+mod clone_step_driver;
 mod github;
 mod home;
 mod local;
