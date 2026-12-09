@@ -19,6 +19,8 @@ mod tool_run;
 mod virtual_list;
 
 #[cfg(test)]
+mod chunk_key_tests;
+#[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
 mod details_tests;
