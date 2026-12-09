@@ -3,6 +3,8 @@
 //! All timing math operates in monotonic nanoseconds relative to a session origin so
 //! unit tests can inject a fake clock and verify every boundary deterministically.
 
+use std::fmt;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -14,10 +16,20 @@ pub const DEFAULT_BURST_BYTES: u64 = 16_384;
 pub const SEGMENT_BYTES: u64 = 1_448;
 const MAX_SEGMENTS_PER_CHUNK: u64 = 64;
 
-/// Monotonic clock abstraction for deterministic scheduling tests.
+/// Monotonic clock abstraction for deterministic scheduling and proxy tests.
 pub trait Clock: Send + Sync {
     /// Returns elapsed nanoseconds since the clock's origin.
     fn now_ns(&self) -> u64;
+
+    /// Optional cap on one `Condvar::wait_timeout` slice in [`crate::LinkProxy`] while
+    /// waiting for `now_ns()` to reach a scheduled departure time.
+    ///
+    /// Real monotonic clocks return `None` so the proxy sleeps for the full remaining
+    /// duration without polling. Stepped test clocks return a short slice (for example 1 ms)
+    /// so advancing the clock wakes waiting proxy writers promptly.
+    fn max_wait_slice(&self) -> Option<Duration> {
+        None
+    }
 }
 
 /// Real monotonic clock backed by `std::time::Instant`.
@@ -133,6 +145,15 @@ fn bytes_to_ns(bytes: u64, rate_bps: u64) -> u64 {
     u64::try_from(nanos).unwrap_or(u64::MAX)
 }
 
+/// Half-open periodic blackout/gap window `[start_ns, end_ns)` on the shared simulation clock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GapWindow {
+    /// Inclusive start timestamp of the gap window in monotonic nanoseconds.
+    pub start_ns: u64,
+    /// Exclusive end timestamp of the gap window in monotonic nanoseconds.
+    pub end_ns: u64,
+}
+
 /// Outcome of evaluating a periodic gap schedule at a candidate departure timestamp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScheduleOutcome {
@@ -140,6 +161,8 @@ pub struct ScheduleOutcome {
     pub depart_ns: u64,
     /// Zero-based gap cycle index if this timestamp was held by a gap.
     pub held_by_gap_cycle: Option<u64>,
+    /// Half-open `[start_ns, end_ns)` gap window on the shared clock if held by a gap.
+    pub held_by_gap_window: Option<GapWindow>,
 }
 
 /// Evaluates whether `candidate_ns` falls inside a periodic gap window.
@@ -153,6 +176,7 @@ pub fn apply_gap_schedule(gap: GapSchedule, candidate_ns: u64) -> ScheduleOutcom
         return ScheduleOutcome {
             depart_ns: candidate_ns,
             held_by_gap_cycle: None,
+            held_by_gap_window: None,
         };
     }
     let interval_ns = gap.interval_ms.saturating_mul(1_000_000);
@@ -162,20 +186,27 @@ pub fn apply_gap_schedule(gap: GapSchedule, candidate_ns: u64) -> ScheduleOutcom
         return ScheduleOutcome {
             depart_ns: candidate_ns,
             held_by_gap_cycle: None,
+            held_by_gap_window: None,
         };
     }
     let cycle_idx = candidate_ns / cycle_ns;
     let offset = candidate_ns % cycle_ns;
     if offset >= interval_ns {
+        let gap_start = cycle_idx.saturating_mul(cycle_ns).saturating_add(interval_ns);
         let gap_end = cycle_idx.saturating_add(1).saturating_mul(cycle_ns);
         ScheduleOutcome {
             depart_ns: gap_end,
             held_by_gap_cycle: Some(cycle_idx),
+            held_by_gap_window: Some(GapWindow {
+                start_ns: gap_start,
+                end_ns: gap_end,
+            }),
         }
     } else {
         ScheduleOutcome {
             depart_ns: candidate_ns,
             held_by_gap_cycle: None,
+            held_by_gap_window: None,
         }
     }
 }
@@ -183,16 +214,16 @@ pub fn apply_gap_schedule(gap: GapSchedule, candidate_ns: u64) -> ScheduleOutcom
 /// Scheduling decision for one chunk passing through a [`DirectionShaper`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChunkDecision {
-    /// Monotonic departure timestamp in nanoseconds from the shaper's origin.
+    /// Monotonic departure timestamp in nanoseconds on the shared simulation clock.
     pub depart_ns: u64,
     /// Total applied delay in milliseconds (`(depart_ns - arrival_ns) / 1_000_000`).
     pub applied_delay_ms: u64,
     /// Whether this chunk incurred a simulated RTO retransmission stall.
     pub stalled: bool,
-    /// Whether this chunk was the first chunk delayed by a new periodic gap window.
+    /// Whether this chunk was the first chunk delayed by a new periodic gap window on this shaper.
     pub entered_new_gap: bool,
-    /// Zero-based periodic gap cycle index when `entered_new_gap` is true.
-    pub gap_cycle: Option<u64>,
+    /// Half-open gap window on the shared simulation clock whenever this chunk was held by a gap.
+    pub gap_window: Option<GapWindow>,
 }
 
 /// Per-direction deterministic shaper implementing delay, jitter without reordering,
@@ -264,14 +295,15 @@ impl DirectionShaper {
         // 4. Periodic full-link gap (bytes wait until the gap ends; TCP stays open).
         //    The gap comes before the rate limit, so bytes held during a gap leave at the
         //    link rate afterwards instead of in one burst.
-        let mut gap_cycle = self.hold_for_gap(&mut depart_ns);
+        let mut entered_new_gap = false;
+        let mut gap_window = self.hold_for_gap(&mut depart_ns, &mut entered_new_gap);
 
         // 5. Token-bucket rate limit (per direction). A departure that the rate limit
         //    pushes into the next gap waits for that gap as well.
         if let Some(bucket) = &mut self.bucket {
             depart_ns = bucket.schedule(depart_ns, bytes);
-            if let Some(next_cycle) = self.hold_for_gap(&mut depart_ns) {
-                gap_cycle = Some(next_cycle);
+            if let Some(next_window) = self.hold_for_gap(&mut depart_ns, &mut entered_new_gap) {
+                gap_window = Some(next_window);
             }
         }
 
@@ -281,24 +313,24 @@ impl DirectionShaper {
             depart_ns,
             applied_delay_ms,
             stalled,
-            entered_new_gap: gap_cycle.is_some(),
-            gap_cycle,
+            entered_new_gap,
+            gap_window,
         }
     }
 }
 
 impl DirectionShaper {
-    fn hold_for_gap(&mut self, depart_ns: &mut u64) -> Option<u64> {
+    fn hold_for_gap(&mut self, depart_ns: &mut u64, entered_new_gap: &mut bool) -> Option<GapWindow> {
         let gap = self.gap?;
         let outcome = apply_gap_schedule(gap, *depart_ns);
         *depart_ns = outcome.depart_ns;
-        match outcome.held_by_gap_cycle {
-            Some(cycle) if self.last_gap_cycle != Some(cycle) => {
-                self.last_gap_cycle = Some(cycle);
-                Some(cycle)
-            }
-            _ => None,
+        if let Some(cycle) = outcome.held_by_gap_cycle
+            && self.last_gap_cycle != Some(cycle)
+        {
+            self.last_gap_cycle = Some(cycle);
+            *entered_new_gap = true;
         }
+        outcome.held_by_gap_window
     }
 
     fn any_segment_lost(&mut self, bytes: u64) -> bool {
@@ -428,41 +460,115 @@ fn percentile_from_counts(counts: &[u64; HIST_BUCKETS], total: u64, pct: u64) ->
     u64::MAX
 }
 
-/// Snapshot of per-direction measurements from [`LinkMetrics`].
+/// Snapshot of per-direction measurements owned by [`LinkMetrics`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DirectionMeasurement {
-    /// Bytes forwarded in this direction.
+    /// Forwarded payload bytes in this direction.
+    ///
+    /// - Unit: 1 payload byte written and flushed to the destination socket.
+    /// - Clock: clock-independent event counter owned by [`LinkMetrics`].
+    /// - Reset: zeroed to `0`.
     pub bytes_forwarded: u64,
-    /// Chunks/frames forwarded in this direction.
+    /// Forwarded chunks/frames in this direction.
+    ///
+    /// - Unit: 1 TCP read chunk written and flushed to the destination socket.
+    /// - Clock: clock-independent event counter owned by [`LinkMetrics`].
+    /// - Reset: zeroed to `0`.
     pub frames_forwarded: u64,
     /// Chunks/frames that experienced simulated packet loss (modeled as RTO stalls on TCP).
+    ///
+    /// - Unit: 1 scheduled chunk in this direction with `ChunkDecision::stalled == true`.
+    /// - Clock: clock-independent event counter owned by [`LinkMetrics`].
+    /// - Reset: zeroed to `0`.
     pub frames_dropped_by_loss: u64,
     /// Chunks/frames that incurred non-zero applied delay.
+    ///
+    /// - Unit: 1 scheduled chunk in this direction with `applied_delay_ms > 0`.
+    /// - Clock: `(depart_ns - arrival_ns) / 1_000_000` on the single shared [`LinkMetrics`] clock;
+    ///   owned by [`LinkMetrics`].
+    /// - Reset: zeroed to `0`.
     pub frames_delayed: u64,
-    /// Median applied delay in milliseconds.
+    /// Median (50th-percentile) applied chunk delay in milliseconds (`0` when no chunks were scheduled).
+    ///
+    /// - Unit: whole milliseconds (histogram bucket upper bound clamped to `delay_max_ms`).
+    /// - Clock: `(depart_ns - arrival_ns) / 1_000_000` on the single shared [`LinkMetrics`] clock;
+    ///   owned by [`LinkMetrics`].
+    /// - Reset: clears the histogram so this returns `0`.
     pub delay_p50_ms: u64,
-    /// 95th-percentile applied delay in milliseconds.
+    /// 95th-percentile applied chunk delay in milliseconds (`0` when no chunks were scheduled).
+    ///
+    /// - Unit: whole milliseconds (histogram bucket upper bound clamped to `delay_max_ms`).
+    /// - Clock: `(depart_ns - arrival_ns) / 1_000_000` on the single shared [`LinkMetrics`] clock;
+    ///   owned by [`LinkMetrics`].
+    /// - Reset: clears the histogram so this returns `0`.
     pub delay_p95_ms: u64,
-    /// Maximum applied delay in milliseconds.
+    /// Maximum applied chunk delay in milliseconds (`0` when no chunks were scheduled).
+    ///
+    /// - Unit: whole milliseconds.
+    /// - Clock: `(depart_ns - arrival_ns) / 1_000_000` on the single shared [`LinkMetrics`] clock;
+    ///   owned by [`LinkMetrics`].
+    /// - Reset: cleared to `0`.
     pub delay_max_ms: u64,
 }
 
 /// Snapshot of cumulative measurements across a simulated link session.
+///
+/// Every counter and timestamp in this snapshot is owned by one [`LinkMetrics`] instance and
+/// evaluated against that collector's single shared [`Clock`], including across reconnects,
+/// concurrent connections, both directions, resets, and schedule step transitions.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LinkMeasurements {
-    /// Elapsed milliseconds since simulation start (or last reset).
+    /// Elapsed milliseconds since [`LinkMetrics`] creation or the last reset.
+    ///
+    /// - Unit: 1 whole millisecond (`(now_ns - epoch_offset_ns) / 1_000_000`).
+    /// - Clock: the single shared [`LinkMetrics`] clock; owned by [`LinkMetrics`].
+    /// - Reset: re-anchors `epoch_offset_ns` to `clock.now_ns()` so this restarts from `0`.
     pub elapsed_ms: u64,
     /// Client -> target (away -> home) counters and applied delay percentiles.
     pub up: DirectionMeasurement,
     /// Target -> client (home -> away) counters and applied delay percentiles.
     pub down: DirectionMeasurement,
-    /// Number of blackout/gap windows entered.
+    /// Number of distinct non-overlapping blackout/gap windows observed.
+    ///
+    /// - Unit: 1 distinct non-overlapping `[start_ns, end_ns)` blackout window observed by any
+    ///   direction, connection, or schedule step sharing this [`LinkMetrics`]. Overlapping
+    ///   observations (reconnects, concurrent connections, both directions, or a schedule step
+    ///   change that continues/extends an active gap) merge into the same blackout without
+    ///   incrementing this counter.
+    /// - Clock: `[start_ns, end_ns)` on the single shared [`LinkMetrics`] clock; owned solely
+    ///   by [`LinkMetrics`].
+    /// - Reset: zeroed to `0` and advances the accounted high-water mark to the reset timestamp
+    ///   `now_ns`, so traffic held by an ongoing blackout after reset counts the remaining
+    ///   post-reset window `[now_ns, end_ns)` at most once.
     pub blackout_count: u64,
-    /// Total blackout/gap duration in milliseconds.
+    /// Total non-overlapping blackout/gap duration in milliseconds.
+    ///
+    /// - Unit: 1 whole millisecond of non-overlapping blackout time accounted in the current
+    ///   measurement epoch. An overlapping window that extends past the accounted high-water mark
+    ///   adds only the non-overlapping extension `(end_ns - prev_until_ns) / 1_000_000`.
+    /// - Clock: `[start_ns, end_ns)` on the single shared [`LinkMetrics`] clock; owned solely
+    ///   by [`LinkMetrics`].
+    /// - Reset: zeroed to `0` and advances the accounted high-water mark to `now_ns`, so an
+    ///   ongoing blackout truncated by reset contributes at most `(end_ns - now_ns) / 1_000_000` ms.
     pub blackout_total_ms: u64,
-    /// Number of proxy reconnects seen after the initial proxied connection.
+    /// Number of additional proxied TCP connections accepted after the initial connection.
+    ///
+    /// - Unit: 1 accepted proxied TCP connection after connection #1 of this [`LinkMetrics`]
+    ///   lifetime (connection #1 leaves this at `0`; connection #2 increments it to `1`).
+    /// - Clock: clock-independent event counter owned by [`LinkMetrics`].
+    /// - Reset: zeroed to `0` while keeping the record that an initial connection has already
+    ///   occurred, so the next accepted connection after reset increments this to `1`.
     pub reconnects_seen: u64,
-    /// Milliseconds from start (or last reset) to the first forwarded frame after a reconnect.
+    /// Milliseconds from start (or last reset) to the first forwarded frame after the latest
+    /// accepted proxied connection.
+    ///
+    /// - Unit: 1 whole millisecond (`(now_ns - epoch_offset_ns) / 1_000_000`) when the first
+    ///   frame in either direction is forwarded after the most recent accepted connection
+    ///   (including the initial proxied connection). `None` until a connection is accepted in
+    ///   the current epoch and forwards a frame.
+    /// - Clock: the single shared [`LinkMetrics`] clock; owned by [`LinkMetrics`].
+    /// - Reset: cleared to `None` and disarms any pending post-connection wait until another
+    ///   connection is accepted.
     pub first_frame_after_reconnect_ms: Option<u64>,
 }
 
@@ -500,11 +606,13 @@ impl DirectionMetrics {
 
 /// Shared lock-free measurement collector attached to one or more [`crate::LinkProxy`] sessions.
 ///
-/// Keeps bounded memory (~2.7 KiB total), uses only atomic operations on proxy threads,
-/// and survives reconnects and schedule step transitions when shared via `Arc<LinkMetrics>`.
-#[derive(Debug)]
+/// Owns one [`Clock`] and every measurement counter for the simulated link session, keeping
+/// bounded memory (~2.7 KiB total) and using only atomic operations on proxy threads. Every
+/// [`crate::LinkProxy`] attached via [`crate::ProxyConfig::with_metrics`] runs on this same
+/// clock so reconnects, concurrent connections, both directions, resets, and schedule step
+/// transitions all agree on one timeline.
 pub struct LinkMetrics {
-    clock: SystemClock,
+    clock: Arc<dyn Clock>,
     epoch_offset_ns: AtomicU64,
     up: DirectionMetrics,
     down: DirectionMetrics,
@@ -512,9 +620,20 @@ pub struct LinkMetrics {
     reconnects_seen: AtomicU64,
     blackout_count: AtomicU64,
     blackout_total_ms: AtomicU64,
-    last_gap_cycle: AtomicU64,
+    counted_blackout_until_ns: AtomicU64,
     awaiting_first_frame: AtomicBool,
     first_frame_after_reconnect_ms: AtomicU64,
+}
+
+impl fmt::Debug for LinkMetrics {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LinkMetrics")
+            .field("epoch_offset_ns", &self.epoch_offset_ns.load(Ordering::Relaxed))
+            .field("blackout_count", &self.blackout_count.load(Ordering::Relaxed))
+            .field("blackout_total_ms", &self.blackout_total_ms.load(Ordering::Relaxed))
+            .field("reconnects_seen", &self.reconnects_seen.load(Ordering::Relaxed))
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for LinkMetrics {
@@ -524,22 +643,45 @@ impl Default for LinkMetrics {
 }
 
 impl LinkMetrics {
-    /// Creates a new zeroed collector anchored at the current monotonic instant.
+    /// Creates a new zeroed collector anchored at a fresh [`SystemClock`] (origin `0`).
     #[must_use]
     pub fn new() -> Self {
+        Self::with_clock_at(Arc::new(SystemClock::new()), 0)
+    }
+
+    /// Creates a new zeroed collector anchored at `clock.now_ns()` on an injected [`Clock`].
+    #[must_use]
+    pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
+        let start_ns = clock.now_ns();
+        Self::with_clock_at(clock, start_ns)
+    }
+
+    fn with_clock_at(clock: Arc<dyn Clock>, start_ns: u64) -> Self {
         Self {
-            clock: SystemClock::new(),
-            epoch_offset_ns: AtomicU64::new(0),
+            clock,
+            epoch_offset_ns: AtomicU64::new(start_ns),
             up: DirectionMetrics::default(),
             down: DirectionMetrics::default(),
             has_initial_connection: AtomicBool::new(false),
             reconnects_seen: AtomicU64::new(0),
             blackout_count: AtomicU64::new(0),
             blackout_total_ms: AtomicU64::new(0),
-            last_gap_cycle: AtomicU64::new(NO_SAMPLE),
+            counted_blackout_until_ns: AtomicU64::new(start_ns),
             awaiting_first_frame: AtomicBool::new(false),
             first_frame_after_reconnect_ms: AtomicU64::new(NO_SAMPLE),
         }
+    }
+
+    /// Returns a handle to the single shared [`Clock`] owned by this collector.
+    #[must_use]
+    pub fn clock(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.clock)
+    }
+
+    /// Returns the current monotonic timestamp in nanoseconds on this collector's clock.
+    #[must_use]
+    pub fn now_ns(&self) -> u64 {
+        self.clock.now_ns()
     }
 
     fn dir(&self, direction: Direction) -> &DirectionMetrics {
@@ -550,21 +692,20 @@ impl LinkMetrics {
     }
 
     fn elapsed_ms_at(&self, now_ns: u64) -> u64 {
-        let offset = self.epoch_offset_ns.load(Ordering::Relaxed);
+        let offset = self.epoch_offset_ns.load(Ordering::Acquire);
         now_ns.saturating_sub(offset) / 1_000_000
     }
 
-    /// Records a newly accepted proxied TCP connection.
+    /// Records a newly accepted proxied TCP connection without disturbing blackout accounting.
     pub fn record_connection(&self) {
         if self.has_initial_connection.swap(true, Ordering::AcqRel) {
             self.reconnects_seen.fetch_add(1, Ordering::Relaxed);
         }
-        self.last_gap_cycle.store(NO_SAMPLE, Ordering::Relaxed);
         self.awaiting_first_frame.store(true, Ordering::Release);
     }
 
-    /// Records a chunk scheduling decision (loss stall, applied delay, periodic gap entry).
-    pub fn record_scheduled(&self, direction: Direction, decision: ChunkDecision, gap_duration_ms: u64) {
+    /// Records a chunk scheduling decision (loss stall, applied delay, and any blackout window).
+    pub fn record_scheduled(&self, direction: Direction, decision: ChunkDecision) {
         let dir = self.dir(direction);
         if decision.stalled {
             dir.frames_dropped_by_loss.fetch_add(1, Ordering::Relaxed);
@@ -573,11 +714,45 @@ impl LinkMetrics {
             dir.frames_delayed.fetch_add(1, Ordering::Relaxed);
         }
         dir.delay.record(decision.applied_delay_ms);
-        if let Some(cycle) = decision.gap_cycle
-            && self.last_gap_cycle.swap(cycle, Ordering::AcqRel) != cycle
-        {
-            self.blackout_count.fetch_add(1, Ordering::Relaxed);
-            self.blackout_total_ms.fetch_add(gap_duration_ms, Ordering::Relaxed);
+        if let Some(window) = decision.gap_window {
+            self.record_blackout_window(window);
+        }
+    }
+
+    /// Accounts a half-open blackout window `[start_ns, end_ns)` on the shared [`LinkMetrics`] clock.
+    ///
+    /// Already-covered intervals are ignored; overlapping intervals that extend past the current
+    /// high-water mark add only the non-overlapping extension without incrementing `blackout_count`.
+    pub fn record_blackout_window(&self, window: GapWindow) {
+        if window.end_ns <= window.start_ns {
+            return;
+        }
+        let mut prev = self.counted_blackout_until_ns.load(Ordering::Acquire);
+        loop {
+            if window.end_ns <= prev {
+                return;
+            }
+            match self.counted_blackout_until_ns.compare_exchange_weak(
+                prev,
+                window.end_ns,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    let epoch = self.epoch_offset_ns.load(Ordering::Acquire);
+                    let win_start = window.start_ns.max(epoch);
+                    if win_start >= prev {
+                        self.blackout_count.fetch_add(1, Ordering::Relaxed);
+                        let dur_ms = window.end_ns.saturating_sub(win_start) / 1_000_000;
+                        self.blackout_total_ms.fetch_add(dur_ms, Ordering::Relaxed);
+                    } else {
+                        let ext_ms = window.end_ns.saturating_sub(prev) / 1_000_000;
+                        self.blackout_total_ms.fetch_add(ext_ms, Ordering::Relaxed);
+                    }
+                    return;
+                }
+                Err(actual) => prev = actual,
+            }
         }
     }
 
@@ -597,26 +772,31 @@ impl LinkMetrics {
         }
     }
 
-    /// Records a manual full blackout event of `duration_ms`.
+    /// Records a manual full blackout event of `duration_ms` starting at `clock.now_ns()`.
     pub fn record_manual_blackout(&self, duration_ms: u64) {
-        self.blackout_count.fetch_add(1, Ordering::Relaxed);
-        self.blackout_total_ms.fetch_add(duration_ms, Ordering::Relaxed);
+        self.record_manual_blackout_at(self.clock.now_ns(), duration_ms);
     }
 
-    /// Resets all counters, histograms, and the measurement window origin to zero.
+    /// Deterministic variant of [`Self::record_manual_blackout`] anchored at `start_ns`.
+    pub fn record_manual_blackout_at(&self, start_ns: u64, duration_ms: u64) {
+        let end_ns = start_ns.saturating_add(duration_ms.saturating_mul(1_000_000));
+        self.record_blackout_window(GapWindow { start_ns, end_ns });
+    }
+
+    /// Resets all counters, histograms, and the measurement window origin to `clock.now_ns()`.
     pub fn reset(&self) {
         self.reset_at(self.clock.now_ns());
     }
 
     /// Deterministic variant of [`Self::reset`] anchored at `now_ns`.
     pub fn reset_at(&self, now_ns: u64) {
-        self.epoch_offset_ns.store(now_ns, Ordering::Relaxed);
+        self.epoch_offset_ns.store(now_ns, Ordering::Release);
+        self.counted_blackout_until_ns.store(now_ns, Ordering::Release);
         self.up.reset();
         self.down.reset();
         self.reconnects_seen.store(0, Ordering::Relaxed);
         self.blackout_count.store(0, Ordering::Relaxed);
         self.blackout_total_ms.store(0, Ordering::Relaxed);
-        self.last_gap_cycle.store(NO_SAMPLE, Ordering::Relaxed);
         self.awaiting_first_frame.store(false, Ordering::Release);
         self.first_frame_after_reconnect_ms.store(NO_SAMPLE, Ordering::Relaxed);
     }
@@ -747,42 +927,57 @@ mod tests {
             apply_gap_schedule(gap, ms(0)),
             ScheduleOutcome {
                 depart_ns: ms(0),
-                held_by_gap_cycle: None
+                held_by_gap_cycle: None,
+                held_by_gap_window: None,
             }
         );
         assert_eq!(
             apply_gap_schedule(gap, ms(14_999)),
             ScheduleOutcome {
                 depart_ns: ms(14_999),
-                held_by_gap_cycle: None
+                held_by_gap_cycle: None,
+                held_by_gap_window: None,
             }
         );
         assert_eq!(
             apply_gap_schedule(gap, ms(15_000)),
             ScheduleOutcome {
                 depart_ns: ms(16_000),
-                held_by_gap_cycle: Some(0)
+                held_by_gap_cycle: Some(0),
+                held_by_gap_window: Some(GapWindow {
+                    start_ns: ms(15_000),
+                    end_ns: ms(16_000),
+                }),
             }
         );
         assert_eq!(
             apply_gap_schedule(gap, ms(15_500)),
             ScheduleOutcome {
                 depart_ns: ms(16_000),
-                held_by_gap_cycle: Some(0)
+                held_by_gap_cycle: Some(0),
+                held_by_gap_window: Some(GapWindow {
+                    start_ns: ms(15_000),
+                    end_ns: ms(16_000),
+                }),
             }
         );
         assert_eq!(
             apply_gap_schedule(gap, ms(16_000)),
             ScheduleOutcome {
                 depart_ns: ms(16_000),
-                held_by_gap_cycle: None
+                held_by_gap_cycle: None,
+                held_by_gap_window: None,
             }
         );
         assert_eq!(
             apply_gap_schedule(gap, ms(31_200)),
             ScheduleOutcome {
                 depart_ns: ms(32_000),
-                held_by_gap_cycle: Some(1)
+                held_by_gap_cycle: Some(1),
+                held_by_gap_window: Some(GapWindow {
+                    start_ns: ms(31_000),
+                    end_ns: ms(32_000),
+                }),
             }
         );
     }
@@ -862,7 +1057,7 @@ mod tests {
 
     #[test]
     fn link_metrics_tracks_deterministic_stream_reconnects_blackouts_and_reset() {
-        let metrics = LinkMetrics::new();
+        let metrics = LinkMetrics::with_clock(Arc::new(FakeClock::new(0)));
         let profile = ProfileName::Blackout.profile(); // 150 +- 20 ms, 2% loss, 5 s gap every 30 s
         let gap = profile.gap.expect("blackout gap");
         let mut up = DirectionShaper::new(profile, Direction::Up, 9, Some(gap));
@@ -880,14 +1075,14 @@ mod tests {
             if du.stalled {
                 expected_up_stalls += 1;
             }
-            metrics.record_scheduled(Direction::Up, du, gap.duration_ms);
+            metrics.record_scheduled(Direction::Up, du);
             metrics.record_forwarded_at(Direction::Up, 512, du.depart_ns);
 
             let dd = down.schedule_chunk(t_ns, 1_024, true);
             if dd.stalled {
                 expected_down_stalls += 1;
             }
-            metrics.record_scheduled(Direction::Down, dd, gap.duration_ms);
+            metrics.record_scheduled(Direction::Down, dd);
             metrics.record_forwarded_at(Direction::Down, 1_024, dd.depart_ns);
         }
 

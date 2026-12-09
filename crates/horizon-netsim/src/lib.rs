@@ -21,8 +21,8 @@ use std::io;
 use thiserror::Error;
 
 pub use model::{
-    ChunkDecision, Clock, DelayHistogram, DirectionMeasurement, DirectionShaper, LinkMeasurements, LinkMetrics,
-    ScheduleOutcome, SeededRng, SystemClock, TokenBucket,
+    ChunkDecision, Clock, DelayHistogram, DirectionMeasurement, DirectionShaper, GapWindow, LinkMeasurements,
+    LinkMetrics, ScheduleOutcome, SeededRng, SystemClock, TokenBucket,
 };
 pub use profile::{
     CustomLinkParams, CustomParamError, Direction, GapSchedule, LinkSpec, MAX_BLACKOUT_EVERY_SECS,

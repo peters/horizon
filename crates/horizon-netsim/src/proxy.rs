@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::NetSimError;
-use crate::model::{Clock, DirectionShaper, LinkMeasurements, LinkMetrics, SystemClock, ns_to_duration};
+use crate::model::{Clock, DirectionShaper, LinkMeasurements, LinkMetrics, ns_to_duration};
 use crate::profile::{Direction, GapSchedule, NetworkProfile};
 
 /// Default loopback listen address for the CLI binary.
@@ -163,7 +163,7 @@ struct ProxyCtrl {
     gap: Option<GapSchedule>,
     max_connections: usize,
     single_connection: bool,
-    clock: SystemClock,
+    clock: Arc<dyn Clock>,
     stalls_enabled: AtomicBool,
     stop: AtomicBool,
     listener_closed: AtomicBool,
@@ -183,13 +183,15 @@ struct ProxyCtrl {
 
 impl ProxyCtrl {
     fn new(config: &ProxyConfig) -> Self {
+        let metrics = config.metrics.clone().unwrap_or_else(|| Arc::new(LinkMetrics::new()));
+        let clock = metrics.clock();
         Self {
             profile: config.profile,
             seed: config.seed,
             gap: config.gap,
             max_connections: config.max_connections.max(1),
             single_connection: config.single_connection,
-            clock: SystemClock::new(),
+            clock,
             stalls_enabled: AtomicBool::new(true),
             stop: AtomicBool::new(false),
             listener_closed: AtomicBool::new(false),
@@ -201,7 +203,7 @@ impl ProxyCtrl {
             stalls_up: AtomicU64::new(0),
             stalls_down: AtomicU64::new(0),
             gaps: AtomicU64::new(0),
-            metrics: config.metrics.clone().unwrap_or_else(|| Arc::new(LinkMetrics::new())),
+            metrics,
             wake_mu: Mutex::new(WakeState {
                 stop: false,
                 blackout: false,
@@ -247,13 +249,17 @@ impl ProxyCtrl {
                 return !self.is_closed();
             }
             let remaining = ns_to_duration(target_ns - now);
+            let wait_for = match self.clock.max_wait_slice() {
+                Some(cap) => remaining.min(cap),
+                None => remaining,
+            };
             let guard = self.wake_mu.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if guard.stop || guard.blackout {
                 return false;
             }
             let (guard, _) = self
                 .wake_cv
-                .wait_timeout(guard, remaining)
+                .wait_timeout(guard, wait_for)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if guard.stop || guard.blackout {
                 return false;
@@ -552,8 +558,7 @@ fn spawn_direction(
                         if decision.entered_new_gap {
                             ctrl.gaps.fetch_add(1, Ordering::Relaxed);
                         }
-                        ctrl.metrics
-                            .record_scheduled(direction, decision, ctrl.gap.map_or(0, |g| g.duration_ms));
+                        ctrl.metrics.record_scheduled(direction, decision);
                         if q_tx.send((decision.depart_ns, buf[..n].to_vec())).is_err() {
                             break;
                         }
