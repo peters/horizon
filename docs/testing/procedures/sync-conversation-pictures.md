@@ -92,7 +92,31 @@ work as specified.
    ```
 
    Result: All home resolver, downscale, cache, rate-limit, cancel, and
-   dimension-stamping tests pass.
+   dimension stamp tests pass. The tests show these properties of the
+   dimension stamps:
+
+   - `ConversationPublisher` keeps one strictly increasing published revision
+     sequence in each stream epoch, also when a stamp changes between two
+     worker outputs. Many results make at most one stamp revision in each
+     `100 ms`.
+   - A stamp stays when the file is not a picture for less than `250 ms`,
+     when the allowed roots change, when a picture request fails, and when
+     another panel shows many pictures.
+   - A stamp goes away only after two observations found no picture, the
+     second one `250 ms` or more after the first.
+   - A picture that appears later, a file that was written again, and a link
+     with a new target get the correct stamp.
+   - A result for a closed panel, for an old terminal, or for old roots is
+     dropped.
+
+2. Run the model property tests of the dimension stamps with 20 times the
+   default number of cases:
+
+   ```bash
+   PROPTEST_CASES=5120 cargo nextest run --locked -p horizon-core --lib -- sync::conversation::pictures::stamps::tests::model
+   ```
+
+   Result: The two property tests pass.
 
 ### 6.3 CONVO-PIC-03: Hub relay and limit checks
 
