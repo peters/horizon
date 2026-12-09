@@ -25,6 +25,8 @@ mod details_tests;
 #[cfg(test)]
 mod hit_test_tests;
 #[cfg(test)]
+mod idle_hash_tests;
+#[cfg(test)]
 mod image_cache_fixed_point_tests;
 #[cfg(test)]
 mod image_cache_tests;
@@ -888,9 +890,9 @@ fn paint_status_line(
     if text_clip.width() > 4.0 {
         let status_font = FontId::proportional(12.5 * metrics.zoom);
         let status_color = theme::FG_SOFT();
-        let status_inputs = LayoutInputs::from_params(LayoutKeyParams {
+        let status_context = LayoutInputs::from_params(LayoutKeyParams {
             tag: TAG_STATUS_LINE,
-            content_hash: hash_tagged_str(TAG_STATUS_LINE, &status.text),
+            content_hash: 0,
             wrap_width: text_clip.width(),
             font: &status_font,
             line_height: 0.0,
@@ -903,16 +905,27 @@ fn paint_status_line(
             marker_width: 0.0,
             style_flags: weight_style_bits(Weight::Regular) | STYLE_FLAG_SINGLE_LINE_ELIDE,
         });
-        let (galley, _) = lookup_or_layout_status_galley(
-            ui,
-            &status.text,
-            text_clip.width(),
-            &status_font,
-            status_color,
-            status_inputs,
-            atlas_epoch,
-            cached_status,
-        );
+        let galley = if let Some(cached) = cached_status.as_ref()
+            && cached.inputs.same_layout_context(&status_context)
+            && cached.atlas_epoch == atlas_epoch
+            && cached.text == status.text
+        {
+            Arc::clone(&cached.galley)
+        } else {
+            let mut status_inputs = status_context;
+            status_inputs.content_hash = hash_tagged_str(TAG_STATUS_LINE, &status.text);
+            lookup_or_layout_status_galley(
+                ui,
+                &status.text,
+                text_clip.width(),
+                &status_font,
+                status_color,
+                status_inputs,
+                atlas_epoch,
+                cached_status,
+            )
+            .0
+        };
         let rows = galley.rows.len();
         let elided = galley.elided;
         ui.painter().with_clip_rect(ui.clip_rect().intersect(text_clip)).galley(

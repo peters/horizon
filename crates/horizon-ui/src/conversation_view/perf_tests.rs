@@ -480,7 +480,7 @@ fn prefix_galley_reuse_misses_when_any_layout_input_changes() {
     let _ = ctx
         .run_ui(egui::RawInput::default(), |ui| {
             let mut pool = super::inline::GalleyPool::miss();
-            let _ = pool.next_or_layout_keyed(ui, base, build_sample);
+            let _ = pool.next_or_layout_keyed(ui, || base, build_sample);
             assert_eq!(pool.shaped_count(), 1);
             if let Some(galleys) = pool.into_galleys() {
                 prev_galleys = galleys;
@@ -491,12 +491,12 @@ fn prefix_galley_reuse_misses_when_any_layout_input_changes() {
     let _ = ctx
         .run_ui(egui::RawInput::default(), |ui| {
             let mut hit_pool = super::inline::GalleyPool::miss_with_reuse(&prev_galleys);
-            let _ = hit_pool.next_or_layout_keyed(ui, base, build_sample);
+            let _ = hit_pool.next_or_layout_keyed(ui, || base, build_sample);
             assert_eq!(hit_pool.shaped_count(), 0, "identical LayoutInputs must reuse galley");
 
             for (field, mutated) in single_input_mutations() {
                 let mut miss_pool = super::inline::GalleyPool::miss_with_reuse(&prev_galleys);
-                let _ = miss_pool.next_or_layout_keyed(ui, mutated, build_sample);
+                let _ = miss_pool.next_or_layout_keyed(ui, || mutated, build_sample);
                 assert_eq!(
                     miss_pool.shaped_count(),
                     1,

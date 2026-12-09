@@ -69,24 +69,27 @@ impl<'a> GalleyPool<'a> {
 
     /// Return the next cached galley, or build and shape it when missing.
     pub fn next_or_layout(&mut self, ui: &Ui, build: impl FnOnce() -> (LayoutJob, Vec<LinkSpan>)) -> CachedTextGalley {
-        self.next_or_layout_opt(ui, None, build)
+        self.next_or_layout_impl(ui, || None, build)
     }
 
     /// Return the next cached galley, reusing a matching [`LayoutInputs`] galley
     /// from a previous streaming revision of the same block when available.
+    ///
+    /// `make_inputs` is evaluated lazily only when the pool is not serving a
+    /// block-cache hit, so idle frames perform zero content hashing.
     pub fn next_or_layout_keyed(
         &mut self,
         ui: &Ui,
-        inputs: LayoutInputs,
+        make_inputs: impl FnOnce() -> LayoutInputs,
         build: impl FnOnce() -> (LayoutJob, Vec<LinkSpan>),
     ) -> CachedTextGalley {
-        self.next_or_layout_opt(ui, Some(inputs), build)
+        self.next_or_layout_impl(ui, || Some(make_inputs()), build)
     }
 
-    fn next_or_layout_opt(
+    fn next_or_layout_impl(
         &mut self,
         ui: &Ui,
-        inputs: Option<LayoutInputs>,
+        make_inputs: impl FnOnce() -> Option<LayoutInputs>,
         build: impl FnOnce() -> (LayoutJob, Vec<LinkSpan>),
     ) -> CachedTextGalley {
         match self {
@@ -95,6 +98,7 @@ impl<'a> GalleyPool<'a> {
                     *cursor += 1;
                     return cached.clone();
                 }
+                let inputs = make_inputs();
                 let (job, links) = build();
                 CachedTextGalley {
                     galley: ui.painter().layout_job(job),
@@ -108,6 +112,7 @@ impl<'a> GalleyPool<'a> {
                 galleys,
                 shaped_count,
             } => {
+                let inputs = make_inputs();
                 if let Some(expected) = inputs
                     && let Some(prev_slice) = *prev
                     && let Some(existing) = prev_slice.get(*prev_cursor)

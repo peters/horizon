@@ -221,32 +221,38 @@ fn render_paragraph(
     ctx: &mut BlockRenderCtx<'_, '_>,
 ) {
     let font = ctx.metrics.body_font();
-    let inputs = LayoutInputs::from_params(LayoutKeyParams {
-        tag: TAG_PARAGRAPH,
-        content_hash: hash_inline_slice(TAG_PARAGRAPH, inlines),
-        wrap_width: layout.wrap_width,
-        font: &font,
-        line_height: layout.line_height,
-        text_color: layout.text_color,
-        bg_color: theme::PANEL_BG_ALT(),
-        theme: ctx.metrics.theme,
-        zoom: ctx.metrics.zoom,
-        pixels_per_point: ui.ctx().pixels_per_point(),
-        indent: layout.indent,
-        marker_width: layout.marker_width,
-        style_flags: weight_style_bits(Weight::Regular),
-    });
-    let cached = ctx.pool.next_or_layout_keyed(ui, inputs, || {
-        build_inlines_job(
-            inlines,
-            &font,
-            layout.text_color,
-            Weight::Regular,
-            layout.line_height,
-            layout.wrap_width,
-            ctx.metrics,
-        )
-    });
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let cached = ctx.pool.next_or_layout_keyed(
+        ui,
+        || {
+            LayoutInputs::from_params(LayoutKeyParams {
+                tag: TAG_PARAGRAPH,
+                content_hash: hash_inline_slice(TAG_PARAGRAPH, inlines),
+                wrap_width: layout.wrap_width,
+                font: &font,
+                line_height: layout.line_height,
+                text_color: layout.text_color,
+                bg_color: theme::PANEL_BG_ALT(),
+                theme: ctx.metrics.theme,
+                zoom: ctx.metrics.zoom,
+                pixels_per_point,
+                indent: layout.indent,
+                marker_width: layout.marker_width,
+                style_flags: weight_style_bits(Weight::Regular),
+            })
+        },
+        || {
+            build_inlines_job(
+                inlines,
+                &font,
+                layout.text_color,
+                Weight::Regular,
+                layout.line_height,
+                layout.wrap_width,
+                ctx.metrics,
+            )
+        },
+    );
     let (_, clicked) = paint_selectable_galley(ui, &cached);
     if let Some(url) = clicked {
         ctx.actions.push(ConversationAction::LinkClicked(url));
@@ -264,24 +270,28 @@ fn render_heading(
     let color = ConversationMetrics::heading_color(level);
     let weight = if level <= 3 { Weight::Bold } else { Weight::Semibold };
     let heading_lh = font.size * 1.3;
-    let inputs = LayoutInputs::from_params(LayoutKeyParams {
-        tag: TAG_HEADING,
-        content_hash: hash_inline_slice(TAG_HEADING, text),
-        wrap_width: layout.wrap_width,
-        font: &font,
-        line_height: heading_lh,
-        text_color: color,
-        bg_color: theme::PANEL_BG_ALT(),
-        theme: ctx.metrics.theme,
-        zoom: ctx.metrics.zoom,
-        pixels_per_point: ui.ctx().pixels_per_point(),
-        indent: layout.indent,
-        marker_width: layout.marker_width,
-        style_flags: weight_style_bits(weight) | heading_level_style_bits(level),
-    });
-    let cached = ctx.pool.next_or_layout_keyed(ui, inputs, || {
-        build_inlines_job(text, &font, color, weight, heading_lh, layout.wrap_width, ctx.metrics)
-    });
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let cached = ctx.pool.next_or_layout_keyed(
+        ui,
+        || {
+            LayoutInputs::from_params(LayoutKeyParams {
+                tag: TAG_HEADING,
+                content_hash: hash_inline_slice(TAG_HEADING, text),
+                wrap_width: layout.wrap_width,
+                font: &font,
+                line_height: heading_lh,
+                text_color: color,
+                bg_color: theme::PANEL_BG_ALT(),
+                theme: ctx.metrics.theme,
+                zoom: ctx.metrics.zoom,
+                pixels_per_point,
+                indent: layout.indent,
+                marker_width: layout.marker_width,
+                style_flags: weight_style_bits(weight) | heading_level_style_bits(level),
+            })
+        },
+        || build_inlines_job(text, &font, color, weight, heading_lh, layout.wrap_width, ctx.metrics),
+    );
     let (_, clicked) = paint_selectable_galley(ui, &cached);
     if let Some(url) = clicked {
         ctx.actions.push(ConversationAction::LinkClicked(url));
@@ -387,54 +397,61 @@ fn paint_list_marker(
     layout: NodeLayoutCtx,
     ctx: &mut BlockRenderCtx<'_, '_>,
 ) {
-    let (marker_tag, marker_content_hash, marker_flags) = if ordered {
-        (
-            TAG_LIST_MARKER_ORDERED,
-            hash_tagged_u64(TAG_LIST_MARKER_ORDERED, ordered_num),
-            STYLE_FLAG_ORDERED_LIST | list_depth_style_bits(layout.depth),
-        )
-    } else {
-        let bullet = match layout.depth % 3 {
-            0 => "•",
-            1 => "◦",
-            _ => "▪",
-        };
-        (
-            TAG_LIST_MARKER_UNORDERED,
-            hash_tagged_str(TAG_LIST_MARKER_UNORDERED, bullet),
-            list_depth_style_bits(layout.depth),
-        )
-    };
     let font = ctx.metrics.body_font();
     let marker_color = theme::FG_SOFT();
-    let marker_inputs = LayoutInputs::from_params(LayoutKeyParams {
-        tag: marker_tag,
-        content_hash: marker_content_hash,
-        wrap_width: f32::INFINITY,
-        font: &font,
-        line_height: 0.0,
-        text_color: marker_color,
-        bg_color: egui::Color32::TRANSPARENT,
-        theme: ctx.metrics.theme,
-        zoom: ctx.metrics.zoom,
-        pixels_per_point: ui.ctx().pixels_per_point(),
-        indent: layout.indent,
-        marker_width: marker_col,
-        style_flags: marker_flags,
-    });
-    let cached_marker = ctx.pool.next_or_layout_keyed(ui, marker_inputs, || {
-        let marker = if ordered {
-            format!("{ordered_num}.")
-        } else {
-            match layout.depth % 3 {
-                0 => "•".to_owned(),
-                1 => "◦".to_owned(),
-                _ => "▪".to_owned(),
-            }
-        };
-        let job = egui::text::LayoutJob::single_section(marker, egui::TextFormat::simple(font, marker_color));
-        (job, Vec::new())
-    });
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let cached_marker = ctx.pool.next_or_layout_keyed(
+        ui,
+        || {
+            let (marker_tag, marker_content_hash, marker_flags) = if ordered {
+                (
+                    TAG_LIST_MARKER_ORDERED,
+                    hash_tagged_u64(TAG_LIST_MARKER_ORDERED, ordered_num),
+                    STYLE_FLAG_ORDERED_LIST | list_depth_style_bits(layout.depth),
+                )
+            } else {
+                let bullet = match layout.depth % 3 {
+                    0 => "•",
+                    1 => "◦",
+                    _ => "▪",
+                };
+                (
+                    TAG_LIST_MARKER_UNORDERED,
+                    hash_tagged_str(TAG_LIST_MARKER_UNORDERED, bullet),
+                    list_depth_style_bits(layout.depth),
+                )
+            };
+            LayoutInputs::from_params(LayoutKeyParams {
+                tag: marker_tag,
+                content_hash: marker_content_hash,
+                wrap_width: f32::INFINITY,
+                font: &font,
+                line_height: 0.0,
+                text_color: marker_color,
+                bg_color: egui::Color32::TRANSPARENT,
+                theme: ctx.metrics.theme,
+                zoom: ctx.metrics.zoom,
+                pixels_per_point,
+                indent: layout.indent,
+                marker_width: marker_col,
+                style_flags: marker_flags,
+            })
+        },
+        || {
+            let marker = if ordered {
+                format!("{ordered_num}.")
+            } else {
+                match layout.depth % 3 {
+                    0 => "•".to_owned(),
+                    1 => "◦".to_owned(),
+                    _ => "▪".to_owned(),
+                }
+            };
+            let job =
+                egui::text::LayoutJob::single_section(marker, egui::TextFormat::simple(font.clone(), marker_color));
+            (job, Vec::new())
+        },
+    );
     let galley = cached_marker.galley;
     let pos = pos2(
         marker_rect.min.x + (marker_col - galley.size().x - marker_gap).max(0.0),
@@ -445,6 +462,16 @@ fn paint_list_marker(
 
 /// Clear gap between an ordered or unordered list marker and the item body, in unscaled points.
 pub(super) const ORDERED_MARKER_GAP: f32 = 6.0;
+
+#[must_use]
+const fn decimal_digits(mut value: u64) -> usize {
+    let mut digits = 1usize;
+    while value >= 10 {
+        value /= 10;
+        digits += 1;
+    }
+    digits
+}
 
 fn ordered_marker_col_width_cached(
     ui: &Ui,
@@ -459,51 +486,64 @@ fn ordered_marker_col_width_cached(
     let font = metrics.body_font();
     let marker_color = theme::FG_SOFT();
     let pixels_per_point = ui.ctx().pixels_per_point();
-    let max_inputs = LayoutInputs::from_params(LayoutKeyParams {
-        tag: TAG_ORDERED_MARKER_MAX,
-        content_hash: hash_tagged_u64(TAG_ORDERED_MARKER_MAX, max_num),
-        wrap_width: f32::INFINITY,
-        font: &font,
-        line_height: 0.0,
-        text_color: marker_color,
-        bg_color: egui::Color32::TRANSPARENT,
-        theme: metrics.theme,
-        zoom: metrics.zoom,
-        pixels_per_point,
-        indent,
-        marker_width: 0.0,
-        style_flags: STYLE_FLAG_ORDERED_LIST,
-    });
-    let max_g = pool.next_or_layout_keyed(ui, max_inputs, || {
-        let max_label = format!("{max_num}.");
-        (
-            egui::text::LayoutJob::single_section(max_label, egui::TextFormat::simple(font.clone(), marker_color)),
-            Vec::new(),
-        )
-    });
-    let digits = max_num.to_string().len();
-    let zero_inputs = LayoutInputs::from_params(LayoutKeyParams {
-        tag: TAG_ORDERED_MARKER_ZERO,
-        content_hash: hash_tagged_u64(TAG_ORDERED_MARKER_ZERO, digits as u64),
-        wrap_width: f32::INFINITY,
-        font: &font,
-        line_height: 0.0,
-        text_color: marker_color,
-        bg_color: egui::Color32::TRANSPARENT,
-        theme: metrics.theme,
-        zoom: metrics.zoom,
-        pixels_per_point,
-        indent,
-        marker_width: 0.0,
-        style_flags: STYLE_FLAG_ORDERED_LIST,
-    });
-    let zero_g = pool.next_or_layout_keyed(ui, zero_inputs, || {
-        let zero_sample = format!("{}.", "0".repeat(digits));
-        (
-            egui::text::LayoutJob::single_section(zero_sample, egui::TextFormat::simple(font, marker_color)),
-            Vec::new(),
-        )
-    });
+    let max_g = pool.next_or_layout_keyed(
+        ui,
+        || {
+            LayoutInputs::from_params(LayoutKeyParams {
+                tag: TAG_ORDERED_MARKER_MAX,
+                content_hash: hash_tagged_u64(TAG_ORDERED_MARKER_MAX, max_num),
+                wrap_width: f32::INFINITY,
+                font: &font,
+                line_height: 0.0,
+                text_color: marker_color,
+                bg_color: egui::Color32::TRANSPARENT,
+                theme: metrics.theme,
+                zoom: metrics.zoom,
+                pixels_per_point,
+                indent,
+                marker_width: 0.0,
+                style_flags: STYLE_FLAG_ORDERED_LIST,
+            })
+        },
+        || {
+            let max_label = format!("{max_num}.");
+            (
+                egui::text::LayoutJob::single_section(max_label, egui::TextFormat::simple(font.clone(), marker_color)),
+                Vec::new(),
+            )
+        },
+    );
+    let digits = decimal_digits(max_num);
+    let zero_g = pool.next_or_layout_keyed(
+        ui,
+        || {
+            LayoutInputs::from_params(LayoutKeyParams {
+                tag: TAG_ORDERED_MARKER_ZERO,
+                content_hash: hash_tagged_u64(TAG_ORDERED_MARKER_ZERO, digits as u64),
+                wrap_width: f32::INFINITY,
+                font: &font,
+                line_height: 0.0,
+                text_color: marker_color,
+                bg_color: egui::Color32::TRANSPARENT,
+                theme: metrics.theme,
+                zoom: metrics.zoom,
+                pixels_per_point,
+                indent,
+                marker_width: 0.0,
+                style_flags: STYLE_FLAG_ORDERED_LIST,
+            })
+        },
+        || {
+            let zero_sample = format!("{}.", "0".repeat(digits));
+            (
+                egui::text::LayoutJob::single_section(
+                    zero_sample,
+                    egui::TextFormat::simple(font.clone(), marker_color),
+                ),
+                Vec::new(),
+            )
+        },
+    );
     let max_width = max_g.galley.size().x.max(zero_g.galley.size().x);
     let needed = max_width + ORDERED_MARKER_GAP * metrics.zoom;
     let cap = (wrap_width * 0.4).max(metrics.list_indent);

@@ -60,23 +60,28 @@ pub fn render_code_block(
         );
 
         // Body: never wrap, horizontally scrollable with a visible scrollbar when wider than the column.
-        let code_font = metrics.code_font();
-        let code_inputs = LayoutInputs::from_params(LayoutKeyParams {
-            tag: TAG_CODE_BODY,
-            content_hash: hash_code_content(text, tokens),
-            wrap_width: f32::INFINITY,
-            font: &code_font,
-            line_height: metrics.code_line_height,
-            text_color: theme::FG(),
-            bg_color: theme::BG_ELEVATED(),
-            theme: metrics.theme,
-            zoom: metrics.zoom,
-            pixels_per_point,
-            indent,
-            marker_width,
-            style_flags: weight_style_bits(Weight::Regular),
-        });
-        let cached = pool.next_or_layout_keyed(ui, code_inputs, || (build_code_job(text, tokens, metrics), Vec::new()));
+        let cached = pool.next_or_layout_keyed(
+            ui,
+            || {
+                let code_font = metrics.code_font();
+                LayoutInputs::from_params(LayoutKeyParams {
+                    tag: TAG_CODE_BODY,
+                    content_hash: hash_code_content(text, tokens),
+                    wrap_width: f32::INFINITY,
+                    font: &code_font,
+                    line_height: metrics.code_line_height,
+                    text_color: theme::FG(),
+                    bg_color: theme::BG_ELEVATED(),
+                    theme: metrics.theme,
+                    zoom: metrics.zoom,
+                    pixels_per_point,
+                    indent,
+                    marker_width,
+                    style_flags: weight_style_bits(Weight::Regular),
+                })
+            },
+            || (build_code_job(text, tokens, metrics), Vec::new()),
+        );
         let pad_x = super::style::scale_i8(12.0, metrics.zoom);
         let pad_y = super::style::scale_i8(10.0, metrics.zoom);
         Frame::new()
@@ -148,28 +153,36 @@ fn render_code_header(
     if let Some(lang) = lang_trimmed {
         let lang_font = egui::FontId::monospace(10.5 * metrics.zoom);
         let lang_color = theme::FG_DIM();
-        let lang_inputs = LayoutInputs::from_params(LayoutKeyParams {
-            tag: TAG_CODE_LANG,
-            content_hash: hash_tagged_str(TAG_CODE_LANG, lang),
-            wrap_width: f32::INFINITY,
-            font: &lang_font,
-            line_height: 0.0,
-            text_color: lang_color,
-            bg_color: theme::BG_ELEVATED(),
-            theme: metrics.theme,
-            zoom: metrics.zoom,
-            pixels_per_point,
-            indent,
-            marker_width,
-            style_flags: weight_style_bits(Weight::Regular),
-        });
         let lang_galley = pool
-            .next_or_layout_keyed(&header_ui, lang_inputs, || {
-                (
-                    LayoutJob::single_section(lang.to_ascii_uppercase(), TextFormat::simple(lang_font, lang_color)),
-                    Vec::new(),
-                )
-            })
+            .next_or_layout_keyed(
+                &header_ui,
+                || {
+                    LayoutInputs::from_params(LayoutKeyParams {
+                        tag: TAG_CODE_LANG,
+                        content_hash: hash_tagged_str(TAG_CODE_LANG, lang),
+                        wrap_width: f32::INFINITY,
+                        font: &lang_font,
+                        line_height: 0.0,
+                        text_color: lang_color,
+                        bg_color: theme::BG_ELEVATED(),
+                        theme: metrics.theme,
+                        zoom: metrics.zoom,
+                        pixels_per_point,
+                        indent,
+                        marker_width,
+                        style_flags: weight_style_bits(Weight::Regular),
+                    })
+                },
+                || {
+                    (
+                        LayoutJob::single_section(
+                            lang.to_ascii_uppercase(),
+                            TextFormat::simple(lang_font.clone(), lang_color),
+                        ),
+                        Vec::new(),
+                    )
+                },
+            )
             .galley;
         header_ui.label(WidgetText::Galley(lang_galley));
     }
@@ -223,28 +236,34 @@ fn copy_button(
 ) -> bool {
     let font = egui::FontId::proportional(11.0 * metrics.zoom);
     let text_color = theme::FG_SOFT();
-    let copy_inputs = LayoutInputs::from_params(LayoutKeyParams {
-        tag: TAG_CODE_COPY,
-        content_hash: hash_tagged_str(TAG_CODE_COPY, "Copy"),
-        wrap_width: f32::INFINITY,
-        font: &font,
-        line_height: 0.0,
-        text_color,
-        bg_color: theme::BG_ELEVATED(),
-        theme: metrics.theme,
-        zoom: metrics.zoom,
-        pixels_per_point: ui.ctx().pixels_per_point(),
-        indent,
-        marker_width,
-        style_flags: weight_style_bits(Weight::Regular),
-    });
+    let pixels_per_point = ui.ctx().pixels_per_point();
     let text_galley = pool
-        .next_or_layout_keyed(ui, copy_inputs, || {
-            (
-                LayoutJob::single_section("Copy".to_owned(), TextFormat::simple(font, text_color)),
-                Vec::new(),
-            )
-        })
+        .next_or_layout_keyed(
+            ui,
+            || {
+                LayoutInputs::from_params(LayoutKeyParams {
+                    tag: TAG_CODE_COPY,
+                    content_hash: hash_tagged_str(TAG_CODE_COPY, "Copy"),
+                    wrap_width: f32::INFINITY,
+                    font: &font,
+                    line_height: 0.0,
+                    text_color,
+                    bg_color: theme::BG_ELEVATED(),
+                    theme: metrics.theme,
+                    zoom: metrics.zoom,
+                    pixels_per_point,
+                    indent,
+                    marker_width,
+                    style_flags: weight_style_bits(Weight::Regular),
+                })
+            },
+            || {
+                (
+                    LayoutJob::single_section("Copy".to_owned(), TextFormat::simple(font.clone(), text_color)),
+                    Vec::new(),
+                )
+            },
+        )
         .galley;
     let icon_size = 12.0 * metrics.zoom;
     let gap = 5.0 * metrics.zoom;

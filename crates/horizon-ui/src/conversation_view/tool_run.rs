@@ -25,34 +25,43 @@ fn cached_tool_summary_galleys(
 ) -> (std::sync::Arc<egui::Galley>, Option<std::sync::Arc<egui::Galley>>) {
     let count_font = FontId::proportional(12.5 * ctx.metrics.zoom);
     let count_color = theme::FG_SOFT();
-    let count_inputs = LayoutInputs::from_params(LayoutKeyParams {
-        tag: TAG_TOOL_COUNT,
-        content_hash: hash_tagged_u64(TAG_TOOL_COUNT, calls.len() as u64),
-        wrap_width: f32::INFINITY,
-        font: &count_font,
-        line_height: 0.0,
-        text_color: count_color,
-        bg_color: theme::PANEL_BG_ALT(),
-        theme: ctx.metrics.theme,
-        zoom: ctx.metrics.zoom,
-        pixels_per_point: ui.ctx().pixels_per_point(),
-        indent: 0.0,
-        marker_width: 0.0,
-        style_flags: weight_style_bits(Weight::Regular),
-    });
+    let pixels_per_point = ui.ctx().pixels_per_point();
     let count_galley = ctx
         .pool
-        .next_or_layout_keyed(ui, count_inputs, || {
-            let count_label = if calls.len() == 1 {
-                "1 tool call".to_owned()
-            } else {
-                format!("{} tool calls", calls.len())
-            };
-            (
-                egui::text::LayoutJob::single_section(count_label, egui::TextFormat::simple(count_font, count_color)),
-                Vec::new(),
-            )
-        })
+        .next_or_layout_keyed(
+            ui,
+            || {
+                LayoutInputs::from_params(LayoutKeyParams {
+                    tag: TAG_TOOL_COUNT,
+                    content_hash: hash_tagged_u64(TAG_TOOL_COUNT, calls.len() as u64),
+                    wrap_width: f32::INFINITY,
+                    font: &count_font,
+                    line_height: 0.0,
+                    text_color: count_color,
+                    bg_color: theme::PANEL_BG_ALT(),
+                    theme: ctx.metrics.theme,
+                    zoom: ctx.metrics.zoom,
+                    pixels_per_point,
+                    indent: 0.0,
+                    marker_width: 0.0,
+                    style_flags: weight_style_bits(Weight::Regular),
+                })
+            },
+            || {
+                let count_label = if calls.len() == 1 {
+                    "1 tool call".to_owned()
+                } else {
+                    format!("{} tool calls", calls.len())
+                };
+                (
+                    egui::text::LayoutJob::single_section(
+                        count_label,
+                        egui::TextFormat::simple(count_font.clone(), count_color),
+                    ),
+                    Vec::new(),
+                )
+            },
+        )
         .galley;
     let has_summary_names = calls.iter().any(|call| !call.name.is_empty());
     let names_galley = if has_summary_names {
@@ -199,30 +208,36 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
                     ui.spacing_mut().item_spacing = Vec2::new(10.0 * ctx.metrics.zoom, 0.0);
                     let name_font = FontId::proportional(12.5 * ctx.metrics.zoom);
                     let name_color = theme::FG();
-                    let name_inputs = LayoutInputs::from_params(LayoutKeyParams {
-                        tag: TAG_TOOL_ROW_NAME,
-                        content_hash: hash_tagged_str(TAG_TOOL_ROW_NAME, &call.name),
-                        wrap_width: f32::INFINITY,
-                        font: &name_font,
-                        line_height: 0.0,
-                        text_color: name_color,
-                        bg_color: theme::PANEL_BG(),
-                        theme: ctx.metrics.theme,
-                        zoom: ctx.metrics.zoom,
-                        pixels_per_point: ui.ctx().pixels_per_point(),
-                        indent: 0.0,
-                        marker_width: 0.0,
-                        style_flags: weight_style_bits(Weight::Semibold),
-                    });
+                    let pixels_per_point = ui.ctx().pixels_per_point();
                     let name_galley = ctx
                         .pool
-                        .next_or_layout_keyed(ui, name_inputs, || {
-                            let name_job = egui::text::LayoutJob::single_section(
-                                call.name.clone(),
-                                typeface::format(&name_font, name_color, Weight::Semibold),
-                            );
-                            (name_job, Vec::new())
-                        })
+                        .next_or_layout_keyed(
+                            ui,
+                            || {
+                                LayoutInputs::from_params(LayoutKeyParams {
+                                    tag: TAG_TOOL_ROW_NAME,
+                                    content_hash: hash_tagged_str(TAG_TOOL_ROW_NAME, &call.name),
+                                    wrap_width: f32::INFINITY,
+                                    font: &name_font,
+                                    line_height: 0.0,
+                                    text_color: name_color,
+                                    bg_color: theme::PANEL_BG(),
+                                    theme: ctx.metrics.theme,
+                                    zoom: ctx.metrics.zoom,
+                                    pixels_per_point,
+                                    indent: 0.0,
+                                    marker_width: 0.0,
+                                    style_flags: weight_style_bits(Weight::Semibold),
+                                })
+                            },
+                            || {
+                                let name_job = egui::text::LayoutJob::single_section(
+                                    call.name.clone(),
+                                    typeface::format(&name_font, name_color, Weight::Semibold),
+                                );
+                                (name_job, Vec::new())
+                            },
+                        )
                         .galley;
                     let min_name_w = (38.0 * ctx.metrics.zoom).max(name_galley.size().x);
                     let (name_rect, _) =
