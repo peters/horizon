@@ -21,7 +21,7 @@ use horizon_conversation::{ComposerAction, ConversationDocument, ModelInfo};
 use horizon_core::conversation_assets::{ConversationImageWorker, panel_conversation_asset_roots};
 use horizon_core::{
     ConversationWorker, Panel, PanelAgentState, PanelId, PanelView, RepaintHook, active_permission, active_question,
-    derive_agent_state,
+    derive_agent_state_with_status,
 };
 
 use super::super::HorizonApp;
@@ -261,10 +261,11 @@ pub(super) fn show_conversation_body(
     let body_rect = ui.available_rect_before_wrap();
     let clicked = pointer_interactive && primary_press_inside(ui, body_rect);
 
-    let agent_state = derive_agent_state(
+    let agent_state = derive_agent_state_with_status(
         Some(&doc),
         panel.conversation().is_process_alive(),
         panel.conversation().is_alternate_screen(),
+        panel.agent_status(),
     );
     let question = active_question(Some(&doc)).cloned();
     let permission_prompt = active_permission(Some(&doc)).cloned();

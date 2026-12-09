@@ -573,3 +573,108 @@ fn desktop_stop_swapped_draft_survives_panel_restart_and_cancels_stale_recovery(
     composer.swap_stashed_stopped_draft();
     assert_eq!(composer.draft.text, "Unsent draft D");
 }
+
+fn streaming_claude_footer_only_screen() -> &'static [u8] {
+    concat!(
+        "\x1b[?2004h\x1b[2J\x1b[H\x1b[39m❯ Write a 35-line rhyming poem about tide pools.\r\n\r\n",
+        "\x1b[39m● Along the granite ledge where coastal waters settle,\r\n",
+        "  the starfish cling beside the silver barnacle.\r\n\r\n",
+        "\x1b[38;2;136;136;136m────────────────────────────────────────────────────────\r\n",
+        "\x1b[39m❯\u{00A0}\r\n",
+        "\x1b[38;2;136;136;136m────────────────────────────────────────────────────────\r\n",
+        "\x1b[39m  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt\r\n"
+    )
+    .as_bytes()
+}
+
+#[test]
+fn desktop_stop_with_draft_during_streaming_footer_only_leads_to_recovery_banner() {
+    let (_tmp, ctx, mut app) = app_with_flag(true);
+    let (panel_id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        empty_claude_screen(),
+        [40.0, 40.0],
+        [900.0, 700.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, panel_id);
+
+    // 1. Send the first prompt.
+    let prompt = "Write a 35-line rhyming poem about tide pools.";
+    let _ = frame(&ctx, &mut app, vec![Event::Text(prompt.to_owned())]);
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    let t_send = Instant::now();
+    let _ = take_writes(&writes);
+    app.poll_delayed_composer_writes_at(&ctx, t_send + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    let _ = take_writes(&writes);
+
+    // 2. Real Claude Code streaming prose screen: spinner row is gone while
+    // the footer still shows `esc to interrupt`. State must remain Working.
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes(streaming_claude_footer_only_screen());
+    let _ = wait_for_conversation(&ctx, &mut app, panel_id, "streaming footer-only working", |conv| {
+        conv.current()
+            .and_then(|d| d.status.as_ref().map(horizon_conversation::StatusLine::is_active_work))
+            .unwrap_or(false)
+    });
+    let panel = app.board.panel(panel_id).expect("panel");
+    let doc = panel.conversation().current();
+    assert_eq!(
+        horizon_core::derive_agent_state_with_status(
+            doc.as_deref(),
+            panel.conversation().is_process_alive(),
+            panel.conversation().is_alternate_screen(),
+            panel.agent_status(),
+        ),
+        PanelAgentState::Working,
+        "footer-only `esc to interrupt` Claude streaming screen must derive Working"
+    );
+
+    // 3. Person types a second draft while Claude streams, then presses Esc.
+    let next_draft = "Reply with just NEXT_D.";
+    let _ = frame(&ctx, &mut app, vec![Event::Text(next_draft.to_owned())]);
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+    assert_eq!(
+        take_writes(&writes),
+        vec![b"\x1b".to_vec()],
+        "Esc while streaming with a draft must send interrupt byte"
+    );
+
+    // 4. Claude restores the stopped prompt into its input box -> the composer
+    // keeps the person's draft untouched and surfaces the recovery stash banner.
+    let mut restored = b"\x1b[2J\x1b[H".to_vec();
+    restored.extend_from_slice(&decode_fixture(CLAUDE_STOP_D_FIXTURE));
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes(&restored);
+    let _ = wait_for_conversation(
+        &ctx,
+        &mut app,
+        panel_id,
+        "restored prompt after Esc with draft",
+        |conv| conv.input_field().is_non_empty(),
+    );
+    assert_eq!(take_writes(&writes), vec![vec![STOP_CLEAR_BYTE; 2]]);
+
+    let composer = app
+        .panel_render_caches
+        .conversation_composers
+        .get(&panel_id)
+        .expect("composer");
+    assert_eq!(composer.draft.text, next_draft, "person draft must stay intact");
+    assert!(
+        matches!(
+            composer.recovery_stash(),
+            crate::conversation_composer::RecoveryStash::RestoredPrompt(_)
+        ),
+        "recovery banner must show stopped prompt kept aside"
+    );
+    assert_eq!(composer.stashed_stopped_draft().map(|d| d.text.as_str()), Some(prompt));
+}

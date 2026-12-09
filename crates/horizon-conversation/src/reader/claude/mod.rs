@@ -112,7 +112,9 @@ pub(crate) fn read_with_stability(input: &TerminalLines) -> (RawDocument, Reader
     if body_end == 0 && trailing_question.is_none() && trailing_permission.is_none() {
         return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
-
+    let claude_tail_busy = trailing_question.is_none()
+        && trailing_permission.is_none()
+        && has_claude_interrupt_footer(&plain_slice, terminal_slice, body_end);
     for line in plain_slice.iter_mut().take(body_end) {
         if let Some(rest) = line.strip_prefix("● ").or_else(|| line.strip_prefix("⏺ "))
             && is_background_notice(rest)
@@ -144,6 +146,7 @@ pub(crate) fn read_with_stability(input: &TerminalLines) -> (RawDocument, Reader
             )
         },
     );
+    apply_claude_tail_busy(&mut body_out.doc, claude_tail_busy);
     let perm_start = trailing_permission.as_ref().map(|(start, _)| *start);
     if let Some((_, prompt)) = trailing_permission {
         let recognized = prompt.kind != PermissionPromptKind::Unknown;
@@ -903,6 +906,51 @@ fn strip_trailing_footer_after_border(lines: &[String], tail: usize) -> usize {
         }
     }
     tail
+}
+
+fn apply_claude_tail_busy(doc: &mut RawDocument, claude_tail_busy: bool) {
+    if claude_tail_busy && doc.has_conversation_form && doc.status.is_none() {
+        doc.status = Some(RawStatus {
+            symbol: "✽".to_owned(),
+            text: "Working…".to_owned(),
+        });
+    }
+}
+
+fn has_claude_interrupt_footer(lines: &[String], terminal_slice: &[TerminalLine], body_end: usize) -> bool {
+    let footer_start = if let Some((_upper, lower)) = input_box_span(lines, terminal_slice) {
+        lower + 1
+    } else {
+        let Some(rel_border) = lines[body_end..].iter().rposition(|line| is_border(line)) else {
+            return false;
+        };
+        body_end + rel_border + 1
+    };
+    let footer_lines = &lines[footer_start..];
+    if footer_lines
+        .iter()
+        .any(|line| is_claude_footer_segment(line, "? for shortcuts"))
+    {
+        return false;
+    }
+    footer_lines
+        .iter()
+        .any(|line| is_claude_footer_segment(line, "esc to interrupt"))
+}
+
+fn is_claude_footer_segment(line: &str, expected: &str) -> bool {
+    let trimmed = trim_spaces(line);
+    if trimmed.is_empty()
+        || ["• ", "● ", "⏺ ", "› ", "❯ ", "└", "⎿"]
+            .iter()
+            .any(|prefix| trimmed.starts_with(prefix))
+    {
+        return false;
+    }
+    trimmed
+        .split("  ")
+        .flat_map(|col| col.split('·'))
+        .any(|seg| trim_spaces(seg).eq_ignore_ascii_case(expected))
 }
 
 #[cfg(test)]

@@ -303,6 +303,16 @@ fn apply_resolved_key_action(
                 }
             }
         }
+        ComposerAction::Interrupt => {
+            let rule = plan_composer_key_rule(ComposerKeyClass::Esc, panel_state);
+            if rule.consume {
+                consume_key_event(ctx, key);
+            }
+            if rule.terminal_write == ComposerKeyWrite::Write {
+                state.clear_submit_error();
+                actions.push(ComposerAction::Interrupt);
+            }
+        }
         other => actions.push(other),
     }
 }

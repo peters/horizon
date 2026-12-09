@@ -1401,6 +1401,8 @@
       }
     }
   ],
-  "status": null,
+  "status": {
+    "text": "Working…"
+  },
   "revision": 1
 }

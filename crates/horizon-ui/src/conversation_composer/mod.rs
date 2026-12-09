@@ -612,6 +612,7 @@ fn show_composer_frame(
         let model_enabled = enabled && panel_state.allows_model_control();
         let row_props = ActionRowProps {
             agent_state: props.agent_state,
+            has_draft: !state.draft.is_empty(),
             can_submit: state.draft.can_submit() && send_allowed,
             enabled,
             slash_enabled,

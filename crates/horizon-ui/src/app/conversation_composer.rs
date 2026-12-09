@@ -15,8 +15,8 @@ use horizon_conversation::{
 use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
     ComposerWriteOutcome, PanelAgentState, PanelId, PanelView, STOP_CLEAR_OBSERVE_STEP, StepAdvanceOutcome,
-    StopPromptRecovery, StopRecoveryStep, active_permission, derive_agent_state, plan_composer_action_with_context,
-    strip_bracketed_paste, user_home_dir,
+    StopPromptRecovery, StopRecoveryStep, active_permission, derive_agent_state_with_status,
+    plan_composer_action_with_context, strip_bracketed_paste, user_home_dir,
 };
 
 use crate::conversation_composer::{ComposerWidgetState, DroppedFileOffer};
@@ -436,10 +436,11 @@ impl HorizonApp {
                 || panel.conversation().is_alternate_screen(),
                 |t| t.mode().contains(TermMode::ALT_SCREEN),
             );
-            Some(derive_agent_state(
+            Some(derive_agent_state_with_status(
                 current_doc.as_deref(),
                 process_alive,
                 alternate_screen,
+                panel.agent_status(),
             ))
         });
         for (panel_id, outcome) in outcomes {

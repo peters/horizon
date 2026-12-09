@@ -219,19 +219,25 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   command. Result: the agent gets it.
 - **CV-35** Open the model control and choose a different model. Result: the
   agent reports the new model.
-- **CV-36** During a long turn, click the stop button. Result: the agent
-  stops the turn. In Claude Code, send a prompt and press `Esc` or click the
-  stop button before the agent emits any reply. Result: the stopped prompt
-  returns to the empty conversation composer, the terminal input field is
-  cleared, and the next message sends without concatenated text. Repeat while
-  the conversation composer already holds a second draft. Result: the second
-  draft stays in the composer, the **Stopped prompt kept aside** banner offers
-  **Swap into draft** and **Dismiss**, the terminal input field is cleared, and
-  sending the second draft sends only the second draft. Switch to Terminal
-  view, type text into the agent's input field without pressing `Enter`, switch
-  back to Conversation view, and try to send a message from the composer.
-  Result: Horizon refuses the send with a plain message, writes zero bytes, and
-  leaves the terminal text intact.
+- **CV-36** During a long turn, streaming reply, or tool run in Claude Code and
+  in Codex, check the composer with an empty field and with a multi-line draft.
+  Result: when empty, the red **Stop** button (with the `Esc` tooltip) replaces
+  **Send**; when a draft exists, both the red **Stop** button and a disabled
+  **Send** button stay visible. Click **Stop**, and in a second run press `Esc`
+  while the composer has focus. Result: the agent receives the interrupt byte
+  (`\x1b`), the state returns to idle, the transcript shows the interrupted
+  notice, and any draft stays in the field. In Claude Code, send a prompt and
+  press `Esc` or click the stop button before the agent emits any reply. Result:
+  the stopped prompt returns to the empty conversation composer, the terminal
+  input field is cleared, and the next message sends without concatenated text.
+  Repeat while the conversation composer already holds a second draft. Result:
+  the second draft stays in the composer, the **Stopped prompt kept aside**
+  banner offers **Swap into draft** and **Dismiss**, the terminal input field is
+  cleared, and sending the second draft sends only the second draft. Switch to
+  Terminal view, type text into the agent's input field without pressing
+  `Enter`, switch back to Conversation view, and try to send a message from the
+  composer. Result: Horizon refuses the send with a plain message, writes zero
+  bytes, and leaves the terminal text intact.
 - **CV-37** With an empty field, press `Shift+Tab`. Result: the agent changes
   its mode. Type a word and press `Esc` while idle. Result: the agent gets no
   key. Open `/status` or a permission prompt, keep text in the composer, and
