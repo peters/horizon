@@ -175,6 +175,13 @@ output control every byte on that screen.
   must see the offered text in the composer before any send. A consumer must
   never send extracted text automatically, never treat it as a command and
   never use it to approve a prompt.
+- **Worst case for core Stop recovery (`horizon-core`).** A forged non-empty
+  field can make `check_input_field_for_composer_send` refuse composer sends
+  with `ComposerError::TerminalInputNotEmpty`. After Stop, a forged field equal
+  to the last sent prompt can emit at most `MAX_CLEAR_ROUNDS` (8) rounds of
+  `MAX_CLEAR_PRESSES_PER_ROUND` (16) `Ctrl-U` (`0x15`) bytes.
+  `StopPromptRecovery` never returns arbitrary screen text, never emits Enter
+  and never approves a prompt.
 
 ## Untrusted: the ConversationDocument input of the renderer
 
