@@ -7,15 +7,15 @@ mod question;
 use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::full_row_band_bg;
 use crate::reader::common::{
-    ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, hide_model_command_echoes, is_border,
-    is_empty_prompt_line, is_hint_line, parse_status, parse_tool_call, skip_leading_banner, trim_right, trim_spaces,
-    update_fence,
+    ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, is_border, is_empty_prompt_line, is_hint_line,
+    parse_status, parse_tool_call, skip_leading_banner, trim_right, trim_spaces, update_fence,
 };
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::layout::tables::clamp_pipe_table_columns;
 use crate::reader::layout::{AnswerLine, LayoutColors, TABLE_RULE, collapsed_tool, mark_layout};
 use crate::reader::permission::{
-    extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus,
+    extract_trailing_permission_with_claude_positions, is_prompt_option_line_in_list, permission_tail_lookback_start,
+    strip_embedded_prompt_menus,
 };
 use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, RawQuestionState, RawStatus};
 use crate::reader::stability::{ReaderStability, TurnDedupKey};
@@ -23,7 +23,7 @@ use crate::reader::stability::{ReaderStability, TurnDedupKey};
 pub(crate) use blank_marker::is_known_tool_name;
 use blank_marker::{detect_blank_marker, find_blank_marker_index};
 use history::{
-    CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeTurn,
+    CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeLinePositions, ClaudeTurn,
     dedup_claude_redraw_turns, is_proved_compacted_saved_path_line, preprocess_claude_history,
 };
 use question::extract_trailing_question;
@@ -77,11 +77,17 @@ pub(crate) fn read_with_stability(input: &TerminalLines) -> (RawDocument, Reader
     let window_base = input.base_line.saturating_add(slice_start as u64);
     let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
+    let positions = ClaudeLinePositions::classify(&plain_slice, terminal_slice, plain_slice.len());
 
     let raw_question = extract_trailing_question(terminal_slice, &plain_slice);
     let (trailing_question, trailing_permission) = match raw_question {
         Some((start, RawQuestionState::Parsed(form))) => (Some((start, RawQuestionState::Parsed(form))), None),
-        other_question => match extract_trailing_permission(AgentKind::Claude, terminal_slice, &plain_slice) {
+        other_question => match extract_trailing_permission_with_claude_positions(
+            AgentKind::Claude,
+            terminal_slice,
+            &plain_slice,
+            Some(&positions),
+        ) {
             Some((start, prompt)) if prompt.kind != PermissionPromptKind::Unknown => (None, Some((start, prompt))),
             unknown_perm => {
                 if other_question.is_some() {
@@ -120,10 +126,10 @@ pub(crate) fn read_with_stability(input: &TerminalLines) -> (RawDocument, Reader
             line.clear();
         }
     }
-    let prepass = preprocess_claude_history(&mut plain_slice, terminal_slice, body_end);
-    let (model_echo_cleared, pending_model_echo) = hide_model_echoes_and_track(&mut plain_slice, body_end);
+    let prepass = preprocess_claude_history(&mut plain_slice, terminal_slice, &positions, body_end);
     let unstripped_menu_start = strip_embedded_prompt_menus(&mut plain_slice, body_end);
     promote_indented_tool_calls(&mut plain_slice, body_end);
+    let permission_lookback_start = permission_tail_lookback_start(AgentKind::Claude, &plain_slice, body_end);
 
     let (mut body_out, layout) = mark_layout(
         plain_slice,
@@ -137,7 +143,6 @@ pub(crate) fn read_with_stability(input: &TerminalLines) -> (RawDocument, Reader
                 body_end,
                 window_base,
                 &prepass,
-                &model_echo_cleared,
                 trailing_question.as_ref(),
                 colors,
                 on_answer,
@@ -159,9 +164,8 @@ pub(crate) fn read_with_stability(input: &TerminalLines) -> (RawDocument, Reader
         window_base,
         body_end,
         &prepass,
-        &model_echo_cleared,
-        pending_model_echo,
         unstripped_menu_start,
+        permission_lookback_start,
         trailing_question.as_ref().map(|(s, _)| *s),
         perm_start,
         &mut body_out,
@@ -202,9 +206,8 @@ fn build_claude_stability(
     window_base: u64,
     body_end: usize,
     prepass: &ClaudeHistoryPrepass,
-    model_echo_cleared: &[bool],
-    pending_model_echo: Option<usize>,
     unstripped_menu_start: Option<usize>,
+    permission_lookback_start: usize,
     question_start: Option<usize>,
     perm_start: Option<usize>,
     body_out: &mut ClaudeBodyOutput,
@@ -219,7 +222,8 @@ fn build_claude_stability(
             || !prepass.compacted_divider_indices.is_empty()
             || prepass.fallback_compact_divider_idx.is_some()
             || !prepass.redrawn_banner_starts.is_empty()
-            || model_echo_cleared.iter().any(|&cleared| cleared)
+            || !prepass.orphaned_local_command_results.is_empty()
+            || prepass.starts_with_local_command_echo
             || body_out.has_early_option_lookback,
         has_open_fence: prepass.open_fence_start.is_some() || body_out.has_open_fence,
         sidebar_col: None,
@@ -233,8 +237,11 @@ fn build_claude_stability(
         prepass.trailing_banner_start,
         prepass.fallback_compact_divider_idx,
         prepass.pending_compact_echo_start,
-        pending_model_echo,
+        prepass.pending_local_command_start,
+        prepass.pending_orphan_result_start,
+        prepass.pending_start_notice_start,
         unstripped_menu_start,
+        Some(permission_lookback_start),
         body_out.blank_marker_idx,
         question_start,
         perm_start,
@@ -262,6 +269,7 @@ struct ClaudeParserState {
     saw_marker: bool,
     skip_compacted_saved_path: bool,
     pending_redraw_seam: bool,
+    active_is_bare_local_echo: bool,
 }
 
 struct ClaudeBodyCtx<'a> {
@@ -282,6 +290,7 @@ impl ClaudeParserState {
             saw_marker: false,
             skip_compacted_saved_path: false,
             pending_redraw_seam: false,
+            active_is_bare_local_echo: false,
         }
     }
 
@@ -298,18 +307,25 @@ impl ClaudeParserState {
         let starts_new_turn = is_person
             || is_boundary
             || self.turns.last().is_none_or(|last| {
-                last.is_boundary || (last.status.is_some() && matches!(block.content, RawBlockContent::Agent { .. }))
+                last.is_boundary
+                    || (last.status.is_some() && matches!(block.content, RawBlockContent::Agent { .. }))
+                    || (last.status.as_deref().is_some_and(history::dedup::is_completion_status)
+                        && matches!(block.content, RawBlockContent::Tool { .. }))
             });
         if starts_new_turn {
             let had_redraw_seam_before = std::mem::take(&mut self.pending_redraw_seam);
+            let is_proved_bare_local_command_echo = is_person && std::mem::take(&mut self.active_is_bare_local_echo);
             self.turns.push(ClaudeTurn {
                 blocks: vec![block],
                 status: None,
                 starts_with_person: is_person,
                 is_boundary,
                 had_redraw_seam_before,
+                had_orphan_suffix_stripped: false,
+                is_proved_bare_local_command_echo,
             });
         } else if let Some(last) = self.turns.last_mut() {
+            self.active_is_bare_local_echo = false;
             last.blocks.push(block);
         }
     }
@@ -415,6 +431,7 @@ impl ClaudeParserState {
         let line_for_para = if on_answer.is_none() { Some(terminal_line) } else { None };
         match marker {
             ClaudeMarker::Person(text) => {
+                self.active_is_bare_local_echo = ctx.prepass.is_orphan_bare_local_command_echo(idx);
                 self.start_prose(true, &text, idx, line_for_para, ctx);
             }
             ClaudeMarker::Agent(text)
@@ -641,7 +658,6 @@ fn parse_claude_body(
     body_end: usize,
     window_base: u64,
     prepass: &ClaudeHistoryPrepass,
-    model_echo_cleared: &[bool],
     trailing_question: Option<&(usize, RawQuestionState)>,
     colors: &LayoutColors,
     mut on_answer: Option<&mut dyn FnMut(AnswerLine)>,
@@ -697,12 +713,13 @@ fn parse_claude_body(
 
     for (idx, terminal_line) in terminal_slice.iter().enumerate().take(body_end).skip(body_start) {
         let line_no = window_base.saturating_add(idx as u64);
-        if model_echo_cleared[idx] {
+        if prepass.is_orphaned_local_command_result(idx) {
             state.pending_redraw_seam = true;
         }
         if prepass.is_redrawn_banner_start(idx) {
             state.flush();
             state.latest_status = None;
+            state.pending_redraw_seam = true;
         }
         if prepass.fallback_compact_divider_idx == Some(idx) {
             state.push_divider(line_no, CONVERSATION_COMPACTED_LABEL);
@@ -775,17 +792,6 @@ pub(crate) fn detect_marker(plain: &str, allow_result: bool) -> Option<ClaudeMar
         });
     }
     parse_status(plain).map(|(symbol, text)| ClaudeMarker::Status { symbol, text })
-}
-
-fn hide_model_echoes_and_track(plain_slice: &mut [String], body_end: usize) -> (Vec<bool>, Option<usize>) {
-    let non_empty_before: Vec<bool> = plain_slice.iter().take(body_end).map(|l| !l.is_empty()).collect();
-    let pending = hide_model_command_echoes(plain_slice, body_end);
-    let cleared = non_empty_before
-        .into_iter()
-        .enumerate()
-        .map(|(i, was_non_empty)| was_non_empty && plain_slice[i].is_empty())
-        .collect();
-    (cleared, pending)
 }
 
 fn is_input_box_line(plain: &str) -> bool {

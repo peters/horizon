@@ -2,22 +2,6 @@
   "has_conversation_form": true,
   "blocks": [
     {
-      "id": 7,
-      "body": {
-        "Person": [
-          {
-            "Paragraph": [
-              {
-                "text": "Give a 2-item numbered list of tide-pool tips: 1) Look gently, 2) Replace rocks. Keep it very short. 1 more notice hidden (ctrl+o to expand)",
-                "style": 0,
-                "link": null
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
       "id": 10,
       "body": {
         "Person": [

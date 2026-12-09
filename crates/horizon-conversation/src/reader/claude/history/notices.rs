@@ -20,15 +20,15 @@
 //!    [`MAX_GENERIC_BANNER_NOTICE_SCAN_LINES`] total lines. If a generic block
 //!    exceeds the bound, none of its lines are stripped.
 
-use crate::reader::common::{
-    is_banner_line, is_border, is_empty_prompt_line, is_hint_line, parse_status, trim_spaces, update_fence,
-};
-use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine};
+use crate::reader::common::{is_banner_line, is_border, is_empty_prompt_line, is_hint_line, parse_status, trim_spaces};
+use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine};
 use crate::reader::layout::collapsed_tool;
 
+use super::local_commands::is_proved_claude_person_prompt_line;
+use super::position::{ClaudeLinePosition, ClaudeLinePositions};
 use super::{
-    all_visible_runs_match, is_muted_fg, leading_spaces, run_at_byte, starts_with_col0_claude_marker,
-    starts_with_list_or_box,
+    all_visible_runs_match, is_claude_accent_fg, is_muted_fg, leading_spaces, run_at_byte,
+    starts_with_col0_claude_marker, starts_with_list_or_box,
 };
 
 /// Maximum number of non-empty generic (unknown-text) notice lines accepted
@@ -84,17 +84,51 @@ pub(crate) fn is_hidden_notice_count_line(trimmed: &str) -> bool {
     rest == " more notice hidden (ctrl+o to expand)" || rest == " more notices hidden (ctrl+o to expand)"
 }
 
+/// Result of checking for a standalone ANSI-proved start-screen notice block
+/// (without a preceding 3-line logo banner).
+pub(super) enum StandaloneNoticeOutcome {
+    None,
+    PendingAtTail,
+    Stripped(usize),
+}
+
+/// Return the exclusive end index of the Claude Code startup/redrawn banner
+/// lines and immediately following start-screen notices starting after
+/// `header_idx`.
+#[must_use]
+pub(crate) fn claude_banner_preamble_end_after(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
+    header_idx: usize,
+) -> usize {
+    let mut after_banner = header_idx + 1;
+    while after_banner < plain_slice.len() {
+        let next_plain = &plain_slice[after_banner];
+        let next = trim_spaces(next_plain);
+        if next.is_empty()
+            || starts_with_col0_claude_marker(next_plain)
+            || !(is_banner_line(next) || next.to_lowercase().starts_with("tip:"))
+        {
+            break;
+        }
+        after_banner += 1;
+    }
+    claude_banner_notices_end(plain_slice, terminal_slice, positions, after_banner, plain_slice.len())
+}
+
 /// Return the exclusive end index of start-screen notice chrome immediately
 /// following a proved Claude Code banner starting at `start_idx` within
 /// `plain_slice[..body_end]`.
 ///
 /// Shared by history banner stripping (`banners.rs`) and banner-to-`/clear`
-/// model evidence (`model_info.rs`) so both enforce the exact same notice and
-/// bound rules.
+/// model evidence (`model_info.rs`) so both enforce the exact same notice,
+/// position, and bound rules.
 #[must_use]
 pub(crate) fn claude_banner_notices_end(
     plain_slice: &[String],
     terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
     start_idx: usize,
     body_end: usize,
 ) -> usize {
@@ -103,6 +137,9 @@ pub(crate) fn claude_banner_notices_end(
     let mut generic_used = 0usize;
 
     while idx < body_end {
+        if !positions.is_boundary_or_preamble(idx) {
+            break;
+        }
         let plain = &plain_slice[idx];
         let trimmed = trim_spaces(plain);
         if trimmed.is_empty() {
@@ -118,7 +155,7 @@ pub(crate) fn claude_banner_notices_end(
             continue;
         }
         if let Some((next_idx, consumed)) =
-            match_bounded_generic_notices(plain_slice, terminal_slice, idx, body_end, generic_used)
+            match_bounded_generic_notices(plain_slice, terminal_slice, positions, idx, body_end, generic_used)
         {
             generic_used += consumed;
             idx = next_idx;
@@ -137,14 +174,163 @@ pub(crate) fn claude_banner_notices_end(
 pub(super) fn strip_banner_notices(
     plain_slice: &mut [String],
     terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
     start_idx: usize,
     body_end: usize,
 ) -> usize {
-    let end = claude_banner_notices_end(plain_slice, terminal_slice, start_idx, body_end);
+    let end = claude_banner_notices_end(plain_slice, terminal_slice, positions, start_idx, body_end);
     for line in &mut plain_slice[start_idx..end] {
         line.clear();
     }
     end
+}
+
+/// Strip an ANSI-proved start-screen notice block without a preceding 3-line
+/// logo banner (when the logo scrolled off the top of a long session in
+/// `LeadingPreamble`, or when an Ink resize/overlay redraw cuts in at the
+/// notices at a `TurnBoundary` right before a proved column-0 `❯ ` prompt).
+pub(super) fn try_strip_standalone_start_notices(
+    plain_slice: &mut [String],
+    terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
+    idx: usize,
+    body_end: usize,
+) -> StandaloneNoticeOutcome {
+    let pos = positions.at(idx);
+    if !matches!(
+        pos,
+        ClaudeLinePosition::LeadingPreamble | ClaudeLinePosition::TurnBoundary
+    ) {
+        return StandaloneNoticeOutcome::None;
+    }
+    let is_leading_start =
+        pos == ClaudeLinePosition::LeadingPreamble && (0..idx).all(|j| trim_spaces(&plain_slice[j]).is_empty());
+    if !is_ansi_proved_start_notice_entry(plain_slice, terminal_slice, idx, body_end, is_leading_start) {
+        return StandaloneNoticeOutcome::None;
+    }
+    let notice_end =
+        scan_known_banner_notices_end(plain_slice, terminal_slice, positions, idx, body_end, is_leading_start);
+    if notice_end <= idx {
+        return StandaloneNoticeOutcome::None;
+    }
+    if pos == ClaudeLinePosition::TurnBoundary {
+        let next_non_empty = (notice_end..body_end).find(|&j| !trim_spaces(&plain_slice[j]).is_empty());
+        let Some(next_idx) = next_non_empty else {
+            return StandaloneNoticeOutcome::PendingAtTail;
+        };
+        if !is_proved_claude_person_prompt_line(&plain_slice[next_idx], &terminal_slice[next_idx]) {
+            return StandaloneNoticeOutcome::None;
+        }
+    }
+    for line in &mut plain_slice[idx..notice_end] {
+        line.clear();
+    }
+    StandaloneNoticeOutcome::Stripped(notice_end)
+}
+
+fn scan_known_banner_notices_end(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
+    mut idx: usize,
+    body_end: usize,
+    allow_leading_col0_update_tail: bool,
+) -> usize {
+    let mut last_matched = idx;
+    let mut is_first = true;
+    while idx < body_end {
+        if !positions.is_boundary_or_preamble(idx) {
+            break;
+        }
+        let plain = &plain_slice[idx];
+        let trimmed = trim_spaces(plain);
+        if trimmed.is_empty() {
+            idx += 1;
+            continue;
+        }
+        if is_notice_section_stop(plain, &terminal_slice[idx]) {
+            break;
+        }
+        let allow_col0_tail = is_first && allow_leading_col0_update_tail;
+        let next_idx = if allow_col0_tail {
+            match_known_notice(plain_slice, terminal_slice, idx, body_end).or_else(|| {
+                (!starts_with_list_or_box(trimmed) && leading_spaces(plain) <= 2)
+                    .then(|| match_proved_wrapped_update_notice(plain_slice, terminal_slice, idx, body_end, true))
+                    .flatten()
+            })
+        } else {
+            match_known_notice(plain_slice, terminal_slice, idx, body_end)
+        };
+        let Some(next_idx) = next_idx else {
+            break;
+        };
+        is_first = false;
+        idx = next_idx;
+        last_matched = idx;
+    }
+    last_matched
+}
+
+/// Advance past blank lines and proved known start-screen notices starting at
+/// `start_idx` without consulting [`ClaudeLinePositions`].
+///
+/// Used by partial-banner proof (which runs during line-position classification
+/// to verify that a mid-body partial banner tail is followed only by proved
+/// start-screen notices before a proved column-0 `❯ ` person prompt).
+pub(super) fn scan_known_notices_without_positions(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    mut idx: usize,
+    body_end: usize,
+) -> usize {
+    let limit = body_end.min(idx + MAX_GENERIC_BANNER_NOTICE_SCAN_LINES + 8);
+    let mut last_matched = idx;
+    while idx < limit {
+        let plain = &plain_slice[idx];
+        let trimmed = trim_spaces(plain);
+        if trimmed.is_empty() {
+            idx += 1;
+            continue;
+        }
+        if is_notice_section_stop(plain, &terminal_slice[idx]) {
+            break;
+        }
+        let Some(next_idx) = match_known_notice(plain_slice, terminal_slice, idx, body_end) else {
+            break;
+        };
+        idx = next_idx;
+        last_matched = idx;
+    }
+    last_matched
+}
+
+fn is_ansi_proved_start_notice_entry(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    idx: usize,
+    body_end: usize,
+    allow_leading_col0_update_tail: bool,
+) -> bool {
+    let plain = &plain_slice[idx];
+    let terminal_line = &terminal_slice[idx];
+    let trimmed = trim_spaces(plain);
+    let indent_ok = if allow_leading_col0_update_tail {
+        leading_spaces(plain) <= 2
+    } else {
+        leading_spaces(plain) == 2
+    };
+    if indent_ok
+        && !starts_with_list_or_box(trimmed)
+        && match_proved_wrapped_update_notice(plain_slice, terminal_slice, idx, body_end, true).is_some()
+    {
+        return true;
+    }
+    if !terminal_line.has_ansi() {
+        return false;
+    }
+    is_proved_mcp_warning_notice(plain, terminal_line)
+        || is_proved_auto_mode_notice_start(plain, terminal_line)
+        || is_proved_hidden_notice_count_line(plain, terminal_line)
 }
 
 fn is_notice_section_stop(plain: &str, terminal_line: &TerminalLine) -> bool {
@@ -180,18 +366,17 @@ fn match_known_notice(
     if is_proved_mcp_warning_notice(plain, &terminal_slice[idx]) {
         return Some(idx + 1);
     }
-    // `<N> more notice(s) hidden (ctrl+o to expand)`
-    if is_proved_hidden_notice_count_line(plain, &terminal_slice[idx]) {
-        return Some(idx + 1);
+    // `<N> more notice(s) hidden (ctrl+o to expand)` (single or wrapped at narrow width).
+    if let Some(next_idx) = match_proved_hidden_notice_count_span(plain_slice, terminal_slice, idx, body_end) {
+        return Some(next_idx);
     }
-    // Indented notice line immediately above `<N> more notice(s) hidden`
-    // or matching a recorded banner notice suffix.
-    if leading_spaces(plain) == 2 && !starts_with_list_or_box(trimmed) {
-        let followed_by_hidden = ((idx + 1)..body_end.min(idx + 3))
-            .any(|j| is_proved_hidden_notice_count_line(&plain_slice[j], &terminal_slice[j]));
-        if followed_by_hidden || is_proved_indented_update_notice(plain, &terminal_slice[idx]) {
-            return Some(idx + 1);
-        }
+    // Indented notice line (single or wrapped) immediately above
+    // `<N> more notice(s) hidden` or matching a recorded banner notice suffix.
+    if leading_spaces(plain) == 2
+        && !starts_with_list_or_box(trimmed)
+        && let Some(next_idx) = match_proved_wrapped_update_notice(plain_slice, terminal_slice, idx, body_end, false)
+    {
+        return Some(next_idx);
     }
     None
 }
@@ -207,6 +392,7 @@ fn match_known_notice(
 fn match_bounded_generic_notices(
     plain_slice: &[String],
     terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
     start_idx: usize,
     body_end: usize,
     generic_used: usize,
@@ -223,6 +409,9 @@ fn match_bounded_generic_notices(
     let mut blank_run = 0usize;
 
     while scan < scan_limit {
+        if !positions.is_boundary_or_preamble(scan) {
+            break;
+        }
         let plain = &plain_slice[scan];
         let trimmed = trim_spaces(plain);
         if trimmed.is_empty() {
@@ -299,7 +488,9 @@ fn is_proved_auto_mode_notice_start(plain: &str, terminal_line: &TerminalLine) -
     let Some(glyph_run) = run_at_byte(terminal_line, 0) else {
         return false;
     };
-    if !is_muted_fg(glyph_run.fg, glyph_run.attributes) {
+    if glyph_run.bg != TerminalColor::DefaultBackground
+        || (glyph_run.fg != TerminalColor::DefaultForeground && !is_muted_fg(glyph_run.fg, glyph_run.attributes))
+    {
         return false;
     }
     all_visible_runs_match(terminal_line, "∷ ".len(), plain.len(), |run| {
@@ -307,13 +498,153 @@ fn is_proved_auto_mode_notice_start(plain: &str, terminal_line: &TerminalLine) -
     })
 }
 
+fn match_proved_hidden_notice_count_span(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    idx: usize,
+    body_end: usize,
+) -> Option<usize> {
+    if is_proved_hidden_notice_count_line(&plain_slice[idx], &terminal_slice[idx]) {
+        return Some(idx + 1);
+    }
+    if idx + 1 >= body_end || leading_spaces(&plain_slice[idx]) != 2 {
+        return None;
+    }
+    let next_plain = &plain_slice[idx + 1];
+    let next_indent = leading_spaces(next_plain);
+    if next_indent > 2 || trim_spaces(next_plain).is_empty() || starts_with_col0_claude_marker(next_plain) {
+        return None;
+    }
+    let first_muted = all_visible_runs_match(&terminal_slice[idx], 2, plain_slice[idx].len(), |run| {
+        is_muted_fg(run.fg, run.attributes) && run.bg == TerminalColor::DefaultBackground
+    });
+    let second_muted = all_visible_runs_match(&terminal_slice[idx + 1], next_indent, next_plain.len(), |run| {
+        is_muted_fg(run.fg, run.attributes) && run.bg == TerminalColor::DefaultBackground
+    });
+    if !first_muted || !second_muted {
+        return None;
+    }
+    let first = &plain_slice[idx][2..];
+    let second = &next_plain[next_indent..];
+    let direct = format!("{first}{second}");
+    let spaced = format!("{first} {second}");
+    (is_hidden_notice_count_line(trim_spaces(&direct)) || is_hidden_notice_count_line(trim_spaces(&spaced)))
+        .then_some(idx + 2)
+}
+
+fn match_proved_wrapped_update_notice(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    idx: usize,
+    body_end: usize,
+    require_ansi: bool,
+) -> Option<usize> {
+    if require_ansi {
+        if is_proved_indented_update_notice_ansi(&plain_slice[idx], &terminal_slice[idx]) {
+            return Some(idx + 1);
+        }
+    } else if is_proved_indented_update_notice(&plain_slice[idx], &terminal_slice[idx]) {
+        return Some(idx + 1);
+    }
+
+    let max_span = body_end.min(idx + 6);
+    let mut joined = String::new();
+    let mut saw_accent_run = false;
+
+    for row in idx..max_span {
+        let plain = &plain_slice[row];
+        let term = &terminal_slice[row];
+        let indent = leading_spaces(plain);
+        let trimmed = trim_spaces(plain);
+        if trimmed.is_empty()
+            || indent > 2
+            || starts_with_col0_claude_marker(plain)
+            || is_notice_section_stop(plain, term)
+        {
+            break;
+        }
+        if row > idx && match_proved_hidden_notice_count_span(plain_slice, terminal_slice, row, body_end).is_some() {
+            if !require_ansi || term.has_ansi() {
+                return Some(row);
+            }
+            break;
+        }
+        if term.has_ansi() {
+            let styled_ok = all_visible_runs_match(term, indent, plain.len(), |run| {
+                if run.bg != TerminalColor::DefaultBackground || !run.attributes.is_empty() {
+                    return false;
+                }
+                if is_claude_accent_fg(run.fg) {
+                    return true;
+                }
+                run.fg == TerminalColor::DefaultForeground || is_muted_fg(run.fg, run.attributes)
+            });
+            if !styled_ok {
+                break;
+            }
+            if term.runs.iter().any(|run| is_claude_accent_fg(run.fg)) {
+                saw_accent_run = true;
+            }
+        }
+
+        if row == idx {
+            joined.push_str(&plain[indent..]);
+        } else if indent == 2 {
+            if !joined.ends_with(' ') {
+                joined.push(' ');
+            }
+            joined.push_str(&plain[2..]);
+        } else {
+            joined.push_str(plain);
+        }
+
+        let lower = trim_spaces(&joined).to_lowercase();
+        if lower.ends_with("switch with /model.") && (!require_ansi || saw_accent_run) {
+            return Some(row + 1);
+        }
+        if !require_ansi && (lower.contains("of your weekly limit") || lower.contains("· run /mcp")) {
+            return Some(row + 1);
+        }
+    }
+    None
+}
+
 fn is_proved_auto_mode_notice_cont(plain: &str, terminal_line: &TerminalLine) -> bool {
-    if leading_spaces(plain) != 2 || starts_with_col0_claude_marker(plain) {
+    let indent = leading_spaces(plain);
+    if indent > 2 || trim_spaces(plain).is_empty() || starts_with_col0_claude_marker(plain) {
         return false;
     }
-    all_visible_runs_match(terminal_line, 2, plain.len(), |run| {
+    all_visible_runs_match(terminal_line, indent, plain.len(), |run| {
         run.attributes.contains(CellAttributes::ITALIC) && is_muted_fg(run.fg, run.attributes)
     })
+}
+
+fn is_proved_indented_update_notice_ansi(plain: &str, terminal_line: &TerminalLine) -> bool {
+    if !terminal_line.has_ansi() || leading_spaces(plain) != 2 {
+        return false;
+    }
+    let trimmed = &plain[2..];
+    if starts_with_list_or_box(trimmed) {
+        return false;
+    }
+    let lower = trimmed.to_lowercase();
+    if !lower.ends_with("switch with /model.") {
+        return false;
+    }
+    let Some(slash_pos) = plain.rfind("/model") else {
+        return false;
+    };
+    let slash_end = slash_pos + "/model".len();
+    let is_plain_notice_body = |run: &StyleRun| {
+        run.bg == TerminalColor::DefaultBackground
+            && run.attributes.is_empty()
+            && (run.fg == TerminalColor::DefaultForeground || is_muted_fg(run.fg, run.attributes))
+    };
+    all_visible_runs_match(terminal_line, 2, slash_pos, is_plain_notice_body)
+        && all_visible_runs_match(terminal_line, slash_pos, slash_end, |run| {
+            is_claude_accent_fg(run.fg) && run.bg == TerminalColor::DefaultBackground && run.attributes.is_empty()
+        })
+        && all_visible_runs_match(terminal_line, slash_end, plain.len(), is_plain_notice_body)
 }
 
 fn is_proved_indented_update_notice(plain: &str, terminal_line: &TerminalLine) -> bool {
@@ -326,11 +657,7 @@ fn is_proved_indented_update_notice(plain: &str, terminal_line: &TerminalLine) -
     }
     let lower = trimmed.to_lowercase();
     if lower.ends_with("switch with /model.") {
-        return !terminal_line.has_ansi()
-            || plain
-                .rfind("/model")
-                .and_then(|pos| run_at_byte(terminal_line, pos))
-                .is_some_and(|run| run.fg != TerminalColor::DefaultForeground);
+        return !terminal_line.has_ansi() || is_proved_indented_update_notice_ansi(plain, terminal_line);
     }
     lower.contains("of your weekly limit") || lower.contains("· run /mcp")
 }
@@ -338,24 +665,16 @@ fn is_proved_indented_update_notice(plain: &str, terminal_line: &TerminalLine) -
 pub(super) fn strip_compact_echoes(
     plain_slice: &mut [String],
     terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
     start: usize,
     body_end: usize,
     has_compacted_notice: bool,
-    banner_notice_end: &[bool],
 ) -> (Option<usize>, Option<usize>) {
     let mut fallback_idx = None;
     let mut pending_compact_echo_start: Option<usize> = None;
-    let mut in_fence: Option<(char, usize)> = None;
     let mut idx = start;
     while idx < body_end {
-        if banner_notice_end[idx] {
-            in_fence = None;
-            idx += 1;
-            continue;
-        }
-        let fence_before = in_fence;
-        update_fence(&mut in_fence, trim_spaces(&plain_slice[idx]));
-        if in_fence != fence_before || in_fence.is_some() {
+        if !positions.is_boundary_or_preamble(idx) {
             idx += 1;
             continue;
         }

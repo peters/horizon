@@ -1808,3 +1808,140 @@ fn real_codex_permission_separates_environment_and_reason_from_command() {
         yaml_code.text
     );
 }
+
+#[test]
+fn real_claude_rewind_overlay_classifies_as_agent_overlay_without_leaking() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("terminal")
+        .join("claude-rewind-overlay.txt");
+    let raw = fs::read_to_string(&path).expect("rewind fixture should exist");
+    let lines: Vec<String> = raw.lines().map(|l| l.replace("\\x1b", "\x1b")).collect();
+    let input = TerminalLines::from_raw_lines(0, &lines);
+    let doc = build(AgentKind::Claude, &input, None);
+    assert_eq!(doc.validate(), Ok(()));
+    assert!(doc.has_conversation_form);
+
+    let prompt = doc
+        .permission_prompt
+        .as_ref()
+        .expect("Rewind overlay must produce a prompt card");
+    assert_eq!(prompt.kind, PermissionPromptKind::AgentOverlay);
+    assert_eq!(prompt.title, "Rewind");
+    assert!(prompt.options.is_empty());
+
+    for block in &doc.blocks {
+        let rendered = format!("{block:?}");
+        assert!(
+            !rendered.contains("Restore the code and/or conversation")
+                && !rendered.contains("Enter to continue · Esc to cancel"),
+            "Rewind overlay body must stay out of conversation blocks: {rendered}"
+        );
+    }
+}
+
+#[test]
+fn differential_claude_permission_and_overlay_classifications_preserve_main_behavior() {
+    let fixture_expectations: &[(&str, Option<PermissionPromptKind>, Option<&str>)] = &[
+        (
+            "c27-claude-perm-bash-open.txt",
+            Some(PermissionPromptKind::Command),
+            Some("Do you want to proceed?"),
+        ),
+        ("c28-claude-perm-edit-open.txt", Some(PermissionPromptKind::Edit), None),
+        (
+            "claude-perm-webfetch.txt",
+            Some(PermissionPromptKind::Tool),
+            Some("Do you want to allow Claude to fetch this content?"),
+        ),
+        (
+            "claude-perm-plan-approval.txt",
+            Some(PermissionPromptKind::Plan),
+            Some("Would you like to proceed?"),
+        ),
+        (
+            "claude-model-confirm-dialog.txt",
+            Some(PermissionPromptKind::Tool),
+            Some("Switch model?"),
+        ),
+        (
+            "claude-model-picker-open.txt",
+            Some(PermissionPromptKind::AgentOverlay),
+            Some("Select model"),
+        ),
+        (
+            "claude-model-picker-expanded.txt",
+            Some(PermissionPromptKind::AgentOverlay),
+            Some("Select model"),
+        ),
+        (
+            "claude-status-overlay.txt",
+            Some(PermissionPromptKind::AgentOverlay),
+            Some("Settings"),
+        ),
+        (
+            "claude-rewind-overlay.txt",
+            Some(PermissionPromptKind::AgentOverlay),
+            Some("Rewind"),
+        ),
+        ("claude-question-ask-open.txt", None, None),
+        ("claude-question-multi-open.txt", None, None),
+        ("claude-question-multi-review.txt", None, None),
+    ];
+
+    for (file, expected_kind, expected_title) in fixture_expectations {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests")
+            .join("fixtures")
+            .join("terminal")
+            .join(file);
+        let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {file}: {e}"));
+        let lines: Vec<String> = raw.lines().map(|l| l.replace("\\x1b", "\x1b")).collect();
+        let input = TerminalLines::from_raw_lines(0, &lines);
+        let doc = build(AgentKind::Claude, &input, None);
+        assert_eq!(doc.validate(), Ok(()), "{file} must validate");
+        assert_eq!(
+            doc.permission_prompt.as_ref().map(|p| p.kind),
+            *expected_kind,
+            "{file}: permission_prompt kind changed"
+        );
+        if let Some(title) = expected_title {
+            assert_eq!(
+                doc.permission_prompt.as_ref().map(|p| p.title.as_str()),
+                Some(*title),
+                "{file}: permission_prompt title changed"
+            );
+        }
+    }
+
+    // Negative differential case: a prompt with `Enter to continue · Esc to cancel`
+    // that lacks a horizontal border above its title OR has a question title (`?`)
+    // must NOT be classified as AgentOverlay.
+    let unbordered = "\
+❯ Run something.
+● Waiting on confirmation.
+  Proceed with deletion
+  ❯ (confirm)
+  ↑/↓ to navigate · Enter to continue · Esc to cancel";
+    let unbordered_doc = build_from_screen(AgentKind::Claude, unbordered);
+    assert_eq!(
+        unbordered_doc.permission_prompt.as_ref().map(|p| p.kind),
+        Some(PermissionPromptKind::Unknown),
+        "unbordered Enter to continue prompt must stay Unknown"
+    );
+
+    let question_titled = "\
+❯ Run something.
+● Waiting on confirmation.
+──────────────────────────────────────────────────────────
+  Continue with destructive reset?
+  ❯ (confirm)
+  ↑/↓ to navigate · Enter to continue · Esc to cancel";
+    let question_doc = build_from_screen(AgentKind::Claude, question_titled);
+    assert_eq!(
+        question_doc.permission_prompt.as_ref().map(|p| p.kind),
+        Some(PermissionPromptKind::Unknown),
+        "question-titled Enter to continue prompt must stay Unknown"
+    );
+}
