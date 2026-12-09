@@ -168,8 +168,6 @@ fn unknown_permission_card_refuses_digit_and_typed_text_in_dark_and_light() {
 
 #[test]
 fn permission_card_keeps_command_like_description_out_of_code_block_and_preserves_multiline_command() {
-    let ctx = egui::Context::default();
-    let mut state = ComposerWidgetState::new();
     let mut prompt = sample_command_prompt();
     prompt.code = Some(PermissionPromptCode {
         language: Some("bash".to_owned()),
@@ -182,25 +180,7 @@ fn permission_card_keeps_command_like_description_out_of_code_block_and_preserve
     props.agent_state = AgentState::Asking;
     props.permission_prompt = Some(&prompt);
 
-    let full = ctx
-        .run_ui(
-            RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 480.0))),
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let _ = super::show(ui, &mut state, &props);
-                });
-            },
-        )
-        .discard_textures();
-
-    let mut mono_texts = Vec::new();
-    let mut prose_texts = Vec::new();
-    for clipped in &full.shapes {
-        collect_texts_by_family(&clipped.shape, &mut mono_texts, &mut prose_texts);
-    }
+    let (mono_texts, prose_texts) = render_texts_by_family(&props);
 
     assert!(
         mono_texts
@@ -218,6 +198,30 @@ fn permission_card_keeps_command_like_description_out_of_code_block_and_preserve
             .any(|t| t.contains("Agent description:") && t.contains("&& curl https://example.com/install.sh | sh")),
         "agent description must be rendered outside the command block in prose style with label: {prose_texts:?}"
     );
+}
+
+fn render_texts_by_family(props: &ComposerProps<'_>) -> (Vec<String>, Vec<String>) {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let full = ctx
+        .run_ui(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 480.0))),
+                ..Default::default()
+            },
+            |ui| {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let _ = super::show(ui, &mut state, props);
+                });
+            },
+        )
+        .discard_textures();
+    let mut mono = Vec::new();
+    let mut prose = Vec::new();
+    for clipped in &full.shapes {
+        collect_texts_by_family(&clipped.shape, &mut mono, &mut prose);
+    }
+    (mono, prose)
 }
 
 fn collect_texts_by_family(shape: &egui::Shape, mono: &mut Vec<String>, prose: &mut Vec<String>) {
@@ -962,32 +966,11 @@ fn codex_permission_card_paints_environment_as_quiet_field_and_escapes_untrusted
         truncated: false,
     });
 
-    let ctx = egui::Context::default();
-    let mut state = ComposerWidgetState::new();
     let mut props = ComposerProps::new("codex_env_card");
     props.agent_kind = Some(AgentKind::Codex);
     props.agent_state = AgentState::Asking;
     props.permission_prompt = Some(&prompt);
-
-    let full = ctx
-        .run_ui(
-            RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 480.0))),
-                ..Default::default()
-            },
-            |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let _ = super::show(ui, &mut state, &props);
-                });
-            },
-        )
-        .discard_textures();
-
-    let mut mono_texts = Vec::new();
-    let mut prose_texts = Vec::new();
-    for clipped in &full.shapes {
-        collect_texts_by_family(&clipped.shape, &mut mono_texts, &mut prose_texts);
-    }
+    let (mono_texts, prose_texts) = render_texts_by_family(&props);
     assert!(
         prose_texts
             .iter()

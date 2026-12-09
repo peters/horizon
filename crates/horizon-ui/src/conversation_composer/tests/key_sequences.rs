@@ -770,6 +770,7 @@ fn esc_with_draft_text_closes_overlay_permission_and_question_while_keeping_draf
         kind: PermissionPromptKind::AgentOverlay,
         title: "Settings".to_owned(),
         target: None,
+        environment: None,
         description: None,
         fields: Vec::new(),
         code: None,
