@@ -96,7 +96,10 @@ work as specified.
    keeps one strictly increasing published revision sequence per epoch when
    probes finish between worker outputs, with no later worker output, when two
    probes finish in one step, and when away devices reconnect before or after a
-   stamp.
+   stamp. The tests also confirm that temporary probe failures retry when a
+   missing file appears, a partial file finishes writing, or an attached-file
+   catalog republishes, while permanent failures are not retried and the retry
+   cap and cache memory bound hold.
 
 ### 6.3 CONVO-PIC-03: Hub relay and limit checks
 

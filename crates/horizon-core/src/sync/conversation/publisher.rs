@@ -17,7 +17,7 @@ use horizon_sync_protocol::{
 };
 
 use self::deferred::DeferredSubscribes;
-use self::pictures::stamp_and_probe_document_embeds;
+use self::pictures::{schedule_document_embed_probes, stamp_and_probe_document_embeds};
 #[cfg(test)]
 pub(crate) use self::test_support::SyntheticPanelState;
 use super::pictures::ConversationPictureService;
@@ -232,12 +232,14 @@ impl PanelConversationState {
         pid: &str,
         reg: &SyncPanelRegistration,
         wake: &RepaintHook,
+        now: Instant,
+        next_wake: &mut Option<Instant>,
     ) {
         while let Ok(outcome) = self.reply_rx.try_recv() {
             if outcome.request_seq >= self.last_applied_seq {
                 self.last_applied_seq = outcome.request_seq;
                 self.record_source_document(outcome.document, |doc| {
-                    let _ = stamp_and_probe_document_embeds(pictures, pid, reg, doc, Some(wake));
+                    let _ = stamp_and_probe_document_embeds(pictures, pid, reg, doc, Some(wake), now, next_wake);
                 });
             }
         }
@@ -501,9 +503,10 @@ impl ConversationPublisher {
         if self.panels.is_empty() && !self.pictures.has_pending_work() {
             return (Vec::new(), None);
         }
-        let mut picture_out = self.poll_picture_results(panels, Some(wake), now);
+        let mut next_wake: Option<Instant> = None;
+        let mut picture_out = self.poll_picture_results(panels, Some(wake), now, &mut next_wake);
         if self.panels.is_empty() {
-            return (picture_out, None);
+            return (picture_out, next_wake);
         }
         let _ = self.ensure_worker();
         let panel_map: HashMap<&str, &SyncPanelRegistration> =
@@ -517,7 +520,6 @@ impl ConversationPublisher {
 
         let mut fallbacks_out = Vec::new();
         let mut data_out = Vec::new();
-        let mut next_wake: Option<Instant> = None;
         let mut closed_panels = Vec::new();
 
         for pid in &order {
@@ -610,7 +612,7 @@ fn step_panel(
         state.reset_terminal(term_id, agent_kind, worker);
     }
 
-    state.poll_worker_results(pictures, pid, reg, wake);
+    state.poll_worker_results(pictures, pid, reg, wake, now, next_wake);
     submit_panel_build_if_due(state, term, worker, wake, now, next_wake);
 
     if state.alternate_screen {
@@ -629,6 +631,7 @@ fn step_panel(
     let Some(doc) = state.current_doc.clone() else {
         return;
     };
+    schedule_document_embed_probes(pictures, pid, reg, &doc, Some(wake), now, next_wake);
     emit_panel_document(node_id, pid, state, &doc, now, fallbacks_out, data_out, next_wake);
 }
 

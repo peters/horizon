@@ -630,10 +630,11 @@ home`) only when `features.conversation_view` is enabled.
 
 ## Conversation picture serving (`conversation-pictures-v1`)
 
-`crates/horizon-core/src/sync/conversation/pictures/` (`mod.rs` and
-`encode.rs`) and `crates/horizon-core/src/sync/conversation/publisher/pictures.rs`
-resolve, decode, downscale, re-encode, and chunk conversation pictures on the
-home workstation off the UI thread.
+`crates/horizon-core/src/sync/conversation/pictures/` (`mod.rs`, `encode.rs`,
+and `probe.rs`) and
+`crates/horizon-core/src/sync/conversation/publisher/pictures.rs` resolve,
+decode, downscale, re-encode, and chunk conversation pictures on the home
+workstation off the UI thread.
 
 - **Untrusted input.** Every `ConversationPictureRequest` and
   `ConversationPictureCancel` from an away device is untrusted.
@@ -663,7 +664,18 @@ home workstation off the UI thread.
   committed history entries are immutable, cached dimensions are stamped into
   worker outputs before commit, and late probe completions allocate the next
   published revision through the same owner without rotating the epoch or
-  colliding with subsequent worker outputs.
+  colliding with subsequent worker outputs. The bounded dimension probe cache
+  (`MAX_PROBED_DIMENSIONS_CACHE = 512`, cleared on panel close or reset) stores
+  typed outcomes (`Found`, permanent failures `InvalidAsset`, `TooLarge`, and
+  `NotAnImage` that are never retried, and temporary failures `NotAllowedYet`,
+  `NotFound`, and `PartialOrUnreadable` cached only while their cause can still
+  hold). `NotAllowedYet` retries immediately when the panel's allowed roots
+  fingerprint changes (for example after an attached-file catalog republish) and
+  never polls on a timer; `NotFound` and `PartialOrUnreadable` retry on
+  `horizon-sync-convo-pic` with bounded exponential backoff (`1 s` to `16 s`)
+  capped at `MAX_DIMENSION_PROBE_ATTEMPTS = 5`, comparing opened-file
+  `(byte_len, modified)` identity on partial retries so unchanged files skip
+  header re-parsing and missing files cannot cause endless work.
 - **Bounded cache, fairness, and cancellation.** A bounded LRU RAM cache
   (`CONVERSATION_PICTURE_CACHE_MAX_ENTRIES = 32`,
   `CONVERSATION_PICTURE_CACHE_MAX_BYTES = 16 MiB`) keyed by content identity

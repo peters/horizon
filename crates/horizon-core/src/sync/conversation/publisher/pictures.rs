@@ -25,6 +25,8 @@ pub(super) fn stamp_and_probe_document_embeds(
     reg: &SyncPanelRegistration,
     doc: &mut Arc<ConversationDocument>,
     wake: Option<&RepaintHook>,
+    now: Instant,
+    next_wake: &mut Option<Instant>,
 ) -> bool {
     let mut missing_probes = Vec::new();
     let mut updates = Vec::new();
@@ -47,7 +49,9 @@ pub(super) fn stamp_and_probe_document_embeds(
     if !missing_probes.is_empty() {
         let roots = reg.conversation_assets.roots_for_document(doc);
         for asset in missing_probes {
-            pictures.ensure_dimension_probe(panel_id, &asset, roots.clone(), wake.cloned());
+            if let Some(due) = pictures.ensure_dimension_probe(panel_id, &asset, &roots, wake.cloned(), now) {
+                *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
+            }
         }
     }
 
@@ -65,6 +69,64 @@ pub(super) fn stamp_and_probe_document_embeds(
         }
     }
     true
+}
+
+/// Queue any eligible dimension probes (or fold pending retry deadlines into `next_wake`)
+/// for image embeds in `doc` that still lack dimensions, without mutating `doc`.
+pub(super) fn schedule_document_embed_probes(
+    pictures: &mut ConversationPictureService,
+    panel_id: &str,
+    reg: &SyncPanelRegistration,
+    doc: &ConversationDocument,
+    wake: Option<&RepaintHook>,
+    now: Instant,
+    next_wake: &mut Option<Instant>,
+) {
+    let mut missing_probes = Vec::new();
+    for block in &doc.blocks {
+        if let BlockBody::Person(nodes) | BlockBody::Agent(nodes) = &block.body {
+            collect_unprobed_embeds(pictures, panel_id, nodes, &mut missing_probes);
+        }
+    }
+    if missing_probes.is_empty() {
+        return;
+    }
+    let roots = reg.conversation_assets.roots_for_document(doc);
+    for asset in missing_probes {
+        if let Some(due) = pictures.ensure_dimension_probe(panel_id, &asset, &roots, wake.cloned(), now) {
+            *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
+        }
+    }
+}
+
+fn collect_unprobed_embeds(
+    pictures: &ConversationPictureService,
+    panel_id: &str,
+    nodes: &[Node],
+    missing_probes: &mut Vec<horizon_conversation::AssetRef>,
+) {
+    for node in nodes {
+        match node {
+            Node::Embed(embed) => {
+                if embed.kind == EmbedKind::Image
+                    && (embed.width == 0 || embed.height == 0)
+                    && pictures.cached_dimensions(panel_id, &embed.asset).is_none()
+                    && !missing_probes.contains(&embed.asset)
+                {
+                    missing_probes.push(embed.asset.clone());
+                }
+            }
+            Node::Quote(children) => {
+                collect_unprobed_embeds(pictures, panel_id, children, missing_probes);
+            }
+            Node::List { items, .. } => {
+                for item in items {
+                    collect_unprobed_embeds(pictures, panel_id, &item.nodes, missing_probes);
+                }
+            }
+            Node::Paragraph(_) | Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } => {}
+        }
+    }
 }
 
 fn collect_embed_updates(
@@ -230,6 +292,7 @@ impl ConversationPublisher {
         panels: &[&SyncPanelRegistration],
         wake: Option<&RepaintHook>,
         now: Instant,
+        next_wake: &mut Option<Instant>,
     ) -> Vec<EnvelopePayload> {
         let (payloads, probed_panels) = self.pictures.poll(now);
         for pid in probed_panels {
@@ -239,7 +302,9 @@ impl ConversationPublisher {
             let Some(state) = self.panels.get_mut(&pid) else {
                 continue;
             };
-            state.record_enrichment(|doc| stamp_and_probe_document_embeds(&mut self.pictures, &pid, reg, doc, wake));
+            state.record_enrichment(|doc| {
+                stamp_and_probe_document_embeds(&mut self.pictures, &pid, reg, doc, wake, now, next_wake)
+            });
         }
         payloads
     }
@@ -272,6 +337,10 @@ mod tests {
     };
     use crate::panel::conversation::BuildOutcome;
     use crate::picture::MAX_PICTURE_SIDE;
+    use crate::sync::conversation::pictures::{
+        MAX_DIMENSION_PROBE_ATTEMPTS, PermanentProbeFailure, ProbeOutcome, TemporaryProbeFailure,
+        retry_backoff_interval,
+    };
     use crate::sync::conversation::publisher::{
         CONVERSATION_MIN_UPDATE_INTERVAL, PanelConversationState, SubscriberSendState,
     };
@@ -305,19 +374,23 @@ mod tests {
         });
 
         let mut pictures = ConversationPictureService::default();
+        let now = Instant::now();
+        let mut next_wake = None;
         // First pass queues probe, returns false because dimensions are not cached yet.
         assert!(!stamp_and_probe_document_embeds(
             &mut pictures,
             "p1",
             &reg,
             &mut doc,
-            None
+            None,
+            now,
+            &mut next_wake,
         ));
 
         // Poll until probe finishes.
         let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
-            let (_, probed) = pictures.poll(Instant::now());
+            let (_, probed) = pictures.poll(now);
             if probed.iter().any(|p| p == "p1") {
                 break;
             }
@@ -334,7 +407,9 @@ mod tests {
             "p1",
             &reg,
             &mut doc,
-            None
+            None,
+            now,
+            &mut next_wake,
         ));
         let embed = find_block_embed_by_index(&doc.blocks[0], 0).expect("embed");
         assert_eq!((embed.width, embed.height), (640, 360));
@@ -482,8 +557,9 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(5);
             let mut found = None;
             while Instant::now() < deadline {
+                let mut next_wake = None;
                 if let Some(EnvelopePayload::ConversationPictureChunk(chunk)) = publisher
-                    .poll_picture_results(&[&reg], None, Instant::now())
+                    .poll_picture_results(&[&reg], None, Instant::now(), &mut next_wake)
                     .into_iter()
                     .find(|p| matches!(p, EnvelopePayload::ConversationPictureChunk(_)))
                 {
@@ -1211,6 +1287,369 @@ mod tests {
             assert_eq!(rx.stream_epoch(), epoch);
             assert_eq!(rx.document().as_deref(), Some(home_rev3.as_ref()));
         }
+
+        publisher.reset();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_retries_when_missing_file_appears_later_and_stamps_next_revision() {
+        let dir = TempDir::new().expect("dir");
+        let term = make_live_term(dir.path());
+        let reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+        push_worker_doc(&mut publisher, 1, doc_with_blocks(1, vec![image_block(10, "late.png")]));
+
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx), 1);
+        let epoch = rx.stream_epoch();
+        assert_eq!(publisher.pictures.probe_submissions(), 1);
+
+        // First probe fails with NotFound and schedules retry backoff.
+        wait_for_wakes(&wakes, 1);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_fail, next_wake_1) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(out_fail.is_empty());
+        assert_eq!(
+            publisher
+                .pictures
+                .cached_probe_outcome("p1", &AssetRef::new("late.png")),
+            Some(ProbeOutcome::Temporary {
+                kind: TemporaryProbeFailure::NotFound,
+                file_identity: None,
+            })
+        );
+        let due1 = next_wake_1.expect("missing file must schedule backoff wake");
+        assert_eq!(due1, now + retry_backoff_interval(1));
+
+        // Before the backoff deadline, no retry is queued.
+        let before_due1 = due1.checked_sub(Duration::from_millis(1)).expect("before due1");
+        let (_, wake_early) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, before_due1);
+        assert_eq!(wake_early, Some(due1));
+        assert_eq!(publisher.pictures.probe_submissions(), 1);
+
+        // File appears on disk; stepping to `due1` queues retry probe.
+        fs::write(dir.path().join("late.png"), make_png(512, 288)).expect("write late");
+        now = due1;
+        let (out_retry, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(out_retry.is_empty());
+        assert_eq!(publisher.pictures.probe_submissions(), 2);
+
+        // Retry succeeds and stamps rev 2 through the single revision owner.
+        wait_for_wakes(&wakes, 2);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, wake_done) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(wake_done.is_none());
+        assert!(matches!(
+            out2.as_slice(),
+            [EnvelopePayload::ConversationDelta(d)]
+                if d.stream_epoch == epoch && d.base_revision == 1 && d.revision == 2 && d.subscriber_id == 7
+        ));
+        assert_eq!(apply_for_subscriber(&out2, 7, &mut rx), 1);
+        let home_doc = home_current_doc(&publisher);
+        assert_eq!(home_doc.revision, 2);
+        let embed = find_block_embed_by_index(&home_doc.blocks[0], 0).expect("embed");
+        assert_eq!((embed.width, embed.height), (512, 288));
+        assert_eq!(rx.document().as_deref(), Some(home_doc.as_ref()));
+        assert_eq!(publisher.panel_stream_epoch("p1"), Some(epoch));
+
+        publisher.reset();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_retries_when_partial_file_grows_to_complete_image() {
+        let dir = TempDir::new().expect("dir");
+        let full_png = make_png(400, 300);
+        let path = dir.path().join("growing.png");
+        fs::write(&path, &full_png[..12]).expect("write partial");
+
+        let term = make_live_term(dir.path());
+        let reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+        push_worker_doc(
+            &mut publisher,
+            1,
+            doc_with_blocks(1, vec![image_block(10, "growing.png")]),
+        );
+
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx), 1);
+        let epoch = rx.stream_epoch();
+        assert_eq!(publisher.pictures.probe_submissions(), 1);
+
+        // Attempt 1 sees partial 12-byte PNG.
+        wait_for_wakes(&wakes, 1);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (_, next_wake_1) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        let due1 = next_wake_1.expect("partial file must schedule retry");
+        assert!(matches!(
+            publisher
+                .pictures
+                .cached_probe_outcome("p1", &AssetRef::new("growing.png")),
+            Some(ProbeOutcome::Temporary {
+                kind: TemporaryProbeFailure::PartialOrUnreadable,
+                file_identity: Some(id),
+            }) if id.byte_len == 12
+        ));
+
+        // Attempt 2 while file is still unchanged at 12 bytes backs off further.
+        now = due1;
+        let _ = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(publisher.pictures.probe_submissions(), 2);
+        wait_for_wakes(&wakes, 2);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (_, next_wake_2) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        let due2 = next_wake_2.expect("still-partial file must schedule second retry");
+        assert_eq!(due2, now + retry_backoff_interval(2));
+
+        // Agent finishes writing the full PNG; attempt 3 succeeds and stamps rev 2.
+        fs::write(&path, &full_png).expect("write full");
+        now = due2;
+        let _ = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(publisher.pictures.probe_submissions(), 3);
+        wait_for_wakes(&wakes, 3);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, wake_done) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(wake_done.is_none());
+        assert_eq!(apply_for_subscriber(&out2, 7, &mut rx), 1);
+        let home_doc = home_current_doc(&publisher);
+        assert_eq!(home_doc.revision, 2);
+        let embed = find_block_embed_by_index(&home_doc.blocks[0], 0).expect("embed");
+        assert_eq!((embed.width, embed.height), (400, 300));
+        assert_eq!(rx.document().as_deref(), Some(home_doc.as_ref()));
+        assert_eq!(publisher.panel_stream_epoch("p1"), Some(epoch));
+
+        publisher.reset();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_retries_immediately_when_attached_file_catalog_publishes() {
+        let tmp = TempDir::new().expect("tmp");
+        let work_dir = tmp.path().join("work");
+        let attached_dir = tmp.path().join("attached");
+        fs::create_dir_all(&work_dir).expect("mkdir work");
+        fs::create_dir_all(&attached_dir).expect("mkdir attached");
+        let attached_png = attached_dir.join("pasted.png");
+        fs::write(&attached_png, make_png(320, 180)).expect("write attached");
+        let asset_str = attached_png.display().to_string();
+
+        let term = make_live_term(&work_dir);
+        let mut reg = make_reg(&work_dir, &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+        push_worker_doc(&mut publisher, 1, doc_with_blocks(1, vec![image_block(10, &asset_str)]));
+
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx), 1);
+        let epoch = rx.stream_epoch();
+        assert_eq!(publisher.pictures.probe_submissions(), 1);
+
+        // First probe returns NotAllowedYet with no timer polling while roots are unchanged.
+        wait_for_wakes(&wakes, 1);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_refused, wake_refused) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(out_refused.is_empty());
+        assert!(wake_refused.is_none());
+        assert_eq!(
+            publisher
+                .pictures
+                .cached_probe_outcome("p1", &AssetRef::new(&asset_str)),
+            Some(ProbeOutcome::Temporary {
+                kind: TemporaryProbeFailure::NotAllowedYet,
+                file_identity: None,
+            })
+        );
+
+        // Stepping time forward without a catalog change must not retry.
+        now += Duration::from_secs(120);
+        let (_, wake_later) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(wake_later.is_none());
+        assert_eq!(publisher.pictures.probe_submissions(), 1);
+
+        // Catalog republishes with the attached file: retry runs immediately.
+        reg.conversation_assets.attached_files.push(attached_png);
+        let _ = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(publisher.pictures.probe_submissions(), 2);
+
+        wait_for_wakes(&wakes, 2);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, wake_done) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(wake_done.is_none());
+        assert_eq!(apply_for_subscriber(&out2, 7, &mut rx), 1);
+        let home_doc = home_current_doc(&publisher);
+        assert_eq!(home_doc.revision, 2);
+        let embed = find_block_embed_by_index(&home_doc.blocks[0], 0).expect("embed");
+        assert_eq!((embed.width, embed.height), (320, 180));
+        assert_eq!(rx.document().as_deref(), Some(home_doc.as_ref()));
+        assert_eq!(publisher.panel_stream_epoch("p1"), Some(epoch));
+
+        publisher.reset();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_does_not_retry_permanent_failures() {
+        let dir = TempDir::new().expect("dir");
+        fs::write(dir.path().join("notes.png"), b"plain text pretending to be png").expect("write text");
+        fs::write(dir.path().join("bomb.png"), make_bomb_png(MAX_PICTURE_SIDE + 1, 16)).expect("write bomb");
+
+        let term = make_live_term(dir.path());
+        let mut reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+        push_worker_doc(
+            &mut publisher,
+            1,
+            doc_with_blocks(1, vec![image_block(10, "notes.png"), image_block(20, "bomb.png")]),
+        );
+
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx), 1);
+        assert_eq!(publisher.pictures.probe_submissions(), 2);
+
+        wait_for_wakes(&wakes, 2);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_fail, wake_fail) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(out_fail.is_empty());
+        assert!(wake_fail.is_none());
+        assert_eq!(
+            publisher
+                .pictures
+                .cached_probe_outcome("p1", &AssetRef::new("notes.png")),
+            Some(ProbeOutcome::Permanent(PermanentProbeFailure::NotAnImage))
+        );
+        assert_eq!(
+            publisher
+                .pictures
+                .cached_probe_outcome("p1", &AssetRef::new("bomb.png")),
+            Some(ProbeOutcome::Permanent(PermanentProbeFailure::TooLarge))
+        );
+
+        // Advancing time, changing roots, and publishing a new document must not retry permanent failures.
+        now += Duration::from_secs(300);
+        reg.conversation_assets
+            .attached_files
+            .push(dir.path().join("notes.png"));
+        push_worker_doc(
+            &mut publisher,
+            2,
+            doc_with_blocks(
+                2,
+                vec![
+                    image_block(10, "notes.png"),
+                    image_block(20, "bomb.png"),
+                    text_block(30, "more text"),
+                ],
+            ),
+        );
+        let (_, wake_later) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(wake_later.is_none());
+        assert_eq!(publisher.pictures.probe_submissions(), 2);
+
+        publisher.reset();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_stops_retrying_missing_file_at_retry_cap() {
+        let dir = TempDir::new().expect("dir");
+        let term = make_live_term(dir.path());
+        let reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+        push_worker_doc(
+            &mut publisher,
+            1,
+            doc_with_blocks(1, vec![image_block(10, "never_appears.png")]),
+        );
+
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx), 1);
+        assert_eq!(publisher.pictures.probe_submissions(), 1);
+
+        for attempt in 1..MAX_DIMENSION_PROBE_ATTEMPTS {
+            wait_for_wakes(&wakes, usize::from(attempt));
+            now += CONVERSATION_MIN_UPDATE_INTERVAL;
+            let (_, wake) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+            let due = wake.expect("retry before cap must schedule next wake");
+            assert_eq!(due, now + retry_backoff_interval(attempt));
+            now = due;
+            let _ = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+            assert_eq!(publisher.pictures.probe_submissions(), u64::from(attempt) + 1);
+        }
+
+        // Wait for final attempt to fail; cap is now reached and no further wake is scheduled.
+        wait_for_wakes(&wakes, usize::from(MAX_DIMENSION_PROBE_ATTEMPTS));
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (_, wake_capped) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(wake_capped.is_none());
+
+        now += Duration::from_secs(600);
+        let (_, wake_far_future) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(wake_far_future.is_none());
+        assert_eq!(
+            publisher.pictures.probe_submissions(),
+            u64::from(MAX_DIMENSION_PROBE_ATTEMPTS)
+        );
 
         publisher.reset();
     }
