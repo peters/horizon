@@ -296,19 +296,45 @@ fn panel_unsubscribe_epoch_change_fallback_disconnect_and_timeout_abort_cleanly(
 
 #[derive(Clone, Debug)]
 enum ModelOp {
-    Request { panel: u8, epoch: u8 },
-    Chunk { req_slot: u8, bad: bool, last: bool },
-    ErrorOutcome { req_slot: u8, busy: bool },
-    Cancel { req_slot: u8 },
-    EpochChange { panel: u8, new_epoch: u8 },
-    Unsubscribe { panel: u8 },
-    AdvanceTime { secs: u8 },
+    Request {
+        panel: u8,
+        epoch: u8,
+        embed: u8,
+        unstamped: bool,
+    },
+    Chunk {
+        req_slot: u8,
+        bad: bool,
+        last: bool,
+    },
+    ErrorOutcome {
+        req_slot: u8,
+        busy: bool,
+    },
+    Cancel {
+        req_slot: u8,
+    },
+    EpochChange {
+        panel: u8,
+        new_epoch: u8,
+    },
+    Unsubscribe {
+        panel: u8,
+    },
+    AdvanceTime {
+        secs: u8,
+    },
     Reconnect,
 }
 
 fn arb_op() -> impl Strategy<Value = ModelOp> {
     prop_oneof![
-        (0u8..3, 1u8..4).prop_map(|(panel, epoch)| ModelOp::Request { panel, epoch }),
+        (0u8..3, 1u8..4, 0u8..3, any::<bool>()).prop_map(|(panel, epoch, embed, unstamped)| ModelOp::Request {
+            panel,
+            epoch,
+            embed,
+            unstamped,
+        }),
         (0u8..8, any::<bool>(), any::<bool>()).prop_map(|(req_slot, bad, last)| ModelOp::Chunk { req_slot, bad, last }),
         (0u8..8, any::<bool>()).prop_map(|(req_slot, busy)| ModelOp::ErrorOutcome { req_slot, busy }),
         (0u8..8).prop_map(|req_slot| ModelOp::Cancel { req_slot }),
@@ -331,18 +357,39 @@ proptest! {
         let (tx, rx) = mpsc::channel();
         let mut known_ids: Vec<(u64, String)> = Vec::new();
         let mut expected_corr: HashMap<u64, u64> = HashMap::new();
+        let mut req_keys: HashMap<u64, (String, u64, u32, u32)> = HashMap::new();
+        let mut active_keys: HashMap<(String, u64, u32, u32), u64> = HashMap::new();
+        let mut resolved_unstamped: HashSet<(String, u64, u32, u32)> = HashSet::new();
         let mut delivered: HashSet<u64> = HashSet::new();
         let mut next_corr = 1u64;
 
         for op in ops {
             match op {
-                ModelOp::Request { panel, epoch } => {
+                ModelOp::Request {
+                    panel,
+                    epoch,
+                    embed,
+                    unstamped,
+                } => {
                     let panel_id = format!("p{panel}");
+                    let max_side = if unstamped { CONVERSATION_PICTURE_MAX_SIDE } else { 800 };
+                    let key = (panel_id.clone(), u64::from(epoch), u32::from(embed), max_side);
+                    // Model the away single-request rule: an unstamped picture resolved in this
+                    // (panel, epoch, revision, embed, max_side) never sends a second wire request,
+                    // and a panel never submits two concurrent requests for the same key.
+                    if (unstamped && resolved_unstamped.contains(&key)) || active_keys.contains_key(&key) {
+                        continue;
+                    }
+                    let mut req = sample_req(&panel_id, u64::from(epoch), 1);
+                    req.embed_index = u32::from(embed);
+                    req.max_side = max_side;
                     let corr = next_corr;
                     next_corr += 1;
-                    if let Some(id) = st.request(sample_req(&panel_id, u64::from(epoch), 1), corr, tx.clone(), None, now) {
+                    if let Some(id) = st.request(req, corr, tx.clone(), None, now) {
                         known_ids.push((id, panel_id));
                         expected_corr.insert(id, corr);
+                        req_keys.insert(id, key.clone());
+                        active_keys.insert(key, id);
                     }
                 }
                 ModelOp::Chunk { req_slot, bad, last } => {
@@ -370,7 +417,11 @@ proptest! {
                 ModelOp::Cancel { req_slot } => {
                     if !known_ids.is_empty() {
                         let (id, _) = known_ids[usize::from(req_slot) % known_ids.len()];
-                        let _ = st.cancel(id);
+                        if st.cancel(id)
+                            && let Some(key) = req_keys.get(&id)
+                        {
+                            active_keys.remove(key);
+                        }
                     }
                 }
                 ModelOp::EpochChange { panel, new_epoch } => {
@@ -403,6 +454,22 @@ proptest! {
                     expected_corr.get(&delivery.request_id).copied(),
                     Some(delivery.correlation_id)
                 );
+                if let Some(key) = req_keys.get(&delivery.request_id) {
+                    active_keys.remove(key);
+                    if let ConversationPictureResult::Ready {
+                        original_size,
+                        encoded_size,
+                        ..
+                    } = &delivery.result
+                    {
+                        prop_assert!(valid_original_dims(*original_size));
+                        prop_assert!(encoded_size[0] <= CONVERSATION_PICTURE_MAX_SIDE);
+                        prop_assert!(encoded_size[1] <= CONVERSATION_PICTURE_MAX_SIDE);
+                        if key.3 == CONVERSATION_PICTURE_MAX_SIDE {
+                            resolved_unstamped.insert(key.clone());
+                        }
+                    }
+                }
             }
         }
     }

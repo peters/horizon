@@ -9,6 +9,7 @@ use egui::{
 use horizon_conversation::embeds::is_forbidden_asset_char;
 use horizon_conversation::{BlockId, Embed, EmbedKind, embed_file_name};
 use horizon_core::conversation_assets::ImageLoadFailure;
+use horizon_core::picture::valid_picture_dims;
 
 use crate::theme;
 
@@ -85,7 +86,7 @@ pub fn paint_default_embed_placeholder(
 ) -> Option<ConversationAction> {
     match &embed.kind {
         EmbedKind::Image => {
-            let known_size = (embed.width > 0 && embed.height > 0).then_some([embed.width, embed.height]);
+            let known_size = valid_picture_dims(embed.width, embed.height);
             paint_image_embed(
                 ui,
                 block_id,
@@ -130,8 +131,7 @@ pub fn paint_image_embed(
 
         let (dims, byte_len, texture) = match state {
             ImageEmbedPaintState::Placeholder { known_size, byte_len } => {
-                let d =
-                    known_size.or_else(|| (embed.width > 0 && embed.height > 0).then_some([embed.width, embed.height]));
+                let d = known_size.or_else(|| valid_picture_dims(embed.width, embed.height));
                 (d, byte_len, None)
             }
             ImageEmbedPaintState::Ready {

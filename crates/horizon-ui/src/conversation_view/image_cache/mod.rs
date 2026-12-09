@@ -22,7 +22,7 @@ use horizon_core::conversation_assets::{
     ConversationAssetRoots, ConversationImageClient, ImageLoadFailure, ImageLoadPhase, ImageWorkerOutcome,
     ImageWorkerPayload,
 };
-use horizon_core::picture::PreviewPicture;
+use horizon_core::picture::{PreviewPicture, valid_picture_dims};
 
 use super::embed::{ImageEmbedPaintState, paint_image_embed, paint_unknown_embed};
 mod schedule;
@@ -79,6 +79,17 @@ pub trait ImageDecodeBackend {
 
     /// Flush any newly set cancellation flags to the underlying transport or worker.
     fn flush_cancellations(&self) {}
+
+    /// Maximum side length (in pixels) that this backend can deliver.
+    fn max_deliverable_side(&self) -> u32 {
+        MAX_IMAGE_TARGET_SIDE
+    }
+
+    /// Whether this backend can cheaply re-decode an uploaded texture at a smaller
+    /// size without a network round-trip when the cache is within budget.
+    fn supports_non_budget_shrink(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]
@@ -131,6 +142,7 @@ struct UploadedTexture {
     texture: TextureHandle,
     texture_bytes: usize,
     decoded_max_side: u32,
+    requested_max_side: u32,
 }
 
 enum EntryJobState {
@@ -138,13 +150,16 @@ enum EntryJobState {
     PendingHeader {
         cancel: Arc<AtomicBool>,
         missing_retries: u8,
+        requested_max_side: u32,
     },
     Decoding {
         cancel: Arc<AtomicBool>,
         is_shrink: bool,
+        requested_max_side: u32,
     },
     ReadyToUpload {
         preview: PreviewPicture,
+        requested_max_side: u32,
     },
     WaitingForBudget,
     Failed {
@@ -576,7 +591,7 @@ impl ConversationImageCache {
                 entry.is_shrinking()
                     || matches!(
                         (&entry.uploaded, &entry.job),
-                        (Some(uploaded), EntryJobState::ReadyToUpload { preview })
+                        (Some(uploaded), EntryJobState::ReadyToUpload { preview, .. })
                             if preview.rgba.len() < uploaded.texture_bytes
                     )
             })
@@ -609,12 +624,20 @@ impl ConversationImageCache {
                     }
                 }
                 Ok(ImageWorkerPayload::Decoded { preview, byte_len }) => {
-                    if matches!(entry.job, EntryJobState::Decoding { .. }) {
+                    let requested_max_side = match entry.job {
+                        EntryJobState::Decoding { requested_max_side, .. }
+                        | EntryJobState::PendingHeader { requested_max_side, .. } => Some(requested_max_side),
+                        _ => None,
+                    };
+                    if let Some(requested_max_side) = requested_max_side {
                         entry.known_size = Some(preview.file_size);
                         entry.byte_len = Some(byte_len);
                         entry.transient_retries = 0;
                         self.stats.decodes_completed = self.stats.decodes_completed.saturating_add(1);
-                        entry.job = EntryJobState::ReadyToUpload { preview };
+                        entry.job = EntryJobState::ReadyToUpload {
+                            preview,
+                            requested_max_side,
+                        };
                     }
                 }
                 Err(failure) => {
@@ -738,19 +761,22 @@ impl ConversationImageCache {
             return false;
         }
 
-        let (preview, old_bytes, has_old) = {
+        let (preview, requested_max_side, old_bytes, has_old) = {
             let Some(entry) = self.entries.get_mut(asset) else {
                 return false;
             };
-            let preview = match std::mem::replace(&mut entry.job, EntryJobState::Idle) {
-                EntryJobState::ReadyToUpload { preview } => preview,
+            let (preview, requested_max_side) = match std::mem::replace(&mut entry.job, EntryJobState::Idle) {
+                EntryJobState::ReadyToUpload {
+                    preview,
+                    requested_max_side,
+                } => (preview, requested_max_side),
                 other => {
                     entry.job = other;
                     return false;
                 }
             };
             let old_bytes = entry.uploaded.as_ref().map_or(0, |u| u.texture_bytes);
-            (preview, old_bytes, entry.uploaded.is_some())
+            (preview, requested_max_side, old_bytes, entry.uploaded.is_some())
         };
 
         let w = preview.size[0] as usize;
@@ -780,7 +806,10 @@ impl ConversationImageCache {
             let keep_waiting_preview = self.has_visible_shrink_pending();
             if let Some(entry) = self.entries.get_mut(asset) {
                 if keep_waiting_preview {
-                    entry.job = EntryJobState::ReadyToUpload { preview };
+                    entry.job = EntryJobState::ReadyToUpload {
+                        preview,
+                        requested_max_side,
+                    };
                 } else if entry.uploaded.is_none() {
                     entry.job = EntryJobState::WaitingForBudget;
                 } else {
@@ -801,6 +830,7 @@ impl ConversationImageCache {
                 texture,
                 texture_bytes,
                 decoded_max_side,
+                requested_max_side,
             });
             entry.job = EntryJobState::Idle;
             entry.last_used_frame = self.frame_counter;
@@ -825,7 +855,7 @@ impl ConversationImageCache {
     }
 
     fn paint_state_for(&self, asset: &AssetRef, embed: &Embed) -> ImageEmbedPaintState {
-        let hint_size = (embed.width > 0 && embed.height > 0).then_some([embed.width, embed.height]);
+        let hint_size = valid_picture_dims(embed.width, embed.height);
         let Some(entry) = self.entries.get(asset) else {
             return ImageEmbedPaintState::Placeholder {
                 known_size: hint_size,
@@ -870,7 +900,11 @@ impl EmbedPainter for ConversationImageCache {
         self.decode_requests_this_frame = 0;
         self.frame_ctx = Some(ctx.clone());
         let ctx_max = u32::try_from(ctx.input(|i| i.max_texture_side)).unwrap_or(MAX_IMAGE_TARGET_SIDE);
-        self.max_texture_side = ctx_max.clamp(MIN_IMAGE_TARGET_SIDE, MAX_IMAGE_TARGET_SIDE);
+        let backend_cap = self
+            .backend
+            .max_deliverable_side()
+            .clamp(MIN_IMAGE_TARGET_SIDE, MAX_IMAGE_TARGET_SIDE);
+        self.max_texture_side = ctx_max.clamp(MIN_IMAGE_TARGET_SIDE, backend_cap);
         self.visible_prev_frame.clear();
         self.visible_prev_frame.extend(self.visible_this_frame.keys().cloned());
         self.visible_this_frame.clear();
@@ -895,7 +929,7 @@ impl EmbedPainter for ConversationImageCache {
             EmbedKind::Image => {
                 let inner_width = (max_width - 2.0).max(40.0);
                 let ppp = ui.ctx().pixels_per_point().clamp(1.0, 4.0);
-                let hint_size = (embed.width > 0 && embed.height > 0).then_some([embed.width, embed.height]);
+                let hint_size = valid_picture_dims(embed.width, embed.height);
                 let dims = self.entries.get(&embed.asset).and_then(|e| e.known_size).or(hint_size);
                 let drawn_physical_max_side = if let Some([w, h]) = dims {
                     let (_, fitted) = metrics.embed_image_box_size(w, h, inner_width);

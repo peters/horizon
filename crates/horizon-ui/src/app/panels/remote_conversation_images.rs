@@ -14,13 +14,62 @@
 //! - **One acceptor per panel.** [`RemoteConversationImageBackend::accept_outcome`] is the only
 //!   place that accepts or drops a decoded outcome for the panel, matching `stream_epoch`,
 //!   `correlation_id`, active per-asset job, and cancellation flag.
+//! - **One request per picture across phases.** Over the wire there is no cheap header probe:
+//!   one `ConversationPictureRequest` transfers and decodes the preview up to `max_side`.
+//!   [`RemoteConversationImageBackend`] therefore sends one wire request per
+//!   `(panel, stream_epoch, revision, asset, max_side)` whether [`ConversationImageCache`] asks
+//!   for `ProbeHeader` or `Decode`, and always returns `ImageWorkerPayload::Decoded`.
+//!   `ConversationImageCache::apply_outcome` accepts `Decoded` in `PendingHeader` through the same
+//!   single acceptor (`accept_outcome`: matching `stream_epoch`, `correlation_id`, active job, and
+//!   not cancelled), so an unstamped picture sets both its size and its texture in one transfer.
+//!   `max_deliverable_side()` clamps planned targets to `CONVERSATION_PICTURE_MAX_SIDE` (`1600`)
+//!   so upgrades never loop past the wire cap, and `supports_non_budget_shrink()` returns `false`
+//!   so an uploaded picture is never re-fetched over the wire just to shrink outside budget
+//!   pressure.
 //! - **Stamped size rule.** A validated stamp (`1..=16_384` per side, `<= 64M` pixels) reserves
 //!   the picture box from `embed.width` and `embed.height` before bytes arrive, and pins
 //!   `PreviewPicture::file_size` to that stamp so the box never jumps when bytes arrive. An
 //!   unstamped embed (`(0, 0)` or out-of-bounds stamp) reserves `DEFAULT_EMBED_IMAGE_HEIGHT * zoom`
-//!   and updates its size from the validated wire `original_size` when bytes arrive. When a later
+//!   until the single wire transfer completes, then adopts the validated wire `original_size` once
+//!   with no further layout jump when the texture uploads or on later frames. When a later
 //!   document revision in the same `stream_epoch` changes an asset's stamp, the panel invalidates
 //!   that asset's cached texture and re-fetches the updated picture.
+//!
+//! # Neighbours of the single-request rule
+//!
+//! - **Retry after `Transient` while the first is still in flight:** Cannot duplicate.
+//!   `EntryJobState::Failed { failure: Transient, .. }` is only entered after the previous job
+//!   terminates and `accept_outcome` removes it from `active_by_asset`. `wake_transient_retries`
+//!   ignores in-flight entries, and any late `Transient` from a superseded `correlation_id` is
+//!   dropped by `accept_outcome`.
+//! - **Invalidate on stamp change while in flight:** Single replacement, never two concurrent
+//!   requests for the same asset. `invalidate_asset` marks the in-flight job cancelled and calls
+//!   `flush_cancellations()` immediately (sending `ConversationPictureCancel` and removing the old
+//!   job from `active_by_asset` and `worker.pending`) before the new revision submits; late
+//!   outcomes for the old `correlation_id` are dropped by `accept_outcome`.
+//! - **Scroll out and in:** Scrolling an uploaded picture out of the viewport keeps its GPU
+//!   texture (zero extra wire requests on scroll back in, unless LRU-evicted or panel
+//!   `mark_offscreen` released VRAM). Scrolling out while a transfer is in flight cancels it
+//!   immediately via `flush_cancellations()` before a later scroll-in can submit a fresh request.
+//! - **Two away panels of the same home panel:** Ownership is per away panel
+//!   `(panel, stream_epoch, revision, asset, max_side)`. Normal board sync creates one mirror
+//!   panel per `(node_id, remote_panel_id)`. If two away panels ever view the same home panel,
+//!   each owns its own GPU cache and sends its own request with distinct `correlation_id` and
+//!   `request_id`, sharing the subscriber's `4` in-flight cap with no cross-panel preview cache.
+//! - **Reconnect:** `disconnected()` and `connected()` clear `outbound` and abort all prior-session
+//!   in-flight requests before the new session starts; `stream_epoch` changes drop and recreate
+//!   `PanelConversationImageCache`; `sync_remote_doc_if_changed` drains outcomes with
+//!   `poll_worker()` before `wake_transient_retries()` so reconnect retries once without overlap.
+//! - **Decoded preview bounds:** `RemoteConversationImageBackend` caches zero decoded previews.
+//!   `ConversationImageCache` holds `ReadyToUpload { preview }` only for visible entries, drops
+//!   off-screen previews immediately in `cancel_offscreen_jobs()` and `mark_offscreen()`, drops
+//!   over-budget previews in `maybe_upload_ready()`, and gates new `ProbeHeader` submissions with
+//!   `in_flight + ready_to_upload_count < MAX_IN_FLIGHT_DECODES` (`8`) and
+//!   `ready_to_upload_bytes < budget_bytes` (`64 MiB`).
+//! - **Unstamped box layout:** Both `(0, 0)` and out-of-bounds stamps validate to `None` through
+//!   `valid_picture_dims`, reserving `DEFAULT_EMBED_IMAGE_HEIGHT * zoom` before delivery, switching
+//!   once to the validated wire `original_size` when `Decoded` arrives in `PendingHeader`, and
+//!   staying at that exact height when uploaded and on all later frames.
 //!
 //! # What is compared with "current"
 //!
@@ -47,7 +96,7 @@ use horizon_core::RepaintHook;
 use horizon_core::conversation_assets::{
     ConversationAssetRoots, ImageLoadFailure, ImageLoadPhase, ImageWorkerOutcome, ImageWorkerPayload,
 };
-use horizon_core::picture::{MAX_PICTURE_PIXELS, MAX_PICTURE_SIDE, PictureError, decode_preview};
+use horizon_core::picture::{PictureError, decode_preview, valid_picture_dims};
 use horizon_core::sync::{
     CONVERSATION_PICTURE_MAX_SIDE, ConversationPictureAbortReason, ConversationPictureClientHandle,
     ConversationPictureDelivery, ConversationPictureFetchRequest, ConversationPictureResult,
@@ -56,18 +105,40 @@ use horizon_core::sync::{
 
 use crate::conversation_view::image_cache::ImageDecodeBackend;
 
-/// Validate untrusted pixel dimensions against the shared picture bounds.
-#[must_use]
-pub(crate) fn valid_picture_dims(width: u32, height: u32) -> Option<[u32; 2]> {
-    if width == 0
-        || height == 0
-        || width > MAX_PICTURE_SIDE
-        || height > MAX_PICTURE_SIDE
-        || u64::from(width).saturating_mul(u64::from(height)) > MAX_PICTURE_PIXELS
-    {
-        return None;
+/// Transport client abstraction for `conversation-pictures-v1`, implemented by
+/// [`ConversationPictureClientHandle`] in production and fake clients in tests.
+pub(crate) trait RemotePictureClient: Send + Sync {
+    fn is_supported(&self) -> bool;
+
+    fn request(
+        &self,
+        req: ConversationPictureFetchRequest,
+        correlation_id: u64,
+        reply_tx: Sender<ConversationPictureDelivery>,
+        wake: Option<RepaintHook>,
+    ) -> Option<u64>;
+
+    fn cancel(&self, request_id: u64);
+}
+
+impl RemotePictureClient for ConversationPictureClientHandle {
+    fn is_supported(&self) -> bool {
+        Self::is_supported(self)
     }
-    Some([width, height])
+
+    fn request(
+        &self,
+        req: ConversationPictureFetchRequest,
+        correlation_id: u64,
+        reply_tx: Sender<ConversationPictureDelivery>,
+        wake: Option<RepaintHook>,
+    ) -> Option<u64> {
+        Self::request(self, req, correlation_id, reply_tx, wake)
+    }
+
+    fn cancel(&self, request_id: u64) {
+        Self::cancel(self, request_id);
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -146,7 +217,6 @@ struct PendingDecodeMeta {
     asset: AssetRef,
     stamped_dims: Option<[u32; 2]>,
     max_side: u32,
-    phase: ImageLoadPhase,
     cancel: Arc<AtomicBool>,
     outcome_tx: Sender<TaggedOutcome>,
     wake: RepaintHook,
@@ -230,7 +300,7 @@ impl Drop for DecodeWorker {
 
 /// [`ImageDecodeBackend`] for one mirrored conversation panel using `conversation-pictures-v1`.
 pub(crate) struct RemoteConversationImageBackend {
-    client: ConversationPictureClientHandle,
+    client: Arc<dyn RemotePictureClient>,
     node_id: String,
     panel_id: String,
     stream_epoch: u64,
@@ -252,8 +322,8 @@ impl RemoteConversationImageBackend {
         doc_map: Arc<Mutex<RemoteDocEmbedMap>>,
         wake: RepaintHook,
     ) -> Self {
-        Self::new_with_worker(
-            client,
+        Self::new_with_client(
+            Arc::new(client),
             node_id,
             panel_id,
             stream_epoch,
@@ -264,8 +334,8 @@ impl RemoteConversationImageBackend {
     }
 
     #[must_use]
-    pub(crate) fn new_with_worker(
-        client: ConversationPictureClientHandle,
+    pub(crate) fn new_with_client(
+        client: Arc<dyn RemotePictureClient>,
         node_id: String,
         panel_id: String,
         stream_epoch: u64,
@@ -432,7 +502,6 @@ impl ImageDecodeBackend for RemoteConversationImageBackend {
                 asset: asset.clone(),
                 stamped_dims,
                 max_side,
-                phase,
                 cancel: Arc::clone(&cancel),
                 outcome_tx: self.outcome_tx.clone(),
                 wake: Arc::clone(&self.wake),
@@ -477,6 +546,14 @@ impl ImageDecodeBackend for RemoteConversationImageBackend {
 
     fn flush_cancellations(&self) {
         self.cancel_dropped_jobs();
+    }
+
+    fn max_deliverable_side(&self) -> u32 {
+        CONVERSATION_PICTURE_MAX_SIDE
+    }
+
+    fn supports_non_budget_shrink(&self) -> bool {
+        false
     }
 }
 
@@ -556,16 +633,13 @@ fn decode_delivery(
             match decode_preview(&bytes, meta.max_side) {
                 Ok(mut preview) => {
                     preview.file_size = file_size;
-                    match meta.phase {
-                        ImageLoadPhase::ProbeHeader => Ok(ImageWorkerPayload::Header {
-                            file_size,
-                            byte_len: u64::from(total_bytes),
-                        }),
-                        ImageLoadPhase::Decode { .. } => Ok(ImageWorkerPayload::Decoded {
-                            preview,
-                            byte_len: u64::from(total_bytes),
-                        }),
-                    }
+                    // Over the wire there is no cheap header probe: both `ProbeHeader` and
+                    // `Decode` fetch and decode the preview once and hand it straight to the
+                    // cache so size and texture are served by a single transfer.
+                    Ok(ImageWorkerPayload::Decoded {
+                        preview,
+                        byte_len: u64::from(total_bytes),
+                    })
                 }
                 Err(PictureError::TooLarge) => Err(ImageLoadFailure::TooLarge),
                 Err(PictureError::Unreadable) => Err(ImageLoadFailure::DecodeError),

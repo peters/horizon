@@ -180,6 +180,7 @@ impl PanelConversationImageCache {
         if session_epoch != binding.last_session_epoch {
             binding.last_session_epoch = session_epoch;
             if binding.client.is_supported() {
+                self.cache.poll_worker();
                 self.cache.wake_transient_retries();
             }
         }

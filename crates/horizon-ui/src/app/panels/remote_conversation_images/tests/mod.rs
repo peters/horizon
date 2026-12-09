@@ -120,7 +120,6 @@ fn insert_test_job(
             asset: AssetRef::new(asset),
             stamped_dims,
             max_side: 1_600,
-            phase: ImageLoadPhase::Decode { max_side: 1_600 },
             cancel: Arc::new(AtomicBool::new(cancelled)),
             outcome_tx: outcome_tx.clone(),
             wake: Arc::clone(wake),
@@ -413,3 +412,5 @@ fn accept_panel_outcome_drops_wrong_epoch_superseded_and_cancelled_outcomes() {
     // Duplicate delivery for the same correlation_id is dropped.
     assert!(accept_panel_outcome(10, &mut active, make_tagged(20, 10)).is_none());
 }
+
+mod single_request;

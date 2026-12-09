@@ -28,7 +28,7 @@ impl ConversationImageCache {
             let is_ready_shrink = self.entries.get(asset).is_some_and(|entry| {
                 matches!(
                     (&entry.uploaded, &entry.job),
-                    (Some(uploaded), EntryJobState::ReadyToUpload { preview })
+                    (Some(uploaded), EntryJobState::ReadyToUpload { preview, .. })
                         if preview.rgba.len() < uploaded.texture_bytes
                 )
             });
@@ -73,6 +73,29 @@ impl ConversationImageCache {
         }
     }
 
+    fn ready_to_upload_usage(&self) -> (usize, usize) {
+        let mut count = 0usize;
+        let mut bytes = 0usize;
+        for entry in self.entries.values() {
+            if let EntryJobState::ReadyToUpload { preview, .. } = &entry.job {
+                count = count.saturating_add(1);
+                bytes = bytes.saturating_add(preview.rgba.len());
+            }
+        }
+        (count, bytes)
+    }
+
+    fn probe_budget_allows(&self, in_flight: usize) -> bool {
+        if in_flight >= MAX_IN_FLIGHT_DECODES || self.decode_requests_this_frame >= MAX_DECODE_REQUESTS_PER_FRAME {
+            return false;
+        }
+        if self.backend.supports_non_budget_shrink() {
+            return true;
+        }
+        let (ready_count, ready_bytes) = self.ready_to_upload_usage();
+        in_flight.saturating_add(ready_count) < MAX_IN_FLIGHT_DECODES && ready_bytes < self.budget_bytes
+    }
+
     pub(super) fn ensure_visible_entries_and_probes(&mut self, in_flight: &mut usize) {
         let frame = self.frame_counter;
         let now = (self.clock)();
@@ -89,10 +112,13 @@ impl ConversationImageCache {
                 {
                     entry.known_size = Some(hint);
                 }
-                if entry.known_size.is_none()
-                    && matches!(entry.job, EntryJobState::Idle)
-                    && *in_flight < MAX_IN_FLIGHT_DECODES
-                    && self.decode_requests_this_frame < MAX_DECODE_REQUESTS_PER_FRAME
+                let can_probe = self.probe_budget_allows(*in_flight);
+                let entry_needs_probe = self
+                    .entries
+                    .get(&asset)
+                    .is_some_and(|e| e.known_size.is_none() && matches!(e.job, EntryJobState::Idle));
+                if entry_needs_probe
+                    && can_probe
                     && let Some(cancel) = self.backend.submit(
                         self.generation,
                         asset.clone(),
@@ -100,10 +126,13 @@ impl ConversationImageCache {
                         ImageLoadPhase::ProbeHeader,
                     )
                 {
-                    entry.job = EntryJobState::PendingHeader {
-                        cancel,
-                        missing_retries: 0,
-                    };
+                    if let Some(entry) = self.entries.get_mut(&asset) {
+                        entry.job = EntryJobState::PendingHeader {
+                            cancel,
+                            missing_retries: 0,
+                            requested_max_side: self.backend.max_deliverable_side(),
+                        };
+                    }
                     self.stats.header_probes = self.stats.header_probes.saturating_add(1);
                     self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
                     *in_flight = in_flight.saturating_add(1);
@@ -129,9 +158,7 @@ impl ConversationImageCache {
                         },
                     );
                 }
-            } else if *in_flight < MAX_IN_FLIGHT_DECODES
-                && self.decode_requests_this_frame < MAX_DECODE_REQUESTS_PER_FRAME
-            {
+            } else if self.probe_budget_allows(*in_flight) {
                 self.evict_entry_if_full();
                 if self.entries.len() < self.max_entries
                     && let Some(cancel) = self.backend.submit(
@@ -153,6 +180,7 @@ impl ConversationImageCache {
                             job: EntryJobState::PendingHeader {
                                 cancel,
                                 missing_retries: 0,
+                                requested_max_side: self.backend.max_deliverable_side(),
                             },
                             last_used_frame: frame,
                             transient_retries: 0,
@@ -171,7 +199,7 @@ impl ConversationImageCache {
         doc_revision: u64,
         in_flight: &mut usize,
     ) {
-        if *in_flight >= MAX_IN_FLIGHT_DECODES || self.decode_requests_this_frame >= MAX_DECODE_REQUESTS_PER_FRAME {
+        if !self.probe_budget_allows(*in_flight) {
             return;
         }
         let Some(entry) = self.entries.get_mut(asset) else {
@@ -219,10 +247,14 @@ impl ConversationImageCache {
             return;
         };
         entry.record_decode_started(now);
-        entry.job = EntryJobState::PendingHeader {
-            cancel,
-            missing_retries: missing_retries.saturating_add(1),
-        };
+        let requested_max_side = self.backend.max_deliverable_side();
+        if let Some(entry) = self.entries.get_mut(asset) {
+            entry.job = EntryJobState::PendingHeader {
+                cancel,
+                missing_retries: missing_retries.saturating_add(1),
+                requested_max_side,
+            };
+        }
         self.stats.header_probes = self.stats.header_probes.saturating_add(1);
         self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
         *in_flight = in_flight.saturating_add(1);
@@ -287,6 +319,9 @@ impl ConversationImageCache {
         now: Instant,
         in_flight: &mut usize,
     ) {
+        if !budget_pressure && !self.backend.supports_non_budget_shrink() {
+            return;
+        }
         for ((asset, demand), target) in candidates.iter().zip(planned) {
             if *in_flight >= MAX_IN_FLIGHT_DECODES || self.decode_requests_this_frame >= MAX_DECODE_REQUESTS_PER_FRAME {
                 return;
@@ -370,6 +405,7 @@ impl ConversationImageCache {
                 continue;
             }
             if target.target_max_side > uploaded.decoded_max_side
+                && target.target_max_side > uploaded.requested_max_side
                 && should_redecode_for_target(
                     uploaded.decoded_max_side,
                     target.target_max_side,
@@ -467,7 +503,11 @@ impl ConversationImageCache {
             return false;
         };
         entry.record_decode_started(now);
-        entry.job = EntryJobState::Decoding { cancel, is_shrink };
+        entry.job = EntryJobState::Decoding {
+            cancel,
+            is_shrink,
+            requested_max_side: target_max_side,
+        };
         self.stats.decode_requests = self.stats.decode_requests.saturating_add(1);
         self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
         *in_flight = in_flight.saturating_add(1);
