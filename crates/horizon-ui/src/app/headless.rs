@@ -566,7 +566,7 @@ fn headless_raw_input(window: &WindowConfig, started_at: Instant) -> RawInput {
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant};
 
     use horizon_core::agent_work::{HookInput, WorkStore};
@@ -582,7 +582,9 @@ mod tests {
         RuntimeState, SessionStore, StartupDecision, WorkspaceState,
     };
 
-    use super::{HeadlessHomeError, HeadlessHomeOptions, HeadlessHomeRunner, run_headless_home_loop};
+    use super::{
+        DEFAULT_IDLE_TICK_INTERVAL, HeadlessHomeError, HeadlessHomeOptions, HeadlessHomeRunner, run_headless_home_loop,
+    };
     use crate::app::session_pickup::SessionPickup;
 
     fn create_private_dir(path: &Path) {
@@ -698,6 +700,34 @@ mod tests {
         );
     }
 
+    /// One tick for each idle wait, one for the edge of the window, and one for a
+    /// timed wake (the session lease heartbeat) that can fall beside a wait.
+    fn max_idle_ticks(window: Duration) -> u64 {
+        let waits = window.as_millis() / DEFAULT_IDLE_TICK_INTERVAL.as_millis();
+        u64::try_from(waits).unwrap_or(u64::MAX).saturating_add(2)
+    }
+
+    fn assert_idle_loop_runs_one_tick_for_each_wait(ticks: &AtomicU64) {
+        let settle_probe = DEFAULT_IDLE_TICK_INTERVAL + Duration::from_millis(50);
+        wait_until(Duration::from_secs(15), "headless loop never became idle", || {
+            let before = ticks.load(Ordering::Relaxed);
+            std::thread::sleep(settle_probe);
+            ticks.load(Ordering::Relaxed).saturating_sub(before) <= 2
+        });
+
+        let started = Instant::now();
+        let ticks_before_idle = ticks.load(Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(450));
+        let idle_ticks = ticks.load(Ordering::Relaxed).saturating_sub(ticks_before_idle);
+        let window = started.elapsed();
+        let max_idle_ticks = max_idle_ticks(window);
+        assert!(
+            idle_ticks <= max_idle_ticks,
+            "an idle headless loop must run one tick for each idle wait (saw {idle_ticks} ticks in {} ms, at most {max_idle_ticks})",
+            window.as_millis()
+        );
+    }
+
     #[test]
     fn headless_loop_bootstraps_drains_pty_exports_sync_catalog_idles_and_persists_on_stop() {
         let temp = tempfile::tempdir().expect("tempdir");
@@ -757,14 +787,7 @@ mod tests {
         );
         assert!(dsr_reply.starts_with("E[1;"), "unexpected DSR reply: {dsr_reply:?}");
 
-        std::thread::sleep(Duration::from_millis(700));
-        let ticks_before_idle = ticks.load(Ordering::Relaxed);
-        std::thread::sleep(Duration::from_millis(450));
-        let idle_ticks = ticks.load(Ordering::Relaxed).saturating_sub(ticks_before_idle);
-        assert!(
-            idle_ticks <= 12,
-            "idle headless loop must block on condvar rather than busy-spin (saw {idle_ticks} ticks in 450 ms)"
-        );
+        assert_idle_loop_runs_one_tick_for_each_wait(&ticks);
 
         let wake_answer = window_wake::ask_window_with(home.root(), Duration::from_secs(2)).expect("ask window");
         assert_eq!(

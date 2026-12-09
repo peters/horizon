@@ -129,6 +129,15 @@ impl Panel {
         }
     }
 
+    /// Whether this panel's conversation view has built and applied the latest
+    /// terminal generation with no throttled or in-flight worker rebuilds.
+    #[must_use]
+    pub fn conversation_is_settled(&self) -> bool {
+        self.content
+            .terminal()
+            .is_some_and(|terminal| self.conversation.is_settled(terminal))
+    }
+
     /// Record a local file path that the person dropped or pasted into this panel.
     ///
     /// Bounded by [`MAX_PANEL_ATTACHED_FILES`]; older entries drop off the front
@@ -486,6 +495,15 @@ impl ConversationSource {
             now.saturating_duration_since(last)
         });
         Some(CONVERSATION_MIN_BUILD_INTERVAL.saturating_sub(elapsed))
+    }
+
+    /// Whether the conversation document reflects `terminal`'s current
+    /// generation with no throttled or in-flight worker rebuilds remaining.
+    #[must_use]
+    pub fn is_settled(&self, terminal: &Terminal) -> bool {
+        self.pending_generation.is_none()
+            && self.last_applied_seq == self.next_request_seq
+            && self.last_submitted_generation == Some(terminal.content_generation())
     }
 
     /// Reset conversation state for a restarted terminal on this panel.

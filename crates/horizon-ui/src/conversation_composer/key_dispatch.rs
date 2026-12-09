@@ -40,7 +40,7 @@ pub(super) fn handle_keyboard_events(
     let panel_state = panel_agent_state(props);
     let draft_empty_for_shortcuts = if matches!(
         panel_state,
-        PanelAgentState::PermissionOpen(_) | PanelAgentState::QuestionOpen(_)
+        PanelAgentState::PermissionOpen(_) | PanelAgentState::OverlayOpen | PanelAgentState::QuestionOpen(_)
     ) {
         state.draft.is_empty_or_whitespace()
     } else {
@@ -175,7 +175,7 @@ fn handle_submit_key(
         ComposerKeyWrite::Write => commit_submit(state, actions),
         ComposerKeyWrite::Refuse => {
             if let Some(err) = panel_state.send_blocked_error() {
-                state.submit_error = Some(err.to_string());
+                state.set_state_submit_error(err.to_string(), panel_state);
             }
         }
         ComposerKeyWrite::NoWrite => {}

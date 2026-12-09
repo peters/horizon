@@ -119,6 +119,12 @@ impl SessionPickup {
         self.asked
     }
 
+    /// Whether a background store read is currently in flight.
+    #[cfg(test)]
+    pub(in crate::app) fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Monotonic version of the cached [`PickupList`] and resolved workspace folders.
     pub(in crate::app) fn version(&self) -> u64 {
         self.version

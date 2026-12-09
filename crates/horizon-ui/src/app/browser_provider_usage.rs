@@ -91,7 +91,8 @@ impl HorizonApp {
 
     /// Claims the agents' usage and catalog requests on the
     /// coordination worker, then starts what they ask for. One claim runs at a
-    /// time, so a slow disk never queues one per tick.
+    /// time, so a slow disk never queues one per tick. A claim that takes
+    /// nothing does not wake the UI; a later frame or tick applies it.
     fn claim_provider_usage(&mut self, queue: &UsageQueue, _ctx: &egui::Context) {
         if self.browser_create_host.provider_usage.claiming {
             return;
@@ -99,8 +100,9 @@ impl HorizonApp {
         self.browser_create_host.provider_usage.claiming = true;
         let claiming = queue.clone();
         let host = manifest::host_instance().to_string();
-        self.browser_create_host.io.then(
+        self.browser_create_host.io.then_if_wake(
             move || claim_usage(&claiming, &host),
+            |claimed| !claimed.is_empty(),
             move |app, requests| {
                 app.browser_create_host.provider_usage.claiming = false;
                 app.dispatch_usage_requests(requests.unwrap_or_default());
@@ -216,8 +218,11 @@ fn claim_usage(queue: &UsageQueue, host: &str) -> Vec<UsageRequest> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use super::*;
     use crate::app::answer_retries::RETRY_INTERVAL;
+    use crate::app::test_support::{test_app, wake_counter};
     use horizon_core::browser::manifest::AgentIdentity;
     use horizon_core::browser::remote::{
         ControlEndpoint, CredentialReference, RemoteAdapterKind, RemoteAuthentication, RemoteSessionLimits,
@@ -556,5 +561,26 @@ mod tests {
             queue.take(identity, &id).expect("result").is_none(),
             "a retry after the request deadline writes nothing"
         );
+    }
+
+    #[test]
+    fn an_empty_provider_usage_claim_does_not_wake_and_a_claim_that_took_a_request_wakes() {
+        let (temp, mut app) = test_app();
+        app.settle_browser_host_io();
+        let (ctx, wakes) = wake_counter();
+        app.browser_create_host.io.wake_with(&ctx);
+        let queue = UsageQueue::new(temp.path().join("usage"));
+
+        app.poll_provider_usage_queue(&queue, &ctx);
+        app.settle_browser_host_io();
+        assert_eq!(wakes.load(Ordering::Relaxed), 0);
+        assert!(!app.browser_create_host.provider_usage.claiming);
+
+        let identity = AgentIdentity::new("horizon:missing-agent", Some(manifest::host_instance()));
+        let _ = queue.enqueue(identity, None).expect("usage request");
+
+        app.poll_provider_usage_queue(&queue, &ctx);
+        app.settle_browser_host_io();
+        assert!(wakes.load(Ordering::Relaxed) >= 1);
     }
 }

@@ -1,5 +1,5 @@
 use std::fmt::Write as _;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::Event;
 use horizon_core::{PanelId, PanelKind};
@@ -8,6 +8,39 @@ use super::{
     HorizonApp, IDLE_CLAUDE_TRANSCRIPT, QUESTION_SINGLE_FIXTURE, VIEWPORT, add_capturing_panel, app_with_flag, frame,
     raw_input, run_app_frame_with_input, wait_for_conversation, wait_for_doc,
 };
+use crate::app::frame_stats::FrameStats;
+
+/// Pump frames until background startup probes (`remote_browser_credentials`,
+/// `named_secrets`, `browser_create_host`, `session_pickup`) have finished and,
+/// when `panel_id` is provided, the panel has a built conversation document
+/// with no throttled or in-flight worker rebuilds remaining (for example after
+/// the initial terminal viewport resize bumps `content_generation`).
+fn wait_for_idle_settled(ctx: &egui::Context, app: &mut HorizonApp, panel_id: Option<PanelId>) {
+    if let Some(id) = panel_id {
+        let _ = wait_for_doc(ctx, app, id);
+    }
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let _ = frame(ctx, app, Vec::new());
+        let conversation_settled = panel_id.is_none_or(|id| {
+            app.board
+                .panel(id)
+                .is_some_and(|panel| panel.conversation().current().is_some() && panel.conversation_is_settled())
+        });
+        let background_settled = !app.remote_browser_credentials.is_busy()
+            && !app.named_secrets.is_busy()
+            && !app.browser_create_host.io.busy()
+            && !app.session_pickup.is_pending();
+        if conversation_settled && background_settled {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for idle startup to settle"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
 
 /// Simulate `window_secs` of idle time by advancing `RawInput::time` to each
 /// scheduled `repaint_delay`, returning `(frame_count, immediate_repaints)`.
@@ -25,6 +58,13 @@ fn count_idle_repaints_over(
         let _ = run_app_frame_with_input(ctx, app, input);
         t += 0.05;
     }
+
+    // Drain any coordination jobs queued during warmup and clear wall-clock
+    // backoff/frame-stats timers so the simulated 10 s window measures
+    // steady-state idle repaints without wall-clock jitter.
+    app.settle_browser_host_io();
+    app.last_panel_output_at = None;
+    app.frame_stats = FrameStats::default();
 
     let window_end = t + window_secs;
     let mut frames = 0usize;
@@ -59,12 +99,18 @@ fn measure_idle_case(
     prepare: impl FnOnce(&tempfile::TempDir, &egui::Context, &mut HorizonApp, PanelId),
 ) -> (usize, usize) {
     let (temp, ctx, mut app) = app_with_flag(flag);
+    // Disable the wall-clock OS window-geometry stabilizer so synthetic idle
+    // frames do not count its 48 ms startup polling as immediate repaints.
+    app.root_viewport_stabilizer = None;
     let (panel_id, _) = add_capturing_panel(&mut app, PanelKind::Claude, transcript, [40.0, 40.0], [760.0, 560.0]);
-    if flag {
-        let _ = wait_for_doc(&ctx, &mut app, panel_id);
-    }
+    let tracked_panel = flag.then_some(panel_id);
+    wait_for_idle_settled(&ctx, &mut app, tracked_panel);
     prepare(&temp, &ctx, &mut app, panel_id);
-    count_idle_repaints_over(&ctx, &mut app, 1.0, 10.0)
+    wait_for_idle_settled(&ctx, &mut app, tracked_panel);
+    // Advance past whatever real wall-clock time egui recorded during setup so
+    // `RawInput::time` never jumps backwards and traps egui animations.
+    let start_time = ctx.input(|i| i.time) + 1.0;
+    count_idle_repaints_over(&ctx, &mut app, start_time, 10.0)
 }
 
 #[test]

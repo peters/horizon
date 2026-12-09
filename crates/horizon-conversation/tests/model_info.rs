@@ -357,6 +357,48 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Terminal,
+        file: "claude-question-ask-open.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-question-ask-after.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-status-overlay.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-model-picker-open.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: None, // Unconfirmed /model picker is open; drops stale banner model to neutral.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-model-picker-expanded.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: None, // Unconfirmed /model picker is open (expanded); stays neutral.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-overlays-dismissed.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
         file: "status-and-premarker.txt",
         kind: AgentKind::Claude,
         origin: FixtureOrigin::SyntheticUnitFixture,

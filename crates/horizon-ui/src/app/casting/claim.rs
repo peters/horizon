@@ -62,6 +62,8 @@ impl CastClaimState {
 impl HorizonApp {
     /// Claims waiting cast requests for this host on the coordination worker,
     /// at most one claim in flight and at most once per [`CAST_REQUEST_POLL`].
+    /// A claim that takes nothing does not wake the UI; a later frame or tick
+    /// applies it.
     pub(super) fn claim_cast_requests(&mut self, root: Option<&Path>) {
         let now = Instant::now();
         if self.casting.claim.claiming
@@ -77,8 +79,9 @@ impl HorizonApp {
         self.casting.claim.claiming = true;
         let claiming = root.map(Path::to_path_buf);
         let board = self.browser_create_host.io.board_fence();
-        self.browser_create_host.io.then(
+        self.browser_create_host.io.then_if_wake(
             move || board.holds().then(|| claim_requests(claiming.as_deref())),
+            |claimed| claimed.as_ref().is_some_and(|claimed| !claimed.is_empty()),
             |app, claimed| app.apply_cast_claim(claimed.flatten()),
         );
     }
@@ -187,12 +190,13 @@ mod tests {
             Session,
             requests::tests::{await_pairing, synthetic_pairing_receiver},
         },
-        test_support::{editor_workspace_state, test_app_with_startup},
+        test_support::{editor_workspace_state, test_app_with_startup, wake_counter},
     };
     use castctl_airplay::CastSession;
     use horizon_core::browser::manifest::cast::{CastOperation, CastOrientation, CastResolution, CastSource};
     use horizon_core::{PanelKind, RuntimeState, StartupDecision};
     use std::os::unix::fs::DirBuilderExt;
+    use std::sync::atomic::Ordering;
 
     fn agent_app() -> (tempfile::TempDir, egui::Context, HorizonApp, String) {
         let state = RuntimeState {
@@ -334,5 +338,27 @@ mod tests {
 
         drop(bridge);
         let _ = peer.join();
+    }
+
+    #[test]
+    fn an_empty_cast_claim_does_not_wake_and_a_claim_that_took_a_request_wakes() {
+        let (_temp, _initial_ctx, mut app, actor) = agent_app();
+        app.settle_browser_host_io();
+        let (ctx, wakes) = wake_counter();
+        app.browser_create_host.io.wake_with(&ctx);
+        let root = tempfile::tempdir().expect("queue root");
+
+        app.drain_cast_requests(&ctx, Some(root.path()));
+        app.settle_browser_host_io();
+        assert_eq!(wakes.load(Ordering::Relaxed), 0);
+        assert!(!app.casting.claim.claiming);
+
+        let identity = manifest::AgentIdentity::new(&actor, Some(manifest::host_instance()));
+        cast::enqueue_at(root.path(), identity, CastOperation::Status, Duration::from_secs(10)).expect("enqueue");
+        app.casting.claim.last_poll = None;
+
+        app.drain_cast_requests(&ctx, Some(root.path()));
+        app.settle_browser_host_io();
+        assert!(wakes.load(Ordering::Relaxed) >= 1);
     }
 }

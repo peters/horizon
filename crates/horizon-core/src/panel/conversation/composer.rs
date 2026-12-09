@@ -34,6 +34,9 @@ pub enum PanelAgentState {
     QuestionOpen(QuestionCardForm),
     /// The agent is waiting on a permission or approval prompt of this exact form.
     PermissionOpen(PermissionPromptForm),
+    /// The agent is showing an interactive menu or dialog of its own UI that
+    /// the conversation view does not model (for example `/model` or `/status`).
+    OverlayOpen,
     /// The agent process has exited.
     Exited,
     /// A full-screen program is using the terminal's alternate screen buffer.
@@ -46,7 +49,7 @@ impl PanelAgentState {
     pub const fn composer_agent_state(self) -> AgentState {
         match self {
             Self::Working => AgentState::Working,
-            Self::QuestionOpen(_) | Self::PermissionOpen(_) => AgentState::Asking,
+            Self::QuestionOpen(_) | Self::PermissionOpen(_) | Self::OverlayOpen => AgentState::Asking,
             Self::WaitingForInput | Self::Exited | Self::AlternateScreen => AgentState::Idle,
         }
     }
@@ -60,6 +63,7 @@ impl PanelAgentState {
             | Self::Working
             | Self::QuestionOpen(_)
             | Self::PermissionOpen(_)
+            | Self::OverlayOpen
             | Self::AlternateScreen => true,
         }
     }
@@ -70,7 +74,7 @@ impl PanelAgentState {
         match self {
             Self::WaitingForInput => true,
             Self::QuestionOpen(form) => form.accepts_free_text(),
-            Self::PermissionOpen(_) | Self::Working | Self::Exited | Self::AlternateScreen => false,
+            Self::PermissionOpen(_) | Self::OverlayOpen | Self::Working | Self::Exited | Self::AlternateScreen => false,
         }
     }
 
@@ -90,9 +94,12 @@ impl PanelAgentState {
     pub const fn allows_slash_popup(self) -> bool {
         match self {
             Self::WaitingForInput => true,
-            Self::Working | Self::QuestionOpen(_) | Self::PermissionOpen(_) | Self::Exited | Self::AlternateScreen => {
-                false
-            }
+            Self::Working
+            | Self::QuestionOpen(_)
+            | Self::PermissionOpen(_)
+            | Self::OverlayOpen
+            | Self::Exited
+            | Self::AlternateScreen => false,
         }
     }
 
@@ -107,9 +114,12 @@ impl PanelAgentState {
     pub const fn allows_model_control(self) -> bool {
         match self {
             Self::WaitingForInput => true,
-            Self::Working | Self::QuestionOpen(_) | Self::PermissionOpen(_) | Self::Exited | Self::AlternateScreen => {
-                false
-            }
+            Self::Working
+            | Self::QuestionOpen(_)
+            | Self::PermissionOpen(_)
+            | Self::OverlayOpen
+            | Self::Exited
+            | Self::AlternateScreen => false,
         }
     }
 
@@ -132,6 +142,7 @@ impl PanelAgentState {
                 PermissionPromptForm::Parsed { .. } => Some(ComposerError::PermissionRequiresChoice),
                 PermissionPromptForm::Unknown => Some(ComposerError::UnknownPromptRequiresTerminal),
             },
+            Self::OverlayOpen => Some(ComposerError::OverlayRequiresTerminal),
         }
     }
 
@@ -145,6 +156,7 @@ impl PanelAgentState {
             Self::PermissionOpen(PermissionPromptForm::Unknown) => {
                 Some("Unrecognized prompt; open Terminal view to respond")
             }
+            Self::OverlayOpen => Some("Agent menu open; open Terminal view to interact"),
             Self::Working => Some("Working…"),
             Self::WaitingForInput | Self::AlternateScreen => None,
         }
@@ -162,6 +174,7 @@ impl PanelAgentState {
                 | QuestionCardForm::Review { .. },
             ) => true,
             Self::PermissionOpen(PermissionPromptForm::Unknown)
+            | Self::OverlayOpen
             | Self::QuestionOpen(QuestionCardForm::Fallback)
             | Self::WaitingForInput
             | Self::Working
@@ -184,6 +197,7 @@ impl PanelAgentState {
                 PermissionPromptForm::Parsed { .. } => "Waiting for permission",
                 PermissionPromptForm::Unknown => "Prompt not recognized",
             },
+            Self::OverlayOpen => "Agent menu active",
             Self::QuestionOpen(form) => match form {
                 QuestionCardForm::SingleSelect { .. } | QuestionCardForm::MultiSelect { .. } => {
                     if form.accepts_free_text() {
@@ -279,6 +293,13 @@ pub const fn plan_composer_messages(
                 None,
             ),
         },
+        PanelAgentState::OverlayOpen => (
+            Some((
+                "The agent shows a menu. Open Terminal view to interact, or press Esc to close.",
+                CardNoticeTone::Body,
+            )),
+            None,
+        ),
         PanelAgentState::QuestionOpen(form) => question_card_messages(form, has_non_whitespace_draft),
         PanelAgentState::Exited => (None, None),
         PanelAgentState::AlternateScreen => (None, Some("Open Terminal view to interact")),
@@ -410,6 +431,9 @@ pub fn derive_agent_state(
         return PanelAgentState::AlternateScreen;
     }
     if let Some(prompt) = active_permission(doc) {
+        if prompt.kind == PermissionPromptKind::AgentOverlay {
+            return PanelAgentState::OverlayOpen;
+        }
         return PanelAgentState::PermissionOpen(PermissionPromptForm::from_prompt(prompt));
     }
     if let Some(question) = active_question(doc) {
@@ -429,17 +453,18 @@ pub fn derive_agent_state(
 pub const fn interrupt_bytes_for_agent(kind: AgentKind, state: PanelAgentState) -> &'static [u8] {
     match state {
         PanelAgentState::Exited | PanelAgentState::AlternateScreen => b"",
-        PanelAgentState::Working | PanelAgentState::QuestionOpen(_) | PanelAgentState::PermissionOpen(_) => {
-            match kind {
-                AgentKind::Claude
-                | AgentKind::Codex
-                | AgentKind::OpenCode
-                | AgentKind::Agy
-                | AgentKind::KiloCode
-                | AgentKind::Pi => b"\x1b",
-                AgentKind::Grok => b"\x03",
-            }
-        }
+        PanelAgentState::Working
+        | PanelAgentState::QuestionOpen(_)
+        | PanelAgentState::PermissionOpen(_)
+        | PanelAgentState::OverlayOpen => match kind {
+            AgentKind::Claude
+            | AgentKind::Codex
+            | AgentKind::OpenCode
+            | AgentKind::Agy
+            | AgentKind::KiloCode
+            | AgentKind::Pi => b"\x1b",
+            AgentKind::Grok => b"\x03",
+        },
         PanelAgentState::WaitingForInput => b"\x03",
     }
 }
@@ -487,6 +512,7 @@ pub fn plan_panel_submit(
             PermissionPromptForm::Parsed { .. } => return Err(ComposerError::PermissionRequiresChoice),
             PermissionPromptForm::Unknown => return Err(ComposerError::UnknownPromptRequiresTerminal),
         },
+        PanelAgentState::OverlayOpen => return Err(ComposerError::OverlayRequiresTerminal),
     };
 
     let mut plan = plan_submit_bytes(text, attachments)?;
@@ -633,6 +659,7 @@ pub fn plan_model_picker_write(
         PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown) => {
             ComposerWriteOutcome::Refused(ComposerError::UnknownPromptRequiresTerminal)
         }
+        PanelAgentState::OverlayOpen => ComposerWriteOutcome::Refused(ComposerError::OverlayRequiresTerminal),
         PanelAgentState::Exited => ComposerWriteOutcome::Refused(ComposerError::AgentExited),
         PanelAgentState::AlternateScreen => ComposerWriteOutcome::Refused(ComposerError::AlternateScreenActive),
     }
@@ -702,6 +729,7 @@ pub fn plan_composer_action_with_prompt(
             },
             PanelAgentState::WaitingForInput
             | PanelAgentState::Working
+            | PanelAgentState::OverlayOpen
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
         },
@@ -713,6 +741,7 @@ pub fn plan_composer_action_with_prompt(
             PanelAgentState::WaitingForInput
             | PanelAgentState::Working
             | PanelAgentState::QuestionOpen(_)
+            | PanelAgentState::OverlayOpen
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
         },
@@ -722,6 +751,7 @@ pub fn plan_composer_action_with_prompt(
                 None => ComposerWriteOutcome::NoWrite,
             },
             PanelAgentState::PermissionOpen(_)
+            | PanelAgentState::OverlayOpen
             | PanelAgentState::WaitingForInput
             | PanelAgentState::Working
             | PanelAgentState::Exited
@@ -733,6 +763,7 @@ pub fn plan_composer_action_with_prompt(
                 None => ComposerWriteOutcome::NoWrite,
             },
             PanelAgentState::PermissionOpen(_)
+            | PanelAgentState::OverlayOpen
             | PanelAgentState::WaitingForInput
             | PanelAgentState::Working
             | PanelAgentState::Exited
@@ -793,6 +824,7 @@ pub const fn validate_remote_raw_bytes(
                 PermissionPromptForm::Parsed { .. } => Err(ComposerError::PermissionRequiresChoice),
                 PermissionPromptForm::Unknown => Err(ComposerError::UnknownPromptRequiresTerminal),
             },
+            PanelAgentState::OverlayOpen => Err(ComposerError::OverlayRequiresTerminal),
         },
     }
 }

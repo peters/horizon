@@ -48,10 +48,7 @@ pub(crate) fn extract_trailing_question(lines: &[String]) -> Option<(usize, RawQ
                 .iter()
                 .any(|l| matches!(trim_spaces(l).chars().next().unwrap_or(' '), '└' | '╰'))
     });
-    let has_other = opts.iter().any(|o| {
-        let lower = o.label.to_lowercase();
-        lower == "type something." || lower == "type something"
-    });
+    let has_other = opts.iter().any(|o| is_other_option_label(&o.label));
     let review = if opts.len() == 2 && opts[0].label == "Submit answers" && opts[1].label == "Cancel" {
         tail.iter().rposition(|l| trim_spaces(l) == "Review your answers")
     } else {
@@ -123,13 +120,13 @@ fn question_start_in_tail(
             let mut cur = e;
             while cur > 0 {
                 let prev = cur - 1;
-                if !tail[prev].is_empty() && parse_tabs(&tail[prev]).is_none() && !is_border(&tail[prev]) {
+                if !tail[prev].is_empty() && !is_question_header_line(&tail[prev]) && !is_border(&tail[prev]) {
                     cur = prev;
                 } else {
                     break;
                 }
             }
-            if !tail[e].is_empty() && parse_tabs(&tail[e]).is_none() && !is_border(&tail[e]) {
+            if !tail[e].is_empty() && !is_question_header_line(&tail[e]) && !is_border(&tail[e]) {
                 cur
             } else {
                 o
@@ -139,7 +136,7 @@ fn question_start_in_tail(
     let anchor = review.unwrap_or_else(|| first_box.unwrap_or(tail.len()).min(question_idx.unwrap_or(tail.len())));
     let before = (0..anchor)
         .rev()
-        .find(|&i| !tail[i].is_empty() && parse_tabs(&tail[i]).is_none() && !is_border(&tail[i]))
+        .find(|&i| !tail[i].is_empty() && !is_question_header_line(&tail[i]) && !is_border(&tail[i]))
         .map_or(0, |i| i + 1);
     tail[before..]
         .iter()
@@ -197,17 +194,20 @@ struct RawOptRow {
     desc: String,
 }
 
-fn parse_strict(slice: &[String]) -> Option<RawQuestionForm> {
+fn parse_strict_header(slice: &[String]) -> (Vec<RawQuestionTab>, usize) {
     let first_idx = slice
         .iter()
         .position(|l| !l.is_empty() && !is_border(l))
         .unwrap_or(slice.len());
-    let tabs = if first_idx < slice.len() {
-        parse_tabs(&slice[first_idx]).unwrap_or_default()
-    } else {
-        Vec::new()
-    };
-    let box_start = if tabs.is_empty() {
+    let tabs = slice
+        .get(first_idx)
+        .and_then(|line| parse_tabs(line))
+        .unwrap_or_default();
+    let has_single_header = tabs.is_empty()
+        && slice
+            .get(first_idx)
+            .is_some_and(|line| parse_single_question_header(line).is_some());
+    let box_start = if tabs.is_empty() && !has_single_header {
         first_idx
     } else {
         slice
@@ -215,6 +215,11 @@ fn parse_strict(slice: &[String]) -> Option<RawQuestionForm> {
             .and_then(|rest| rest.iter().position(|l| !l.is_empty()).map(|rel| first_idx + 1 + rel))
             .unwrap_or(slice.len())
     };
+    (tabs, box_start)
+}
+
+fn parse_strict(slice: &[String]) -> Option<RawQuestionForm> {
+    let (tabs, box_start) = parse_strict_header(slice);
     let (question_text, box_next) = parse_box(slice, box_start)?;
     let footer_idx = slice.iter().rposition(|l| !l.is_empty())?;
     if footer_idx <= box_next {
@@ -273,8 +278,7 @@ fn parse_strict(slice: &[String]) -> Option<RawQuestionForm> {
         .unwrap_or(1);
 
     let other = raw.pop()?;
-    let other_lower = other.label.to_lowercase();
-    if other_lower != "type something." && other_lower != "type something" {
+    if !is_other_option_label(&other.label) {
         return None;
     }
     let box_count = raw.iter().filter(|o| o.has_box).count();
@@ -405,6 +409,24 @@ fn parse_option(line: &str) -> Option<ParsedOption> {
         checked: false,
         label: clamp_utf8(body, ReaderLimits::MAX_TEXT_BYTES).to_owned(),
     })
+}
+
+fn is_other_option_label(label: &str) -> bool {
+    let lower = label.to_lowercase();
+    matches!(
+        lower.as_str(),
+        "type something." | "type something" | "type something else." | "type something else"
+    )
+}
+
+fn parse_single_question_header(line: &str) -> Option<&str> {
+    let topic = trim_spaces(line).strip_prefix("Ask · ")?;
+    let topic = trim_spaces(topic);
+    if topic.is_empty() { None } else { Some(topic) }
+}
+
+fn is_question_header_line(line: &str) -> bool {
+    parse_tabs(line).is_some() || parse_single_question_header(line).is_some()
 }
 
 fn parse_tabs(line: &str) -> Option<Vec<RawQuestionTab>> {

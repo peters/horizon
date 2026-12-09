@@ -210,8 +210,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-38** Ask the agent to run `ls` in a mode that asks for permission.
   Result: a card shows the full command. Press `1`. Result: the command runs.
   Do the task again with **Deny**.
-- **CV-39** In Claude Code, ask for a question with choices. Result: the
-  question card shows the choices. Your answer arrives at the agent.
+- **CV-39** In Claude Code, ask for a question with choices (including the
+  single-question `Ask · <topic>` form with `Type something else`). Result: the
+  topic does not leak into the person bubble, the question card shows clickable
+  options and free-text input, no duplicate bottom reply bar shows, and your
+  answer arrives at the agent.
+- **CV-39g** In Claude Code, open `/model`, expand `More models`, open `/status`,
+  and dismiss each overlay. Result: each open overlay shows a neutral **Agent
+  menu** card with **Open terminal view** (not a permission confirmation card
+  and not inside the person bubble), submitting text while an overlay is open
+  refuses without writing bytes, the refusal clears automatically when the
+  overlay closes, and dismissed overlays leave no unnamed tool-call rows.
 - **CV-39b** For offline composer smoke without signed-in agent accounts, run
   the candidate binary in an isolated desktop with a synthetic agent script on
   `PATH` that enables bracketed paste and logs every received byte with a

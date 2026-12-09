@@ -64,6 +64,8 @@ pub enum ComposerError {
     PermissionRequiresChoice,
     #[error("unrecognized prompt; switch to Terminal view to respond")]
     UnknownPromptRequiresTerminal,
+    #[error("menu open in terminal; open Terminal view to interact")]
+    OverlayRequiresTerminal,
     #[error("terminal state changed before Enter was sent; check the terminal before retrying")]
     SubmitStateChanged,
 }

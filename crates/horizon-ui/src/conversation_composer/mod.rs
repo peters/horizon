@@ -42,7 +42,8 @@ use std::time::Duration;
 use egui::{CornerRadius, Event, FontId, Id, ImeEvent, Margin, Rect, ScrollArea, TextEdit, Ui};
 use horizon_conversation::{
     AgentKind, AgentState, ComposerAction, ComposerDraft, ComposerError, ComposerLimits, ImageAttachmentData,
-    PermissionPrompt, PermissionPromptForm, PromptHistory, Question, QuestionCardForm, model_command_for_agent,
+    PermissionPrompt, PermissionPromptForm, PermissionPromptKind, PromptHistory, Question, QuestionCardForm,
+    model_command_for_agent,
 };
 use horizon_core::{PanelAgentState, plan_composer_messages};
 
@@ -78,6 +79,14 @@ pub struct ComposerWidgetState {
     pub selected_question_option: Option<usize>,
     /// Validation or submit error currently displayed by the widget, if any.
     submit_error: Option<String>,
+    /// Panel state that produced a state-blocking refusal in `submit_error`.
+    /// When the live panel state transitions away from this state, the stale
+    /// refusal clears automatically.
+    submit_error_state: Option<PanelAgentState>,
+    /// Panel state observed on the previous composer frame, used to clear
+    /// stale host-recorded refusals when returning from a blocked state to
+    /// `WaitingForInput`.
+    last_panel_state: Option<PanelAgentState>,
     /// Snapshot of the most recently taken submit draft so the host can
     /// restore both text and attachments if immediate or delayed execution
     /// aborts before the agent receives the complete sequence.
@@ -106,6 +115,8 @@ impl ComposerWidgetState {
             history: PromptHistory::new(),
             selected_question_option: None,
             submit_error: None,
+            submit_error_state: None,
+            last_panel_state: None,
             last_submitted_draft: None,
             ime_composing: false,
             wants_initial_focus: true,
@@ -126,11 +137,36 @@ impl ComposerWidgetState {
     /// Record an inline refusal or submit error message to display in the composer.
     pub fn set_submit_error(&mut self, message: impl Into<String>) {
         self.submit_error = Some(message.into());
+        self.submit_error_state = None;
+    }
+
+    /// Record a state-blocking refusal bound to `panel_state` so it clears
+    /// automatically when the panel leaves that state.
+    pub(super) fn set_state_submit_error(&mut self, message: impl Into<String>, panel_state: PanelAgentState) {
+        self.submit_error = Some(message.into());
+        self.submit_error_state = Some(panel_state);
     }
 
     /// Clear any displayed inline refusal or submit error message.
     pub fn clear_submit_error(&mut self) {
         self.submit_error = None;
+        self.submit_error_state = None;
+    }
+
+    fn sync_panel_state_transition(&mut self, panel_state: PanelAgentState) {
+        if let Some(err_state) = self.submit_error_state
+            && err_state != panel_state
+        {
+            self.clear_submit_error();
+        } else if let Some(prev) = self.last_panel_state
+            && prev != panel_state
+            && !prev.accepts_free_text()
+            && panel_state == PanelAgentState::WaitingForInput
+            && (self.draft.is_empty() || self.draft.validate_submit().is_ok())
+        {
+            self.clear_submit_error();
+        }
+        self.last_panel_state = Some(panel_state);
     }
 
     /// Take the full [`ComposerDraft`] snapshot from the most recent
@@ -339,6 +375,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     }
 
     let panel_state = panel_agent_state(props);
+    state.sync_panel_state_transition(panel_state);
     let slash_blocked = !props.slash_popup_allowed || !panel_state.allows_slash_popup();
     state
         .slash
@@ -394,6 +431,7 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
             state
                 .slash
                 .accept_command(ui.ctx(), text_edit_id, &mut state.draft, cmd);
+            clear_error_if_valid(state);
             ui.memory_mut(|mem| mem.request_focus(text_edit_id));
         }
     }
@@ -576,7 +614,7 @@ fn handle_action_row_clicks(
     }
     if row_result.send_clicked && row_props.enabled {
         if let Some(err) = panel_state.send_blocked_error() {
-            state.submit_error = Some(err.to_string());
+            state.set_state_submit_error(err.to_string(), panel_state);
         } else {
             commit_submit(state, actions);
         }
@@ -610,6 +648,9 @@ fn panel_agent_state(props: &ComposerProps<'_>) -> PanelAgentState {
         return PanelAgentState::AlternateScreen;
     }
     if let Some(prompt) = props.permission_prompt {
+        if prompt.kind == PermissionPromptKind::AgentOverlay {
+            return PanelAgentState::OverlayOpen;
+        }
         return PanelAgentState::PermissionOpen(PermissionPromptForm::from_prompt(prompt));
     }
     match props.agent_state {
@@ -663,7 +704,7 @@ fn commit_submit(state: &mut ComposerWidgetState, actions: &mut Vec<ComposerActi
 
 fn clear_error_if_valid(state: &mut ComposerWidgetState) {
     if state.draft.is_empty() || state.draft.validate_submit().is_ok() {
-        state.submit_error = None;
+        state.clear_submit_error();
     }
 }
 

@@ -64,6 +64,10 @@ impl HorizonApp {
         changed || retried
     }
 
+    /// Claims waiting `sync_simulated_link` requests for this host on `HostIo`,
+    /// at most one claim in flight and at most once per
+    /// [`SYNC_SIM_REQUEST_POLL`]. A claim that takes nothing does not wake the
+    /// UI; a later frame or tick applies it.
     fn claim_sync_sim_requests(&mut self, root: &Path) {
         let now = Instant::now();
         let state = &mut self.sync_sim_claim;
@@ -78,7 +82,7 @@ impl HorizonApp {
         state.claiming = true;
         let root = root.to_path_buf();
         let board = self.browser_create_host.io.board_fence();
-        self.browser_create_host.io.then(
+        self.browser_create_host.io.then_if_wake(
             move || {
                 board.holds().then(|| {
                     sync_sim::claim_at(&root, manifest::host_instance())
@@ -89,6 +93,7 @@ impl HorizonApp {
                         .collect::<Vec<_>>()
                 })
             },
+            |claimed| claimed.as_ref().is_some_and(|claimed| !claimed.is_empty()),
             |app, claimed| {
                 app.sync_sim_claim.claiming = false;
                 let retiring = app.browser_host_retiring();
@@ -210,8 +215,10 @@ impl HorizonApp {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
+
     use super::*;
-    use crate::app::test_support::test_app;
+    use crate::app::test_support::{test_app, wake_counter};
 
     fn make_request(operation: SimulatedLinkOperation) -> sync_sim::Request {
         sync_sim::Request {
@@ -278,5 +285,33 @@ mod tests {
             duration_secs: Some(15),
         }));
         assert_eq!(out_of_bounds.code.as_deref(), Some("duration_out_of_bounds"));
+    }
+
+    #[test]
+    fn an_empty_sync_sim_claim_does_not_wake_and_a_claim_that_took_a_request_wakes() {
+        let (_home, mut app) = test_app();
+        app.settle_browser_host_io();
+        let (ctx, wakes) = wake_counter();
+        app.browser_create_host.io.wake_with(&ctx);
+        let root = tempfile::tempdir().expect("queue root");
+
+        app.drain_sync_simulated_link_requests(root.path());
+        app.settle_browser_host_io();
+        assert_eq!(wakes.load(Ordering::Relaxed), 0);
+        assert!(!app.sync_sim_claim.claiming);
+
+        let identity = manifest::AgentIdentity::new("horizon:agent", Some(manifest::host_instance()));
+        sync_sim::enqueue_at(
+            root.path(),
+            identity,
+            SimulatedLinkOperation::Status,
+            Duration::from_secs(10),
+        )
+        .expect("enqueue");
+        app.sync_sim_claim.last_poll = None;
+
+        app.drain_sync_simulated_link_requests(root.path());
+        app.settle_browser_host_io();
+        assert!(wakes.load(Ordering::Relaxed) >= 1);
     }
 }

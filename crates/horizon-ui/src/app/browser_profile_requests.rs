@@ -83,6 +83,10 @@ impl HorizonApp {
         changed || retried
     }
 
+    /// Claims waiting `browser_profile` requests for this host on `HostIo`, at
+    /// most one claim in flight and at most once per [`PROFILE_REQUEST_POLL`].
+    /// A claim that takes nothing does not wake the UI; a later frame or tick
+    /// applies it.
     fn claim_browser_profile_requests(&mut self, root: Option<&Path>) {
         let now = Instant::now();
         if self.browser_profile_claim.claiming
@@ -97,8 +101,9 @@ impl HorizonApp {
         self.browser_profile_claim.claiming = true;
         let claiming = root.map(Path::to_path_buf);
         let board = self.browser_create_host.io.board_fence();
-        self.browser_create_host.io.then(
+        self.browser_create_host.io.then_if_wake(
             move || board.holds().then(|| claim_requests(claiming.as_deref())),
+            |claimed| claimed.as_ref().is_some_and(|claimed| !claimed.is_empty()),
             |app, claimed| app.apply_browser_profile_claim(claimed.flatten()),
         );
     }
@@ -260,5 +265,43 @@ fn complete_profile_request(
     match root {
         Some(root) => profile::complete_at(root, request, outcome),
         None => profile::complete(request, outcome),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::Ordering;
+
+    use horizon_core::browser::manifest::profile::BrowserProfileOperation;
+
+    use super::*;
+    use crate::app::test_support::{test_app, wake_counter};
+
+    #[test]
+    fn an_empty_browser_profile_claim_does_not_wake_and_a_claim_that_took_a_request_wakes() {
+        let (_home, mut app) = test_app();
+        app.settle_browser_host_io();
+        let (ctx, wakes) = wake_counter();
+        app.browser_create_host.io.wake_with(&ctx);
+        let root = tempfile::tempdir().expect("queue root");
+
+        app.drain_browser_profile_requests(Some(root.path()));
+        app.settle_browser_host_io();
+        assert_eq!(wakes.load(Ordering::Relaxed), 0);
+        assert!(!app.browser_profile_claim.claiming);
+
+        let identity = manifest::AgentIdentity::new("horizon:agent", Some(manifest::host_instance()));
+        profile::enqueue_at(
+            root.path(),
+            identity,
+            BrowserProfileOperation::List,
+            Duration::from_secs(10),
+        )
+        .expect("enqueue");
+        app.browser_profile_claim.last_poll = None;
+
+        app.drain_browser_profile_requests(Some(root.path()));
+        app.settle_browser_host_io();
+        assert!(wakes.load(Ordering::Relaxed) >= 1);
     }
 }
