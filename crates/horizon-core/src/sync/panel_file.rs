@@ -6,10 +6,12 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::panel_file_refuse::refused_below_home;
+use super::panel_file_worker::{PendingPanelFileOpens, ReadyPanelFileOpen};
 use super::panel_upload::{
     PanelUploads, UploadKeeper, UploadLimits, UploadRoots, UploadScope, node_folder, open_directory, panel_folder,
     preview_location, upload_root,
 };
+use crate::terminal::{SyncTerminalHandle, SyncWakeFn};
 use horizon_sync_protocol::{
     MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, PanelFileChunk, PanelFileChunkAck, PanelFileDiscard,
     PanelFileDiscardReply, PanelFileOutcome, PanelFileRequest, PanelFileUploadReply,
@@ -140,6 +142,7 @@ impl OpenPanelFile {
 pub(crate) struct PanelFileNodeService {
     policy: PanelFilePolicy,
     active: HashMap<u64, OpenPanelFile>,
+    pending_opens: PendingPanelFileOpens,
     uploads: PanelUploads,
     keeper: UploadKeeper,
     idle_timeout: Duration,
@@ -156,6 +159,7 @@ impl PanelFileNodeService {
         Self {
             policy,
             active: HashMap::new(),
+            pending_opens: PendingPanelFileOpens::default(),
             uploads: PanelUploads::default(),
             keeper: UploadKeeper::default(),
             idle_timeout: DEFAULT_NODE_FILE_IDLE_TIMEOUT,
@@ -164,7 +168,70 @@ impl PanelFileNodeService {
 
     pub(crate) fn clear(&mut self) {
         self.active.clear();
+        self.pending_opens.clear();
         self.uploads.clear();
+    }
+
+    pub(crate) fn has_pending_opens(&self) -> bool {
+        !self.pending_opens.is_empty()
+    }
+
+    pub(crate) fn next_open_deadline(&self) -> Option<Instant> {
+        self.pending_opens.next_deadline()
+    }
+
+    /// Submit a panel-file fetch or preview request to a bounded worker thread so scrollback
+    /// scanning and filesystem checks do not block the publisher session loop.
+    ///
+    /// Returns `Some(chunk)` immediately when the setting is off, the request cannot be accepted,
+    /// or no worker is needed.
+    pub(crate) fn submit_open(
+        &mut self,
+        req: PanelFileRequest,
+        allow_enabled: bool,
+        scoped: bool,
+        terminal: Option<SyncTerminalHandle>,
+        cwd: Option<PathBuf>,
+        wake: SyncWakeFn,
+    ) -> Option<PanelFileChunk> {
+        self.sweep_expired(Instant::now());
+        if !allow_enabled {
+            return Some(log_and_disabled(&req));
+        }
+        if self.active.len() + self.pending_opens.len() >= MAX_NODE_ACTIVE_FILE_TRANSFERS {
+            return Some(log_and_refuse(&req, "too_many_transfers"));
+        }
+        if self.active.contains_key(&req.request_id) || self.pending_opens.contains_request_id(req.request_id) {
+            return Some(log_and_refuse(&req, "duplicate_request_id"));
+        }
+        let Some(terminal) = terminal else {
+            return Some(log_and_refuse(&req, "path_not_in_panel_output"));
+        };
+        if scoped && cwd.is_none() {
+            return Some(log_and_refuse(&req, "path_not_in_panel_output"));
+        }
+        let scoped_cwd = scoped.then_some(cwd).flatten();
+        self.pending_opens
+            .submit(self.policy.clone(), req, terminal, scoped_cwd, wake)
+    }
+
+    /// Drain completed or timed-out off-thread panel-file open results and register any
+    /// multi-chunk handles for subsequent `PanelFileChunkAck` streaming.
+    pub(crate) fn take_ready_opens(&mut self, now: Instant) -> Vec<PanelFileChunk> {
+        let ready = self.pending_opens.take_ready(now);
+        let mut chunks = Vec::with_capacity(ready.len());
+        for ReadyPanelFileOpen {
+            request_id,
+            chunk,
+            open,
+        } in ready
+        {
+            if let Some(open) = open {
+                self.active.insert(request_id, open);
+            }
+            chunks.push(chunk);
+        }
+        chunks
     }
 
     pub(crate) fn sweep_expired(&mut self, now: Instant) {
@@ -174,6 +241,7 @@ impl PanelFileNodeService {
             .retain(|_, transfer| now.saturating_duration_since(transfer.last_activity) < timeout);
     }
 
+    #[cfg(test)]
     pub(crate) fn handle_request(
         &mut self,
         req: &PanelFileRequest,
@@ -221,6 +289,7 @@ impl PanelFileNodeService {
             .keep(root, &node, self.policy.home_dir.as_deref(), &live, now, &limits);
     }
 
+    #[cfg(test)]
     pub(super) fn request(
         &mut self,
         req: &PanelFileRequest,
@@ -264,7 +333,7 @@ impl PanelFileNodeService {
     }
 }
 
-fn open_validated_panel_file(
+pub(super) fn open_validated_panel_file(
     policy: &PanelFilePolicy,
     req: &PanelFileRequest,
     panel_has_path: bool,
@@ -462,7 +531,7 @@ fn disabled_response(node_id: &str, panel_id: &str, request_id: u64) -> PanelFil
     panel_file_terminal_chunk(node_id, panel_id, request_id, PanelFileOutcome::Disabled, "")
 }
 
-fn log_and_refuse(req: &PanelFileRequest, reason: &'static str) -> PanelFileChunk {
+pub(super) fn log_and_refuse(req: &PanelFileRequest, reason: &'static str) -> PanelFileChunk {
     tracing::info!(
         node_id = %req.node_id,
         panel_id = %req.panel_id,

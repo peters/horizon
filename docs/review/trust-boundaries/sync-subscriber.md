@@ -353,7 +353,9 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   terminal to the UI job (`crates/horizon-ui/src/app/sync/file_open.rs`) and
   starts no local program with that text. A `file://` link ends there with a
   notice. For a path, the job calls `request_panel_file` with the text that
-  the panel shows; one fetch runs at a time. The file is untrusted. The
+  the panel shows; one fetch runs at a time. Dropping a cancelled
+  `PanelFileFetchHandle` clears the subscriber's local in-flight state at once
+  so a follow-up click is not blocked as `Busy`. The file is untrusted. The
   subscriber accepts only an allowed type whose signature agrees with the
   first bytes, and at most `MAX_PANEL_FILE_BYTES` (`20 MiB`). The worker
   thread `sync-file-preview` writes the bytes to a new file in a private

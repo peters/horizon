@@ -558,8 +558,8 @@ impl SessionCtx<'_> {
                             true
                         }
                         Some(EnvelopePayload::ClientInput(inp)) => self.handle_client_input(inp),
-                        Some(EnvelopePayload::PanelFileRequest(req)) => self.handle_panel_file_request(&req, false),
-                        Some(EnvelopePayload::PanelFilePreview(req)) => self.handle_panel_file_request(&req, true),
+                        Some(EnvelopePayload::PanelFileRequest(req)) => self.handle_panel_file_request(req, false),
+                        Some(EnvelopePayload::PanelFilePreview(req)) => self.handle_panel_file_request(req, true),
                         Some(EnvelopePayload::PanelFileUpload(chunk)) => self.handle_panel_upload(&chunk),
                         Some(EnvelopePayload::PanelFileDiscard(req)) => self.handle_panel_discard(&req),
                         Some(EnvelopePayload::PanelFileChunkAck(ack)) => self.handle_panel_file_chunk_ack(&ack),
@@ -733,23 +733,31 @@ impl SessionCtx<'_> {
         }
     }
 
-    fn handle_panel_file_request(&mut self, req: &PanelFileRequest, scoped: bool) -> bool {
+    fn handle_panel_file_request(&mut self, req: PanelFileRequest, scoped: bool) -> bool {
         if req.node_id != self.cfg.node_id {
             return true;
         }
         let allow_enabled = self.slot.allow_panel_file_fetch();
         let registration = allow_enabled.then(|| self.file_panel(&req.panel_id)).flatten();
-        let panel_has_path = registration.as_ref().is_some_and(|p| {
-            (!scoped || p.file_working_dir.is_some())
-                && p.terminal.as_ref().is_some_and(|t| t.contains_output_text(&req.path))
-        });
-        let cwd = registration.as_ref().and_then(|p| p.file_working_dir.as_deref());
-        let chunk = if scoped {
-            self.rt.panel_files.request(req, allow_enabled, panel_has_path, cwd)
-        } else {
-            self.rt.panel_files.handle_request(req, allow_enabled, panel_has_path)
-        };
-        send_payload(self.ws, EnvelopePayload::PanelFileChunk(chunk)).is_ok()
+        let terminal = registration.as_ref().and_then(|p| p.terminal.clone());
+        let cwd = registration.and_then(|p| p.file_working_dir);
+        if let Some(chunk) =
+            self.rt
+                .panel_files
+                .submit_open(req, allow_enabled, scoped, terminal, cwd, Arc::clone(self.sync_wake))
+        {
+            return send_payload(self.ws, EnvelopePayload::PanelFileChunk(chunk)).is_ok();
+        }
+        true
+    }
+
+    fn flush_panel_file_opens(&mut self) -> bool {
+        for chunk in self.rt.panel_files.take_ready_opens(Instant::now()) {
+            if send_payload(self.ws, EnvelopePayload::PanelFileChunk(chunk)).is_err() {
+                return false;
+            }
+        }
+        true
     }
 
     fn file_panel(&self, id: &str) -> Option<super::SyncPanelRegistration> {

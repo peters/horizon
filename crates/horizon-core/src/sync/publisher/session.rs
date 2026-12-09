@@ -59,7 +59,10 @@ pub(super) fn run_session(
             ctx.rt.flush_pending_prompt_submits(now, cat.as_ref());
         }
         ctx.rt.panel_files.sweep_expired(now);
-        if !ctx.flush_folder_list_replies() || !flush_repo_clone_outputs(&mut ctx) || !ctx.flush_board_action_results()
+        if !ctx.flush_panel_file_opens()
+            || !ctx.flush_folder_list_replies()
+            || !flush_repo_clone_outputs(&mut ctx)
+            || !ctx.flush_board_action_results()
         {
             break;
         }
@@ -112,11 +115,15 @@ fn next_poll_timeout(
     if let Some(due) = ctx.rt.held_inputs.next_wake() {
         wait = wait.min(due.saturating_duration_since(now));
     }
+    if let Some(due) = ctx.rt.panel_files.next_open_deadline() {
+        wait = wait.min(due.saturating_duration_since(now));
+    }
     if let Some(due) = ctx.rt.repo_clones.next_wake(now) {
         wait = wait.min(due.saturating_duration_since(now));
     }
     if ctx.rt.browser_exporter.has_active_watchers()
         || ctx.rt.device_exporter.has_active_watchers()
+        || ctx.rt.panel_files.has_pending_opens()
         || ctx.rt.folder_lists.has_in_flight()
         || ctx.rt.repo_clones.has_active_work()
     {
