@@ -1,6 +1,6 @@
 use crate::repo_clone::{
-    CloneSource, CloneTransport, CloneUrl, MAX_OWNER_LEN, MAX_REPO_LEN, MAX_SOURCE_INPUT_LEN, parse_clone_source,
-    parse_clone_source_with_shorthand,
+    CloneSource, CloneTransport, CloneUrl, MAX_HOST_LEN, MAX_OWNER_LEN, MAX_REPO_LEN, MAX_SOURCE_INPUT_LEN,
+    parse_clone_source, parse_clone_source_with_shorthand,
 };
 
 #[test]
@@ -180,4 +180,22 @@ fn same_repository_ignores_case_and_transport() {
     assert!(https.same_repository(&ssh));
     assert!(https.same_repository(&other_case));
     assert_eq!(ssh.url, CloneUrl::Ssh("git@github.com:Acme/Parking-Web.git".to_owned()));
+}
+
+#[test]
+fn protocol_wire_bounds_cover_core_source_bounds() {
+    const {
+        assert!(horizon_sync_protocol::MAX_REPO_OWNER_LEN >= MAX_OWNER_LEN);
+        assert!(horizon_sync_protocol::MAX_REPO_NAME_LEN >= MAX_REPO_LEN);
+        assert!(horizon_sync_protocol::MAX_REPO_HOST_LEN >= MAX_HOST_LEN);
+        assert!(horizon_sync_protocol::MAX_REPO_SOURCE_INPUT_BYTES >= MAX_SOURCE_INPUT_LEN);
+    }
+
+    let max_owner = "a".repeat(MAX_OWNER_LEN);
+    let max_repo = "b".repeat(MAX_REPO_LEN);
+    let source =
+        CloneSource::from_parts("git.example.org", &max_owner, &max_repo, CloneTransport::Https).expect("max source");
+    horizon_sync_protocol::validate_repo_host(&source.host, "host").expect("wire accepts core host");
+    horizon_sync_protocol::validate_repo_name_with_owner(&source.owner_repo(), "name_with_owner")
+        .expect("wire accepts core owner/repo");
 }

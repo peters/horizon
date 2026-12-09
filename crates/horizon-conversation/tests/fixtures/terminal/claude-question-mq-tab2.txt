@@ -1,0 +1,40 @@
+\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[39m
+\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku\x1b[39m \x1b[38;2;153;153;153m5.5\x1b[39m \x1b[38;2;153;153;153mwith\x1b[39m \x1b[38;2;153;153;153mmedium\x1b[39m \x1b[38;2;153;153;153meffort\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mClaude\x1b[39m \x1b[38;2;153;153;153mUltra\x1b[39m
+\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m/workspace/tide-pool\x1b[39m
+
+\x1b[38;2;255;193;7m⚠\x1b[39m \x1b[38;2;255;193;7m5\x1b[39m \x1b[38;2;255;193;7mMCP\x1b[39m \x1b[38;2;255;193;7mservers\x1b[39m \x1b[38;2;255;193;7mneed\x1b[39m \x1b[38;2;255;193;7mauthentication\x1b[38;2;153;153;153m ·\x1b[39m \x1b[38;2;153;153;153mrun\x1b[39m \x1b[38;2;153;153;153m/mcp\x1b[39m
+
+  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with \x1b[38;2;177;185;249m/model\x1b[39m.
+  \x1b[38;2;153;153;153m1\x1b[39m \x1b[38;2;153;153;153mmore\x1b[39m \x1b[38;2;153;153;153mnotice\x1b[39m \x1b[38;2;153;153;153mhidden\x1b[39m \x1b[38;2;153;153;153m(ctrl+o\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mexpand)\x1b[39m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mGive a 2-item numbered list of tide-pool tips: 1) Look gently, 2) Replace rocks. Keep it very short.\x1b[39m
+
+\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m 1. \x1b[1mLook\x1b[0m \x1b[1mgently.\x1b[0m Move slowly, crouch low, and watch without touching. Many animals are small and hide in plain sight.
+  2. \x1b[1mReplace\x1b[0m \x1b[1mrocks.\x1b[0m Turn stones over carefully, then set them back exactly as you found them, since creatures live on the underside.
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCooked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m5:29\x1b[39m \x1b[38;2;153;153;153mAM\x1b[39m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m \x1b[49m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mKept model as \x1b[38;2;177;185;249mHaiku\x1b[39m \x1b[38;2;177;185;249m5.5\x1b[39m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mCall AskUserQuestion once with TWO single-select questions: (1) header Tide time, question Preferred tide?, options Morning and Evening; (2) header \x1b[39m
+  \x1b[38;2;255;255;255mWeather, question Sky?, options Clear and Foggy. After I submit, state m\x1b[39m
+
+\x1b[49m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  \x1b[1mAsk\x1b[0m  Tide time ✔  \x1b[1;7m Weather \x1b[0m  Submit
+
+  Sky?
+  \x1b[38;2;177;185;249m❯\x1b[39m \x1b[38;2;153;153;153m1.\x1b[39m \x1b[38;2;177;185;249mClear\x1b[39m
+       \x1b[38;2;153;153;153mClear\x1b[39m \x1b[38;2;153;153;153mskies for the tide pool visit.\x1b[39m
+    \x1b[38;2;153;153;153m2.\x1b[39m Foggy
+       \x1b[38;2;153;153;153mFoggy\x1b[39m \x1b[38;2;153;153;153mconditions for\x1b[39m \x1b[38;2;153;153;153mthe tide pool visit.\x1b[39m
+    \x1b[38;2;153;153;153m3.\x1b[39m \x1b[38;2;153;153;153mType\x1b[39m \x1b[38;2;153;153;153msomething\x1b[39m \x1b[38;2;153;153;153melse\x1b[39m
+
+  \x1b[38;2;153;153;153m↑/↓\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mnavigate\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153m←/→\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mswitch\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mEnter\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mselect\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mEsc\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mcancel\x1b[39m
+
+
+
+
+
+
+

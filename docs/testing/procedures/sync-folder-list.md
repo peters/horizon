@@ -18,10 +18,11 @@ enforce role, capability, routing, rate, timeout, and home-confinement rules.
 
 ## 2. Applicability
 
-- Candidate: a source build of the `horizon-sync-protocol`, `horizon-hub`, and
-  `horizon-core` crates.
+- Candidate: a source build of the `horizon-sync-protocol`, `horizon-hub`,
+  `horizon-core`, and `horizon-ui` crates.
 - Platforms: Linux and macOS.
-- This procedure does not test: away-device folder picker UI controls.
+- Interactive away-device picker UI checks live in task `NWP-16` of
+  [the new workspace picker procedure](new-workspace-picker.md).
 
 ## 3. Equipment and preconditions
 
@@ -82,10 +83,36 @@ enforce role, capability, routing, rate, timeout, and home-confinement rules.
    at most 12 deduplicated existing directories inside the home folder on
    empty-path requests only, and runs on a worker thread off the publisher loop.
 
+### 5.4 `FLIST-04`: Away subscriber client state, validation, and hub round trip
+
+1. Run the away client unit tests:
+
+   ```bash
+   cargo nextest run -p horizon-core --lib folder_list_client
+   ```
+
+   Result: All `folder_list_client` tests pass. The client matches replies by
+   `node_id` and `request_id`, invokes the wake callback, supersedes an older
+   request for the same consumer, enforces the `5` s time limit, resolves open
+   handles to `HomeOffline` on disconnect, bounds in-flight requests to `4`,
+   frees slots when handles drop, and rejects malformed replies with `Invalid`.
+
+2. Run the away client integration tests with the real hub and publisher:
+
+   ```bash
+   cargo nextest run -p horizon-core --test sync_folder_list_client
+   ```
+
+   Result: All tests pass. A **Full access** away subscriber lists the home
+   folder, hidden folders, and a subfolder, gets `NotFound`, `NotADirectory`,
+   and `Denied` for missing, file, and outside paths, supersedes a rapid
+   request cleanly, returns `HomeTooOld` without a wire frame when a hub omits
+   `folder-list-v1`, and a **View & approve** subscriber gets `RoleDenied`.
+
 ## 6. Pass criteria
 
 - Every command in Section 5 exits with status `0`.
-- Requirements `SYNC-88` and `SYNC-89` pass.
+- Requirements `SYNC-88`, `SYNC-89`, and `SYNC-138` pass.
 
 ## 7. Cleanup
 

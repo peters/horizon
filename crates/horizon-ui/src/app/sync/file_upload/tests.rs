@@ -7,13 +7,16 @@ use horizon_core::sync::{
     SyncPanelKind, SyncPanelSummary, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
 };
 
+use super::card::TYPE_ORIGINAL_PATH;
 use super::{
-    CARD_GRACE, EndedDrop, FileRow, HOME_OFFLINE, MAX_FILES_PER_DROP, NOTHING_SENT, ONE_FILE_REFUSED, PATHS_TYPED,
-    RowState, SENDING_STOPPED, TOO_MANY_FILES, Tone, UploadJob, failure_message, terminal_payload,
+    CARD_GRACE, EndedDrop, FileRow, HOME_OFFLINE, MAX_FILES_PER_DROP, NOTHING_SENT, ONE_FILE_REFUSED,
+    OriginalPastedPath, PATHS_TYPED, RowState, SENDING_STOPPED, TOO_MANY_FILES, Tone, UploadJob, failure_message,
+    terminal_payload,
 };
 use crate::app::HorizonApp;
 use crate::app::sync::prompt::VIEW_AND_APPROVE_NOTICE;
 use crate::app::test_support::{dropped_file, test_app};
+use crate::pasted_path_check::PastedTextKind;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nsynthetic image";
 
@@ -127,6 +130,7 @@ fn job(app: &HorizonApp, panel: PanelId, names: &[(&str, u64)]) -> UploadJob {
         files,
         sending: None,
         saved: Vec::new(),
+        original_paste: None,
         since: Instant::now(),
     }
 }
@@ -446,4 +450,266 @@ fn sync_file_drop_card_says_the_result_and_closes_on_a_click() {
     let texts = draw_cards(&mut app, &ctx, mirror, 700.0, Some(Pos2::new(700.0, 480.0)));
     assert_eq!(card(&app), None);
     assert!(texts.is_empty(), "{texts:?}");
+}
+
+/// Draw the cards and return the center position of the first text shape containing `needle`.
+fn find_card_text_center(
+    app: &mut HorizonApp,
+    ctx: &Context,
+    panel: PanelId,
+    width: f32,
+    needle: &str,
+) -> Option<Pos2> {
+    let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1_280.0, 820.0));
+    app.panel_screen_rects.insert(
+        panel,
+        Rect::from_min_size(Pos2::new(100.0, 100.0), Vec2::new(width, 500.0)),
+    );
+    let mut frame = || {
+        let mut out = ctx.run_ui(
+            RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ui| app.render_mirror_upload_cards(ui.ctx()),
+        );
+        out.textures_delta.clear();
+        out.shapes.iter().find_map(|clipped| match &clipped.shape {
+            Shape::Text(text) if text.galley.text().contains(needle) => Some(text.visual_bounding_rect().center()),
+            _ => None,
+        })
+    };
+    let _ = frame();
+    frame()
+}
+
+/// Poll the pasted-path checker until all pending checks settle.
+fn drain_pasted_path_checks(app: &mut HorizonApp, ctx: &Context, panel: PanelId) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.pasted_path_checker.has_pending_for(panel) {
+        assert!(Instant::now() < deadline, "pasted path check did not finish");
+        app.apply_pasted_path_checks_at(ctx, Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app.apply_pasted_path_checks_at(ctx, Instant::now());
+}
+
+#[test]
+fn sync_pasted_path_local_panel_pastes_immediately_without_starting_worker() {
+    let (tmp, mut app) = test_app();
+    let ctx = Context::default();
+    let image = tmp.path().join("local-shot.png");
+    std::fs::write(&image, PNG).expect("image");
+
+    let ws_id = app.board.create_workspace("Local");
+    let (term, _handle) = horizon_core::Terminal::spawn_synced_mirror(24, 80, 100);
+    let panel = horizon_core::Panel::from_content(
+        PanelId(90),
+        ws_id,
+        horizon_core::PanelKind::Shell,
+        horizon_core::PanelContent::Terminal(term),
+    );
+    app.board.panels.push(panel);
+
+    assert!(!app.panel_routes_pasted_local_paths(PanelId(90)));
+    app.route_or_paste_text(
+        &ctx,
+        PanelId(90),
+        egui::ViewportId::ROOT,
+        PastedTextKind::NativeText,
+        &image.display().to_string(),
+    );
+    assert!(
+        !app.pasted_path_checker.worker_spawned(),
+        "local panels must not start the pasted-path worker"
+    );
+    assert!(app.sync.file_uploads.jobs.is_empty());
+    assert!(app.ssh_upload_flow.is_none());
+}
+
+#[test]
+fn sync_pasted_path_mirror_panel_starts_upload_for_file_and_types_text_for_missing() {
+    let (tmp, mut app) = test_app();
+    let ctx = Context::default();
+    app.sync.pub_sub.1 = Some(stub_subscriber(&tmp, SyncDeviceRole::Full));
+    let mirror = mirror_agent_panel(&mut app, "studio");
+    let image = tmp.path().join("shot with spaces.png");
+    std::fs::write(&image, PNG).expect("image");
+    let missing = tmp.path().join("does-not-exist.png");
+
+    // Existing regular file on a mirrored panel routes to the upload flow and types nothing local.
+    let existing_text = image.display().to_string();
+    app.route_or_paste_text(
+        &ctx,
+        mirror,
+        egui::ViewportId::ROOT,
+        PastedTextKind::TerminalEventPaste,
+        &existing_text,
+    );
+    assert!(app.pasted_path_checker.has_pending_for(mirror));
+    drain_pasted_path_checks(&mut app, &ctx, mirror);
+    assert_eq!(card(&app), Some((NOTHING_SENT, HOME_OFFLINE)));
+    assert_eq!(app.sync.test_input_record_count(), 0, "local path must not be typed");
+    assert_eq!(
+        app.sync
+            .file_uploads
+            .ended
+            .as_ref()
+            .and_then(|ended| ended.original_paste.as_ref())
+            .map(|orig| orig.text.as_str()),
+        Some(existing_text.as_str())
+    );
+
+    // Missing path falls back to typing the original text into the mirror panel.
+    let missing_text = missing.display().to_string();
+    app.route_or_paste_text(
+        &ctx,
+        mirror,
+        egui::ViewportId::ROOT,
+        PastedTextKind::PrimarySelection,
+        &missing_text,
+    );
+    drain_pasted_path_checks(&mut app, &ctx, mirror);
+    assert_eq!(
+        app.sync.test_input_record_count(),
+        1,
+        "missing local path must fall back to pasting text"
+    );
+}
+
+#[test]
+fn sync_pasted_path_view_and_approve_mirror_keeps_refusal_notice() {
+    let (tmp, mut app) = test_app();
+    let ctx = Context::default();
+    app.sync.pub_sub.1 = Some(stub_subscriber(&tmp, SyncDeviceRole::ViewAndApprove));
+    let mirror = mirror_agent_panel(&mut app, "studio");
+    let image = tmp.path().join("shot.png");
+    std::fs::write(&image, PNG).expect("image");
+
+    app.route_or_paste_text(
+        &ctx,
+        mirror,
+        egui::ViewportId::ROOT,
+        PastedTextKind::NativeText,
+        &image.display().to_string(),
+    );
+    assert_eq!(notice(&app), Some(VIEW_AND_APPROVE_NOTICE));
+    assert!(!app.pasted_path_checker.worker_spawned());
+    assert!(app.sync.file_uploads.jobs.is_empty());
+    assert_eq!(app.sync.test_input_record_count(), 0);
+}
+
+#[test]
+fn sync_pasted_path_ssh_panel_types_the_text_and_starts_no_upload() {
+    let (tmp, mut app) = test_app();
+    let ctx = Context::default();
+    let image = tmp.path().join("upload.png");
+    std::fs::write(&image, PNG).expect("image");
+
+    let ws_id = app.board.create_workspace("Remote");
+    let (term, _handle) = horizon_core::Terminal::spawn_synced_mirror(24, 80, 100);
+    let mut panel = horizon_core::Panel::from_content(
+        PanelId(91),
+        ws_id,
+        horizon_core::PanelKind::Ssh,
+        horizon_core::PanelContent::Terminal(term),
+    );
+    panel.ssh_connection = Some(horizon_core::SshConnection {
+        host: "example-host".into(),
+        ..Default::default()
+    });
+    app.board.panels.push(panel);
+
+    assert!(!app.panel_routes_pasted_local_paths(PanelId(91)));
+    app.route_or_paste_text(
+        &ctx,
+        PanelId(91),
+        egui::ViewportId::ROOT,
+        PastedTextKind::TerminalEventPaste,
+        &image.display().to_string(),
+    );
+    assert!(
+        !app.pasted_path_checker.has_pending_for(PanelId(91)),
+        "an SSH panel starts no file check for pasted text"
+    );
+    assert!(
+        app.ssh_upload_flow.is_none(),
+        "a path pasted into an SSH panel is often a remote path, so no upload dialog opens"
+    );
+}
+
+#[test]
+fn sync_pasted_path_card_button_cancels_upload_and_types_original_path_only_for_pasted_drops() {
+    let (tmp, mut app) = test_app();
+    let ctx = Context::default();
+    app.sync.pub_sub.1 = Some(stub_subscriber(&tmp, SyncDeviceRole::Full));
+    let mirror = mirror_agent_panel(&mut app, "studio");
+
+    // Drag-and-drop job has no "Type the original path" button.
+    let drag_job = job(&app, mirror, &[("/tmp/board.png", 1_200_000)]);
+    app.sync.file_uploads.jobs.push_back(drag_job);
+    let drag_texts = draw_cards(&mut app, &ctx, mirror, 700.0, None);
+    assert!(
+        !shows(&drag_texts, TYPE_ORIGINAL_PATH),
+        "drag-and-drop card must not show the button: {drag_texts:?}"
+    );
+    app.sync.file_uploads.jobs.clear();
+
+    // Pasted-path job shows the button while sending; clicking it cancels the upload and types the original path.
+    let mut pasted_job = job(&app, mirror, &[("/tmp/board.png", 1_200_000)]);
+    pasted_job.original_paste = Some(OriginalPastedPath {
+        text: "/tmp/board.png".into(),
+        kind: PastedTextKind::TerminalEventPaste,
+    });
+    app.sync.file_uploads.jobs.push_back(pasted_job);
+
+    let button_pos = find_card_text_center(&mut app, &ctx, mirror, 700.0, TYPE_ORIGINAL_PATH)
+        .expect("pasted-path sending card must render the button");
+    let _ = draw_cards(&mut app, &ctx, mirror, 700.0, Some(button_pos));
+    assert!(
+        app.sync.file_uploads.jobs.is_empty(),
+        "clicking button cancels active upload"
+    );
+    assert_eq!(app.sync.test_input_record_count(), 1, "original path was typed");
+}
+
+#[test]
+fn sync_pasted_path_card_button_on_failed_drop_types_original_path_and_hides_when_done() {
+    let (tmp, mut app) = test_app();
+    let ctx = Context::default();
+    app.sync.pub_sub.1 = Some(stub_subscriber(&tmp, SyncDeviceRole::Full));
+    let mirror = mirror_agent_panel(&mut app, "studio");
+
+    // Completed drop (paths already typed): button must not be shown even if job started from pasted path.
+    let mut done_job = job(&app, mirror, &[("/tmp/board.png", 1_200_000)]);
+    done_job.original_paste = Some(OriginalPastedPath {
+        text: "/tmp/board.png".into(),
+        kind: PastedTextKind::TerminalEventPaste,
+    });
+    done_job
+        .saved
+        .push("/home/user/.cache/horizon/panel-files/a.png".into());
+    app.sync.file_uploads.ended = Some(EndedDrop::done(&done_job));
+    let done_texts = draw_cards(&mut app, &ctx, mirror, 700.0, None);
+    assert!(
+        !shows(&done_texts, TYPE_ORIGINAL_PATH),
+        "done card must hide the button after home paths were typed: {done_texts:?}"
+    );
+
+    // Failed drop from pasted path shows the button and types the original path on click.
+    let mut failed_job = job(&app, mirror, &[("/tmp/notes.txt", 128)]);
+    failed_job.original_paste = Some(OriginalPastedPath {
+        text: "/tmp/notes.txt".into(),
+        kind: PastedTextKind::NativeText,
+    });
+    app.sync.file_uploads.ended = Some(EndedDrop::stopped(
+        failed_job,
+        0,
+        &PanelFileUploadError::UnsupportedType,
+    ));
+    let button_pos = find_card_text_center(&mut app, &ctx, mirror, 700.0, TYPE_ORIGINAL_PATH)
+        .expect("failed pasted-path card must render the button");
+    let _ = draw_cards(&mut app, &ctx, mirror, 700.0, Some(button_pos));
+    assert_eq!(card(&app), None, "clicking button closes the failed card");
+    assert_eq!(app.sync.test_input_record_count(), 1, "original path was typed");
 }

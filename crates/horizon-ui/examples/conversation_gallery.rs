@@ -424,6 +424,7 @@ fn build_gallery_document() -> ConversationDocument {
             ],
             multi_select: false,
             tabs: Vec::new(),
+            active_tab: None,
             review: Vec::new(),
             allow_free_text: false,
         }),

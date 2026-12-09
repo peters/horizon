@@ -178,7 +178,7 @@ tint on a neutral fill.
 
 #### Sidebar agent attention states
 
-Workspace rows, panel rows, Threads group headers and marked-tile badges, and
+Workspace rows, panel rows, and
 machine session rows all use one shared table (`sidebar/state_marks.rs`). Among
 attention marks, `ACCENT` means only `Done` (finished and not seen). Selection
 and focus keep `ACCENT` as before.
@@ -772,10 +772,8 @@ button on every browser panel, because the bundled fonts have no reload glyph.
 
 ### Segmented control / tabs
 
-The sidebar view switch (`Workspaces` | `Threads`) uses
-the segmented pattern: a row with 4 px gaps of buttons at radius 8, 12 text
-(28 high at the top of the sidebar). Selected: fill
-`blend(PANEL_BG_ALT, ACCENT, 0.20)`, 1 px outline
+Segmented controls use a row with 4 px gaps of buttons at radius 8, 12 text.
+Selected: fill `blend(PANEL_BG_ALT, ACCENT, 0.20)`, 1 px outline
 `blend(BORDER_SUBTLE, ACCENT, 0.5)`, label `FG`. Unselected: transparent fill,
 no outline, label `FG_DIM`. Choice toggles inside forms (for example storage
 tier) use `Button::selected(true)` at radius 8 and 12.5 text, which takes
@@ -924,46 +922,22 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
 - Workspace labels on the canvas use `blend(PANEL_BG_ALT, accent, t)`
   with `t` = 0.08 rest, 0.14 active, 0.18 hover, 0.22 dragging, radius 10, and a
   1 px accent outline (alpha 90 rest, 160 active or hover).
-- The sidebar stays fixed at 210 wide across window sizes. Its first row is the
-  two-button `Workspaces` | `Threads` segmented switch (28 high, 8 px horizontal
-  inset, 4 px gap, radius 8). Below it sits an uppercase tracked `WORKSPACES` or
-  `THREADS` caption (Inter 10 at weight 620, 1.1 extra letter spacing, `FG_DIM`),
-  a monospace count beside it, and right-aligned 22 x 22 vector icon controls
-  (radius 7) for New workspace (`+`) and Fit active workspace (`Fit`).
-- In the `Workspaces` view, a 22 px `Order` row sits directly below the
-  `WORKSPACES` caption with a right-aligned toggle (`By last activity` default
-  or `Manual`, persisted in `settings.sqlite` under
-  `features.sidebar_workspace_order`). In `By last activity` mode, non-empty
-  groups appear in fixed order: `NEEDS YOU` (with the `Needs you` mark, oldest
-  wait first), `ACTIVE NOW` (under 1 hour), `EARLIER TODAY` (1 to 24 hours),
-  `THIS WEEK` (1 to under 8 days), and `OLDER` (8 days or more inactive, folded
-  by default behind a clickable disclosure chevron). Within each time group,
-  newest activity appears first. Rows that show `<1m` keep their manual board
-  order as the terminals write output. In `NEEDS YOU`, the wait time still
-  takes priority. `Manual` mode hides the group headers and
-  preserves drag-and-drop board order.
-- In the `Threads` view, agent panels and resumable local sessions appear in
-  non-empty groups in fixed order: `PINNED` (filled `FG_SOFT` dot), `NEEDS YOU`
-  (`PALETTE_YELLOW` `!` mark), `READY FOR REVIEW` (`ACCENT` check mark),
-  `WORKING` (`PALETTE_GREEN` ring with center dot), `IDLE` (`FG_DIM` hollow
-  ring), `NOT OPEN` (hollow `BORDER_STRONG` circle), and `RESOLVED` (hollow
-  `FG_DIM` circle with a right-aligned disclosure chevron, closed by default).
-  Each thread row is 46 high with an 8 px horizontal card inset and radius 10.
-  Open rows use a solid 30 x 30 workspace tile (radius 9) and fill
-  `blend(PANEL_BG_ALT, accent, 0.20)` when focused, or the `Needs you` tinted
-  card when unfocused in `Needs you`; live Claude sessions running outside
-  Horizon use a lightly tinted 30 x 30 outlined tile (`0.10` fill, `1.2` stroke)
-  with `Outside` / `Outside · <branch>` (or `<cause> · outside` in the
-  `Needs you` word color) and never spawn a duplicate panel on click; `NOT OPEN`
-  rows use a 30 x 30 dashed outline tile (radius 9, no fill) and a right-aligned
-  JetBrains Mono 10 `Resume` action in `ACCENT` (in place of the open row's
-  `FG_DIM` compact duration). Line 1 is the Inter 13 weight 620 task title (with
-  hover-only 17 x 17 `Pin` and `Resolve` vector icon controls at the right edge
-  and matching context-menu actions); Line 2 pairs the 2-letter JetBrains Mono 10
-  agent code (`CC`, `CX`, `PI`) in its agent color with one structured fact
-  (`Permission` or `Question` in the `Needs you` word color, pull request or
-  branch, or relative session age in `FG_DIM`). `NOT OPEN` previews 3 rows with
-  an indented `N more in the last 14 days` button to expand the rest.
+- The sidebar stays fixed at 210 wide across window sizes. At the top sits an
+  uppercase tracked `WORKSPACES` caption (Inter 10 at weight 620, 1.1 extra
+  letter spacing, `FG_DIM`), a monospace count beside it, and right-aligned
+  22 x 22 vector icon controls (radius 7) for New workspace (`+`) and Fit
+  active workspace (`Fit`).
+- A 22 px `Order` row sits directly below the `WORKSPACES` caption with a
+  right-aligned toggle (`By last activity` default or `Manual`, persisted in
+  `settings.sqlite` under `features.sidebar_workspace_order`). In
+  `By last activity` mode, non-empty groups appear in fixed order: `NEEDS YOU`
+  (with the `Needs you` mark, oldest wait first), `ACTIVE NOW` (under 1 hour),
+  `EARLIER TODAY` (1 to 24 hours), `THIS WEEK` (1 to under 8 days), and `OLDER`
+  (8 days or more inactive, folded by default behind a clickable disclosure
+  chevron). Within each time group, newest activity appears first. Rows that
+  show `<1m` keep their manual board order as the terminals write output. In
+  `NEEDS YOU`, the wait time still takes priority. `Manual` mode hides the
+  group headers and preserves drag-and-drop board order.
 - Sidebar workspace rows are 46 high with an 8 px horizontal card inset and
   radius 10. At rest an inactive row has no card fill; hover is
   `alpha(PANEL_BG_ALT, 128)`, dragging is `blend(PANEL_BG_ALT, accent, 0.22)`,
@@ -1015,8 +989,7 @@ egui's selection styling (`alpha(ACCENT, 54)` fill, `ACCENT` outline).
   above the sidebar chrome, so search fields and results remain clickable.
   The search control is a menu search field.
 - The **MACHINES** section pins at the bottom of the sidebar outside the main
-  scroll area in both the **Workspaces** and **Threads** views, separated by a
-  1 px `BORDER_SUBTLE` top rule. The section caps at 40 % of the sidebar height
+  scroll area, separated by a 1 px `BORDER_SUBTLE` top rule. The section caps at 40 % of the sidebar height
   and scrolls inside itself above that limit. Its header shows `MACHINES · N` on
   the left, the total hourly rate and today's cost in monospace `FG`, and a fold
   chevron that collapses the section to the header row only. A connected rented

@@ -76,8 +76,6 @@ pub struct ComposerWidgetState {
     pub draft: ComposerDraft,
     /// Bounded prompt history for Up/Down navigation.
     pub history: PromptHistory,
-    /// Selected option index on the active question card, if any.
-    pub selected_question_option: Option<usize>,
     /// Validation or submit error currently displayed by the widget, if any.
     submit_error: Option<String>,
     /// Panel state that produced a state-blocking refusal in `submit_error`.
@@ -114,7 +112,6 @@ impl ComposerWidgetState {
         Self {
             draft: ComposerDraft::new(),
             history: PromptHistory::new(),
-            selected_question_option: None,
             submit_error: None,
             submit_error_state: None,
             last_panel_state: None,
@@ -365,10 +362,6 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     let text_edit_id = ui.make_persistent_id((props.id_salt, "conversation_composer_input"));
     state.last_text_edit_id = Some(text_edit_id);
 
-    if props.agent_state != AgentState::Asking {
-        state.selected_question_option = None;
-    }
-
     if enabled && props.active && state.wants_initial_focus {
         ui.memory_mut(|mem| mem.request_focus(text_edit_id));
         lock_composer_focus(ui, text_edit_id);
@@ -481,14 +474,7 @@ fn show_active_card(
     } else if props.agent_state == AgentState::Asking
         && let Some(question) = props.question
     {
-        show_question_card(
-            ui,
-            question,
-            &mut state.selected_question_option,
-            enabled,
-            card_notice,
-            actions,
-        );
+        show_question_card(ui, question, enabled, card_notice, actions);
     }
 }
 

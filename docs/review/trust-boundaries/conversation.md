@@ -156,8 +156,13 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
   out-of-bounds, inverted or mid-character token ranges, clamps heading levels
   and limits nesting depth and table columns.
 - **Bounded work per frame.** The virtual list lays out and draws only the
-  blocks in view and an overscan band. The block layout cache has a fixed
-  entry limit and evicts old entries.
+  blocks in view and an overscan band. The block layout cache has two bounds:
+  an entry limit (`DEFAULT_CACHE_CAPACITY`, 256 entries) and a byte budget
+  (`DEFAULT_CACHE_MAX_BYTES`, 8 MiB). It evicts the least recently used
+  entries above either bound. It does not evict an entry that the current
+  frame used, so the cache can exceed a bound while more than that amount is
+  in view. That excess is limited to the blocks in view and the overscan band,
+  and the cache goes back below both bounds when the view shrinks.
 - **Links open only on click with the shared https rule.** The renderer checks
   each link target again with `horizon_conversation::links::is_allowed_link_target`
   before styling it as a link and before it emits `ConversationAction::LinkClicked`.
@@ -437,9 +442,16 @@ until validated.
   numbered options in order and its `Type something` row; the review screen is
   a review card only when every tab ends with ` ✔` and the options are exactly
   `Submit answers` and `Cancel`, and its answers are kept only when the rows are
-  `<tab title>: <answer>` in tab order. A multi-select tab never gets option
-  buttons: it shows the read-only agent menu card, and every other form maps to
-  `QuestionCardForm::Fallback`; both offer **Open terminal view**. Interactive
+  `<tab title>: <answer>` in tab order. The card's highlighted option always
+  matches the terminal's unique `❯` cursor row (never a stale local UI choice);
+  when the cursor row is missing or ambiguous, no option is highlighted and
+  `Enter` is neither offered nor forwarded. The active tab is set only when
+  `←/→ to switch` is present and SGR inverse styling uniquely marks one tab or
+  `Submit`; clicking an inactive tab emits only the exact repeated `Left` or
+  `Right` bytes from the proved active tab, and unproved tab bars stay static.
+  A multi-select tab never gets option buttons: it shows the read-only agent
+  menu card, and every other form maps to `QuestionCardForm::Fallback`; both
+  offer **Open terminal view**. Interactive
   agent overlays and pickers
   (such as Claude Code `/model`, expanded `More models`, and `/status`, and
   Codex `/model` `Select Model and Effort` and `Select Reasoning Level`) map to

@@ -19,7 +19,7 @@ mod remote_hosts;
 mod sync;
 
 pub use browser_host::{BrowserHostConfig, browser_host, browser_mcp_args, configure_browser_host};
-pub use features::{FeaturesConfig, SidebarView};
+pub use features::FeaturesConfig;
 pub use presets::PresetConfig;
 use presets::default_presets;
 pub(crate) use presets::{
@@ -1579,15 +1579,10 @@ presets:
     }
 
     #[test]
-    fn sidebar_view_defaults_to_workspaces_and_round_trips_threads() {
-        let default_cfg = Config::from_yaml("features: {}\n").expect("empty features should parse");
-        assert_eq!(default_cfg.features.sidebar_view, super::SidebarView::Workspaces);
-
-        let mut threads_cfg = Config::default();
-        threads_cfg.features.sidebar_view = super::SidebarView::Threads;
-        let yaml = threads_cfg.to_yaml().expect("config should serialize");
-        let reloaded = Config::from_yaml(&yaml).expect("serialized config should parse");
-        assert_eq!(reloaded.features.sidebar_view, super::SidebarView::Threads);
+    fn legacy_sidebar_view_field_is_ignored_when_loading_config() {
+        let cfg = Config::from_yaml("features:\n  sidebar_view: threads\n")
+            .expect("legacy sidebar_view field should be ignored");
+        assert_eq!(cfg.features, crate::FeaturesConfig::default());
     }
 
     #[test]

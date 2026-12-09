@@ -172,6 +172,31 @@ horizon home join --home <host>[:<port>] --code <code> [--name <device-name>]
   keep them. The code is single-use and stops after 10 minutes.
 - After the pairing, start Horizon on the away device to see the home board.
 
+## Know where an agent runs
+
+Horizon sets `HORIZON_HOST_ROLE` for each agent, **Shell** and **Command**
+panel that runs on the computer of that Horizon:
+
+| Value | Meaning |
+|---|---|
+| `home` | A headless home (`horizon home`) started the panel. The person uses Horizon on another device and does not sit at this computer. |
+| `desktop` | The desktop app started the panel. The person sits at this computer. A desktop app that is also a home gives `desktop`. |
+| empty or not set | The panel runs on another computer (SSH or a machine), or Horizon did not start the program. |
+
+In a headless home, a new Claude Code or Codex session also gets this fact as
+context when the session starts. Use it as follows:
+
+- Commands, files and paths of the session are on the home. A **Shell** panel
+  of the same Horizon runs on the home too.
+- When the person must type a secret or run an interactive command, tell them
+  to open a **Shell** panel. Do not tell them to use a terminal on their own
+  device for a file that is on the home.
+- A `localhost` address of the home does not open on the device of the person.
+  Open it in a browser panel, or give the tailnet name of the home.
+
+A program that started before this function shows no value until its panel
+starts again.
+
 ## Open a workspace on the home
 
 On a **Full access** away device, show the home board and select `+` in the
@@ -791,7 +816,7 @@ Switching homes or restarting Horizon starts a new history.
 
 An away device with Full access and the `panel-file-transfer-v1` capability can upload an image or PDF of up to 20 MiB to a local panel. Enable `sync.allow_panel_file_fetch` in the home settings and restart the test home. A preview can read a file named in the panel output under its working folder or its private upload folder. A successful upload returns the saved path. An upload is a temporary file: the home keeps it in a private folder of the panel below `horizon/panel-files` in the cache folder of the home user (`~/.cache`, or `~/Library/Caches` on macOS), removes it after 7 days when a new upload arrives, and removes the folder 10 minutes after the panel closes. A panel folder holds at most 2 GiB; the home refuses a file that does not fit. Copy an upload to a different folder if it must stay.
 
-On an away desktop, drop an image or a PDF on a mirrored terminal or agent panel, or paste an image into it. Horizon sends the file to the home and types the saved path on the home into the panel. It never types the path of the away desktop. One drop holds at most 8 files. If a file is not an image or a PDF, is larger than 20 MiB, or the home has panel files off, Horizon types nothing and shows the cause on a card in the panel. While the files go to the home, the card shows each file and the title bar of the panel shows the progress. A mirrored browser panel accepts no file drop.
+On an away desktop, drop an image or a PDF on a mirrored terminal or agent panel, paste an image into it, or paste local file path text (absolute paths, `~/` paths, or local `file://` URIs, up to 8 lines) into it. Pasted path text starts an upload only when each path names an image or a PDF that the home accepts; any other text is typed unchanged. Horizon sends the file to the home and types the saved path on the home into the panel. For a pasted path, the upload card shows a **Type the original path** button while sending or on failure so you can cancel and type the local path instead; the button hides once the home paths are typed. One drop holds at most 8 files. If a file is not an image or a PDF, is larger than 20 MiB, or the home has panel files off, Horizon types nothing and shows the cause on a card in the panel. While the files go to the home, the card shows each file and the title bar of the panel shows the progress. A mirrored browser panel accepts no file drop.
 
 On an away desktop, hold Ctrl (Cmd on macOS) and click a file path in a mirrored terminal or agent panel to open a preview of the file. Horizon gets the file from the home and shows a picture in a window; for a PDF the window shows a card without a preview. The buttons of the window save a copy to the Downloads folder, open the file with the program of the away desktop for that type, and copy the home path. The home sends a file only when panel files are on, the device has Full access, the panel shows the full path (absolute or with `~/`; a long path that an agent wrapped on 2 to 8 rows of its text also counts), the file is a PNG, JPEG, GIF, WebP or PDF of up to 20 MiB, and the file is in the home folder of the user or in the temporary folder. The home sends a file in a hidden folder, for example `~/.config/app` or the folder of a coding agent such as `~/.claude`, and an upload of the same panel. It refuses the folders of keys and passwords (for example `~/.ssh`), cloud accounts (for example `~/.aws`), browser and mail profiles, the state of Horizon and the trash, and the uploads of a different panel. The window shows the progress, or the cause when the home sends no file.
 
@@ -823,9 +848,9 @@ On an away desktop over slow links (typing echo p50 or hub round-trip time of 40
 
 On an away desktop, a developer can route the active Device Sync connection through an in-process loopback proxy to test slow or unstable links without root or `tc netem`.
 
-- **Settings UI:** Open **Settings -> Developer -> Simulate network**, choose a profile (`clean`, `mid-haul`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`) and a duration (`15 min`, `1 h` default, `4 h`), and click **Start**. When no away connection is active, the controls are disabled.
+- **Settings UI:** Open **Settings -> Developer -> Simulate network**, choose a profile (`clean`, `mid-haul`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`, `train`, `weak-cell`, `geo-satellite`) and a duration (`15 min`, `1 h` default, `4 h`), and click **Start**. When no away connection is active, the controls are disabled.
 - **Always-visible indicator and one-click stop:** While a simulated link is active, the toolbar shows a warning badge (`Simulated: <profile> <N> min`) next to the Device Sync chip and the Device Sync popover shows a warning banner with a **Stop** button. Click the toolbar badge or **Stop** to reconnect directly at once.
-- **MCP tool:** `sync_simulated_link` routes to the live Horizon host. `sync_simulated_link` operations are `start`, `stop`, and `status`. `start` takes `profile` (one of the six canonical names) and optional `duration_secs` (default `3600`, allowed range `60` to `28800`; values outside that range return `duration_out_of_bounds`). `start` and `stop` return `no_away_connection` when this Horizon window has no active away subscriber; `status` always returns `away_connected`, `active`, `profile`, and `remaining_secs`.
+- **MCP tool:** `sync_simulated_link` routes to the live Horizon host. `sync_simulated_link` operations are `start`, `stop`, and `status`. `start` takes `profile` (one of the nine canonical names listed above) and optional `duration_secs` (default `3600`, allowed range `60` to `28800`; values outside that range return `duration_out_of_bounds`). `start` and `stop` return `no_away_connection` when this Horizon window has no active away subscriber; `status` always returns `away_connected`, `active`, `profile`, and `remaining_secs`.
 - **Limits:** Away side only, memory only (never written to `settings.sqlite`), automatic turn-off when the timer expires or Horizon restarts, and loopback-only single-accept proxy per session.
 
 ## Picture format of mirrored browser panels

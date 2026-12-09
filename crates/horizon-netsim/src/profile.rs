@@ -95,17 +95,26 @@ pub enum ProfileName {
     LossyMobile,
     /// 150 ms +- 20 ms each way, 2% loss, 5 s gap every 30 s.
     Blackout,
+    /// 180 ms +- 100 ms each way (160 to 560 ms RTT), 3.5% loss, 1.5 Mbit/s down / 500 kbit/s up, 5 s gap every 30 s.
+    Train,
+    /// 200 ms +- 30 ms each way (~400 ms RTT), 3% loss, 200 kbit/s down / 120 kbit/s up.
+    WeakCell,
+    /// 350 ms +- 25 ms each way (~700 ms RTT), 1% loss.
+    GeoSatellite,
 }
 
 impl ProfileName {
     /// All canonical profile names in table order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Clean,
         Self::MidHaul,
         Self::LongHaul,
         Self::Satellite,
         Self::LossyMobile,
         Self::Blackout,
+        Self::Train,
+        Self::WeakCell,
+        Self::GeoSatellite,
     ];
 
     /// Canonical CLI identifier for this profile.
@@ -118,6 +127,9 @@ impl ProfileName {
             Self::Satellite => "satellite",
             Self::LossyMobile => "lossy-mobile",
             Self::Blackout => "blackout",
+            Self::Train => "train",
+            Self::WeakCell => "weak-cell",
+            Self::GeoSatellite => "geo-satellite",
         }
     }
 
@@ -179,6 +191,33 @@ impl ProfileName {
                 rate_up_kbit: None,
                 gap: Some(GapSchedule::new(30_000, 5_000)),
             },
+            Self::Train => NetworkProfile {
+                name: Self::Train,
+                delay_ms: 180,
+                jitter_ms: 100,
+                loss_permille: 35,
+                rate_down_kbit: Some(1_500),
+                rate_up_kbit: Some(500),
+                gap: Some(GapSchedule::new(30_000, 5_000)),
+            },
+            Self::WeakCell => NetworkProfile {
+                name: Self::WeakCell,
+                delay_ms: 200,
+                jitter_ms: 30,
+                loss_permille: 30,
+                rate_down_kbit: Some(200),
+                rate_up_kbit: Some(120),
+                gap: None,
+            },
+            Self::GeoSatellite => NetworkProfile {
+                name: Self::GeoSatellite,
+                delay_ms: 350,
+                jitter_ms: 25,
+                loss_permille: 10,
+                rate_down_kbit: None,
+                rate_up_kbit: None,
+                gap: None,
+            },
         }
     }
 }
@@ -200,6 +239,9 @@ impl FromStr for ProfileName {
             "satellite" => Ok(Self::Satellite),
             "lossy-mobile" => Ok(Self::LossyMobile),
             "blackout" => Ok(Self::Blackout),
+            "train" => Ok(Self::Train),
+            "weak-cell" => Ok(Self::WeakCell),
+            "geo-satellite" => Ok(Self::GeoSatellite),
             other => Err(NetSimError::UnknownProfile(other.to_owned())),
         }
     }
@@ -231,7 +273,7 @@ pub const MIN_RTO_STALL_MS: u64 = 200;
 impl NetworkProfile {
     /// Returns all canonical profiles in table order.
     #[must_use]
-    pub const fn all() -> [Self; 6] {
+    pub const fn all() -> [Self; 9] {
         [
             ProfileName::Clean.profile(),
             ProfileName::MidHaul.profile(),
@@ -239,6 +281,9 @@ impl NetworkProfile {
             ProfileName::Satellite.profile(),
             ProfileName::LossyMobile.profile(),
             ProfileName::Blackout.profile(),
+            ProfileName::Train.profile(),
+            ProfileName::WeakCell.profile(),
+            ProfileName::GeoSatellite.profile(),
         ]
     }
 
@@ -486,6 +531,39 @@ mod tests {
         assert_eq!((blk.delay_ms, blk.jitter_ms, blk.loss_permille), (150, 20, 20));
         assert_eq!(blk.gap, Some(GapSchedule::new(30_000, 5_000)));
         assert_eq!(blk.tc_netem_args(Direction::Up), "delay 150ms 20ms loss 2%");
+
+        let trn = ProfileName::Train.profile();
+        assert_eq!((trn.delay_ms, trn.jitter_ms, trn.loss_permille), (180, 100, 35));
+        assert_eq!((trn.rate_down_kbit, trn.rate_up_kbit), (Some(1_500), Some(500)));
+        assert_eq!(trn.gap, Some(GapSchedule::new(30_000, 5_000)));
+        assert_eq!(trn.rto_stall_ms(), 560);
+        assert_eq!(
+            trn.tc_netem_args(Direction::Up),
+            "delay 180ms 100ms loss 3.5% rate 500kbit"
+        );
+        assert_eq!(
+            trn.tc_netem_args(Direction::Down),
+            "delay 180ms 100ms loss 3.5% rate 1500kbit"
+        );
+
+        let wc = ProfileName::WeakCell.profile();
+        assert_eq!((wc.delay_ms, wc.jitter_ms, wc.loss_permille), (200, 30, 30));
+        assert_eq!((wc.rate_down_kbit, wc.rate_up_kbit), (Some(200), Some(120)));
+        assert!(wc.gap.is_none());
+        assert_eq!(wc.rto_stall_ms(), 460);
+        assert_eq!(wc.tc_netem_args(Direction::Up), "delay 200ms 30ms loss 3% rate 120kbit");
+        assert_eq!(
+            wc.tc_netem_args(Direction::Down),
+            "delay 200ms 30ms loss 3% rate 200kbit"
+        );
+
+        let geo = ProfileName::GeoSatellite.profile();
+        assert_eq!((geo.delay_ms, geo.jitter_ms, geo.loss_permille), (350, 25, 10));
+        assert!(geo.rate_down_kbit.is_none());
+        assert!(geo.rate_up_kbit.is_none());
+        assert!(geo.gap.is_none());
+        assert_eq!(geo.rto_stall_ms(), 750);
+        assert_eq!(geo.tc_netem_args(Direction::Up), "delay 350ms 25ms loss 1%");
     }
 
     #[test]
@@ -518,6 +596,18 @@ mod tests {
         assert_eq!(
             ProfileName::Blackout.profile().one_line_summary(),
             "150 ms +- 20 ms each way, 2% loss, 5 s gap every 30 s"
+        );
+        assert_eq!(
+            ProfileName::Train.profile().one_line_summary(),
+            "180 ms +- 100 ms each way, 3.5% loss, 1500 kbit/s down / 500 kbit/s up, 5 s gap every 30 s"
+        );
+        assert_eq!(
+            ProfileName::WeakCell.profile().one_line_summary(),
+            "200 ms +- 30 ms each way, 3% loss, 200 kbit/s down / 120 kbit/s up"
+        );
+        assert_eq!(
+            ProfileName::GeoSatellite.profile().one_line_summary(),
+            "350 ms +- 25 ms each way, 1% loss"
         );
     }
 

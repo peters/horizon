@@ -10,6 +10,7 @@ mod device;
 pub mod device_video;
 mod discover;
 mod folder_list;
+mod folder_list_client;
 mod frame_jpeg;
 mod frame_pacing;
 mod home;
@@ -26,6 +27,8 @@ mod panel_upload;
 mod panel_upload_client;
 mod predict;
 mod publisher;
+mod repo_clone_client;
+mod repo_clone_node;
 mod subscriber;
 mod ws_poll;
 
@@ -74,6 +77,10 @@ pub use self::discover::{
     probe_home_endpoint, probe_peers,
 };
 pub use self::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, list_home_folder};
+pub use self::folder_list_client::{
+    DEFAULT_FOLDER_LIST_CLIENT_TIMEOUT, FolderListError, FolderListHandle, FolderListWake, FolderListing,
+    FolderListingEntry, MAX_INFLIGHT_FOLDER_LIST_REQUESTS,
+};
 pub use self::home::{
     DEFAULT_HUB_PORT, DEFAULT_NETWORK_PROXY_PORT, DEFAULT_PAIRING_TTL_MS, HALF_CLOSE_IDLE_TIMEOUT, HOME_DB_FILENAME,
     HOME_LOCAL_DEVICE_ID, HOME_LOCAL_TOKEN_FILENAME, HomePairedDevice, HomePairingCode, HomeTailnetDiscovery,
@@ -104,6 +111,17 @@ pub use self::predict::{
     EchoPredictor, MAX_PREDICTIONS_PER_PANEL, PREDICT_EXPIRY_P95_MULTIPLIER, PREDICT_LATENCY_THRESHOLD,
     PREDICT_MIN_EXPIRY, PredictGridState, PredictMode, PredictedChar, prediction_expiry, should_show_predictions,
 };
+pub use self::repo_clone_client::{
+    CloneCancelFn, DEFAULT_REPO_CLONE_PROBE_CLIENT_TIMEOUT, DEFAULT_REPO_SEARCH_CLIENT_TIMEOUT,
+    MAX_INFLIGHT_REPO_PROBES, MAX_INFLIGHT_REPO_SEARCHES, RepoCloneJobEvent, RepoCloneJobHandle, RepoCloneProbe,
+    RepoCloneProbeError, RepoCloneProbeHandle, RepoCloneRefusalReason, RepoCloneRequest, RepoCloneWake,
+    RepoSearchError, RepoSearchHandle, RepoSearchListing, RepoSearchRow, SubscriberRepoCloneState,
+};
+pub use self::repo_clone_node::{
+    DEFAULT_CLONE_SHUTDOWN_WAIT, DEFAULT_REPO_CLONE_PROBE_TIMEOUT, DEFAULT_REPO_LIST_TTL,
+    DEFAULT_WORKSPACE_CREATE_TIMEOUT, MAX_ACTIVE_CLONES, PROGRESS_MIN_INTERVAL, RepoCloneNodeConfig,
+    SyncRepoCloneWorkspaceRequest,
+};
 pub use self::subscriber::{
     DEAD_LINK_PROBE_RTT_MULTIPLIER, DEAD_LINK_REASON_MESSAGE, DeadLinkReason, MAX_ACK_PROBE_AFTER, MIN_ACK_PROBE_AFTER,
     SimulatedLinkRequest, SimulatedLinkStatus, SyncSubscriber,
@@ -127,18 +145,19 @@ pub use horizon_sync_protocol::{
     CAPABILITY_CONVERSATION_V1, CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1,
     CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
     CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1,
-    ClosePanelAction as SyncClosePanelAction, CloseWorkspaceAction as SyncCloseWorkspaceAction,
-    ConversationFallbackReason as SyncConversationFallbackReason, CreatePanelAction as SyncCreatePanelAction,
-    CreateWorkspaceAction as SyncCreateWorkspaceAction, DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction as SyncDeviceAction,
-    DeviceActionKind as SyncDeviceActionKind, DeviceFrame as SyncDeviceFrame, DeviceFrameAck as SyncDeviceFrameAck,
-    DeviceFrameFormat as SyncDeviceFrameFormat, DeviceKeyAction as SyncDeviceKeyAction,
-    DevicePanelMeta as SyncDevicePanelMeta, DevicePointerAction as SyncDevicePointerAction,
-    DeviceRole as SyncDeviceRole, DeviceScrollAction as SyncDeviceScrollAction,
-    DeviceTextAction as SyncDeviceTextAction, DeviceWatchDemand as SyncDeviceWatchDemand,
-    DeviceWatchTarget as SyncDeviceWatchTarget, FitPanelAction as SyncFitPanelAction, FolderEntry as SyncFolderEntry,
-    FolderListOutcome as SyncFolderListOutcome, FolderListReply as SyncFolderListReply,
-    FolderListRequest as SyncFolderListRequest, InputOutcome as SyncInputOutcome, LineLogBatch as SyncLineLogBatch,
-    MAX_DEVICE_ACTION_TTL_MS, MAX_FOLDER_LIST_ENTRIES, MAX_FOLDER_LIST_RECENT, MAX_FOLDER_NAME_BYTES, MAX_LABEL_CHARS,
+    CAPABILITY_REPO_CLONE_V1, ClosePanelAction as SyncClosePanelAction,
+    CloseWorkspaceAction as SyncCloseWorkspaceAction, ConversationFallbackReason as SyncConversationFallbackReason,
+    CreatePanelAction as SyncCreatePanelAction, CreateWorkspaceAction as SyncCreateWorkspaceAction,
+    DEFAULT_DEVICE_ACTION_TTL_MS, DeviceAction as SyncDeviceAction, DeviceActionKind as SyncDeviceActionKind,
+    DeviceFrame as SyncDeviceFrame, DeviceFrameAck as SyncDeviceFrameAck, DeviceFrameFormat as SyncDeviceFrameFormat,
+    DeviceKeyAction as SyncDeviceKeyAction, DevicePanelMeta as SyncDevicePanelMeta,
+    DevicePointerAction as SyncDevicePointerAction, DeviceRole as SyncDeviceRole,
+    DeviceScrollAction as SyncDeviceScrollAction, DeviceTextAction as SyncDeviceTextAction,
+    DeviceWatchDemand as SyncDeviceWatchDemand, DeviceWatchTarget as SyncDeviceWatchTarget,
+    FitPanelAction as SyncFitPanelAction, FolderEntry as SyncFolderEntry, FolderListOutcome as SyncFolderListOutcome,
+    FolderListReply as SyncFolderListReply, FolderListRequest as SyncFolderListRequest,
+    InputOutcome as SyncInputOutcome, LineLogBatch as SyncLineLogBatch, MAX_DEVICE_ACTION_TTL_MS,
+    MAX_FOLDER_LIST_ENTRIES, MAX_FOLDER_LIST_RECENT, MAX_FOLDER_NAME_BYTES, MAX_LABEL_CHARS,
     MAX_PAIRING_CODE_FAILED_ATTEMPTS, MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES,
     MachineSessionSummary as SyncMachineSessionSummary, MachineSummary as SyncMachineSummary,
     MovePanelAction as SyncMovePanelAction, MoveWorkspaceAction as SyncMoveWorkspaceAction,
@@ -149,13 +168,15 @@ pub use horizon_sync_protocol::{
     PanelFileRequest as SyncPanelFileRequest, PanelKind as SyncPanelKind, PanelMirrorState as SyncPanelMirrorState,
     PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary, PendingRestart as SyncPendingRestart,
     PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision, RenamePanelAction as SyncRenamePanelAction,
-    RenameWorkspaceAction as SyncRenameWorkspaceAction, RestartPanelAction as SyncRestartPanelAction,
-    RetentionPolicy as SyncRetentionPolicy, SHORT_PAIRING_CODE_CHARS, ScreenSnapshot as SyncScreenSnapshot,
-    ScrollbackPageResponse as SyncScrollbackPage, SetAgentModelAction as SyncSetAgentModelAction,
-    SetBrowserEngineAction as SyncSetBrowserEngineAction, WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset,
-    WorkspaceSummary as SyncWorkspaceSummary, decode_short_pairing_code, detect_allowed_panel_file_media_type,
-    encode_short_pairing_code, format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk,
-    sanitize_label, validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
+    RenameWorkspaceAction as SyncRenameWorkspaceAction, RepoCloneDestinationState as SyncRepoCloneDestinationState,
+    RepoCloneErrorKind as SyncRepoCloneErrorKind, RepoClonePhase as SyncRepoClonePhase,
+    RestartPanelAction as SyncRestartPanelAction, RetentionPolicy as SyncRetentionPolicy, SHORT_PAIRING_CODE_CHARS,
+    ScreenSnapshot as SyncScreenSnapshot, ScrollbackPageResponse as SyncScrollbackPage,
+    SetAgentModelAction as SyncSetAgentModelAction, SetBrowserEngineAction as SyncSetBrowserEngineAction,
+    WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset, WorkspaceSummary as SyncWorkspaceSummary,
+    decode_short_pairing_code, detect_allowed_panel_file_media_type, encode_short_pairing_code,
+    format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk, sanitize_label,
+    validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
 };
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, InputStatus, MAX_FRAME_BYTES, PING_INTERVAL_MS,
@@ -279,6 +300,8 @@ pub struct SyncPublisherConfig {
     pub panel_file_policy: Option<PanelFilePolicy>,
     /// Optional override for the home folder root used by folder listing (defaults to the OS user home folder).
     pub folder_list_home_dir: Option<PathBuf>,
+    /// Optional overrides for the home-side `repo-clone-v1` service (defaults to OS home dir and `PATH` tools).
+    pub repo_clone_node: Option<RepoCloneNodeConfig>,
     /// Read the model catalogs of the local coding agents and publish them (a home sets this).
     pub read_agent_models: bool,
     /// Home-side VNC device mirroring codec, FPS, height, and CPU budget settings.
@@ -319,6 +342,7 @@ impl SyncPublisherConfig {
             allow_panel_file_fetch: false,
             panel_file_policy: None,
             folder_list_home_dir: None,
+            repo_clone_node: None,
             read_agent_models: false,
             device_mirror: DeviceMirrorConfig::default(),
             horizon_root: None,
@@ -551,6 +575,7 @@ pub(crate) struct PublisherSlot {
     pub(crate) status: Mutex<(bool, Option<String>)>,
     pub(crate) board_actions: Mutex<VecDeque<(SyncInboundBoardAction, u64)>>,
     pub(crate) board_action_results: Mutex<VecDeque<InputStatus>>,
+    pub(crate) clone_workspaces: repo_clone_node::CloneWorkspaceQueue,
     pub(crate) allow_panel_file_fetch: AtomicBool,
     pub(crate) agent_models: Option<agent_models::AgentModelCache>,
     pub(crate) device_video_library: Arc<device_video::DeviceVideoLibraryManager>,
@@ -732,6 +757,19 @@ impl SyncPublisher {
             detail: sanitize_label(detail, MAX_LABEL_CHARS),
         };
         self.0.push_board_action_results([status]);
+    }
+
+    /// Drain workspace creation requests queued by finished `repo-clone-v1` jobs.
+    #[must_use]
+    pub fn take_repo_clone_workspace_requests(&self) -> Vec<SyncRepoCloneWorkspaceRequest> {
+        self.0.clone_workspaces.take_requests()
+    }
+
+    /// Report the created workspace ID (or `None` on failure) for a finished clone job.
+    pub fn complete_repo_clone_workspace(&self, request_id: u64, workspace_id: Option<&str>) {
+        if self.0.clone_workspaces.complete(request_id, workspace_id) {
+            self.0.wake();
+        }
     }
 
     #[must_use]

@@ -622,12 +622,17 @@ pub struct RawQuestionReview {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RawQuestionForm {
     pub tabs: Vec<RawQuestionTab>,
+    /// Zero-based active tab index when proved by terminal SGR (`0..tabs.len()`
+    /// for a question tab, or `tabs.len()` for the `Submit` review tab).
+    pub active_tab: Option<usize>,
     pub question: String,
     pub options: Vec<RawQuestionOption>,
     pub other_option_number: Option<usize>,
     pub submit_option_number: Option<usize>,
     pub is_multi_select: bool,
-    pub cursor_number: usize,
+    /// One-based option number currently marked by the terminal cursor (`❯`),
+    /// or `None` when the cursor row cannot be determined with certainty.
+    pub cursor_number: Option<usize>,
     pub review: Option<RawQuestionReview>,
 }
 

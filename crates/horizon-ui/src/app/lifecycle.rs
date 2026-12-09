@@ -3,7 +3,6 @@ use std::time::{Duration, Instant};
 use egui::Context;
 use horizon_core::{ClipboardTarget, PanelId, WorkspaceId};
 
-use super::super::input;
 use crate::primary_selection::PrimarySelectionPaste;
 use crate::theme;
 
@@ -78,7 +77,7 @@ impl HorizonApp {
             self.handle_fullscreen_toggle(ctx);
             self.handle_shortcuts(ctx);
             self.handle_root_file_drop(ctx);
-            self.poll_primary_selection_paste();
+            self.poll_primary_selection_paste(ctx);
         }
         self.flush_recent_folder_events();
         let had_panel_output = self.drain_panel_output();
@@ -100,6 +99,7 @@ impl HorizonApp {
         self.poll_delayed_composer_writes(ctx);
         self.poll_composer_attachments();
         self.apply_clipboard_image_pastes(ctx);
+        self.apply_pasted_path_checks(ctx);
         self.poll_ssh_upload_flow();
         self.poll_config_reload();
 
@@ -190,29 +190,32 @@ impl HorizonApp {
         }
     }
 
-    fn poll_primary_selection_paste(&mut self) {
+    fn poll_primary_selection_paste(&mut self, ctx: &Context) {
         while let Some(paste) = self.primary_selection.try_recv_paste() {
-            self.deliver_primary_paste(&paste);
+            self.deliver_primary_paste(ctx, &paste);
         }
     }
 
-    /// Writes a middle-click paste to its terminal.
-    pub(super) fn deliver_primary_paste(&mut self, paste: &PrimarySelectionPaste) {
+    /// Writes a middle-click paste to its terminal, routing local file paths on
+    /// remote panels through the off-UI-thread file checker.
+    pub(super) fn deliver_primary_paste(&mut self, ctx: &Context, paste: &PrimarySelectionPaste) {
         if self.sync.is_mirror_input_blocked(paste.panel_id) {
             self.sync.show_view_and_approve_notice();
             return;
         }
-        let Some(panel) = self.board.panel_mut(paste.panel_id) else {
+        let Some(panel) = self.board.panel(paste.panel_id) else {
             return;
         };
-        if panel.cloud_wait().is_some() {
+        if panel.cloud_wait().is_some() || panel.terminal().is_none() {
             return;
         }
-        let Some(mode) = panel.terminal().map(horizon_core::Terminal::mode) else {
-            return;
-        };
-        let bytes = input::paste_bytes(&paste.text, mode, true);
-        panel.write_input(&bytes);
+        self.route_or_paste_text(
+            ctx,
+            paste.panel_id,
+            ctx.viewport_id(),
+            crate::pasted_path_check::PastedTextKind::PrimarySelection,
+            &paste.text,
+        );
     }
 
     #[profiling::function]
@@ -283,6 +286,8 @@ impl HorizonApp {
             self.panel_render_caches.conversation_composers.remove(&panel_id);
             self.panel_render_caches.conversation_image_caches.remove(&panel_id);
             self.delayed_composer_writes.cancel_panel(panel_id);
+            self.pasted_path_checker.cancel_panel(panel_id);
+            self.deferred_paste_input.remove(&panel_id);
             self.panel_render_caches.browser_ui_state.remove(&panel_id);
             self.panel_render_caches.device_ui_state.remove(&panel_id);
             if self.renaming_panel == Some(panel_id) {

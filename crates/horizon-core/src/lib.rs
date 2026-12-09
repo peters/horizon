@@ -16,6 +16,7 @@ pub mod dir_search;
 mod error;
 mod folder_id;
 mod horizon_home;
+pub mod host_role;
 mod layout;
 mod local_store;
 pub mod machine_forward;
@@ -28,6 +29,7 @@ mod opencode_paths;
 mod panel;
 pub mod panel_holder;
 mod panel_shutdown;
+pub mod pasted_paths;
 pub mod picture;
 pub mod place;
 mod process;
@@ -45,7 +47,6 @@ mod shortcuts;
 mod ssh;
 pub mod sync;
 mod terminal;
-pub mod thread_list;
 mod transcript;
 mod util;
 mod view;
@@ -74,8 +75,8 @@ pub use board::{
 pub use config::{
     AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, FeaturesConfig, MAX_SAVED_HOMES, OverlaysConfig,
     PresetConfig, RemoteHostsConfig, SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION,
-    SavedHome, SecretsConfig, ShortcutsConfig, SidebarView, SyncConfig, SyncMode, SyncRole, TerminalConfig,
-    WindowConfig, WorkspaceConfig, browser_host, browser_mcp_args, configure_browser_host, normalize_home_ws_url,
+    SavedHome, SecretsConfig, ShortcutsConfig, SyncConfig, SyncMode, SyncRole, TerminalConfig, WindowConfig,
+    WorkspaceConfig, browser_host, browser_mcp_args, configure_browser_host, normalize_home_ws_url,
 };
 pub use device::{
     DeviceEventWaker, DeviceFrame, DeviceFrameReader, DeviceFrameSlot, DeviceInput, DeviceInputCommand,
@@ -103,13 +104,17 @@ pub use panel::conversation::{
     extract_grid_snapshot_from_term, extract_terminal_lines, interrupt_bytes_for_agent, plan_composer_action,
     plan_composer_action_with_prompt, plan_composer_key_rule, plan_composer_messages, plan_forwarded_key,
     plan_panel_submit, plan_permission_option_bytes, plan_question_option_bytes, plan_question_skip_bytes,
-    plan_question_submit_bytes, validate_delayed_submit_write, validate_remote_raw_bytes, validate_step,
+    plan_question_submit_bytes, plan_question_tab_switch_bytes, validate_delayed_submit_write,
+    validate_remote_raw_bytes, validate_step,
 };
 pub use panel::{
     CloudWait, DEFAULT_PANEL_SIZE, NAMED_SECRETS_LATE_LINE, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId,
     PanelKind, PanelLayout, PanelOptions, PanelRestart, PanelResume, PanelStart, PanelView, RestartRequest,
     SYNC_PLACEHOLDER_MESSAGE, SshConnectionEnd, StartRequest, SyncPlaceholderState, bounded_terminal_grid,
     browser_actor, prepare_panel_restart, prepare_panel_start, receives_named_secrets,
+};
+pub use pasted_paths::{
+    MAX_FILES_PER_DROP, MAX_PASTED_PATH_BYTES, MAX_PASTED_PATH_TEXT_BYTES, PastedPathCandidate, parse_pasted_paths,
 };
 pub use place::{
     AfterConnectionLoss, ConnectionLoss, PlaceError, PlaceWorkspace, RECONNECT_RESET_AFTER, SESSION_KILL_TIMEOUT,
@@ -141,12 +146,6 @@ pub use terminal::{
     ClipboardTarget, ClipboardWrite, OutputWake, SyncInputObserver, SyncTerminalHandle, Terminal, TerminalSpawnOptions,
     Wake, open_url,
 };
-pub use thread_list::{
-    NOT_OPEN_PREVIEW_LIMIT, NotOpenThread, OpenPanelThread, OpenThreadInput, THREADS_CAPTION, ThreadFact, ThreadGroup,
-    ThreadGroupKind, ThreadList, ThreadRow, ThreadTarget, ThreadWorkspace, ThreadWorkspaceFolder, agent_short_label,
-    agent_task_title, compact_state_duration, open_thread_inputs_from_board, panel_last_activity_millis,
-    panel_since_millis, workspace_folders_from_board, workspace_initials,
-};
 pub use transcript::PanelTranscript;
 pub use util::truncate_chars;
 pub use view::{CanvasViewState, DEFAULT_CANVAS_ZOOM, MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM, clamp_canvas_zoom};
@@ -158,7 +157,7 @@ pub use window_close::{RunningPrograms, WindowCloseSetting};
 pub use workspace::{WORKSPACE_COLORS, Workspace, WorkspaceId};
 pub use workspace_order::{
     ACTIVE_NOW_WINDOW_MILLIS, EARLIER_TODAY_WINDOW_MILLIS, OLDER_THRESHOLD_DAYS, OLDER_THRESHOLD_MILLIS,
-    SidebarWorkspaceOrder, WorkspaceActivityBucket, WorkspaceActivityGroup, WorkspaceActivityInput,
+    SidebarWorkspaceOrder, WorkspaceActivityBucket, WorkspaceActivityGroup, WorkspaceActivityInput, WorkspaceFolder,
     classify_workspace_group, folder_activity_by_workspace, format_workspace_relative_time,
-    group_workspaces_by_activity,
+    group_workspaces_by_activity, panel_last_activity_millis, panel_since_millis, workspace_folders_from_board,
 };

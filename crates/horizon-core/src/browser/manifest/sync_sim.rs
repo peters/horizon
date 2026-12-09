@@ -30,7 +30,7 @@ use crate::sync::{SimulatedLinkRequest, SimulatedLinkStatus};
 pub enum SimulatedLinkOperation {
     /// Start or replace the simulated network link on the active away connection.
     Start {
-        /// Canonical profile name: `clean`, `mid-haul`, `long-haul`, `satellite`, `lossy-mobile`, or `blackout`.
+        /// Canonical profile name: `clean`, `mid-haul`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`, `train`, `weak-cell`, or `geo-satellite`.
         profile: String,
         /// Optional active duration in seconds (default 3600; allowed range 60 to 28800).
         #[serde(default)]

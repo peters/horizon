@@ -1,5 +1,5 @@
 //! Single source of truth for sidebar attention colors, painted marks, and
-//! row tinting across workspace rows, panel rows, Threads marks, and machine
+//! row tinting across workspace rows, panel rows, and machine
 //! session rows.
 
 use std::f32::consts::TAU;
@@ -15,7 +15,7 @@ use super::text;
 
 /// Painted mark box side on panel rows.
 pub(super) const PANEL_MARK_BOX: f32 = 13.0;
-/// Painted mark box side on workspace row count items and Threads group headers.
+/// Painted mark box side on workspace row count items.
 pub(super) const WORKSPACE_MARK_BOX: f32 = 8.0;
 /// Painted mark box side on compact machine session sub-rows.
 pub(super) const SESSION_MARK_BOX: f32 = 11.0;

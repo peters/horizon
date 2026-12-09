@@ -236,13 +236,16 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   with three single-select questions.
   Result: neither header leaks into the person bubble, the single-question card
   shows clickable options and free-text input, and no duplicate bottom reply
-  bar shows. The multi-question card shows the tabs, the question and the
-  options of the first tab. Click an option of the first tab. Result: the card
-  shows the second tab, and the first tab shows as answered. Type a free-text
-  answer for the second tab and send it. Result: the card shows the third tab.
-  Answer the third tab. Result: the card shows **Review your answers** with one
-  `<tab>: <answer>` row for each tab. Click **Submit answers**. Result: your
-  answers arrive at the agent.
+  bar shows. The multi-question card shows the tabs with the active tab
+  highlighted, the `←/→ to switch` hint, the question and the options of the
+  first tab. Click an option of the first tab. Result: the card shows the
+  second tab as active, and the first tab shows as answered. Click the first
+  tab in the tab strip. Result: the card sends `Left` and returns to the first
+  tab. Answer the remaining tabs (including option `2`). Result: the card shows
+  **Review your answers** with `Submit` active, one `<tab>: <answer>` row for
+  each tab, and **Submit answers** highlighted to match the terminal cursor
+  (never **Cancel**). Press `Enter` or click **Submit answers**. Result: your
+  exact answers arrive at the agent.
 - **CV-39g** In Claude Code, open `/model`, expand `More models`, open `/status`,
   and dismiss each overlay. In Codex, open `/model` (`Select Model and Effort`)
   and the effort picker (`Select Reasoning Level`), check that a fresh Codex

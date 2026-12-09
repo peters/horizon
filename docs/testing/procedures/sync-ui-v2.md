@@ -182,23 +182,23 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 
    Result: After `Welcome` succeeds, the error clears and the toolbar returns to the green connected status (`Sync · Live` or `Sync · <N>`).
 
-### 6.10 `SYNC-UI-10` — Mirrored agent Threads view and attention states (`SYNC-41`, `SYNC-42`)
+### 6.10 `SYNC-UI-10` — Mirrored agent sidebar rows and attention states (`SYNC-41`, `SYNC-42`)
 
 1. On `studio-box`, open two agent panels (for example Claude and Codex) so one panel enters `Working` and one panel enters `Needs you`.
 
    Result: `studio-box` publishes both agent panels with `attention`, `attention_updated_at_ms`, and an active prompt on the `Needs you` panel.
 
-2. On `desk-viewer`, examine the mirror panel titlebars, borders, and workspace sidebar rows.
+2. On `desk-viewer`, examine the mirror panel titlebars, borders, and Workspaces sidebar rows.
 
-   Result: The `Needs you` mirror panel shows a yellow border accent, a filled `Needs you` chip in row 1 of the panel head, and a `Needs you` sidebar indicator; the `Working` mirror panel shows the turning `Working` ring and label in row 1. No mirror panel shows two attention badges.
+   Result: The Workspaces sidebar lists the mirrored workspace and both agent panels; the `Needs you` mirror panel shows a yellow border accent, a filled `Needs you` chip in row 1 of the panel head, and a `Needs you` sidebar indicator; the `Working` mirror panel shows the turning `Working` ring and label in row 1. No mirror panel shows two attention badges.
 
-3. On `desk-viewer`, switch the sidebar from **Workspaces** to **Threads**.
+3. Resolve the `Needs you` turn on `studio-box` so the panel transitions to `Done` or `Idle`.
 
-   Result: The **Threads** view lists both mirrored agent panels under `Needs you` and `Working`.
+   Result: On `desk-viewer`, the mirror panel badge, border accent, and Workspaces sidebar row update to the new state.
 
-4. Resolve the `Needs you` turn on `studio-box` so the panel transitions to `Done` or `Idle`.
+4. On `desk-viewer`, switch the board view to **Local**.
 
-   Result: On `desk-viewer`, the mirror panel badge, border accent, sidebar row, and **Threads** group update to the new state.
+   Result: The Workspaces sidebar hides the mirrored workspace and agent panels.
 
 ### 6.11 `SYNC-UI-11` — Detached mirror workspaces and casting
 
@@ -276,7 +276,7 @@ This procedure proves that Sync v2 shows the toolbar **Sync** control by default
 | 4. Scrollback & history paging | `SYNC-17`, `SYNC-18` | `SYNC-UI-03`, `RIG-06` | `horizon-core/tests/sync_subscriber_e2e.rs` |
 | 5. Global search in mirrors | `SYNC-19` | `RIG-07` | `horizon-ui/src/app/search.rs` |
 | 6. Non-ASCII & interactive input | `SYNC-21`..`SYNC-24` | `SYNC-UI-13`, `RIG-08` | `horizon-ui/src/terminal_widget/input/keyboard.rs`, `sync_subscriber_e2e.rs` |
-| 7. Agent Threads view | `SYNC-41` | `SYNC-UI-10` | `horizon-ui/src/app/sync/prompt_tests.rs` |
+| 7. Mirrored agent sidebar rows | `SYNC-41` | `SYNC-UI-10` | `horizon-ui/src/app/sync/prompt_tests.rs` |
 | 8. Agent attention badges | `SYNC-42` | `SYNC-UI-10` | `horizon-ui/src/app/sync/prompt_tests.rs` |
 | 9. View & approve role | `SYNC-28` | `SYNC-UI-12` | `horizon-core/tests/sync_subscriber_e2e.rs`, `prompt_tests.rs`, `keyboard.rs` |
 | 10. Detached mirrors & casting | Detached + Cast | `SYNC-UI-11` | `horizon-ui/src/app/sync/prompt_tests.rs` |

@@ -1,0 +1,147 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 9,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Give a 2-item numbered list of tide-pool tips: 1) Look gently, 2) Replace rocks. Keep it very short.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "body": {
+        "Agent": [
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Look",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " ",
+                          "style": 0,
+                          "link": null
+                        },
+                        {
+                          "text": "gently.",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " Move slowly, crouch low, and watch without touching. Many animals are small and hide in plain sight.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Replace",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " ",
+                          "style": 0,
+                          "link": null
+                        },
+                        {
+                          "text": "rocks.",
+                          "style": 1,
+                          "link": null
+                        },
+                        {
+                          "text": " Turn stones over carefully, then set them back exactly as you found them, since creatures live on the underside.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 19,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Call AskUserQuestion once with TWO single-select questions: (1) header Tide time, question Preferred tide?, options Morning and Evening; (2) header Weather, question Sky?, options Clear and Foggy. After I submit, state m",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 22,
+      "body": {
+        "Question": {
+          "title": "Preferred tide?",
+          "prompt": null,
+          "options": [
+            {
+              "label": "Morning ✔",
+              "description": "Visit the tide pools in the morning low tide.",
+              "selected": true
+            },
+            {
+              "label": "Evening",
+              "description": "Visit the tide pools in the evening low tide.",
+              "selected": false
+            }
+          ],
+          "multi_select": false,
+          "tabs": [
+            {
+              "title": "Tide time",
+              "answered": true
+            },
+            {
+              "title": "Weather",
+              "answered": false
+            }
+          ],
+          "active_tab": 0,
+          "review": [],
+          "allow_free_text": true
+        }
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

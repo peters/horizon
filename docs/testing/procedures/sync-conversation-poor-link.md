@@ -1,0 +1,86 @@
+---
+procedure: sync-conversation-poor-link
+feature: Mirrored conversation behavior on an away device over poor network links
+platforms: [linux, macos]
+cost: none
+destructive: no
+secrets: none
+owner: peters
+---
+
+# Mirrored conversation over poor network links test procedure
+
+## 1. Purpose
+
+This procedure proves that a mirrored conversation on an away device stays usable, responsive, and exact across poor links (`clean`, `weak-cell`, `train`, `geo-satellite`), blackouts, reordering, duplication, and concurrent away devices.
+
+## 2. Applicability
+
+- Candidate: builds that change `crates/horizon-netsim/**`, `crates/horizon-sync-protocol/src/conversation/**`, `crates/horizon-hub/src/conversation/**`, `crates/horizon-hub/src/session.rs`, `crates/horizon-core/src/sync/conversation/**`, or `crates/horizon-core/src/sync/subscriber/conversation.rs`.
+- Platforms: Linux and macOS.
+- This procedure does not test: TLS termination or tailnet ACL rules.
+
+## 3. Safety
+
+> **CAUTION:** USE A PRIVATE `HORIZON_HOME` AND AN ISOLATED DESKTOP ONLY. Do not point test runs at `~/.horizon`.
+
+## 4. Equipment and preconditions
+
+- Built `horizon`, `horizon-hub`, and `horizon-netsim` executables with recorded SHA-256 hashes.
+- Synthetic agent fixtures only (no real session transcripts).
+- For the cross-machine task: one Linux computer and one macOS computer on the same local network or tailnet.
+
+## 5. Tasks
+
+### 5.1 CONVO-LINK-01: Run the deterministic conversation qualification suite
+
+1. Run the `horizon-netsim` profile tests and the conversation qualification suite:
+
+   ```bash
+   cargo nextest run --locked -p horizon-netsim -p horizon-core --test sync_conversation_qualification
+   ```
+
+   Result: All canonical profiles (`clean`, `mid-haul`, `long-haul`, `satellite`, `lossy-mobile`, `blackout`, `train`, `weak-cell`, `geo-satellite`) match `scripts/netsim-profiles.sh`, and every conversation qualification test passes with exact home-to-away document equality.
+
+### 5.2 CONVO-LINK-02: Measure tail time, streaming latency, and input priority over `weak-cell` and `train`
+
+1. Start a home workstation with a synthetic agent panel holding a full conversation history (1,500 or more lines).
+2. Connect an away device through `horizon-netsim --profile weak-cell --seed 1`.
+3. Subscribe to the agent panel and measure the time until the conversation tail is visible.
+
+   Result: The tail is usable in less than 1.5 seconds on `weak-cell` and less than 3.0 seconds on `train`, and the complete history converges to match the home document.
+
+4. Stream a long synthetic answer while typing messages and sending stop (`Esc`) from the away device.
+
+   Result: Streamed changes appear on the away device within link latency plus 250 ms at p95. Away input reaches the home agent within link latency plus 150 ms at p95 with zero lost or duplicated inputs.
+
+### 5.3 CONVO-LINK-03: Verify blackout recovery, stall state, and stale prompt refusal
+
+1. While the away device views an active conversation, drop the link for 30 seconds and then restore it.
+2. Repeat with a 5-minute blackout while the home continues publishing.
+
+   Result: During each blackout, the away device keeps the last good document in a quiet reconnecting state (never blank) and refuses answers to any stale prompt or question card. After recovery, the away document matches the home document with zero duplicated or missing turns.
+
+### 5.4 CONVO-LINK-04: Verify two-device isolation on Linux and macOS
+
+1. Connect two away devices to one home workstation: one on a direct link and one through `horizon-netsim --profile weak-cell`.
+2. Stream output on four or more agent panels at the same time.
+
+   Result: The impaired away device does not slow the home UI or the direct away device. Both away devices converge to match the home document on every panel.
+
+## 6. Pass criteria
+
+- `CONVO-LINK-01` through `CONVO-LINK-04` pass.
+- All `SYNC-01` through `SYNC-134` (and new conversation-link rows) remain `Pass`.
+- No private host names, IP addresses, or credentials appear in logs or reports.
+
+## 7. Cleanup
+
+1. Stop all test `horizon`, `horizon-hub`, and `horizon-netsim` processes.
+2. Delete temporary `/tmp` test directories.
+
+   Result: No test process or temporary state remains.
+
+## 8. Record of results
+
+Put the candidate binary SHA-256 hash, measured numbers, and test output in the pull request body or in `docs/testing/reports/`.

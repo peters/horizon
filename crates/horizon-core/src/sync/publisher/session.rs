@@ -3,12 +3,14 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     ConversationPictureRequest, ConversationSubscribe, EnvelopePayload, LineLogBatch, MAX_COORDINATE_MAGNITUDE,
-    MAX_LABEL_CHARS, Ping, ScreenSnapshot, sanitize_label,
+    MAX_LABEL_CHARS, Ping, RepoCloneCancel, RepoCloneProbeRequest, RepoCloneStart, RepoSearchRequest, ScreenSnapshot,
+    sanitize_label,
 };
 
 use super::super::device_video::{VideoCapabilities, video_capabilities_are_stale};
 use super::super::frame_pacing::{publisher_read_poll, read_wait};
 use super::super::output_coalesce::CoalesceDecision;
+use super::super::repo_clone_node::{RepoCloneNodeConfig, RepoCloneNodeService};
 use super::super::ws_poll::WsPoll;
 use super::{PublisherRuntime, SessionCtx, Ws, current_video_capabilities, now_ms, send_payload};
 use crate::sync::{PublisherSlot, SyncPanelRegistration, SyncPublisherConfig};
@@ -57,7 +59,8 @@ pub(super) fn run_session(
             ctx.rt.flush_pending_prompt_submits(now, cat.as_ref());
         }
         ctx.rt.panel_files.sweep_expired(now);
-        if !ctx.flush_folder_list_replies() || !ctx.flush_board_action_results() {
+        if !ctx.flush_folder_list_replies() || !flush_repo_clone_outputs(&mut ctx) || !ctx.flush_board_action_results()
+        {
             break;
         }
         let next_wake = if ctx.rt.initial_synced || now >= grace {
@@ -109,16 +112,20 @@ fn next_poll_timeout(
     if let Some(due) = ctx.rt.held_inputs.next_wake() {
         wait = wait.min(due.saturating_duration_since(now));
     }
+    if let Some(due) = ctx.rt.repo_clones.next_wake(now) {
+        wait = wait.min(due.saturating_duration_since(now));
+    }
     if ctx.rt.browser_exporter.has_active_watchers()
         || ctx.rt.device_exporter.has_active_watchers()
         || ctx.rt.folder_lists.has_in_flight()
+        || ctx.rt.repo_clones.has_active_work()
     {
         // A watched browser panel or H.264 device panel paces its frames on its own
         // schedule (`frame_pacing`): wait no longer than the time to its next due frame.
         let frame_wait = ctx.next_frame_wait(now);
         wait = wait.min(read_wait(publisher_read_poll(ctx.cfg.poll_interval), frame_wait));
     }
-    if !ctx.slot.board_action_results_lock().is_empty() {
+    if !ctx.slot.board_action_results_lock().is_empty() || ctx.slot.clone_workspaces.has_results() {
         return Duration::ZERO;
     }
     wait
@@ -176,6 +183,123 @@ pub(super) fn collect_terminal_exports(
         }
     }
     (exports, next_wake)
+}
+
+pub(super) fn init_repo_clones(cfg: &SyncPublisherConfig) -> RepoCloneNodeService {
+    if let Some(repo_cfg) = &cfg.repo_clone_node {
+        RepoCloneNodeService::new(repo_cfg.clone())
+    } else if let Some(home_dir) = &cfg.folder_list_home_dir {
+        RepoCloneNodeService::new(RepoCloneNodeConfig {
+            home_dir: Some(home_dir.clone()),
+            ..RepoCloneNodeConfig::default()
+        })
+    } else {
+        RepoCloneNodeService::default()
+    }
+}
+
+pub(super) fn poll_offline_repo_clones(rt: &mut PublisherRuntime, slot: &PublisherSlot) {
+    for (request_id, ws_id) in slot.clone_workspaces.take_results() {
+        let _ = rt.repo_clones.complete_workspace(request_id, ws_id.as_deref());
+    }
+    let out = rt.repo_clones.poll(Instant::now());
+    for ws_req in out.workspace_requests {
+        if !slot.clone_workspaces.push_request(ws_req.clone()) {
+            let _ = rt.repo_clones.complete_workspace(ws_req.request_id, None);
+        }
+    }
+}
+
+pub(super) fn handle_repo_search(ctx: &mut SessionCtx<'_>, req: RepoSearchRequest) -> bool {
+    if req.node_id != ctx.cfg.node_id {
+        return true;
+    }
+    let reply = ctx.rt.repo_clones.handle_search(req, Instant::now());
+    send_payload(ctx.ws, EnvelopePayload::RepoSearchReply(reply)).is_ok()
+}
+
+pub(super) fn handle_repo_probe(ctx: &mut SessionCtx<'_>, req: RepoCloneProbeRequest) -> bool {
+    if req.node_id != ctx.cfg.node_id {
+        return true;
+    }
+    if let Some(reply) = ctx.rt.repo_clones.submit_probe(req, Instant::now()) {
+        return send_payload(ctx.ws, EnvelopePayload::RepoCloneProbeReply(reply)).is_ok();
+    }
+    true
+}
+
+pub(super) fn handle_repo_start(ctx: &mut SessionCtx<'_>, req: RepoCloneStart) -> bool {
+    if req.node_id != ctx.cfg.node_id {
+        return true;
+    }
+    if let Some(event) = ctx.rt.repo_clones.handle_start(req, Instant::now()) {
+        return send_payload(ctx.ws, EnvelopePayload::RepoCloneEvent(event)).is_ok();
+    }
+    true
+}
+
+pub(super) fn handle_repo_cancel(ctx: &mut SessionCtx<'_>, req: &RepoCloneCancel) -> bool {
+    if req.node_id != ctx.cfg.node_id {
+        return true;
+    }
+    if let Some(event) = ctx.rt.repo_clones.handle_cancel(req) {
+        return send_payload(ctx.ws, EnvelopePayload::RepoCloneEvent(event)).is_ok();
+    }
+    true
+}
+
+pub(super) fn flush_repo_clone_outputs(ctx: &mut SessionCtx<'_>) -> bool {
+    for (request_id, ws_id) in ctx.slot.clone_workspaces.take_results() {
+        if let Some(event) = ctx.rt.repo_clones.complete_workspace(request_id, ws_id.as_deref())
+            && send_payload(ctx.ws, EnvelopePayload::RepoCloneEvent(event)).is_err()
+        {
+            return false;
+        }
+    }
+    let out = ctx.rt.repo_clones.poll(Instant::now());
+    for reply in out.probe_replies {
+        if send_payload(ctx.ws, EnvelopePayload::RepoCloneProbeReply(reply)).is_err() {
+            return false;
+        }
+    }
+    for ws_req in out.workspace_requests {
+        if !ctx.slot.clone_workspaces.push_request(ws_req.clone())
+            && let Some(event) = ctx.rt.repo_clones.complete_workspace(ws_req.request_id, None)
+            && send_payload(ctx.ws, EnvelopePayload::RepoCloneEvent(event)).is_err()
+        {
+            return false;
+        }
+    }
+    for event in out.events {
+        if send_payload(ctx.ws, EnvelopePayload::RepoCloneEvent(event)).is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+pub(super) fn handle_conversation_inbound(ctx: &mut SessionCtx<'_>, payload: &EnvelopePayload) -> bool {
+    match payload {
+        EnvelopePayload::ConversationSubscribe(sub) if ctx.rt.conversation_usable => {
+            handle_conversation_subscribe(ctx, sub)
+        }
+        EnvelopePayload::ConversationUnsubscribe(unsub) if ctx.rt.conversation_usable => {
+            ctx.rt.conversation.handle_unsubscribe(&ctx.cfg.node_id, unsub);
+            true
+        }
+        EnvelopePayload::ConversationResync(resync) if ctx.rt.conversation_usable => {
+            ctx.rt.conversation.handle_resync(&ctx.cfg.node_id, resync);
+            true
+        }
+        EnvelopePayload::ConversationPictureRequest(req) if ctx.rt.conversation_pictures_usable => {
+            handle_conversation_picture_request(ctx, req)
+        }
+        EnvelopePayload::ConversationPictureCancel(cancel) if ctx.rt.conversation_pictures_usable => {
+            ctx.rt.conversation.handle_picture_cancel(&ctx.cfg.node_id, cancel);
+            true
+        }
+        _ => true,
+    }
 }
 
 pub(super) fn handle_conversation_subscribe(ctx: &mut SessionCtx<'_>, sub: &ConversationSubscribe) -> bool {

@@ -17,7 +17,7 @@ use horizon_core::{Config, PanelId, PanelKind, PanelOptions, WORKSPACE_COLORS, W
 use super::NOTICE_TTL;
 use crate::app::HorizonApp;
 use crate::app::util::clamp_panel_size;
-use crate::dir_picker::{DirPicker, DirPickerPurpose};
+use crate::dir_picker::{DirPicker, DirPickerPurpose, SubscriberFolderLister};
 
 /// The notice of a restart that a view-only device asks for.
 const RESTART_NEEDS_FULL_ACCESS: &str =
@@ -43,6 +43,12 @@ pub(super) fn mirror_restart_refusal(
         Some(RESTART_NEEDS_NEWER_HUB)
     } else {
         None
+    }
+}
+
+impl super::super::SyncController {
+    pub(in crate::app) fn home_folder_lister(&self) -> SubscriberFolderLister<'_> {
+        SubscriberFolderLister(self.pub_sub.1.as_ref())
     }
 }
 
@@ -207,6 +213,11 @@ impl HorizonApp {
         ctx: &Context,
         a: &SyncCreateWorkspaceAction,
     ) -> (SyncInputOutcome, String) {
+        let _ = self.create_synced_workspace(ctx, a);
+        (SyncInputOutcome::Delivered, String::new())
+    }
+
+    pub(super) fn create_synced_workspace(&mut self, ctx: &Context, a: &SyncCreateWorkspaceAction) -> Option<String> {
         let name = if a.name.trim().is_empty() {
             format!("Workspace {}", self.board.workspaces.len() + 1)
         } else {
@@ -220,8 +231,9 @@ impl HorizonApp {
         }
         if !a.cwd.is_empty() {
             self.board.set_workspace_directory(ws_id, Some(Path::new(&a.cwd)));
+            self.flush_recent_folder_events();
         }
-        (SyncInputOutcome::Delivered, String::new())
+        self.board.workspace(ws_id).map(|ws| ws.local_id.clone())
     }
 
     pub(super) fn exec_close_panel(&mut self, a: &SyncClosePanelAction) -> (SyncInputOutcome, String) {

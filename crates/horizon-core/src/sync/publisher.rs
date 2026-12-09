@@ -37,6 +37,7 @@ use super::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, FolderListNodeService
 use super::frame_pacing::earliest_wait;
 use super::output_coalesce::OutputCoalescer;
 use super::panel_file::PanelFileNodeService;
+use super::repo_clone_node::{DEFAULT_CLONE_SHUTDOWN_WAIT, RepoCloneNodeService};
 use super::ws_poll::WsPoll;
 use super::{
     MAX_INBOUND_BOARD_ACTIONS, PublisherSlot, SyncInboundBoardAction, SyncNodeCatalog, SyncPanelRegistration,
@@ -115,6 +116,7 @@ struct PublisherRuntime {
     conversation_pictures_usable: bool,
     panel_files: PanelFileNodeService,
     folder_lists: FolderListNodeService,
+    repo_clones: RepoCloneNodeService,
     hub_epochs: HashMap<String, u64>,
     recent_inputs: VecDeque<(String, u64, InputStatus)>,
     in_flight_board_actions: HashMap<(String, u64), Option<&'static str>>,
@@ -324,6 +326,7 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
     if let Some(home_dir) = &cfg.folder_list_home_dir {
         rt.folder_lists = FolderListNodeService::new(Some(home_dir.clone()), DEFAULT_FOLDER_LIST_NODE_TIMEOUT);
     }
+    rt.repo_clones = session::init_repo_clones(cfg);
     let sync_wake: SyncWakeFn = {
         let s = Arc::clone(slot);
         Arc::new(move || s.wake())
@@ -349,7 +352,7 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
                 slot.set_online(false);
                 let _ = ws.close(None);
                 if slot.is_stopped() {
-                    return;
+                    break;
                 }
                 if reconnect_now {
                     delay = cfg.reconnect_min;
@@ -365,13 +368,14 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
                 slot.set_status(false, Some(msg));
                 if should_stop {
                     slot.stop.store(true, std::sync::atomic::Ordering::Release);
-                    return;
+                    break;
                 }
             }
         }
         let wait = next_backoff_delay(&mut delay, cfg.reconnect_min, cfg.reconnect_max, &mut rng);
         wait_offline_backoff(slot, cfg.poll_interval, &mut rt, wait);
     }
+    rt.repo_clones.cancel_all_and_wait(DEFAULT_CLONE_SHUTDOWN_WAIT);
 }
 
 fn wait_offline_backoff(slot: &PublisherSlot, step: Duration, rt: &mut PublisherRuntime, total: Duration) {
@@ -380,6 +384,7 @@ fn wait_offline_backoff(slot: &PublisherSlot, step: Duration, rt: &mut Publisher
         let cat = slot.catalog_lock().clone();
         rt.flush_pending_prompt_submits(Instant::now(), cat.as_ref());
         rt.refresh_offline_grids(cat.as_ref());
+        session::poll_offline_repo_clones(rt, slot);
         let wait = step.min(deadline.saturating_duration_since(Instant::now()));
         let guard = slot.catalog_lock();
         if !slot.is_stopped() {
@@ -559,13 +564,17 @@ impl SessionCtx<'_> {
                         Some(EnvelopePayload::PanelFileDiscard(req)) => self.handle_panel_discard(&req),
                         Some(EnvelopePayload::PanelFileChunkAck(ack)) => self.handle_panel_file_chunk_ack(&ack),
                         Some(EnvelopePayload::FolderListRequest(req)) => self.handle_folder_list_request(req),
+                        Some(EnvelopePayload::RepoSearchRequest(req)) => session::handle_repo_search(self, req),
+                        Some(EnvelopePayload::RepoCloneProbeRequest(req)) => session::handle_repo_probe(self, req),
+                        Some(EnvelopePayload::RepoCloneStart(req)) => session::handle_repo_start(self, req),
+                        Some(EnvelopePayload::RepoCloneCancel(req)) => session::handle_repo_cancel(self, &req),
                         Some(
                             payload @ (EnvelopePayload::ConversationSubscribe(_)
                             | EnvelopePayload::ConversationUnsubscribe(_)
                             | EnvelopePayload::ConversationResync(_)
                             | EnvelopePayload::ConversationPictureRequest(_)
                             | EnvelopePayload::ConversationPictureCancel(_)),
-                        ) => self.handle_conversation_inbound(&payload),
+                        ) => session::handle_conversation_inbound(self, &payload),
                         Some(EnvelopePayload::Error(err)) => {
                             let is_mismatch = err.code == "identity_mismatch";
                             self.slot.set_error(Some(format!("{}: {}", err.code, err.message)));
@@ -596,30 +605,6 @@ impl SessionCtx<'_> {
             }
         }
         (true, false)
-    }
-
-    fn handle_conversation_inbound(&mut self, payload: &EnvelopePayload) -> bool {
-        match payload {
-            EnvelopePayload::ConversationSubscribe(sub) if self.rt.conversation_usable => {
-                session::handle_conversation_subscribe(self, sub)
-            }
-            EnvelopePayload::ConversationUnsubscribe(unsub) if self.rt.conversation_usable => {
-                self.rt.conversation.handle_unsubscribe(&self.cfg.node_id, unsub);
-                true
-            }
-            EnvelopePayload::ConversationResync(resync) if self.rt.conversation_usable => {
-                self.rt.conversation.handle_resync(&self.cfg.node_id, resync);
-                true
-            }
-            EnvelopePayload::ConversationPictureRequest(req) if self.rt.conversation_pictures_usable => {
-                session::handle_conversation_picture_request(self, req)
-            }
-            EnvelopePayload::ConversationPictureCancel(cancel) if self.rt.conversation_pictures_usable => {
-                self.rt.conversation.handle_picture_cancel(&self.cfg.node_id, cancel);
-                true
-            }
-            _ => true,
-        }
     }
 
     fn flush_board_action_results(&mut self) -> bool {

@@ -350,7 +350,7 @@ impl DeviceUiState {
             self.detach_bridge();
         }
         if let Some(full) = full {
-            self.desktop = Some(full.size);
+            self.desktop = Some(full.resolution());
             self.source = Some(full);
             self.presented_options = None;
         }
@@ -419,7 +419,7 @@ impl DeviceUiState {
         if self.desktop.is_none()
             && let Some(source) = &self.source
         {
-            self.desktop = Some(source.size);
+            self.desktop = Some(source.resolution());
         }
         if details::header(
             ui,
@@ -445,7 +445,7 @@ impl DeviceUiState {
         let changed = ui
             .add_enabled_ui(interactive, |ui| {
                 self.controls
-                    .show(ui, self.desktop, self.texture.as_ref().map(TextureHandle::size))
+                    .show(ui, self.desktop, self.texture.as_ref().map(TextureHandle::resolution))
             })
             .inner;
         if changed && self.apply_view_options(previous) {
@@ -475,7 +475,7 @@ impl DeviceUiState {
         }
         self.image_body = Some(body);
         let texture = self.texture.as_ref()?;
-        let size = texture.size_vec2();
+        let size = texture.resolution_vec2();
         let available = body.size().max(egui::Vec2::ZERO);
         // Fit letterboxes the whole image; a zoom paints the presented pixels
         // at that scale and scrolls for whatever no longer fits.
@@ -590,7 +590,7 @@ impl DeviceUiState {
 
     #[cfg(test)]
     fn set_source(&mut self, ctx: &Context, image: ColorImage) {
-        self.desktop = Some(image.size);
+        self.desktop = Some(image.resolution());
         self.source = Some(image);
         self.presented_options = None;
         if self.refresh_presentation(ctx) {
@@ -599,7 +599,10 @@ impl DeviceUiState {
     }
 
     fn apply_worker_image(&mut self, ctx: &Context, image: ColorImage, produced_with: Option<ViewOptions>) {
-        let current = self.controls.options.for_desktop(self.desktop.unwrap_or(image.size));
+        let current = self
+            .controls
+            .options
+            .for_desktop(self.desktop.unwrap_or(image.resolution()));
         if produced_with.is_none_or(|produced| produced.same_presentation(current)) {
             let uploaded = self.upload_displayed(ctx, image);
             self.presented_options = produced_with.or(Some(current));
@@ -613,7 +616,7 @@ impl DeviceUiState {
         let Some(full) = self.session.as_ref().and_then(Session::latest_full) else {
             return;
         };
-        self.desktop = Some(full.size);
+        self.desktop = Some(full.resolution());
         self.source = Some(full);
         self.presented_options = None;
         if self.refresh_presentation(ctx) {
@@ -653,7 +656,7 @@ impl DeviceUiState {
         let Some(source) = self.source.as_ref() else {
             return false;
         };
-        let options = self.controls.options.for_desktop(source.size);
+        let options = self.controls.options.for_desktop(source.resolution());
         if self
             .presented_options
             .is_some_and(|presented| presented.same_presentation(options))
@@ -674,13 +677,17 @@ impl DeviceUiState {
     }
 
     fn upload_displayed(&mut self, ctx: &Context, image: ColorImage) -> bool {
-        if self.texture.as_ref().is_none_or(|texture| texture.size() != image.size) {
+        if self
+            .texture
+            .as_ref()
+            .is_none_or(|texture| texture.resolution() != image.resolution())
+        {
             self.zoom_anchor = None;
             self.pending_scroll = None;
         }
         self.empty_desktop = picture::looks_empty(&image);
         let limit = ctx.input(|input| input.max_texture_side);
-        if image.size.iter().any(|side| *side == 0 || *side > limit) {
+        if image.resolution().iter().any(|side| *side == 0 || *side > limit) {
             self.disconnect();
             self.texture = None;
             self.status = Status::disconnected("Desktop exceeds the renderer's texture limit");
@@ -702,7 +709,7 @@ impl DeviceUiState {
             owner: Some(owner.into()),
             initialized: true,
             status: Status::Connected,
-            session: Some(Session::pending_frame(image.clone(), image, ViewOptions::default())),
+            session: Some(Session::pending_frame(&image, &image, ViewOptions::default())),
             ..Default::default()
         }
     }
@@ -717,10 +724,7 @@ impl DeviceUiState {
             status: Status::Connecting,
             ..Default::default()
         };
-        state.attach_session(
-            device,
-            Session::pending_frame(image.clone(), image, ViewOptions::default()),
-        );
+        state.attach_session(device, Session::pending_frame(&image, &image, ViewOptions::default()));
         state
     }
 

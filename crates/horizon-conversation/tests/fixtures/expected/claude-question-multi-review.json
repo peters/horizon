@@ -23,6 +23,7 @@
     },
     {
       "form": {
+        "activeTab": 3,
         "cursorNumber": 1,
         "isMultiSelect": false,
         "options": [

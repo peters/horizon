@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-core/src/picture.rs"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
@@ -16,6 +16,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/cache.rs`,
 `crates/horizon-core/src/sync/discover.rs`,
 `crates/horizon-core/src/sync/discover/probe.rs`,
+`crates/horizon-core/src/sync/folder_list_client.rs`,
 `crates/horizon-core/src/sync/home.rs`,
 `crates/horizon-core/src/sync/home/tailnet.rs`,
 `crates/horizon-core/src/sync/latency.rs`,
@@ -29,6 +30,7 @@ modules (`crates/horizon-core/src/config/sync.rs`,
 `crates/horizon-core/src/sync/subscriber/browser_video.rs`,
 `crates/horizon-core/src/sync/subscriber/connection.rs`,
 `crates/horizon-core/src/sync/subscriber/dead_link.rs`,
+`crates/horizon-core/src/sync/subscriber/folder_list.rs`,
 `crates/horizon-core/src/sync/subscriber/panel_files.rs`,
 `crates/horizon-core/src/sync/subscriber/simulated_link.rs`,
 `crates/horizon-core/src/sync/device_video/decoder.rs`, and
@@ -71,7 +73,7 @@ terminals. The architecture decisions and verification matrix are in
 Every HTTP upgrade header and binary WebSocket frame from a hub (`Welcome`,
 `BoardSummary`, `Ping`, `Pong`, `LineLogBatch`, `ScreenSnapshot`,
 `ScrollbackPageResponse`, `InputAck`, `InputStatus`, `PanelFileChunk`,
-`ProtocolError`) and every
+`FolderListReply`, `ProtocolError`) and every
 blob or row read back from `SyncSubscriberCache` is untrusted input.
 
 - A hub can echo, delay or omit its heartbeat reply. The subscriber accepts one reply
@@ -309,6 +311,36 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   variant, replies with `PanelFileChunkAck` for 1-in-flight pacing, drops
   buffers when the handle drops or the socket disconnects, and writes zero file
   bytes to `SyncSubscriberCache`.
+- **Away folder list requests validate every untrusted reply, enforce limits, and never touch the local filesystem (`SYNC-138`).**
+  `SyncSubscriber` declares `CAPABILITY_FOLDER_LIST_V1` in `Hello` and records
+  it from `Welcome.capabilities` (`supports_folder_list`).
+  `request_folder_list` and `request_folder_list_with_wake`
+  (`crates/horizon-core/src/sync/subscriber/folder_list.rs`) validate `node_id`
+  and `path` in memory and return `HomeOffline`, `HomeTooOld`, `RoleDenied`, or
+  `Invalid` without a wire frame when the connection, hub capability, role, or
+  arguments do not permit the request. `SubscriberFolderListState`
+  (`crates/horizon-core/src/sync/folder_list_client.rs`) allocates unique
+  request IDs per connection, supersedes an older open request for the same
+  consumer with `Superseded`, bounds open requests to
+  `MAX_INFLIGHT_FOLDER_LIST_REQUESTS` (`4`), serializes outbound wire frames to
+  one in flight at a time, enforces a `5` s time limit (`TimedOut`), resolves
+  all open handles to `HomeOffline` on disconnect or reconnect, and frees a
+  slot when its handle drops. Every inbound `FolderListReply` is untrusted. The
+  client matches both `node_id` and `request_id` against an open request, drops
+  unmatched or expired replies, re-validates `home`, `path`, `parent`, entry
+  count (`MAX_FOLDER_LIST_ENTRIES`), entry names (`validate_folder_entry_name`),
+  recent count (`MAX_FOLDER_LIST_RECENT`), recent paths
+  (`validate_folder_abs_path`), and empty payload fields on non-`Ok` outcomes,
+  returns `FolderListError::Invalid` with a `tracing` warning on malformed
+  replies without a panic, writes zero bytes to `SyncSubscriberCache`, and
+  never accesses the local filesystem with a path from a reply.
+- **Away repository clone requests validate every untrusted reply and event, bound in-flight work, keep running clones across disconnect, and never touch the local filesystem (`SYNC-144`, `SYNC-145`).**
+  `SyncSubscriber` declares `CAPABILITY_REPO_CLONE_V1` in `Hello` and gates
+  `request_repo_search`, `request_repo_clone_probe`, and `start_repo_clone`
+  (`crates/horizon-core/src/sync/repo_clone_client.rs`,
+  `crates/horizon-core/src/sync/subscriber/repo_clone.rs`) on connection state,
+  `Welcome` capability, `DeviceRole::Full`, and protocol bounds before sending.
+  See `docs/review/trust-boundaries/sync-repo-clone.md`.
 - **A click on a file path in a mirrored panel shows only a checked image or PDF from the home, under a local name that the home does not select.**
   The terminal widget (`crates/horizon-ui/src/terminal_widget/open_target.rs`)
   gives a Ctrl+click or Cmd+click on a path or a `file://` link in a mirror
@@ -369,7 +401,24 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   path into the same home panel only after all files of the drop are saved,
   quoted for a POSIX shell by `format_posix_path` and through the paste
   encoder of the mirror terminal. It never types a path of this device into a
-  mirrored panel, and it types nothing when a file fails. The frame loop only
+  mirrored panel on a drag or file drop, and it types nothing when a file fails.
+  When a person pastes text into a mirrored panel, the pasted
+  text is untrusted clipboard input: the pure parser
+  (`crates/horizon-core/src/pasted_paths.rs`) refuses empty text, text over
+  `64 KiB`, paths over `4096` bytes, more than `8` non-empty lines, control
+  characters and NUL, relative paths, non-local `file://` hosts, invalid
+  percent-encoding or non-UTF-8 sequences, mixed backslash-escaped and unescaped
+  spaces, and any non-path line (all or nothing). A bounded off-UI-thread worker
+  (`crates/horizon-ui/src/pasted_path_check.rs`, queue cap `8`, `250 ms`
+  deadline) checks every candidate with `symlink_metadata` (following symlinks
+  with `metadata`, matching `PanelUploadFile`) and refuses folders, missing
+  paths, sockets, FIFOs, and devices without opening them. For a regular file
+  the worker then makes the checks of `PanelUploadFile::probe` (not empty, at
+  most `20 MiB`, an allowed image or PDF type) and reads only the file header;
+  a file that the home would refuse stays pasted text. While a
+  pasted-path mirror upload sends or shows a failure card (and only before home
+  paths are typed), the card offers **Type the original path** so the person can
+  explicitly cancel the upload and type the original text instead. The frame loop only
   polls a channel and the upload handle. File bytes are held in memory, one
   file in flight and one read ahead, and are never written to
   `SyncSubscriberCache`.
@@ -527,7 +576,7 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   live mirror panels on the same `node_id` and never link across nodes or to
   local panels. The link tool of the panel head focuses and reveals only live linked
   mirrors and performs no work when no ownership link exists. The cached
-  attention state displays in the **Threads** sidebar (`SYNC-41`), sidebar
+  attention state displays in the Workspaces sidebar (`SYNC-41`), sidebar
   badges, and panel titlebar/border overlays (`SYNC-42`), filtered by
   `BoardViewMode` so mirrors on hidden boards do not leak across views; detached
   mirror windows also reap closed mirror

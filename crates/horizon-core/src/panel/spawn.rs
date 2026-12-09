@@ -23,6 +23,7 @@ use crate::agent_auto_mode::{AutoModeStart, CheckedModeArgs};
 use crate::agents::AgentStatus;
 use crate::error::Result;
 use crate::horizon_home::HorizonHome;
+use crate::host_role::{HOST_ROLE_ENV, HostRole};
 use crate::runtime_state::{AgentSessionBinding, PanelTemplateRef, claude_session_transcript_exists, new_local_id};
 use crate::ssh::SshConnection;
 use crate::transcript::PanelTranscript;
@@ -731,6 +732,18 @@ pub(super) fn prepare_terminal_env_and_replay(
     agent_env_for_panel(kind, local_id, uses_default_command, ssh_connection, machine)
 }
 
+fn host_role_env_value(
+    kind: PanelKind,
+    ssh_connection: Option<&SshConnection>,
+    machine: Option<&str>,
+    role: HostRole,
+) -> &'static str {
+    let runs_here = (kind.is_agent() || matches!(kind, PanelKind::Shell | PanelKind::Command))
+        && ssh_connection.is_none()
+        && machine.is_none();
+    if runs_here { role.env_value() } else { "" }
+}
+
 pub(crate) fn agent_env_for_panel(
     kind: PanelKind,
     local_id: &str,
@@ -747,6 +760,11 @@ pub(crate) fn agent_env_for_panel(
     for key in crate::agent_work::WORK_ENV_KEYS {
         env.insert(key.to_owned(), String::new());
     }
+    // A program that runs on this computer learns whether its Horizon is a
+    // headless home. Every other panel gets an empty value, so a nested launch
+    // never inherits the role of an outer Horizon.
+    let host_role = host_role_env_value(kind, ssh_connection, machine, HostRole::current());
+    env.insert(HOST_ROLE_ENV.to_string(), host_role.to_string());
     if kind.is_agent() {
         env.insert("HORIZON".to_string(), "1".to_string());
         env.insert("HORIZON_BROWSER_ACTOR".to_string(), browser_actor(local_id));
@@ -963,6 +981,28 @@ mod tests {
         let (_, has_custom_name) = seed.take_title(|| "Browser".to_string());
 
         assert!(has_custom_name);
+    }
+
+    #[test]
+    fn local_panel_programs_learn_the_host_role_and_other_panels_get_an_empty_value() {
+        let ssh = SshConnection::default();
+        for kind in [
+            PanelKind::Claude,
+            PanelKind::Codex,
+            PanelKind::Shell,
+            PanelKind::Command,
+        ] {
+            assert_eq!(host_role_env_value(kind, None, None, HostRole::Home), "home");
+            assert_eq!(host_role_env_value(kind, None, None, HostRole::Desktop), "desktop");
+            assert_eq!(host_role_env_value(kind, Some(&ssh), None, HostRole::Home), "");
+            assert_eq!(host_role_env_value(kind, None, Some("gpu-box"), HostRole::Home), "");
+        }
+        assert_eq!(host_role_env_value(PanelKind::Browser, None, None, HostRole::Home), "");
+
+        let env = agent_env_for_panel(PanelKind::Codex, "panel-42", true, None, None);
+        assert_eq!(env.get(HOST_ROLE_ENV).map(String::as_str), Some("desktop"));
+        let env = agent_env_for_panel(PanelKind::Browser, "panel-42", true, None, None);
+        assert_eq!(env.get(HOST_ROLE_ENV).map(String::as_str), Some(""));
     }
 
     #[test]

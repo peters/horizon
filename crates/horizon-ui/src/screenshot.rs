@@ -125,7 +125,7 @@ fn write_png(directory: &Path, file_prefix: &str, image: &ColorImage) -> Result<
         .tempfile_in(directory)
         .map_err(|error| error.to_string())?;
     let rgba: Vec<_> = image
-        .pixels
+        .pixels()
         .iter()
         .flat_map(egui::Color32::to_srgba_unmultiplied)
         .collect();
@@ -212,21 +212,21 @@ pub(crate) fn browser_image(browser: &BrowserPanelState) -> Result<ColorImage, S
     }
     let frame = browser.frame_slot.latest().ok_or("Browser has not received a frame")?;
     let size = [frame.width as usize, frame.height as usize];
-    let count = size[0]
-        .checked_mul(size[1])
-        .filter(|count| *count > 0 && *count <= MAX_PIXELS);
-    if count.and_then(|count| count.checked_mul(3)) != Some(frame.rgb.len()) {
+    if bounded_pixel_count(size).and_then(|count| count.checked_mul(3)) != Some(frame.rgb.len()) {
         return Err("Browser frame has invalid dimensions or pixels".into());
     }
     Ok(ColorImage::from_rgb(size, &frame.rgb))
 }
 
-fn validate(image: &ColorImage) -> Result<(u32, u32), String> {
-    let [width, height] = image.size;
-    let count = width
+fn bounded_pixel_count([width, height]: [usize; 2]) -> Option<usize> {
+    width
         .checked_mul(height)
-        .filter(|count| *count > 0 && *count <= MAX_PIXELS);
-    if count != Some(image.pixels.len()) {
+        .filter(|count| (1..=MAX_PIXELS).contains(count))
+}
+
+fn validate(image: &ColorImage) -> Result<(u32, u32), String> {
+    let [width, height] = image.resolution();
+    if bounded_pixel_count([width, height]) != Some(image.pixels().len()) {
         return Err("Screenshot has invalid dimensions or pixels".into());
     }
     Ok((
@@ -236,10 +236,23 @@ fn validate(image: &ColorImage) -> Result<(u32, u32), String> {
 }
 
 #[cfg(test)]
+pub(crate) fn oversized_test_image() -> ColorImage {
+    ColorImage::filled([MAX_PIXELS + 1, 1], egui::Color32::TRANSPARENT)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::test_egui::DiscardTextures as _;
     use egui::Color32;
+
+    #[test]
+    fn pixel_count_rejects_empty_oversized_and_overflowing_dimensions() {
+        assert_eq!(bounded_pixel_count([0, 1]), None);
+        assert_eq!(bounded_pixel_count([MAX_PIXELS, 1]), Some(MAX_PIXELS));
+        assert_eq!(bounded_pixel_count([MAX_PIXELS + 1, 1]), None);
+        assert_eq!(bounded_pixel_count([usize::MAX, 2]), None);
+    }
 
     #[test]
     fn copy_feedback_does_not_resize_the_panel_content() {
@@ -408,9 +421,11 @@ mod tests {
         );
         let output = ctx
             .run_ui(egui::RawInput::default(), |ui| {
-                let mut malformed = image.clone();
-                malformed.size = [usize::MAX, 2];
-                assert!(screenshots.export(ui.ctx(), "panel".into(), malformed, true).is_err());
+                assert!(
+                    screenshots
+                        .export(ui.ctx(), "panel".into(), oversized_test_image(), true)
+                        .is_err()
+                );
             })
             .discard_textures();
         assert!(output.platform_output.commands.is_empty());

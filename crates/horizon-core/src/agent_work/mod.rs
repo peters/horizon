@@ -33,9 +33,9 @@ pub use policy::{AskReason, RestartDecision, RestartEvidence, ResumePolicy, Susp
 pub use prompt_detail::PromptDetail;
 pub use prompt_harmless::classify_prompt_harmless;
 pub use repository::{
-    MAX_BRANCH_CHARS, MAX_JSONL_LINE_BYTES, MAX_JSONL_SCAN_BYTES, MAX_PULL_REQUEST_NUMBER, RawSessionGitFacts,
-    ThreadGitFacts, clean_branch_name, format_pull_request, parse_pull_request_number, parse_pull_request_str,
-    read_folder_branch, resolve_thread_git_facts,
+    MAX_BRANCH_CHARS, MAX_JSONL_LINE_BYTES, MAX_JSONL_SCAN_BYTES, MAX_PULL_REQUEST_NUMBER, PanelGitFacts,
+    RawSessionGitFacts, clean_branch_name, format_pull_request, parse_pull_request_number, parse_pull_request_str,
+    read_folder_branch, resolve_panel_git_facts,
 };
 pub use store::{HookInput, StoredWork, WorkStore};
 pub use title::{

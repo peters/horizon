@@ -79,8 +79,7 @@ impl GalleryApp {
             .draft
             .set_text("When that is done, open the pull request.");
 
-        let mut question_state = ComposerWidgetState::new();
-        question_state.selected_question_option = Some(0);
+        let question_state = ComposerWidgetState::new();
 
         let ended_state = ComposerWidgetState::new();
 
@@ -113,6 +112,7 @@ impl GalleryApp {
             ],
             multi_select: false,
             tabs: Vec::new(),
+            active_tab: None,
             review: Vec::new(),
             allow_free_text: false,
         };

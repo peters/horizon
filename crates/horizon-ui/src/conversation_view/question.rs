@@ -29,29 +29,7 @@ pub fn render_question_card(ui: &mut Ui, question: &Question, ctx: &mut BlockRen
 
         // Optional multi-question tabs.
         if !question.tabs.is_empty() {
-            let tab_line = question
-                .tabs
-                .iter()
-                .map(|tab| {
-                    if tab.answered {
-                        format!("[x] {}", tab.title)
-                    } else {
-                        format!("[ ] {}", tab.title)
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("  ·  ");
-            let tab_font = FontId::proportional(11.5 * ctx.metrics.zoom);
-            let tab_cached = ctx.pool.next_or_layout(ui, || {
-                let mut job = egui::text::LayoutJob::single_section(
-                    tab_line.clone(),
-                    typeface::format(&tab_font, theme::FG_DIM(), Weight::Regular),
-                );
-                job.wrap.max_width = inner_w;
-                (job, Vec::new())
-            });
-            paint_selectable_galley(ui, &tab_cached);
-            ui.add_space(gap);
+            render_question_tabs(ui, question, inner_w, gap, ctx);
         }
 
         // Title.
@@ -114,13 +92,73 @@ pub fn render_question_card(ui: &mut Ui, question: &Question, ctx: &mut BlockRen
     });
 }
 
+fn render_question_tabs(ui: &mut Ui, question: &Question, inner_w: f32, gap: f32, ctx: &mut BlockRenderCtx<'_, '_>) {
+    let tab_font = FontId::proportional(11.5 * ctx.metrics.zoom);
+    let tab_cached = ctx.pool.next_or_layout(ui, || {
+        let mut job = egui::text::LayoutJob::default();
+        for (idx, tab) in question.tabs.iter().enumerate() {
+            if idx > 0 {
+                job.append(
+                    "  ·  ",
+                    0.0,
+                    typeface::format(&tab_font, theme::FG_DIM(), Weight::Regular),
+                );
+            }
+            let label = if tab.answered {
+                format!("[x] {}", tab.title)
+            } else {
+                format!("[ ] {}", tab.title)
+            };
+            let (color, weight) = if question.active_tab == Some(idx) {
+                (theme::FG(), Weight::Semibold)
+            } else {
+                (theme::FG_DIM(), Weight::Regular)
+            };
+            job.append(&label, 0.0, typeface::format(&tab_font, color, weight));
+        }
+        if !question.review.is_empty() || question.active_tab == Some(question.tabs.len()) {
+            job.append(
+                "  ·  ",
+                0.0,
+                typeface::format(&tab_font, theme::FG_DIM(), Weight::Regular),
+            );
+            let (color, weight) = if question.active_tab == Some(question.tabs.len()) {
+                (theme::FG(), Weight::Semibold)
+            } else {
+                (theme::FG_DIM(), Weight::Regular)
+            };
+            job.append("Submit", 0.0, typeface::format(&tab_font, color, weight));
+        }
+        job.wrap.max_width = inner_w;
+        (job, Vec::new())
+    });
+    paint_selectable_galley(ui, &tab_cached);
+    ui.add_space(gap);
+}
+
 fn render_question_hint(ui: &mut Ui, question: &Question, inner_w: f32, gap: f32, ctx: &mut BlockRenderCtx<'_, '_>) {
     ui.add_space(gap);
-    let hint = match (question.multi_select, question.allow_free_text) {
-        (true, true) => "Space to toggle · Enter to submit · ↑/↓ to navigate · Type to answer · Esc to cancel",
-        (true, false) => "Space to toggle · Enter to submit · ↑/↓ to navigate · Esc to cancel",
-        (false, true) => "Enter to select · ↑/↓ to navigate · Type to answer · Esc to cancel",
-        (false, false) => "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    let has_tabs = question.tabs.len() > 1;
+    let has_cursor = question.multi_select || question.options.iter().filter(|o| o.selected).count() == 1;
+    let hint = match (question.multi_select, has_cursor, has_tabs, question.allow_free_text) {
+        (true, _, true, true) => {
+            "Space to toggle · Enter to submit · ↑/↓ to navigate · ←/→ to switch · Type to answer · Esc to cancel"
+        }
+        (true, _, true, false) => "Space to toggle · Enter to submit · ↑/↓ to navigate · ←/→ to switch · Esc to cancel",
+        (true, _, false, true) => {
+            "Space to toggle · Enter to submit · ↑/↓ to navigate · Type to answer · Esc to cancel"
+        }
+        (true, _, false, false) => "Space to toggle · Enter to submit · ↑/↓ to navigate · Esc to cancel",
+        (false, true, true, true) => {
+            "Enter to select · ↑/↓ to navigate · ←/→ to switch · Type to answer · Esc to cancel"
+        }
+        (false, true, true, false) => "Enter to select · ↑/↓ to navigate · ←/→ to switch · Esc to cancel",
+        (false, true, false, true) => "Enter to select · ↑/↓ to navigate · Type to answer · Esc to cancel",
+        (false, true, false, false) => "Enter to select · ↑/↓ to navigate · Esc to cancel",
+        (false, false, true, true) => "↑/↓ to navigate · ←/→ to switch · Type to answer · Esc to cancel",
+        (false, false, true, false) => "↑/↓ to navigate · ←/→ to switch · Esc to cancel",
+        (false, false, false, true) => "↑/↓ to navigate · Type to answer · Esc to cancel",
+        (false, false, false, false) => "↑/↓ to navigate · Esc to cancel",
     };
     let hint_font = FontId::proportional(11.5 * ctx.metrics.zoom);
     let hint_cached = ctx.pool.next_or_layout(ui, || {

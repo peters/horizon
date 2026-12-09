@@ -20,7 +20,7 @@ use super::dead_link::{DeadLinkAction, DeadLinkProbe, DeadLinkReason, ack_probe_
 use super::{
     PanelKey, SharedSub, SubRun, SyncConnectionFailure, SyncInputRecord, SyncSubscriber, SyncSubscriberCache,
     SyncSubscriberConfig, Ws, apply_board_summary, apply_device_frame, classify_protocol_error, flush_outbound,
-    live_handles, now_ms, panel_files, record_from_input, send_payload, update_panel,
+    folder_list, live_handles, now_ms, panel_files, record_from_input, repo_clone, send_payload, update_panel,
 };
 use crate::sync::latency::{InputLatencyTracker, is_tracked_browser_action, log_latency_snapshot};
 use crate::sync::ws_poll::WsPoll;
@@ -143,7 +143,7 @@ pub(super) fn run_connected(
             let granted_role = DeviceRole::try_from(welcome.role)
                 .ok()
                 .filter(|&r| r != DeviceRole::Unspecified);
-            let hs = {
+            let (hs, folder_wakes, repo_clone_wakes) = {
                 let mut m = shared.lock();
                 m.hub_pings
                     .connected(args.connected_at, args.cfg.ping_interval, changed);
@@ -151,6 +151,8 @@ pub(super) fn run_connected(
                 (m.granted_role, m.hub_device_frames, m.retry_requested) = (granted_role, has_dev, false);
                 m.hub_panel_restart = caps.iter().any(|c| c == CAPABILITY_PANEL_RESTART_V1);
                 m.panel_files.connected(caps);
+                let fl_wakes = m.folder_list.connected(caps);
+                let rc_wakes = m.repo_clone.connected(caps);
                 m.conversation
                     .connected(args.cfg.enable_conversation_sync, caps, changed);
                 m.device_watches_dirty = has_dev && !m.device_watches.is_empty();
@@ -169,12 +171,15 @@ pub(super) fn run_connected(
                     None,
                     Some(has_pub),
                 );
-                changed.then(|| {
+                let handles = changed.then(|| {
                     (m.core.3, m.pages.1, m.outbox.0) = (None, VecDeque::new(), 1);
                     (m.mirrors, m.outbox.1, m.dismissed, m.dismissed_ops) = Default::default();
                     m.attached.values_mut().flat_map(live_handles).collect::<Vec<_>>()
-                })
+                });
+                (handles, fl_wakes, rc_wakes)
             };
+            crate::sync::folder_list_client::fire_wakes(folder_wakes);
+            crate::sync::repo_clone_client::fire_wakes(repo_clone_wakes);
             if sync_view(cache, shared) {
                 let empty = PanelMirrorState::default();
                 for h in hs.into_iter().flatten() {
@@ -198,6 +203,32 @@ pub(super) fn run_connected(
         }
     }
     SessionEnd::Closed
+}
+
+pub(super) fn on_session_disconnected(shared: &SharedSub) {
+    let (disconnect_browser_handles, fl_wakes, rc_wakes) = {
+        let mut m = shared.lock();
+        if m.core.0 {
+            m.hub_pings.disconnected(Instant::now());
+        }
+        m.input_latency.disconnected(Instant::now());
+        (m.core.0, m.hub_device_frames, m.hub_panel_restart) = (false, false, false);
+        m.panel_files.disconnected();
+        let fl_wakes = m.folder_list.disconnected();
+        let rc_wakes = m.repo_clone.disconnected();
+        m.conversation.disconnected();
+        (
+            m.browser_mirrors
+                .values_mut()
+                .flat_map(super::browser_video::live_browser_handles)
+                .collect(),
+            fl_wakes,
+            rc_wakes,
+        )
+    };
+    crate::sync::folder_list_client::fire_wakes(fl_wakes);
+    crate::sync::repo_clone_client::fire_wakes(rc_wakes);
+    super::browser_video::clear_browser_pictures(disconnect_browser_handles);
 }
 
 pub(super) struct RunSessionParams<'a> {
@@ -267,15 +298,10 @@ pub(super) fn run(
             }
         }
         ctx.3.browser_video.flush_deferred_key_frame_requests(Instant::now());
-        let (out_ok, mut sent_any) = flush_outbound(&mut ctx, params.video_rt, &mut last_sweep);
+        let (out_ok, sent_any) = flush_all_outbound(&mut ctx, params.video_rt, &mut last_sweep);
         if !out_ok {
             break;
         }
-        let (convo_ok, convo_sent) = flush_conversation_outbound(&mut ctx);
-        if !convo_ok {
-            break;
-        }
-        sent_any |= convo_sent;
         let (in_ok, hit_would_block) = read_inbound(&mut ctx, params.video_rt, &mut rx);
         if !in_ok {
             break;
@@ -313,6 +339,25 @@ pub(super) fn run(
     }
     WsPoll::restore_blocking(ctx.0);
     end
+}
+
+fn flush_all_outbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, last_sweep: &mut Instant) -> (bool, bool) {
+    let (out_ok, mut sent_any) = flush_outbound(ctx, video_rt, last_sweep);
+    if !out_ok {
+        return (false, sent_any);
+    }
+    let (convo_ok, convo_sent) = flush_conversation_outbound(ctx);
+    sent_any |= convo_sent;
+    if !convo_ok {
+        return (false, sent_any);
+    }
+    let (fl_ok, fl_sent) = folder_list::flush_folder_list_outbound(ctx);
+    sent_any |= fl_sent;
+    if !fl_ok {
+        return (false, sent_any);
+    }
+    let (rc_ok, rc_sent) = repo_clone::flush_repo_clone_outbound(ctx);
+    (rc_ok, sent_any | rc_sent)
 }
 
 enum DeadLinkStep {
@@ -371,7 +416,17 @@ fn next_sub_poll_timeout(
     session: &Session,
 ) -> Duration {
     let now = Instant::now();
-    let (has_pending, has_unacked, has_file_transfer, rtt_p95, ping_in_flight, sim_expires_at, convo_resync_wait) = {
+    let (
+        has_pending,
+        has_unacked,
+        has_file_transfer,
+        folder_wait,
+        repo_clone_wait,
+        rtt_p95,
+        ping_in_flight,
+        sim_expires_at,
+        convo_resync_wait,
+    ) = {
         let m = shared.lock();
         let pending = m.dirty.0
             || m.dirty.1
@@ -382,6 +437,8 @@ fn next_sub_poll_timeout(
             || !m.pages.1.is_empty()
             || !m.dismissed_ops.is_empty()
             || m.simulated_link.generation() != session.simulated_link_gen
+            || m.folder_list.has_pending_outbound()
+            || m.repo_clone.has_pending_outbound()
             || m.conversation.has_pending_outbound(now);
         let unacked = m.outbox.2.iter().any(|r| r.outcome.is_none() && !r.acked);
         let files = m.panel_files.has_active();
@@ -389,6 +446,8 @@ fn next_sub_poll_timeout(
             pending,
             unacked,
             files,
+            m.folder_list.next_timeout_wait(now),
+            m.repo_clone.next_timeout_wait(now),
             m.hub_pings.rtt_p95(),
             m.hub_pings.in_flight_sent_at(),
             m.simulated_link.active_expires_at(),
@@ -415,6 +474,12 @@ fn next_sub_poll_timeout(
     }
     if let Some(resync_wait) = convo_resync_wait {
         wait = wait.min(resync_wait);
+    }
+    if let Some(fl_wait) = folder_wait {
+        wait = wait.min(fl_wait);
+    }
+    if let Some(rc_wait) = repo_clone_wait {
+        wait = wait.min(rc_wait);
     }
     if has_file_transfer {
         wait = wait.min(FILE_TRANSFER_POLL_CAP);
@@ -456,6 +521,10 @@ fn read_inbound(ctx: &mut SubRun<'_>, video_rt: &BrowserVideoRuntime, rx: &mut I
                     Some(EnvelopePayload::DeviceFrame(frame)) => apply_device_frame(ctx, &frame),
                     Some(EnvelopePayload::PanelFileChunk(chunk)) => panel_files::apply_chunk(ctx, &chunk),
                     Some(EnvelopePayload::PanelFileUploadReply(r)) => panel_files::apply_upload_reply(ctx, &r),
+                    Some(EnvelopePayload::FolderListReply(r)) => folder_list::apply_reply(ctx, &r),
+                    Some(EnvelopePayload::RepoSearchReply(r)) => repo_clone::apply_search_reply(ctx, &r),
+                    Some(EnvelopePayload::RepoCloneProbeReply(r)) => repo_clone::apply_probe_reply(ctx, &r),
+                    Some(EnvelopePayload::RepoCloneEvent(ev)) => repo_clone::apply_clone_event(ctx, &ev),
                     Some(EnvelopePayload::ConversationFull(msg)) => apply_conversation_full(ctx, msg),
                     Some(EnvelopePayload::ConversationDelta(msg)) => apply_conversation_delta(ctx, msg),
                     Some(EnvelopePayload::ConversationFallback(msg)) => apply_conversation_fallback(ctx, &msg),

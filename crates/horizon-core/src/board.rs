@@ -98,7 +98,6 @@ pub struct Board {
     pub panels: Vec<Panel>,
     pub workspaces: Vec<Workspace>,
     pub cloud_groups: crate::runtime_state::cloud_groups::CloudGroupsState,
-    pub thread_marks: crate::thread_list::ThreadMarks,
     /// Browser panels already removed from the board whose exact Chrome
     /// process is still retiring. Global shutdown must inherit these signals
     /// instead of losing them in detached cleanup work.
@@ -151,7 +150,6 @@ impl Board {
             panels: Vec::new(),
             workspaces: Vec::new(),
             cloud_groups: crate::runtime_state::cloud_groups::CloudGroupsState::default(),
-            thread_marks: crate::thread_list::ThreadMarks::default(),
             retired_browser_shutdown_signals: Vec::new(),
             pending_clipboard_writes: Vec::new(),
             pending_recent_folder_events: VecDeque::new(),
@@ -299,7 +297,6 @@ impl Board {
         }
 
         board.cloud_groups.clone_from(&state.cloud_groups);
-        board.thread_marks = state.thread_marks.pruned_for_panels(&board.panels);
         for local_id in crate::runtime_state::cloud_groups::workspace_ids(&state.cloud_groups) {
             if let Some(workspace) = board.workspace_id_by_local_id(local_id) {
                 board.retained_empty_workspaces.insert(workspace);
@@ -503,20 +500,13 @@ impl Board {
         {
             return false;
         }
-        let Some((applied, local_id)) = self.panel_mut(id).map(|panel| {
-            let ok = if require_live_child {
+        self.panel_mut(id).is_some_and(|panel| {
+            if require_live_child {
                 panel.apply_observed_work_session(session_id, updated_at_millis)
             } else {
                 panel.apply_reconciled_session_binding(session_id, updated_at_millis)
-            };
-            (ok, panel.local_id.clone())
-        }) else {
-            return false;
-        };
-        if applied {
-            let _ = self.thread_marks.upgrade_panel_binding(kind, &local_id, session_id);
-        }
-        applied
+            }
+        })
     }
 
     /// Restart a panel's terminal process in-place, preserving identity and

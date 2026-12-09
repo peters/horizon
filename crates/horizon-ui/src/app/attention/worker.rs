@@ -7,10 +7,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel}
 
 use horizon_core::PanelId;
 use horizon_core::agent_work::{
-    AgentBrief, PromptDetail, ReconciledPanelSession, SessionFactsCache, ThreadGitFacts, TurnLedger, WatchedAgentPanel,
+    AgentBrief, PanelGitFacts, PromptDetail, ReconciledPanelSession, SessionFactsCache, TurnLedger, WatchedAgentPanel,
     WatchedPanelGitTarget, WorkStore, poll_watched_agent_panels, user_home_for_horizon_root,
 };
-use horizon_core::thread_list::ExternalClaudeSession;
 
 use super::{AttentionRead, INTERVAL, RestartSyncResult};
 
@@ -19,7 +18,6 @@ pub(super) enum AttentionJob {
         generation: u64,
         panels: Vec<WatchedAgentPanel>,
         git_targets: Vec<WatchedPanelGitTarget>,
-        watch_external: bool,
         wake: egui::Context,
     },
     PrepareRestart {
@@ -42,8 +40,7 @@ pub(super) struct AttentionResult {
     pub entries: AttentionRead,
     pub sessions: Vec<ReconciledPanelSession>,
     pub foreign_claude_sessions: HashSet<String>,
-    pub external_claude_sessions: Vec<ExternalClaudeSession>,
-    pub git_facts: HashMap<String, ThreadGitFacts>,
+    pub git_facts: HashMap<String, PanelGitFacts>,
     pub briefs: HashMap<String, AgentBrief>,
     pub prompt_details: HashMap<String, PromptDetail>,
 }
@@ -86,7 +83,6 @@ impl AttentionWorker {
         generation: u64,
         panels: Vec<WatchedAgentPanel>,
         git_targets: Vec<WatchedPanelGitTarget>,
-        watch_external: bool,
         wake: egui::Context,
     ) -> bool {
         self.jobs
@@ -94,7 +90,6 @@ impl AttentionWorker {
                 generation,
                 panels,
                 git_targets,
-                watch_external,
                 wake,
             })
             .is_ok()
@@ -151,13 +146,12 @@ struct WatchedBoard {
     generation: u64,
     panels: Vec<WatchedAgentPanel>,
     git_targets: Vec<WatchedPanelGitTarget>,
-    watch_external: bool,
     wake: egui::Context,
 }
 
 impl WatchedBoard {
     fn has_targets(&self) -> bool {
-        !self.panels.is_empty() || !self.git_targets.is_empty() || self.watch_external
+        !self.panels.is_empty() || !self.git_targets.is_empty()
     }
 }
 
@@ -166,9 +160,8 @@ struct WorkerCache {
     ledgers: HashMap<String, Option<(String, TurnLedger)>>,
     session_ids: Vec<(String, String)>,
     foreign_claude_sessions: HashSet<String>,
-    external_claude_sessions: Vec<ExternalClaudeSession>,
     session_facts: SessionFactsCache,
-    git_facts: HashMap<String, ThreadGitFacts>,
+    git_facts: HashMap<String, PanelGitFacts>,
     briefs: HashMap<String, AgentBrief>,
     prompt_details: HashMap<String, PromptDetail>,
 }
@@ -182,9 +175,7 @@ fn poll_watched(
     force_reply: bool,
     confirm_seq: Option<u64>,
 ) -> bool {
-    let poll = cache
-        .session_facts
-        .poll_watched(store, user_home, &watched.panels, watched.watch_external);
+    let poll = poll_watched_agent_panels(store, user_home, &watched.panels);
     let resolved = cache
         .session_facts
         .resolve_with_briefs(store, user_home, &watched.git_targets, &poll);
@@ -200,7 +191,6 @@ fn poll_watched(
             .any(|(local_id, record)| cache.ledgers.get(local_id) != Some(record))
         || session_ids != cache.session_ids
         || poll.foreign_claude_sessions != cache.foreign_claude_sessions
-        || poll.external_claude_sessions != cache.external_claude_sessions
         || resolved.git_facts != cache.git_facts
         || resolved.briefs != cache.briefs
         || resolved.prompt_details != cache.prompt_details;
@@ -210,9 +200,6 @@ fn poll_watched(
     }
     cache.session_ids = session_ids;
     cache.foreign_claude_sessions.clone_from(&poll.foreign_claude_sessions);
-    cache
-        .external_claude_sessions
-        .clone_from(&poll.external_claude_sessions);
     cache.git_facts.clone_from(&resolved.git_facts);
     cache.briefs.clone_from(&resolved.briefs);
     cache.prompt_details.clone_from(&resolved.prompt_details);
@@ -224,7 +211,6 @@ fn poll_watched(
                 entries: poll.entries,
                 sessions: poll.sessions,
                 foreign_claude_sessions: poll.foreign_claude_sessions,
-                external_claude_sessions: poll.external_claude_sessions,
                 git_facts: resolved.git_facts,
                 briefs: resolved.briefs,
                 prompt_details: resolved.prompt_details,
@@ -307,14 +293,12 @@ fn run_worker(
                 generation,
                 panels,
                 git_targets,
-                watch_external,
                 wake,
             }) => {
                 let board = WatchedBoard {
                     generation,
                     panels,
                     git_targets,
-                    watch_external,
                     wake,
                 };
                 if board.has_targets()
@@ -324,7 +308,6 @@ fn run_worker(
                 }
                 if !board.has_targets() {
                     cache.git_facts.clear();
-                    cache.external_claude_sessions.clear();
                 }
                 watched = Some(board);
             }

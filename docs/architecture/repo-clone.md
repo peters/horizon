@@ -151,3 +151,19 @@ engine and the flow model for `WorkspaceFolder` and `NewWorkspace` pickers:
 - `OpenWorkspace` opens the cloned or existing folder as a workspace at once,
   records it in recent folders, and remembers its parent folder as the clone
   root for the run.
+
+## Remote clones through Device Sync
+
+A home node runs this clone engine on request of an away device with the Full
+access role over Device Sync capability `repo-clone-v1` through
+`RepoCloneNodeService` (`crates/horizon-core/src/sync/repo_clone_node.rs`). The
+home advertises `repo-clone-v1` in its `Hello`, caches one `gh` repository list
+for 5 minutes on a worker thread, runs destination probes and pre-start checks
+on worker threads, runs up to 2 `CloneJob` instances at one time with
+rate-limited progress (at most 4 updates per second per clone), continues a
+clone if the away device disconnects, creates the workspace and records the
+recent folder through the same path as `CreateWorkspaceAction` on both desktop
+and headless homes, cancels a clone on `RepoCloneCancel` and sends `CANCELLED`
+after cleanup, and cancels running clones with a 2-second bounded wait when the
+home stops. Read `docs/review/trust-boundaries/sync-repo-clone.md` for the wire
+contract and trust boundary.
