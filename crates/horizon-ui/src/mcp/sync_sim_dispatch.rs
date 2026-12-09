@@ -1,5 +1,5 @@
 //! MCP dispatch of the `sync_simulated_link` tool: routes requests to the live
-//! Horizon host so it can start, stop, or inspect its in-process away simulated link.
+//! Horizon host so it can start, stop, reset, or inspect its in-process away simulated link.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
