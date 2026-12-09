@@ -28,6 +28,7 @@ mod opencode_paths;
 mod panel;
 pub mod panel_holder;
 mod panel_shutdown;
+pub mod pasted_paths;
 pub mod picture;
 pub mod place;
 mod process;
@@ -106,6 +107,9 @@ pub use panel::{
     PanelKind, PanelLayout, PanelOptions, PanelRestart, PanelResume, PanelStart, PanelView, RestartRequest,
     SYNC_PLACEHOLDER_MESSAGE, SshConnectionEnd, StartRequest, SyncPlaceholderState, bounded_terminal_grid,
     browser_actor, prepare_panel_restart, prepare_panel_start, receives_named_secrets,
+};
+pub use pasted_paths::{
+    MAX_FILES_PER_DROP, MAX_PASTED_PATH_BYTES, MAX_PASTED_PATH_TEXT_BYTES, PastedPathCandidate, parse_pasted_paths,
 };
 pub use place::{
     AfterConnectionLoss, ConnectionLoss, PlaceError, PlaceWorkspace, RECONNECT_RESET_AFTER, SESSION_KILL_TIMEOUT,
