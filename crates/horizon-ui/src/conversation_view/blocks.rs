@@ -6,6 +6,11 @@ use horizon_conversation::{Block, BlockBody, BlockId, ListItem, Node};
 use crate::theme;
 use crate::typeface::Weight;
 
+use super::cache::{
+    LayoutInputs, LayoutKeyParams, STYLE_FLAG_ORDERED_LIST, TAG_HEADING, TAG_LIST_MARKER_ORDERED,
+    TAG_LIST_MARKER_UNORDERED, TAG_ORDERED_MARKER_MAX, TAG_ORDERED_MARKER_ZERO, TAG_PARAGRAPH, hash_inline_slice,
+    hash_tagged_str, hash_tagged_u64, heading_level_style_bits, list_depth_style_bits, weight_style_bits,
+};
 use super::code::render_code_block;
 use super::inline::{GalleyPool, build_inlines_job, paint_selectable_galley};
 use super::question::render_question_card;
@@ -101,10 +106,14 @@ fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_,
                 render_nodes(
                     ui,
                     nodes,
-                    inner_max_width,
-                    theme::FG(),
-                    ctx.metrics.person_line_height,
-                    0,
+                    NodeLayoutCtx {
+                        wrap_width: inner_max_width,
+                        text_color: theme::FG(),
+                        line_height: ctx.metrics.person_line_height,
+                        indent: 0.0,
+                        marker_width: 0.0,
+                        depth: 0,
+                    },
                     ctx,
                 );
             });
@@ -119,79 +128,50 @@ fn render_agent_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, 
         render_nodes(
             ui,
             nodes,
-            ctx.column_width,
-            theme::FG(),
-            ctx.metrics.body_line_height,
-            0,
+            NodeLayoutCtx {
+                wrap_width: ctx.column_width,
+                text_color: theme::FG(),
+                line_height: ctx.metrics.body_line_height,
+                indent: 0.0,
+                marker_width: 0.0,
+                depth: 0,
+            },
             ctx,
         );
     });
 }
 
-fn render_nodes(
-    ui: &mut Ui,
-    nodes: &[Node],
+#[derive(Clone, Copy)]
+struct NodeLayoutCtx {
     wrap_width: f32,
     text_color: egui::Color32,
     line_height: f32,
+    indent: f32,
+    marker_width: f32,
     depth: usize,
-    ctx: &mut BlockRenderCtx<'_, '_>,
-) {
-    if depth > MAX_RENDER_DEPTH {
+}
+
+fn render_nodes(ui: &mut Ui, nodes: &[Node], layout: NodeLayoutCtx, ctx: &mut BlockRenderCtx<'_, '_>) {
+    if layout.depth > MAX_RENDER_DEPTH {
         return;
     }
 
     for (idx, node) in nodes.iter().enumerate() {
         match node {
             Node::Paragraph(inlines) => {
-                let font = ctx.metrics.body_font();
-                let cached = ctx.pool.next_or_layout(ui, || {
-                    build_inlines_job(
-                        inlines,
-                        &font,
-                        text_color,
-                        Weight::Regular,
-                        line_height,
-                        wrap_width,
-                        ctx.metrics,
-                    )
-                });
-                let (_, clicked) = paint_selectable_galley(ui, &cached);
-                if let Some(url) = clicked {
-                    ctx.actions.push(ConversationAction::LinkClicked(url));
-                }
+                render_paragraph(ui, inlines, layout, ctx);
             }
             Node::Heading { level, text } => {
                 if idx > 0 {
                     ui.add_space(6.0 * ctx.metrics.zoom);
                 }
-                let font = ctx.metrics.heading_font(*level);
-                let color = ConversationMetrics::heading_color(*level);
-                let weight = if *level <= 3 { Weight::Bold } else { Weight::Semibold };
-                let heading_lh = font.size * 1.3;
-                let cached = ctx.pool.next_or_layout(ui, || {
-                    build_inlines_job(text, &font, color, weight, heading_lh, wrap_width, ctx.metrics)
-                });
-                let (_, clicked) = paint_selectable_galley(ui, &cached);
-                if let Some(url) = clicked {
-                    ctx.actions.push(ConversationAction::LinkClicked(url));
-                }
+                render_heading(ui, *level, text, layout, ctx);
             }
             Node::List { ordered, start, items } => {
-                render_list(
-                    ui,
-                    *ordered,
-                    *start,
-                    items,
-                    wrap_width,
-                    text_color,
-                    line_height,
-                    depth,
-                    ctx,
-                );
+                render_list(ui, *ordered, *start, items, layout, ctx);
             }
             Node::Quote(children) => {
-                render_quote(ui, children, wrap_width, line_height, depth, ctx);
+                render_quote(ui, children, layout, ctx);
             }
             Node::Code { language, text, tokens } => {
                 render_code_block(
@@ -201,7 +181,9 @@ fn render_nodes(
                     language.as_deref(),
                     text,
                     tokens,
-                    wrap_width,
+                    layout.wrap_width,
+                    layout.indent,
+                    layout.marker_width,
                     ctx.metrics,
                     ctx.pool,
                     ctx.actions,
@@ -214,16 +196,16 @@ fn render_nodes(
                     idx,
                     head,
                     rows,
-                    wrap_width,
+                    layout.wrap_width,
                     ctx.metrics,
                     ctx.pool,
                     ctx.actions,
                 );
             }
             Node::Embed(embed) => {
-                if let Some(action) = ctx
-                    .embed_painter
-                    .paint_embed(ui, ctx.block_id, embed, wrap_width, ctx.metrics)
+                if let Some(action) =
+                    ctx.embed_painter
+                        .paint_embed(ui, ctx.block_id, embed, layout.wrap_width, ctx.metrics)
                 {
                     ctx.actions.push(action);
                 }
@@ -232,44 +214,132 @@ fn render_nodes(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+fn render_paragraph(
+    ui: &mut Ui,
+    inlines: &[horizon_conversation::Inline],
+    layout: NodeLayoutCtx,
+    ctx: &mut BlockRenderCtx<'_, '_>,
+) {
+    let font = ctx.metrics.body_font();
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let cached = ctx.pool.next_or_layout_keyed(
+        ui,
+        || {
+            LayoutInputs::from_params(LayoutKeyParams {
+                tag: TAG_PARAGRAPH,
+                content_hash: hash_inline_slice(TAG_PARAGRAPH, inlines),
+                wrap_width: layout.wrap_width,
+                font: &font,
+                line_height: layout.line_height,
+                text_color: layout.text_color,
+                bg_color: theme::PANEL_BG_ALT(),
+                theme: ctx.metrics.theme,
+                zoom: ctx.metrics.zoom,
+                pixels_per_point,
+                indent: layout.indent,
+                marker_width: layout.marker_width,
+                style_flags: weight_style_bits(Weight::Regular),
+            })
+        },
+        || {
+            build_inlines_job(
+                inlines,
+                &font,
+                layout.text_color,
+                Weight::Regular,
+                layout.line_height,
+                layout.wrap_width,
+                ctx.metrics,
+            )
+        },
+    );
+    let (_, clicked) = paint_selectable_galley(ui, &cached);
+    if let Some(url) = clicked {
+        ctx.actions.push(ConversationAction::LinkClicked(url));
+    }
+}
+
+fn render_heading(
+    ui: &mut Ui,
+    level: u8,
+    text: &[horizon_conversation::Inline],
+    layout: NodeLayoutCtx,
+    ctx: &mut BlockRenderCtx<'_, '_>,
+) {
+    let font = ctx.metrics.heading_font(level);
+    let color = ConversationMetrics::heading_color(level);
+    let weight = if level <= 3 { Weight::Bold } else { Weight::Semibold };
+    let heading_lh = font.size * 1.3;
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let cached = ctx.pool.next_or_layout_keyed(
+        ui,
+        || {
+            LayoutInputs::from_params(LayoutKeyParams {
+                tag: TAG_HEADING,
+                content_hash: hash_inline_slice(TAG_HEADING, text),
+                wrap_width: layout.wrap_width,
+                font: &font,
+                line_height: heading_lh,
+                text_color: color,
+                bg_color: theme::PANEL_BG_ALT(),
+                theme: ctx.metrics.theme,
+                zoom: ctx.metrics.zoom,
+                pixels_per_point,
+                indent: layout.indent,
+                marker_width: layout.marker_width,
+                style_flags: weight_style_bits(weight) | heading_level_style_bits(level),
+            })
+        },
+        || build_inlines_job(text, &font, color, weight, heading_lh, layout.wrap_width, ctx.metrics),
+    );
+    let (_, clicked) = paint_selectable_galley(ui, &cached);
+    if let Some(url) = clicked {
+        ctx.actions.push(ConversationAction::LinkClicked(url));
+    }
+}
+
 fn render_list(
     ui: &mut Ui,
     ordered: bool,
     start: u64,
     items: &[ListItem],
-    wrap_width: f32,
-    text_color: egui::Color32,
-    line_height: f32,
-    depth: usize,
+    layout: NodeLayoutCtx,
     ctx: &mut BlockRenderCtx<'_, '_>,
 ) {
-    if depth >= MAX_RENDER_DEPTH {
+    if layout.depth >= MAX_RENDER_DEPTH {
         return;
     }
 
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(0.0, ctx.metrics.list_item_gap);
         let ordered_marker_col = if ordered {
-            ordered_marker_col_width(ui, start, items.len(), wrap_width, ctx.metrics)
+            ordered_marker_col_width_cached(
+                ui,
+                start,
+                items.len(),
+                layout.wrap_width,
+                layout.indent,
+                ctx.metrics,
+                ctx.pool,
+            )
         } else {
             ctx.metrics.list_indent
         };
         let marker_gap = ORDERED_MARKER_GAP * ctx.metrics.zoom;
         for (i, item) in items.iter().enumerate() {
-            let is_task = item.task.is_some();
-            let marker_col = if is_task {
+            let marker_col = if item.task.is_some() {
                 ctx.metrics.task_checkbox_size + ctx.metrics.task_gap + 2.0 * ctx.metrics.zoom
             } else if ordered {
                 ordered_marker_col
             } else {
                 ctx.metrics.list_indent
             };
-            let item_wrap = (wrap_width - marker_col).max(40.0);
+            let item_wrap = (layout.wrap_width - marker_col).max(40.0);
 
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                let (marker_rect, _) = ui.allocate_exact_size(Vec2::new(marker_col, line_height), Sense::hover());
+                let (marker_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(marker_col, layout.line_height), Sense::hover());
 
                 if let Some(checked) = item.task {
                     let size = ctx.metrics.task_checkbox_size;
@@ -282,42 +352,208 @@ fn render_list(
                     );
                     paint_task_checkbox(ui, box_rect, checked, ctx.metrics);
                 } else {
-                    let marker = if ordered {
-                        let num = start.saturating_add(i as u64);
-                        format!("{num}.")
-                    } else {
-                        match depth % 3 {
-                            0 => "•".to_owned(),
-                            1 => "◦".to_owned(),
-                            _ => "▪".to_owned(),
-                        }
-                    };
-                    let galley = ui
-                        .painter()
-                        .layout_no_wrap(marker, ctx.metrics.body_font(), theme::FG_SOFT());
-                    let pos = pos2(
-                        marker_rect.min.x + (marker_col - galley.size().x - marker_gap).max(0.0),
-                        marker_rect.min.y + (line_height - galley.size().y) * 0.5,
+                    paint_list_marker(
+                        ui,
+                        marker_rect,
+                        ordered,
+                        start.saturating_add(i as u64),
+                        marker_col,
+                        marker_gap,
+                        layout,
+                        ctx,
                     );
-                    ui.painter().galley(pos, galley, theme::FG_SOFT());
                 }
 
                 ui.vertical(|ui| {
                     ui.set_width(item_wrap);
                     ui.spacing_mut().item_spacing = Vec2::new(0.0, ctx.metrics.list_item_gap);
-                    render_nodes(ui, &item.nodes, item_wrap, text_color, line_height, depth + 1, ctx);
+                    render_nodes(
+                        ui,
+                        &item.nodes,
+                        NodeLayoutCtx {
+                            wrap_width: item_wrap,
+                            text_color: layout.text_color,
+                            line_height: layout.line_height,
+                            indent: layout.indent + marker_col,
+                            marker_width: marker_col,
+                            depth: layout.depth + 1,
+                        },
+                        ctx,
+                    );
                 });
             });
         }
     });
 }
 
+#[allow(clippy::too_many_arguments)]
+fn paint_list_marker(
+    ui: &Ui,
+    marker_rect: Rect,
+    ordered: bool,
+    ordered_num: u64,
+    marker_col: f32,
+    marker_gap: f32,
+    layout: NodeLayoutCtx,
+    ctx: &mut BlockRenderCtx<'_, '_>,
+) {
+    let font = ctx.metrics.body_font();
+    let marker_color = theme::FG_SOFT();
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let cached_marker = ctx.pool.next_or_layout_keyed(
+        ui,
+        || {
+            let (marker_tag, marker_content_hash, marker_flags) = if ordered {
+                (
+                    TAG_LIST_MARKER_ORDERED,
+                    hash_tagged_u64(TAG_LIST_MARKER_ORDERED, ordered_num),
+                    STYLE_FLAG_ORDERED_LIST | list_depth_style_bits(layout.depth),
+                )
+            } else {
+                let bullet = match layout.depth % 3 {
+                    0 => "•",
+                    1 => "◦",
+                    _ => "▪",
+                };
+                (
+                    TAG_LIST_MARKER_UNORDERED,
+                    hash_tagged_str(TAG_LIST_MARKER_UNORDERED, bullet),
+                    list_depth_style_bits(layout.depth),
+                )
+            };
+            LayoutInputs::from_params(LayoutKeyParams {
+                tag: marker_tag,
+                content_hash: marker_content_hash,
+                wrap_width: f32::INFINITY,
+                font: &font,
+                line_height: 0.0,
+                text_color: marker_color,
+                bg_color: egui::Color32::TRANSPARENT,
+                theme: ctx.metrics.theme,
+                zoom: ctx.metrics.zoom,
+                pixels_per_point,
+                indent: layout.indent,
+                marker_width: marker_col,
+                style_flags: marker_flags,
+            })
+        },
+        || {
+            let marker = if ordered {
+                format!("{ordered_num}.")
+            } else {
+                match layout.depth % 3 {
+                    0 => "•".to_owned(),
+                    1 => "◦".to_owned(),
+                    _ => "▪".to_owned(),
+                }
+            };
+            let job =
+                egui::text::LayoutJob::single_section(marker, egui::TextFormat::simple(font.clone(), marker_color));
+            (job, Vec::new())
+        },
+    );
+    let galley = cached_marker.galley;
+    let pos = pos2(
+        marker_rect.min.x + (marker_col - galley.size().x - marker_gap).max(0.0),
+        marker_rect.min.y + (layout.line_height - galley.size().y) * 0.5,
+    );
+    ui.painter().galley(pos, galley, marker_color);
+}
+
 /// Clear gap between an ordered or unordered list marker and the item body, in unscaled points.
 pub(super) const ORDERED_MARKER_GAP: f32 = 6.0;
+
+#[must_use]
+const fn decimal_digits(mut value: u64) -> usize {
+    let mut digits = 1usize;
+    while value >= 10 {
+        value /= 10;
+        digits += 1;
+    }
+    digits
+}
+
+fn ordered_marker_col_width_cached(
+    ui: &Ui,
+    start: u64,
+    item_count: usize,
+    wrap_width: f32,
+    indent: f32,
+    metrics: &ConversationMetrics,
+    pool: &mut GalleyPool<'_>,
+) -> f32 {
+    let max_num = start.saturating_add(item_count.saturating_sub(1) as u64);
+    let font = metrics.body_font();
+    let marker_color = theme::FG_SOFT();
+    let pixels_per_point = ui.ctx().pixels_per_point();
+    let max_g = pool.next_or_layout_keyed(
+        ui,
+        || {
+            LayoutInputs::from_params(LayoutKeyParams {
+                tag: TAG_ORDERED_MARKER_MAX,
+                content_hash: hash_tagged_u64(TAG_ORDERED_MARKER_MAX, max_num),
+                wrap_width: f32::INFINITY,
+                font: &font,
+                line_height: 0.0,
+                text_color: marker_color,
+                bg_color: egui::Color32::TRANSPARENT,
+                theme: metrics.theme,
+                zoom: metrics.zoom,
+                pixels_per_point,
+                indent,
+                marker_width: 0.0,
+                style_flags: STYLE_FLAG_ORDERED_LIST,
+            })
+        },
+        || {
+            let max_label = format!("{max_num}.");
+            (
+                egui::text::LayoutJob::single_section(max_label, egui::TextFormat::simple(font.clone(), marker_color)),
+                Vec::new(),
+            )
+        },
+    );
+    let digits = decimal_digits(max_num);
+    let zero_g = pool.next_or_layout_keyed(
+        ui,
+        || {
+            LayoutInputs::from_params(LayoutKeyParams {
+                tag: TAG_ORDERED_MARKER_ZERO,
+                content_hash: hash_tagged_u64(TAG_ORDERED_MARKER_ZERO, digits as u64),
+                wrap_width: f32::INFINITY,
+                font: &font,
+                line_height: 0.0,
+                text_color: marker_color,
+                bg_color: egui::Color32::TRANSPARENT,
+                theme: metrics.theme,
+                zoom: metrics.zoom,
+                pixels_per_point,
+                indent,
+                marker_width: 0.0,
+                style_flags: STYLE_FLAG_ORDERED_LIST,
+            })
+        },
+        || {
+            let zero_sample = format!("{}.", "0".repeat(digits));
+            (
+                egui::text::LayoutJob::single_section(
+                    zero_sample,
+                    egui::TextFormat::simple(font.clone(), marker_color),
+                ),
+                Vec::new(),
+            )
+        },
+    );
+    let max_width = max_g.galley.size().x.max(zero_g.galley.size().x);
+    let needed = max_width + ORDERED_MARKER_GAP * metrics.zoom;
+    let cap = (wrap_width * 0.4).max(metrics.list_indent);
+    needed.max(metrics.list_indent).min(cap)
+}
 
 /// Compute a uniform marker column width for an ordered list so multi-digit
 /// markers (`10.`, `100.`, etc.) keep [`ORDERED_MARKER_GAP`] of clear space
 /// after the period while 1-digit lists keep [`ConversationMetrics::list_indent`].
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn ordered_marker_col_width(
     ui: &Ui,
     start: u64,
@@ -368,19 +604,12 @@ pub(super) fn paint_task_checkbox(ui: &Ui, box_rect: Rect, checked: bool, metric
     }
 }
 
-fn render_quote(
-    ui: &mut Ui,
-    children: &[Node],
-    wrap_width: f32,
-    line_height: f32,
-    depth: usize,
-    ctx: &mut BlockRenderCtx<'_, '_>,
-) {
-    if depth >= MAX_RENDER_DEPTH {
+fn render_quote(ui: &mut Ui, children: &[Node], layout: NodeLayoutCtx, ctx: &mut BlockRenderCtx<'_, '_>) {
+    if layout.depth >= MAX_RENDER_DEPTH {
         return;
     }
     let indent = ctx.metrics.quote_bar_width + ctx.metrics.quote_pad_left;
-    let inner_width = (wrap_width - indent).max(40.0);
+    let inner_width = (layout.wrap_width - indent).max(40.0);
 
     let response = ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -388,7 +617,19 @@ fn render_quote(
         ui.vertical(|ui| {
             ui.set_width(inner_width);
             ui.spacing_mut().item_spacing = Vec2::new(0.0, ctx.metrics.node_gap * 0.7);
-            render_nodes(ui, children, inner_width, theme::FG_SOFT(), line_height, depth + 1, ctx);
+            render_nodes(
+                ui,
+                children,
+                NodeLayoutCtx {
+                    wrap_width: inner_width,
+                    text_color: theme::FG_SOFT(),
+                    line_height: layout.line_height,
+                    indent: layout.indent + indent,
+                    marker_width: 0.0,
+                    depth: layout.depth + 1,
+                },
+                ctx,
+            );
         });
     });
 

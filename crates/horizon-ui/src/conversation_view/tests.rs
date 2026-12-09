@@ -52,6 +52,9 @@ pub(super) fn run_frame(
     doc: &ConversationDocument,
     options: ConversationViewOptions,
 ) -> ConversationViewOutput {
+    let _default_theme = crate::test_egui::theme_override()
+        .is_none()
+        .then(|| with_theme(ResolvedTheme::Dark));
     let mut output = ConversationViewOutput::default();
     let _ = ctx
         .run_ui(
@@ -972,7 +975,7 @@ fn divider_blocks_render_cleanly_in_dark_and_light() {
     let doc = builder.build();
 
     for resolved_theme in [ResolvedTheme::Dark, ResolvedTheme::Light] {
-        crate::theme::set_theme(resolved_theme);
+        let _theme = with_theme(resolved_theme);
         let ctx = test_ctx();
         let mut view = ConversationView::new(901);
         let options = ConversationViewOptions {
