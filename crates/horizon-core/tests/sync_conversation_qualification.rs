@@ -477,6 +477,7 @@ fn conversation_qualification_reordering_duplication_and_question_card_state() {
             ],
             multi_select: false,
             tabs: Vec::new(),
+            active_tab: None,
             review: Vec::new(),
             allow_free_text: false,
         }),

@@ -568,6 +568,7 @@ fn question_from_model(q: &Question) -> ConversationQuestion {
             })
             .collect(),
         allow_free_text: q.allow_free_text,
+        active_tab: q.active_tab.and_then(|idx| u32::try_from(idx).ok()),
     }
 }
 
@@ -593,6 +594,7 @@ fn question_to_model(pb: &ConversationQuestion) -> Question {
                 answered: t.answered,
             })
             .collect(),
+        active_tab: pb.active_tab.map(|idx| idx as usize),
         review: pb
             .review
             .iter()
@@ -627,6 +629,7 @@ fn question_into_model(pb: ConversationQuestion) -> Question {
                 answered: t.answered,
             })
             .collect(),
+        active_tab: pb.active_tab.map(|idx| idx as usize),
         review: pb
             .review
             .into_iter()

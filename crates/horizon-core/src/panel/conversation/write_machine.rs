@@ -76,6 +76,7 @@ impl ExpectedPanelStates {
                     option_count: oc,
                     free_text_option: ft,
                     tab_count: tc,
+                    ..
                 }) => oc == option_count && ft == free_text_option && tc == tab_count,
                 PanelAgentState::QuestionOpen(
                     QuestionCardForm::SingleSelect { .. }

@@ -447,6 +447,24 @@ fn hash_question(h: &mut Fnv64, question: &Question) {
     h.write_str(&question.title);
     hash_opt_str(h, question.prompt.as_deref());
     h.write_u8(u8::from(question.multi_select));
+    h.write_u8(u8::from(question.allow_free_text));
+    h.write_usize(question.tabs.len());
+    for tab in &question.tabs {
+        h.write_str(&tab.title);
+        h.write_u8(u8::from(tab.answered));
+    }
+    match question.active_tab {
+        None => h.write_u8(0),
+        Some(idx) => {
+            h.write_u8(1);
+            h.write_usize(idx);
+        }
+    }
+    h.write_usize(question.review.len());
+    for item in &question.review {
+        h.write_str(&item.question);
+        h.write_str(&item.answer);
+    }
     h.write_usize(question.options.len());
     for option in &question.options {
         hash_question_option(h, option);

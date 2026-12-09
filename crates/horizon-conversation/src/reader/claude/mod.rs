@@ -68,7 +68,7 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
     let terminal_slice: &[TerminalLine] = &input.lines[slice_start..];
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
 
-    let raw_question = extract_trailing_question(&plain_slice);
+    let raw_question = extract_trailing_question(terminal_slice, &plain_slice);
     let (trailing_question, trailing_permission) = match raw_question {
         Some((start, RawQuestionState::Parsed(form))) => (Some((start, RawQuestionState::Parsed(form))), None),
         other_question => match extract_trailing_permission(AgentKind::Claude, terminal_slice, &plain_slice) {

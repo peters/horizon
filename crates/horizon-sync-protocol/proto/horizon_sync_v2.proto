@@ -1103,6 +1103,7 @@ message ConversationQuestion {
   repeated ConversationQuestionTab tabs = 5;
   repeated ConversationQuestionReviewAnswer review = 6;
   bool allow_free_text = 7;
+  optional uint32 active_tab = 8;
 }
 
 // One top-level block in a conversation document.

@@ -166,7 +166,8 @@ pub use composer::{
     active_question, derive_agent_state, interrupt_bytes_for_agent, plan_composer_action,
     plan_composer_action_with_prompt, plan_composer_key_rule, plan_composer_messages, plan_forwarded_key,
     plan_panel_submit, plan_permission_option_bytes, plan_question_option_bytes, plan_question_skip_bytes,
-    plan_question_submit_bytes, validate_delayed_submit_write, validate_remote_raw_bytes, validate_step,
+    plan_question_submit_bytes, plan_question_tab_switch_bytes, validate_delayed_submit_write,
+    validate_remote_raw_bytes, validate_step,
 };
 pub use extract::{
     CONVERSATION_MAX_CELLS_PER_LINE, CONVERSATION_MAX_COMBINING_SCALARS, CONVERSATION_MAX_LINK_BYTES,
