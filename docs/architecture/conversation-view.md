@@ -508,7 +508,16 @@ as a row.
   normal desktop use.
 - **Decision.** Pull request `#2464` is merged (`4f18210d9`), and this pull
   request changes the default of `features.conversation_view` to `true` on
-  2026-12-09 so Conversation view is the default view of agent panels.
+  2026-12-09 so Conversation view is the default view of agent panels. A
+  one-time configuration migration (`v16 -> v17`) moves existing settings
+  stores below version 17 to `features.conversation_view = true`, because
+  earlier builds saved the old default `false` whenever the store was written.
+  A person who had turned Conversation view off on purpose before this version
+  must turn it off once more in **Settings > Agents**; after that, the explicit
+  `false` saved at version 17 stays `false` across reloads and restarts.
+  Per-kind choices in `features.conversation_views` stay untouched.
+  An older Horizon binary reading a version 17 store under schema version 1
+  skips higher config-version migrations and reads the stored value as is.
 - **Conditions required and state on 2026-12-09.**
   - Core views, reader limits, Markdown escaping, composer submit, Stop
     recovery, permission cards, question cards, picture embeds, scroll tail

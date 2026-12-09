@@ -690,7 +690,7 @@ features:
 }
 
 #[test]
-fn settings_store_conversation_view_keeps_explicit_false_and_defaults_absent_to_true() {
+fn settings_store_conversation_view_migrates_old_stores_once_and_keeps_v17_false() {
     // 1. A fresh home with no store and no YAML copy has no stored settings
     //    and falls back to Config::default(), where conversation_view is true.
     let fresh = Home::new();
@@ -706,7 +706,23 @@ fn settings_store_conversation_view_keeps_explicit_false_and_defaults_absent_to_
         "fresh settings must default conversation_view to true"
     );
 
-    // 2. An existing SQLite store whose features row never set conversation_view
+    // 2. An existing v16 SQLite store holding the old default false migrates once
+    //    to CURRENT_CONFIG_VERSION with conversation_view = true.
+    let legacy_home = Home::new();
+    let mut legacy = Config {
+        version: 16,
+        ..Config::default()
+    };
+    legacy.features.conversation_view = false;
+    Config::save(&legacy_home.config_path(), &legacy).expect("save v16 store with old default false");
+    let migrated = legacy_home.load().expect("load and migrate v16 store");
+    assert_eq!(migrated.version, CURRENT_CONFIG_VERSION);
+    assert!(
+        migrated.features.conversation_view,
+        "v16 store with old default false must migrate once to true"
+    );
+
+    // 3. An existing SQLite store whose features row never set conversation_view
     //    gets the new default (true).
     let absent_home = Home::new();
     Config::save(&absent_home.config_path(), &Config::default()).expect("create baseline store");
@@ -725,16 +741,17 @@ fn settings_store_conversation_view_keeps_explicit_false_and_defaults_absent_to_
     );
     assert!(absent_loaded.features.sidebar_accordion);
 
-    // 3. An existing SQLite store holding an explicit false keeps false across reloads.
+    // 4. A v17 store holding an explicit false keeps false across reloads.
     let explicit_false_home = Home::new();
     let mut disabled = Config::default();
     disabled.features.conversation_view = false;
-    Config::save(&explicit_false_home.config_path(), &disabled).expect("save explicit false");
+    Config::save(&explicit_false_home.config_path(), &disabled).expect("save explicit v17 false");
     let reloaded_false = explicit_false_home
         .load()
-        .expect("reload store with explicit conversation_view = false");
+        .expect("reload v17 store with explicit conversation_view = false");
+    assert_eq!(reloaded_false.version, CURRENT_CONFIG_VERSION);
     assert!(
         !reloaded_false.features.conversation_view,
-        "explicit conversation_view = false in settings store must be kept"
+        "explicit conversation_view = false at v17 must be kept across reloads"
     );
 }

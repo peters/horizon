@@ -132,11 +132,17 @@ is not focused, and no planned restart of the home waits. A panel restarts
 again only for another older program. The check runs on Linux only, in the
 windowless home and in a window that draws frames.
 
-`features.conversation_view` (default `true`) controls whether agent panels open
-in Conversation view with a **Terminal** tab in the title bar. A store that has
-no `conversation_view` key gets `true`. A store that holds an explicit `false`
-keeps `false`. Per-kind view choices live in `features.conversation_views` and
-stay untouched while `features.conversation_view` is `false`.
+`features.conversation_view` (default `true`, config version 17) controls
+whether agent panels open in Conversation view with a **Terminal** tab in the
+title bar. Existing stores below version 17 are moved once to `true` by the
+`v16 -> v17` migration, because earlier builds wrote the old default `false`
+whenever the store was saved. A person who had turned the view off on purpose
+before version 17 must turn it off once more; an explicit `false` saved at
+version 17 or above stays `false` across reloads and restarts. An older Horizon
+build that reads a version 17 store under schema version 1 skips higher
+config-version migrations and reads the stored value as is. Per-kind view
+choices live in `features.conversation_views` and stay untouched by the
+migration and while `features.conversation_view` is `false`.
 
 ## What is not in the store
 
