@@ -7,6 +7,7 @@
 
 mod blocks;
 mod cache;
+mod chrome;
 mod code;
 mod embed;
 pub mod image_budget;
@@ -35,28 +36,36 @@ mod image_cache_tests;
 #[cfg(test)]
 mod perf_tests;
 #[cfg(test)]
+mod scroll_input_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use egui::scroll_area::ScrollSource;
-use egui::{Align, CornerRadius, FontId, Layout, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
-use horizon_conversation::{AssetRef, BlockId, ConversationDocument, Embed, StatusLine};
+use egui::{Align, Layout, Rect, ScrollArea, Sense, Ui, Vec2, pos2};
+use horizon_conversation::{AssetRef, BlockId, ConversationDocument, Embed};
 
 use crate::theme;
 
 use blocks::{BlockRenderCtx, render_block};
 use cache::{
     BlockLayoutCache, CachedBlockLayout, LayoutCacheKey, LayoutInputs, LayoutKeyParams, STYLE_FLAG_EXPANDED,
-    STYLE_FLAG_SINGLE_LINE_ELIDE, TAG_BLOCK_LAYOUT, TAG_STATUS_LINE, hash_tagged_str, weight_style_bits,
+    TAG_BLOCK_LAYOUT,
+};
+#[cfg(test)]
+use chrome::JUMP_TO_LIVE_LABEL;
+#[cfg(test)]
+pub(super) use chrome::lookup_or_layout_status_galley;
+use chrome::{
+    JUMP_TO_LIVE_STRIP_HEIGHT, TranscriptScrollIntent, classify_transcript_scroll_intent, paint_jump_to_live_strip,
+    paint_status_line,
 };
 use embed::paint_default_embed_placeholder;
 use inline::GalleyPool;
 use style::ConversationMetrics;
 use virtual_list::VirtualListState;
-
-use crate::typeface::Weight;
 
 pub use cache::{DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_MAX_BYTES, LayoutCacheStats};
 
@@ -163,8 +172,15 @@ impl EmbedPainter for PlaceholderEmbedPainter {
     }
 }
 
-/// Label painted on the floating control that returns to live tail-follow.
-const JUMP_TO_LIVE_LABEL: &str = "Jump to live";
+struct FrameRects {
+    scroll_rect: Rect,
+    jump_strip_rect: Option<Rect>,
+    status_rect: Rect,
+    column_width: f32,
+    scroll_intent: TranscriptScrollIntent,
+    was_following_tail: bool,
+    executing_explicit_jump: bool,
+}
 
 #[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug)]
@@ -427,31 +443,16 @@ impl ConversationView {
         let metrics = ConversationMetrics::for_zoom(options.zoom, resolved_theme);
         let full_rect = ui.available_rect_before_wrap();
 
-        let status_height = if options.show_status_line && doc.status.is_some() {
-            metrics.status_height
-        } else {
-            0.0
-        };
-        let (scroll_rect, status_rect, column_width) = split_view_rects(full_rect, status_height, &metrics);
-        let viewport_inputs = block_layout_cache_key(
-            BlockId(0),
-            0,
-            column_width,
-            ui.ctx().pixels_per_point(),
-            false,
-            &metrics,
-        )
-        .inputs;
-
-        self.virtual_list
-            .sync_document(doc, viewport_inputs, options.hide_trailing_question, &metrics);
+        let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
+        let rects = self.prepare_frame_rects(ui, full_rect, doc, options, &metrics, content_pad_y);
+        let scroll_rect = rects.scroll_rect;
+        let column_width = rects.column_width;
 
         let mut actions = Vec::new();
         let mut visible_block_count = 0usize;
         let mut above_height_delta = 0.0_f32;
         let mut first_column_rect: Option<Rect> = None;
         let viewport_height = scroll_rect.height().max(1.0);
-        let content_pad_y = metrics.scroll_pad_top + metrics.scroll_pad_bottom;
         self.virtual_list.sync_viewport_height(viewport_height);
         let scroll_override = self.virtual_list.take_scroll_override(viewport_height, content_pad_y);
 
@@ -480,6 +481,7 @@ impl ConversationView {
                     visible_block_count = count;
                     above_height_delta = delta;
                     first_column_rect = col_rect;
+                    self.reconcile_post_viewport_scroll_intent(ui, &rects);
                 })
             },
         );
@@ -500,9 +502,8 @@ impl ConversationView {
 
         let chrome = self.paint_frame_chrome(
             ui,
-            scroll_rect,
-            status_rect,
-            viewport_height,
+            rects.jump_strip_rect,
+            rects.status_rect,
             atlas_epoch,
             doc,
             options,
@@ -521,6 +522,87 @@ impl ConversationView {
             is_at_bottom: self.virtual_list.is_following_tail(),
             visible_block_count,
             total_height: self.virtual_list.total_height(),
+        }
+    }
+
+    fn reconcile_post_viewport_scroll_intent(&mut self, ui: &Ui, rects: &FrameRects) {
+        if rects.executing_explicit_jump {
+            ui.input_mut(|input| {
+                input.smooth_scroll_delta.y = 0.0;
+            });
+            return;
+        }
+        match rects.scroll_intent {
+            TranscriptScrollIntent::HorizontalDominant => {
+                ui.input_mut(|input| {
+                    input.smooth_scroll_delta.y = 0.0;
+                });
+            }
+            TranscriptScrollIntent::UpwardVertical => {
+                let remaining_y = ui.input(egui::InputState::smooth_scroll_delta).y;
+                if remaining_y <= 0.0 {
+                    self.virtual_list.cancel_user_scroll_up(rects.was_following_tail);
+                }
+            }
+            TranscriptScrollIntent::None => {}
+        }
+    }
+
+    fn prepare_frame_rects(
+        &mut self,
+        ui: &Ui,
+        full_rect: Rect,
+        doc: &ConversationDocument,
+        options: ConversationViewOptions,
+        metrics: &ConversationMetrics,
+        content_pad_y: f32,
+    ) -> FrameRects {
+        let status_height = if options.show_status_line && doc.status.is_some() {
+            metrics.status_height
+        } else {
+            0.0
+        };
+        let base_scroll_rect = Rect::from_min_max(
+            full_rect.min,
+            pos2(full_rect.max.x, (full_rect.max.y - status_height).max(full_rect.min.y)),
+        );
+        let was_following_tail = self.virtual_list.is_following_tail();
+        let executing_explicit_jump = self.virtual_list.take_pending_explicit_jump();
+        let current_max_scroll =
+            (self.virtual_list.total_height() + content_pad_y - base_scroll_rect.height().max(1.0)).max(0.0);
+        let can_scroll_up = current_max_scroll > 1.0 && self.virtual_list.scroll_offset_y() > 0.5;
+        let scroll_intent = if options.pointer_interactive && !executing_explicit_jump {
+            classify_transcript_scroll_intent(ui, base_scroll_rect, can_scroll_up)
+        } else {
+            TranscriptScrollIntent::None
+        };
+        if scroll_intent == TranscriptScrollIntent::UpwardVertical {
+            self.virtual_list.on_user_scroll_up();
+        }
+        let inner_width = (base_scroll_rect.width() - metrics.scroll_pad_x * 2.0).max(80.0);
+        let column_width = inner_width.min(metrics.max_column_width);
+        let viewport_inputs =
+            block_layout_cache_key(BlockId(0), 0, column_width, ui.ctx().pixels_per_point(), false, metrics).inputs;
+
+        self.virtual_list
+            .sync_document(doc, viewport_inputs, options.hide_trailing_question, metrics);
+
+        let can_scroll_base = self.virtual_list.total_height() + content_pad_y
+            > base_scroll_rect.height().max(1.0) + metrics.tail_threshold;
+        let jump_strip_height = if can_scroll_base && !self.virtual_list.is_following_tail() {
+            (JUMP_TO_LIVE_STRIP_HEIGHT * metrics.zoom).min((base_scroll_rect.height() * 0.35).max(0.0))
+        } else {
+            0.0
+        };
+        let (scroll_rect, jump_strip_rect, status_rect) = split_view_rects(full_rect, jump_strip_height, status_height);
+        FrameRects {
+            scroll_rect,
+            jump_strip_rect,
+            status_rect,
+            column_width,
+            scroll_intent,
+            was_following_tail,
+            executing_explicit_jump,
         }
     }
 
@@ -548,19 +630,18 @@ impl ConversationView {
     fn paint_frame_chrome(
         &mut self,
         ui: &mut Ui,
-        scroll_rect: Rect,
+        jump_strip_rect: Option<Rect>,
         status_rect: Rect,
-        viewport_height: f32,
         atlas_epoch: u64,
         doc: &ConversationDocument,
         options: ConversationViewOptions,
         metrics: &ConversationMetrics,
     ) -> FrameChromeState {
-        let can_scroll = self.virtual_list.total_height() + metrics.scroll_pad_top + metrics.scroll_pad_bottom
-            > viewport_height + metrics.tail_threshold;
         let mut jump_rect = None;
-        if can_scroll && !self.virtual_list.is_following_tail() {
-            let (clicked, rect) = paint_jump_to_live(ui, scroll_rect, metrics);
+        if let Some(strip_rect) = jump_strip_rect
+            && !self.virtual_list.is_following_tail()
+        {
+            let (clicked, rect) = paint_jump_to_live_strip(ui, strip_rect, metrics);
             jump_rect = Some(rect);
             if options.pointer_interactive && clicked {
                 self.virtual_list.jump_to_latest();
@@ -782,75 +863,14 @@ fn build_vertical_scroll_area(id_salt: u64, pointer_interactive: bool, scroll_ov
     scroll
 }
 
-fn split_view_rects(full_rect: Rect, status_height: f32, metrics: &ConversationMetrics) -> (Rect, Rect, f32) {
-    let scroll_rect = Rect::from_min_max(
-        full_rect.min,
-        pos2(full_rect.max.x, (full_rect.max.y - status_height).max(full_rect.min.y)),
-    );
-    let status_rect = Rect::from_min_max(pos2(full_rect.min.x, scroll_rect.max.y), full_rect.max);
-    let inner_width = (scroll_rect.width() - metrics.scroll_pad_x * 2.0).max(80.0);
-    let column_width = inner_width.min(metrics.max_column_width);
-    (scroll_rect, status_rect, column_width)
-}
-
-fn paint_jump_to_live(ui: &mut Ui, scroll_rect: Rect, metrics: &ConversationMetrics) -> (bool, Rect) {
-    let font = FontId::proportional(12.0 * metrics.zoom);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(JUMP_TO_LIVE_LABEL.to_owned(), font, theme::FG());
-    let arrow_w = 12.0 * metrics.zoom;
-    let gap = 6.0 * metrics.zoom;
-    let pad_x = 12.0 * metrics.zoom;
-    let height = 28.0 * metrics.zoom;
-    let width = pad_x * 2.0 + arrow_w + gap + galley.size().x;
-
-    let rect = Rect::from_min_size(
-        pos2(
-            scroll_rect.center().x - width * 0.5,
-            (scroll_rect.max.y - height - 10.0 * metrics.zoom).max(scroll_rect.min.y + 4.0),
-        ),
-        Vec2::new(width, height),
-    );
-
-    let response = ui
-        .scope(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            ui.interact(rect, ui.scope_id().with("conv_jump_live"), Sense::click())
-        })
-        .inner;
-    let radius = CornerRadius::same(style::scale_u8(height * 0.5, 1.0));
-    let fill = if exact_hovered(&response, rect) {
-        theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.28)
-    } else {
-        ConversationMetrics::jump_button_fill()
-    };
-    ui.painter().rect_filled(rect, radius, fill);
-    ui.painter().rect_stroke(
-        rect,
-        radius,
-        ConversationMetrics::jump_button_border(),
-        StrokeKind::Inside,
-    );
-
-    // Down arrow.
-    let cx = rect.min.x + pad_x + arrow_w * 0.5;
-    let cy = rect.center().y;
-    let r = 3.2 * metrics.zoom;
-    let stroke = Stroke::new((1.5 * metrics.zoom).max(1.0), theme::FG());
-    ui.painter().line_segment([pos2(cx, cy - r), pos2(cx, cy + r)], stroke);
-    ui.painter().line_segment([pos2(cx - r, cy), pos2(cx, cy + r)], stroke);
-    ui.painter().line_segment([pos2(cx + r, cy), pos2(cx, cy + r)], stroke);
-
-    ui.painter().galley(
-        pos2(
-            rect.min.x + pad_x + arrow_w + gap,
-            rect.center().y - galley.size().y * 0.5,
-        ),
-        galley,
-        theme::FG(),
-    );
-
-    (exact_clicked(&response, rect), rect)
+fn split_view_rects(full_rect: Rect, jump_strip_height: f32, status_height: f32) -> (Rect, Option<Rect>, Rect) {
+    let status_top = (full_rect.max.y - status_height).max(full_rect.min.y);
+    let scroll_bottom = (status_top - jump_strip_height).max(full_rect.min.y);
+    let scroll_rect = Rect::from_min_max(full_rect.min, pos2(full_rect.max.x, scroll_bottom));
+    let jump_strip_rect = (jump_strip_height >= 1.0 && status_top > scroll_bottom)
+        .then(|| Rect::from_min_max(pos2(full_rect.min.x, scroll_bottom), pos2(full_rect.max.x, status_top)));
+    let status_rect = Rect::from_min_max(pos2(full_rect.min.x, status_top), full_rect.max);
+    (scroll_rect, jump_strip_rect, status_rect)
 }
 
 /// Return `true` only when `response` is hovered with the pointer inside `rect`
@@ -863,125 +883,4 @@ pub(super) fn exact_hovered(response: &egui::Response, rect: Rect) -> bool {
 /// without a pointer position).
 pub(super) fn exact_clicked(response: &egui::Response, rect: Rect) -> bool {
     response.clicked() && response.interact_pointer_pos().is_none_or(|pos| rect.contains(pos))
-}
-
-fn paint_status_line(
-    ui: &mut Ui,
-    status_rect: Rect,
-    status: &StatusLine,
-    atlas_epoch: u64,
-    metrics: &ConversationMetrics,
-    cached_status: &mut Option<CachedStatusGalley>,
-) -> (usize, bool) {
-    let max_w = (metrics.max_column_width + metrics.status_pad_x * 2.0).min(status_rect.width());
-    let centered = Rect::from_min_size(
-        pos2(status_rect.center().x - max_w * 0.5, status_rect.min.y),
-        Vec2::new(max_w, status_rect.height()),
-    );
-    let inner = centered.shrink2(Vec2::new(metrics.status_pad_x, 0.0));
-    if inner.width() <= 8.0 {
-        return (0, false);
-    }
-
-    // Static working ring + center dot (no animation loop).
-    let mark_r = 4.5 * metrics.zoom;
-    let mark_center = pos2(inner.min.x + mark_r + 1.0, inner.center().y);
-    ui.painter().circle_stroke(
-        mark_center,
-        mark_r,
-        Stroke::new((1.5 * metrics.zoom).max(1.0), theme::PALETTE_GREEN()),
-    );
-    ui.painter()
-        .circle_filled(mark_center, (1.7 * metrics.zoom).max(1.0), theme::PALETTE_GREEN());
-
-    let text_x = inner.min.x + mark_r * 2.0 + 10.0 * metrics.zoom;
-    let text_clip = Rect::from_min_max(pos2(text_x, inner.min.y), inner.max);
-    if text_clip.width() > 4.0 {
-        let status_font = FontId::proportional(12.5 * metrics.zoom);
-        let status_color = theme::FG_SOFT();
-        let status_context = LayoutInputs::from_params(LayoutKeyParams {
-            tag: TAG_STATUS_LINE,
-            content_hash: 0,
-            wrap_width: text_clip.width(),
-            font: &status_font,
-            line_height: 0.0,
-            text_color: status_color,
-            bg_color: egui::Color32::TRANSPARENT,
-            theme: metrics.theme,
-            zoom: metrics.zoom,
-            pixels_per_point: ui.ctx().pixels_per_point(),
-            indent: 0.0,
-            marker_width: 0.0,
-            style_flags: weight_style_bits(Weight::Regular) | STYLE_FLAG_SINGLE_LINE_ELIDE,
-        });
-        let galley = if let Some(cached) = cached_status.as_ref()
-            && cached.inputs.same_layout_context(&status_context)
-            && cached.atlas_epoch == atlas_epoch
-            && cached.text == status.text
-        {
-            Arc::clone(&cached.galley)
-        } else {
-            let mut status_inputs = status_context;
-            status_inputs.content_hash = hash_tagged_str(TAG_STATUS_LINE, &status.text);
-            lookup_or_layout_status_galley(
-                ui,
-                &status.text,
-                text_clip.width(),
-                &status_font,
-                status_color,
-                status_inputs,
-                atlas_epoch,
-                cached_status,
-            )
-            .0
-        };
-        let rows = galley.rows.len();
-        let elided = galley.elided;
-        ui.painter().with_clip_rect(ui.clip_rect().intersect(text_clip)).galley(
-            pos2(text_x, inner.center().y - galley.size().y * 0.5),
-            galley,
-            status_color,
-        );
-        return (rows, elided);
-    }
-    (0, false)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn lookup_or_layout_status_galley(
-    ui: &Ui,
-    text: &str,
-    wrap_width: f32,
-    font: &FontId,
-    color: egui::Color32,
-    inputs: LayoutInputs,
-    atlas_epoch: u64,
-    cached_status: &mut Option<CachedStatusGalley>,
-) -> (Arc<egui::Galley>, bool) {
-    if let Some(cached) = cached_status
-        && cached.inputs == inputs
-        && cached.atlas_epoch == atlas_epoch
-        && cached.text == text
-    {
-        return (Arc::clone(&cached.galley), true);
-    }
-    let single_line: String = text
-        .chars()
-        .map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch })
-        .collect();
-    let mut job = egui::text::LayoutJob::single_section(single_line, egui::TextFormat::simple(font.clone(), color));
-    job.wrap = egui::text::TextWrapping {
-        max_width: wrap_width,
-        max_rows: 1,
-        break_anywhere: true,
-        overflow_character: Some('…'),
-    };
-    let galley = ui.painter().layout_job(job);
-    *cached_status = Some(CachedStatusGalley {
-        text: text.to_owned(),
-        inputs,
-        atlas_epoch,
-        galley: Arc::clone(&galley),
-    });
-    (galley, false)
 }
