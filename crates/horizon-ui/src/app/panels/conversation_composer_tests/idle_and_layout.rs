@@ -684,3 +684,148 @@ fn scrolled_up_conversation_does_not_jump_when_question_card_opens() {
         conv.scroll_offset_y()
     );
 }
+
+fn spawn_focus_logging_panel(app: &mut HorizonApp, temp: &tempfile::TempDir) -> (PanelId, std::path::PathBuf) {
+    let transcript_path = temp.path().join("transcript.bin");
+    let log_path = temp.path().join("pty-focus.bin");
+    let mut transcript = Vec::from(IDLE_CLAUDE_TRANSCRIPT);
+    // Enable DECSET 1004 (FOCUS_IN_OUT) just like real Claude Code and Codex do.
+    transcript.extend_from_slice(b"\x1b[?1004h");
+    std::fs::write(&transcript_path, &transcript).expect("write transcript");
+
+    let ws = app
+        .board
+        .active_workspace
+        .unwrap_or_else(|| app.board.create_workspace("tide-pool"));
+    let script = format!(
+        "stty raw -echo; cat '{}'; exec cat > '{}'",
+        transcript_path.display(),
+        log_path.display()
+    );
+    let terminal = horizon_core::Terminal::spawn(horizon_core::TerminalSpawnOptions {
+        program: "/bin/sh".to_owned(),
+        args: vec!["-c".to_owned(), script],
+        cwd: None,
+        rows: 40,
+        cols: 120,
+        cell_width: 8,
+        cell_height: 16,
+        scrollback_limit: 2000,
+        window_id: 1,
+        replay_bytes: Vec::new(),
+        env: std::collections::HashMap::new(),
+        kitty_keyboard: false,
+    })
+    .expect("spawn live PTY terminal");
+    let next_id = app.board.panels.iter().map(|p| p.id.0).max().unwrap_or(0) + 1;
+    let panel_id = PanelId(next_id);
+    let mut panel = horizon_core::Panel::from_content(
+        panel_id,
+        ws,
+        PanelKind::Claude,
+        horizon_core::PanelContent::Terminal(terminal),
+    );
+    panel.layout.position = [40.0, 40.0];
+    panel.layout.size = [760.0, 560.0];
+    app.board.panels.push(panel);
+    app.board.workspace_mut(ws).expect("workspace").add_panel(panel_id);
+    app.board.focus(panel_id);
+    (panel_id, log_path)
+}
+
+fn wait_for_log_growth(log_path: &std::path::Path, prev_len: usize) -> Vec<u8> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let bytes = std::fs::read(log_path).unwrap_or_default();
+        if bytes.len() > prev_len || Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::read(log_path).unwrap_or_default()
+}
+
+#[test]
+fn focused_composer_emits_zero_pty_focus_chatter_across_frames() {
+    let (temp, ctx, mut app) = app_with_flag(true);
+    app.root_viewport_stabilizer = None;
+    let (panel_id, log_path) = spawn_focus_logging_panel(&mut app, &temp);
+
+    let pty_deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let _ = app.board.process_output();
+        if app
+            .board
+            .panel(panel_id)
+            .expect("panel")
+            .terminal()
+            .expect("terminal")
+            .mode()
+            .contains(alacritty_terminal::term::TermMode::FOCUS_IN_OUT)
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < pty_deadline,
+            "timed out waiting for live PTY FOCUS_IN_OUT"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let _ = wait_for_conversation(
+        &ctx,
+        &mut app,
+        panel_id,
+        "idle conversation with focus reporting enabled",
+        |conv| conv.current().is_some(),
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !app
+        .panel_render_caches
+        .conversation_composers
+        .get(&panel_id)
+        .is_some_and(|c| c.has_focus(&ctx))
+    {
+        let _ = frame(&ctx, &mut app, Vec::new());
+        assert!(Instant::now() < deadline, "timed out waiting for composer focus");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    std::thread::sleep(Duration::from_millis(30));
+    let baseline = std::fs::read(&log_path).unwrap_or_default();
+    for _ in 0..20 {
+        let _ = frame(&ctx, &mut app, Vec::new());
+    }
+    std::thread::sleep(Duration::from_millis(30));
+    let after_steady = std::fs::read(&log_path).unwrap_or_default();
+    assert_eq!(
+        &after_steady[baseline.len()..],
+        b"",
+        "focused composer must write zero focus bytes after initial focus-in"
+    );
+
+    for _ in 0..5 {
+        let mut raw = super::raw_input(super::VIEWPORT, None);
+        raw.focused = false;
+        raw.viewports.entry(egui::ViewportId::ROOT).or_default().focused = Some(false);
+        let _ = super::run_app_frame_with_input(&ctx, &mut app, raw);
+    }
+    let after_blur = wait_for_log_growth(&log_path, after_steady.len());
+    assert_eq!(
+        &after_blur[after_steady.len()..],
+        b"\x1b[O",
+        "window blur must emit focus-out exactly once"
+    );
+
+    for _ in 0..5 {
+        let _ = frame(&ctx, &mut app, Vec::new());
+    }
+    let after_regain = wait_for_log_growth(&log_path, after_blur.len());
+    assert_eq!(
+        &after_regain[after_blur.len()..],
+        b"\x1b[I",
+        "window focus regain must emit focus-in exactly once"
+    );
+}

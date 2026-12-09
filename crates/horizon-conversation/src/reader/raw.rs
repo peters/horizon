@@ -217,6 +217,7 @@ impl RawParagraph {
             }
             if let Some(base_color) = base
                 && style.is_empty()
+                && run.link_uri.is_none()
                 && run.fg != base_color
                 && run.fg != TerminalColor::DefaultForeground
             {

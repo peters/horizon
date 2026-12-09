@@ -145,6 +145,18 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         forbidden_chrome: &["Claude Code v2.1.340", "manual mode on · ? for shortcuts"],
         expected_status: Some("Churned for 3s · done 10:37 PM"),
     },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-plain-answer-links.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "OpenAI Codex (v0.174.0)",
+            "Ask Codex to do anything",
+            "for agents · ? for shortcuts",
+        ],
+        expected_status: None,
+    },
     // Claude question recordings (question key legends and box chrome stay out of prose blocks).
     FixtureCase {
         dir: FixtureDir::Terminal,

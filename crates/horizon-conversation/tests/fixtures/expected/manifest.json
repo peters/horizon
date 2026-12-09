@@ -1398,5 +1398,17 @@
       "CONV-07",
       "CONV-11"
     ]
+  },
+  {
+    "file": "codex-plain-answer-links.txt",
+    "expected": "codex-plain-answer-links.json",
+    "agent_kind": "codex",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-14"
+    ]
   }
 ]

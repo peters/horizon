@@ -1421,3 +1421,54 @@ fn real_code_with_equal_line_after_blank_and_unfinished_table_prefix_are_preserv
         "trailing one-color main() after a blank line must never be dropped: {all_text:?}"
     );
 }
+
+#[test]
+fn real_codex_colored_osc8_links_stay_prose_and_exclude_brackets() {
+    let raw = fs::read_to_string(fixtures_root().join("terminal").join("codex-plain-answer-links.txt"))
+        .expect("read codex-plain-answer-links.txt");
+    let unescaped = raw.replace("\\x1b", "\x1b");
+    let lines: Vec<&str> = unescaped.lines().collect();
+    let input = TerminalLines::from_raw_lines(0, &lines);
+    let doc = build(AgentKind::Codex, &input, None);
+    assert_eq!(doc.validate(), Ok(()));
+
+    let para = doc
+        .blocks
+        .iter()
+        .find_map(|b| match &b.body {
+            BlockBody::Agent(nodes) => nodes.iter().find_map(|n| match n {
+                Node::Paragraph(inlines) => Some(inlines),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("agent paragraph");
+
+    // Colored OSC 8 links keep their link target and prose style (not InlineStyle::CODE),
+    // and surrounding parentheses stay plain and unlinked.
+    let linked: Vec<(&str, InlineStyle, &str)> = para
+        .iter()
+        .filter_map(|i| i.link.as_deref().map(|u| (i.text.as_str(), i.style, u)))
+        .collect();
+    assert_eq!(
+        linked,
+        vec![
+            ("tide guide", InlineStyle::NONE, "https://example.com/tides"),
+            (
+                "https://example.com/tides",
+                InlineStyle::NONE,
+                "https://example.com/tides",
+            ),
+        ],
+        "colored OSC 8 links must not inherit InlineStyle::CODE or include brackets"
+    );
+
+    let bracket_between = para.iter().find(|i| i.text == " (").expect("opening bracket run");
+    assert_eq!(bracket_between.link, None);
+    assert_eq!(bracket_between.style, InlineStyle::NONE);
+
+    // Negative check: colored non-link inline code (`water_depth`) keeps InlineStyle::CODE.
+    let code_run = para.iter().find(|i| i.text == "water_depth").expect("inline code run");
+    assert_eq!(code_run.link, None);
+    assert_eq!(code_run.style, InlineStyle::CODE);
+}

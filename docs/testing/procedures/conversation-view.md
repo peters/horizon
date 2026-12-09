@@ -162,6 +162,10 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   the light theme. Result: the person bubble, prose, headings, lists, quotes,
   code colors, tables and links agree with the design. List each difference in
   the report.
+- **CV-20a** Display an ordered list with items `1.` to `9.` and an ordered
+  list with items `1.` to `35.` in dark and light themes. Result: the 1-digit
+  list keeps the default indent. The 35-item list aligns all periods cleanly
+  with a clear gap after `20.` and `35.`, and no marker touches the item text.
 - **CV-21** Make the panel 2,000 points wide. Result: the text column is 720
   points wide and in the center.
 - **CV-22** Set the canvas zoom to 50 %, 100 %, 150 % and 200 %. Result: text
@@ -177,6 +181,12 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   the code only.
 - **CV-27** Click an `https` link. Result: it opens. Make the agent print a
   `file:` link and a `javascript:` link. Result: they are plain text.
+- **CV-27a** Display a colored OSC 8 `https` link inside parentheses, for
+  example `(tide guide (https://example.com/tides)).`, next to an unlinked
+  colored inline code token such as `water_depth` in dark and light themes.
+  Result: the colored OSC 8 link uses proportional underlined link text (not a
+  monospace code box), the parentheses stay plain and unlinked, and the
+  unlinked colored token keeps inline code style.
 - **CV-28** Open agent panels in the dark theme with text in the Conversation
   view so panels stay visible beside **Settings**. Open **Settings**, click
   **Light** under **Theme**, click **Save**, and close **Settings**. Switch
@@ -223,6 +233,13 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   and not inside the person bubble), submitting text while an overlay is open
   refuses without writing bytes, the refusal clears automatically when the
   overlay closes, and dismissed overlays leave no unnamed tool-call rows.
+- **CV-39h** Start a synthetic agent script that enables DECSET 1004
+  (`\x1b[?1004h`) and logs each received byte with a timestamp. Focus the
+  panel, click the composer, and wait 4 seconds without input. Result: the
+  byte log records `ESC[I` one time on focus entry and zero extra focus bytes
+  during the 4 seconds. Click outside the candidate window to remove focus,
+  then click back inside. Result: the byte log records `ESC[O` one time on
+  focus loss and `ESC[I` one time on focus regain.
 - **CV-39b** For offline composer smoke without signed-in agent accounts, run
   the candidate binary in an isolated desktop with a synthetic agent script on
   `PATH` that enables bracketed paste and logs every received byte with a
@@ -293,9 +310,14 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 
 ### 6.5 Images and embeds
 
-- **CV-40** Ask the agent to make a PNG in the project and to name its path.
-  Result: the image shows in the conversation at the correct aspect ratio, and
-  the text below it did not jump when the image arrived.
+- **CV-40** Ask the agent to name a PNG path inside the panel folder before the
+  file exists, then create that PNG on disk and trigger a document update (or
+  wait 2 to 30 seconds on an active frame). Also test a refused path outside
+  allowed sources. Run this task in dark and light themes. Result: the missing
+  path first shows `Image unavailable` without **Open**. After creation, the
+  picture loads off the UI thread, replaces `Image unavailable` at the correct
+  aspect ratio with its dimensions and **Open**, and the text below does not
+  jump. The refused path stays on `Image unavailable` and does not re-check.
 - **CV-41** Scroll a conversation with 30 images. Result: no frame above the
   frame budget in the trace, and the texture memory stays below the budget.
 - **CV-42** Ask the agent to name a file of a kind without a drawer. Result: a
