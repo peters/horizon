@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use horizon_conversation::{BlockBody, BlockId, ConversationDocument, Node};
 
-use super::cache::hash_block_body;
+use super::cache::{LayoutInputs, hash_block_body};
 use super::style::ConversationMetrics;
 
 /// Tracked vertical slot for one block in the virtual list.
@@ -24,8 +24,7 @@ pub struct VirtualListState {
     slots: Vec<BlockSlot>,
     scratch_slots: Vec<BlockSlot>,
     synced_revision: Option<u64>,
-    last_width_px: u32,
-    last_zoom_key: u32,
+    last_layout_inputs: Option<LayoutInputs>,
     last_viewport_height: f32,
     last_hide_trailing_question: bool,
     total_height: f32,
@@ -43,8 +42,7 @@ impl Default for VirtualListState {
             slots: Vec::new(),
             scratch_slots: Vec::new(),
             synced_revision: None,
-            last_width_px: 0,
-            last_zoom_key: 0,
+            last_layout_inputs: None,
             last_viewport_height: 0.0,
             last_hide_trailing_question: false,
             total_height: 0.0,
@@ -115,16 +113,17 @@ impl VirtualListState {
     }
 
     /// Synchronize slot metadata with `doc`, reusing existing hashes and measured
-    /// heights whenever `(revision, block_count, width, zoom, hide_trailing_question)` are unchanged.
+    /// heights whenever `(revision, block_count, layout_inputs, hide_trailing_question)` are unchanged.
     pub fn sync_document(
         &mut self,
         doc: &ConversationDocument,
-        width_px: u32,
-        zoom_key: u32,
+        layout_inputs: LayoutInputs,
         hide_trailing_question: bool,
         metrics: &ConversationMetrics,
     ) {
-        let geometry_changed = self.last_width_px != width_px || self.last_zoom_key != zoom_key;
+        let geometry_changed = self
+            .last_layout_inputs
+            .is_none_or(|prev| !prev.same_layout_context(&layout_inputs));
         let hide_changed = self.last_hide_trailing_question != hide_trailing_question;
         if !geometry_changed
             && !hide_changed
@@ -153,8 +152,7 @@ impl VirtualListState {
 
         let tail_changed = self.rebuild_slots(doc, geometry_changed, hide_changed, hide_trailing_question, metrics);
         self.synced_revision = Some(doc.revision);
-        self.last_width_px = width_px;
-        self.last_zoom_key = zoom_key;
+        self.last_layout_inputs = Some(layout_inputs);
         self.last_hide_trailing_question = hide_trailing_question;
         self.recompute_offsets(metrics.block_gap);
 

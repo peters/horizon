@@ -730,13 +730,12 @@ fn streaming_ordered_list_9_to_10_and_99_to_100_rewraps_without_overflow() {
 
 #[test]
 fn virtual_list_sorted_merge_preserves_measured_heights_across_sliding_eviction() {
-    use super::style::{ConversationMetrics, quantize_width_key, quantize_zoom_key};
+    use super::style::ConversationMetrics;
     use super::virtual_list::VirtualListState;
     use crate::theme::ResolvedTheme;
 
     let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
-    let width_px = quantize_width_key(720.0);
-    let zoom_key = quantize_zoom_key(1.0);
+    let inputs = baseline_layout_inputs();
     let mut vlist = VirtualListState::default();
 
     let make_doc = |start: u64, end: u64, rev: u64| {
@@ -750,14 +749,14 @@ fn virtual_list_sorted_merge_preserves_measured_heights_across_sliding_eviction(
     };
 
     let doc1 = make_doc(10, 40, 1);
-    vlist.sync_document(&doc1, width_px, zoom_key, false, &metrics);
+    vlist.sync_document(&doc1, inputs, false, &metrics);
     let _ = vlist.record_measured_height(5, 123.0, 0.0); // BlockId(15)
     let _ = vlist.record_measured_height(20, 234.0, 0.0); // BlockId(30)
     vlist.flush_offsets(metrics.block_gap);
 
     // Slide window forward: evict 10..=14, keep 15..=40, append 41..=45.
     let doc2 = make_doc(15, 45, 2);
-    vlist.sync_document(&doc2, width_px, zoom_key, false, &metrics);
+    vlist.sync_document(&doc2, inputs, false, &metrics);
     assert_eq!(vlist.slots()[0].id, BlockId(15));
     assert!((vlist.slots()[0].height - 123.0).abs() < 0.01);
     assert!(vlist.slots()[0].measured);
@@ -765,4 +764,187 @@ fn virtual_list_sorted_merge_preserves_measured_heights_across_sliding_eviction(
     assert!((vlist.slots()[15].height - 234.0).abs() < 0.01);
     assert!(vlist.slots()[15].measured);
     assert!(!vlist.slots().last().expect("tail slot").measured);
+}
+
+#[test]
+fn virtual_list_invalidates_measured_heights_when_any_layout_input_changes() {
+    use super::style::ConversationMetrics;
+    use super::virtual_list::VirtualListState;
+    use crate::theme::ResolvedTheme;
+
+    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let base = baseline_layout_inputs();
+    let doc = ConversationDocument::from_parts(
+        true,
+        vec![Block {
+            id: BlockId(1),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain("Measured block.")])]),
+        }],
+        None,
+        1,
+        Vec::new(),
+    );
+
+    for (field, mutated) in single_input_mutations() {
+        if field == "content_hash" {
+            continue;
+        }
+        let mut vlist = VirtualListState::default();
+        vlist.sync_document(&doc, base, false, &metrics);
+        let _ = vlist.record_measured_height(0, 145.0, 0.0);
+        assert!(vlist.slots()[0].measured);
+
+        vlist.sync_document(&doc, mutated, false, &metrics);
+        assert!(
+            !vlist.slots()[0].measured,
+            "VirtualListState::sync_document must invalidate measured heights when `{field}` changes alone"
+        );
+    }
+}
+
+#[test]
+fn word_wise_question_hash_changes_on_every_field() {
+    use super::cache::hash_block_body;
+    use horizon_conversation::{Question, QuestionOption, QuestionReviewAnswer, QuestionTab};
+
+    let base_question = Question {
+        title: "Choose target".to_owned(),
+        prompt: Some("Pick one".to_owned()),
+        options: vec![QuestionOption {
+            label: "Alpha".to_owned(),
+            description: Some("First".to_owned()),
+            selected: false,
+        }],
+        multi_select: false,
+        tabs: vec![QuestionTab {
+            title: "Step 1".to_owned(),
+            answered: false,
+        }],
+        review: vec![QuestionReviewAnswer {
+            question: "Env".to_owned(),
+            answer: "Dev".to_owned(),
+        }],
+        allow_free_text: false,
+    };
+    let q_base = hash_block_body(&BlockBody::Question(base_question.clone()));
+    let mut q_title = base_question.clone();
+    q_title.title = "Choose another".to_owned();
+    assert_ne!(q_base, hash_block_body(&BlockBody::Question(q_title)));
+    let mut q_prompt = base_question.clone();
+    q_prompt.prompt = Some("Pick two".to_owned());
+    assert_ne!(q_base, hash_block_body(&BlockBody::Question(q_prompt)));
+    let mut q_multi = base_question.clone();
+    q_multi.multi_select = true;
+    assert_ne!(q_base, hash_block_body(&BlockBody::Question(q_multi)));
+    let mut q_free = base_question.clone();
+    q_free.allow_free_text = true;
+    assert_ne!(q_base, hash_block_body(&BlockBody::Question(q_free)));
+    let mut q_tab = base_question.clone();
+    q_tab.tabs[0].answered = true;
+    assert_ne!(q_base, hash_block_body(&BlockBody::Question(q_tab)));
+    let mut q_review = base_question.clone();
+    q_review.review[0].answer = "Prod".to_owned();
+    assert_ne!(q_base, hash_block_body(&BlockBody::Question(q_review)));
+    let mut q_opt = base_question;
+    q_opt.options[0].selected = true;
+    assert_ne!(q_base, hash_block_body(&BlockBody::Question(q_opt)));
+}
+
+#[test]
+fn word_wise_block_hash_changes_on_every_node_field() {
+    use super::cache::hash_block_body;
+    use horizon_conversation::{AssetRef, CodeToken, Embed, EmbedKind, ListItem, TokenClass, ToolCall};
+
+    let para_a = hash_block_body(&BlockBody::Agent(vec![Node::Paragraph(vec![plain("hello world!")])]));
+    let para_b = hash_block_body(&BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
+        text: "hello world!".to_owned(),
+        style: InlineStyle::BOLD,
+        link: None,
+    }])]));
+    let para_c = hash_block_body(&BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
+        text: "hello world!".to_owned(),
+        style: InlineStyle::NONE,
+        link: Some("https://example.com".to_owned()),
+    }])]));
+    assert_ne!(para_a, para_b);
+    assert_ne!(para_a, para_c);
+
+    let h1 = hash_block_body(&BlockBody::Agent(vec![Node::Heading {
+        level: 1,
+        text: vec![plain("Title")],
+    }]));
+    let h2 = hash_block_body(&BlockBody::Agent(vec![Node::Heading {
+        level: 2,
+        text: vec![plain("Title")],
+    }]));
+    assert_ne!(h1, h2);
+
+    let list_a = hash_block_body(&BlockBody::Agent(vec![Node::List {
+        ordered: true,
+        start: 1,
+        items: vec![ListItem {
+            task: None,
+            nodes: vec![Node::Paragraph(vec![plain("item")])],
+        }],
+    }]));
+    let list_b = hash_block_body(&BlockBody::Agent(vec![Node::List {
+        ordered: true,
+        start: 2,
+        items: vec![ListItem {
+            task: None,
+            nodes: vec![Node::Paragraph(vec![plain("item")])],
+        }],
+    }]));
+    assert_ne!(list_a, list_b);
+
+    let code_a = hash_block_body(&BlockBody::Agent(vec![Node::Code {
+        language: Some("rust".to_owned()),
+        text: "fn f() {}".to_owned(),
+        tokens: vec![CodeToken {
+            range: 0..2,
+            class: TokenClass::Keyword,
+        }],
+    }]));
+    let code_b = hash_block_body(&BlockBody::Agent(vec![Node::Code {
+        language: Some("rust".to_owned()),
+        text: "fn f() {}".to_owned(),
+        tokens: vec![CodeToken {
+            range: 0..2,
+            class: TokenClass::Function,
+        }],
+    }]));
+    assert_ne!(code_a, code_b);
+
+    let embed_a = hash_block_body(&BlockBody::Agent(vec![Node::Embed(Embed {
+        kind: EmbedKind::Image,
+        asset: AssetRef::new("demo.png"),
+        width: 100,
+        height: 80,
+        fallback: "img".to_owned(),
+    })]));
+    let embed_b = hash_block_body(&BlockBody::Agent(vec![Node::Embed(Embed {
+        kind: EmbedKind::Image,
+        asset: AssetRef::new("demo.png"),
+        width: 200,
+        height: 80,
+        fallback: "img".to_owned(),
+    })]));
+    assert_ne!(embed_a, embed_b);
+
+    let tool_a = hash_block_body(&BlockBody::ToolRun(vec![ToolCall {
+        name: "Bash".to_owned(),
+        argument: "ls".to_owned(),
+        preview: vec!["a".to_owned()],
+    }]));
+    let tool_b = hash_block_body(&BlockBody::ToolRun(vec![ToolCall {
+        name: "Bash".to_owned(),
+        argument: "ls".to_owned(),
+        preview: vec!["b".to_owned()],
+    }]));
+    assert_ne!(tool_a, tool_b);
+
+    assert_ne!(
+        hash_block_body(&BlockBody::Divider("Cleared".to_owned())),
+        hash_block_body(&BlockBody::Divider("Compacted".to_owned()))
+    );
 }

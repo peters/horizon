@@ -410,7 +410,23 @@ fn scroll_position_compensates_when_block_above_viewport_grows() {
     };
 
     let mut list = VirtualListState::default();
-    list.sync_document(&doc, 720, 100, false, &metrics);
+    let font = metrics.body_font();
+    let inputs = super::cache::LayoutInputs::from_params(super::cache::LayoutKeyParams {
+        tag: super::cache::TAG_BLOCK_LAYOUT,
+        content_hash: 0,
+        wrap_width: 720.0,
+        font: &font,
+        line_height: metrics.body_line_height,
+        text_color: egui::Color32::WHITE,
+        bg_color: egui::Color32::BLACK,
+        theme: metrics.theme,
+        zoom: metrics.zoom,
+        pixels_per_point: 1.0,
+        indent: 0.0,
+        marker_width: 0.0,
+        style_flags: 0,
+    });
+    list.sync_document(&doc, inputs, false, &metrics);
     let old_h = list.slots()[0].height;
     let delta = list.record_measured_height(0, old_h + 60.0, 200.0);
     assert!((delta - 60.0).abs() < 0.01);
