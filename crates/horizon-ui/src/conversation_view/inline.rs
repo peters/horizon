@@ -145,6 +145,71 @@ impl<'a> GalleyPool<'a> {
     }
 }
 
+/// Number of newline-delimited lines per layout chunk for very long paragraphs
+/// so streaming into a single multi-line paragraph reuses all completed prefix
+/// chunks without re-shaping them.
+pub const PARAGRAPH_CHUNK_LINES: usize = 16;
+
+/// Count newline characters across `inlines`.
+#[must_use]
+pub fn count_inline_newlines(inlines: &[Inline]) -> usize {
+    inlines
+        .iter()
+        .map(|inline| inline.text.bytes().filter(|&b| b == b'\n').count())
+        .sum()
+}
+
+/// Split a multi-line [`Inline`] sequence into chunks of at most `lines_per_chunk`
+/// newline-separated lines, stripping the boundary `'\n'` between consecutive
+/// chunks because each chunk paints as its own vertical row with zero spacing.
+#[must_use]
+pub fn split_inlines_into_line_chunks(inlines: &[Inline], lines_per_chunk: usize) -> Vec<Vec<Inline>> {
+    let limit = lines_per_chunk.max(1);
+    let mut chunks: Vec<Vec<Inline>> = Vec::new();
+    let mut current: Vec<Inline> = Vec::new();
+    let mut lines_in_current = 0usize;
+
+    for inline in inlines {
+        let mut rest = inline.text.as_str();
+        while let Some(nl_pos) = rest.find('\n') {
+            let before = &rest[..nl_pos];
+            lines_in_current += 1;
+            if lines_in_current >= limit {
+                if !before.is_empty() {
+                    current.push(Inline {
+                        text: before.to_owned(),
+                        style: inline.style,
+                        link: inline.link.clone(),
+                    });
+                }
+                chunks.push(std::mem::take(&mut current));
+                lines_in_current = 0;
+            } else {
+                let mut piece = String::with_capacity(before.len() + 1);
+                piece.push_str(before);
+                piece.push('\n');
+                current.push(Inline {
+                    text: piece,
+                    style: inline.style,
+                    link: inline.link.clone(),
+                });
+            }
+            rest = &rest[nl_pos + 1..];
+        }
+        if !rest.is_empty() {
+            current.push(Inline {
+                text: rest.to_owned(),
+                style: inline.style,
+                link: inline.link.clone(),
+            });
+        }
+    }
+    if !current.is_empty() || chunks.is_empty() {
+        chunks.push(current);
+    }
+    chunks
+}
+
 /// Build an egui [`LayoutJob`] and clickable link spans for a sequence of [`Inline`]s.
 #[must_use]
 pub fn build_inlines_job(

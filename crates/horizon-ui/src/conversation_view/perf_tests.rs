@@ -1,5 +1,7 @@
 //! Performance and cache-bound regression tests for [`super::ConversationView`].
 
+use std::fmt::Write as _;
+
 use egui::Vec2;
 use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, Inline, InlineStyle, Node};
 
@@ -975,5 +977,56 @@ fn word_wise_block_hash_changes_on_every_node_field() {
     assert_ne!(
         hash_block_body(&BlockBody::Divider("Cleared".to_owned())),
         hash_block_body(&BlockBody::Divider("Compacted".to_owned()))
+    );
+}
+
+#[test]
+fn streaming_long_single_paragraph_reuses_unchanged_line_chunks() {
+    let ctx = test_ctx();
+    let mut view = ConversationView::new(86);
+    let size = Vec2::new(800.0, 900.0);
+    let options = ConversationViewOptions::default();
+
+    let mut text = String::new();
+    for line in 0..64 {
+        if line > 0 {
+            text.push('\n');
+        }
+        let _ = write!(text, "Streaming line {line:02} in a single growing paragraph.");
+    }
+    let doc1 = ConversationDocument::from_parts(
+        true,
+        vec![Block {
+            id: BlockId(1),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(&text)])]),
+        }],
+        None,
+        1,
+        Vec::new(),
+    );
+    let _ = run_frame(&ctx, size, &mut view, &doc1, options);
+    assert_eq!(
+        view.last_frame_shaped_galleys(),
+        4,
+        "64-line paragraph should shape into 4 chunks of 16 lines"
+    );
+
+    // Append 1 more line into the same single Node::Paragraph.
+    text.push_str("\nStreaming line 64 appended at tail.");
+    let doc2 = ConversationDocument::from_parts(
+        true,
+        vec![Block {
+            id: BlockId(1),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(&text)])]),
+        }],
+        None,
+        2,
+        Vec::new(),
+    );
+    let _ = run_frame(&ctx, size, &mut view, &doc2, options);
+    assert_eq!(
+        view.last_frame_shaped_galleys(),
+        1,
+        "appending a line to a 64-line paragraph must reuse the 4 completed chunks and shape only 1 new chunk"
     );
 }
