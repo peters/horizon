@@ -239,13 +239,7 @@ impl ConversationPublisher {
             let Some(state) = self.panels.get_mut(&pid) else {
                 continue;
             };
-            let Some(mut doc) = state.current_doc.clone() else {
-                continue;
-            };
-            if stamp_and_probe_document_embeds(&mut self.pictures, &pid, reg, &mut doc, wake) {
-                Arc::make_mut(&mut doc).revision = doc.revision.saturating_add(1);
-                state.record_document(doc);
-            }
+            state.record_enrichment(|doc| stamp_and_probe_document_embeds(&mut self.pictures, &pid, reg, doc, wake));
         }
         payloads
     }
@@ -253,16 +247,20 @@ impl ConversationPublisher {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::fs::{self, File};
     use std::io::Cursor;
     use std::path::PathBuf;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
-    use horizon_conversation::{AgentKind, AssetRef, Block, BlockBody, BlockId, ConversationDocument, Embed, Node};
+    use horizon_conversation::{
+        AgentKind, AssetRef, Block, BlockBody, BlockId, ConversationDocument, Embed, Inline, InlineStyle, Node,
+    };
     use horizon_sync_protocol::{
         CONVERSATION_PICTURE_MAX_SIDE, ConversationPictureFormat, ConversationPictureOutcome,
-        ConversationPictureRequest, EnvelopePayload, PanelKind as SyncPanelKind,
+        ConversationPictureRequest, ConversationSubscribe, EnvelopePayload, PanelKind as SyncPanelKind,
     };
     use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
     use tempfile::TempDir;
@@ -272,9 +270,13 @@ mod tests {
         ConversationImageWorker, ImageLoadFailure, ImageLoadPhase, ImageWorkerPayload, MAX_CONVERSATION_ASSET_BYTES,
         PanelConversationAssetSource, panel_conversation_asset_roots,
     };
+    use crate::panel::conversation::BuildOutcome;
     use crate::picture::MAX_PICTURE_SIDE;
-    use crate::sync::conversation::publisher::{PanelConversationState, SubscriberSendState};
-    use crate::{Panel, PanelContent, PanelId, PanelKind, Terminal, WorkspaceId};
+    use crate::sync::conversation::publisher::{
+        CONVERSATION_MIN_UPDATE_INTERVAL, PanelConversationState, SubscriberSendState,
+    };
+    use crate::sync::conversation::receiver::{DeltaApplyOutcome, RemoteConversationState};
+    use crate::{Panel, PanelContent, PanelId, PanelKind, Terminal, TerminalSpawnOptions, WorkspaceId};
 
     #[test]
     fn home_publisher_stamps_original_dimensions_into_conversation_document() {
@@ -687,5 +689,529 @@ mod tests {
                 case.name
             );
         }
+    }
+
+    const TEST_NODE_ID: &str = "node-home";
+
+    fn image_block(id: u64, asset: &str) -> Block {
+        Block {
+            id: BlockId::new(id),
+            body: BlockBody::Agent(vec![Node::Embed(Embed {
+                kind: EmbedKind::Image,
+                asset: AssetRef::new(asset),
+                width: 0,
+                height: 0,
+                fallback: asset.into(),
+            })]),
+        }
+    }
+
+    fn text_block(id: u64, text: &str) -> Block {
+        Block {
+            id: BlockId::new(id),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![Inline {
+                text: text.to_owned(),
+                style: InlineStyle::NONE,
+                link: None,
+            }])]),
+        }
+    }
+
+    fn doc_with_blocks(revision: u64, blocks: Vec<Block>) -> Arc<ConversationDocument> {
+        Arc::new(ConversationDocument {
+            has_conversation_form: true,
+            blocks,
+            status: None,
+            revision,
+            agent_sent_files: Vec::new(),
+            permission_prompt: None,
+        })
+    }
+
+    #[cfg(unix)]
+    fn make_live_term(dir: &std::path::Path) -> Terminal {
+        Terminal::spawn(TerminalSpawnOptions {
+            program: "/bin/sh".into(),
+            args: vec!["-c".into(), "stty -echo raw; exec cat".into()],
+            cwd: Some(dir.to_path_buf()),
+            rows: 24,
+            cols: 80,
+            cell_width: 8,
+            cell_height: 16,
+            scrollback_limit: 200,
+            window_id: 1,
+            replay_bytes: Vec::new(),
+            env: HashMap::new(),
+            kitty_keyboard: false,
+        })
+        .expect("spawn test terminal")
+    }
+
+    fn make_reg(dir: &std::path::Path, term: &Terminal) -> SyncPanelRegistration {
+        let mut reg = SyncPanelRegistration::new("p1", "w1", "Agent", SyncPanelKind::Claude, Some(term.sync_handle()));
+        reg.conversation_assets = PanelConversationAssetSource::local(Some(dir.to_path_buf()), Vec::new());
+        reg
+    }
+
+    fn subscribe_panel(
+        publisher: &mut ConversationPublisher,
+        reg: &SyncPanelRegistration,
+        subscriber_id: u64,
+        stream_epoch: u64,
+        last_revision: u64,
+    ) {
+        let out = publisher.handle_subscribe(
+            TEST_NODE_ID,
+            &ConversationSubscribe {
+                node_id: TEST_NODE_ID.into(),
+                panel_id: "p1".into(),
+                last_revision,
+                subscriber_id,
+                stream_epoch,
+            },
+            &[reg],
+        );
+        assert!(out.is_empty(), "subscribe should not emit immediate fallback: {out:?}");
+        if let Some(state) = publisher.panels.get_mut("p1")
+            && let Some(term) = &reg.terminal
+        {
+            // Keep the test deterministic by suppressing automatic PTY worker builds;
+            // tests inject worker outputs directly onto `state.reply_tx`.
+            state.last_submitted_gen = Some(term.output_wake.generation());
+        }
+    }
+
+    fn push_worker_doc(publisher: &mut ConversationPublisher, request_seq: u64, doc: Arc<ConversationDocument>) {
+        let state = publisher.panels.get_mut("p1").expect("subscribed panel");
+        state
+            .reply_tx
+            .send(BuildOutcome {
+                request_seq,
+                document: doc,
+                model_info: None,
+                changed: true,
+            })
+            .expect("send worker outcome");
+    }
+
+    fn apply_for_subscriber(
+        payloads: &[EnvelopePayload],
+        subscriber_id: u64,
+        rx: &mut RemoteConversationState,
+    ) -> usize {
+        let mut applied = 0;
+        for payload in payloads {
+            match payload {
+                EnvelopePayload::ConversationFull(msg) if msg.subscriber_id == subscriber_id => {
+                    assert!(
+                        rx.apply_full(msg.clone()).expect("apply full"),
+                        "expected full to commit"
+                    );
+                    applied += 1;
+                }
+                EnvelopePayload::ConversationDelta(msg) if msg.subscriber_id == subscriber_id => {
+                    assert_eq!(
+                        rx.apply_delta(msg.clone()).expect("apply delta"),
+                        DeltaApplyOutcome::Applied,
+                        "expected delta to apply cleanly"
+                    );
+                    applied += 1;
+                }
+                EnvelopePayload::ConversationFallback(msg) if msg.subscriber_id == subscriber_id => {
+                    panic!("unexpected fallback for subscriber {subscriber_id}: {msg:?}");
+                }
+                _ => {}
+            }
+        }
+        applied
+    }
+
+    fn wait_for_wakes(wakes: &AtomicUsize, target: usize) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if wakes.load(Ordering::Acquire) >= target {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!(
+            "timed out waiting for {target} probe wake(s), saw {}",
+            wakes.load(Ordering::Acquire)
+        );
+    }
+
+    fn home_current_doc(publisher: &ConversationPublisher) -> Arc<ConversationDocument> {
+        publisher
+            .panels
+            .get("p1")
+            .and_then(|st| st.current_doc.clone())
+            .expect("home current_doc")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_between_worker_outputs_keeps_epoch_and_monotonic_revisions() {
+        let dir = TempDir::new().expect("dir");
+        fs::write(dir.path().join("chart.png"), make_png(640, 360)).expect("write");
+
+        let term = make_live_term(dir.path());
+        let reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx1 = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+
+        // 1. Worker emits source rev 1 with unprobed image embed (0x0).
+        let worker_rev1 = doc_with_blocks(1, vec![image_block(10, "chart.png")]);
+        push_worker_doc(&mut publisher, 1, Arc::clone(&worker_rev1));
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(matches!(
+            out1.as_slice(),
+            [EnvelopePayload::ConversationFull(f)] if f.revision == 1 && f.subscriber_id == 7
+        ));
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx1), 1);
+        let epoch = rx1.stream_epoch();
+        assert_ne!(epoch, 0);
+        assert_eq!(rx1.document().as_deref(), Some(home_current_doc(&publisher).as_ref()));
+        assert_eq!(publisher.panel_stream_epoch("p1"), Some(epoch));
+
+        // 2. Probe finishes: publisher allocates rev 2 on the same epoch and sends a delta.
+        wait_for_wakes(&wakes, 1);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(matches!(
+            out2.as_slice(),
+            [EnvelopePayload::ConversationDelta(d)]
+                if d.stream_epoch == epoch && d.base_revision == 1 && d.revision == 2 && d.subscriber_id == 7
+        ));
+        assert_eq!(apply_for_subscriber(&out2, 7, &mut rx1), 1);
+        let home_rev2 = home_current_doc(&publisher);
+        assert_eq!(home_rev2.revision, 2);
+        let embed2 = find_block_embed_by_index(&home_rev2.blocks[0], 0).expect("embed");
+        assert_eq!((embed2.width, embed2.height), (640, 360));
+        assert_eq!(rx1.document().as_deref(), Some(home_rev2.as_ref()));
+        assert_eq!(publisher.panel_stream_epoch("p1"), Some(epoch));
+
+        // 3. Unchanged worker output still at source rev 1: must NOT rotate epoch or overwrite rev 2.
+        push_worker_doc(&mut publisher, 2, Arc::clone(&worker_rev1));
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_same, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(out_same.is_empty(), "unchanged worker output must emit nothing");
+        assert_eq!(publisher.panel_stream_epoch("p1"), Some(epoch));
+        assert_eq!(home_current_doc(&publisher).as_ref(), home_rev2.as_ref());
+        assert_eq!(rx1.document().as_deref(), Some(home_rev2.as_ref()));
+
+        // 4. Next worker output at source rev 2 (new text block + raw 0x0 image embed):
+        //    publisher stamps cached dims and allocates published rev 3 (no collision with rev 2).
+        let worker_rev2 = doc_with_blocks(2, vec![image_block(10, "chart.png"), text_block(20, "done")]);
+        push_worker_doc(&mut publisher, 3, worker_rev2);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out3, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(matches!(
+            out3.as_slice(),
+            [EnvelopePayload::ConversationDelta(d)]
+                if d.stream_epoch == epoch && d.base_revision == 2 && d.revision == 3 && d.subscriber_id == 7
+        ));
+        assert_eq!(apply_for_subscriber(&out3, 7, &mut rx1), 1);
+        let home_rev3 = home_current_doc(&publisher);
+        assert_eq!(home_rev3.revision, 3);
+        let embed3 = find_block_embed_by_index(&home_rev3.blocks[0], 0).expect("embed");
+        assert_eq!((embed3.width, embed3.height), (640, 360));
+        assert_eq!(rx1.document().as_deref(), Some(home_rev3.as_ref()));
+        assert_eq!(publisher.panel_stream_epoch("p1"), Some(epoch));
+
+        // 5. Full path for a fresh subscriber receives rev 3 with stamped dims on the same epoch.
+        subscribe_panel(&mut publisher, &reg, 8, 0, 0);
+        let mut rx2 = RemoteConversationState::new();
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_full, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(matches!(
+            out_full.as_slice(),
+            [EnvelopePayload::ConversationFull(f)]
+                if f.stream_epoch == epoch && f.revision == 3 && f.subscriber_id == 8
+        ));
+        assert_eq!(apply_for_subscriber(&out_full, 8, &mut rx2), 1);
+        assert_eq!(rx2.document().as_deref(), Some(home_rev3.as_ref()));
+        assert_eq!(rx2.stream_epoch(), epoch);
+
+        // 6. History retains distinct immutable documents for rev 1, 2, 3 and resolves picture requests for each.
+        assert_stamped_history_and_picture_requests(&mut publisher, &reg, epoch);
+
+        publisher.reset();
+    }
+
+    #[cfg(unix)]
+    fn assert_stamped_history_and_picture_requests(
+        publisher: &mut ConversationPublisher,
+        reg: &SyncPanelRegistration,
+        epoch: u64,
+    ) {
+        let state = publisher.panels.get("p1").expect("state");
+        assert_eq!(state.history.len(), 3);
+        let h1 = state.find_history(1).expect("rev 1 in history");
+        let h2 = state.find_history(2).expect("rev 2 in history");
+        let h3 = state.find_history(3).expect("rev 3 in history");
+        let e1 = find_block_embed_by_index(&h1.blocks[0], 0).expect("e1");
+        let e2 = find_block_embed_by_index(&h2.blocks[0], 0).expect("e2");
+        let e3 = find_block_embed_by_index(&h3.blocks[0], 0).expect("e3");
+        assert_eq!((e1.width, e1.height), (0, 0));
+        assert_eq!((e2.width, e2.height), (640, 360));
+        assert_eq!((e3.width, e3.height), (640, 360));
+        assert_eq!(h2.blocks.len(), 1);
+        assert_eq!(h3.blocks.len(), 2);
+
+        for rev in [1u64, 2, 3] {
+            let req = ConversationPictureRequest {
+                node_id: TEST_NODE_ID.into(),
+                panel_id: "p1".into(),
+                request_id: rev,
+                stream_epoch: epoch,
+                revision: rev,
+                block_id: 10,
+                embed_index: 0,
+                max_side: CONVERSATION_PICTURE_MAX_SIDE,
+                subscriber_id: 7,
+            };
+            assert!(
+                publisher
+                    .handle_picture_request(TEST_NODE_ID, &req, &[reg], None)
+                    .is_none(),
+                "picture request for rev {rev} should be accepted by worker"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_without_later_worker_output_still_reaches_subscribers() {
+        let dir = TempDir::new().expect("dir");
+        fs::write(dir.path().join("solo.png"), make_png(480, 270)).expect("write");
+
+        let term = make_live_term(dir.path());
+        let reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+        push_worker_doc(&mut publisher, 1, doc_with_blocks(1, vec![image_block(10, "solo.png")]));
+
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx), 1);
+        let epoch = rx.stream_epoch();
+        assert_eq!(rx.document().as_deref(), Some(home_current_doc(&publisher).as_ref()));
+
+        // Agent stays completely idle; no further worker output arrives.
+        wait_for_wakes(&wakes, 1);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(matches!(
+            out2.as_slice(),
+            [EnvelopePayload::ConversationDelta(d)]
+                if d.stream_epoch == epoch && d.base_revision == 1 && d.revision == 2 && d.subscriber_id == 7
+        ));
+        assert_eq!(apply_for_subscriber(&out2, 7, &mut rx), 1);
+        let home_doc = home_current_doc(&publisher);
+        let embed = find_block_embed_by_index(&home_doc.blocks[0], 0).expect("embed");
+        assert_eq!((embed.width, embed.height), (480, 270));
+        assert_eq!(rx.document().as_deref(), Some(home_doc.as_ref()));
+        assert_eq!(rx.stream_epoch(), epoch);
+
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_idle, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(out_idle.is_empty());
+
+        publisher.reset();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn two_probes_completing_in_one_step_coalesce_into_one_revision() {
+        let dir = TempDir::new().expect("dir");
+        fs::write(dir.path().join("first.png"), make_png(320, 240)).expect("write first");
+        fs::write(dir.path().join("second.png"), make_png(800, 600)).expect("write second");
+
+        let term = make_live_term(dir.path());
+        let reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+        push_worker_doc(
+            &mut publisher,
+            1,
+            doc_with_blocks(1, vec![image_block(10, "first.png"), image_block(20, "second.png")]),
+        );
+
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx), 1);
+        let epoch = rx.stream_epoch();
+        assert_eq!(rx.document().as_deref(), Some(home_current_doc(&publisher).as_ref()));
+
+        // Wait until both probes have finished and queued their results before stepping once.
+        wait_for_wakes(&wakes, 2);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(matches!(
+            out2.as_slice(),
+            [EnvelopePayload::ConversationDelta(d)]
+                if d.stream_epoch == epoch && d.base_revision == 1 && d.revision == 2 && d.subscriber_id == 7
+        ));
+        assert_eq!(apply_for_subscriber(&out2, 7, &mut rx), 1);
+
+        let home_doc = home_current_doc(&publisher);
+        assert_eq!(home_doc.revision, 2);
+        let e1 = find_block_embed_by_index(&home_doc.blocks[0], 0).expect("e1");
+        let e2 = find_block_embed_by_index(&home_doc.blocks[1], 0).expect("e2");
+        assert_eq!((e1.width, e1.height), (320, 240));
+        assert_eq!((e2.width, e2.height), (800, 600));
+        assert_eq!(rx.document().as_deref(), Some(home_doc.as_ref()));
+        assert_eq!(publisher.panel_stream_epoch("p1"), Some(epoch));
+
+        publisher.reset();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reconnect_resume_before_and_after_dimension_stamp_via_delta_and_full() {
+        let dir = TempDir::new().expect("dir");
+        fs::write(dir.path().join("chart.png"), make_png(640, 360)).expect("write");
+
+        let term = make_live_term(dir.path());
+        let reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx_before = RemoteConversationState::new();
+        let mut rx_after = RemoteConversationState::new();
+        let mut rx_at_stamp = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        // Subscriber 10 receives rev 1 (before stamp), then disconnects.
+        subscribe_panel(&mut publisher, &reg, 10, 0, 0);
+        push_worker_doc(
+            &mut publisher,
+            1,
+            doc_with_blocks(1, vec![image_block(10, "chart.png")]),
+        );
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 10, &mut rx_before), 1);
+        let epoch = rx_before.stream_epoch();
+        assert_eq!(rx_before.last_revision(), 1);
+        assert_eq!(
+            rx_before.document().as_deref(),
+            Some(home_current_doc(&publisher).as_ref())
+        );
+
+        // Probe completes -> rev 2 (stamped). Subscribers 11 and 12 join at rev 2.
+        wait_for_wakes(&wakes, 1);
+        subscribe_panel(&mut publisher, &reg, 11, 0, 0);
+        subscribe_panel(&mut publisher, &reg, 12, 0, 0);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out2, 11, &mut rx_after), 1);
+        assert_eq!(apply_for_subscriber(&out2, 12, &mut rx_at_stamp), 1);
+        assert_eq!(rx_after.last_revision(), 2);
+        assert_eq!(rx_at_stamp.last_revision(), 2);
+        assert_eq!(
+            rx_after.document().as_deref(),
+            Some(home_current_doc(&publisher).as_ref())
+        );
+
+        // Subscriber 12 reconnects at rev 2 while home is still at rev 2: no-op, same epoch, equal docs.
+        subscribe_panel(&mut publisher, &reg, 12, epoch, 2);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_noop, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(
+            !out_noop.iter().any(|p| matches!(
+                p,
+                EnvelopePayload::ConversationFull(f) if f.subscriber_id == 12
+            ) || matches!(
+                p,
+                EnvelopePayload::ConversationDelta(d) if d.subscriber_id == 12
+            )),
+            "resuming at current stamped revision must emit nothing"
+        );
+        assert_eq!(
+            rx_at_stamp.document().as_deref(),
+            Some(home_current_doc(&publisher).as_ref())
+        );
+
+        // Worker emits source rev 2 -> home publishes rev 3 (stamped dims + new text block).
+        push_worker_doc(
+            &mut publisher,
+            2,
+            doc_with_blocks(2, vec![image_block(10, "chart.png"), text_block(20, "after stamp")]),
+        );
+        // Reconnect subscriber 10 from before stamp (rev 1) and subscriber 11 from after stamp (rev 2),
+        // plus subscriber 13 requesting a full document (last_revision = 0).
+        subscribe_panel(&mut publisher, &reg, 10, epoch, 1);
+        subscribe_panel(&mut publisher, &reg, 11, epoch, 2);
+        subscribe_panel(&mut publisher, &reg, 13, 0, 0);
+        let mut rx_full = RemoteConversationState::new();
+
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out3, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(out3.iter().any(|p| matches!(
+            p,
+            EnvelopePayload::ConversationDelta(d)
+                if d.subscriber_id == 10 && d.stream_epoch == epoch && d.base_revision == 1 && d.revision == 3
+        )));
+        assert!(out3.iter().any(|p| matches!(
+            p,
+            EnvelopePayload::ConversationDelta(d)
+                if d.subscriber_id == 11 && d.stream_epoch == epoch && d.base_revision == 2 && d.revision == 3
+        )));
+        assert!(out3.iter().any(|p| matches!(
+            p,
+            EnvelopePayload::ConversationFull(f)
+                if f.subscriber_id == 13 && f.stream_epoch == epoch && f.revision == 3
+        )));
+
+        assert_eq!(apply_for_subscriber(&out3, 10, &mut rx_before), 1);
+        assert_eq!(apply_for_subscriber(&out3, 11, &mut rx_after), 1);
+        assert_eq!(apply_for_subscriber(&out3, 13, &mut rx_full), 1);
+
+        let home_rev3 = home_current_doc(&publisher);
+        assert_eq!(home_rev3.revision, 3);
+        assert_eq!(publisher.panel_stream_epoch("p1"), Some(epoch));
+        for rx in [&rx_before, &rx_after, &rx_full] {
+            assert_eq!(rx.stream_epoch(), epoch);
+            assert_eq!(rx.document().as_deref(), Some(home_rev3.as_ref()));
+        }
+
+        publisher.reset();
     }
 }

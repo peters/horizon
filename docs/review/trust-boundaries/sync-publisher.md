@@ -658,7 +658,12 @@ home workstation off the UI thread.
   started worker thread (`horizon-sync-convo-pic`). Original file dimensions
   (`1..=16_384` per side, `<= 64M` pixels) are returned in the chunks and also
   stamped onto `Embed.width` and `Embed.height` in published documents once
-  probed.
+  probed. `PanelConversationState` is the sole owner of the published revision
+  sequence per `(panel_id, stream_epoch)`: revisions are strictly increasing,
+  committed history entries are immutable, cached dimensions are stamped into
+  worker outputs before commit, and late probe completions allocate the next
+  published revision through the same owner without rotating the epoch or
+  colliding with subsequent worker outputs.
 - **Bounded cache, fairness, and cancellation.** A bounded LRU RAM cache
   (`CONVERSATION_PICTURE_CACHE_MAX_ENTRIES = 32`,
   `CONVERSATION_PICTURE_CACHE_MAX_BYTES = 16 MiB`) keyed by content identity

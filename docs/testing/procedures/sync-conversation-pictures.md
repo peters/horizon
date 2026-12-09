@@ -92,7 +92,11 @@ work as specified.
    ```
 
    Result: All home resolver, downscale, cache, rate-limit, cancel, and
-   dimension-stamping tests pass.
+   dimension-stamping tests pass. The tests confirm that `ConversationPublisher`
+   keeps one strictly increasing published revision sequence per epoch when
+   probes finish between worker outputs, with no later worker output, when two
+   probes finish in one step, and when away devices reconnect before or after a
+   stamp.
 
 ### 6.3 CONVO-PIC-03: Hub relay and limit checks
 

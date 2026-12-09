@@ -95,6 +95,20 @@ struct PanelConversationState {
     agent_kind: AgentKind,
     term_id: u64,
     stream_epoch: u64,
+    /// Sole monotonic published revision sequence for `stream_epoch`.
+    ///
+    /// Invariants per `(panel_id, stream_epoch)`:
+    /// - `published_revision` is strictly increasing (`>= 1` once a document has been
+    ///   published, reset to `0` on epoch rotation).
+    /// - One `(stream_epoch, revision)` pair never names two different documents:
+    ///   committed entries in `current_doc` and `history` are never mutated in place.
+    /// - Late enrichments (such as probed picture dimensions) allocate the next revision
+    ///   through this owner rather than maintaining a second revision counter.
+    published_revision: u64,
+    /// Last raw source revision accepted from the conversation worker in `stream_epoch`.
+    /// Compared only against subsequent source outputs so late publisher enrichments never
+    /// trigger a false source reset or collide with the next worker revision.
+    last_source_revision: Option<u64>,
     scroll_tracker: ConversationScrollTracker,
     last_submitted_gen: Option<u64>,
     last_build_submitted_at: Option<Instant>,
@@ -116,6 +130,8 @@ impl PanelConversationState {
             agent_kind,
             term_id,
             stream_epoch: generate_stream_epoch(None),
+            published_revision: 0,
+            last_source_revision: None,
             scroll_tracker: ConversationScrollTracker::default(),
             last_submitted_gen: None,
             last_build_submitted_at: None,
@@ -132,6 +148,8 @@ impl PanelConversationState {
 
     fn rotate_epoch(&mut self) {
         self.stream_epoch = generate_stream_epoch(Some(self.stream_epoch));
+        self.published_revision = 0;
+        self.last_source_revision = None;
         self.history.clear();
         for sub in self.subscribers.values_mut() {
             sub.last_sent_revision = 0;
@@ -158,31 +176,69 @@ impl PanelConversationState {
         }
     }
 
-    fn record_document(&mut self, doc: Arc<ConversationDocument>) {
-        if let Some(prev) = &self.current_doc
-            && doc.revision < prev.revision
-        {
-            // Source revision reset: start a new revision chain epoch so no peer compares old and new revisions.
+    fn commit_published_document(&mut self, mut doc: Arc<ConversationDocument>, min_revision: u64) {
+        let next_revision = if let Some(min_next) = self.published_revision.checked_add(1) {
+            min_revision.max(min_next)
+        } else {
             self.rotate_epoch();
+            1
+        };
+        if doc.revision != next_revision {
+            Arc::make_mut(&mut doc).revision = next_revision;
         }
-        let is_new_rev = self
-            .current_doc
-            .as_ref()
-            .is_none_or(|prev| prev.revision != doc.revision);
-        if is_new_rev {
-            if self.history.len() >= MAX_CONVERSATION_REVISION_HISTORY {
-                self.history.pop_front();
-            }
-            self.history.push_back(Arc::clone(&doc));
+        debug_assert!(next_revision > self.published_revision);
+        self.published_revision = next_revision;
+        if self.history.len() >= MAX_CONVERSATION_REVISION_HISTORY {
+            self.history.pop_front();
         }
+        self.history.push_back(Arc::clone(&doc));
         self.current_doc = Some(doc);
     }
 
-    fn poll_worker_results(&mut self) {
+    pub(super) fn record_source_document(
+        &mut self,
+        mut doc: Arc<ConversationDocument>,
+        prepare: impl FnOnce(&mut Arc<ConversationDocument>),
+    ) {
+        let source_revision = doc.revision;
+        if let Some(prev_source) = self.last_source_revision {
+            if source_revision < prev_source {
+                // Upstream source revision reset: start a new epoch so no peer compares old and new chains.
+                self.rotate_epoch();
+            } else if source_revision == prev_source {
+                // Source output is unchanged; keep `current_doc` (including any late enrichments).
+                return;
+            }
+        }
+        prepare(&mut doc);
+        self.last_source_revision = Some(source_revision);
+        self.commit_published_document(doc, source_revision);
+    }
+
+    pub(super) fn record_enrichment(&mut self, enrich: impl FnOnce(&mut Arc<ConversationDocument>) -> bool) -> bool {
+        let Some(mut doc) = self.current_doc.clone() else {
+            return false;
+        };
+        if !enrich(&mut doc) {
+            return false;
+        }
+        self.commit_published_document(doc, 0);
+        true
+    }
+
+    fn poll_worker_results(
+        &mut self,
+        pictures: &mut ConversationPictureService,
+        pid: &str,
+        reg: &SyncPanelRegistration,
+        wake: &RepaintHook,
+    ) {
         while let Ok(outcome) = self.reply_rx.try_recv() {
             if outcome.request_seq >= self.last_applied_seq {
                 self.last_applied_seq = outcome.request_seq;
-                self.record_document(outcome.document);
+                self.record_source_document(outcome.document, |doc| {
+                    let _ = stamp_and_probe_document_embeds(pictures, pid, reg, doc, Some(wake));
+                });
             }
         }
     }
@@ -554,14 +610,7 @@ fn step_panel(
         state.reset_terminal(term_id, agent_kind, worker);
     }
 
-    state.poll_worker_results();
-    if let Some(doc) = state.current_doc.as_mut()
-        && stamp_and_probe_document_embeds(pictures, pid, reg, doc, Some(wake))
-        && let Some(last) = state.history.back_mut()
-        && last.revision == doc.revision
-    {
-        *last = Arc::clone(doc);
-    }
+    state.poll_worker_results(pictures, pid, reg, wake);
     submit_panel_build_if_due(state, term, worker, wake, now, next_wake);
 
     if state.alternate_screen {
