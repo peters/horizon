@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use horizon_core::{Attention, Waiting, WorkspaceId, panel_last_activity_millis, panel_since_millis};
+use horizon_core::{Attention, Waiting, WorkspaceId, panel_since_millis, workspace_panel_activity_millis};
 
 use super::super::HorizonApp;
 use super::WorkspaceSidebarEntry;
@@ -156,18 +156,12 @@ impl HorizonApp {
                         }
                         Attention::Idle | Attention::Done => {}
                     }
-                    let since = panel_since_millis(panel, attention_since);
-                    if panel.kind.is_agent()
-                        || matches!(
-                            panel.kind,
-                            horizon_core::PanelKind::Shell
-                                | horizon_core::PanelKind::Command
-                                | horizon_core::PanelKind::Ssh
-                        )
-                        || panel.last_output_at_millis().is_some()
-                    {
-                        last_activity_millis = last_activity_millis.max(panel_last_activity_millis(panel, since));
-                    }
+                    // A mirror panel uses the time of its home, so each away device sorts the same.
+                    let activity = self
+                        .sync
+                        .mirror_last_activity_millis(panel.id)
+                        .unwrap_or_else(|| workspace_panel_activity_millis(panel, attention_since));
+                    last_activity_millis = last_activity_millis.max(activity);
                 }
                 (
                     workspace.id,

@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::board::Board;
 use crate::folder_id::lexical_folder_identity;
-use crate::panel::Panel;
+use crate::panel::{Panel, PanelKind};
 use crate::session_pickup::{PickupList, PickupState};
 use crate::workspace::WorkspaceId;
 
@@ -233,6 +233,35 @@ pub fn panel_last_activity_millis(panel: &Panel, since_millis: i64) -> i64 {
         .max(panel.launched_at_millis)
 }
 
+/// Activity timestamp that `panel` adds to its workspace row, or `0` when the
+/// panel does not count: only agent, shell, command and SSH panels, and panels
+/// that wrote output, move a workspace in the `By last activity` order.
+#[must_use]
+pub fn workspace_panel_activity_millis(panel: &Panel, attention_since_millis: i64) -> i64 {
+    let counts = panel.kind.is_agent()
+        || matches!(panel.kind, PanelKind::Shell | PanelKind::Command | PanelKind::Ssh)
+        || panel.last_output_at_millis().is_some();
+    if counts {
+        panel_last_activity_millis(panel, panel_since_millis(panel, attention_since_millis))
+    } else {
+        0
+    }
+}
+
+/// Activity timestamp that a home publishes for a panel: `activity_millis`
+/// rounded up to a full minute, or `0` when unknown.
+///
+/// A panel that keeps writing then changes its published value one time each
+/// minute, and stays in the newest rank on an away device between publications.
+#[must_use]
+pub fn published_panel_activity_ms(activity_millis: i64) -> u64 {
+    let Ok(activity) = u64::try_from(activity_millis) else {
+        return 0;
+    };
+    let minute = MINUTE_MILLIS.unsigned_abs();
+    activity.div_ceil(minute).saturating_mul(minute)
+}
+
 /// Formats the short relative activity age shown on a workspace row (`<1m`,
 /// `3m`, `2h`, `5d`, or empty when `last_activity_millis <= 0`).
 #[must_use]
@@ -291,8 +320,10 @@ mod tests {
     use super::{
         ACTIVE_NOW_WINDOW_MILLIS, EARLIER_TODAY_WINDOW_MILLIS, MINUTE_MILLIS, OLDER_THRESHOLD_MILLIS,
         WorkspaceActivityGroup, WorkspaceActivityInput, classify_workspace_group, format_workspace_relative_time,
-        group_workspaces_by_activity,
+        group_workspaces_by_activity, published_panel_activity_ms, workspace_panel_activity_millis,
     };
+    use crate::browser::BrowserPanelState;
+    use crate::panel::{Panel, PanelContent, PanelId, PanelKind};
     use crate::workspace::WorkspaceId;
 
     const NOW: i64 = 1_800_000_000_000;
@@ -450,5 +481,52 @@ mod tests {
         assert_eq!(format_workspace_relative_time(NOW, NOW - 3 * MINUTE_MILLIS), "3m");
         assert_eq!(format_workspace_relative_time(NOW, NOW - 2 * HOUR), "2h");
         assert_eq!(format_workspace_relative_time(NOW, NOW - 5 * DAY), "5d");
+    }
+
+    #[test]
+    fn published_panel_activity_rounds_up_to_a_full_minute_and_keeps_unknown_at_zero() {
+        let minute = u64::try_from(MINUTE_MILLIS).expect("minute");
+        let base = u64::try_from(NOW).expect("now");
+        assert_eq!(base % minute, 0, "NOW is a full minute");
+
+        assert_eq!(published_panel_activity_ms(0), 0);
+        assert_eq!(published_panel_activity_ms(-5), 0);
+        assert_eq!(published_panel_activity_ms(NOW), base);
+        assert_eq!(published_panel_activity_ms(NOW + 1), base + minute);
+        assert_eq!(published_panel_activity_ms(NOW + MINUTE_MILLIS - 1), base + minute);
+        assert_eq!(published_panel_activity_ms(i64::MAX) % minute, 0);
+
+        // Output all through one minute gives one published value, so the home does not republish.
+        let first = published_panel_activity_ms(NOW + 2_000);
+        assert!((3..60).all(|second| published_panel_activity_ms(NOW + second * 1_000) == first));
+        // The published value is never older than the activity, and less than one minute newer.
+        let activity = NOW + 12_345;
+        let published = i64::try_from(published_panel_activity_ms(activity)).expect("published");
+        assert!((0..MINUTE_MILLIS).contains(&(published - activity)));
+    }
+
+    #[test]
+    fn workspace_panel_activity_counts_terminal_kinds_and_ignores_quiet_other_panels() {
+        let panel_of = |kind, launched_at_millis| {
+            let mut panel = Panel::from_content(
+                PanelId(7),
+                WorkspaceId(1),
+                kind,
+                PanelContent::Browser(Box::new(BrowserPanelState::inert())),
+            );
+            panel.launched_at_millis = launched_at_millis;
+            panel
+        };
+
+        let launched = NOW - HOUR;
+        for kind in [PanelKind::Shell, PanelKind::Command, PanelKind::Ssh, PanelKind::Claude] {
+            let panel = panel_of(kind, launched);
+            assert_eq!(workspace_panel_activity_millis(&panel, 0), launched, "{kind:?}");
+            assert_eq!(workspace_panel_activity_millis(&panel, NOW), NOW, "{kind:?}");
+        }
+        for kind in [PanelKind::Browser, PanelKind::Device] {
+            let panel = panel_of(kind, launched);
+            assert_eq!(workspace_panel_activity_millis(&panel, NOW), 0, "{kind:?}");
+        }
     }
 }

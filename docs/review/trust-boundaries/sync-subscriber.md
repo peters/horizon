@@ -569,7 +569,9 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   panels; **Dismissed mirrors** in the **Device Sync** popover lets the user
   reopen dismissed mirrors in the current session or after a restart.
   `RemoteMirrorState` (`sync/prompt.rs`) caches each mirror panel's
-  `BoardSummary` attention state, `attention_updated_at_ms`, active prompt
+  `BoardSummary` attention state, `attention_updated_at_ms`,
+  `last_activity_at_ms` (a home-side sort hint for the sidebar order, used
+  only when it is not `0`), active prompt
   metadata (`active_prompt_id`, `active_prompt_label`, already sanitized and
   bounded by the wire decoder), and ownership link hint (`owner_panel_id`,
   `owner_updated_at_ms`) in memory only. The home catalog planner

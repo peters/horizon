@@ -34,6 +34,8 @@ pub(in crate::app) struct RemoteMirrorState {
     pub(in crate::app) attention: Attention,
     pub(in crate::app) exited: bool,
     pub(in crate::app) attention_updated_at_ms: i64,
+    /// Newest activity that the home published for this panel (`0` when the home sends none).
+    pub(in crate::app) last_activity_at_ms: i64,
     pub(in crate::app) active_prompt_id: String,
     pub(in crate::app) active_prompt_label: String,
     pub(in crate::app) prompt_detail: String,
@@ -70,6 +72,7 @@ impl RemoteMirrorState {
             attention,
             exited,
             attention_updated_at_ms: i64::try_from(ps.attention_updated_at_ms).unwrap_or(0),
+            last_activity_at_ms: i64::try_from(ps.last_activity_at_ms).unwrap_or(0),
             active_prompt_id: ps.active_prompt_id.clone(),
             active_prompt_label: ps.active_prompt_label.clone(),
             prompt_detail: if has_prompt {
@@ -121,6 +124,15 @@ impl SyncController {
         } else {
             Some((remote.attention, remote.attention_updated_at_ms))
         }
+    }
+
+    /// Home-side activity time of a mirror panel for the sidebar order, or
+    /// `None` for a local panel and for a home that publishes no activity time.
+    pub(in crate::app) fn mirror_last_activity_millis(&self, id: PanelId) -> Option<i64> {
+        self.remote_state
+            .get(&id)
+            .map(|remote| remote.last_activity_at_ms)
+            .filter(|&activity| activity > 0)
     }
 
     pub(in crate::app) fn remote_attention_version(&self) -> u64 {
