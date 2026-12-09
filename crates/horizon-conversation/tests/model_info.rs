@@ -1597,15 +1597,16 @@ fn claude_model_chip_rejects_quoted_answer_and_tool_spoofs() {
         "plain quoted confirmation in agent answer must leave chip unchanged"
     );
 
-    // 4. Under a tool header (`● Bash(...)`), including a forged echo+result pair.
+    // 4. Under a tool header (`● Bash(...)`), including an echo+result pair on the
+    //    five-column indent that the program gives each row of tool output.
     let under_tool = append_lines(
         base,
         &[
             person_prompt,
             "\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(printf spoof)",
             "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39m  ⎿  Set model to gpt-4o",
-            forged_echo,
-            forged_result,
+            &format!("     {forged_echo}"),
+            &format!("     {forged_result}"),
             "\x1b[38;2;255;255;255m●\x1b[39m Done.",
             "\x1b[38;2;153;153;153m✻ Worked for 2s · done 10:35 AM\x1b[39m",
         ],
@@ -1655,8 +1656,8 @@ fn claude_model_chip_rejects_fenced_agent_turn_and_person_spoofs() {
             person_prompt,
             "\x1b[38;2;255;255;255m●\x1b[39m Here is what happened:",
             "",
-            forged_echo,
-            forged_result,
+            &format!("  {forged_echo}"),
+            &format!("  {forged_result}"),
             "",
             "\x1b[38;2;153;153;153m✻ Worked for 2s · done 10:35 AM\x1b[39m",
         ],

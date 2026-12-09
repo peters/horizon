@@ -448,27 +448,6 @@
       ]
     },
     {
-      "id": 122,
-      "kind": "person",
-      "paragraphs": [
-        {
-          "rows": [
-            {
-              "marker": null,
-              "runs": [
-                {
-                  "linkURI": null,
-                  "style": 0,
-                  "text": "/model"
-                }
-              ]
-            }
-          ],
-          "text": "/model"
-        }
-      ]
-    },
-    {
       "id": 129,
       "kind": "person",
       "paragraphs": [

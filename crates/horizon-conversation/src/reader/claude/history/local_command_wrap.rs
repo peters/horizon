@@ -13,7 +13,9 @@
 //!    echo (`❯ /model   ...   `) and its `  ⎿ \u{00A0}` result row, only
 //!    visually blank `TurnBoundary` rows whose runs all carry the echo row's
 //!    exact non-default prompt background (`RGB(55,55,55)`, `Ansi(237)`, etc.)
-//!    are skipped (up to [`MAX_WRAPPED_PROMPT_BAND_ROWS`]).
+//!    are skipped (up to [`MAX_WRAPPED_PROMPT_BAND_ROWS`]). A row that repeats
+//!    the echo (same text, same prompt band) is a repaint of that echo and is
+//!    skipped in the same way.
 //! 2. **Indented Ink result continuations**: immediately following `TurnBoundary`
 //!    rows indented by at least [`RESULT_CONTINUATION_INDENT`] (5) spaces with
 //!    default background and no conversation marker.
@@ -50,6 +52,7 @@ use crate::reader::common::{is_border, parse_status, trim_spaces};
 use crate::reader::input::{TerminalColor, TerminalLine, display_width};
 use crate::reader::layout::collapsed_tool;
 
+use super::local_commands::is_proved_claude_person_prompt_line;
 use super::position::ClaudeLinePositions;
 use super::{all_visible_runs_match, is_claude_accent_fg, leading_spaces, run_at_byte, starts_with_col0_claude_marker};
 
@@ -89,8 +92,24 @@ fn is_wrapped_blank_prompt_band_row(plain: &str, terminal_line: &TerminalLine, p
         && terminal_line.runs.iter().all(|run| run.bg == prompt_bg)
 }
 
-/// Advance past any proved wrapped blank prompt-band rows after `echo_row` to
-/// locate the candidate `result_row`.
+/// Return `true` when `row` repeats the proved echo at `echo_row`: the same
+/// text on the same prompt background band, with no result row between the
+/// two. Each echo that the person sent has its own result row, so the repeat
+/// is a repaint of one echo.
+fn is_repainted_echo_row(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    echo_row: usize,
+    row: usize,
+    prompt_bg: TerminalColor,
+) -> bool {
+    plain_slice[row] == plain_slice[echo_row]
+        && run_at_byte(&terminal_slice[row], 0).is_some_and(|run| run.bg == prompt_bg)
+        && is_proved_claude_person_prompt_line(&plain_slice[row], &terminal_slice[row])
+}
+
+/// Advance past any proved wrapped blank prompt-band rows and repainted copies
+/// of the echo after `echo_row` to locate the candidate `result_row`.
 #[must_use]
 pub(super) fn find_result_row_after_echo(
     plain_slice: &[String],
@@ -111,7 +130,8 @@ pub(super) fn find_result_row_after_echo(
         let limit = body_end.min(row + MAX_WRAPPED_PROMPT_BAND_ROWS);
         while row < limit
             && positions.is_turn_boundary(row)
-            && is_wrapped_blank_prompt_band_row(&plain_slice[row], &terminal_slice[row], prompt_bg)
+            && (is_wrapped_blank_prompt_band_row(&plain_slice[row], &terminal_slice[row], prompt_bg)
+                || is_repainted_echo_row(plain_slice, terminal_slice, echo_row, row, prompt_bg))
         {
             row += 1;
         }

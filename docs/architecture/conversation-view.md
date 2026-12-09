@@ -156,7 +156,14 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   proved redraw seam, and continuation-boundary `Agent` prefix matching is restricted
   to unfinished turns across a proved redraw seam, so genuine repeated user
   prompts (even within the same minute), verbatim repeated agent paragraphs,
-  and repeated identical tool runs stay intact. It parses both multi-question tab
+  and repeated identical tool runs stay intact. A repaint from scrollback can
+  repeat one local command echo on the next row, put an echo directly below
+  tool output, or leave a stale status footer below an echo and its result. The
+  reader hides each of these echoes with its proved result row and updates the
+  model chip from that row. Where the result row is not proved, the echo stays
+  visible, as before this rule. `tests/claude_real_recordings.rs` reads 433
+  snapshots of real Claude Code sessions and fails if the reader shows a person
+  turn that the earlier reader did not show. It parses both multi-question tab
   bars with check boxes and single-question `Ask · <topic>` headers (including
   `Type something else`) into typed question cards without leaking the topic
   into the person bubble. When Claude Code shows its multi-question

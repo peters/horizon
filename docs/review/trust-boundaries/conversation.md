@@ -122,7 +122,15 @@ workstation. The receiver examines the block again.
   immediately after a redrawn banner while no prose block is active (skipping
   only an immediately following muted `Earlier messages are saved in ...` line),
   and `/compact` + `⎿ Compacted` echoes drop only at column 0 outside code
-  fences with muted/dim cells. Ink viewport redraw deduplication drops an
+  fences with muted/dim cells. A Claude Code local command echo (`❯ /model`,
+  `❯ /effort`, `❯ /config`, `❯ /status`) and its result row are hidden, and the
+  result changes the model chip, only when the echo is a column-0 row on the
+  prompt band with a known command and the result row has the recorded hook
+  structure. The reader relies on the layout of the program here: Claude Code
+  indents each row of tool output and each continuation row of an answer, so
+  quoted or tool-printed text cannot be at column 0 on the prompt band. The same
+  text on those indents, in a code fence, or in a person message stays visible
+  and does not change the chip. Ink viewport redraw deduplication drops an
   earlier turn frame only when every block of the earlier frame is preserved in
   order in the later frame and a proved redraw signal holds (an incomplete turn
   with no completion status, a shared completion status, or a tool-only

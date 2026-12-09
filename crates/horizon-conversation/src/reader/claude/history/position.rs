@@ -55,9 +55,11 @@
 //!   - *Opens*: col-0 `● ToolName(...)` / `⏺ ToolName(...)` or collapsed tool
 //!     summary (`<Tool> ... (ctrl+o to expand)`).
 //!   - *Ends*: any structural boundary (`✻` status row, col-0 `●`/`⏺` prose or
-//!     next tool header, collapsed tool summary, proved col-0 non-local-command
-//!     `❯` person prompt, proved banner, or `  ⎿ \u{00A0}Interrupted` /
-//!     `  ⎿ \u{00A0}User rejected`). Fences never open here, so truncated tool
+//!     next tool header, collapsed tool summary, proved col-0 `❯` person prompt
+//!     or local command echo on the prompt band, proved banner, or
+//!     `  ⎿ \u{00A0}Interrupted` / `  ⎿ \u{00A0}User rejected`). The program
+//!     indents each row of tool output, so a column-0 row on the prompt band is
+//!     not tool output. Fences never open here, so truncated tool
 //!     output showing an opening fence or `… +N lines` ends cleanly at the next
 //!     boundary.
 //! - **`PersonMessage`**
@@ -460,14 +462,23 @@ fn classify_col0_prompt_line(
 ) -> ClaudeLinePosition {
     let plain = &plain_slice[idx];
     if is_local_or_session_command(plain) {
-        if *active == ActiveRegion::ToolCallOrResult {
-            return ClaudeLinePosition::ToolCallOrResult;
-        }
-        if any_ansi && !is_proved_claude_person_prompt_line(plain, term) {
-            return active.to_position();
-        }
-        if is_inside_claude_agent_turn(plain_slice, idx + 1, len) {
-            return ClaudeLinePosition::AgentProse;
+        // The program indents each row of tool output and each continuation
+        // row of an answer, so a column-0 row on the prompt band is an echo. A
+        // status footer below it does not change that: a repaint from
+        // scrollback leaves a stale footer below a real echo and its result.
+        let is_proved_echo = any_ansi && is_proved_claude_person_prompt_line(plain, term);
+        if !is_proved_echo {
+            if *active == ActiveRegion::ToolCallOrResult {
+                return ClaudeLinePosition::ToolCallOrResult;
+            }
+            if any_ansi {
+                return active.to_position();
+            }
+            // Unstyled input has no prompt band. A status footer below the
+            // row is then the only sign of an open agent turn.
+            if is_inside_claude_agent_turn(plain_slice, idx + 1, len) {
+                return ClaudeLinePosition::AgentProse;
+            }
         }
         *active = ActiveRegion::TurnBoundary;
         return ClaudeLinePosition::TurnBoundary;

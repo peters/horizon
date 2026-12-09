@@ -208,6 +208,26 @@ const SHA256_K: [u32; 64] = [
 /// `main`, paired with the specific reviewed reason.
 const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
     (
+        "claude-after-compact.json",
+        "Hides the repainted `/model` echo that repeats on the row above the echo with the `Set model to` result",
+    ),
+    (
+        "claude-long-33turns.json",
+        "Hides the repainted `/model` echo that repeats on the row above the echo with the `Set model to` result",
+    ),
+    (
+        "claude-perm-plan-approval.json",
+        "Hides the repainted `/model` echo that repeats on the row above the echo with the `Set model to` result",
+    ),
+    (
+        "claude-perm-webfetch.json",
+        "Hides the repainted `/model` echo that repeats on the row above the echo with the `Set model to` result",
+    ),
+    (
+        "claude-scrollback-turn1.json",
+        "Hides the repainted `/model` echo that repeats on the row above the echo with the `Set model to` result",
+    ),
+    (
         "claude-model-confirmed-expanded.json",
         "Deduplicates Turn 3 orphan-suffix replay after expanded /model -> More models -> Switch model? confirmation",
     ),

@@ -36,9 +36,11 @@
 //!    spanning every visible run on the row, muted/default foreground on `❯`,
 //!    and text containing only a known local command (`classify_local_command_echo`).
 //! 2. **Turn-structure position**: both `echo_row` and `echo_row + 1` at
-//!    `TurnBoundary` (outside fenced code blocks, tool headers/results, agent
-//!    prose, and person messages), and not inside an agent turn closed by a
-//!    subsequent `✻ <status>` footer with no intervening `●` / `⏺` / `❯` marker.
+//!    `TurnBoundary` (outside fenced code blocks, indented tool output, agent
+//!    prose, and person messages). [`ClaudeLinePositions`] makes this decision
+//!    one time. A `✻ <status>` footer below the pair does not change it: a
+//!    repaint from scrollback leaves a stale footer below a real echo and its
+//!    result (recorded after a resize from 61 to 120 columns).
 //! 3. **Result row directly below (`echo_row + 1`)**: `has_ansi()`, exact
 //!    `"  ⎿ \u{00A0}"` prefix, muted `⎿` glyph at byte 2 with default background
 //!    and no bold/italic, and non-empty body on default background (any
@@ -116,11 +118,19 @@
 //!
 //! - Plain (unstyled) recordings without ANSI cell attributes never fire local
 //!   command hiding or orphan stripping.
-//! - A tool can emit arbitrary SGR including background colours, so turn-structure
-//!   gating (`!in_tool_call`, `!in_fence`, not inside an agent turn) is required
-//!   alongside the ANSI prompt band; in real Claude Code, tool output is also
-//!   indented (`  ⎿ \u{00A0}` / 5 spaces) and agent continuation lines are
-//!   indented by 2 spaces.
+//! - The proof relies on the layout of the program: Claude Code indents each
+//!   row of tool output (`  ⎿ \u{00A0}` / 5 spaces) and each continuation row
+//!   of an answer (2 spaces). A tool can print SGR with a background colour,
+//!   but not at column 0. Thus a column-0 `❯` row on the prompt band ends an
+//!   open tool region or answer, and the same text on the tool or answer
+//!   indent stays tool output or answer text.
+//! - A repaint can repeat one echo on the next row before its one result row.
+//!   The pair proof skips such a copy (same text, same prompt band), so one
+//!   pair is hidden and no echo stays behind as a person turn.
+//! - Where the result row does not pass the proof (for example a result that a
+//!   narrow repaint replaced with a blank band), the echo stays visible, as on
+//!   `main`. `tests/claude_real_recordings.rs` holds the reader to the person
+//!   turns of `main` on each real recording.
 //! - Paired local command echoes are ordinary flow and never mark a redraw seam.
 
 use std::borrow::Cow;
@@ -322,10 +332,7 @@ pub(crate) fn prove_claude_local_command_pair<'a>(
     };
     let (end_row, result_body) = collect_wrapped_result_body(&wrap_ctx, Some(echo_row), result_row, first_body);
 
-    let (inside_agent_turn, turn_boundary_undecided) = check_inside_claude_agent_turn(plain_slice, end_row, body_end);
-    if inside_agent_turn {
-        return None;
-    }
+    let turn_boundary_undecided = is_turn_boundary_undecided(plain_slice, end_row, body_end);
 
     let result_kind = classify_claude_local_command_result_kind(&result_body);
     Some(ProvedClaudeLocalCommandPair {
@@ -437,6 +444,14 @@ fn check_inside_claude_agent_turn(plain_slice: &[String], candidate_end: usize, 
     (false, true)
 }
 
+/// Return `true` when the scan of `candidate_end..body_end` reaches `body_end`
+/// without a status footer or a next conversation marker, so that lines
+/// appended later can still change the position of the echo row.
+#[must_use]
+fn is_turn_boundary_undecided(plain_slice: &[String], candidate_end: usize, body_end: usize) -> bool {
+    check_inside_claude_agent_turn(plain_slice, candidate_end, body_end).1
+}
+
 /// Return `true` when lines at `candidate_end..body_end` show a turn-completion
 /// status (`✻ <Verb> for <dur>`) before any next `❯`, `●`, or `⏺` marker,
 /// proving the candidate sat inside an open agent turn rather than at a turn
@@ -496,14 +511,11 @@ pub(crate) fn hide_proved_claude_local_command_echoes(
             }
 
             let end_row = find_result_row_after_echo(plain_slice, terminal_slice, positions, row, body_end, true);
-            let (inside_agent_turn, undecided) = check_inside_claude_agent_turn(plain_slice, end_row, body_end);
-            if end_row >= body_end || undecided {
+            if end_row >= body_end || is_turn_boundary_undecided(plain_slice, end_row, body_end) {
                 pending_start = Some(pending_start.map_or(row, |cur| cur.min(row)));
             }
-            if !inside_agent_turn {
-                for line in &mut plain_slice[row..end_row] {
-                    line.clear();
-                }
+            for line in &mut plain_slice[row..end_row] {
+                line.clear();
             }
         }
         row += 1;

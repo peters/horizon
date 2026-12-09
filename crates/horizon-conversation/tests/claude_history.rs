@@ -759,7 +759,9 @@ fn terminal_unique_prompt_first_lines(input: &TerminalLines) -> Vec<String> {
                         || t.ends_with("Cancelled")
                         || t.to_lowercase().ends_with("dialog dismissed")
                 });
-            if is_hidden_arg_cmd || body == "/clear" || body == "/compact" || has_result_below {
+            // A repainted echo repeats on the next row before its one result row.
+            let is_repainted_copy = input.lines.get(idx + 1).is_some_and(|next| next.text.trim_end() == raw);
+            if is_hidden_arg_cmd || body == "/clear" || body == "/compact" || has_result_below || is_repainted_copy {
                 continue;
             }
         }
@@ -1813,13 +1815,17 @@ fn negative_forged_local_command_echo_inside_tool_or_agent_turn_is_rejected() {
     let forged_effort_echo = "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/effort\x1b[39m";
     let forged_effort_result = "\x1b[38;2;153;153;153m\x1b[49m  ⎿ \u{00A0}\x1b[39mSet effort level to low";
 
-    // 1. Inside an agent turn closed by `✻ Worked for 2s`: forged `/effort` + result is NOT stripped.
+    // 1. Inside an agent turn closed by `✻ Worked for 2s`, on the two-column
+    //    indent that the program gives each continuation row of an answer:
+    //    `/effort` + result is NOT stripped.
+    let indented_effort_echo = format!("  {forged_effort_echo}");
+    let indented_effort_result = format!("  {forged_effort_result}");
     let (_, doc_in_agent) = build_claude(&[
         person_prompt,
         "● The command printed:",
         "",
-        forged_effort_echo,
-        forged_effort_result,
+        &indented_effort_echo,
+        &indented_effort_result,
         "",
         "✻ Worked for 2s · done 10:35 AM",
     ]);
@@ -1831,12 +1837,14 @@ fn negative_forged_local_command_echo_inside_tool_or_agent_turn_is_rejected() {
         "forged local command echo inside an agent turn before ✻ must not be stripped"
     );
 
-    // 2. Under a `● Bash(...)` tool header: forged `/effort` + result is NOT stripped.
+    // 2. Under a `● Bash(...)` tool header, in the result hook and on the indent
+    //    that the program gives each row of tool output: `/effort` + result is
+    //    NOT stripped.
     let (_, doc_in_tool) = build_claude(&[
         person_prompt,
         "● Bash(printf fake)",
-        forged_effort_echo,
-        forged_effort_result,
+        "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39m❯ /effort",
+        "       ⎿ \u{00A0}Set effort level to low",
         "● Done.",
         "✻ Worked for 2s · done 10:35 AM",
     ]);
@@ -1847,8 +1855,81 @@ fn negative_forged_local_command_echo_inside_tool_or_agent_turn_is_rejected() {
         _ => false,
     });
     assert!(
-        has_tool_preview || person_prompts(&doc_in_tool).iter().any(|p| p == "/effort"),
-        "forged local command echo under a tool header must not be stripped"
+        has_tool_preview,
+        "local command text in indented tool output must not be stripped"
+    );
+}
+
+/// Rows of Claude Code 2.1.340 after a resize from 61 to 120 columns: the
+/// program repaints from scrollback, leaves a stale status footer below a
+/// real echo and its result, and repeats one echo before its one result row.
+#[test]
+fn repainted_local_command_pairs_stay_hidden_and_update_the_chip() {
+    let prompt = |text: &str| {
+        format!("\x1b[38;2;153;153;153;48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m{text}\x1b[39m \x1b[0m")
+    };
+    let hook = |body: &str| {
+        format!(
+            "\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m\u{00A0}\x1b[39m{body}"
+        )
+    };
+    let footer = "\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mWorked for 1s · done 4:34 PM\x1b[0m";
+    let kept = hook("Kept model as \x1b[38;2;177;185;249mOpus\x1b[39m \x1b[38;2;177;185;249m5.5\x1b[39m");
+    let lines = [
+        prompt("Reply with only: W61_P2"),
+        String::new(),
+        "\x1b[38;2;255;255;255m●\x1b[39m W61_P2".to_owned(),
+        String::new(),
+        footer.to_owned(),
+        String::new(),
+        prompt("/model"),
+        prompt("/model"),
+        kept,
+        String::new(),
+        prompt("/effort low"),
+        hook(
+            "Set effort level to low (saved as your default for new sessions): Quick, straightforward implementation with",
+        ),
+        "     minimal overhead".to_owned(),
+        footer.to_owned(),
+        String::new(),
+        "\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(printf done)".to_owned(),
+        hook("done"),
+        prompt("/config"),
+        hook("Config dialog dismissed"),
+        String::new(),
+        prompt("Reply with only: W61_P3"),
+    ];
+    let line_refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let (input, doc) = build_claude(&line_refs);
+    assert_eq!(
+        person_prompts(&doc),
+        vec!["Reply with only: W61_P2", "Reply with only: W61_P3"],
+        "each echo with a result row is a local command, not a person turn"
+    );
+    let text = collect_all_doc_text(&doc);
+    for hidden in [
+        "Kept model as",
+        "Set effort level",
+        "minimal overhead",
+        "dialog dismissed",
+    ] {
+        assert!(
+            !text.contains(hidden),
+            "result text {hidden:?} must be hidden: {text:?}"
+        );
+    }
+    assert!(
+        text.contains("W61_P2") && text.contains("printf done"),
+        "real content must stay: {text:?}"
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &input),
+        Some(ModelInfo {
+            model: "Opus 5.5".to_owned(),
+            effort: Some("low".to_owned()),
+        }),
+        "each hidden model or effort result must change the chip"
     );
 }
 
@@ -2145,14 +2226,23 @@ fn matrix_local_cmd_trigger(pos: MatrixPosition) -> (Vec<String>, Vec<&'static s
             ],
             vec!["/model", "Set model to Sonnet 5.5"],
         ),
-        MatrixPosition::LastLineBeforeNextPrompt => (
+        // The program indents each continuation row of an answer by two columns.
+        MatrixPosition::EndOfAgentParagraph | MatrixPosition::LastLineBeforeNextPrompt => (
             vec![
                 "  \x1b[38;2;177;185;249m❯ /model\x1b[39m".to_owned(),
                 "  \x1b[38;2;177;185;249m  ⎿  Set model to Sonnet 5.5\x1b[39m".to_owned(),
             ],
             vec!["/model", "Set model to Sonnet 5.5"],
         ),
-        _ => (
+        // The program indents each row of tool output by five columns.
+        MatrixPosition::InToolResult => (
+            vec![
+                "     \x1b[38;2;153;153;153m❯ /model\x1b[39m".to_owned(),
+                "     \x1b[38;2;153;153;153m  ⎿  Set model to Sonnet 5.5\x1b[39m".to_owned(),
+            ],
+            vec!["/model", "Set model to Sonnet 5.5"],
+        ),
+        MatrixPosition::InsideCodeFence => (
             vec![
                 "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m \x1b[49m"
                     .to_owned(),
@@ -2325,9 +2415,6 @@ fn build_matrix_prefix(rule: MatrixRule, pos: MatrixPosition, trigger: &[String]
     expected_prompts.push("Check sample");
     match pos {
         MatrixPosition::EndOfAgentParagraph => {
-            if keeps_forged_col0_model {
-                expected_prompts.push("/model");
-            }
             lines.push(String::new());
             lines.push("\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m First paragraph of the answer.".to_owned());
             lines.extend(trigger.iter().cloned());
@@ -2356,9 +2443,6 @@ fn build_matrix_prefix(rule: MatrixRule, pos: MatrixPosition, trigger: &[String]
             lines.push(MATRIX_FOOTER.to_owned());
         }
         MatrixPosition::InToolResult => {
-            if keeps_forged_col0_model {
-                expected_prompts.push("/model");
-            }
             lines.push(String::new());
             lines.push("\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(cat sample.log)".to_owned());
             lines.push("\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mLog output:".to_owned());
