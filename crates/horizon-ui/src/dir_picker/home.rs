@@ -1,8 +1,9 @@
-//! Remote folder browsing controller for the "New workspace on home" picker.
+//! Remote folder browsing and GitHub repository clone controller for the
+//! "New workspace on home" picker.
 //!
-//! Drives `SyncSubscriber::request_folder_list_with_wake` (or a test stand-in
-//! implementing [`HomeFolderLister`]) using the pure model in
-//! `horizon_core::dir_search`. Never touches the local filesystem.
+//! Drives `SyncSubscriber::request_folder_list_with_wake` (through
+//! [`HomeFolderLister`]) and `repo-clone-v1` (through [`HomeRepoCloner`]) using
+//! pure models in `horizon_core`. Never touches the local filesystem.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,10 +15,16 @@ use horizon_core::dir_search::{
     complete_home_row, home_browse_request, resolve_home_submit_path,
 };
 use horizon_core::recent_folders::PickerRow;
+use horizon_core::repo_clone::CloneSource;
+use horizon_core::repo_clone::flow::{
+    HomeGitHubRepoRow, HomeRepoCloneAvailability, PastedCloneRow, home_pasted_clone_row, home_pasted_old_home_notice,
+};
 use horizon_core::sync::{FolderListError, FolderListHandle, FolderListWake, FolderListing, SyncSubscriber};
 
 use super::chrome::{WORKSPACE_PICKER_WIDTH, keyboard_hint};
+use super::clone_step::{CloneStepController, CloneStepOutcome};
 use super::github::{WorkspaceRow, WorkspaceSection};
+use super::home_clone::{HomeRepoCloner, HomeRepoSearchState};
 use super::rows::{render_section_header, render_workspace_row};
 use super::{PickerEmptyState, PickerModalAction, PickerModalConfig, PickerModalState};
 use crate::theme;
@@ -63,8 +70,15 @@ impl HomeFolderLister for SubscriberFolderLister<'_> {
     }
 }
 
-enum EnterRow {
-    Row(PathBuf),
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum HomeRowEntry {
+    Folder(HomeBrowseRow),
+    GitHubRepo(HomeGitHubRepoRow),
+    PastedClone(PastedCloneRow),
+}
+
+enum EnterAction {
+    Row(Box<HomeRowEntry>),
     ListNotCurrent,
     TypedText,
 }
@@ -78,6 +92,7 @@ pub(super) enum HomePickerOutcome {
     None,
     Cancelled,
     Selected(Option<PathBuf>),
+    RemoteCloneDone { workspace_id: Option<String> },
 }
 
 struct InFlightRequest {
@@ -95,8 +110,11 @@ pub(super) struct HomeBrowseState {
     last_sent: Option<HomeBrowseRequest>,
     last_query: String,
     error: Option<FolderListError>,
-    rows: Vec<HomeBrowseRow>,
+    folder_rows: Vec<HomeBrowseRow>,
+    entries: Vec<HomeRowEntry>,
     sections: Vec<WorkspaceSection>,
+    repo_search: HomeRepoSearchState,
+    clone_step: Option<CloneStepController>,
     /// The person moved the selection after the last change of the text. Only then does Enter on a typed
     /// path take the row; a default selection never overrides a typed path.
     row_chosen: bool,
@@ -106,6 +124,7 @@ pub(super) struct HomeBrowseState {
 
 impl HomeBrowseState {
     pub(super) fn new(node_id: String) -> Self {
+        let repo_search = HomeRepoSearchState::new(node_id.clone());
         Self {
             node_id,
             known_home: None,
@@ -116,8 +135,11 @@ impl HomeBrowseState {
             last_sent: None,
             last_query: String::new(),
             error: None,
-            rows: Vec::new(),
+            folder_rows: Vec::new(),
+            entries: Vec::new(),
             sections: Vec::new(),
+            repo_search,
+            clone_step: None,
             row_chosen: false,
             seen_selected: 0,
         }
@@ -129,11 +151,31 @@ impl HomeBrowseState {
         heading: &'static str,
         modal: &mut PickerModalState,
         mut lister: Option<&mut dyn HomeFolderLister>,
+        mut cloner: Option<&mut dyn HomeRepoCloner>,
         now: Instant,
     ) -> HomePickerOutcome {
-        self.update(ctx, modal, now, &mut lister);
+        if let Some(mut controller) = self.clone_step.take() {
+            let outcome = controller.show_remote(ctx, modal, cloner, now);
+            return match outcome {
+                CloneStepOutcome::Stay => {
+                    self.clone_step = Some(controller);
+                    HomePickerOutcome::None
+                }
+                CloneStepOutcome::BackToList => {
+                    modal.request_focus_on_query();
+                    HomePickerOutcome::None
+                }
+                CloneStepOutcome::ClosePicker => HomePickerOutcome::Cancelled,
+                CloneStepOutcome::OpenWorkspace(path) => HomePickerOutcome::Selected(Some(path)),
+                CloneStepOutcome::RemoteCloneDone { workspace_id } => {
+                    HomePickerOutcome::RemoteCloneDone { workspace_id }
+                }
+            };
+        }
 
-        let has_results = !self.rows.is_empty();
+        self.update(ctx, modal, now, &mut lister, &mut cloner);
+
+        let has_results = !self.entries.is_empty();
         let status_text = self.loading_status(now);
         let empty_message = self.empty_state_message(lister.is_some());
 
@@ -176,48 +218,89 @@ impl HomeBrowseState {
                 self.complete_selection(ctx, modal, now, &mut lister);
                 HomePickerOutcome::None
             }
-            PickerModalAction::ClickedRow(index) => self.rows.get(index).map_or(HomePickerOutcome::None, |row| {
-                HomePickerOutcome::Selected(Some(PathBuf::from(&row.path)))
-            }),
+            PickerModalAction::ClickedRow(index) => self
+                .entries
+                .get(index)
+                .cloned()
+                .map_or(HomePickerOutcome::None, |entry| self.activate_entry(entry, now)),
             PickerModalAction::Submit => self.confirm_selection(ctx, modal, now, &mut lister),
             PickerModalAction::FooterAction => self.confirm_typed_text(modal.query()),
         }
     }
 
     pub(super) fn confirm_without_ctx(&self, modal: &PickerModalState) -> HomePickerOutcome {
-        match self.row_for_enter(modal) {
-            EnterRow::Row(path) => HomePickerOutcome::Selected(Some(path)),
-            EnterRow::ListNotCurrent => HomePickerOutcome::None,
-            EnterRow::TypedText => self.confirm_typed_text(modal.query()),
+        match self.action_for_enter(modal) {
+            EnterAction::Row(entry) => match *entry {
+                HomeRowEntry::Folder(row) => HomePickerOutcome::Selected(Some(PathBuf::from(row.path))),
+                HomeRowEntry::GitHubRepo(repo) => repo.local_path.map_or(HomePickerOutcome::None, |p| {
+                    HomePickerOutcome::Selected(Some(PathBuf::from(p)))
+                }),
+                HomeRowEntry::PastedClone(_) => HomePickerOutcome::None,
+            },
+            EnterAction::ListNotCurrent => HomePickerOutcome::None,
+            EnterAction::TypedText => self.confirm_typed_text(modal.query()),
         }
     }
 
-    /// Which thing Enter confirms.
-    ///
-    /// - A row that the person moved to is confirmed as shown.
-    /// - A typed path (`/...`, `~`, `~/...`) with the default selection confirms the typed path: the first row
-    ///   of a folder list is its parent, and the list can be older than the text.
-    /// - Other text with the default selection confirms the first row only when the list is the answer for
-    ///   that text. During the debounce or while the answer loads, Enter confirms nothing.
-    fn row_for_enter(&self, modal: &PickerModalState) -> EnterRow {
+    fn activate_entry(&mut self, entry: HomeRowEntry, now: Instant) -> HomePickerOutcome {
+        match entry {
+            HomeRowEntry::Folder(row) => HomePickerOutcome::Selected(Some(PathBuf::from(row.path))),
+            HomeRowEntry::GitHubRepo(repo) => {
+                if let Some(local_path) = repo.local_path {
+                    HomePickerOutcome::Selected(Some(PathBuf::from(local_path)))
+                } else {
+                    self.enter_clone_step(repo.source, now);
+                    HomePickerOutcome::None
+                }
+            }
+            HomeRowEntry::PastedClone(pasted) => {
+                self.enter_clone_step(pasted.source, now);
+                HomePickerOutcome::None
+            }
+        }
+    }
+
+    fn enter_clone_step(&mut self, source: CloneSource, now: Instant) {
+        self.clone_step = Some(CloneStepController::start_remote(
+            source,
+            self.node_id.clone(),
+            self.known_home.clone(),
+            now,
+        ));
+    }
+
+    fn action_for_enter(&self, modal: &PickerModalState) -> EnterAction {
         let chosen = self.row_chosen || modal.selected_index() != self.seen_selected;
-        let row = self.rows.get(modal.selected_index());
-        if chosen && let Some(row) = row {
-            return EnterRow::Row(PathBuf::from(&row.path));
+        let entry = self.entries.get(modal.selected_index()).cloned();
+        if chosen && let Some(entry) = entry {
+            return EnterAction::Row(Box::new(entry));
         }
         if is_typed_path(modal.query()) {
-            return EnterRow::TypedText;
+            return EnterAction::TypedText;
         }
-        let Some(row) = row else {
-            return EnterRow::TypedText;
+        let Some(entry) = entry else {
+            return EnterAction::TypedText;
         };
-        let target = home_browse_request(modal.query(), self.known_home.as_deref());
-        let current =
-            self.pending_request.is_none() && self.in_flight.is_none() && self.last_listing_matches_target(&target);
-        if current {
-            EnterRow::Row(PathBuf::from(&row.path))
-        } else {
-            EnterRow::ListNotCurrent
+        match &entry {
+            HomeRowEntry::PastedClone(_) => EnterAction::Row(Box::new(entry)),
+            HomeRowEntry::GitHubRepo(_) => {
+                if self.repo_search.is_current_for(modal.query()) {
+                    EnterAction::Row(Box::new(entry))
+                } else {
+                    EnterAction::ListNotCurrent
+                }
+            }
+            HomeRowEntry::Folder(_) => {
+                let target = home_browse_request(modal.query(), self.known_home.as_deref());
+                let current = self.pending_request.is_none()
+                    && self.in_flight.is_none()
+                    && self.last_listing_matches_target(&target);
+                if current {
+                    EnterAction::Row(Box::new(entry))
+                } else {
+                    EnterAction::ListNotCurrent
+                }
+            }
         }
     }
 
@@ -239,6 +322,7 @@ impl HomeBrowseState {
         modal: &mut PickerModalState,
         now: Instant,
         lister: &mut Option<&mut dyn HomeFolderLister>,
+        cloner: &mut Option<&mut dyn HomeRepoCloner>,
     ) {
         self.note_selection_move(modal);
         self.poll_in_flight(ctx, modal, now);
@@ -265,6 +349,14 @@ impl HomeBrowseState {
                 ctx.request_repaint_after(deadline.saturating_duration_since(now));
             }
         }
+
+        let is_path = is_typed_path(modal.query());
+        if self
+            .repo_search
+            .update(ctx, modal.query(), is_path, self.known_home.as_deref(), now, cloner)
+        {
+            self.rebuild_view(modal, true);
+        }
     }
 
     fn sync_query_change(&mut self, ctx: &Context, modal: &mut PickerModalState, now: Instant) {
@@ -275,13 +367,20 @@ impl HomeBrowseState {
         self.last_query = query;
         modal.reset_selected();
         self.selection_set_by_picker(modal, false);
+
+        let is_path = is_typed_path(modal.query());
+        self.repo_search.on_query_changed(ctx, modal.query(), is_path, now);
+
         let target = home_browse_request(modal.query(), self.known_home.as_deref());
         if is_retryable_on_key(self.error) || self.last_sent.as_ref() != Some(&target) {
-            self.pending_request = Some((target, now + HOME_DEBOUNCE));
+            self.pending_request = Some((target.clone(), now + HOME_DEBOUNCE));
             ctx.request_repaint_after(HOME_DEBOUNCE);
+            if !is_path {
+                self.rebuild_view(modal, false);
+            }
         } else {
             self.pending_request = None;
-            if self.last_listing_matches_target(&target) {
+            if self.last_listing_matches_target(&target) || !is_path {
                 self.rebuild_view(modal, false);
             }
         }
@@ -334,8 +433,9 @@ impl HomeBrowseState {
         self.in_flight = None;
         match result {
             Ok(listing) => {
-                if !listing.home.is_empty() {
+                if !listing.home.is_empty() && self.known_home.as_deref() != Some(listing.home.as_str()) {
                     self.known_home = Some(listing.home.clone());
+                    self.repo_search.reabbreviate_rows(self.known_home.as_deref());
                 }
                 if !listing.recent.is_empty() {
                     self.home_recent.clone_from(&listing.recent);
@@ -344,15 +444,10 @@ impl HomeBrowseState {
                 self.error = None;
                 self.rebuild_view(modal, true);
             }
-            Err(FolderListError::Superseded) => {
-                // Silent: keep the last good listing on screen until the newer request answers.
-            }
+            Err(FolderListError::Superseded) => {}
             Err(err) => {
                 self.error = Some(err);
-                self.rows.clear();
-                self.sections.clear();
-                modal.reset_selected();
-                self.selection_set_by_picker(modal, false);
+                self.rebuild_view(modal, false);
             }
         }
     }
@@ -364,7 +459,7 @@ impl HomeBrowseState {
         now: Instant,
         lister: &mut Option<&mut dyn HomeFolderLister>,
     ) {
-        let Some(row) = self.rows.get(modal.selected_index()) else {
+        let Some(HomeRowEntry::Folder(row)) = self.entries.get(modal.selected_index()) else {
             return;
         };
         let completed = complete_home_row(&row.path, self.known_home.as_deref());
@@ -372,6 +467,8 @@ impl HomeBrowseState {
         self.last_query = completed;
         modal.reset_selected();
         self.selection_set_by_picker(modal, false);
+        let is_path = is_typed_path(modal.query());
+        self.repo_search.on_query_changed(ctx, modal.query(), is_path, now);
         let target = home_browse_request(modal.query(), self.known_home.as_deref());
         self.pending_request = None;
         if let Some(lister) = lister.as_deref_mut() {
@@ -390,10 +487,10 @@ impl HomeBrowseState {
         lister: &mut Option<&mut dyn HomeFolderLister>,
     ) -> HomePickerOutcome {
         self.note_selection_move(modal);
-        match self.row_for_enter(modal) {
-            EnterRow::Row(path) => return HomePickerOutcome::Selected(Some(path)),
-            EnterRow::ListNotCurrent => return HomePickerOutcome::None,
-            EnterRow::TypedText => {}
+        match self.action_for_enter(modal) {
+            EnterAction::Row(entry) => return self.activate_entry(*entry, now),
+            EnterAction::ListNotCurrent => return HomePickerOutcome::None,
+            EnterAction::TypedText => {}
         }
 
         if is_retryable_on_enter(self.error) && !is_typed_path(modal.query()) {
@@ -419,51 +516,95 @@ impl HomeBrowseState {
     }
 
     fn rebuild_view(&mut self, modal: &mut PickerModalState, preserve_selected: bool) {
-        let selected_path = preserve_selected
-            .then(|| self.rows.get(modal.selected_index()).map(|row| row.path.clone()))
+        let selected_key = preserve_selected
+            .then(|| self.entries.get(modal.selected_index()).map(entry_key))
             .flatten();
 
-        let view = build_home_browse_view(
-            modal.query(),
-            self.last_listing.as_ref(),
-            &self.home_recent,
-            self.known_home.as_deref(),
-        );
+        let query = modal.query();
+        let is_path = is_typed_path(query);
+        let avail = self.repo_search.effective_availability();
 
-        let mut flat_rows = Vec::new();
-        let mut sections = Vec::with_capacity(view.sections.len() + usize::from(view.truncated));
-        for section in view.sections {
-            let mut ui_rows = Vec::with_capacity(section.rows.len());
-            for row in section.rows {
-                ui_rows.push(to_workspace_row(&row));
-                flat_rows.push(row);
-            }
-            sections.push(WorkspaceSection {
-                label: section.label,
-                status_line: None,
-                rows: ui_rows,
-            });
-        }
-        if view.truncated {
+        let folder_view = if self.error.is_none() {
+            Some(build_home_browse_view(
+                query,
+                self.last_listing.as_ref(),
+                &self.home_recent,
+                self.known_home.as_deref(),
+            ))
+        } else {
+            None
+        };
+        let home_folder_matched = folder_view
+            .as_ref()
+            .is_some_and(|view| view.sections.iter().any(|s| !s.rows.is_empty()));
+
+        let mut flat_folders = Vec::new();
+        let mut flat_entries = Vec::new();
+        let mut sections = Vec::new();
+
+        // Pasted URL or owner/repo row (first), or dim notice when home/hub is too old.
+        if avail == HomeRepoCloneAvailability::Available
+            && let Some(pasted) = home_pasted_clone_row(query, home_folder_matched)
+        {
             sections.push(WorkspaceSection {
                 label: None,
-                status_line: Some(HOME_TRUNCATED_NOTICE.to_string()),
+                status_line: None,
+                rows: vec![WorkspaceRow::PastedClone(pasted.clone())],
+            });
+            flat_entries.push(HomeRowEntry::PastedClone(pasted));
+        } else if let Some(notice) = home_pasted_old_home_notice(query, avail, home_folder_matched) {
+            sections.push(WorkspaceSection {
+                label: None,
+                status_line: Some(notice.to_owned()),
                 rows: Vec::new(),
             });
         }
 
-        self.rows = flat_rows;
+        // RECENT and FOLDERS sections.
+        if let Some(view) = folder_view {
+            for section in view.sections {
+                let mut ui_rows = Vec::with_capacity(section.rows.len());
+                for row in section.rows {
+                    ui_rows.push(to_workspace_row(&row));
+                    flat_folders.push(row.clone());
+                    flat_entries.push(HomeRowEntry::Folder(row));
+                }
+                sections.push(WorkspaceSection {
+                    label: section.label,
+                    status_line: None,
+                    rows: ui_rows,
+                });
+            }
+            if view.truncated {
+                sections.push(WorkspaceSection {
+                    label: None,
+                    status_line: Some(HOME_TRUNCATED_NOTICE.to_string()),
+                    rows: Vec::new(),
+                });
+            }
+        }
+
+        // GITHUB section (last).
+        if let Some((github_section, github_rows)) = self.repo_search.build_section(is_path) {
+            for repo in github_rows {
+                flat_entries.push(HomeRowEntry::GitHubRepo(repo));
+            }
+            sections.push(github_section);
+        }
+
+        self.folder_rows = flat_folders;
+        self.entries = flat_entries;
         self.sections = sections;
 
-        if let Some(target) = selected_path
-            && let Some(index) = self.rows.iter().position(|row| row.path == target)
+        if let Some(target) = selected_key
+            && let Some(index) = self.entries.iter().position(|e| entry_key(e) == target)
         {
             modal.set_selected_index(index);
             self.selection_set_by_picker(modal, true);
             return;
         }
         if preserve_selected {
-            modal.clamp_selected(self.rows.len());
+            modal.clamp_selected(self.entries.len());
         } else {
             modal.reset_selected();
         }
@@ -494,12 +635,22 @@ impl HomeBrowseState {
 
     #[cfg(test)]
     pub(super) fn rows(&self) -> &[HomeBrowseRow] {
-        &self.rows
+        &self.folder_rows
     }
 
     #[cfg(test)]
     pub(super) fn sections(&self) -> &[WorkspaceSection] {
         &self.sections
+    }
+
+    #[cfg(test)]
+    pub(super) fn clone_step_mut(&mut self) -> Option<&mut CloneStepController> {
+        self.clone_step.as_mut()
+    }
+
+    #[cfg(test)]
+    pub(super) fn clone_step(&self) -> Option<&CloneStepController> {
+        self.clone_step.as_ref()
     }
 
     #[cfg(test)]
@@ -510,6 +661,21 @@ impl HomeBrowseState {
     #[cfg(test)]
     pub(super) fn empty_message_for_test(&self) -> &'static str {
         self.empty_state_message(true)
+    }
+}
+
+#[derive(PartialEq, Eq)]
+enum HomeEntryKey {
+    Folder(String),
+    GitHub(String),
+    PastedClone(String),
+}
+
+fn entry_key(entry: &HomeRowEntry) -> HomeEntryKey {
+    match entry {
+        HomeRowEntry::Folder(row) => HomeEntryKey::Folder(row.path.clone()),
+        HomeRowEntry::GitHubRepo(repo) => HomeEntryKey::GitHub(repo.owner_repo.clone()),
+        HomeRowEntry::PastedClone(pasted) => HomeEntryKey::PastedClone(pasted.owner_repo.clone()),
     }
 }
 

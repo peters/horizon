@@ -17,6 +17,7 @@ use super::github::{
     build_workspace_sections,
 };
 use super::home::{HomeBrowseState, HomeFolderLister, HomePickerOutcome};
+use super::home_clone::HomeRepoCloner;
 use super::rows::{render_section_header, render_workspace_footer, render_workspace_row};
 use super::{PickerEmptyState, PickerModalAction, PickerModalConfig, PickerModalState, split_path_display};
 use crate::theme;
@@ -73,6 +74,10 @@ pub struct DirPicker {
 pub enum DirPickerAction {
     None,
     Selected(Option<PathBuf>, Box<DirPickerPurpose>),
+    RemoteCloneDone {
+        node_id: String,
+        workspace_id: Option<String>,
+    },
     Cancelled,
 }
 
@@ -183,21 +188,33 @@ impl DirPicker {
 
     #[cfg(test)]
     pub fn show(&mut self, ctx: &Context) -> DirPickerAction {
-        self.show_with_home_lister(ctx, None)
+        self.show_with_home_services(ctx, None, None)
     }
 
-    pub fn show_with_home_lister(
-        &mut self,
-        ctx: &Context,
-        lister: Option<&mut dyn HomeFolderLister>,
-    ) -> DirPickerAction {
-        self.show_with_home_lister_at(ctx, lister, Instant::now())
-    }
-
+    #[cfg(test)]
     pub(super) fn show_with_home_lister_at(
         &mut self,
         ctx: &Context,
         lister: Option<&mut dyn HomeFolderLister>,
+        now: Instant,
+    ) -> DirPickerAction {
+        self.show_with_home_services_at(ctx, lister, None, now)
+    }
+
+    pub fn show_with_home_services(
+        &mut self,
+        ctx: &Context,
+        lister: Option<&mut dyn HomeFolderLister>,
+        cloner: Option<&mut dyn HomeRepoCloner>,
+    ) -> DirPickerAction {
+        self.show_with_home_services_at(ctx, lister, cloner, Instant::now())
+    }
+
+    pub(super) fn show_with_home_services_at(
+        &mut self,
+        ctx: &Context,
+        lister: Option<&mut dyn HomeFolderLister>,
+        cloner: Option<&mut dyn HomeRepoCloner>,
         now: Instant,
     ) -> DirPickerAction {
         if self.workspace_mode {
@@ -206,12 +223,19 @@ impl DirPicker {
 
         if let Some(mut home_browse) = self.home_browse.take() {
             let heading = self.heading();
-            let outcome = home_browse.show(ctx, heading, &mut self.modal, lister, now);
+            let outcome = home_browse.show(ctx, heading, &mut self.modal, lister, cloner, now);
             self.home_browse = Some(home_browse);
             return match outcome {
                 HomePickerOutcome::None => DirPickerAction::None,
                 HomePickerOutcome::Cancelled => DirPickerAction::Cancelled,
                 HomePickerOutcome::Selected(path) => self.select(path),
+                HomePickerOutcome::RemoteCloneDone { workspace_id } => {
+                    let node_id = match self.take_purpose() {
+                        Some(DirPickerPurpose::HomeWorkspace { node_id }) => node_id,
+                        _ => String::new(),
+                    };
+                    DirPickerAction::RemoteCloneDone { node_id, workspace_id }
+                }
             };
         }
 
@@ -280,7 +304,7 @@ impl DirPicker {
                     self.modal.request_focus_on_query();
                     DirPickerAction::None
                 }
-                CloneStepOutcome::ClosePicker => DirPickerAction::Cancelled,
+                CloneStepOutcome::ClosePicker | CloneStepOutcome::RemoteCloneDone { .. } => DirPickerAction::Cancelled,
                 CloneStepOutcome::OpenWorkspace(path) => {
                     self.github.record_completed_clone(&path);
                     self.select(Some(path))
@@ -343,11 +367,11 @@ impl DirPicker {
                 self.enter_clone_step(repo.source, ctx);
                 DirPickerAction::None
             }
+            Some(WorkspaceRow::HomeGitHub(_)) | None => DirPickerAction::None,
             Some(WorkspaceRow::PastedClone(pasted)) => {
                 self.enter_clone_step(pasted.source, ctx);
                 DirPickerAction::None
             }
-            None => DirPickerAction::None,
         }
     }
 
@@ -589,7 +613,9 @@ impl DirPicker {
         let selected_path = if self.workspace_mode {
             match self.section_row(self.modal.selected_index()) {
                 Some(WorkspaceRow::Local(row)) => Some(row.path().to_path_buf()),
-                Some(WorkspaceRow::GitHub(_) | WorkspaceRow::PastedClone(_)) | None => None,
+                Some(WorkspaceRow::GitHub(_) | WorkspaceRow::HomeGitHub(_) | WorkspaceRow::PastedClone(_)) | None => {
+                    None
+                }
             }
         } else {
             self.results.get(self.modal.selected_index()).cloned()
@@ -610,7 +636,7 @@ impl DirPicker {
         if let Some(home) = &self.home_browse {
             return match home.confirm_without_ctx(&self.modal) {
                 HomePickerOutcome::None => DirPickerAction::None,
-                HomePickerOutcome::Cancelled => DirPickerAction::Cancelled,
+                HomePickerOutcome::Cancelled | HomePickerOutcome::RemoteCloneDone { .. } => DirPickerAction::Cancelled,
                 HomePickerOutcome::Selected(path) => self.select(path),
             };
         }
@@ -627,7 +653,7 @@ impl DirPicker {
                     self.enter_clone_step(pasted.source, ctx);
                     return DirPickerAction::None;
                 }
-                WorkspaceRow::Local(_) => {}
+                WorkspaceRow::Local(_) | WorkspaceRow::HomeGitHub(_) => {}
             }
         }
 
@@ -769,6 +795,7 @@ fn selected_row_key(row: &WorkspaceRow) -> SelectedRowKey {
     match row {
         WorkspaceRow::Local(local) => SelectedRowKey::Local(lexical_folder_identity(local.path())),
         WorkspaceRow::GitHub(repo) => SelectedRowKey::GitHub(repo.owner_repo.clone()),
+        WorkspaceRow::HomeGitHub(repo) => SelectedRowKey::GitHub(repo.owner_repo.clone()),
         WorkspaceRow::PastedClone(pasted) => SelectedRowKey::PastedClone(pasted.owner_repo.clone()),
     }
 }

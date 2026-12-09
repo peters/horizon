@@ -61,7 +61,8 @@ impl HorizonApp {
         };
 
         let mut lister = self.sync.home_folder_lister();
-        let action = picker.show_with_home_lister(ctx, Some(&mut lister));
+        let mut cloner = self.sync.home_repo_cloner();
+        let action = picker.show_with_home_services(ctx, Some(&mut lister), Some(&mut cloner));
         if let Some(result) = picker.take_completed_checkout_search() {
             self.checkout_cache.update(result);
         }
@@ -82,6 +83,12 @@ impl HorizonApp {
             DirPickerAction::Selected(path, purpose) => {
                 self.dir_picker = None;
                 self.execute_dir_picker_result(ctx, path.as_ref(), *purpose);
+            }
+            DirPickerAction::RemoteCloneDone { node_id, workspace_id } => {
+                self.dir_picker = None;
+                if let Some(remote_ws_id) = workspace_id {
+                    self.select_or_queue_remote_workspace(ctx, &node_id, &remote_ws_id);
+                }
             }
         }
     }

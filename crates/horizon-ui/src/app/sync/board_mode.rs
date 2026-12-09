@@ -404,6 +404,33 @@ impl HorizonApp {
         Rect::from_min_size(screen_min, screen_size).intersects(canvas_rect)
     }
 
+    pub(in crate::app) fn select_or_queue_remote_workspace(
+        &mut self,
+        ctx: &Context,
+        node_id: &str,
+        remote_ws_id: &str,
+    ) {
+        if self.sync.board_mode.active_remote_node() != Some(node_id) {
+            return;
+        }
+        let key = (node_id.to_owned(), remote_ws_id.to_owned());
+        if let Some(&ws_id) = self.sync.ws_map.get(&key)
+            && self.board.workspace(ws_id).is_some()
+        {
+            self.board.active_workspace = Some(ws_id);
+            self.board.focused = self.board.workspace(ws_id).and_then(|ws| ws.panels.first().copied());
+            self.sync.pending_remote_workspace_select = None;
+            self.capture_current_board_mode_view();
+            ctx.request_repaint();
+            return;
+        }
+        self.sync.pending_remote_workspace_select = Some((
+            node_id.to_owned(),
+            remote_ws_id.to_owned(),
+            std::time::Instant::now() + std::time::Duration::from_secs(15),
+        ));
+    }
+
     pub(super) fn sync_board_mode_after_reconcile(&mut self, ctx: &Context, local_nid: &str, sum: &SyncBoardSummary) {
         if self.sync.board_mode.is_local() {
             if !self.sync.board_mode.user_chose_local
@@ -447,6 +474,18 @@ impl HorizonApp {
                 .board
                 .workspace(active_ws)
                 .and_then(|ws| ws.panels.first().copied());
+        }
+        if let Some((target_node, target_ws, deadline)) = self.sync.pending_remote_workspace_select.clone() {
+            if std::time::Instant::now() > deadline {
+                self.sync.pending_remote_workspace_select = None;
+            } else if target_node == node_id
+                && let Some(&ws_id) = self.sync.ws_map.get(&(target_node, target_ws))
+                && self.board.workspace(ws_id).is_some()
+            {
+                self.board.active_workspace = Some(ws_id);
+                self.board.focused = self.board.workspace(ws_id).and_then(|ws| ws.panels.first().copied());
+                self.sync.pending_remote_workspace_select = None;
+            }
         }
         self.capture_current_board_mode_view();
     }

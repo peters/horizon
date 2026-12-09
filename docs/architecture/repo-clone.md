@@ -190,5 +190,16 @@ clone if the away device disconnects, creates the workspace and records the
 recent folder through the same path as `CreateWorkspaceAction` on both desktop
 and headless homes, cancels a clone on `RepoCloneCancel` and sends `CANCELLED`
 after cleanup, and cancels running clones with a 2-second bounded wait when the
-home stops. Read `docs/review/trust-boundaries/sync-repo-clone.md` for the wire
-contract and trust boundary.
+home stops. The **New workspace on home** picker
+(`crates/horizon-ui/src/dir_picker/home.rs`, `home_clone.rs`, `clone_step.rs`,
+`clone_step_driver.rs`) reuses the same clone step view and pure flow model
+(`horizon_core::repo_clone::flow::remote`) behind a local/remote driver split
+to search repositories on the home, probe and edit destinations, stream
+progress, handle disconnect/reconnect probes, and select the created workspace
+on the mirrored board. The remote driver asks the home for a suggestion one
+time only, when the step opens. After that, an empty destination field sends
+no probe, shows the invalid text and cannot start a clone, and the reply of an
+edit applies to the folder that the person typed. A failed sign-in or a
+network failure shows a text that names the home. Read
+`docs/review/trust-boundaries/sync-repo-clone.md` for the wire contract and
+trust boundary.
