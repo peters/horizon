@@ -156,8 +156,13 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
   out-of-bounds, inverted or mid-character token ranges, clamps heading levels
   and limits nesting depth and table columns.
 - **Bounded work per frame.** The virtual list lays out and draws only the
-  blocks in view and an overscan band. The block layout cache has a fixed
-  entry limit and evicts old entries.
+  blocks in view and an overscan band. The block layout cache has two bounds:
+  an entry limit (`DEFAULT_CACHE_CAPACITY`, 256 entries) and a byte budget
+  (`DEFAULT_CACHE_MAX_BYTES`, 8 MiB). It evicts the least recently used
+  entries above either bound. It does not evict an entry that the current
+  frame used, so the cache can exceed a bound while more than that amount is
+  in view. That excess is limited to the blocks in view and the overscan band,
+  and the cache goes back below both bounds when the view shrinks.
 - **Links open only on click with the shared https rule.** The renderer checks
   each link target again with `horizon_conversation::links::is_allowed_link_target`
   before styling it as a link and before it emits `ConversationAction::LinkClicked`.

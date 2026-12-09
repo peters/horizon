@@ -581,6 +581,7 @@ impl eframe::App for HorizonApp {
         for state in self.panel_render_caches.device_ui_state.values_mut() {
             state.finish_frame(ui.ctx());
         }
+        self.reconcile_conversation_views();
         self.reconcile_conversation_image_caches();
         self.complete_settled_device_reveals(ui.ctx());
         crate::desktop_profile::finish_ui(start, self.board.panels.len());
