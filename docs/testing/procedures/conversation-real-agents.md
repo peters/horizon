@@ -18,8 +18,8 @@ real-agent rounds exposed on Claude Code and Codex.
 
 ## 2. Applicability
 
-- Candidate: a frozen Linux build of `horizon` with `features.conversation_view`
-  set to `true` in private state.
+- Candidate: a frozen Linux build of `horizon` in private state
+  (`features.conversation_view` is `true` by default).
 - Platforms: Linux on an isolated desktop (local or rented compute).
 - This procedure does not test: Device Sync away devices (see
   [the conversation sync procedure](sync-conversation.md)), release-build reader
@@ -90,10 +90,11 @@ real-agent rounds exposed on Claude Code and Codex.
 
    Result: The target agent can start in the private home without a login flow.
 
-5. Write a private Horizon settings store with `features.conversation_view` set
-   to `true` and the default agent preset (for Codex, keep `--no-alt-screen`).
+5. Start with a fresh private Horizon settings store and the default agent
+   preset (for Codex, keep `--no-alt-screen`).
 
-   Result: Horizon starts with Conversation view enabled and the default preset.
+   Result: Horizon starts with Conversation view on by default and the default
+   preset.
 
 6. Start `Xvfb`, `openbox`, `dbus-daemon` and the frozen candidate inside the
    isolated desktop, and examine `/proc/<pid>/exe`.

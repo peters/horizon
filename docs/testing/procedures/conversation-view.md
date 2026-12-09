@@ -18,7 +18,8 @@ need a real window, a real agent or two machines.
 
 ## 2. Applicability
 
-- Candidate: a build with `features.conversation_view` on.
+- Candidate: a build in its default configuration (`features.conversation_view`
+  defaults to `true`; set it to `false` only for `CV-04`).
 - Platforms: Linux for each task. macOS for the tasks `CV-60` to `CV-63` and
   for one run of `CV-10` and `CV-20`.
 - This procedure does not test: the reader against the recorded files, the
@@ -412,8 +413,8 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   with `..`, a symbolic link out of its source, a named pipe, a network
   address and a file above the size limit are refused. A refused path gives
   the same text when the file is there and when it is not.
-- **CV-46** Start the candidate binary on an isolated desktop with
-  `features.conversation_view` on and an agent panel running
+- **CV-46** Start the candidate binary on an isolated desktop with default
+  settings and an agent panel that runs
   `scripts/conversation-smoke/replay_fixture.py --fixture scripts/conversation-smoke/fixtures/claude-images.txt`
   in dark and light themes at wide and narrow panel widths. Switch the panel
   between **Conversation** and **Terminal** with the row-2 view tabs (word-only
