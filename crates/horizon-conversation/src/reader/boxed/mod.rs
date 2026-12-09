@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::{
     AGENT_TOOL_VERBS, MARKER_SEARCH_WINDOW, SidebarCounts, TranscriptBuilder, drop_agent_tail, full_row_band_bg,
-    is_heavy_rail, open_code_composer_bottom_edge, parse_agent_status, split_verb_arg, strip_heavy_border,
+    is_heavy_rail, last_unindented_body_line, open_code_composer_bottom_edge, parse_agent_status_line, split_verb_arg,
+    strip_heavy_border,
 };
 use crate::reader::common::{
     ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, hide_model_command_echoes, is_border, strip_embedded_banners,
@@ -312,6 +313,7 @@ fn parse_boxed_format(
     }
 
     let mut builder = TranscriptBuilder::new(window_base, colors, on_answer);
+    let last_unindented_line = last_unindented_body_line(plain_slice, body_end);
     let mut user_band_bg: Option<TerminalColor> = None;
     let mut idx = 0usize;
 
@@ -370,7 +372,11 @@ fn parse_boxed_format(
         } else if !is_pi && (is_open_code_footer(plain) || is_open_code_thought(plain, trimmed)) {
             builder.flush();
             builder.saw_marker = true;
-        } else if let Some(status) = parse_agent_status(plain) {
+        } else if let Some(status) = parse_agent_status_line(
+            plain,
+            Some(terminal_line),
+            last_unindented_line.is_none_or(|last| idx > last),
+        ) {
             builder.flush();
             builder.latest_status = Some(status);
         } else if !is_pi && let Some((name, arg)) = parse_open_code_inline_tool(plain) {

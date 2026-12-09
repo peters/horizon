@@ -46,7 +46,7 @@
                 },
                 {
                   "linkURI": "ht^[[?1;2;4c^[[3;1Rtps://example.com/tides",
-                  "style": 4,
+                  "style": 0,
                   "text": "https://example.com/tides"
                 },
                 {
@@ -108,7 +108,7 @@
                 },
                 {
                   "linkURI": "https://example.com/tides",
-                  "style": 4,
+                  "style": 0,
                   "text": "tide guide"
                 },
                 {
@@ -118,7 +118,7 @@
                 },
                 {
                   "linkURI": "https://example.com/tides",
-                  "style": 4,
+                  "style": 0,
                   "text": "https://example.com/tides"
                 },
                 {

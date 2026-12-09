@@ -565,8 +565,8 @@ fn parse_codex_status_line(
     let mut segments = t.split(" · ").map(trim_spaces);
     let first = segments.next()?;
     let second = segments.next()?;
-    let second_lower = second.to_lowercase();
-    let has_context = second_lower.contains("context");
+    let has_context =
+        second.to_lowercase().contains("context") || segments.any(|s| s.to_lowercase().contains("context"));
     let has_path = second.starts_with('/') || second.starts_with("~/");
     if !has_context && !has_path {
         return None;
@@ -600,7 +600,7 @@ fn parse_codex_status_line(
         return None;
     }
     let words: Vec<&str> = first.split_whitespace().collect();
-    if words.is_empty() || words.len() > 4 {
+    if words.is_empty() {
         return None;
     }
     if !words[0].chars().any(char::is_alphabetic) {

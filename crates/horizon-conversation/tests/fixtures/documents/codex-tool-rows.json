@@ -60,7 +60,7 @@
               },
               {
                 "text": "tide guide",
-                "style": 4,
+                "style": 0,
                 "link": "https://example.com/tides"
               },
               {
@@ -70,7 +70,7 @@
               },
               {
                 "text": "https://example.com/tides",
-                "style": 4,
+                "style": 0,
                 "link": "https://example.com/tides"
               },
               {

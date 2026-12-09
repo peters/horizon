@@ -113,7 +113,7 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         file: "codex-plain-answer-links.txt",
         kind: AgentKind::Codex,
         origin: FixtureOrigin::RealRecording,
-        expected: None, // Codex footer model parsing is owned by the Codex forms lane.
+        expected: Some(("GPT-6.2-Sol", None)), // Footer: `GPT-6.2-Sol default · /home/demo/tide-pool`.
     },
     // Claude question recordings (no banner, question footer only).
     FixtureCase {
@@ -1241,4 +1241,22 @@ fn codex_live_footer_reads_fresh_model_and_rejects_prose_negatives() {
         ],
     };
     assert_eq!(extract_model_info(AgentKind::Codex, &prose_only), None);
+
+    // Regression: Codex footer with `Context` in a later segment or >4 tokens in the
+    // model segment still parses as before.
+    let third_segment_context = TerminalLines {
+        base_line: 0,
+        lines: vec![
+            TerminalLine::from_raw("› Status"),
+            TerminalLine::from_raw(""),
+            TerminalLine::from_raw("  GPT-6.2-Astra max · /home/demo/tide-pool · Context 93% left"),
+        ],
+    };
+    assert_eq!(
+        extract_model_info(AgentKind::Codex, &third_segment_context),
+        Some(ModelInfo {
+            model: "GPT-6.2-Astra".to_owned(),
+            effort: Some("max".to_owned()),
+        })
+    );
 }

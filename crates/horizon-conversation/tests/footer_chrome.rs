@@ -1621,13 +1621,18 @@ fn real_codex_streaming_busy_footer_and_idle_prose_negative() {
     );
 
     // Negative test: agent prose containing parenthesized `(esc to interrupt)` inside
-    // a sentence or after a long lead-in must stay prose and not become a status line.
+    // a sentence, mid-conversation before another paragraph, or with Codex's dim
+    // default-fg prose bullet at the live tail must stay prose and not set active status.
     let paren_prose_screen = [
         "› How do I stop a stuck command?",
         "",
         "• Press Esc (esc to interrupt) if a long command stalls.",
         "",
         "• While streaming, the status shows Working (4s • esc to interrupt)",
+        "",
+        "• That line disappears once the turn finishes.",
+        "",
+        "\x1b[2m• \x1b[0mWhile streaming, the status shows Working (4s • esc to interrupt)",
         "",
         "› ",
         "",
@@ -1650,9 +1655,52 @@ fn real_codex_streaming_busy_footer_and_idle_prose_negative() {
     assert!(
         paren_texts
             .iter()
-            .any(|t| t.contains("While streaming, the status shows Working (4s • esc to interrupt)")),
-        "prose quoting Working status line must be preserved: {paren_texts:?}"
+            .filter(|t| t.contains("While streaming, the status shows Working (4s • esc to interrupt)"))
+            .count()
+            == 2,
+        "mid-conversation and dim-bullet prose quoting Working status line must be preserved: {paren_texts:?}"
     );
+}
+
+#[test]
+fn codex_live_tail_status_allows_long_and_punctuated_headers() {
+    let cases = [
+        "• Inspecting retry configuration loading (12s • esc to interrupt)",
+        "• Reading config.toml, Cargo.toml: retry policy (1m 12s • esc to interrupt)",
+        "• Checking parse(config) (5s • esc to interrupt)",
+        "\x1b[38;2;99;168;248m•\x1b[0m Inspecting retry configuration loading (12s • esc to interrupt)",
+    ];
+    for status_line in cases {
+        let screen = [
+            "› Check the retry settings.",
+            "",
+            "\x1b[2m• \x1b[0mLooking at the retry configuration.",
+            "",
+            status_line,
+            "",
+            "› ",
+            "",
+            "  ? for shortcuts · 84% context left",
+        ];
+        let doc = build_from_lines(AgentKind::Codex, &screen);
+        let status = doc
+            .status
+            .as_ref()
+            .unwrap_or_else(|| panic!("expected active status for `{status_line}`"));
+        assert!(
+            status.is_active_work(),
+            "status for `{status_line}` must be active work: {status:?}"
+        );
+        let expected_text = status_line
+            .trim_start_matches("\x1b[38;2;99;168;248m•\x1b[0m ")
+            .trim_start_matches("• ");
+        assert_eq!(status.text, expected_text);
+        let texts = collect_document_texts(&doc);
+        assert!(
+            !texts.iter().any(|t| t.contains("esc to interrupt")),
+            "live status line `{status_line}` must not leak into agent prose: {texts:?}"
+        );
+    }
 }
 
 #[test]
