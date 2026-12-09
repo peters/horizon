@@ -10,14 +10,14 @@ use alacritty_terminal::term::TermMode;
 use egui::{Color32, ColorImage, Context};
 use horizon_conversation::{
     AgentInputField, AssetRef, ComposerAction, ComposerAttachment, ComposerError, ComposerLimits, DocumentLimits,
-    ForwardedKey, ImageAttachmentData, SUPPORTED_IMAGE_EXTENSIONS,
+    ImageAttachmentData, SUPPORTED_IMAGE_EXTENSIONS,
 };
 use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
-    ComposerWriteOutcome, PanelAgentState, PanelId, PanelView, STOP_CLEAR_OBSERVE_STEP, STOP_POST_COOLDOWN,
-    StepAdvanceOutcome, StopGuardEvent, StopPromptRecovery, StopRecoveryStep, active_permission,
-    derive_agent_state_with_status, plan_composer_action_with_context, strip_bracketed_paste, transition_stop_guard,
-    user_home_dir,
+    ComposerWriteOutcome, OutgoingPanelAction, PanelAgentState, PanelId, PanelView, PostStopInput,
+    STOP_CLEAR_OBSERVE_STEP, STOP_POST_COOLDOWN, StepAdvanceOutcome, StopGuardEvent, StopPromptRecovery,
+    StopRecoveryStep, active_permission, classify_interrupt_like_action, derive_agent_state_with_status,
+    plan_composer_action_with_context, strip_bracketed_paste, transition_stop_guard, user_home_dir,
 };
 
 use crate::conversation_composer::{ComposerWidgetState, DroppedFileOffer};
@@ -335,19 +335,14 @@ impl HorizonApp {
             clearing_stopped,
         ) {
             ComposerWriteOutcome::Write(plan) => {
-                let is_stop_or_esc = matches!(
+                let stop_input = classify_interrupt_like_action(OutgoingPanelAction::Composer {
                     action,
-                    ComposerAction::Interrupt | ComposerAction::ForwardKey(ForwardedKey::Esc)
-                ) || (kind == horizon_conversation::AgentKind::Grok
-                    && matches!(action, ComposerAction::ForwardKey(ForwardedKey::CtrlC)));
+                    effective_state: agent_state,
+                });
                 let is_interrupt = matches!(action, ComposerAction::Interrupt)
-                    || (agent_state == PanelAgentState::Working
-                        && matches!(
-                            action,
-                            ComposerAction::ForwardKey(ForwardedKey::Esc | ForwardedKey::CtrlC)
-                        ));
-                if is_stop_or_esc
-                    && !self.try_begin_working_stop(ctx, panel_id, agent_state, current_doc.as_deref(), now)
+                    || stop_input == Some(PostStopInput::StopOrEscWhileWorking);
+                if let Some(input) = stop_input
+                    && !self.try_allow_stop_guard_input(ctx, panel_id, input, current_doc.as_deref(), now)
                 {
                     return;
                 }
@@ -414,11 +409,11 @@ impl HorizonApp {
         }
     }
 
-    fn try_begin_working_stop(
+    fn try_allow_stop_guard_input(
         &mut self,
         ctx: &Context,
         panel_id: PanelId,
-        agent_state: PanelAgentState,
+        input: PostStopInput,
         current_doc: Option<&horizon_conversation::ConversationDocument>,
         now: Instant,
     ) -> bool {
@@ -426,12 +421,14 @@ impl HorizonApp {
             .and_then(|doc| doc.status.as_ref())
             .filter(|status| status.is_active_work())
             .map(|status| status.text.as_str());
-        let allowed = self.board.panel_mut(panel_id).is_some_and(|panel| {
-            panel
-                .stop_guard_mut()
-                .try_begin_stop(agent_state, active_status_text, now)
-        });
-        if allowed && agent_state == PanelAgentState::Working {
+        let Some((allowed, started_cooldown)) = self
+            .board
+            .panel_mut(panel_id)
+            .map(|panel| panel.stop_guard_mut().evaluate_input(input, active_status_text, now))
+        else {
+            return false;
+        };
+        if started_cooldown {
             ctx.request_repaint_after(STOP_POST_COOLDOWN);
         }
         allowed

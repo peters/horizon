@@ -500,14 +500,16 @@ until validated.
   or pressing plain `Esc` (with or without a draft) emits
   `ComposerAction::Interrupt`, keeps the draft, and is guarded by one per-panel
   `StopEpisodeGuard` owned by `ConversationSource` in `horizon-core`
-  (`transition_stop_guard`): at most one interrupt byte sequence (`\x1b`, or
-  `\x03` for Grok) is written per working episode (repeated Stop clicks or
-  `Esc` presses in the same episode write zero bytes until a new working
-  episode starts), and for `STOP_POST_COOLDOWN` (600 ms) after Stop is sent (a)
-  further `Esc`, `Ctrl+C`, and Stop are swallowed across every local input path
-  of the panel (composer key dispatch, Stop control, and the panel terminal
-  keyboard handler in both Conversation view and Terminal view, including Kitty
-  press and release sequences) even if the agent already returned to idle,
+  (`transition_stop_guard` and `classify_interrupt_like_action`): at most one
+  interrupt byte sequence (`\x1b`, or `\x03` for Grok) is written per working
+  episode (repeated Stop clicks, `Esc`, or `Ctrl+C` presses in the same episode
+  write zero bytes until a new working episode starts), and for
+  `STOP_POST_COOLDOWN` (600 ms) after Stop is sent (a) further `Esc`, `Ctrl+C`,
+  and Stop are swallowed across every local input path of the panel (composer
+  key dispatch, Stop control, and the panel terminal keyboard handler in both
+  Conversation view and Terminal view, including Kitty `Esc` and `Ctrl+C` press
+  and release sequences) for every agent kind even if the agent already returned
+  to idle,
   while `Esc` on an open permission card, question card, or agent overlay
   (`PostStopInput::CardOrOverlayEsc`) still works immediately and non-interrupt
   keys in Terminal view are unaffected, (b) the **Send** button at the **Stop**

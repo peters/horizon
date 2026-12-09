@@ -30,6 +30,8 @@
 
 use std::time::{Duration, Instant};
 
+use horizon_conversation::{ComposerAction, ForwardedKey};
+
 use crate::agents::AgentStatus;
 
 use super::composer::PanelAgentState;
@@ -100,6 +102,161 @@ impl PostStopInput {
             Self::TerminalEscOrInterrupt
         }
     }
+}
+
+/// Outgoing panel action evaluated by [`classify_interrupt_like_action`] before
+/// bytes are written to a panel's PTY.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutgoingPanelAction<'a> {
+    /// Action produced by the conversation composer (Stop control click or
+    /// composer keyboard dispatch) in `effective_state`.
+    Composer {
+        action: &'a ComposerAction,
+        effective_state: PanelAgentState,
+    },
+    /// Raw bytes produced by the panel terminal keyboard handler (Conversation
+    /// view when the composer does not hold focus, or Terminal view).
+    TerminalBytes {
+        bytes: &'a [u8],
+        card_or_overlay_open: bool,
+    },
+}
+
+/// Classify an outgoing panel action as a [`PostStopInput`] when it is
+/// interrupt-like (`Esc` in every encoding, `Ctrl+C`, or the Stop control),
+/// independent of [`horizon_conversation::AgentKind`].
+///
+/// Returns `None` for non-interrupt actions so normal typing, arrows, `Enter`,
+/// `Shift+Tab`, option answers, `SkipQuestion`, and `Submit` are never
+/// swallowed by the interrupt gate.
+#[must_use]
+pub fn classify_interrupt_like_action(outgoing: OutgoingPanelAction<'_>) -> Option<PostStopInput> {
+    match outgoing {
+        OutgoingPanelAction::Composer {
+            action,
+            effective_state,
+        } => match action {
+            ComposerAction::Interrupt | ComposerAction::ForwardKey(ForwardedKey::Esc | ForwardedKey::CtrlC) => {
+                Some(PostStopInput::for_composer_esc(effective_state))
+            }
+            ComposerAction::Submit { .. }
+            | ComposerAction::ForwardKey(
+                ForwardedKey::Tab
+                | ForwardedKey::ShiftTab
+                | ForwardedKey::Enter
+                | ForwardedKey::Space
+                | ForwardedKey::ArrowUp
+                | ForwardedKey::ArrowDown
+                | ForwardedKey::ArrowLeft
+                | ForwardedKey::ArrowRight,
+            )
+            | ComposerAction::InsertNewline
+            | ComposerAction::AttachImage(_)
+            | ComposerAction::RemoveAttachment { .. }
+            | ComposerAction::HistoryPrev
+            | ComposerAction::HistoryNext
+            | ComposerAction::AnswerQuestion { .. }
+            | ComposerAction::AnswerPermission { .. }
+            | ComposerAction::SwitchToTerminal
+            | ComposerAction::OpenModelPicker
+            | ComposerAction::SubmitQuestion
+            | ComposerAction::SkipQuestion
+            | ComposerAction::SwitchQuestionTab { .. } => None,
+        },
+        OutgoingPanelAction::TerminalBytes {
+            bytes,
+            card_or_overlay_open,
+        } => {
+            is_interrupt_like_terminal_bytes(bytes).then(|| PostStopInput::for_terminal_interrupt(card_or_overlay_open))
+        }
+    }
+}
+
+/// Return `true` when `bytes` is a non-empty sequence of interrupt-like
+/// terminal encodings (`Esc` in legacy, Kitty CSI-u, or xterm modifyOtherKeys
+/// form, or plain `Ctrl+C` in legacy, Kitty CSI-u, or xterm modifyOtherKeys
+/// form).
+#[must_use]
+pub fn is_interrupt_like_terminal_bytes(mut bytes: &[u8]) -> bool {
+    if bytes.is_empty() {
+        return false;
+    }
+    while !bytes.is_empty() {
+        let Some(consumed) = parse_interrupt_like_prefix(bytes) else {
+            return false;
+        };
+        bytes = &bytes[consumed..];
+    }
+    true
+}
+
+fn parse_interrupt_like_prefix(bytes: &[u8]) -> Option<usize> {
+    match *bytes.first()? {
+        0x03 => Some(1),
+        0x1b => match bytes.get(1).copied() {
+            None | Some(0x03 | 0x1b) => Some(1),
+            Some(b'[') => parse_csi_interrupt_sequence(bytes),
+            Some(_) => None,
+        },
+        _ => None,
+    }
+}
+
+fn parse_csi_interrupt_sequence(bytes: &[u8]) -> Option<usize> {
+    let mut idx = 2;
+    while idx < bytes.len() && matches!(bytes[idx], b'0'..=b'9' | b':' | b';') {
+        idx += 1;
+    }
+    let final_byte = *bytes.get(idx)?;
+    let params = &bytes[2..idx];
+    let matched = match final_byte {
+        b'u' => is_kitty_esc_or_ctrl_c(params),
+        b'~' => params == b"27;1;27" || params == b"27;5;99",
+        _ => false,
+    };
+    matched.then_some(idx + 1)
+}
+
+fn is_kitty_esc_or_ctrl_c(params: &[u8]) -> bool {
+    const NON_LOCK_MOD_MASK: u32 = 0x3F;
+    const CTRL_BIT: u32 = 0x04;
+
+    let mut fields = params.split(|&b| b == b';');
+    let Some(key_field) = fields.next() else {
+        return false;
+    };
+    let Some(codepoint) = key_field.split(|&b| b == b':').next().and_then(parse_ascii_u32) else {
+        return false;
+    };
+    let mods = match fields.next() {
+        None => 1,
+        Some(mod_field) => match mod_field.split(|&b| b == b':').next() {
+            None | Some(b"") => 1,
+            Some(raw) => match parse_ascii_u32(raw) {
+                Some(v) => v,
+                None => return false,
+            },
+        },
+    };
+    let Some(mod_bits) = mods.checked_sub(1) else {
+        return false;
+    };
+    let non_lock_mods = mod_bits & NON_LOCK_MOD_MASK;
+    (codepoint == 27 && non_lock_mods == 0) || (codepoint == 99 && non_lock_mods == CTRL_BIT)
+}
+
+fn parse_ascii_u32(bytes: &[u8]) -> Option<u32> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut value = 0_u32;
+    for &byte in bytes {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(u32::from(byte - b'0'))?;
+    }
+    Some(value)
 }
 
 /// Pure input event for [`transition_stop_guard`].
@@ -340,6 +497,26 @@ impl StopEpisodeGuard {
         transition.effective_state.unwrap_or(raw_state)
     }
 
+    /// Evaluate a classified [`PostStopInput`] against the guard, updating the
+    /// guard state and returning `(allowed, started_stop_cooldown)`.
+    pub fn evaluate_input(
+        &mut self,
+        input: PostStopInput,
+        active_status_text: Option<&str>,
+        now: Instant,
+    ) -> (bool, bool) {
+        let transition = transition_stop_guard(
+            self,
+            StopGuardEvent::Input {
+                input,
+                active_status_text,
+                now,
+            },
+        );
+        *self = transition.next;
+        (transition.allow, transition.started_stop_cooldown)
+    }
+
     /// Attempt to start a Stop interrupt or forward `Esc` / `Ctrl+C` in
     /// `effective_state`.
     ///
@@ -356,17 +533,12 @@ impl StopEpisodeGuard {
         active_status_text: Option<&str>,
         now: Instant,
     ) -> bool {
-        let input = PostStopInput::for_composer_esc(effective_state);
-        let transition = transition_stop_guard(
-            self,
-            StopGuardEvent::Input {
-                input,
-                active_status_text,
-                now,
-            },
-        );
-        *self = transition.next;
-        transition.allow
+        self.evaluate_input(
+            PostStopInput::for_composer_esc(effective_state),
+            active_status_text,
+            now,
+        )
+        .0
     }
 
     /// Record that Stop prompt recovery restored the stopped prompt into the
@@ -1116,5 +1288,158 @@ mod tests {
             Some("Working (1s • esc to interrupt)"),
             t_next + Duration::from_millis(50),
         ));
+    }
+
+    #[test]
+    fn classify_interrupt_like_action_covers_every_encoding_and_non_interrupt_keys() {
+        assert_composer_action_classification();
+        assert_terminal_byte_classification();
+    }
+
+    fn assert_composer_action_classification() {
+        use horizon_conversation::{ComposerAction, ForwardedKey, ImageAttachmentData};
+
+        use super::{OutgoingPanelAction, classify_interrupt_like_action};
+
+        let interrupt_actions = [
+            ComposerAction::Interrupt,
+            ComposerAction::ForwardKey(ForwardedKey::Esc),
+            ComposerAction::ForwardKey(ForwardedKey::CtrlC),
+        ];
+        for action in &interrupt_actions {
+            assert_eq!(
+                classify_interrupt_like_action(OutgoingPanelAction::Composer {
+                    action,
+                    effective_state: PanelAgentState::Working,
+                }),
+                Some(PostStopInput::StopOrEscWhileWorking)
+            );
+            assert_eq!(
+                classify_interrupt_like_action(OutgoingPanelAction::Composer {
+                    action,
+                    effective_state: PanelAgentState::WaitingForInput,
+                }),
+                Some(PostStopInput::EscWhileIdle)
+            );
+            assert_eq!(
+                classify_interrupt_like_action(OutgoingPanelAction::Composer {
+                    action,
+                    effective_state: PanelAgentState::OverlayOpen,
+                }),
+                Some(PostStopInput::CardOrOverlayEsc)
+            );
+        }
+
+        let non_interrupt_actions = [
+            ComposerAction::Submit {
+                text: "hi".to_owned(),
+                attachments: Vec::new(),
+            },
+            ComposerAction::ForwardKey(ForwardedKey::Tab),
+            ComposerAction::ForwardKey(ForwardedKey::ShiftTab),
+            ComposerAction::ForwardKey(ForwardedKey::Enter),
+            ComposerAction::ForwardKey(ForwardedKey::Space),
+            ComposerAction::ForwardKey(ForwardedKey::ArrowUp),
+            ComposerAction::ForwardKey(ForwardedKey::ArrowDown),
+            ComposerAction::ForwardKey(ForwardedKey::ArrowLeft),
+            ComposerAction::ForwardKey(ForwardedKey::ArrowRight),
+            ComposerAction::InsertNewline,
+            ComposerAction::AttachImage(ImageAttachmentData::PickFile),
+            ComposerAction::RemoveAttachment { index: 0 },
+            ComposerAction::HistoryPrev,
+            ComposerAction::HistoryNext,
+            ComposerAction::AnswerQuestion { option: 0 },
+            ComposerAction::AnswerPermission { option: 0 },
+            ComposerAction::SwitchToTerminal,
+            ComposerAction::OpenModelPicker,
+            ComposerAction::SubmitQuestion,
+            ComposerAction::SkipQuestion,
+            ComposerAction::SwitchQuestionTab { tab: 0 },
+        ];
+        for action in &non_interrupt_actions {
+            assert_eq!(
+                classify_interrupt_like_action(OutgoingPanelAction::Composer {
+                    action,
+                    effective_state: PanelAgentState::Working,
+                }),
+                None,
+                "non-interrupt composer action {action:?} must not classify as interrupt-like"
+            );
+        }
+    }
+
+    fn assert_terminal_byte_classification() {
+        use super::{OutgoingPanelAction, classify_interrupt_like_action, is_interrupt_like_terminal_bytes};
+
+        let interrupt_encodings: [&[u8]; 18] = [
+            b"\x1b",
+            b"\x03",
+            b"\x1b[27u",
+            b"\x1b[27;1u",
+            b"\x1b[27;1:1u",
+            b"\x1b[27;1:2u",
+            b"\x1b[27;1:3u",
+            b"\x1b[27;65:3u",
+            b"\x1b[27;1;27~",
+            b"\x1b[27u\x1b[27;1:3u",
+            b"\x1b[99;5u",
+            b"\x1b[99;5:1u",
+            b"\x1b[99;5:2u",
+            b"\x1b[99;5:3u",
+            b"\x1b[99:67;5u",
+            b"\x1b[99;69u",
+            b"\x1b[27;5;99~",
+            b"\x1b[99;5u\x1b[99;5:3u",
+        ];
+        for bytes in interrupt_encodings {
+            assert!(
+                is_interrupt_like_terminal_bytes(bytes),
+                "encoding {bytes:?} must classify as interrupt-like"
+            );
+            assert_eq!(
+                classify_interrupt_like_action(OutgoingPanelAction::TerminalBytes {
+                    bytes,
+                    card_or_overlay_open: false,
+                }),
+                Some(PostStopInput::TerminalEscOrInterrupt)
+            );
+            assert_eq!(
+                classify_interrupt_like_action(OutgoingPanelAction::TerminalBytes {
+                    bytes,
+                    card_or_overlay_open: true,
+                }),
+                Some(PostStopInput::CardOrOverlayEsc)
+            );
+        }
+
+        let non_interrupt_encodings: [&[u8]; 14] = [
+            b"",
+            b"a",
+            b"c",
+            b"\x1b[99u",
+            b"\x1b[99;6u",
+            b"\x1b[97u",
+            b"\x1b[A",
+            b"\x1b[Z",
+            b"\x1bx",
+            b"\x1bOP",
+            b"\x1b[200~hello\x1b[201~",
+            b"\x04",
+            b"\x1a",
+            b"\x1c",
+        ];
+        for bytes in non_interrupt_encodings {
+            assert!(
+                !is_interrupt_like_terminal_bytes(bytes),
+                "non-interrupt encoding {bytes:?} must not classify as interrupt-like"
+            );
+            assert_eq!(
+                classify_interrupt_like_action(OutgoingPanelAction::TerminalBytes {
+                    bytes,
+                    card_or_overlay_open: false,
+                }),
+                None
+            );
+        }
     }
 }

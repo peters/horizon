@@ -195,8 +195,9 @@ pub use extract::{
 };
 pub use scroll_tracker::ConversationScrollTracker;
 pub use stop_guard::{
-    PostStopInput, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, StopEpisodeGuard, StopGuardEvent,
-    StopGuardTransition, transition_stop_guard,
+    OutgoingPanelAction, PostStopInput, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, StopEpisodeGuard,
+    StopGuardEvent, StopGuardTransition, classify_interrupt_like_action, is_interrupt_like_terminal_bytes,
+    transition_stop_guard,
 };
 pub use worker::{CONVERSATION_WORKER_QUEUE_LIMIT, ConversationWorker, RepaintHook};
 

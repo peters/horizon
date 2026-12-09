@@ -3,7 +3,8 @@ use std::collections::VecDeque;
 use alacritty_terminal::term::TermMode;
 use egui::Key;
 use horizon_core::{
-    Panel, PanelKind, PostStopInput, ShortcutBinding, ShortcutKey, ShortcutModifiers, SshConnectionStatus,
+    OutgoingPanelAction, Panel, PanelKind, PostStopInput, ShortcutBinding, ShortcutKey, ShortcutModifiers,
+    SshConnectionStatus, classify_interrupt_like_action,
 };
 
 use super::super::ime::{prepare_terminal_keyboard_events, store_terminal_ime_enabled, terminal_ime_enabled};
@@ -74,6 +75,7 @@ pub(crate) fn handle_terminal_keyboard_input(
         mode,
         forwarder: KeyboardInputForwarder::default(),
         ime_enabled,
+        card_or_overlay_open,
         terminal_interrupt_allowed,
         keyboard,
     };
@@ -88,18 +90,20 @@ pub(crate) fn handle_terminal_keyboard_input(
     }
 
     let emission = dispatch.forwarder.finish();
-    if !emission.bytes.is_empty()
-        && !dispatch.keyboard.input_blocked
-        && let Some(now) = dispatch.keyboard.predictive_echo_now
-    {
-        record_predicted_bytes(dispatch.terminal, &emission.bytes, now);
+    if dispatch.allows_terminal_bytes(&emission.bytes) {
+        if !emission.bytes.is_empty()
+            && !dispatch.keyboard.input_blocked
+            && let Some(now) = dispatch.keyboard.predictive_echo_now
+        {
+            record_predicted_bytes(dispatch.terminal, &emission.bytes, now);
+        }
+        write_or_block(
+            dispatch.terminal,
+            &emission.bytes,
+            dispatch.keyboard.input_blocked,
+            dispatch.keyboard.input_blocked_triggered,
+        );
     }
-    write_or_block(
-        dispatch.terminal,
-        &emission.bytes,
-        dispatch.keyboard.input_blocked,
-        dispatch.keyboard.input_blocked_triggered,
-    );
 
     store_terminal_ime_enabled(ui, terminal_id, dispatch.ime_enabled);
 
@@ -113,6 +117,7 @@ struct KeyboardDispatch<'a, 'b> {
     mode: TermMode,
     forwarder: KeyboardInputForwarder,
     ime_enabled: bool,
+    card_or_overlay_open: bool,
     terminal_interrupt_allowed: bool,
     keyboard: &'a mut TerminalKeyboardContext<'b>,
 }
@@ -133,11 +138,13 @@ impl KeyboardDispatch<'_, '_> {
                     self.ime_enabled = false;
                 }
                 let emission = self.forwarder.on_text(text, self.mode);
-                if emission.clears_selection && !self.keyboard.input_blocked {
-                    self.terminal.clear_selection();
+                if self.allows_terminal_bytes(&emission.bytes) {
+                    if emission.clears_selection && !self.keyboard.input_blocked {
+                        self.terminal.clear_selection();
+                    }
+                    self.record_predicted_text(text, &emission.bytes);
+                    self.write_or_block(&emission.bytes);
                 }
-                self.record_predicted_text(text, &emission.bytes);
-                self.write_or_block(&emission.bytes);
             }
             egui::Event::Paste(text) => return self.handle_paste(text),
             // A terminal takes text, so a clipboard image becomes a private PNG
@@ -154,7 +161,7 @@ impl KeyboardDispatch<'_, '_> {
             }
             egui::Event::Copy => {
                 if event.is_plain_ctrl_c_copy_command() {
-                    if self.terminal_interrupt_allowed {
+                    if self.allows_terminal_bytes(&[3]) {
                         self.terminal.reset_mirror_predictor();
                         self.write_or_block(&[3]);
                     }
@@ -194,13 +201,12 @@ impl KeyboardDispatch<'_, '_> {
                             self.keyboard.input_blocked_triggered,
                         );
                     }
-                } else if is_plain_escape_or_ctrl_c(*key, *modifiers) && !self.terminal_interrupt_allowed {
-                    // Swallowed by StopEpisodeGuard during post-Stop cooldown
-                    // (press, repeat, and release, including Kitty sequences).
                 } else {
                     let emission = self.forwarder.on_key(event, self.mode);
-                    self.record_predicted_key(*key, *pressed, *modifiers, &emission.bytes);
-                    self.write_or_block(&emission.bytes);
+                    if self.allows_terminal_bytes(&emission.bytes) {
+                        self.record_predicted_key(*key, *pressed, *modifiers, &emission.bytes);
+                        self.write_or_block(&emission.bytes);
+                    }
                 }
             }
             _ => {
@@ -215,10 +221,12 @@ impl KeyboardDispatch<'_, '_> {
                         extra_modifiers,
                         self.mode,
                     );
-                    if !emission.bytes.is_empty() && pressed && self.keyboard.predictive_echo_now.is_some() {
-                        self.terminal.reset_mirror_predictor();
+                    if self.allows_terminal_bytes(&emission.bytes) {
+                        if !emission.bytes.is_empty() && pressed && self.keyboard.predictive_echo_now.is_some() {
+                            self.terminal.reset_mirror_predictor();
+                        }
+                        self.write_or_block(&emission.bytes);
                     }
-                    self.write_or_block(&emission.bytes);
                 }
             }
         }
@@ -279,6 +287,15 @@ impl KeyboardDispatch<'_, '_> {
         }
     }
 
+    fn allows_terminal_bytes(&self, bytes: &[u8]) -> bool {
+        classify_interrupt_like_action(OutgoingPanelAction::TerminalBytes {
+            bytes,
+            card_or_overlay_open: self.card_or_overlay_open,
+        })
+        .is_none()
+            || self.terminal_interrupt_allowed
+    }
+
     fn write_or_block(&mut self, bytes: &[u8]) {
         write_or_block(
             self.terminal,
@@ -287,17 +304,6 @@ impl KeyboardDispatch<'_, '_> {
             self.keyboard.input_blocked_triggered,
         );
     }
-}
-
-fn is_plain_escape_or_ctrl_c(key: Key, modifiers: egui::Modifiers) -> bool {
-    let plain_escape = key == Key::Escape
-        && !modifiers.ctrl
-        && !modifiers.alt
-        && !modifiers.command
-        && !modifiers.mac_cmd
-        && !modifiers.shift;
-    let plain_ctrl_c = key == Key::C && modifiers.ctrl && !modifiers.alt && !modifiers.shift && !modifiers.mac_cmd;
-    plain_escape || plain_ctrl_c
 }
 
 fn record_predicted_bytes(terminal: &horizon_core::Terminal, bytes: &[u8], now: std::time::Instant) {

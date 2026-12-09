@@ -12,6 +12,7 @@ use super::super::test_support::{
 
 mod idle_and_layout;
 mod permission_card;
+mod stop_guard_matrix;
 mod stop_recovery;
 
 const VIEWPORT: [f32; 2] = [1280.0, 1400.0];
@@ -344,7 +345,7 @@ fn send_while_working_keeps_draft_with_reason_and_stop_sends_interrupt() {
         .clear();
     let _ = frame(&ctx, &mut app, Vec::new());
 
-    // Real Event::Copy with Ctrl modifier on Linux forwards Ctrl+C (0x03).
+    // Real Event::Copy with Ctrl modifier on Linux forwards Ctrl+C (0x03) once per episode.
     ctx.set_os(OperatingSystem::Nix);
     let linux_ctrl = Modifiers::CTRL | Modifiers::COMMAND;
     let _ = frame(
@@ -358,6 +359,25 @@ fn send_while_working_keeps_draft_with_reason_and_stop_sends_interrupt() {
         ],
     );
     assert_eq!(take_writes(&writes), vec![b"\x03".to_vec()]);
+
+    // A second Ctrl+C in the same working episode is swallowed by StopEpisodeGuard.
+    let _ = frame(
+        &ctx,
+        &mut app,
+        vec![
+            Event::ModifiersChanged(linux_ctrl),
+            Event::Copy,
+            key_release(Key::C, linux_ctrl),
+            Event::ModifiersChanged(Modifiers::NONE),
+        ],
+    );
+    assert!(
+        take_writes(&writes).is_empty(),
+        "repeated Ctrl+C in the same working episode must write zero bytes"
+    );
+
+    // Start a fresh episode to verify macOS Cmd+C vs Ctrl+C.
+    app.board.panel_mut(panel_id).expect("panel").stop_guard_mut().reset();
 
     // On macOS, Cmd+C produces Event::Copy (must NOT interrupt), while Ctrl+C arrives as Key::C + CTRL.
     ctx.set_os(OperatingSystem::Mac);
@@ -388,9 +408,12 @@ fn send_while_working_keeps_draft_with_reason_and_stop_sends_interrupt() {
     );
     assert_eq!(take_writes(&writes), vec![b"\x03".to_vec()]);
 
-    // Shift+Tab forwards CSI Z.
+    // Shift+Tab forwards CSI Z even inside the post-Stop cooldown.
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Tab, Modifiers::SHIFT)]);
     assert_eq!(take_writes(&writes), vec![b"\x1b[Z".to_vec()]);
+
+    // Start a fresh episode to verify Escape idempotency.
+    app.board.panel_mut(panel_id).expect("panel").stop_guard_mut().reset();
 
     // First Escape in this working episode forwards 0x1B.
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
