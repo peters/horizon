@@ -2,11 +2,12 @@
 //! and off-lock column-resize anchor matching for conversation extraction.
 
 use std::collections::VecDeque;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use alacritty_terminal::grid::Row;
 use alacritty_terminal::index::Column;
 use alacritty_terminal::term::cell::{Cell, Hyperlink};
+use horizon_conversation::reader::TerminalLine;
 
 use super::anchors::{
     ANCHOR_NONEMPTY_SCAN_LIMIT, FNV_OFFSET, FNV_PRIME, LazyLineHashes, LogicalAnchor, LogicalRange,
@@ -25,6 +26,10 @@ pub(super) struct CachedRow {
     pub(super) runs: Vec<SnapshotRun>,
     pub(super) links: Vec<Hyperlink>,
     pub(super) wrapped: bool,
+    /// Lazily converted [`TerminalLine`] populated on the background worker
+    /// thread for standalone (non-wrapped, link-free) history rows so steady-state
+    /// snapshots avoid re-encoding unchanged scrollback rows on every tick.
+    pub(super) cached_line: OnceLock<TerminalLine>,
 }
 
 impl CachedRow {

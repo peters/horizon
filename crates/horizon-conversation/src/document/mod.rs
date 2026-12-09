@@ -4,9 +4,12 @@
 //! Runs on a worker thread with no UI or I/O:
 //! `TerminalLines -> reader::read -> Horizon Markdown -> typed Blocks`.
 
+mod incremental;
 mod prose;
 mod question;
 mod table;
+
+pub use incremental::IncrementalDocumentBuilder;
 
 use std::collections::HashSet;
 

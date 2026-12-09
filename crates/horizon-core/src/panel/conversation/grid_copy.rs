@@ -5,7 +5,7 @@
 //! no update ever scans full scrollback history while holding the terminal
 //! mutex.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use alacritty_terminal::grid::{Dimensions as _, Grid, Row};
 use alacritty_terminal::index::{Column, Line};
@@ -137,6 +137,7 @@ impl FlatRowBuffer {
             runs,
             links,
             wrapped: meta.wrapped,
+            cached_line: OnceLock::new(),
         }
     }
 }

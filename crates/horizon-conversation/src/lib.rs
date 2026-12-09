@@ -8,6 +8,7 @@
 pub mod composer;
 pub mod diff;
 pub mod document;
+pub use document::IncrementalDocumentBuilder;
 pub mod embeds;
 pub mod highlight;
 pub mod links;
