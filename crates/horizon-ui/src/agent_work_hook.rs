@@ -6,8 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use horizon_core::PanelKind;
 use horizon_core::agent_work::{
     HookInput, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_RESTORED_SESSION_ENV, WORK_ROOT_ENV, WorkStore,
+    codex_permission_reviewed_by_agent,
 };
-use horizon_core::host_role::{HOST_ROLE_ENV, HostRole};
 use horizon_core::restart_drain::{NoticeStore, RESTART_CONTEXT};
 
 mod agy;
@@ -96,8 +96,6 @@ struct HookContext {
     owner: String,
     kind: PanelKind,
     restored_session: Option<String>,
-    /// The role of the Horizon that started the panel.
-    host_role: HostRole,
 }
 
 impl HookContext {
@@ -123,7 +121,6 @@ impl HookContext {
             owner: std::env::var(WORK_OWNER_ENV).ok()?,
             kind,
             restored_session,
-            host_role: HostRole::from_env_value(std::env::var(HOST_ROLE_ENV).ok().as_deref()),
         })
     }
 
@@ -160,11 +157,11 @@ impl HookContext {
             Applied::Subagent => return Ok(None),
         };
         let resume = self.resume_context(&input, now).map_err(|error| self.fail(error))?;
-        let parts: Vec<String> = [resume, self.restart_context(&input), self.host_context(&input)]
-            .into_iter()
-            .flatten()
-            .collect();
-        let session_context = (!parts.is_empty()).then(|| parts.join("\n\n"));
+        let session_context = match (resume, self.restart_context(&input)) {
+            (Some(brief), Some(restart)) => Some(format!("{brief}\n\n{restart}")),
+            (Some(context), None) | (None, Some(context)) => Some(context),
+            (None, None) => None,
+        };
         Ok(session_context
             .map(|context| HookOutput {
                 event: "SessionStart".to_owned(),
@@ -191,16 +188,6 @@ impl HookContext {
             .claim_restart_context(&self.panel, &self.owner)
             .ok()?
             .then(|| RESTART_CONTEXT.to_owned())
-    }
-
-    /// Tells each new Claude Code or Codex session of a headless home where it
-    /// runs. Each `SessionStart` gives it, because a cleared or compacted
-    /// session lost the earlier text. It reads no store and changes no evidence.
-    fn host_context(&self, input: &HookInput) -> Option<String> {
-        if !matches!(self.kind, PanelKind::Claude | PanelKind::Codex) || input.event.hook_event_name != "SessionStart" {
-            return None;
-        }
-        self.host_role.session_context().map(str::to_owned)
     }
 
     /// Gives the pending restart notice of the home to each agent session one
@@ -255,7 +242,7 @@ impl HookContext {
             }
             return Ok(Applied::Agy(call));
         }
-        let input: HookInput = if self.kind == PanelKind::Codex {
+        let mut input: HookInput = if self.kind == PanelKind::Codex {
             let mut value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
             if !codex_input(&mut value) {
                 return Ok(Applied::Subagent);
@@ -264,6 +251,12 @@ impl HookContext {
         } else {
             serde_json::from_slice(&bytes).map_err(|_| invalid())?
         };
+        if self.kind == PanelKind::Codex
+            && input.event.hook_event_name == "PermissionRequest"
+            && codex_permission_reviewed_by_agent(&input.transcript_path)
+        {
+            input.event.reviewed_by_agent = true;
+        }
         self.store
             .apply_hook(&self.panel, self.kind, &self.owner, &input, now)?;
         Ok(Applied::Lifecycle(input))
@@ -340,7 +333,6 @@ mod tests {
             owner: "owner".into(),
             kind: PanelKind::Claude,
             restored_session: None,
-            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -380,7 +372,6 @@ mod tests {
                 owner: "owner".into(),
                 kind: PanelKind::Claude,
                 restored_session: None,
-                host_role: HostRole::Desktop,
             }
         };
         assert!(wrong_owner.process(wrong_session.as_slice(), 3).is_err());
@@ -400,7 +391,6 @@ mod tests {
             owner: "owner".into(),
             kind: PanelKind::Claude,
             restored_session: None,
-            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -472,7 +462,6 @@ mod tests {
             owner: "old".into(),
             kind: PanelKind::Claude,
             restored_session: None,
-            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -556,7 +545,6 @@ mod tests {
             owner: "owner".into(),
             kind: PanelKind::Claude,
             restored_session: None,
-            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -625,7 +613,6 @@ mod tests {
             owner: "owner".into(),
             kind: PanelKind::Pi,
             restored_session: None,
-            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -690,7 +677,6 @@ mod tests {
             owner: "owner".into(),
             kind: PanelKind::Codex,
             restored_session: None,
-            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -754,7 +740,6 @@ mod tests {
             owner: "owner".into(),
             kind: PanelKind::Agy,
             restored_session: None,
-            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -822,7 +807,6 @@ mod tests {
             owner: "owner-1".into(),
             kind: PanelKind::Claude,
             restored_session: Some("s1".into()),
-            host_role: HostRole::Desktop,
         };
         restored
             .store
@@ -870,11 +854,12 @@ mod tests {
         );
 
         let not_restored = HookContext {
+            root: temp.path().to_path_buf(),
             store: WorkStore::new(temp.path()),
             panel: "panel-2".into(),
             owner: "owner-2".into(),
+            kind: PanelKind::Claude,
             restored_session: None,
-            ..restored
         };
         not_restored
             .store
@@ -895,7 +880,6 @@ mod tests {
             owner: "owner-pi".into(),
             kind: PanelKind::Pi,
             restored_session: Some("s-pi".into()),
-            host_role: HostRole::Desktop,
         };
         pi.store
             .register_owner("panel-pi", PanelKind::Pi, "owner-pi", Some("s-pi"), temp.path())
@@ -920,7 +904,6 @@ mod tests {
             owner: "old".into(),
             kind: PanelKind::Claude,
             restored_session: None,
-            host_role: HostRole::Desktop,
         };
         store
             .register_owner("panel", PanelKind::Claude, "old", Some("session"), temp.path())
@@ -973,7 +956,6 @@ mod tests {
             owner: "new".into(),
             kind: PanelKind::Claude,
             restored_session: Some("session".into()),
-            host_role: HostRole::Desktop,
         };
         let output = restored
             .process(event("SessionStart", "resume").as_slice(), 20)
@@ -1004,7 +986,6 @@ mod tests {
             owner: "owner".into(),
             kind: PanelKind::Codex,
             restored_session: Some("019a-thread".into()),
-            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -1048,48 +1029,132 @@ mod tests {
     }
 
     #[test]
-    fn each_session_start_of_a_home_tells_claude_and_codex_where_they_run() {
+    fn codex_permission_request_skips_block_under_auto_review_and_blocks_for_user() {
+        use horizon_core::agent_work::{BlockedCause, TurnState};
+
         let temp = tempfile::tempdir().expect("fixture");
-        let transcript = temp.path().join("s1.jsonl");
-        std::fs::write(&transcript, "{}\n").expect("transcript");
-        let start = |source: &str| {
-            serde_json::to_vec(&serde_json::json!({"session_id":"s1","hook_event_name":"SessionStart","source":source,"cwd":temp.path(),"transcript_path":transcript}))
-                .expect("event")
+        let rollout = temp.path().join("rollout.jsonl");
+        let context = HookContext {
+            root: temp.path().to_path_buf(),
+            store: WorkStore::new(temp.path()),
+            panel: "panel".into(),
+            owner: "owner".into(),
+            kind: PanelKind::Codex,
+            restored_session: None,
         };
-        let prompt = serde_json::to_vec(&serde_json::json!({"session_id":"s1","prompt_id":"p1","hook_event_name":"UserPromptSubmit","cwd":temp.path(),"transcript_path":transcript}))
-            .expect("event");
-        let context = |kind: PanelKind, panel: &str, host_role: HostRole| {
-            let context = HookContext {
-                root: temp.path().to_path_buf(),
-                store: WorkStore::new(temp.path()),
-                panel: panel.into(),
-                owner: "owner".into(),
-                kind,
-                restored_session: None,
-                host_role,
-            };
+        context
+            .store
+            .register_owner("panel", PanelKind::Codex, "owner", None, temp.path())
+            .expect("register");
+
+        let send = |name: &str, path: &std::path::Path, extra: serde_json::Value, at: i64| {
+            let mut payload = serde_json::json!({
+                "session_id": "019a-thread",
+                "hook_event_name": name,
+                "cwd": temp.path(),
+                "transcript_path": path,
+                "model": "gpt-5",
+                "permission_mode": "default",
+            });
+            if let (Some(map), Some(extra)) = (payload.as_object_mut(), extra.as_object()) {
+                map.extend(extra.clone());
+            }
             context
-                .store
-                .register_owner(panel, kind, "owner", Some("s1"), temp.path())
-                .expect("register");
-            context
+                .process(serde_json::to_vec(&payload).expect("json").as_slice(), at)
+                .expect("hook succeeds");
+            context.store.read_report("panel").expect("read").expect("record")
+        };
+        let perm = |turn: &str| {
+            serde_json::json!({
+                "turn_id": turn,
+                "tool_name": "Bash",
+                "tool_input": {"command": "git push"},
+            })
         };
 
-        for (kind, panel) in [(PanelKind::Claude, "claude"), (PanelKind::Codex, "codex")] {
-            let home = context(kind, panel, HostRole::Home);
-            for (now, source) in [(10, "startup"), (11, "compact")] {
-                let output = home
-                    .process(start(source).as_slice(), now)
-                    .expect("hook")
-                    .expect("context");
-                assert_eq!(output.event, "SessionStart");
-                assert_eq!(output.context, horizon_core::host_role::HOME_SESSION_CONTEXT);
-            }
-            assert_eq!(home.process(prompt.as_slice(), 12).expect("prompt"), None);
+        std::fs::write(
+            &rollout,
+            "{\"type\":\"turn_context\",\"payload\":{\"approvals_reviewer\":\"auto_review\"}}\n",
+        )
+        .expect("rollout");
+        send("SessionStart", &rollout, serde_json::json!({"source": "startup"}), 10);
+        send("UserPromptSubmit", &rollout, serde_json::json!({"turn_id": "t1"}), 20);
+
+        // auto_review and legacy guardian_subagent keep the turn Working.
+        for (rollout_body, at) in [
+            (
+                "{\"type\":\"turn_context\",\"payload\":{\"approvals_reviewer\":\"auto_review\"}}\n",
+                30,
+            ),
+            (
+                "{\"type\":\"turn_context\",\"payload\":{\"approvals_reviewer\":\"guardian_subagent\"}}\n",
+                40,
+            ),
+        ] {
+            std::fs::write(&rollout, rollout_body).expect("rollout");
+            let rec = send("PermissionRequest", &rollout, perm("t1"), at);
+            assert_eq!(rec.ledger.state, TurnState::Working);
+            assert_eq!(rec.ledger.blocked_cause(), None);
         }
-        let desktop = context(PanelKind::Claude, "desktop", HostRole::Desktop);
-        assert_eq!(desktop.process(start("startup").as_slice(), 10).expect("hook"), None);
-        let pi = context(PanelKind::Pi, "pi", HostRole::Home);
-        assert_eq!(pi.process(start("startup").as_slice(), 10).expect("hook"), None);
+
+        // Switching newest turn_context to "user" blocks as usual.
+        std::fs::write(
+            &rollout,
+            concat!(
+                "{\"type\":\"turn_context\",\"payload\":{\"approvals_reviewer\":\"auto_review\"}}\n",
+                "{\"type\":\"turn_context\",\"payload\":{\"approvals_reviewer\":\"user\"}}\n",
+            ),
+        )
+        .expect("rollout");
+        let rec = send("PermissionRequest", &rollout, perm("t1"), 50);
+        assert_eq!(rec.ledger.state, TurnState::Blocked);
+        assert_eq!(rec.ledger.blocked_cause(), Some(BlockedCause::Permission));
+
+        // Missing rollout file conservatively blocks on a new turn.
+        let missing = temp.path().join("missing-rollout.jsonl");
+        send("UserPromptSubmit", &missing, serde_json::json!({"turn_id": "t2"}), 60);
+        let rec = send("PermissionRequest", &missing, perm("t2"), 70);
+        assert_eq!(rec.ledger.state, TurnState::Blocked);
+        assert_eq!(rec.ledger.blocked_cause(), Some(BlockedCause::Permission));
+    }
+
+    #[test]
+    fn claude_permission_request_still_blocks_even_if_transcript_has_turn_context() {
+        use horizon_core::agent_work::{BlockedCause, TurnState};
+
+        let temp = tempfile::tempdir().expect("fixture");
+        let transcript = temp.path().join("claude.jsonl");
+        std::fs::write(
+            &transcript,
+            "{\"type\":\"turn_context\",\"payload\":{\"approvals_reviewer\":\"auto_review\"}}\n",
+        )
+        .expect("transcript");
+        let context = HookContext {
+            root: temp.path().to_path_buf(),
+            store: WorkStore::new(temp.path()),
+            panel: "panel".into(),
+            owner: "owner".into(),
+            kind: PanelKind::Claude,
+            restored_session: None,
+        };
+        context
+            .store
+            .register_owner("panel", PanelKind::Claude, "owner", Some("s1"), temp.path())
+            .expect("register");
+        for (name, at) in [("UserPromptSubmit", 10), ("PermissionRequest", 20)] {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "session_id": "s1",
+                "prompt_id": "p1",
+                "hook_event_name": name,
+                "tool_name": "Bash",
+                "cwd": temp.path(),
+                "transcript_path": transcript,
+            }))
+            .expect("json");
+            context.process(payload.as_slice(), at).expect("hook succeeds");
+        }
+        let rec = context.store.read_report("panel").expect("read").expect("record");
+        assert_eq!(rec.ledger.state, TurnState::Blocked);
+        assert_eq!(rec.ledger.blocked_cause(), Some(BlockedCause::Permission));
     }
 }

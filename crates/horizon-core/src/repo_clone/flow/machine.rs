@@ -16,10 +16,17 @@ const MAX_DISPLAY_ERROR_CHARS: usize = 200;
 pub enum DestinationCheckState {
     /// A worker thread is inspecting the current destination path.
     Checking,
+    /// A remote home has not yet suggested the first destination, and the
+    /// person has not edited the destination.
+    AwaitingSuggestion,
     /// The worker thread finished inspecting the current destination path.
     Checked(DestinationState),
+    /// The remote destination holds a different repository whose name is not reported.
+    ExistingOtherRepo,
     /// The destination path failed validation or could not be inspected.
     Invalid(DestinationError),
+    /// A remote probe failed with a sanitized one-line error message.
+    Error(String),
 }
 
 /// Primary confirm action available in [`CloneStep::Confirm`].
@@ -70,6 +77,12 @@ pub enum CloneStepEvent {
         path: PathBuf,
         result: Result<DestinationState, DestinationError>,
     },
+    /// A remote home finished probing a destination (or suggesting the initial one).
+    RemoteDestinationProbed {
+        destination: PathBuf,
+        state: DestinationCheckState,
+        fill_destination: bool,
+    },
     /// The user confirmed the current destination (Clone or Open existing folder).
     Confirm,
     /// The user cancelled the confirm step or the running clone.
@@ -80,6 +93,8 @@ pub enum CloneStepEvent {
     BackToConfirm,
     /// A [`CloneEvent`] arrived from the running clone worker.
     Clone(CloneEvent),
+    /// A remote clone failed or was refused with an explicit retry policy.
+    RemoteFailed { error: CloneError, can_retry: bool },
 }
 
 /// Side effect requested by [`CloneStep`] for the caller to run off the UI
@@ -123,6 +138,17 @@ impl CloneStep {
         Self::start_confirm(source, destination)
     }
 
+    /// Enters the confirm step for a remote home where the initial probe
+    /// suggests the destination folder.
+    #[must_use]
+    pub fn start_confirm_remote(source: CloneSource) -> (Self, CloneEffect) {
+        let (mut step, effect) = Self::start_confirm(source, PathBuf::new());
+        if let Self::Confirm { destination_state, .. } = &mut step {
+            *destination_state = DestinationCheckState::AwaitingSuggestion;
+        }
+        (step, effect)
+    }
+
     /// Returns the [`CloneSource`] targeted by this step.
     #[must_use]
     pub const fn source(&self) -> &CloneSource {
@@ -163,11 +189,23 @@ impl CloneStep {
                 self.handle_destination_checked(&path, result);
                 None
             }
+            CloneStepEvent::RemoteDestinationProbed {
+                destination,
+                state,
+                fill_destination,
+            } => {
+                self.handle_remote_destination_probed(&destination, state, fill_destination);
+                None
+            }
             CloneStepEvent::Confirm => self.handle_confirm(),
             CloneStepEvent::Cancel => self.handle_cancel(),
             CloneStepEvent::Retry => self.handle_retry(),
             CloneStepEvent::BackToConfirm => self.handle_back_to_confirm(),
             CloneStepEvent::Clone(clone_event) => self.handle_clone_event(clone_event),
+            CloneStepEvent::RemoteFailed { error, can_retry } => {
+                self.handle_remote_failed(error, can_retry);
+                None
+            }
         }
     }
 
@@ -200,6 +238,53 @@ impl CloneStep {
         *destination_state = match result {
             Ok(state) => DestinationCheckState::Checked(state),
             Err(error) => DestinationCheckState::Invalid(error),
+        };
+    }
+
+    fn handle_remote_destination_probed(
+        &mut self,
+        probed_path: &Path,
+        state: DestinationCheckState,
+        fill_destination: bool,
+    ) {
+        let Self::Confirm {
+            destination,
+            destination_state,
+            ..
+        } = self
+        else {
+            return;
+        };
+        // Only the first suggestion may set the destination. An edit ends the
+        // wait, so a suggestion that arrives after it is stale.
+        if *destination_state == DestinationCheckState::AwaitingSuggestion {
+            if !fill_destination {
+                return;
+            }
+            if !probed_path.as_os_str().is_empty() {
+                *destination = probed_path.to_path_buf();
+            }
+            *destination_state = state;
+            return;
+        }
+        if fill_destination || destination.as_path() != probed_path {
+            return;
+        }
+        *destination_state = state;
+    }
+
+    fn handle_remote_failed(&mut self, error: CloneError, can_retry: bool) {
+        let Self::Cloning {
+            source, destination, ..
+        } = self
+        else {
+            return;
+        };
+        *self = Self::Failed {
+            source: source.clone(),
+            destination: destination.clone(),
+            error,
+            can_retry,
         };
     }
 
@@ -358,8 +443,11 @@ fn confirm_action_for(source: &CloneSource, state: &DestinationCheckState) -> Op
             Some(ConfirmAction::OpenExisting)
         }
         DestinationCheckState::Checking
+        | DestinationCheckState::AwaitingSuggestion
         | DestinationCheckState::Checked(DestinationState::ExistingCheckoutOf(_) | DestinationState::Occupied)
-        | DestinationCheckState::Invalid(_) => None,
+        | DestinationCheckState::ExistingOtherRepo
+        | DestinationCheckState::Invalid(_)
+        | DestinationCheckState::Error(_) => None,
     }
 }
 
@@ -399,7 +487,9 @@ pub const fn confirm_action_label(action: ConfirmAction) -> &'static str {
 #[must_use]
 pub fn destination_reason(source: &CloneSource, state: &DestinationCheckState) -> Option<String> {
     match state {
-        DestinationCheckState::Checking => Some("Checking folder...".to_owned()),
+        DestinationCheckState::Checking | DestinationCheckState::AwaitingSuggestion => {
+            Some("Checking folder...".to_owned())
+        }
         DestinationCheckState::Checked(DestinationState::Free) => None,
         DestinationCheckState::Checked(DestinationState::EmptyFolder) => {
             Some("Folder exists and is empty. Ready to clone.".to_owned())
@@ -417,7 +507,18 @@ pub fn destination_reason(source: &CloneSource, state: &DestinationCheckState) -
         DestinationCheckState::Checked(DestinationState::Occupied) => {
             Some("Folder already exists and is not empty. Choose a different folder.".to_owned())
         }
+        DestinationCheckState::ExistingOtherRepo => {
+            Some("Folder already holds another repository. Choose a different folder.".to_owned())
+        }
         DestinationCheckState::Invalid(error) => Some(destination_error_line(error)),
+        DestinationCheckState::Error(reason) => {
+            let clean = sanitize_untrusted_text(reason, MAX_DISPLAY_ERROR_CHARS);
+            if clean.is_empty() {
+                Some("Could not check folder.".to_owned())
+            } else {
+                Some(clean)
+            }
+        }
     }
 }
 

@@ -16,7 +16,6 @@ pub mod dir_search;
 mod error;
 mod folder_id;
 mod horizon_home;
-pub mod host_role;
 mod layout;
 mod local_store;
 pub mod machine_forward;
@@ -96,13 +95,17 @@ pub use panel::conversation::{
     CheckedWriteSequence, CheckedWriteStep, ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite,
     ComposerVisibleMessages, ComposerWriteOutcome, ConversationFallback, ConversationScrollTracker, ConversationSource,
     ConversationWorker, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite, ExpectedPanelStates,
-    GridSnapshot, PanelAgentState, RemoteTerminalInputKind, RepaintHook, StepAdvanceOutcome, active_permission,
-    active_question, agent_kind_for_panel, conversation_lock_row_budget, derive_agent_state, extract_grid_snapshot,
-    extract_grid_snapshot_from_term, extract_terminal_lines, interrupt_bytes_for_agent, plan_composer_action,
+    GridSnapshot, MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS, PanelAgentState, RemoteTerminalInputKind, RepaintHook,
+    STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP, STOP_RESTORE_OBSERVE_WINDOW, StepAdvanceOutcome, StopPromptRecovery,
+    StopRecoveryStep, active_permission, active_question, agent_kind_for_panel, check_input_field_for_composer_send,
+    clear_bytes_for_lines, clear_presses_for_lines, conversation_lock_row_budget, derive_agent_state,
+    extract_grid_snapshot, extract_grid_snapshot_from_term, extract_terminal_lines, field_text_is_sent_prefix,
+    field_text_matches_sent, interrupt_bytes_for_agent, plan_composer_action, plan_composer_action_with_context,
     plan_composer_action_with_prompt, plan_composer_key_rule, plan_composer_messages, plan_forwarded_key,
-    plan_panel_submit, plan_permission_option_bytes, plan_question_option_bytes, plan_question_skip_bytes,
-    plan_question_submit_bytes, plan_question_tab_switch_bytes, validate_delayed_submit_write,
-    validate_remote_raw_bytes, validate_step,
+    plan_panel_submit, plan_panel_submit_with_input_field, plan_permission_option_bytes, plan_question_option_bytes,
+    plan_question_skip_bytes, plan_question_submit_bytes, plan_question_tab_switch_bytes, strip_bracketed_paste,
+    validate_delayed_submit_write, validate_remote_raw_bytes, validate_remote_raw_bytes_with_input_field,
+    validate_step,
 };
 pub use panel::{
     CloudWait, DEFAULT_PANEL_SIZE, NAMED_SECRETS_LATE_LINE, PANEL_SCROLLBACK_LIMIT, Panel, PanelContent, PanelId,

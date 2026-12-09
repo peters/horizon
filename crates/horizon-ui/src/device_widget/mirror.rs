@@ -50,7 +50,7 @@ impl DeviceUiState {
             return;
         };
 
-        let size = texture.resolution_vec2();
+        let size = texture.size_vec2();
         let available = body.size().max(egui::Vec2::ZERO);
         let scale = if size.x > 0.0 && size.y > 0.0 {
             (available.x / size.x).min(available.y / size.y).max(0.0)
@@ -635,7 +635,7 @@ mod tests {
         assert!(device.bridge().frame_slot().store_rgba(8, 6, vec![128u8; 8 * 6 * 4]));
         let _ = run_mirror_pass(&ctx, &mut state, &device, raw());
         assert_eq!(state.mirror_frame_seq, 1);
-        assert_eq!(state.texture.as_ref().map(TextureHandle::resolution), Some([8, 6]));
+        assert_eq!(state.texture.as_ref().map(TextureHandle::size), Some([8, 6]));
         let uploaded_at = state.image.last_uploaded;
 
         // Same sequence number skips re-upload.
@@ -647,6 +647,6 @@ mod tests {
         assert!(device.bridge().frame_slot().store_rgba(16, 12, vec![64u8; 16 * 12 * 4]));
         let _ = run_mirror_pass(&ctx, &mut state, &device, raw());
         assert_eq!(state.mirror_frame_seq, 2);
-        assert_eq!(state.texture.as_ref().map(TextureHandle::resolution), Some([16, 12]));
+        assert_eq!(state.texture.as_ref().map(TextureHandle::size), Some([16, 12]));
     }
 }

@@ -610,7 +610,15 @@ fn parse_line_bullet(
         plain
     };
     let rest_raw = match kind {
-        AgentKind::Codex => lead.strip_prefix("• ").or_else(|| lead.strip_prefix("● "))?,
+        AgentKind::Codex => lead
+            .strip_prefix("• ")
+            .or_else(|| lead.strip_prefix("● "))
+            .or_else(|| {
+                full_row_band_bg(terminal_line)
+                    .is_none()
+                    .then(|| lead.strip_prefix("■ "))
+                    .flatten()
+            })?,
         AgentKind::Agy => lead.strip_prefix("● ").or_else(|| lead.strip_prefix("⏺ "))?,
         _ => return None,
     };

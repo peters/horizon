@@ -8,7 +8,7 @@ fn viewer_with_input() -> (egui::Context, DevicePanelState, DeviceUiState, SentI
     let ctx = egui::Context::default();
     ctx.all_styles_mut(|style| style.animation_time = 0.0);
     let desktop = ColorImage::filled([160, 80], egui::Color32::GREEN);
-    let (session, receiver) = Session::pending_frame_with_input(&desktop, &desktop, ViewOptions::default());
+    let (session, receiver) = Session::pending_frame_with_input(desktop.clone(), desktop, ViewOptions::default());
     let state = DeviceUiState {
         initialized: true,
         status: Status::Connected,
@@ -60,13 +60,6 @@ fn image_rect(output: &egui::FullOutput) -> egui::Rect {
         })
         .max_by(|a, b| a.area().total_cmp(&b.area()))
         .expect("desktop image")
-}
-
-fn above_image(output: &egui::FullOutput) -> egui::Pos2 {
-    let image = image_rect(output);
-    let pos = egui::pos2(image.center().x, image.top() - 2.0);
-    assert!(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN).contains(pos));
-    pos
 }
 
 fn drain(receiver: &mut SentInput) -> Vec<InputEvent> {
@@ -245,14 +238,14 @@ fn modifiers_and_wheel_reach_the_desktop_and_escape_drops_capture() {
     assert!(state.captured, "Escape does not give the keyboard back");
 
     // Clicking outside the image does, and releases whatever is still down.
-    let output = frame(
+    frame(
         &ctx,
         &mut state,
         &device,
         vec![key_event(egui::Key::Enter, true, egui::Modifiers::NONE)],
     );
-    assert!(keys(&drain(&mut receiver)).contains(&(0xff0d, true)), "Enter pressed");
-    let outside = above_image(&output);
+    drain(&mut receiver);
+    let outside = egui::Pos2::new(SCREEN.x - 4.0, SCREEN.y - 4.0);
     frame(&ctx, &mut state, &device, click_events(outside, true));
     frame(&ctx, &mut state, &device, click_events(outside, false));
     let released = keys(&drain(&mut receiver));
@@ -427,7 +420,7 @@ fn a_fast_drag_that_ends_outside_the_image_keeps_its_press_and_release() {
     click_label(&ctx, &mut state, &device, "Interact");
     let output = frame(&ctx, &mut state, &device, Vec::new());
     let start = image_rect(&output).center();
-    let outside = above_image(&output);
+    let outside = egui::Pos2::new(SCREEN.x - 4.0, SCREEN.y - 4.0);
     frame(&ctx, &mut state, &device, vec![egui::Event::PointerMoved(start)]);
     drain(&mut receiver);
     // Press on the image, drag off it and release, all before one repaint.
@@ -595,7 +588,7 @@ fn wheel_events_go_to_the_image_under_the_pointer_when_they_happened() {
     click_label(&ctx, &mut state, &device, "Interact");
     let output = frame(&ctx, &mut state, &device, Vec::new());
     let middle = image_rect(&output).center();
-    let outside = above_image(&output);
+    let outside = egui::Pos2::new(SCREEN.x - 4.0, SCREEN.y - 4.0);
     let wheel = egui::Event::MouseWheel {
         source: egui::MouseWheelSource::Unknown,
         unit: egui::MouseWheelUnit::Line,

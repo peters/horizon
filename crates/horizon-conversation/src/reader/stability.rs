@@ -4,6 +4,19 @@
 //! [`super::RawDocument`]. The incremental builder relies solely on this
 //! contract (with no per-rule special cases) to decide whether a reused prefix
 //! is guaranteed to match a full-window build.
+//!
+//! ## Cross-line rules covered by `ReaderStability`
+//!
+//! | Rule / module | Look-back / scope | Stability enforcement |
+//! |---|---|---|
+//! | `claude::input_box_span` / `drop_input_box_end` | Up to `MAX_INPUT_BOX_SCAN_LINES` (64) lines above lower border plus trailing blank/border lines | `claude::build_stability` caps `stable_before_line` at `body_end - (MAX_INPUT_BOX_SCAN_LINES + 4)` |
+//! | `claude::history` (`/clear`, `/compact`, banner redraws, redraw dedup) | Unbounded across turns in window | `invalidates_prefix`, `turn_keys`, `pre_dedup_turn_keys` |
+//! | `claude::question` / `permission` trailing cards | Bounded trailing card | Clamped via `question_start`, `perm_start` |
+//! | `line_format` (`Codex` / `Agy` / `Grok` tail, dismiss tips, menus) | Up to 26 lines + active block | `body_end - 26`, `agy_trailing_rail_start`, `unstripped_menu_start`, `perm_start` |
+//! | `line_format` Codex `■ ` interrupted notice (`parse_line_bullet`) | Single-line (0 cross-line look-back; checks `full_row_band_bg` on current line outside fences) | Fence state tracked by `has_open_fence` |
+//! | `boxed` (`OpenCode` / `KiloCode` / `Pi` frames, sidebar crop, band color) | Up to 80 lines + whole-window sidebar/band | `body_end - 80`, `sidebar_col`, `pi_user_band_bg` |
+//! | `layout` (`mark_layout`, `mark_code`, `tables`) | Whole-window ANSI colors, max width, soft-wrap threshold, open frames, trailing tables | `LayoutStability` (`has_ansi`, color locks, `max_line_width`, `min_soft_wrap_threshold`, `unstable_from_line`, `has_table_at_start`) |
+//! | `input_field::extract_agent_input_field` & `model_info::extract_model_info` | Full trailing snapshot (not spliced incrementally) | Computed directly from the full `TerminalLines` snapshot on every worker revision |
 
 use crate::reader::TerminalColor;
 

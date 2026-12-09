@@ -44,5 +44,10 @@ Read `docs/architecture/repo-clone.md` for the guarantees and limits.
   also applies. The home service enforces at most 2 active clones, re-parses
   `source` and re-checks `destination` on start, creates the workspace on
   completion, and cancels running clones with a bounded wait on home stop.
+- In `flow/remote.rs`, treat each text from a home as untrusted: bound and
+  clean it before display, never use it as a local path, and never read the
+  local `HOME` variable for a path of the home. Only the first suggestion of
+  the home may set the destination of the clone step; a reply after an edit
+  must not replace what the person typed.
 - Update `docs/architecture/repo-clone.md` and this file in the same change
   when a guarantee or limit changes.

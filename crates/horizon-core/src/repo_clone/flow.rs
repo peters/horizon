@@ -9,6 +9,7 @@
 //! [`CloneStepEvent`] values.
 
 mod machine;
+mod remote;
 mod section;
 
 use std::path::{Path, PathBuf};
@@ -21,6 +22,14 @@ use super::source::{CloneSource, DEFAULT_GITHUB_HOST};
 pub use machine::{
     CloneEffect, CloneStep, CloneStepEvent, ConfirmAction, DestinationCheckState, can_retry_clone_error,
     clone_error_line, confirm_action_label, destination_reason, progress_label, step_title,
+};
+pub use remote::{
+    HOME_CLONE_CANCELLING_NOTICE, HOME_CLONE_CONNECTION_LOST_NOTICE, HOME_CLONE_RECONNECT_DONE_NOTICE,
+    HOME_TOO_OLD_CLONE_NOTICE, HomeGitHubRepoRow, HomeRepoCloneAvailability, abbreviate_remote_home,
+    expand_remote_tilde, home_github_section_rows, home_github_status_line, home_pasted_clone_row,
+    home_pasted_old_home_notice, map_remote_clone_error, map_remote_destination_state, map_remote_probe_error,
+    map_remote_progress, remote_destination_state_reason, remote_refusal_can_retry, remote_refusal_message,
+    remote_workspace_name,
 };
 pub use section::{
     GitHubRepoRow, GitHubSectionStatus, MAX_GITHUB_ROWS, PastedCloneRow, github_section_rows, github_section_status,

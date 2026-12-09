@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use horizon_conversation::reader::TerminalLines;
 use horizon_conversation::{
-    AgentKind, ConversationDocument, IncrementalDocumentBuilder, ModelInfo, extract_model_info,
+    AgentInputField, AgentKind, ConversationDocument, IncrementalDocumentBuilder, ModelInfo, extract_agent_input_field,
+    extract_model_info,
 };
 
 use super::extract::GridSnapshot;
@@ -39,6 +40,7 @@ pub(crate) struct BuildOutcome {
     pub(crate) request_seq: u64,
     pub(crate) document: Arc<ConversationDocument>,
     pub(crate) model_info: Option<ModelInfo>,
+    pub(crate) input_field: AgentInputField,
     pub(crate) changed: bool,
 }
 
@@ -236,6 +238,7 @@ fn worker_loop(shared: &WorkerShared) {
     let mut last_docs: HashMap<PanelId, Arc<ConversationDocument>> = HashMap::new();
     let mut incremental_builders: HashMap<PanelId, (AgentKind, IncrementalDocumentBuilder)> = HashMap::new();
     let mut last_models: HashMap<PanelId, Option<ModelInfo>> = HashMap::new();
+    let mut last_input_fields: HashMap<PanelId, AgentInputField> = HashMap::new();
 
     loop {
         let req = {
@@ -246,6 +249,7 @@ fn worker_loop(shared: &WorkerShared) {
                         last_docs.remove(&panel_id);
                         incremental_builders.remove(&panel_id);
                         last_models.remove(&panel_id);
+                        last_input_fields.remove(&panel_id);
                     }
                 }
                 if state.shutdown {
@@ -273,13 +277,18 @@ fn worker_loop(shared: &WorkerShared) {
             }
         };
         let model_info = extract_model_info(req.agent_kind, &lines);
+        let input_field = extract_agent_input_field(req.agent_kind, &lines);
         let model_changed = last_models.get(&req.panel_id).is_none_or(|prev| prev != &model_info);
+        let input_field_changed = last_input_fields
+            .get(&req.panel_id)
+            .is_none_or(|prev| prev != &input_field);
         let changed = match previous {
             None => true,
             Some(prev) => {
                 built.revision != prev.revision
                     || built.has_conversation_form != prev.has_conversation_form
                     || model_changed
+                    || input_field_changed
             }
         };
         let doc = Arc::new(built);
@@ -294,6 +303,7 @@ fn worker_loop(shared: &WorkerShared) {
                 request_seq: req.request_seq,
                 document: Arc::clone(&doc),
                 model_info: model_info.clone(),
+                input_field: input_field.clone(),
                 changed,
             })
             .is_ok();
@@ -301,6 +311,7 @@ fn worker_loop(shared: &WorkerShared) {
         if delivered {
             last_docs.insert(req.panel_id, doc);
             last_models.insert(req.panel_id, model_info);
+            last_input_fields.insert(req.panel_id, input_field);
             if changed && let Some(repaint) = req.repaint {
                 repaint();
             }
@@ -308,6 +319,7 @@ fn worker_loop(shared: &WorkerShared) {
             last_docs.remove(&req.panel_id);
             incremental_builders.remove(&req.panel_id);
             last_models.remove(&req.panel_id);
+            last_input_fields.remove(&req.panel_id);
         }
     }
 }

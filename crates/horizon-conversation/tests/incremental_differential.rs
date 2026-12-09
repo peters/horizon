@@ -11,7 +11,9 @@ use std::path::PathBuf;
 
 use horizon_conversation::document::build;
 use horizon_conversation::reader::{TerminalLine, TerminalLines};
-use horizon_conversation::{AgentKind, ConversationDocument, IncrementalDocumentBuilder};
+use horizon_conversation::{
+    AgentKind, ConversationDocument, IncrementalDocumentBuilder, extract_agent_input_field, extract_model_info,
+};
 use serde::Deserialize;
 
 #[derive(Deserialize)]
@@ -109,11 +111,27 @@ fn replay_with_lengths(
             lines: full_input.lines[..clamped].to_vec(),
         };
         let full = build(kind, &prefix, prev_full.as_ref());
+        let full_model_info = extract_model_info(kind, &prefix);
+        let full_input_field = extract_agent_input_field(kind, &prefix);
         let inc_doc = inc.build(&prefix).clone();
+        let inc_model_info = extract_model_info(kind, &prefix);
+        let inc_input_field = extract_agent_input_field(kind, &prefix);
         assert_eq!(
             inc_doc,
             full,
             "{label} (kind={kind:?}) diverged at step {step} (prefix_len={clamped}/{})",
+            full_input.lines.len(),
+        );
+        assert_eq!(
+            inc_model_info,
+            full_model_info,
+            "{label} (kind={kind:?}) model_info diverged at step {step} (prefix_len={clamped}/{})",
+            full_input.lines.len(),
+        );
+        assert_eq!(
+            inc_input_field,
+            full_input_field,
+            "{label} (kind={kind:?}) input_field diverged at step {step} (prefix_len={clamped}/{})",
             full_input.lines.len(),
         );
         if step > 0 {
@@ -572,8 +590,59 @@ fn property_random_splits_across_synthetic_and_redraw_transcripts() {
 }
 
 #[test]
-#[ignore = "manual profiling benchmark for 2,000-line streaming latency"]
-fn bench_streaming_2000_lines_p50_p95() {
+fn claude_tall_input_box_at_tail_matches_full_build() {
+    let mut lines: Vec<TerminalLine> = Vec::new();
+    for t in 0..14usize {
+        lines.push(TerminalLine::from_raw(&format!("❯ Turn {t} question for tide-pool")));
+        lines.push(TerminalLine::from_raw(""));
+        lines.push(TerminalLine::from_raw(&format!("● Turn {t} answer body.")));
+        lines.push(TerminalLine::from_raw(""));
+    }
+    // Append a 40-line draft inside a bordered Claude Code input box (exceeds
+    // the legacy 12-line scan window, exercises MAX_INPUT_BOX_SCAN_LINES = 64).
+    lines.push(TerminalLine::from_raw(&"─".repeat(60)));
+    lines.push(TerminalLine::from_raw("❯ Restored multi-line prompt line 0"));
+    for i in 1..40usize {
+        lines.push(TerminalLine::from_raw(&format!("  continued draft line {i}")));
+    }
+    lines.push(TerminalLine::from_raw(&"─".repeat(60)));
+    lines.push(TerminalLine::from_raw("  ? for shortcuts"));
+
+    let input = TerminalLines { base_line: 0, lines };
+    let lengths: Vec<usize> = (1..=input.lines.len()).collect();
+    replay_with_lengths("claude_tall_input_box", AgentKind::Claude, &input, &lengths);
+}
+
+#[test]
+fn codex_interrupted_notice_in_tail_matches_full_build() {
+    let mut lines: Vec<TerminalLine> = Vec::new();
+    for t in 0..12usize {
+        lines.push(TerminalLine::from_raw(&format!("› Codex prompt {t}")));
+        lines.push(TerminalLine::from_raw(""));
+        lines.push(TerminalLine::from_raw(&format!("• Codex reply {t} completed.")));
+        lines.push(TerminalLine::from_raw(""));
+    }
+    lines.push(TerminalLine::from_raw("› Follow-up prompt interrupted by user"));
+    lines.push(TerminalLine::from_raw(""));
+    lines.push(TerminalLine::from_raw(
+        "■ Conversation interrupted - tell the model what to do differently.",
+    ));
+    lines.push(TerminalLine::from_raw(""));
+    lines.push(TerminalLine::from_raw("› Follow-up prompt interrupted by user"));
+    lines.push(TerminalLine::from_raw(
+        "  gpt-5.4 high · 95% left · /home/demo/tide-pool",
+    ));
+
+    let input = TerminalLines { base_line: 0, lines };
+    let lengths: Vec<usize> = (1..=input.lines.len()).collect();
+    let stats = replay_with_lengths("codex_interrupted_notice", AgentKind::Codex, &input, &lengths);
+    assert!(
+        stats.incremental_hits > 0,
+        "expected incremental hits on Codex transcript with interrupted notice"
+    );
+}
+
+fn run_sliding_window_2000_lines(steps: usize) -> (usize, usize, Vec<f64>, Vec<f64>) {
     use horizon_conversation::reader::ReaderLimits;
     use std::time::Instant;
 
@@ -620,12 +689,12 @@ fn bench_streaming_2000_lines_p50_p95() {
     let doc0 = inc.build(&initial).clone();
     let block_count = doc0.blocks.len();
 
-    let mut full_us = Vec::new();
-    let mut inc_us = Vec::new();
+    let mut full_us = Vec::with_capacity(steps);
+    let mut inc_us = Vec::with_capacity(steps);
     let mut inc_hits = 0usize;
     let mut prev_full = Some(doc0);
 
-    for step in 0..100usize {
+    for step in 0..steps {
         let line = if step % 8 == 0 {
             format!("❯ Follow-up question {step}")
         } else if step % 8 == 1 {
@@ -654,6 +723,22 @@ fn bench_streaming_2000_lines_p50_p95() {
         prev_full = Some(full);
     }
 
+    (block_count, inc_hits, full_us, inc_us)
+}
+
+#[test]
+fn sliding_window_2000_lines_matches_full_build() {
+    let (_block_count, inc_hits, _full_us, _inc_us) = run_sliding_window_2000_lines(16);
+    assert!(
+        inc_hits >= 10,
+        "expected majority incremental hits on 2,000-line sliding window, got {inc_hits}/16"
+    );
+}
+
+#[test]
+#[ignore = "manual 100-step latency profiling variant of sliding_window_2000_lines_matches_full_build"]
+fn bench_streaming_2000_lines_p50_p95() {
+    let (block_count, inc_hits, mut full_us, mut inc_us) = run_sliding_window_2000_lines(100);
     full_us.sort_by(f64::total_cmp);
     inc_us.sort_by(f64::total_cmp);
     let pct = |v: &[f64], p: usize| v[(v.len() * p / 100).min(v.len() - 1)];

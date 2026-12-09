@@ -1,0 +1,478 @@
+{
+  "blocks": [
+    {
+      "id": 7,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Give a 2-item numbered list of tide-pool tips: 1) Look gently, 2) Replace rocks. Keep it very short. "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "1"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "more"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "notice"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "hidden"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "(ctrl+o"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "to"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "expand)"
+                }
+              ]
+            }
+          ],
+          "text": "Give a 2-item numbered list of tide-pool tips: 1) Look gently, 2) Replace rocks. Keep it very short. 1 more notice hidden (ctrl+o to expand)"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Give a 2-item numbered list of tide-pool tips: 1) Look gently, 2) Replace rocks. Keep it very short."
+                }
+              ]
+            }
+          ],
+          "text": "Give a 2-item numbered list of tide-pool tips: 1) Look gently, 2) Replace rocks. Keep it very short."
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": "1.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "Look"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "gently."
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " Move slowly, crouch low, and watch without touching. Many animals are small and hide in plain sight."
+                }
+              ]
+            },
+            {
+              "marker": "2.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "Replace"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "rocks."
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " Turn stones over carefully, then set them back exactly as you found them, since creatures live on the underside."
+                }
+              ]
+            }
+          ],
+          "text": "1. Look gently. Move slowly, crouch low, and watch without touching. Many animals are small and hide in plain sight.\n2. Replace rocks. Turn stones over carefully, then set them back exactly as you found them, since creatures live on the underside."
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Call AskUserQuestion once with TWO single-select questions: (1) header Tide time, question Preferred tide?, options Morning and Evening; (2) header Weather, question Sky?, options Clear and Foggy. After I submit, state m"
+                }
+              ]
+            }
+          ],
+          "text": "Call AskUserQuestion once with TWO single-select questions: (1) header Tide time, question Preferred tide?, options Morning and Evening; (2) header Weather, question Sky?, options Clear and Foggy. After I submit, state m"
+        }
+      ]
+    },
+    {
+      "argument": "",
+      "id": 23,
+      "kind": "tool",
+      "name": "Answered Claude's questions:",
+      "preview": ""
+    },
+    {
+      "id": 24,
+      "kind": "result",
+      "plainLines": [
+        " · Preferred tide? → Evening",
+        "· Sky? → Foggy"
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m ·\u001b[39m \u001b[38;2;153;153;153mPreferred\u001b[39m \u001b[38;2;153;153;153mtide?\u001b[39m \u001b[38;2;153;153;153m→\u001b[39m \u001b[38;2;153;153;153mEvening\u001b[39m",
+        "\u001b[38;2;153;153;153m·\u001b[39m \u001b[38;2;153;153;153mSky?\u001b[39m \u001b[38;2;153;153;153m→\u001b[39m \u001b[38;2;153;153;153mFoggy\u001b[39m"
+      ]
+    },
+    {
+      "id": 27,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Your answers: Evening tide and Foggy sky."
+                }
+              ]
+            }
+          ],
+          "text": "Your answers: Evening tide and Foggy sky."
+        }
+      ]
+    },
+    {
+      "id": 31,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Call AskUserQuestion once with TWO questions: (1) header Zone, question Which zone?, options High and Low; (2) header Tool, question Which tool?, op"
+                }
+              ]
+            }
+          ],
+          "text": "Call AskUserQuestion once with TWO questions: (1) header Zone, question Which zone?, options High and Low; (2) header Tool, question Which tool?, op"
+        }
+      ]
+    },
+    {
+      "argument": "",
+      "id": 33,
+      "kind": "tool",
+      "name": "Declined to answer Claude's questions:",
+      "preview": ""
+    },
+    {
+      "id": 34,
+      "kind": "result",
+      "plainLines": [
+        " · Which zone? (High / Low)",
+        "· Which tool? (Net / Magnifying lens)"
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m ·\u001b[39m \u001b[38;2;153;153;153mWhich\u001b[39m \u001b[38;2;153;153;153mzone?\u001b[39m \u001b[38;2;153;153;153m(High\u001b[39m \u001b[38;2;153;153;153m/\u001b[39m \u001b[38;2;153;153;153mLow)\u001b[39m",
+        "\u001b[38;2;153;153;153m·\u001b[39m \u001b[38;2;153;153;153mWhich\u001b[39m \u001b[38;2;153;153;153mtool?\u001b[39m \u001b[38;2;153;153;153m(Net\u001b[39m \u001b[38;2;153;153;153m/\u001b[39m \u001b[38;2;153;153;153mMagnifying\u001b[39m \u001b[38;2;153;153;153mlens)\u001b[39m"
+      ]
+    },
+    {
+      "id": 37,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "tions Net and Lens.22/status"
+                }
+              ]
+            }
+          ],
+          "text": "tions Net and Lens.22/status"
+        }
+      ]
+    },
+    {
+      "argument": "",
+      "id": 39,
+      "kind": "tool",
+      "name": "Declined to answer Claude's questions:",
+      "preview": ""
+    },
+    {
+      "id": 40,
+      "kind": "result",
+      "plainLines": [
+        " · Which zone? (High / Low)",
+        "· Which tool? (Net / Lens)",
+        "",
+        "∷ Unknown command: /statusCall",
+        "",
+        "∷ Args from unknown skill: AskUserQuestion: 2 questions: Zone (High, Low) and Tool (Net, Lens)."
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m ·\u001b[39m \u001b[38;2;153;153;153mWhich\u001b[39m \u001b[38;2;153;153;153mzone?\u001b[39m \u001b[38;2;153;153;153m(High\u001b[39m \u001b[38;2;153;153;153m/\u001b[39m \u001b[38;2;153;153;153mLow)\u001b[39m",
+        "\u001b[38;2;153;153;153m·\u001b[39m \u001b[38;2;153;153;153mWhich\u001b[39m \u001b[38;2;153;153;153mtool?\u001b[39m \u001b[38;2;153;153;153m(Net\u001b[39m \u001b[38;2;153;153;153m/\u001b[39m \u001b[38;2;153;153;153mLens)\u001b[39m",
+        "",
+        "\u001b[38;2;255;193;7m∷\u001b[39m \u001b[3m\u001b[38;2;153;153;153mUnknown command: /statusCall\u001b[0m",
+        "",
+        "\u001b[38;2;255;193;7m∷\u001b[39m \u001b[3m\u001b[38;2;153;153;153mArgs from unknown skill: AskUserQuestion: 2 questions: Zone (High, Low) and Tool (Net, Lens).\u001b[0m"
+      ]
+    },
+    {
+      "id": 47,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "22"
+                }
+              ]
+            }
+          ],
+          "text": "22"
+        }
+      ]
+    },
+    {
+      "id": 49,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "I've stopped. The last two "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "AskUserQuestion"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " calls were rejected, and \"22\" doesn't tell me what you want. Should I try the Zone and Tool questions again with High/Low and Net/Lens, or do you want something different?"
+                }
+              ]
+            }
+          ],
+          "text": "I've stopped. The last two AskUserQuestion calls were rejected, and \"22\" doesn't tell me what you want. Should I try the Zone and Tool questions again with High/Low and Net/Lens, or do you want something different?"
+        }
+      ]
+    },
+    {
+      "id": 54,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Call AskUserQuestion once: 2 questions, Zone (High/Low) and Tool (Net/Lens)."
+                }
+              ]
+            }
+          ],
+          "text": "Call AskUserQuestion once: 2 questions, Zone (High/Low) and Tool (Net/Lens)."
+        }
+      ]
+    },
+    {
+      "argument": "",
+      "id": 56,
+      "kind": "tool",
+      "name": "Answered Claude's questions:",
+      "preview": ""
+    },
+    {
+      "id": 57,
+      "kind": "result",
+      "plainLines": [
+        " · Which zone? → Low",
+        "· Which tool? → Lens"
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m · Which zone? → Low\u001b[39m",
+        "\u001b[38;2;153;153;153m· Which tool? → Lens\u001b[39m"
+      ]
+    },
+    {
+      "id": 60,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Your answers: Low zone and Lens tool."
+                }
+              ]
+            }
+          ],
+          "text": "Your answers: Low zone and Lens tool."
+        }
+      ]
+    },
+    {
+      "id": 64,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Run bash command: sleep 15 && echo DONE_SLEEP"
+                }
+              ]
+            }
+          ],
+          "text": "Run bash command: sleep 15 && echo DONE_SLEEP"
+        }
+      ]
+    },
+    {
+      "argument": "sleep 15 && echo DONE_SLEEP",
+      "id": 66,
+      "kind": "tool",
+      "name": "Bash",
+      "preview": "sleep 15 && echo DONE_SLEEP"
+    },
+    {
+      "id": 67,
+      "kind": "result",
+      "plainLines": [
+        " Interrupted · What should Claude do instead?"
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m Interrupted · What should Claude do instead?\u001b[39m"
+      ]
+    }
+  ],
+  "hasConversationForm": true,
+  "status": null
+}
