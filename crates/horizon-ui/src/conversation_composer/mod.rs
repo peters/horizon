@@ -29,6 +29,7 @@
 //! [`ComposerWidgetState::offer_dropped_files`].
 
 mod drops;
+mod focus_height;
 mod input;
 mod key_dispatch;
 mod paint;
@@ -51,6 +52,10 @@ use horizon_core::{PanelAgentState, plan_composer_messages};
 
 use self::drops::validate_dropped_files;
 pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
+use self::focus_height::{
+    FOCUSED_MIN_FIELD_HEIGHT, FOCUSED_MIN_FIELD_LINES, FocusHeightAnim, MAX_FIELD_LINES, REST_FIELD_HEIGHT,
+    REST_FIELD_LINES,
+};
 pub use self::recovery::RecoveryStash;
 use self::recovery::{RecoveryEvent, RecoveryState, transition_recovery};
 
@@ -59,9 +64,9 @@ use crate::theme;
 use self::input::{ByteLimitedBuffer, COMPOSER_EVENT_FILTER, take_pasted_images};
 use self::key_dispatch::handle_keyboard_events;
 use self::paint::{
-    ActionRowProps, COMPOSER_MARGIN, COMPOSER_RADIUS, FIELD_FONT_SIZE, FIELD_LINE_HEIGHT, MAX_FIELD_HEIGHT,
-    SECTION_GAP, StoppedDraftBannerAction, composer_border_stroke, composer_fill_color, field_height_for_galley,
-    show_action_row, show_attachment_tiles, show_question_card, show_stopped_draft_banner,
+    ActionRowProps, COMPOSER_MARGIN, COMPOSER_RADIUS, FIELD_FONT_SIZE, MAX_FIELD_HEIGHT, SECTION_GAP,
+    StoppedDraftBannerAction, composer_border_stroke, composer_fill_color, field_height_for_galley, show_action_row,
+    show_attachment_tiles, show_question_card, show_stopped_draft_banner,
 };
 use self::prompt_card::show_permission_card;
 use self::slash_popup::{SlashPopupState, handle_slash_popup_keys, show_floating_slash_popup};
@@ -102,6 +107,7 @@ pub struct ComposerWidgetState {
     last_drop_rect: Option<Rect>,
     accepts_input: bool,
     last_caret_activity: Option<f64>,
+    focus_height: FocusHeightAnim,
     slash: SlashPopupState,
 }
 
@@ -129,6 +135,7 @@ impl ComposerWidgetState {
             last_drop_rect: None,
             accepts_input: true,
             last_caret_activity: None,
+            focus_height: FocusHeightAnim::new(),
             slash: SlashPopupState::new(),
         }
     }
@@ -330,6 +337,28 @@ impl ComposerWidgetState {
         if let Some(id) = self.last_text_edit_id {
             ctx.memory_mut(|mem| mem.surrender_focus(id));
         }
+    }
+
+    /// Predict the height delta of the text field for the current frame so the
+    /// parent panel layout can keep the transcript anchored without a one-frame
+    /// jump while the focus/blur ease runs.
+    #[must_use]
+    pub fn predicted_focus_height_delta(&self, ctx: &egui::Context, enabled: bool) -> f32 {
+        let focused = enabled && (self.has_focus(ctx) || self.wants_initial_focus);
+        let now = ctx.input(|i| i.time);
+        self.focus_height.predict_height_delta(
+            now,
+            focused,
+            self.draft.text.is_empty(),
+            REST_FIELD_HEIGHT,
+            FOCUSED_MIN_FIELD_HEIGHT,
+            MAX_FIELD_HEIGHT,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn is_focus_height_animating(&self) -> bool {
+        self.focus_height.is_animating()
     }
 }
 
@@ -783,7 +812,25 @@ fn show_multiline_field(
     let available_width = ui.available_width().max(40.0);
     let font_id = FontId::proportional(FIELD_FONT_SIZE);
     let line_height = ui.fonts_mut(|fonts| fonts.row_height(&font_id)).max(14.0);
-    let cap_height = (line_height * 8.0).min(MAX_FIELD_HEIGHT);
+    let rest_height = (line_height * REST_FIELD_LINES).max(REST_FIELD_HEIGHT);
+    let cap_height = (line_height * MAX_FIELD_LINES).min(MAX_FIELD_HEIGHT);
+    let focused_min_height = (line_height * FOCUSED_MIN_FIELD_LINES)
+        .max(FOCUSED_MIN_FIELD_HEIGHT)
+        .min(cap_height);
+
+    let has_focus = enabled && ui.memory(|mem| mem.has_focus(text_edit_id));
+    let now = ui.input(|i| i.time);
+    let (animated_min_height, is_animating) = state.focus_height.step(
+        now,
+        has_focus,
+        state.draft.text.is_empty(),
+        rest_height,
+        focused_min_height,
+    );
+    if is_animating {
+        ui.ctx().request_repaint();
+    }
+
     let galley = ui.painter().layout(
         if state.draft.text.is_empty() {
             " ".to_owned()
@@ -794,7 +841,9 @@ fn show_multiline_field(
         theme::FG(),
         available_width,
     );
-    let (field_height, is_scrolling) = field_height_for_galley(galley.size().y, FIELD_LINE_HEIGHT, cap_height);
+    let content_height = galley.size().y.max(rest_height);
+    let (field_height, is_scrolling) = field_height_for_galley(content_height, animated_min_height, cap_height);
+    state.focus_height.record_rendered(field_height, content_height);
 
     let previous_len = state.draft.text.len();
     let mut truncated = false;
@@ -802,13 +851,12 @@ fn show_multiline_field(
 
     let scroll_output = ScrollArea::vertical()
         .id_salt((text_edit_id, "scroll"))
+        .min_scrolled_height(animated_min_height)
         .max_height(cap_height)
         .show(ui, |ui| {
-            let has_focus = ui.memory(|mem| mem.has_focus(text_edit_id));
             let viewport_focused = ui.input(|i| i.focused);
-            let now = ui.input(|i| i.time);
             ui.visuals_mut().text_cursor.blink = false;
-            if enabled && has_focus && viewport_focused {
+            if has_focus && viewport_focused {
                 let last_interaction = *state.last_caret_activity.get_or_insert(now);
                 let (caret_visible, wake_in) = caret_blink_schedule(now, last_interaction);
                 if !caret_visible {
@@ -832,7 +880,7 @@ fn show_multiline_field(
                 )
                 .desired_width(available_width)
                 .desired_rows(1)
-                .min_size(egui::vec2(available_width, FIELD_LINE_HEIGHT))
+                .min_size(egui::vec2(available_width, animated_min_height))
                 .event_filter(COMPOSER_EVENT_FILTER)
                 .return_key(None)
                 .interactive(enabled);

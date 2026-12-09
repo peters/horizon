@@ -227,8 +227,15 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 
 ### 6.4 Composer
 
-- **CV-30** Type nine lines with `Shift+Enter`. Result: the field grows to 8
-  lines and then scrolls. `Enter` sends.
+- **CV-30** Observe the composer at rest, then click the field to focus it.
+  Result: at rest the field is 1 line tall; on focus it eases to 3 lines while
+  the action row stays fixed, and the transcript above keeps its bottom anchor
+  (follow mode stays at the latest line; when scrolled up, the visible content
+  does not move). Type nine lines with `Shift+Enter`. Result: the keyboard hint
+  hides while the draft has text, the field grows to 8 lines and then scrolls
+  inside, and `Enter` sends. Remove focus with text in the field. Result: the
+  field keeps its height. Clear the field and remove focus. Result: the field
+  eases back to 1 line.
 - **CV-31** Send one line, then three lines. Result: in the Terminal view, the
   agent got the one line, and then the three lines as one paste.
 - **CV-32** Attach a PNG with the picker, drop a PDF on the panel and paste an

@@ -274,7 +274,8 @@ pub(super) fn show_conversation_body(
     }
 
     let prev_composer_h = composer.last_drop_rect().map_or(INITIAL_COMPOSER_HEIGHT, |rect| {
-        rect.height() + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN
+        let delta = composer.predicted_focus_height_delta(ui.ctx(), agent_state.is_live());
+        (rect.height() + delta).max(0.0) + COMPOSER_TOP_GAP + COMPOSER_BOTTOM_MARGIN
     });
     let max_composer_h = (body_rect.height() * 0.72).max(INITIAL_COMPOSER_HEIGHT);
     let reserved_h = prev_composer_h.clamp(72.0, max_composer_h).min(body_rect.height());

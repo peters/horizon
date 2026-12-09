@@ -147,27 +147,41 @@ fn three_column_key_rule_table_matches_doc_and_write_rules() {
 
             // Whenever option keys are active, a non-whitespace draft must visibly say they are off
             // on the card without repeating it in the action-row hint.
-            let empty_msgs = plan_composer_messages(state, false, false);
-            let draft_msgs = plan_composer_messages(state, true, false);
-            if state.has_option_keys() {
-                let (card_text, _) = draft_msgs
-                    .card_notice
-                    .unwrap_or_else(|| panic!("expected card notice when draft has text in {label}"));
-                assert!(
-                    card_text.contains("Option keys off"),
-                    "card notice must explicitly say option keys are off in {label}, got {card_text:?}"
-                );
-                assert_eq!(
-                    draft_msgs.action_row_hint, None,
-                    "action-row hint must not repeat card notice in {label}"
-                );
-            } else {
-                assert_eq!(
-                    draft_msgs, empty_msgs,
-                    "states without option keys must keep their normal visible messages in {label}"
-                );
-            }
+            assert_draft_message_rules(state, &label);
         }
+    }
+}
+
+fn assert_draft_message_rules(state: PanelAgentState, label: &str) {
+    let empty_msgs = plan_composer_messages(state, false, false);
+    let draft_msgs = plan_composer_messages(state, true, false);
+    if state.has_option_keys() {
+        let (card_text, _) = draft_msgs
+            .card_notice
+            .unwrap_or_else(|| panic!("expected card notice when draft has text in {label}"));
+        assert!(
+            card_text.contains("Option keys off"),
+            "card notice must explicitly say option keys are off in {label}, got {card_text:?}"
+        );
+        assert_eq!(
+            draft_msgs.action_row_hint, None,
+            "action-row hint must not repeat card notice in {label}"
+        );
+    } else if state == PanelAgentState::WaitingForInput {
+        assert_eq!(
+            empty_msgs.action_row_hint,
+            Some("Enter sends · Shift+Enter for a new line"),
+            "idle empty composer must show keyboard hint"
+        );
+        assert_eq!(
+            draft_msgs.action_row_hint, None,
+            "idle composer with draft must hide keyboard hint to keep toolbar uncluttered"
+        );
+    } else {
+        assert_eq!(
+            draft_msgs, empty_msgs,
+            "states without option keys must keep their normal visible messages in {label}"
+        );
     }
 }
 

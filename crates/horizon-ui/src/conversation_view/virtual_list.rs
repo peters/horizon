@@ -130,14 +130,16 @@ impl VirtualListState {
         self.pending_scroll_to_bottom = false;
     }
 
-    /// Keep tail-follow anchored when the scroll viewport changes height (for
-    /// example when the composer grows or a question card opens below the list).
+    /// Keep tail-follow anchored (or pin the current scroll offset when scrolled
+    /// up) when the scroll viewport changes height (for example when the
+    /// composer grows or a question card opens below the list).
     pub fn sync_viewport_height(&mut self, viewport_height: f32) {
-        if self.last_viewport_height > 0.0
-            && (viewport_height - self.last_viewport_height).abs() > 0.5
-            && self.follow_tail
-        {
-            self.pending_scroll_to_bottom = true;
+        if self.last_viewport_height > 0.0 && (viewport_height - self.last_viewport_height).abs() > 0.5 {
+            if self.follow_tail {
+                self.pending_scroll_to_bottom = true;
+            } else if self.pending_scroll_offset.is_none() {
+                self.pending_scroll_offset = Some(self.scroll_offset_y);
+            }
         }
         self.last_viewport_height = viewport_height;
     }

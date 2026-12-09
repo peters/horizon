@@ -277,7 +277,14 @@ pub const fn plan_composer_messages(
     }
 
     let (card_notice, action_row_hint) = match state {
-        PanelAgentState::WaitingForInput => (None, Some("Enter sends · Shift+Enter for a new line")),
+        PanelAgentState::WaitingForInput => (
+            None,
+            if has_non_whitespace_draft {
+                None
+            } else {
+                Some("Enter sends · Shift+Enter for a new line")
+            },
+        ),
         PanelAgentState::Working => (None, Some("Agent is working · Esc interrupts")),
         PanelAgentState::PermissionOpen(form) => match form {
             PermissionPromptForm::Parsed { .. } => {
