@@ -44,6 +44,7 @@ impl ConversationImageCache {
 
     pub(super) fn cancel_offscreen_jobs(&mut self) {
         let mut to_remove = Vec::new();
+        let mut cancelled = false;
         for (asset, entry) in &mut self.entries {
             if self.visible_this_frame.contains_key(asset) {
                 continue;
@@ -52,6 +53,7 @@ impl ConversationImageCache {
                 EntryJobState::PendingHeader { cancel, .. } | EntryJobState::Decoding { cancel, .. } => {
                     cancel.store(true, Ordering::Release);
                     self.stats.cancellations = self.stats.cancellations.saturating_add(1);
+                    cancelled = true;
                     entry.job = EntryJobState::Idle;
                     if entry.uploaded.is_none() && entry.known_size.is_none() {
                         to_remove.push(asset.clone());
@@ -65,6 +67,9 @@ impl ConversationImageCache {
         }
         for key in to_remove {
             self.entries.remove(&key);
+        }
+        if cancelled {
+            self.backend.flush_cancellations();
         }
     }
 
@@ -119,6 +124,7 @@ impl ConversationImageCache {
                             uploaded: None,
                             job: EntryJobState::Idle,
                             last_used_frame: frame,
+                            transient_retries: 0,
                             recent_decodes: [None; MAX_REDECODES_PER_IMAGE_PER_WINDOW as usize],
                         },
                     );
@@ -149,6 +155,7 @@ impl ConversationImageCache {
                                 missing_retries: 0,
                             },
                             last_used_frame: frame,
+                            transient_retries: 0,
                             recent_decodes: [None; MAX_REDECODES_PER_IMAGE_PER_WINDOW as usize],
                         },
                     );
@@ -171,7 +178,7 @@ impl ConversationImageCache {
             return;
         };
         let EntryJobState::Failed {
-            failure: ImageLoadFailure::Missing,
+            failure,
             failed_at,
             failed_at_revision,
             missing_retries,
@@ -179,9 +186,28 @@ impl ConversationImageCache {
         else {
             return;
         };
+        if !matches!(failure, ImageLoadFailure::Missing | ImageLoadFailure::Transient) {
+            return;
+        }
         let revision_advanced = doc_revision != failed_at_revision;
-        let backoff_elapsed = now.saturating_duration_since(failed_at) >= missing_reprobe_interval(missing_retries);
-        if !(revision_advanced || backoff_elapsed) || !entry.can_start_decode(now) {
+        let interval = missing_reprobe_interval(missing_retries);
+        let elapsed = now.saturating_duration_since(failed_at);
+        let backoff_elapsed = elapsed >= interval;
+        if !(revision_advanced || backoff_elapsed) {
+            const MAX_TRANSIENT_RETRIES: u8 = 6;
+            if failure == ImageLoadFailure::Transient
+                && missing_retries < MAX_TRANSIENT_RETRIES
+                && let Some(ctx) = &self.frame_ctx
+            {
+                ctx.request_repaint_after(interval.saturating_sub(elapsed));
+            }
+            return;
+        }
+        if !entry.can_start_decode(now) {
+            return;
+        }
+        if entry.known_size.is_some() {
+            entry.job = EntryJobState::Idle;
             return;
         }
         let Some(cancel) = self.backend.submit(

@@ -1,0 +1,601 @@
+//! Remote `conversation-pictures-v1` backend for [`ConversationImageCache`] on an away desktop.
+//!
+//! # Model
+//!
+//! - **One owner per panel.** Each mirrored conversation panel owns one
+//!   [`RemoteConversationImageBackend`] bound to one `(subscriber, node_id, panel_id, stream_epoch)`.
+//!   When the subscriber, remote panel identity, or `stream_epoch` changes, or when the panel
+//!   closes or switches to Terminal view, `PanelConversationImageCache` drops the backend,
+//!   cancelling all in-flight wire requests and releasing all uploaded GPU textures.
+//! - **One shared off-UI-thread decode worker.** All active remote panels share one lazy
+//!   `away-convo-pic-decode` thread (`DecodeWorker`). It decodes untrusted PNG/JPEG bytes through
+//!   [`horizon_core::picture::decode_preview`] off the UI thread and exits automatically when the
+//!   last remote panel drops.
+//! - **One acceptor per panel.** [`RemoteConversationImageBackend::accept_outcome`] is the only
+//!   place that accepts or drops a decoded outcome for the panel, matching `stream_epoch`,
+//!   `correlation_id`, active per-asset job, and cancellation flag.
+//! - **Stamped size rule.** A validated stamp (`1..=16_384` per side, `<= 64M` pixels) reserves
+//!   the picture box from `embed.width` and `embed.height` before bytes arrive, and pins
+//!   `PreviewPicture::file_size` to that stamp so the box never jumps when bytes arrive. An
+//!   unstamped embed (`(0, 0)` or out-of-bounds stamp) reserves `DEFAULT_EMBED_IMAGE_HEIGHT * zoom`
+//!   and updates its size from the validated wire `original_size` when bytes arrive. When a later
+//!   document revision in the same `stream_epoch` changes an asset's stamp, the panel invalidates
+//!   that asset's cached texture and re-fetches the updated picture.
+//!
+//! # What is compared with "current"
+//!
+//! | Message or event on the away side | Stale or invalid when | What handles or drops it |
+//! |---|---|---|
+//! | `ConversationPictureChunk` (bytes or error) | Unknown/late/duplicate `request_id`, wrong `(node_id, panel_id)`, bad `seq`/size/bounds | `ConversationPictureSubState::apply_chunk` drops or aborts with `ConversationPictureCancel` |
+//! | `ConversationPictureDelivery` on decode thread | `correlation_id` absent from `worker.pending`, `cancel` set, or worker stopped | `decode_loop` drops it before or after `decode_preview` |
+//! | Decoded `ImageWorkerOutcome` on UI thread | `stream_epoch` differs, `correlation_id` is not the asset's current active job, or `cancel` is set | `RemoteConversationImageBackend::accept_outcome` drops it |
+//! | Stamp change in a new document revision | `embed.width` or `embed.height` changed for an asset | `RemoteDocEmbedMap::diff_stamps` -> `ConversationImageCache::invalidate_asset` drops old texture/failure and re-fetches |
+//! | `stream_epoch`, `(node_id, panel_id)`, or subscriber change | Binding does not match current panel snapshot | `PanelConversationImageCache` is dropped and recreated (cancels wire requests, frees textures) |
+//! | Transient failure (`Busy`, `Disconnected`, `TimedOut`) | Network/hub/home temporarily unavailable | Mapped to `ImageLoadFailure::Transient`: keeps reserved box, retries with bounded backoff, on doc revision advance, and immediately on reconnect |
+//! | `NotFound` | File absent on home or revision evicted from home history | Mapped to `ImageLoadFailure::Missing`: retries on doc revision advance, reconnect, or backoff without deadlock on stamped embeds |
+//! | Permanent failure (`NotAllowed`, `TooLarge`, `NotAPicture`, local decode error) | Home refused or bytes invalid | Cached until the asset's stamp changes or `stream_epoch` resets |
+//! | Panel off-screen, closed, or switched to Terminal | Visibility or view changes | `flush_cancellations` / `Drop` sends `ConversationPictureCancel` immediately; `mark_offscreen` or drop frees GPU textures |
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::thread;
+
+use horizon_conversation::{AssetRef, BlockBody, ConversationDocument, EmbedKind, Node};
+use horizon_core::RepaintHook;
+use horizon_core::conversation_assets::{
+    ConversationAssetRoots, ImageLoadFailure, ImageLoadPhase, ImageWorkerOutcome, ImageWorkerPayload,
+};
+use horizon_core::picture::{MAX_PICTURE_PIXELS, MAX_PICTURE_SIDE, PictureError, decode_preview};
+use horizon_core::sync::{
+    CONVERSATION_PICTURE_MAX_SIDE, ConversationPictureAbortReason, ConversationPictureClientHandle,
+    ConversationPictureDelivery, ConversationPictureFetchRequest, ConversationPictureResult,
+    SyncConversationPictureOutcome,
+};
+
+use crate::conversation_view::image_cache::ImageDecodeBackend;
+
+/// Validate untrusted pixel dimensions against the shared picture bounds.
+#[must_use]
+pub(crate) fn valid_picture_dims(width: u32, height: u32) -> Option<[u32; 2]> {
+    if width == 0
+        || height == 0
+        || width > MAX_PICTURE_SIDE
+        || height > MAX_PICTURE_SIDE
+        || u64::from(width).saturating_mul(u64::from(height)) > MAX_PICTURE_PIXELS
+    {
+        return None;
+    }
+    Some([width, height])
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RemoteDocEmbedMap {
+    pub(crate) stream_epoch: u64,
+    pub(crate) revision: u64,
+    pub(crate) embeds: HashMap<AssetRef, (u64, u32, Option<[u32; 2]>)>,
+}
+
+impl RemoteDocEmbedMap {
+    #[must_use]
+    pub(crate) fn from_document(stream_epoch: u64, doc: &ConversationDocument) -> Self {
+        let mut embeds = HashMap::new();
+        for block in &doc.blocks {
+            if let BlockBody::Person(nodes) | BlockBody::Agent(nodes) = &block.body {
+                let mut idx = 0u32;
+                collect_doc_embeds(nodes, block.id.line(), &mut idx, &mut embeds);
+            }
+        }
+        Self {
+            stream_epoch,
+            revision: doc.revision,
+            embeds,
+        }
+    }
+
+    /// Return every asset whose validated dimension stamp changed between `self` and `next`.
+    #[must_use]
+    pub(crate) fn diff_stamps(&self, next: &Self) -> Vec<(AssetRef, Option<[u32; 2]>)> {
+        let mut changed = Vec::new();
+        for (asset, &(_, _, next_dims)) in &next.embeds {
+            let prev_dims = self.embeds.get(asset).and_then(|&(_, _, d)| d);
+            if prev_dims != next_dims {
+                changed.push((asset.clone(), next_dims));
+            }
+        }
+        for asset in self.embeds.keys() {
+            if !next.embeds.contains_key(asset) {
+                changed.push((asset.clone(), None));
+            }
+        }
+        changed
+    }
+}
+
+fn collect_doc_embeds(
+    nodes: &[Node],
+    block_id: u64,
+    embed_index: &mut u32,
+    out: &mut HashMap<AssetRef, (u64, u32, Option<[u32; 2]>)>,
+) {
+    for node in nodes {
+        match node {
+            Node::Embed(embed) => {
+                let idx = *embed_index;
+                *embed_index = embed_index.saturating_add(1);
+                if embed.kind == EmbedKind::Image {
+                    let dims = valid_picture_dims(embed.width, embed.height);
+                    out.entry(embed.asset.clone()).or_insert((block_id, idx, dims));
+                }
+            }
+            Node::Quote(children) => collect_doc_embeds(children, block_id, embed_index, out),
+            Node::List { items, .. } => {
+                for item in items {
+                    collect_doc_embeds(&item.nodes, block_id, embed_index, out);
+                }
+            }
+            Node::Paragraph(_) | Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } => {}
+        }
+    }
+}
+
+struct PendingDecodeMeta {
+    stream_epoch: u64,
+    generation: u64,
+    asset: AssetRef,
+    stamped_dims: Option<[u32; 2]>,
+    max_side: u32,
+    phase: ImageLoadPhase,
+    cancel: Arc<AtomicBool>,
+    outcome_tx: Sender<TaggedOutcome>,
+    wake: RepaintHook,
+}
+
+#[derive(Debug)]
+struct TaggedOutcome {
+    correlation_id: u64,
+    stream_epoch: u64,
+    outcome: ImageWorkerOutcome,
+}
+
+struct ActiveRemoteJob {
+    correlation_id: u64,
+    wire_req_id: Option<u64>,
+    cancel: Arc<AtomicBool>,
+}
+
+/// Shared lazy off-UI-thread decode worker (`away-convo-pic-decode`).
+pub(crate) struct DecodeWorker {
+    next_correlation_id: AtomicU64,
+    delivery_tx: Mutex<Option<Sender<ConversationPictureDelivery>>>,
+    pending: Arc<Mutex<HashMap<u64, PendingDecodeMeta>>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl DecodeWorker {
+    fn spawn() -> Arc<Self> {
+        let (delivery_tx, delivery_rx) = mpsc::channel();
+        let pending = Arc::new(Mutex::new(HashMap::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+
+        let worker_pending = Arc::clone(&pending);
+        let worker_stop = Arc::clone(&stop);
+        let _ = thread::Builder::new()
+            .name("away-convo-pic-decode".to_owned())
+            .spawn(move || decode_loop(&delivery_rx, &worker_pending, &worker_stop));
+
+        Arc::new(Self {
+            next_correlation_id: AtomicU64::new(1),
+            delivery_tx: Mutex::new(Some(delivery_tx)),
+            pending,
+            stop,
+        })
+    }
+
+    fn shared() -> Arc<Self> {
+        static SHARED: Mutex<Weak<DecodeWorker>> = Mutex::new(Weak::new());
+        let mut slot = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(existing) = slot.upgrade() {
+            return existing;
+        }
+        let worker = Self::spawn();
+        *slot = Arc::downgrade(&worker);
+        worker
+    }
+
+    fn alloc_correlation_id(&self) -> u64 {
+        self.next_correlation_id.fetch_add(1, Ordering::Relaxed).max(1)
+    }
+
+    fn delivery_sender(&self) -> Option<Sender<ConversationPictureDelivery>> {
+        self.delivery_tx.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    fn remove_pending(&self, correlation_id: u64) {
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&correlation_id);
+    }
+}
+
+impl Drop for DecodeWorker {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.delivery_tx.lock().unwrap_or_else(PoisonError::into_inner).take();
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner).clear();
+    }
+}
+
+/// [`ImageDecodeBackend`] for one mirrored conversation panel using `conversation-pictures-v1`.
+pub(crate) struct RemoteConversationImageBackend {
+    client: ConversationPictureClientHandle,
+    node_id: String,
+    panel_id: String,
+    stream_epoch: u64,
+    doc_map: Arc<Mutex<RemoteDocEmbedMap>>,
+    wake: RepaintHook,
+    worker: Arc<DecodeWorker>,
+    outcome_tx: Sender<TaggedOutcome>,
+    outcome_rx: Receiver<TaggedOutcome>,
+    active_by_asset: Mutex<HashMap<AssetRef, ActiveRemoteJob>>,
+}
+
+impl RemoteConversationImageBackend {
+    #[must_use]
+    pub(crate) fn new(
+        client: ConversationPictureClientHandle,
+        node_id: String,
+        panel_id: String,
+        stream_epoch: u64,
+        doc_map: Arc<Mutex<RemoteDocEmbedMap>>,
+        wake: RepaintHook,
+    ) -> Self {
+        Self::new_with_worker(
+            client,
+            node_id,
+            panel_id,
+            stream_epoch,
+            doc_map,
+            wake,
+            DecodeWorker::shared(),
+        )
+    }
+
+    #[must_use]
+    pub(crate) fn new_with_worker(
+        client: ConversationPictureClientHandle,
+        node_id: String,
+        panel_id: String,
+        stream_epoch: u64,
+        doc_map: Arc<Mutex<RemoteDocEmbedMap>>,
+        wake: RepaintHook,
+        worker: Arc<DecodeWorker>,
+    ) -> Self {
+        let (outcome_tx, outcome_rx) = mpsc::channel();
+        Self {
+            client,
+            node_id,
+            panel_id,
+            stream_epoch,
+            doc_map,
+            wake,
+            worker,
+            outcome_tx,
+            outcome_rx,
+            active_by_asset: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Single acceptor for decoded outcomes belonging to this panel.
+    fn accept_outcome(&self, tagged: TaggedOutcome) -> Option<ImageWorkerOutcome> {
+        let mut active = self.active_by_asset.lock().unwrap_or_else(PoisonError::into_inner);
+        accept_panel_outcome(self.stream_epoch, &mut active, tagged)
+    }
+
+    /// Register decode metadata before sending the wire request so a fast reply on
+    /// `horizon-sync-sub` can never race ahead of metadata registration.
+    fn register_pending_job(&self, correlation_id: u64, meta: PendingDecodeMeta) {
+        let asset = meta.asset.clone();
+        let cancel = Arc::clone(&meta.cancel);
+        self.worker
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(correlation_id, meta);
+        let replaced = self
+            .active_by_asset
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                asset,
+                ActiveRemoteJob {
+                    correlation_id,
+                    wire_req_id: None,
+                    cancel,
+                },
+            );
+        if let Some(old) = replaced {
+            old.cancel.store(true, Ordering::Release);
+            self.worker.remove_pending(old.correlation_id);
+            if let Some(id) = old.wire_req_id {
+                self.client.cancel(id);
+            }
+        }
+    }
+
+    fn rollback_pending_job(&self, asset: &AssetRef, correlation_id: u64) {
+        self.worker.remove_pending(correlation_id);
+        let mut active = self.active_by_asset.lock().unwrap_or_else(PoisonError::into_inner);
+        if active
+            .get(asset)
+            .is_some_and(|job| job.correlation_id == correlation_id)
+        {
+            active.remove(asset);
+        }
+    }
+
+    fn bind_wire_request_id(&self, asset: &AssetRef, correlation_id: u64, wire_req_id: u64) -> bool {
+        let mut active = self.active_by_asset.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(job) = active.get_mut(asset)
+            && job.correlation_id == correlation_id
+        {
+            if job.cancel.load(Ordering::Acquire) {
+                active.remove(asset);
+                return false;
+            }
+            job.wire_req_id = Some(wire_req_id);
+            return true;
+        }
+        false
+    }
+
+    fn cancel_dropped_jobs(&self) {
+        let cancelled: Vec<(u64, Option<u64>)> = {
+            let mut active = self.active_by_asset.lock().unwrap_or_else(PoisonError::into_inner);
+            let assets: Vec<AssetRef> = active
+                .iter()
+                .filter(|(_, job)| job.cancel.load(Ordering::Acquire))
+                .map(|(asset, _)| asset.clone())
+                .collect();
+            let mut out = Vec::with_capacity(assets.len());
+            for asset in assets {
+                if let Some(job) = active.remove(&asset) {
+                    out.push((job.correlation_id, job.wire_req_id));
+                }
+            }
+            out
+        };
+        for (corr_id, wire_id) in cancelled {
+            self.worker.remove_pending(corr_id);
+            if let Some(id) = wire_id {
+                self.client.cancel(id);
+            }
+        }
+    }
+}
+
+impl Drop for RemoteConversationImageBackend {
+    fn drop(&mut self) {
+        let jobs: Vec<(u64, Option<u64>, Arc<AtomicBool>)> = self
+            .active_by_asset
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drain()
+            .map(|(_, job)| (job.correlation_id, job.wire_req_id, job.cancel))
+            .collect();
+        for (corr_id, wire_id, cancel) in jobs {
+            cancel.store(true, Ordering::Release);
+            self.worker.remove_pending(corr_id);
+            if let Some(id) = wire_id {
+                self.client.cancel(id);
+            }
+        }
+    }
+}
+
+impl ImageDecodeBackend for RemoteConversationImageBackend {
+    fn submit(
+        &self,
+        generation: u64,
+        asset: AssetRef,
+        _roots: ConversationAssetRoots,
+        phase: ImageLoadPhase,
+    ) -> Option<Arc<AtomicBool>> {
+        self.cancel_dropped_jobs();
+        if !self.client.is_supported() || self.stream_epoch == 0 {
+            return None;
+        }
+        let delivery_tx = self.worker.delivery_sender()?;
+        let (stream_epoch, revision, block_id, embed_index, stamped_dims) = {
+            let map = self.doc_map.lock().unwrap_or_else(PoisonError::into_inner);
+            if map.stream_epoch != self.stream_epoch || map.revision == 0 {
+                return None;
+            }
+            let &(block_id, embed_index, stamped_dims) = map.embeds.get(&asset)?;
+            (map.stream_epoch, map.revision, block_id, embed_index, stamped_dims)
+        };
+
+        let max_side = match phase {
+            ImageLoadPhase::ProbeHeader => CONVERSATION_PICTURE_MAX_SIDE,
+            ImageLoadPhase::Decode { max_side } => max_side.clamp(1, CONVERSATION_PICTURE_MAX_SIDE),
+        };
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let correlation_id = self.worker.alloc_correlation_id();
+        self.register_pending_job(
+            correlation_id,
+            PendingDecodeMeta {
+                stream_epoch,
+                generation,
+                asset: asset.clone(),
+                stamped_dims,
+                max_side,
+                phase,
+                cancel: Arc::clone(&cancel),
+                outcome_tx: self.outcome_tx.clone(),
+                wake: Arc::clone(&self.wake),
+            },
+        );
+
+        let req = ConversationPictureFetchRequest {
+            node_id: self.node_id.clone(),
+            panel_id: self.panel_id.clone(),
+            stream_epoch,
+            revision,
+            block_id,
+            embed_index,
+            max_side,
+        };
+        let Some(wire_req_id) = self
+            .client
+            .request(req, correlation_id, delivery_tx, Some(Arc::clone(&self.wake)))
+        else {
+            self.rollback_pending_job(&asset, correlation_id);
+            return None;
+        };
+
+        if !self.bind_wire_request_id(&asset, correlation_id, wire_req_id) {
+            self.worker.remove_pending(correlation_id);
+            self.client.cancel(wire_req_id);
+            return None;
+        }
+
+        Some(cancel)
+    }
+
+    fn try_recv(&self) -> Option<ImageWorkerOutcome> {
+        self.cancel_dropped_jobs();
+        while let Ok(tagged) = self.outcome_rx.try_recv() {
+            if let Some(outcome) = self.accept_outcome(tagged) {
+                return Some(outcome);
+            }
+        }
+        None
+    }
+
+    fn flush_cancellations(&self) {
+        self.cancel_dropped_jobs();
+    }
+}
+
+fn accept_panel_outcome(
+    panel_stream_epoch: u64,
+    active_by_asset: &mut HashMap<AssetRef, ActiveRemoteJob>,
+    tagged: TaggedOutcome,
+) -> Option<ImageWorkerOutcome> {
+    if tagged.stream_epoch != panel_stream_epoch {
+        return None;
+    }
+    let matches_current = active_by_asset
+        .get(&tagged.outcome.asset)
+        .is_some_and(|job| job.correlation_id == tagged.correlation_id && !job.cancel.load(Ordering::Acquire));
+    if !matches_current {
+        return None;
+    }
+    active_by_asset.remove(&tagged.outcome.asset);
+    Some(tagged.outcome)
+}
+
+fn decode_loop(
+    delivery_rx: &Receiver<ConversationPictureDelivery>,
+    pending: &Mutex<HashMap<u64, PendingDecodeMeta>>,
+    stop: &AtomicBool,
+) {
+    while let Ok(delivery) = delivery_rx.recv() {
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
+        let Some(meta) = pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&delivery.correlation_id)
+        else {
+            continue;
+        };
+        if meta.cancel.load(Ordering::Acquire) {
+            continue;
+        }
+
+        let result = decode_delivery(&meta, delivery.result);
+        if meta.cancel.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
+            continue;
+        }
+        let _ = meta.outcome_tx.send(TaggedOutcome {
+            correlation_id: delivery.correlation_id,
+            stream_epoch: meta.stream_epoch,
+            outcome: ImageWorkerOutcome {
+                generation: meta.generation,
+                asset: meta.asset,
+                result,
+            },
+        });
+        (meta.wake)();
+    }
+}
+
+fn decode_delivery(
+    meta: &PendingDecodeMeta,
+    delivery: ConversationPictureResult,
+) -> Result<ImageWorkerPayload, ImageLoadFailure> {
+    match delivery {
+        ConversationPictureResult::Ready {
+            original_size,
+            total_bytes,
+            bytes,
+            ..
+        } => {
+            let Some(wire_orig) = valid_picture_dims(original_size[0], original_size[1]) else {
+                return Err(ImageLoadFailure::DecodeError);
+            };
+            // Stamped size rule: when the document carries a valid stamp, pin `file_size` to
+            // the stamp so the box never jumps when bytes arrive. When unstamped `(0, 0)`,
+            // adopt the validated wire `original_size`.
+            let file_size = meta.stamped_dims.unwrap_or(wire_orig);
+            match decode_preview(&bytes, meta.max_side) {
+                Ok(mut preview) => {
+                    preview.file_size = file_size;
+                    match meta.phase {
+                        ImageLoadPhase::ProbeHeader => Ok(ImageWorkerPayload::Header {
+                            file_size,
+                            byte_len: u64::from(total_bytes),
+                        }),
+                        ImageLoadPhase::Decode { .. } => Ok(ImageWorkerPayload::Decoded {
+                            preview,
+                            byte_len: u64::from(total_bytes),
+                        }),
+                    }
+                }
+                Err(PictureError::TooLarge) => Err(ImageLoadFailure::TooLarge),
+                Err(PictureError::Unreadable) => Err(ImageLoadFailure::DecodeError),
+            }
+        }
+        ConversationPictureResult::Failed(outcome) => Err(map_wire_outcome(outcome)),
+        ConversationPictureResult::Aborted(reason) => Err(map_abort_reason(reason)),
+    }
+}
+
+const fn map_wire_outcome(outcome: SyncConversationPictureOutcome) -> ImageLoadFailure {
+    match outcome {
+        SyncConversationPictureOutcome::NotFound => ImageLoadFailure::Missing,
+        SyncConversationPictureOutcome::TooLarge => ImageLoadFailure::TooLarge,
+        SyncConversationPictureOutcome::NotAPicture => ImageLoadFailure::DecodeError,
+        SyncConversationPictureOutcome::Busy => ImageLoadFailure::Transient,
+        SyncConversationPictureOutcome::NotAllowed
+        | SyncConversationPictureOutcome::Unspecified
+        | SyncConversationPictureOutcome::Ok => ImageLoadFailure::Refused,
+    }
+}
+
+const fn map_abort_reason(reason: ConversationPictureAbortReason) -> ImageLoadFailure {
+    match reason {
+        ConversationPictureAbortReason::Disconnected
+        | ConversationPictureAbortReason::TimedOut
+        | ConversationPictureAbortReason::PanelReset
+        | ConversationPictureAbortReason::Unsubscribed => ImageLoadFailure::Transient,
+    }
+}
+
+#[cfg(test)]
+mod tests;

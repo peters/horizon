@@ -11,20 +11,24 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 #[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use egui::{Align, Layout, PointerButton, Rect, Ui, UiBuilder, pos2};
 use horizon_conversation::{ComposerAction, ConversationDocument, ModelInfo};
-use horizon_core::conversation_assets::{ConversationImageWorker, panel_conversation_asset_roots};
+use horizon_core::conversation_assets::{
+    ConversationAssetRoots, ConversationImageWorker, panel_conversation_asset_roots,
+};
+use horizon_core::sync::{ConversationPictureClientHandle, RemoteConversationStatus, SyncSubscriber};
 use horizon_core::{
     ConversationWorker, Panel, PanelAgentState, PanelId, PanelView, RepaintHook, active_permission, active_question,
     derive_agent_state,
 };
 
 use super::super::HorizonApp;
+use super::remote_conversation_images::{RemoteConversationImageBackend, RemoteDocEmbedMap};
 use crate::conversation_composer::{self, ComposerProps, ComposerWidgetState};
 use crate::conversation_view::image_cache::ConversationImageCache;
 use crate::conversation_view::{ConversationAction, ConversationView, ConversationViewOptions};
@@ -54,6 +58,24 @@ pub(crate) fn default_conversation_embed_opener() -> ConversationEmbedOpener {
     })
 }
 
+struct RemotePanelBinding {
+    client: ConversationPictureClientHandle,
+    node_id: String,
+    panel_id: String,
+    stream_epoch: u64,
+    last_session_epoch: u64,
+    doc_map: Arc<Mutex<RemoteDocEmbedMap>>,
+}
+
+impl RemotePanelBinding {
+    fn matches(&self, sub: &SyncSubscriber, node_id: &str, panel_id: &str, stream_epoch: u64) -> bool {
+        self.client.same_subscriber(sub)
+            && self.node_id == node_id
+            && self.panel_id == panel_id
+            && self.stream_epoch == stream_epoch
+    }
+}
+
 /// Per-panel image texture cache and root-sync metadata.
 ///
 /// Created lazily only for panels whose active [`ConversationDocument`] contains
@@ -61,6 +83,7 @@ pub(crate) fn default_conversation_embed_opener() -> ConversationEmbedOpener {
 /// releases every uploaded GPU texture.
 pub(crate) struct PanelConversationImageCache {
     cache: ConversationImageCache,
+    remote: Option<RemotePanelBinding>,
     #[cfg(test)]
     worker_repaint_requests: Arc<AtomicU64>,
     last_doc_revision: u64,
@@ -94,6 +117,7 @@ impl PanelConversationImageCache {
         let client = worker.client(Some(hook));
         Self {
             cache: ConversationImageCache::with_shared_worker(roots, client),
+            remote: None,
             #[cfg(test)]
             worker_repaint_requests,
             last_doc_revision: doc.revision,
@@ -101,6 +125,82 @@ impl PanelConversationImageCache {
             last_launch_cwd: panel.launch_cwd.clone(),
             last_rendered_frame: frame_index,
         }
+    }
+
+    fn new_remote(
+        sub: &SyncSubscriber,
+        node_id: &str,
+        remote_panel_id: &str,
+        stream_epoch: u64,
+        doc: &ConversationDocument,
+        repaint_hook: &RepaintHook,
+        frame_index: u64,
+    ) -> Self {
+        let client = sub.conversation_picture_client();
+        let last_session_epoch = client.session_epoch();
+        let doc_map = Arc::new(Mutex::new(RemoteDocEmbedMap::from_document(stream_epoch, doc)));
+        let backend = RemoteConversationImageBackend::new(
+            client.clone(),
+            node_id.to_owned(),
+            remote_panel_id.to_owned(),
+            stream_epoch,
+            Arc::clone(&doc_map),
+            Arc::clone(repaint_hook),
+        );
+        Self {
+            cache: ConversationImageCache::with_backend(ConversationAssetRoots::default(), Box::new(backend)),
+            remote: Some(RemotePanelBinding {
+                client,
+                node_id: node_id.to_owned(),
+                panel_id: remote_panel_id.to_owned(),
+                stream_epoch,
+                last_session_epoch,
+                doc_map,
+            }),
+            #[cfg(test)]
+            worker_repaint_requests: Arc::new(AtomicU64::new(0)),
+            last_doc_revision: doc.revision,
+            last_attached_version: 0,
+            last_launch_cwd: None,
+            last_rendered_frame: frame_index,
+        }
+    }
+
+    fn matches_remote(&self, sub: &SyncSubscriber, node_id: &str, remote_panel_id: &str, stream_epoch: u64) -> bool {
+        self.remote
+            .as_ref()
+            .is_some_and(|b| b.matches(sub, node_id, remote_panel_id, stream_epoch))
+    }
+
+    fn sync_remote_doc_if_changed(&mut self, stream_epoch: u64, doc: &ConversationDocument) {
+        let Some(binding) = &mut self.remote else {
+            return;
+        };
+        let session_epoch = binding.client.session_epoch();
+        if session_epoch != binding.last_session_epoch {
+            binding.last_session_epoch = session_epoch;
+            if binding.client.is_supported() {
+                self.cache.wake_transient_retries();
+            }
+        }
+        if self.last_doc_revision == doc.revision {
+            return;
+        }
+        self.last_doc_revision = doc.revision;
+        let next_map = RemoteDocEmbedMap::from_document(stream_epoch, doc);
+        let changed_stamps = {
+            let mut guard = binding.doc_map.lock().unwrap_or_else(PoisonError::into_inner);
+            let diff = guard.diff_stamps(&next_map);
+            *guard = next_map;
+            diff
+        };
+        for (asset, new_dims) in changed_stamps {
+            self.cache.invalidate_asset(&asset, new_dims);
+        }
+    }
+
+    const fn is_remote(&self) -> bool {
+        self.remote.is_some()
     }
 
     fn sync_roots_if_changed(&mut self, panel: &Panel, doc: &ConversationDocument) {
@@ -239,19 +339,31 @@ pub(super) fn show_conversation_body(
     embed_opener: &ConversationEmbedOpener,
     repaint_hook: &RepaintHook,
     frame_index: u64,
+    remote_sync: Option<(&SyncSubscriber, &str, &str)>,
     terminal_scrollbar_bottom_clearance: f32,
     terminal_resize_locked: bool,
     keyboard: TerminalKeyboardContext<'_>,
 ) -> ConversationBodyOutcome {
-    panel
-        .conversation_mut()
-        .set_repaint_hook(Some(Arc::clone(repaint_hook)));
-    panel.update_conversation(worker, true, true);
-    if let Some(delay) = panel.conversation().next_rebuild_delay(Instant::now()) {
-        ui.ctx().request_repaint_after(delay);
-    }
+    let remote_doc_and_epoch = if let Some((sub, node_id, remote_panel_id)) = remote_sync
+        && sub.hub_supports_conversation()
+    {
+        sub.remote_conversation(node_id, remote_panel_id)
+            .and_then(|snap| match snap.status {
+                RemoteConversationStatus::Document(doc) => Some((doc, snap.stream_epoch)),
+                RemoteConversationStatus::Fallback(_) | RemoteConversationStatus::Loading => None,
+            })
+    } else {
+        panel
+            .conversation_mut()
+            .set_repaint_hook(Some(Arc::clone(repaint_hook)));
+        panel.update_conversation(worker, true, true);
+        if let Some(delay) = panel.conversation().next_rebuild_delay(Instant::now()) {
+            ui.ctx().request_repaint_after(delay);
+        }
+        panel.conversation().current().map(|doc| (doc, 0))
+    };
 
-    let Some(doc) = panel.conversation().current() else {
+    let Some((doc, remote_stream_epoch)) = remote_doc_and_epoch else {
         if composer.has_focus(ui.ctx()) {
             composer.release_focus(ui.ctx());
         }
@@ -300,12 +412,47 @@ pub(super) fn show_conversation_body(
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
                 if conversation_view.document_has_embeds(&doc) {
-                    let img_state = image_caches.entry(panel.id).or_insert_with(|| {
-                        PanelConversationImageCache::new(panel, &doc, image_worker, repaint_hook, frame_index)
-                    });
-                    img_state.sync_roots_if_changed(panel, &doc);
-                    img_state.last_rendered_frame = frame_index;
-                    conversation_view.show_with_embed_painter(ui, &doc, conv_options, &mut img_state.cache)
+                    if let Some((sub, node_id, remote_panel_id)) = remote_sync {
+                        if sub.hub_supports_conversation_pictures() && remote_stream_epoch > 0 {
+                            if image_caches
+                                .get(&panel.id)
+                                .is_some_and(|c| !c.matches_remote(sub, node_id, remote_panel_id, remote_stream_epoch))
+                            {
+                                image_caches.remove(&panel.id);
+                            }
+                            let img_state = image_caches.entry(panel.id).or_insert_with(|| {
+                                PanelConversationImageCache::new_remote(
+                                    sub,
+                                    node_id,
+                                    remote_panel_id,
+                                    remote_stream_epoch,
+                                    &doc,
+                                    repaint_hook,
+                                    frame_index,
+                                )
+                            });
+                            img_state.sync_remote_doc_if_changed(remote_stream_epoch, &doc);
+                            img_state.last_rendered_frame = frame_index;
+                            conversation_view.show_with_embed_painter(ui, &doc, conv_options, &mut img_state.cache)
+                        } else {
+                            // Older peer without `conversation-pictures-v1`: keep the tile.
+                            image_caches.remove(&panel.id);
+                            conversation_view.show(ui, &doc, conv_options)
+                        }
+                    } else {
+                        if image_caches
+                            .get(&panel.id)
+                            .is_some_and(PanelConversationImageCache::is_remote)
+                        {
+                            image_caches.remove(&panel.id);
+                        }
+                        let img_state = image_caches.entry(panel.id).or_insert_with(|| {
+                            PanelConversationImageCache::new(panel, &doc, image_worker, repaint_hook, frame_index)
+                        });
+                        img_state.sync_roots_if_changed(panel, &doc);
+                        img_state.last_rendered_frame = frame_index;
+                        conversation_view.show_with_embed_painter(ui, &doc, conv_options, &mut img_state.cache)
+                    }
                 } else {
                     image_caches.remove(&panel.id);
                     conversation_view.show(ui, &doc, conv_options)
@@ -320,11 +467,13 @@ pub(super) fn show_conversation_body(
                 ConversationAction::LinkClicked(url) => open_terminal_target(ui.ctx(), panel, &url),
                 ConversationAction::CopyCode { text, .. } => ui.ctx().copy_text(text),
                 ConversationAction::EmbedOpenRequested { asset, .. } => {
-                    let roots = image_caches.get(&panel.id).map_or_else(
-                        || panel_conversation_asset_roots(panel, &doc),
-                        |s| s.cache.roots().clone(),
-                    );
-                    let _ = image_worker.open_asset(asset, roots, Arc::clone(embed_opener));
+                    if remote_sync.is_none() {
+                        let roots = image_caches.get(&panel.id).map_or_else(
+                            || panel_conversation_asset_roots(panel, &doc),
+                            |s| s.cache.roots().clone(),
+                        );
+                        let _ = image_worker.open_asset(asset, roots, Arc::clone(embed_opener));
+                    }
                 }
                 ConversationAction::ToolRunToggled { .. } | ConversationAction::QuestionOptionChosen { .. } => {}
             }

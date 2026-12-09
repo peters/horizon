@@ -206,6 +206,8 @@ pub enum ImageLoadFailure {
     Refused,
     TooLarge,
     DecodeError,
+    /// Temporary transport or peer-busy failure; keep any reserved box and retry.
+    Transient,
 }
 
 impl ImageLoadFailure {
@@ -223,6 +225,7 @@ impl ImageLoadFailure {
             Self::Refused => "File refused",
             Self::TooLarge => "Image too large",
             Self::DecodeError => "Could not decode image",
+            Self::Transient => "Loading image…",
         }
     }
 }

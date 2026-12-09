@@ -1,0 +1,409 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc;
+
+use horizon_sync_protocol::{
+    CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_PICTURES_V1, CAPABILITY_CONVERSATION_V1,
+};
+use proptest::prelude::*;
+
+use super::*;
+
+fn full_caps() -> Vec<String> {
+    vec![
+        CAPABILITY_CONVERSATION_V1.to_owned(),
+        CAPABILITY_CONVERSATION_EPOCH_V1.to_owned(),
+        CAPABILITY_CONVERSATION_PICTURES_V1.to_owned(),
+    ]
+}
+
+fn sample_req(panel_id: &str, stream_epoch: u64, revision: u64) -> ConversationPictureFetchRequest {
+    ConversationPictureFetchRequest {
+        node_id: "node-1".to_owned(),
+        panel_id: panel_id.to_owned(),
+        stream_epoch,
+        revision,
+        block_id: 1,
+        embed_index: 0,
+        max_side: 800,
+    }
+}
+
+fn ok_chunk(
+    req_id: u64,
+    panel_id: &str,
+    seq: u32,
+    last: bool,
+    total_bytes: u32,
+    data: Vec<u8>,
+) -> ConversationPictureChunk {
+    ConversationPictureChunk {
+        node_id: "node-1".to_owned(),
+        panel_id: panel_id.to_owned(),
+        request_id: req_id,
+        subscriber_id: 0,
+        seq,
+        last,
+        total_bytes,
+        original_width: 800,
+        original_height: 600,
+        encoded_width: 400,
+        encoded_height: 300,
+        format: ConversationPictureFormat::Png as i32,
+        outcome: ConversationPictureOutcome::Ok as i32,
+        data,
+    }
+}
+
+#[test]
+fn late_duplicate_and_wrong_panel_chunks_are_dropped() {
+    let now = Instant::now();
+    let mut st = ConversationPictureSubState::default();
+    st.connected(true, &full_caps());
+
+    let (tx, rx) = mpsc::channel();
+    let req_id = st
+        .request(sample_req("p1", 1, 1), 101, tx, None, now)
+        .expect("accepted");
+    let _ = st.take_outbound();
+
+    // Wrong node_id and wrong panel_id chunks must be ignored while keeping request in flight.
+    let mut wrong_node = ok_chunk(req_id, "p1", 0, true, 4, vec![1, 2, 3, 4]);
+    wrong_node.node_id = "node-other".to_owned();
+    st.apply_chunk(&wrong_node);
+    assert!(rx.try_recv().is_err());
+
+    let wrong_panel = ok_chunk(req_id, "p2", 0, true, 4, vec![1, 2, 3, 4]);
+    st.apply_chunk(&wrong_panel);
+    assert!(rx.try_recv().is_err());
+
+    // Valid completion delivers once.
+    let valid = ok_chunk(req_id, "p1", 0, true, 4, vec![1, 2, 3, 4]);
+    st.apply_chunk(&valid);
+    let delivery = rx.try_recv().expect("delivered");
+    assert_eq!(delivery.request_id, req_id);
+    assert_eq!(delivery.correlation_id, 101);
+    assert!(matches!(delivery.result, ConversationPictureResult::Ready { .. }));
+
+    // Duplicate terminal chunk is silently dropped.
+    st.apply_chunk(&valid);
+    assert!(rx.try_recv().is_err());
+
+    // Cancelled request drops late chunk.
+    let (tx2, rx2) = mpsc::channel();
+    let req2 = st
+        .request(sample_req("p1", 1, 2), 102, tx2, None, now)
+        .expect("accepted");
+    assert!(st.cancel(req2));
+    st.apply_chunk(&ok_chunk(req2, "p1", 0, true, 4, vec![9, 9, 9, 9]));
+    assert!(rx2.try_recv().is_err());
+}
+
+fn assert_malformed_case(
+    st: &mut ConversationPictureSubState,
+    now: Instant,
+    label: &str,
+    make_chunks: impl FnOnce(u64) -> Vec<ConversationPictureChunk>,
+) {
+    let (tx, rx) = mpsc::channel();
+    let req_id = st.request(sample_req("p1", 1, 1), 1, tx, None, now).expect("accepted");
+    let _ = st.take_outbound();
+    for chunk in make_chunks(req_id) {
+        st.apply_chunk(&chunk);
+    }
+    let delivery = rx
+        .try_recv()
+        .unwrap_or_else(|e| panic!("{label}: expected failure, got {e}"));
+    assert_eq!(
+        delivery.result,
+        ConversationPictureResult::Failed(ConversationPictureOutcome::NotAPicture),
+        "{label}"
+    );
+    let cancels = st.take_outbound();
+    assert!(
+        cancels.iter().any(|p| matches!(
+            p,
+            EnvelopePayload::ConversationPictureCancel(c) if c.request_id == req_id
+        )),
+        "{label}: expected cancel frame"
+    );
+}
+
+#[test]
+fn malformed_untrusted_chunks_abort_and_send_cancel() {
+    let now = Instant::now();
+    let mut st = ConversationPictureSubState::default();
+    st.connected(true, &full_caps());
+
+    assert_malformed_case(&mut st, now, "zero original_width", |id| {
+        let mut c = ok_chunk(id, "p1", 0, true, 4, vec![1; 4]);
+        c.original_width = 0;
+        vec![c]
+    });
+    assert_malformed_case(&mut st, now, "oversized original_width", |id| {
+        let mut c = ok_chunk(id, "p1", 0, true, 4, vec![1; 4]);
+        c.original_width = CONVERSATION_PICTURE_MAX_ORIGINAL_SIDE + 1;
+        vec![c]
+    });
+    assert_malformed_case(&mut st, now, "oversized original_pixels", |id| {
+        let mut c = ok_chunk(id, "p1", 0, true, 4, vec![1; 4]);
+        c.original_width = 10_000;
+        c.original_height = 10_000;
+        vec![c]
+    });
+    assert_malformed_case(&mut st, now, "oversized encoded_width", |id| {
+        let mut c = ok_chunk(id, "p1", 0, true, 4, vec![1; 4]);
+        c.encoded_width = CONVERSATION_PICTURE_MAX_SIDE + 1;
+        vec![c]
+    });
+    assert_malformed_case(&mut st, now, "unspecified format", |id| {
+        let mut c = ok_chunk(id, "p1", 0, true, 4, vec![1; 4]);
+        c.format = ConversationPictureFormat::Unspecified as i32;
+        vec![c]
+    });
+    assert_malformed_case(&mut st, now, "out of order seq", |id| {
+        vec![ok_chunk(id, "p1", 1, true, 4, vec![1; 4])]
+    });
+    assert_malformed_case(&mut st, now, "zero total_bytes", |id| {
+        vec![ok_chunk(id, "p1", 0, true, 0, Vec::new())]
+    });
+    assert_malformed_case(&mut st, now, "oversized total_bytes", |id| {
+        vec![ok_chunk(
+            id,
+            "p1",
+            0,
+            false,
+            u32::try_from(CONVERSATION_PICTURE_MAX_BYTES + 1).expect("u32"),
+            vec![1; 4],
+        )]
+    });
+    assert_malformed_case(&mut st, now, "empty non-last chunk", |id| {
+        vec![ok_chunk(id, "p1", 0, false, 4, Vec::new())]
+    });
+    assert_malformed_case(&mut st, now, "non-last reaches total_bytes", |id| {
+        vec![ok_chunk(id, "p1", 0, false, 4, vec![1; 4])]
+    });
+    assert_malformed_case(&mut st, now, "last shorter than total_bytes", |id| {
+        vec![ok_chunk(id, "p1", 0, true, 8, vec![1; 4])]
+    });
+    assert_malformed_case(&mut st, now, "header mismatch on chunk 1", |id| {
+        let c0 = ok_chunk(id, "p1", 0, false, 8, vec![1; 4]);
+        let mut c1 = ok_chunk(id, "p1", 1, true, 8, vec![2; 4]);
+        c1.original_width = 999;
+        vec![c0, c1]
+    });
+}
+
+#[test]
+fn in_flight_cap_matches_protocol_limit_and_frees_slots() {
+    let now = Instant::now();
+    let mut st = ConversationPictureSubState::default();
+    st.connected(true, &full_caps());
+
+    let mut ids = Vec::new();
+    for i in 0..CONVERSATION_PICTURE_MAX_IN_FLIGHT_PER_DEVICE {
+        let (tx, _rx) = mpsc::channel();
+        let id = st
+            .request(sample_req("p1", 1, (i + 1) as u64), i as u64, tx, None, now)
+            .expect("within cap");
+        ids.push(id);
+    }
+    let (tx_extra, _rx_extra) = mpsc::channel();
+    assert!(
+        st.request(sample_req("p1", 1, 99), 99, tx_extra, None, now).is_none(),
+        "request above cap must be rejected without mutating state"
+    );
+
+    assert!(st.cancel(ids[0]));
+    let (tx_after, _rx_after) = mpsc::channel();
+    assert!(
+        st.request(sample_req("p1", 1, 100), 100, tx_after, None, now).is_some(),
+        "cancelling frees a slot"
+    );
+}
+
+#[test]
+fn panel_unsubscribe_epoch_change_fallback_disconnect_and_timeout_abort_cleanly() {
+    let t0 = Instant::now();
+    let mut st = ConversationPictureSubState::default();
+    st.connected(true, &full_caps());
+    let ep1 = st.session_epoch();
+
+    // Epoch change cancels only old-epoch requests for that panel.
+    let (tx_old, rx_old) = mpsc::channel();
+    let (tx_new, rx_new) = mpsc::channel();
+    let (tx_other, rx_other) = mpsc::channel();
+    let id_old = st.request(sample_req("p1", 10, 1), 1, tx_old, None, t0).expect("req");
+    let id_new = st.request(sample_req("p1", 11, 1), 2, tx_new, None, t0).expect("req");
+    let id_other = st.request(sample_req("p2", 10, 1), 3, tx_other, None, t0).expect("req");
+    let _ = st.take_outbound();
+
+    st.on_panel_epoch_changed("node-1", "p1", 11);
+    assert_eq!(
+        rx_old.try_recv().expect("aborted").result,
+        ConversationPictureResult::Aborted(ConversationPictureAbortReason::PanelReset)
+    );
+    assert!(rx_new.try_recv().is_err());
+    assert!(rx_other.try_recv().is_err());
+    let out = st.take_outbound();
+    assert!(out.iter().any(|p| matches!(
+        p,
+        EnvelopePayload::ConversationPictureCancel(c) if c.request_id == id_old
+    )));
+
+    // Unsubscribe aborts p2 only.
+    st.on_panel_unsubscribed("node-1", "p2");
+    assert_eq!(
+        rx_other.try_recv().expect("aborted").result,
+        ConversationPictureResult::Aborted(ConversationPictureAbortReason::Unsubscribed)
+    );
+    let _ = st.take_outbound();
+
+    // Timeout aborts id_new after CONVERSATION_PICTURE_REQUEST_TIMEOUT.
+    assert_eq!(st.next_timeout_wait(t0), Some(CONVERSATION_PICTURE_REQUEST_TIMEOUT));
+    let t1 = t0 + CONVERSATION_PICTURE_REQUEST_TIMEOUT;
+    assert!(st.has_pending_work(t1));
+    st.expire_timed_out(t1);
+    assert_eq!(
+        rx_new.try_recv().expect("timed out").result,
+        ConversationPictureResult::Aborted(ConversationPictureAbortReason::TimedOut)
+    );
+    let out = st.take_outbound();
+    assert!(out.iter().any(|p| matches!(
+        p,
+        EnvelopePayload::ConversationPictureCancel(c) if c.request_id == id_new
+    )));
+
+    // Fallback aborts panel requests.
+    let (tx_fb, rx_fb) = mpsc::channel();
+    let _id_fb = st.request(sample_req("p1", 12, 1), 4, tx_fb, None, t1).expect("req");
+    st.on_panel_fallback("node-1", "p1");
+    assert_eq!(
+        rx_fb.try_recv().expect("fallback").result,
+        ConversationPictureResult::Aborted(ConversationPictureAbortReason::PanelReset)
+    );
+
+    // Disconnect bumps session_epoch and aborts all remaining requests.
+    let (tx_dc, rx_dc) = mpsc::channel();
+    let _id_dc = st.request(sample_req("p1", 12, 2), 5, tx_dc, None, t1).expect("req");
+    st.disconnected();
+    assert!(st.session_epoch() > ep1);
+    assert_eq!(
+        rx_dc.try_recv().expect("disconnected").result,
+        ConversationPictureResult::Aborted(ConversationPictureAbortReason::Disconnected)
+    );
+    let _ = (id_other,);
+}
+
+#[derive(Clone, Debug)]
+enum ModelOp {
+    Request { panel: u8, epoch: u8 },
+    Chunk { req_slot: u8, bad: bool, last: bool },
+    ErrorOutcome { req_slot: u8, busy: bool },
+    Cancel { req_slot: u8 },
+    EpochChange { panel: u8, new_epoch: u8 },
+    Unsubscribe { panel: u8 },
+    AdvanceTime { secs: u8 },
+    Reconnect,
+}
+
+fn arb_op() -> impl Strategy<Value = ModelOp> {
+    prop_oneof![
+        (0u8..3, 1u8..4).prop_map(|(panel, epoch)| ModelOp::Request { panel, epoch }),
+        (0u8..8, any::<bool>(), any::<bool>()).prop_map(|(req_slot, bad, last)| ModelOp::Chunk { req_slot, bad, last }),
+        (0u8..8, any::<bool>()).prop_map(|(req_slot, busy)| ModelOp::ErrorOutcome { req_slot, busy }),
+        (0u8..8).prop_map(|req_slot| ModelOp::Cancel { req_slot }),
+        (0u8..3, 1u8..4).prop_map(|(panel, new_epoch)| ModelOp::EpochChange { panel, new_epoch }),
+        (0u8..3).prop_map(|panel| ModelOp::Unsubscribe { panel }),
+        (0u8..25).prop_map(|secs| ModelOp::AdvanceTime { secs }),
+        Just(ModelOp::Reconnect),
+    ]
+}
+
+proptest! {
+    #[test]
+    fn model_property_in_flight_bounds_and_single_delivery_per_request(
+        ops in prop::collection::vec(arb_op(), 1..80)
+    ) {
+        let mut now = Instant::now();
+        let mut st = ConversationPictureSubState::default();
+        st.connected(true, &full_caps());
+
+        let (tx, rx) = mpsc::channel();
+        let mut known_ids: Vec<(u64, String)> = Vec::new();
+        let mut expected_corr: HashMap<u64, u64> = HashMap::new();
+        let mut delivered: HashSet<u64> = HashSet::new();
+        let mut next_corr = 1u64;
+
+        for op in ops {
+            match op {
+                ModelOp::Request { panel, epoch } => {
+                    let panel_id = format!("p{panel}");
+                    let corr = next_corr;
+                    next_corr += 1;
+                    if let Some(id) = st.request(sample_req(&panel_id, u64::from(epoch), 1), corr, tx.clone(), None, now) {
+                        known_ids.push((id, panel_id));
+                        expected_corr.insert(id, corr);
+                    }
+                }
+                ModelOp::Chunk { req_slot, bad, last } => {
+                    if !known_ids.is_empty() {
+                        let (id, panel_id) = known_ids[usize::from(req_slot) % known_ids.len()].clone();
+                        let mut c = ok_chunk(id, &panel_id, 0, last, 4, vec![7; 4]);
+                        if bad {
+                            c.original_width = 0;
+                        }
+                        st.apply_chunk(&c);
+                    }
+                }
+                ModelOp::ErrorOutcome { req_slot, busy } => {
+                    if !known_ids.is_empty() {
+                        let (id, panel_id) = known_ids[usize::from(req_slot) % known_ids.len()].clone();
+                        let mut c = ok_chunk(id, &panel_id, 0, true, 0, Vec::new());
+                        c.outcome = if busy {
+                            ConversationPictureOutcome::Busy as i32
+                        } else {
+                            ConversationPictureOutcome::NotFound as i32
+                        };
+                        st.apply_chunk(&c);
+                    }
+                }
+                ModelOp::Cancel { req_slot } => {
+                    if !known_ids.is_empty() {
+                        let (id, _) = known_ids[usize::from(req_slot) % known_ids.len()];
+                        let _ = st.cancel(id);
+                    }
+                }
+                ModelOp::EpochChange { panel, new_epoch } => {
+                    st.on_panel_epoch_changed("node-1", &format!("p{panel}"), u64::from(new_epoch));
+                }
+                ModelOp::Unsubscribe { panel } => {
+                    st.on_panel_unsubscribed("node-1", &format!("p{panel}"));
+                }
+                ModelOp::AdvanceTime { secs } => {
+                    now += Duration::from_secs(u64::from(secs));
+                    st.expire_timed_out(now);
+                }
+                ModelOp::Reconnect => {
+                    st.disconnected();
+                    st.connected(true, &full_caps());
+                }
+            }
+
+            prop_assert!(st.in_flight.len() <= CONVERSATION_PICTURE_MAX_IN_FLIGHT_PER_DEVICE);
+            prop_assert!(st.outbound.len() <= MAX_OUTBOUND_PICTURE_FRAMES);
+            let _ = st.take_outbound();
+
+            while let Ok(delivery) = rx.try_recv() {
+                prop_assert!(
+                    delivered.insert(delivery.request_id),
+                    "request {} delivered more than once",
+                    delivery.request_id
+                );
+                prop_assert_eq!(
+                    expected_corr.get(&delivery.request_id).copied(),
+                    Some(delivery.correlation_id)
+                );
+            }
+        }
+    }
+}

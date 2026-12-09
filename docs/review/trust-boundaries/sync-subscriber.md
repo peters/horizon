@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
@@ -931,3 +931,60 @@ enabled.
   `ConversationFallbackReason::Unavailable` and shows the terminal mirror; any
   synchronized `ConversationDocument` held by `RemoteConversationState` always
   has `permission_prompt = None`.
+
+## Conversation picture receiver (`conversation-pictures-v1`)
+
+`crates/horizon-core/src/sync/subscriber/conversation_pictures.rs` and
+`crates/horizon-ui/src/app/panels/remote_conversation_images.rs` request,
+reassemble, and decode conversation picture bytes on an away desktop when
+`features.conversation_view` is enabled and `Welcome.capabilities` includes
+`conversation-v1`, `conversation-epoch-v1`, and `conversation-pictures-v1`
+(`SYNC-146`).
+
+- **Untrusted input.** Every `ConversationPictureChunk` from the hub or home
+  (its `request_id`, `(node_id, panel_id)`, `seq`, `last`, `total_bytes`,
+  `original_width`, `original_height`, `encoded_width`, `encoded_height`,
+  `format`, `outcome`, and `data`) and every `Embed.width` and `Embed.height`
+  stamp in a remote `ConversationDocument` is untrusted input.
+- **Stated limits and bounded assembly.** `ConversationPictureSubState` bounds
+  in-flight wire requests to `CONVERSATION_PICTURE_MAX_IN_FLIGHT_PER_DEVICE`
+  (`4`, bounding chunk assembly RAM to `6 MiB`), outbound picture frames to
+  `MAX_OUTBOUND_PICTURE_FRAMES` (`64`), and per-request wait time to
+  `CONVERSATION_PICTURE_REQUEST_TIMEOUT` (`20 s`). `apply_chunk` is the single
+  wire acceptor: it drops unknown, duplicate, late, or wrong-panel chunks and
+  validates `seq < CONVERSATION_PICTURE_MAX_CHUNKS` (`6`),
+  `data.len() <= CONVERSATION_PICTURE_CHUNK_BYTES` (`262_144`),
+  `1..=CONVERSATION_PICTURE_MAX_BYTES` (`1_572_864`), `format` in
+  `{Png, Jpeg}`, `original_size` within `1..=16_384` per side and `<= 64M`
+  pixels, `encoded_size` within `1..=1_600` per side, header consistency across
+  chunks, and `last` versus `total_bytes` progress before copying bytes,
+  aborting malformed streams with `ConversationPictureCancel`.
+- **Off-UI-thread decode, single panel acceptor, and zero local file access.**
+  Completed bytes decode on one shared lazy background thread
+  (`away-convo-pic-decode`) through `horizon_core::picture::decode_preview`
+  (`MAX_PICTURE_SIDE = 16_384`, `MAX_PICTURE_PIXELS = 64M`,
+  `MAX_DECODE_BYTES = 768 MiB`), never write to SQLite or disk, and never open
+  a local file on click. `PanelConversationImageCache` binds one
+  `RemoteConversationImageBackend` to `(subscriber, node_id, panel_id,
+  stream_epoch)` and recreates it on any binding mismatch;
+  `accept_panel_outcome` drops outcomes from any older `stream_epoch`,
+  superseded `correlation_id`, or cancelled job. GPU textures stay within
+  `ConversationImageCache` caps (`64 MiB`, `128` textures, `512` entries, `2`
+  uploads per frame).
+- **Stamped size rule, transient retry, capability fallback, and cancellation.**
+  A validated stamp reserves the box from `embed.width` and `embed.height` and
+  pins `PreviewPicture::file_size` to that stamp so bytes arriving never jump
+  layout; unstamped `(0, 0)` embeds use the default placeholder height until
+  validated bytes arrive; a changed stamp in a later revision invalidates and
+  re-fetches that asset. Transient errors (`Busy`, disconnect, timeout) keep
+  the reserved box and retry with bounded backoff and immediate reconnect
+  wakeup. When `conversation-pictures-v1` is absent, the away device sends zero
+  picture requests and keeps the tile. Scrolling off-screen, closing a panel,
+  switching to Terminal view, unsubscribing, changing `stream_epoch`, or
+  disconnecting cancels in-flight requests (`ConversationPictureCancel`) and
+  releases GPU textures.
+- **Not guaranteed.** Within the protocol bounds, the home controls which
+  stamped dimensions and decoded pixels it sends for an embed; a hostile home
+  can send an unhelpful picture or change stamps across revisions, and the away
+  device relies on the safe Rust decoder crates within the stated pixel and
+  memory limits.

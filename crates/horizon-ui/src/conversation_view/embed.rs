@@ -29,6 +29,7 @@ pub const fn embed_failure_label(failure: ImageLoadFailure) -> &'static str {
         ImageLoadFailure::Missing | ImageLoadFailure::Refused => "Image unavailable",
         ImageLoadFailure::TooLarge => "Image too large",
         ImageLoadFailure::DecodeError => "Could not decode image",
+        ImageLoadFailure::Transient => "Loading image…",
     }
 }
 
