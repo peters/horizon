@@ -27,6 +27,7 @@ mod panel_upload;
 mod panel_upload_client;
 mod predict;
 mod publisher;
+mod repo_clone_node;
 mod subscriber;
 mod ws_poll;
 
@@ -109,6 +110,7 @@ pub use self::predict::{
     EchoPredictor, MAX_PREDICTIONS_PER_PANEL, PREDICT_EXPIRY_P95_MULTIPLIER, PREDICT_LATENCY_THRESHOLD,
     PREDICT_MIN_EXPIRY, PredictGridState, PredictMode, PredictedChar, prediction_expiry, should_show_predictions,
 };
+pub use self::repo_clone_node::{DEFAULT_REPO_CLONE_PROBE_TIMEOUT, DEFAULT_REPO_LIST_TTL, RepoCloneNodeConfig};
 pub use self::subscriber::{
     DEAD_LINK_PROBE_RTT_MULTIPLIER, DEAD_LINK_REASON_MESSAGE, DeadLinkReason, MAX_ACK_PROBE_AFTER, MIN_ACK_PROBE_AFTER,
     SimulatedLinkRequest, SimulatedLinkStatus, SyncSubscriber,
@@ -284,6 +286,8 @@ pub struct SyncPublisherConfig {
     pub panel_file_policy: Option<PanelFilePolicy>,
     /// Optional override for the home folder root used by folder listing (defaults to the OS user home folder).
     pub folder_list_home_dir: Option<PathBuf>,
+    /// Optional overrides for the home-side `repo-clone-v1` service (defaults to OS home dir and `PATH` tools).
+    pub repo_clone_node: Option<RepoCloneNodeConfig>,
     /// Read the model catalogs of the local coding agents and publish them (a home sets this).
     pub read_agent_models: bool,
     /// Home-side VNC device mirroring codec, FPS, height, and CPU budget settings.
@@ -324,6 +328,7 @@ impl SyncPublisherConfig {
             allow_panel_file_fetch: false,
             panel_file_policy: None,
             folder_list_home_dir: None,
+            repo_clone_node: None,
             read_agent_models: false,
             device_mirror: DeviceMirrorConfig::default(),
             horizon_root: None,
