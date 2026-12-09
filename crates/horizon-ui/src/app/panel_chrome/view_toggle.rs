@@ -25,6 +25,9 @@ const GLOW_PEAK_ALPHA: f32 = 0.20;
 
 const CONVERSATION_LABEL: &str = "Conversation";
 const TERMINAL_LABEL: &str = "Terminal";
+const FALLBACK_REASON_GAP: f32 = 10.0;
+const FALLBACK_REASON_FONT_SIZE: f32 = 11.5;
+const FALLBACK_REASON_MIN_WIDTH: f32 = 24.0;
 
 /// Cached measured widths for the two static tab labels, invalidated when the
 /// theme or display scale changes. Galleys are shaped via
@@ -111,6 +114,54 @@ pub(in crate::app) struct ViewToggleChrome {
     pub conv_hovered: bool,
     pub term_hovered: bool,
     pub accent: Color32,
+    pub reason_max_x: f32,
+}
+
+/// Whether an automatic fallback is currently showing the terminal while the
+/// panel's chosen view remains [`PanelView::Conversation`].
+#[must_use]
+pub(in crate::app) const fn is_fallback_active(active_view: PanelView, fallback: Option<ConversationFallback>) -> bool {
+    matches!(active_view, PanelView::Conversation)
+        && matches!(
+            fallback,
+            Some(
+                ConversationFallback::AlternateScreen
+                    | ConversationFallback::NoConversationForm
+                    | ConversationFallback::NotBuiltYet
+            )
+        )
+}
+
+/// View currently displayed in the panel body (always [`PanelView::Terminal`]
+/// during an automatic fallback so the active tab tells the truth).
+#[must_use]
+pub(in crate::app) const fn displayed_view(
+    active_view: PanelView,
+    fallback: Option<ConversationFallback>,
+) -> PanelView {
+    if is_fallback_active(active_view, fallback) {
+        PanelView::Terminal
+    } else {
+        active_view
+    }
+}
+
+/// Concise inline reason painted beside the `Terminal` tab during an automatic
+/// fallback so the user sees both which view is shown and why.
+#[must_use]
+pub(in crate::app) const fn fallback_inline_reason(
+    active_view: PanelView,
+    fallback: Option<ConversationFallback>,
+) -> Option<&'static str> {
+    if !matches!(active_view, PanelView::Conversation) {
+        return None;
+    }
+    match fallback {
+        Some(ConversationFallback::AlternateScreen) => Some("· Full-screen app"),
+        Some(ConversationFallback::NoConversationForm) => Some("· No conversation yet"),
+        Some(ConversationFallback::NotBuiltYet) => Some("· Starting…"),
+        Some(ConversationFallback::NotAnAgent) | None => None,
+    }
 }
 
 /// Compute the view tab rectangles inside `head.row2`, or `None` when the head
@@ -149,16 +200,13 @@ pub(in crate::app) fn layout_view_toggle(
 }
 
 /// Paint the row-2 `Conversation` and `Terminal` tabs, the 2 px accent segment
-/// on the hairline, and the 15 px soft glow mesh under it.
+/// on the hairline, the 15 px soft glow mesh under it, and any active automatic
+/// fallback reason.
 #[profiling::function]
 pub(in crate::app) fn paint_view_toggle(painter: &Painter, rects: ViewToggleRects, state: ViewToggleChrome) {
-    let fallback_active = state.active_view == PanelView::Conversation
-        && matches!(
-            state.fallback,
-            Some(ConversationFallback::AlternateScreen | ConversationFallback::NoConversationForm)
-        );
-    let segment_color = if fallback_active { theme::FG_DIM() } else { state.accent };
-    let segment_rect = rects.active_segment_rect(state.active_view);
+    let shown_view = displayed_view(state.active_view, state.fallback);
+    let segment_color = state.accent;
+    let segment_rect = rects.active_segment_rect(shown_view);
     let glow_rect = Rect::from_min_max(
         pos2(segment_rect.min.x - GLOW_EXTRA_SIDE, rects.hairline_y + 1.0),
         pos2(
@@ -171,12 +219,12 @@ pub(in crate::app) fn paint_view_toggle(painter: &Painter, rects: ViewToggleRect
 
     // FG_DIM on PANEL_BG_ALT is below 4.5:1 in both themes (4.15 dark, 3.13 light),
     // so inactive tab labels use FG_SOFT (8.70 dark, 6.03 light).
-    let conv_color = if state.active_view == PanelView::Conversation || state.conv_hovered {
+    let conv_color = if shown_view == PanelView::Conversation || state.conv_hovered {
         theme::FG()
     } else {
         theme::FG_SOFT()
     };
-    let term_color = if state.active_view == PanelView::Terminal || state.term_hovered {
+    let term_color = if shown_view == PanelView::Terminal || state.term_hovered {
         theme::FG()
     } else {
         theme::FG_SOFT()
@@ -201,6 +249,31 @@ pub(in crate::app) fn paint_view_toggle(painter: &Painter, rects: ViewToggleRect
         term_galley,
         Color32::TRANSPARENT,
     );
+
+    if let Some(reason) = fallback_inline_reason(state.active_view, state.fallback) {
+        let reason_left = rects.terminal_word.max.x + FALLBACK_REASON_GAP;
+        let avail_w = state.reason_max_x - reason_left;
+        if avail_w >= FALLBACK_REASON_MIN_WIDTH {
+            let reason_galley = painter.layout_no_wrap(
+                reason.to_owned(),
+                FontId::proportional(FALLBACK_REASON_FONT_SIZE),
+                theme::FG_DIM(),
+            );
+            let clip_rect = Rect::from_min_max(
+                pos2(reason_left, rects.terminal_word.min.y),
+                pos2(state.reason_max_x, rects.terminal_word.max.y),
+            );
+            let clipped = painter.with_clip_rect(painter.clip_rect().intersect(clip_rect));
+            clipped.galley(
+                pos2(
+                    reason_left,
+                    rects.terminal_word.center().y - reason_galley.size().y * 0.5,
+                ),
+                reason_galley,
+                Color32::TRANSPARENT,
+            );
+        }
+    }
 }
 
 #[expect(
@@ -261,6 +334,7 @@ pub(in crate::app) fn show_view_toggle(
     fallback: Option<ConversationFallback>,
     shortcut: Option<ShortcutBinding>,
     accent: Color32,
+    reason_max_x: f32,
     interactive: bool,
 ) -> Option<PanelView> {
     let sense = if interactive {
@@ -304,6 +378,7 @@ pub(in crate::app) fn show_view_toggle(
             conv_hovered,
             term_hovered,
             accent,
+            reason_max_x,
         },
     );
     clicked
@@ -326,9 +401,23 @@ pub(in crate::app) fn segment_tooltip(
             Some(ConversationFallback::NoConversationForm) => {
                 format!("Conversation view{key_suffix}. Showing terminal because no conversation was found.")
             }
+            Some(ConversationFallback::NotBuiltYet) => {
+                format!("Conversation view{key_suffix}. Showing terminal while conversation view starts.")
+            }
             _ => format!("Conversation view{key_suffix}"),
         },
-        PanelView::Terminal => format!("Terminal view{key_suffix}"),
+        PanelView::Terminal => match fallback {
+            Some(ConversationFallback::AlternateScreen) => {
+                format!("Terminal view{key_suffix}. Shown automatically while a full-screen program is active.")
+            }
+            Some(ConversationFallback::NoConversationForm) => {
+                format!("Terminal view{key_suffix}. Shown automatically because no conversation was found.")
+            }
+            Some(ConversationFallback::NotBuiltYet) => {
+                format!("Terminal view{key_suffix}. Shown automatically while conversation view starts.")
+            }
+            _ => format!("Terminal view{key_suffix}"),
+        },
     }
 }
 
@@ -374,5 +463,49 @@ mod tests {
         assert!(!rects.conversation.intersect(rects.terminal).is_positive());
         assert!((GLOW_EXTRA_SIDE * 2.0 - 44.0).abs() <= f32::EPSILON);
         assert!((GLOW_HEIGHT - 15.0).abs() <= f32::EPSILON);
+    }
+
+    #[test]
+    fn fallback_highlights_terminal_tab_and_provides_visible_reason() {
+        use horizon_core::ConversationFallback;
+
+        use super::{displayed_view, fallback_inline_reason, is_fallback_active, segment_tooltip};
+
+        for (fb, expected_reason) in [
+            (ConversationFallback::NoConversationForm, "No conversation yet"),
+            (ConversationFallback::AlternateScreen, "Full-screen app"),
+            (ConversationFallback::NotBuiltYet, "Starting"),
+        ] {
+            assert!(is_fallback_active(PanelView::Conversation, Some(fb)));
+            assert_eq!(
+                displayed_view(PanelView::Conversation, Some(fb)),
+                PanelView::Terminal,
+                "active tab must tell the truth when fallback {fb:?} shows Terminal"
+            );
+            let reason = fallback_inline_reason(PanelView::Conversation, Some(fb))
+                .expect("fallback must provide a visible inline reason");
+            assert!(reason.contains(expected_reason), "got {reason:?}");
+            let term_tip = segment_tooltip(PanelView::Terminal, Some(fb), None);
+            assert!(term_tip.contains("automatically"), "got {term_tip:?}");
+        }
+
+        // Normal Conversation view with a document: Conversation tab is active, no reason.
+        assert!(!is_fallback_active(PanelView::Conversation, None));
+        assert_eq!(displayed_view(PanelView::Conversation, None), PanelView::Conversation);
+        assert_eq!(fallback_inline_reason(PanelView::Conversation, None), None);
+
+        // Explicit Terminal view chosen by the user: Terminal tab is active, no fallback reason.
+        assert!(!is_fallback_active(
+            PanelView::Terminal,
+            Some(ConversationFallback::NoConversationForm)
+        ));
+        assert_eq!(
+            displayed_view(PanelView::Terminal, Some(ConversationFallback::NoConversationForm)),
+            PanelView::Terminal
+        );
+        assert_eq!(
+            fallback_inline_reason(PanelView::Terminal, Some(ConversationFallback::NoConversationForm)),
+            None
+        );
     }
 }

@@ -346,6 +346,27 @@ pub(in crate::app) struct HeadLayout {
 }
 
 impl HeadLayout {
+    /// Left edge of the rightmost row-2 tools cluster (history / Cast / Details),
+    /// minus the standard tabs-to-tools gap, for clipping inline row-2 notices.
+    #[must_use]
+    pub(in crate::app) fn row2_inline_max_x(&self) -> f32 {
+        let Some(row2) = self.head.row2 else {
+            return 0.0;
+        };
+        let mut right = row2.max.x - self.head.pad_x;
+        if let Some(rect) = self.history_rect {
+            right = right.min(rect.min.x - ROW2_TABS_TOOLS_GAP);
+        }
+        #[cfg(any(target_os = "linux", test))]
+        if let Some(rect) = self.cast_rect {
+            right = right.min(rect.min.x - ROW2_TABS_TOOLS_GAP);
+        }
+        if let Some(rect) = self.details_rect {
+            right = right.min(rect.min.x - ROW2_TABS_TOOLS_GAP);
+        }
+        right
+    }
+
     /// Compute non-overlapping rectangles for row 1 and (when present) row 2.
     #[must_use]
     pub(in crate::app) fn compute(head: PanelHead, input: HeadLayoutInput) -> Self {
