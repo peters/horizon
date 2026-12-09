@@ -78,9 +78,10 @@ fn layout_cache_evicts_lru_entries_when_byte_budget_exceeded() {
         .collect();
     let doc = ConversationDocument::from_parts(true, blocks, None, 1, Vec::new());
 
+    let mut last_visible = 0usize;
     for step in 0..10u16 {
         view.set_scroll_offset_y(f32::from(step) * 220.0);
-        let _ = run_frame(&ctx, size, &mut view, &doc, options);
+        last_visible = run_frame(&ctx, size, &mut view, &doc, options).visible_block_count;
     }
 
     assert!(
@@ -88,9 +89,11 @@ fn layout_cache_evicts_lru_entries_when_byte_budget_exceeded() {
         "byte-budget cap must evict LRU entries well below the 256-entry count limit"
     );
     assert!(
-        view.cached_bytes_used() <= tight_budget || view.cached_block_count() == 1,
-        "cache bytes {} must remain bounded by tight_budget {tight_budget}",
-        view.cached_bytes_used()
+        view.cached_bytes_used() <= tight_budget || view.cached_block_count() <= last_visible,
+        "cache bytes {} ({} entries) must stay within tight_budget {tight_budget} or the {} visible blocks",
+        view.cached_bytes_used(),
+        view.cached_block_count(),
+        last_visible
     );
 }
 
@@ -141,4 +144,107 @@ fn toggled_tool_runs_stays_bounded_at_max_limit() {
         "toggled_tool_runs {} must stay <= {MAX_TOGGLED_TOOL_RUNS}",
         view.toggled_tool_run_count()
     );
+}
+
+#[test]
+fn visible_set_exceeding_byte_budget_hits_100_percent_and_honours_budget_when_shrunk() {
+    let ctx = test_ctx();
+    let size = Vec2::new(800.0, 900.0);
+    let options = ConversationViewOptions::default();
+
+    let blocks: Vec<Block> = (1..=8u64)
+        .map(|i| Block {
+            id: BlockId(i),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(&format!(
+                "Block {i:02}: {}",
+                "tide-pool sensor verification reading ".repeat(8)
+            ))])]),
+        })
+        .collect();
+    let single_doc = ConversationDocument::from_parts(true, vec![blocks[0].clone()], None, 2, Vec::new());
+    let mut probe = ConversationView::new(840);
+    let _ = run_frame(&ctx, size, &mut probe, &single_doc, options);
+    let single_block_bytes = probe.cached_bytes_used();
+    assert!(single_block_bytes > 0);
+
+    // Budget fits one block comfortably, but is smaller than all 8 visible blocks.
+    let tight_budget = single_block_bytes.saturating_mul(2);
+    let mut view = ConversationView::with_cache_limits(84, 256, tight_budget);
+    let full_doc = ConversationDocument::from_parts(true, blocks, None, 1, Vec::new());
+
+    // Frame 1: all 8 visible blocks exceed tight_budget; none may be evicted mid-frame.
+    let out1 = run_frame(&ctx, size, &mut view, &full_doc, options);
+    assert_eq!(out1.visible_block_count, 8);
+    assert!(
+        view.cached_bytes_used() > tight_budget,
+        "test setup requires visible set ({}) to exceed tight_budget ({tight_budget})",
+        view.cached_bytes_used()
+    );
+    assert_eq!(view.cached_block_count(), 8);
+    assert_eq!(view.layout_stats().evictions, 0);
+
+    // Frame 2: identical visible set keeps a 100% hit rate and lays out nothing.
+    view.reset_layout_stats();
+    let out2 = run_frame(&ctx, size, &mut view, &full_doc, options);
+    assert_eq!(out2.visible_block_count, 8);
+    assert_eq!(view.layout_stats().hits, 8);
+    assert_eq!(view.layout_stats().misses, 0);
+    assert_eq!(view.layout_stats().evictions, 0);
+
+    // Frame 3: shrink the visible set to one already-cached block; even with zero misses,
+    // earlier-frame entries are evicted and the byte budget is honoured again.
+    view.reset_layout_stats();
+    let out3 = run_frame(&ctx, size, &mut view, &single_doc, options);
+    assert_eq!(out3.visible_block_count, 1);
+    assert_eq!(view.layout_stats().hits, 1);
+    assert_eq!(view.layout_stats().misses, 0);
+    assert!(view.layout_stats().evictions > 0);
+    assert!(
+        view.cached_bytes_used() <= tight_budget,
+        "cache bytes {} must return within tight_budget {tight_budget} once visible set shrinks",
+        view.cached_bytes_used()
+    );
+}
+
+#[test]
+fn visible_set_exceeding_entry_capacity_hits_100_percent_and_honours_capacity_when_shrunk() {
+    let ctx = test_ctx();
+    let size = Vec2::new(800.0, 900.0);
+    let options = ConversationViewOptions::default();
+
+    let blocks: Vec<Block> = (1..=6u64)
+        .map(|i| Block {
+            id: BlockId(i),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(&format!(
+                "Paragraph {i} for tide-pool capacity test."
+            ))])]),
+        })
+        .collect();
+    let full_doc = ConversationDocument::from_parts(true, blocks.clone(), None, 1, Vec::new());
+    let small_doc = ConversationDocument::from_parts(true, blocks[..2].to_vec(), None, 2, Vec::new());
+
+    let mut view = ConversationView::with_cache_limits(85, 2, DEFAULT_CACHE_MAX_BYTES);
+
+    // Frame 1: 6 visible blocks exceed capacity=2; none may be evicted mid-frame.
+    let out1 = run_frame(&ctx, size, &mut view, &full_doc, options);
+    assert_eq!(out1.visible_block_count, 6);
+    assert_eq!(view.cached_block_count(), 6);
+    assert_eq!(view.layout_stats().evictions, 0);
+
+    // Frame 2: 100% hit rate and zero misses.
+    view.reset_layout_stats();
+    let out2 = run_frame(&ctx, size, &mut view, &full_doc, options);
+    assert_eq!(out2.visible_block_count, 6);
+    assert_eq!(view.layout_stats().hits, 6);
+    assert_eq!(view.layout_stats().misses, 0);
+    assert_eq!(view.layout_stats().evictions, 0);
+
+    // Frame 3: shrink to 2 already-cached blocks; earlier-frame entries are evicted back to capacity=2.
+    view.reset_layout_stats();
+    let out3 = run_frame(&ctx, size, &mut view, &small_doc, options);
+    assert_eq!(out3.visible_block_count, 2);
+    assert_eq!(view.layout_stats().hits, 2);
+    assert_eq!(view.layout_stats().misses, 0);
+    assert_eq!(view.layout_stats().evictions, 4);
+    assert_eq!(view.cached_block_count(), 2);
 }

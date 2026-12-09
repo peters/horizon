@@ -246,7 +246,12 @@ impl BlockLayoutCache {
 
     /// Record a cache miss and insert the freshly built layout, replacing any
     /// previous entry for `key.block_id` immediately and evicting LRU entries
-    /// until both entry-count and estimated-byte bounds are satisfied.
+    /// from earlier frames until both entry-count and estimated-byte bounds are
+    /// satisfied (or no earlier-frame entries remain).
+    ///
+    /// Entries used in `frame` are never evicted, so a visible set that exceeds
+    /// the entry-count or byte budget stays warm across frames instead of
+    /// thrashing.
     pub fn insert(&mut self, key: LayoutCacheKey, layout: CachedBlockLayout, frame: u64) {
         self.stats.misses = self.stats.misses.saturating_add(1);
         let new_bytes = layout.estimated_bytes();
@@ -255,23 +260,7 @@ impl BlockLayoutCache {
             self.approx_bytes_used = self.approx_bytes_used.saturating_sub(old.approx_bytes);
         }
 
-        while !self.entries.is_empty()
-            && (self.entries.len() >= self.capacity
-                || self.approx_bytes_used.saturating_add(new_bytes) > self.max_bytes)
-        {
-            let Some(oldest_id) = self
-                .entries
-                .iter()
-                .min_by_key(|(_, value)| value.last_used_frame)
-                .map(|(id, _)| *id)
-            else {
-                break;
-            };
-            if let Some(evicted) = self.entries.remove(&oldest_id) {
-                self.approx_bytes_used = self.approx_bytes_used.saturating_sub(evicted.approx_bytes);
-                self.stats.evictions = self.stats.evictions.saturating_add(1);
-            }
-        }
+        self.evict_older_than(frame, 1, new_bytes);
 
         self.approx_bytes_used = self.approx_bytes_used.saturating_add(new_bytes);
         self.entries.insert(
@@ -283,6 +272,33 @@ impl BlockLayoutCache {
                 last_used_frame: frame,
             },
         );
+    }
+
+    /// Evict LRU entries not used in `frame` so the cache returns within its
+    /// entry-count and byte budgets once an oversized visible set shrinks.
+    pub fn trim_to_budget(&mut self, frame: u64) {
+        self.evict_older_than(frame, 0, 0);
+    }
+
+    fn evict_older_than(&mut self, frame: u64, extra_entries: usize, extra_bytes: usize) {
+        while !self.entries.is_empty()
+            && (self.entries.len().saturating_add(extra_entries) > self.capacity
+                || self.approx_bytes_used.saturating_add(extra_bytes) > self.max_bytes)
+        {
+            let Some(oldest_id) = self
+                .entries
+                .iter()
+                .filter(|(_, value)| value.last_used_frame < frame)
+                .min_by_key(|(_, value)| value.last_used_frame)
+                .map(|(id, _)| *id)
+            else {
+                break;
+            };
+            if let Some(evicted) = self.entries.remove(&oldest_id) {
+                self.approx_bytes_used = self.approx_bytes_used.saturating_sub(evicted.approx_bytes);
+                self.stats.evictions = self.stats.evictions.saturating_add(1);
+            }
+        }
     }
 }
 

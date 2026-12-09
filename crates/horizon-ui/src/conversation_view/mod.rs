@@ -672,6 +672,8 @@ impl ConversationView {
             rendered_bottom = slot.y_start + measured_h;
         }
 
+        self.cache.trim_to_budget(frame);
+
         let remaining = (total_height - rendered_bottom).max(0.0) + metrics.scroll_pad_bottom;
         if remaining > 0.0 {
             ui.allocate_exact_size(Vec2::new(full_w, remaining), Sense::hover());
