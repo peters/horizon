@@ -1,8 +1,11 @@
 //! Claude Code startup/redrawn banner stripping, start-screen notice chrome
-//! removal, `/clear` and `/compact` session dividers, and orphaned `/model`
-//! result cleanup.
+//! removal, `/clear` and `/compact` session dividers, and local command echo /
+//! orphaned result cleanup.
 
-use crate::reader::common::{is_banner_line, parse_status, trim_spaces, update_fence};
+use crate::reader::common::{
+    hide_local_command_echoes_range, is_banner_line, match_local_command_model_result_prefix, parse_status,
+    trim_spaces, update_fence,
+};
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine};
 use crate::reader::layout::collapsed_tool;
 
@@ -29,9 +32,10 @@ pub(crate) struct ClaudeHistoryPrepass {
     /// cut-in started mid-body, closing any prior active block and marking a
     /// redraw seam.
     pub redrawn_banner_starts: Vec<usize>,
-    /// Line indices where an orphaned `/model` result line (without its
-    /// preceding `❯ /model` command due to an Ink viewport cut-in) was cleared.
-    pub orphaned_model_results: Vec<usize>,
+    /// Line indices where a mid-body orphaned local command result row (an
+    /// ANSI-proved model/effort confirmation with no paired local command above
+    /// it and with prior conversation content in the window) was cleared.
+    pub orphaned_local_command_results: Vec<usize>,
     /// Line index of a `❯ /compact` command echo whose `⎿ Compacted...`
     /// result should become a divider (only when no `∷ Conversation compacted`
     /// notice already appeared in the window).
@@ -50,14 +54,15 @@ impl ClaudeHistoryPrepass {
     }
 
     #[must_use]
-    pub(crate) fn is_orphaned_model_result(&self, idx: usize) -> bool {
-        self.orphaned_model_results.binary_search(&idx).is_ok()
+    pub(crate) fn is_orphaned_local_command_result(&self, idx: usize) -> bool {
+        self.orphaned_local_command_results.binary_search(&idx).is_ok()
     }
 }
 
 /// Strip Claude Code startup/redrawn banners and their start-screen notices,
 /// locate any `/clear` or `/compact` boundaries paired with a startup banner,
-/// hide proved `/compact` command echoes, and clear orphaned `/model` results.
+/// hide paired local command echoes using the shared command definition, and
+/// clear orphaned local command results.
 pub(crate) fn preprocess_claude_history(
     plain_slice: &mut [String],
     terminal_slice: &[TerminalLine],
@@ -85,13 +90,30 @@ pub(crate) fn preprocess_claude_history(
     let has_compacted_notice = !compacted_divider_indices.is_empty();
     let fallback_compact_divider_idx =
         strip_compact_echoes(plain_slice, terminal_slice, start, body_end, has_compacted_notice);
-    let orphaned_model_results = strip_orphaned_model_results(plain_slice, terminal_slice, start, body_end);
+
+    // Record the first non-empty body line before paired echo hiding so that
+    // an ANSI-proved result row cut at the very top of the parse window is not
+    // misclassified as a mid-body Ink redraw orphan.
+    let first_non_empty_before_echo_hide = (start..body_end).find(|&j| !trim_spaces(&plain_slice[j]).is_empty());
+
+    // Hide paired local command echoes + their immediate result rows first
+    // using the single shared local-command definition. Paired echoes are
+    // ordinary conversation flow and never mark a redraw seam.
+    hide_local_command_echoes_range(plain_slice, start, body_end);
+
+    let orphaned_local_command_results = strip_orphaned_local_command_results(
+        plain_slice,
+        terminal_slice,
+        start,
+        body_end,
+        first_non_empty_before_echo_hide,
+    );
 
     ClaudeHistoryPrepass {
         clear_divider_idx,
         compacted_divider_indices,
         redrawn_banner_starts,
-        orphaned_model_results,
+        orphaned_local_command_results,
         fallback_compact_divider_idx,
     }
 }
@@ -681,16 +703,22 @@ fn strip_compact_echoes(
     fallback_idx
 }
 
-/// Strip proved orphaned Claude Code `/model` result lines (`  ⎿  Kept model as ...`
-/// or `  ⎿  Set model to ...`) left without their `❯ /model` header when an Ink
-/// viewport redraw cuts in right at the result line.
-fn strip_orphaned_model_results(
+/// Strip proved unpaired local command result rows (`  ⎿  Kept model as ...`,
+/// `  ⎿  Set model to ...`, `  ⎿  Set effort level to ...`) that remain after
+/// paired local command echo hiding.
+///
+/// Only rows that appear *after* earlier non-empty body content in the parse
+/// window are recorded as proved mid-body Ink redraw seams; a result row at the
+/// very top of the parse window was cut by the scrollback window rather than
+/// orphaned by a repaint.
+fn strip_orphaned_local_command_results(
     plain_slice: &mut [String],
     terminal_slice: &[TerminalLine],
     start: usize,
     body_end: usize,
+    first_non_empty_before_echo_hide: Option<usize>,
 ) -> Vec<usize> {
-    let mut cleared = Vec::new();
+    let mut cleared_seams = Vec::new();
     let mut in_fence: Option<(char, usize)> = None;
     for idx in start..body_end {
         let fence_before = in_fence;
@@ -698,29 +726,18 @@ fn strip_orphaned_model_results(
         if in_fence != fence_before || in_fence.is_some() {
             continue;
         }
-        if !is_proved_orphaned_model_result(&plain_slice[idx], &terminal_slice[idx]) {
-            continue;
-        }
-        // Only strip when NOT immediately preceded by a `❯ /model` command
-        // (those pairs are handled by `hide_model_command_echoes`).
-        let prev_non_empty = (start..idx).rev().find(|&j| !trim_spaces(&plain_slice[j]).is_empty());
-        let preceded_by_model_cmd = prev_non_empty.is_some_and(|j| {
-            let t = trim_spaces(&plain_slice[j]);
-            t.strip_prefix('❯')
-                .map(trim_spaces)
-                .is_some_and(|cmd| cmd == "/model" || cmd.starts_with("/model ") || cmd.starts_with("/effort"))
-        });
-        if preceded_by_model_cmd {
+        if !is_proved_local_command_result(&plain_slice[idx], &terminal_slice[idx]) {
             continue;
         }
         plain_slice[idx].clear();
-        cleared.push(idx);
+        if first_non_empty_before_echo_hide.is_some_and(|first| first < idx) {
+            cleared_seams.push(idx);
+        }
     }
-    cleared
+    cleared_seams
 }
 
-fn is_proved_orphaned_model_result(plain: &str, terminal_line: &TerminalLine) -> bool {
-    const PREFIXES: &[&str] = &["Set model to ", "Kept model as ", "Set effort level to "];
+fn is_proved_local_command_result(plain: &str, terminal_line: &TerminalLine) -> bool {
     if !terminal_line.has_ansi() {
         return false;
     }
@@ -736,7 +753,7 @@ fn is_proved_orphaned_model_result(plain: &str, terminal_line: &TerminalLine) ->
         return false;
     }
     let body = trim_spaces(after_hook);
-    let Some(prefix) = PREFIXES.iter().copied().find(|p| body.starts_with(p)) else {
+    let Some(prefix) = match_local_command_model_result_prefix(body) else {
         return false;
     };
     let Some(prefix_pos) = plain.find(prefix) else {

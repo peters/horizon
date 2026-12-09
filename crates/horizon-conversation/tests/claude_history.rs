@@ -1134,3 +1134,262 @@ fn negative_tool_running_twice_with_identical_output_keeps_both() {
         doc_two_turns.blocks
     );
 }
+
+const ANSI_SET_MODEL_RESULT: &str = "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mSonnet 5.5\x1b[39m and saved as your default for new sessions";
+const ANSI_CONFIG_ECHO: &str =
+    "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/config\x1b[39m";
+const ANSI_STATUS_ECHO: &str =
+    "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/status\x1b[39m";
+const ANSI_MODEL_ECHO: &str = "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m";
+
+#[test]
+fn local_command_config_and_status_with_model_result_pair_cleanly_without_redraw_seam() {
+    for cmd_echo in [ANSI_CONFIG_ECHO, ANSI_STATUS_ECHO] {
+        let (_, doc) = build_claude(&[
+            "❯ status",
+            "● All good.",
+            "✻ Worked for 1s · done 1:10 AM",
+            cmd_echo,
+            ANSI_SET_MODEL_RESULT,
+            "❯ status",
+            "● All good.",
+            "✻ Worked for 1s · done 1:10 AM",
+        ]);
+        assert_eq!(
+            person_prompts(&doc),
+            vec!["status", "status"],
+            "paired overlay command + model result must hide both without leaking a fake turn or setting a redraw seam"
+        );
+        assert_eq!(agent_texts(&doc), vec!["All good.", "All good."]);
+    }
+}
+
+#[test]
+fn local_command_status_then_nothing_stays_visible_without_redraw_seam() {
+    let (_, doc_eof) = build_claude(&["❯ status", "● All good.", ANSI_STATUS_ECHO]);
+    assert_eq!(person_prompts(&doc_eof), vec!["status", "/status"]);
+
+    let (_, doc_followed) = build_claude(&[
+        "❯ status",
+        "● All good.",
+        "✻ Worked for 1s · done 1:10 AM",
+        ANSI_STATUS_ECHO,
+        "❯ status",
+        "● All good.",
+        "✻ Worked for 1s · done 1:10 AM",
+    ]);
+    assert_eq!(person_prompts(&doc_followed), vec!["status", "/status", "status"]);
+    assert_eq!(agent_texts(&doc_followed), vec!["All good.", "All good."]);
+}
+
+#[test]
+fn person_typing_model_command_text_inside_normal_message_is_preserved() {
+    let (_, doc) = build_claude(&[
+        "❯ Explain what /model does in Claude Code.",
+        "● It opens the model picker.",
+        "❯ /model is not switching models properly",
+        "● Let me check your configuration.",
+        "❯ Look at this command:",
+        "  /model",
+        "● That command opens the picker.",
+        "❯ /model",
+        "● The /model command switches the active model.",
+    ]);
+    let prompts = person_prompts(&doc);
+    assert_eq!(prompts.len(), 4, "all four normal messages must survive: {prompts:?}");
+    assert!(prompts[0].contains("/model"));
+    assert!(prompts[1].contains("/model is not switching"));
+    assert!(prompts[2].contains("/model"));
+    assert_eq!(prompts[3].trim(), "/model");
+}
+
+#[test]
+fn result_row_at_top_of_parse_window_is_not_a_repaint_seam() {
+    // ANSI-styled model result at line 0 (cut off from its `❯ /model` by the
+    // top of the parse window, not orphaned by a mid-body Ink repaint):
+    // chrome is stripped without marking a redraw seam, so both turns stay.
+    let (_, doc_line0) = build_claude(&[
+        ANSI_SET_MODEL_RESULT,
+        "",
+        "❯ status",
+        "● All good.",
+        "✻ Worked for 1s · done 1:10 AM",
+        "❯ status",
+        "● All good.",
+        "✻ Worked for 1s · done 1:10 AM",
+    ]);
+    assert!(
+        matches!(doc_line0.blocks.first().map(|b| &b.body), Some(BlockBody::Person(_))),
+        "top-of-window ANSI model result must not leak as a stray leading block: {:?}",
+        doc_line0.blocks.first()
+    );
+    assert_eq!(person_prompts(&doc_line0), vec!["status", "status"]);
+    assert_eq!(agent_texts(&doc_line0), vec!["All good.", "All good."]);
+
+    // Same with a leading blank line before the window-cut result row.
+    let (_, doc_line1) = build_claude(&["", ANSI_SET_MODEL_RESULT, "❯ ping", "● pong", "❯ ping", "● pong"]);
+    assert_eq!(person_prompts(&doc_line1), vec!["ping", "ping"]);
+    assert_eq!(agent_texts(&doc_line1), vec!["pong", "pong"]);
+
+    // Unstyled result text at line 0 is kept intact and sets no seam.
+    let (_, doc_unstyled) = build_claude(&[
+        "  ⎿  Set model to Sonnet 5.5 and saved as your default for new sessions",
+        "",
+        "❯ ping",
+        "● pong",
+        "❯ ping",
+        "● pong",
+    ]);
+    assert_eq!(person_prompts(&doc_unstyled), vec!["ping", "ping"]);
+    assert!(
+        doc_unstyled
+            .blocks
+            .first()
+            .is_some_and(|b| !matches!(b.body, BlockBody::Person(_))),
+        "unstyled leading text must survive: {:?}",
+        doc_unstyled.blocks
+    );
+}
+
+#[test]
+fn negative_paired_local_command_echo_never_unlocks_single_prefix_or_multi_dedup() {
+    // 1. Paired `/model` echo between two identical turns (same completion
+    // status) must NOT set a seam or unlock single-turn `seam_replay`.
+    let (_, doc_single_completed) = build_claude(&[
+        "❯ status",
+        "● All good.",
+        "✻ Worked for 1s · done 1:10 AM",
+        ANSI_MODEL_ECHO,
+        ANSI_SET_MODEL_RESULT,
+        "❯ status",
+        "● All good.",
+        "✻ Worked for 1s · done 1:10 AM",
+    ]);
+    assert_eq!(person_prompts(&doc_single_completed), vec!["status", "status"]);
+    assert_eq!(agent_texts(&doc_single_completed), vec!["All good.", "All good."]);
+
+    // 2. Paired `/model` echo between an unfinished turn and a prefix-extended
+    // answer must NOT unlock continuation-boundary `allow_prefix`.
+    let (_, doc_prefix) = build_claude(&[
+        "❯ check",
+        "● OK",
+        ANSI_MODEL_ECHO,
+        ANSI_SET_MODEL_RESULT,
+        "❯ check",
+        "● OK, all 4 checks passed.",
+    ]);
+    assert_eq!(person_prompts(&doc_prefix), vec!["check", "check"]);
+    assert_eq!(agent_texts(&doc_prefix), vec!["OK", "OK, all 4 checks passed."]);
+
+    // 3. Paired `/model` echo between a repeated 2-turn sequence `[A, B, A, B]`
+    // with no completion footers must NOT unlock multi-turn `seam_replay`.
+    let (_, doc_multi) = build_claude(&[
+        "❯ alpha",
+        "● one",
+        "❯ beta",
+        "● two",
+        ANSI_MODEL_ECHO,
+        ANSI_SET_MODEL_RESULT,
+        "❯ alpha",
+        "● one",
+        "❯ beta",
+        "● two",
+    ]);
+    assert_eq!(person_prompts(&doc_multi), vec!["alpha", "beta", "alpha", "beta"]);
+    assert_eq!(agent_texts(&doc_multi), vec!["one", "two", "one", "two"]);
+}
+
+#[test]
+fn negative_non_repaint_flow_never_triggers_orphan_banner_or_tail_seams() {
+    // 1. ANSI-styled model result line inside a fenced code block between two
+    // identical turns must NOT be stripped or set an orphaned-result seam.
+    let (_, doc_fenced) = build_claude(&[
+        "❯ show snippet",
+        "● Example output:",
+        "  ```text",
+        ANSI_SET_MODEL_RESULT,
+        "  ```",
+        "✻ Worked for 1s · done 1:10 AM",
+        "❯ show snippet",
+        "● Example output:",
+        "  ```text",
+        ANSI_SET_MODEL_RESULT,
+        "  ```",
+        "✻ Worked for 1s · done 1:10 AM",
+    ]);
+    assert_eq!(person_prompts(&doc_fenced), vec!["show snippet", "show snippet"]);
+    assert!(
+        agent_texts(&doc_fenced)
+            .iter()
+            .all(|a| a.contains("Set model to Sonnet 5.5")),
+        "fenced model result lines must survive: {:?}",
+        agent_texts(&doc_fenced)
+    );
+
+    // 2. Unstyled start-screen notice text in ordinary prose between two
+    // identical turns must NOT trigger a redrawn-banner seam.
+    let (_, doc_notice_prose) = build_claude(&[
+        "❯ quote notice",
+        "● Claude prints:",
+        "  Fable 5.2 is here for your longest and toughest coding tasks. Switch with /model.",
+        "  1 more notice hidden (ctrl+o to expand)",
+        "✻ Worked for 1s · done 1:10 AM",
+        "❯ quote notice",
+        "● Claude prints:",
+        "  Fable 5.2 is here for your longest and toughest coding tasks. Switch with /model.",
+        "  1 more notice hidden (ctrl+o to expand)",
+        "✻ Worked for 1s · done 1:10 AM",
+    ]);
+    assert_eq!(person_prompts(&doc_notice_prose), vec!["quote notice", "quote notice"]);
+    assert_eq!(agent_texts(&doc_notice_prose).len(), 2);
+
+    // 3. Collapse-orphan Case 1 negative: the same collapsed tool row inside a
+    // real person turn (not standalone after a completion footer) sets no seam.
+    let (_, doc_tool_turn) = build_claude(&[
+        "❯ inspect",
+        "  Read 1 file, listed 1 directory (ctrl+o to expand)",
+        "● Looks fine.",
+        "✻ Worked for 1s · done 1:10 AM",
+        "❯ quick check",
+        "  Read 1 file, listed 1 directory (ctrl+o to expand)",
+        "❯ inspect",
+        "  Read 1 file, listed 1 directory (ctrl+o to expand)",
+        "● Looks fine.",
+        "✻ Worked for 1s · done 1:10 AM",
+    ]);
+    assert_eq!(
+        person_prompts(&doc_tool_turn),
+        vec!["inspect", "quick check", "inspect"]
+    );
+
+    // 4. Collapse-orphan Case 2 negative (non-adjacent `k + 1 < i` in same
+    // minute): a later turn legitimately ending with the same paragraph and
+    // timestamp as an earlier turn must keep its paragraph and set no seam.
+    let (_, doc_case2_non_adj) = build_claude(&[
+        "❯ check A",
+        "● All checks passed.",
+        "✻ Worked for 1s · done 1:10 AM",
+        "❯ check C",
+        "● C ok.",
+        "✻ Worked for 1s · done 1:10 AM",
+        "❯ check B",
+        "● B scanned.",
+        "● All checks passed.",
+        "✻ Worked for 1s · done 1:10 AM",
+        "❯ check C",
+        "● C ok.",
+        "✻ Worked for 1s · done 1:10 AM",
+    ]);
+    assert_eq!(
+        person_prompts(&doc_case2_non_adj),
+        vec!["check A", "check C", "check B", "check C"]
+    );
+    let passed_count = agent_texts(&doc_case2_non_adj)
+        .iter()
+        .filter(|a| a.trim() == "All checks passed.")
+        .count();
+    assert_eq!(
+        passed_count, 2,
+        "non-adjacent same-minute trailing paragraph must not be stripped as an orphan suffix"
+    );
+}

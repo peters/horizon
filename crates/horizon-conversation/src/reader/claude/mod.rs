@@ -6,9 +6,8 @@ mod question;
 
 use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::common::{
-    ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, hide_model_command_echoes, is_border,
-    is_empty_prompt_line, is_hint_line, parse_status, parse_tool_call, skip_leading_banner, trim_right, trim_spaces,
-    update_fence,
+    ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, is_border, is_empty_prompt_line, is_hint_line,
+    parse_status, parse_tool_call, skip_leading_banner, trim_right, trim_spaces, update_fence,
 };
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::layout::tables::clamp_pipe_table_columns;
@@ -111,7 +110,6 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
         }
     }
     let prepass = preprocess_claude_history(&mut plain_slice, terminal_slice, body_end);
-    let model_echo_cleared = hide_model_echoes_and_track(&mut plain_slice, body_end);
     strip_embedded_prompt_menus(&mut plain_slice, body_end);
 
     for i in 1..body_end.max(1) {
@@ -146,7 +144,6 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
             body_end,
             window_base,
             &prepass,
-            &model_echo_cleared,
             trailing_question.as_ref(),
             colors,
             on_answer,
@@ -530,7 +527,6 @@ fn parse_claude_body(
     body_end: usize,
     window_base: u64,
     prepass: &ClaudeHistoryPrepass,
-    model_echo_cleared: &[bool],
     trailing_question: Option<&(usize, RawQuestionState)>,
     colors: &LayoutColors,
     mut on_answer: Option<&mut dyn FnMut(AnswerLine)>,
@@ -569,7 +565,7 @@ fn parse_claude_body(
 
     for (idx, terminal_line) in terminal_slice.iter().enumerate().take(body_end).skip(body_start) {
         let line_no = window_base.saturating_add(idx as u64);
-        if model_echo_cleared[idx] || prepass.is_orphaned_model_result(idx) {
+        if prepass.is_orphaned_local_command_result(idx) {
             state.pending_redraw_seam = true;
         }
         if prepass.is_redrawn_banner_start(idx) {
@@ -637,16 +633,6 @@ pub(crate) fn detect_marker(plain: &str, allow_result: bool) -> Option<ClaudeMar
         });
     }
     parse_status(plain).map(|(symbol, text)| ClaudeMarker::Status { symbol, text })
-}
-
-fn hide_model_echoes_and_track(plain_slice: &mut [String], body_end: usize) -> Vec<bool> {
-    let non_empty_before: Vec<bool> = plain_slice.iter().take(body_end).map(|l| !l.is_empty()).collect();
-    hide_model_command_echoes(plain_slice, body_end);
-    non_empty_before
-        .into_iter()
-        .enumerate()
-        .map(|(i, was_non_empty)| was_non_empty && plain_slice[i].is_empty())
-        .collect()
 }
 
 fn is_input_box_line(plain: &str) -> bool {

@@ -484,71 +484,130 @@ pub(crate) fn strip_raw_prefix_matching(raw: &str, visible_prefix: &str) -> Stri
     trim_right(&out)
 }
 
+/// Classification of a local CLI slash-command echo (`❯ /model`, `❯ /config`,
+/// etc.) that produces a local result row rather than an agent turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LocalCommandEcho {
+    /// Local command with inline arguments (e.g. `❯ /model haiku`,
+    /// `❯ /effort high`, `❯ /model o4-mini --reasoning=high`).
+    WithArgs,
+    /// Bare local overlay command (e.g. `❯ /model`, `❯ /effort`, `❯ /config`,
+    /// `❯ /status`) that is only hidden when paired with its immediate local
+    /// result row.
+    BareOverlay,
+}
+
+/// Local slash commands that accept inline arguments.
+///
+/// Recorded in real Claude Code 2.1.340 captures: `/model <arg>`.
+/// Inferred: `/effort <arg>`, `/model <arg> --reasoning=<level>`.
+const LOCAL_ARG_COMMANDS: &[&str] = &["/model ", "/effort "];
+
+/// Bare local slash commands that open a TUI overlay and emit a local result
+/// row on close.
+///
+/// Recorded in real Claude Code 2.1.340 captures: `/model`, `/status`.
+/// Inferred: `/effort`, `/config`, `/usage`, `/stats`, `/permissions`, `/mcp`, `/help`.
+const LOCAL_BARE_OVERLAY_COMMANDS: &[&str] = &[
+    "/model",
+    "/effort",
+    "/status",
+    "/config",
+    "/usage",
+    "/stats",
+    "/permissions",
+    "/mcp",
+    "/help",
+];
+
+/// Result prefixes printed on `⎿` rows by local model/effort commands.
+///
+/// Recorded in real Claude Code 2.1.340 captures: `Set model to `, `Kept model as `.
+/// Inferred: `Set effort level to ` (Claude Code `/effort`), `Model changed to `,
+/// `Model set to ` (non-Claude agent CLIs).
+pub(crate) const LOCAL_COMMAND_MODEL_RESULT_PREFIXES: &[&str] = &[
+    "Set model to ",
+    "Kept model as ",
+    "Set effort level to ",
+    "Model changed to ",
+    "Model set to ",
+];
+
+fn is_local_echo_marker(ch: char) -> bool {
+    matches!(ch, '❯' | '›' | '>' | '⎿' | '•' | '●' | '⏺' | '└' | '│' | '┃')
+}
+
+fn local_echo_body(line: &str) -> &str {
+    line.trim_start_matches(|ch: char| ch == ' ' || ch == '\u{00A0}' || is_local_echo_marker(ch))
+}
+
+fn starts_with_local_echo_marker(line: &str) -> bool {
+    trim_spaces(line).chars().next().is_some_and(is_local_echo_marker)
+}
+
+/// Classify `line` as a local slash-command echo using the single shared
+/// command set for paired echo hiding and orphan detection.
+#[must_use]
+pub(crate) fn classify_local_command_echo(line: &str) -> Option<LocalCommandEcho> {
+    let trimmed = trim_spaces(line);
+    if !trimmed.chars().next().is_some_and(|ch| matches!(ch, '❯' | '›' | '>')) {
+        return None;
+    }
+    let text = local_echo_body(trimmed);
+    if LOCAL_BARE_OVERLAY_COMMANDS.contains(&text) {
+        return Some(LocalCommandEcho::BareOverlay);
+    }
+    let &cmd = LOCAL_ARG_COMMANDS.iter().find(|&&c| text.starts_with(c))?;
+    let words: Vec<&str> = text[cmd.len()..].split(' ').filter(|w| !w.is_empty()).collect();
+    if words.len() == 1 || (words.len() == 2 && cmd == "/model " && words[1].starts_with("--reasoning=")) {
+        Some(LocalCommandEcho::WithArgs)
+    } else {
+        None
+    }
+}
+
+/// Return the matching local model/effort result prefix when `body` begins
+/// with one of [`LOCAL_COMMAND_MODEL_RESULT_PREFIXES`].
+#[must_use]
+pub(crate) fn match_local_command_model_result_prefix(body: &str) -> Option<&'static str> {
+    LOCAL_COMMAND_MODEL_RESULT_PREFIXES
+        .iter()
+        .copied()
+        .find(|p| body.starts_with(p))
+}
+
+/// Return `true` when `line` is a local command confirmation or overlay
+/// dismissal result row (`Set model to ...`, `Kept model as ...`,
+/// `Set effort level to ...`, or `⎿ ... dialog dismissed`).
+#[must_use]
+pub(crate) fn is_local_command_result_line(line: &str) -> bool {
+    let trimmed = trim_spaces(line);
+    let body = local_echo_body(trimmed);
+    if match_local_command_model_result_prefix(body).is_some() {
+        return true;
+    }
+    trimmed.starts_with('⎿') && body.to_lowercase().ends_with("dialog dismissed")
+}
+
 /// Blank `/model`, `/effort`, and dismissed overlay command echoes along with
 /// their immediate confirmation or dismissal result lines in `plain[..end]`.
 pub(crate) fn hide_model_command_echoes(plain: &mut [String], end: usize) {
-    const ARG_COMMANDS: &[&str] = &["/model ", "/effort "];
-    const BARE_OVERLAY_COMMANDS: &[&str] = &[
-        "/model",
-        "/effort",
-        "/status",
-        "/config",
-        "/usage",
-        "/stats",
-        "/permissions",
-        "/mcp",
-        "/help",
-    ];
-    const ANSWERS: &[&str] = &[
-        "Set model to ",
-        "Kept model as ",
-        "Set effort level to ",
-        "Model changed to ",
-        "Model set to ",
-    ];
+    hide_local_command_echoes_range(plain, 0, end);
+}
 
-    fn is_echo_marker(ch: char) -> bool {
-        matches!(ch, '❯' | '›' | '>' | '⎿' | '•' | '●' | '⏺' | '└' | '│' | '┃')
-    }
-    fn echo_body(line: &str) -> &str {
-        line.trim_start_matches(|ch: char| ch == ' ' || ch == '\u{00A0}' || is_echo_marker(ch))
-    }
-    fn starts_with_echo_marker(line: &str) -> bool {
-        trim_spaces(line).chars().next().is_some_and(is_echo_marker)
-    }
-    fn is_overlay_result_line(line: &str) -> bool {
-        let trimmed = trim_spaces(line);
-        let body = echo_body(trimmed);
-        if ANSWERS.iter().any(|&a| body.starts_with(a)) {
-            return true;
-        }
-        trimmed.starts_with('⎿') && body.to_lowercase().ends_with("dialog dismissed")
-    }
-    enum EchoCmd {
-        WithArgs,
-        BareOverlay,
-    }
-    let classify_command = |line: &str| -> Option<EchoCmd> {
-        let trimmed = trim_spaces(line);
-        if !trimmed.chars().next().is_some_and(|ch| matches!(ch, '❯' | '›' | '>')) {
-            return None;
-        }
-        let text = echo_body(trimmed);
-        if BARE_OVERLAY_COMMANDS.contains(&text) {
-            return Some(EchoCmd::BareOverlay);
-        }
-        let &cmd = ARG_COMMANDS.iter().find(|&&c| text.starts_with(c))?;
-        let words: Vec<&str> = text[cmd.len()..].split(' ').filter(|w| !w.is_empty()).collect();
-        if words.len() == 1 || (words.len() == 2 && cmd == "/model " && words[1].starts_with("--reasoning=")) {
-            Some(EchoCmd::WithArgs)
-        } else {
-            None
-        }
-    };
-
-    let mut row = 0;
+/// Blank paired local command echoes and their immediate result rows in
+/// `plain[start..end]`, skipping lines inside fenced code blocks.
+pub(crate) fn hide_local_command_echoes_range(plain: &mut [String], start: usize, end: usize) {
+    let mut in_fence: Option<(char, usize)> = None;
+    let mut row = start;
     while row < end {
-        let Some(cmd_kind) = classify_command(&plain[row]) else {
+        let fence_before = in_fence;
+        update_fence(&mut in_fence, trim_spaces(&plain[row]));
+        if in_fence != fence_before || in_fence.is_some() {
+            row += 1;
+            continue;
+        }
+        let Some(cmd_kind) = classify_local_command_echo(&plain[row]) else {
             row += 1;
             continue;
         };
@@ -556,9 +615,9 @@ pub(crate) fn hide_model_command_echoes(plain: &mut [String], end: usize) {
         let search_end = end.min(search_start + 2);
         let answer_row = (search_start..search_end)
             .find(|&i| !plain[i].is_empty())
-            .filter(|&i| is_overlay_result_line(&plain[i]));
+            .filter(|&i| is_local_command_result_line(&plain[i]));
 
-        if matches!(cmd_kind, EchoCmd::BareOverlay) && answer_row.is_none() {
+        if matches!(cmd_kind, LocalCommandEcho::BareOverlay) && answer_row.is_none() {
             row += 1;
             continue;
         }
@@ -573,7 +632,7 @@ pub(crate) fn hide_model_command_echoes(plain: &mut [String], end: usize) {
         row = answer_row + 1;
         while row < end
             && plain[row].bytes().take_while(|&b| b == b' ').count() > indent
-            && !starts_with_echo_marker(&plain[row])
+            && !starts_with_local_echo_marker(&plain[row])
         {
             plain[row].clear();
             row += 1;

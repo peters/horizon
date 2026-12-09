@@ -13,11 +13,11 @@
 //!    copy.
 //!
 //! Every collapse rule requires structural redraw evidence (a proved redraw
-//! seam such as a stripped `/model` echo, orphaned `/model` result, redrawn
-//! banner/notice cut-in, or collapsed orphan tail; a mid-turn cutoff before a
-//! completion footer; or an earlier turn's stolen completion footer) and
-//! preserves genuine repeated user prompts, repeated agent paragraphs, and
-//! repeated tool runs with identical output.
+//! seam such as a mid-body orphaned local command result, redrawn banner/notice
+//! cut-in, or collapsed orphan tail; a mid-turn cutoff before a completion
+//! footer; or an earlier turn's stolen completion footer) and preserves genuine
+//! repeated user prompts, repeated agent paragraphs, and repeated tool runs
+//! with identical output.
 
 use crate::reader::common::trim_spaces;
 use crate::reader::raw::{RawBlock, RawBlockContent};
@@ -32,9 +32,9 @@ pub(crate) struct ClaudeTurn {
     /// Whether this entry is a hard boundary (`Divider` or `Question`) that
     /// never merges across.
     pub is_boundary: bool,
-    /// Whether an Ink redraw seam (stripped `/model` echo, orphaned `/model`
-    /// result, redrawn banner/notice cut-in, or collapsed orphan tail)
-    /// occurred immediately before this turn.
+    /// Whether an Ink redraw seam (mid-body orphaned local command result,
+    /// redrawn banner/notice cut-in, or collapsed orphan tail) occurred
+    /// immediately before this turn.
     pub had_redraw_seam_before: bool,
 }
 
@@ -218,8 +218,8 @@ fn collapse_orphaned_tails(turns: &mut Vec<ClaudeTurn>) -> bool {
 
         // Case 2: person turn whose trailing non-person block suffix and
         // completion footer belong to an earlier turn `k` whose tail was
-        // repainted into scrollback right before `turns[k + 1]` replayed at
-        // `turns[i + 1]`.
+        // repainted into scrollback right before `turns[k + 1..=i]` replayed
+        // at `turns[i + 1..=i + (i - k)]` without that stolen suffix or status.
         if turns[i].starts_with_person
             && !turns[i].is_boundary
             && turns[i].blocks.len() >= 3
@@ -228,7 +228,6 @@ fn collapse_orphaned_tails(turns: &mut Vec<ClaudeTurn>) -> bool {
         {
             let cur_person = turns[i].person_text();
             let cur_sigs = turns[i].non_person_signatures();
-            let next_sigs = turns[i + 1].non_person_signatures();
             let suffix_len = (search_lo..i).find_map(|k| {
                 if !turns[k].starts_with_person
                     || turns[k].person_text() == cur_person
@@ -239,19 +238,22 @@ fn collapse_orphaned_tails(turns: &mut Vec<ClaudeTurn>) -> bool {
                 if turns[k + 1].person_text().as_deref() != Some(next_person.as_str()) {
                     return None;
                 }
+                let replay_idx = i + (i - k);
+                let replay_turn = turns.get(replay_idx)?;
+                if replay_turn.person_text() != cur_person || replay_turn.status.as_deref() == Some(orphan_status) {
+                    return None;
+                }
                 let prev_sigs = turns[k].non_person_signatures();
                 let m = matching_suffix_len(&cur_sigs, &prev_sigs);
                 // `turns[i]` must retain at least one non-person block of its
-                // own before the attached suffix from `turns[k]`.
-                if m == 0 || m >= cur_sigs.len() {
-                    return None;
-                }
-                // When `turns[i + 1]` is the replay of `turns[i]` (`k + 1 == i`),
-                // verify `turns[i + 1]` neither carries `turns[k]`'s completion
-                // footer nor ends with that same suffix.
-                if k + 1 == i
-                    && (turns[i + 1].status.as_deref() == Some(orphan_status)
-                        || next_sigs.ends_with(&cur_sigs[cur_sigs.len() - m..]))
+                // own before the attached suffix from `turns[k]`, and its
+                // clean replay at `turns[replay_idx]` must not end with that
+                // same suffix.
+                if m == 0
+                    || m >= cur_sigs.len()
+                    || replay_turn
+                        .non_person_signatures()
+                        .ends_with(&cur_sigs[cur_sigs.len() - m..])
                 {
                     return None;
                 }
