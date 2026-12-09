@@ -9,13 +9,14 @@ use std::time::Instant;
 use alacritty_terminal::term::TermMode;
 use egui::{Color32, ColorImage, Context};
 use horizon_conversation::{
-    AssetRef, ComposerAction, ComposerAttachment, ComposerError, ComposerLimits, DocumentLimits, ImageAttachmentData,
-    SUPPORTED_IMAGE_EXTENSIONS,
+    AgentInputField, AssetRef, ComposerAction, ComposerAttachment, ComposerError, ComposerLimits, DocumentLimits,
+    ForwardedKey, ImageAttachmentData, SUPPORTED_IMAGE_EXTENSIONS,
 };
 use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
-    ComposerWriteOutcome, PanelAgentState, PanelId, PanelView, StepAdvanceOutcome, active_permission,
-    derive_agent_state, plan_composer_action_with_prompt, user_home_dir,
+    ComposerWriteOutcome, PanelAgentState, PanelId, PanelView, STOP_CLEAR_OBSERVE_STEP, StepAdvanceOutcome,
+    StopPromptRecovery, StopRecoveryStep, active_permission, derive_agent_state, plan_composer_action_with_context,
+    strip_bracketed_paste, user_home_dir,
 };
 
 use crate::conversation_composer::{ComposerWidgetState, DroppedFileOffer};
@@ -279,66 +280,115 @@ impl HorizonApp {
                 }
                 ComposerAction::InsertNewline | ComposerAction::HistoryPrev | ComposerAction::HistoryNext => {}
                 other => {
-                    let Some((kind, bracketed_paste, current_doc)) = self.board.panel(panel_id).and_then(|panel| {
-                        let kind = panel.kind.conversation_agent_kind()?;
-                        let bp = panel
-                            .terminal()
-                            .is_some_and(|t| t.mode().contains(TermMode::BRACKETED_PASTE));
-                        Some((kind, bp, panel.conversation().current()))
-                    }) else {
-                        continue;
-                    };
-
-                    let submitted_draft = if matches!(other, ComposerAction::Submit { .. }) {
-                        self.panel_render_caches
-                            .conversation_composers
-                            .get_mut(&panel_id)
-                            .and_then(ComposerWidgetState::take_last_submitted_draft)
-                    } else {
-                        None
-                    };
-
-                    let active_prompt = active_permission(current_doc.as_deref());
-                    match plan_composer_action_with_prompt(&other, kind, agent_state, active_prompt, bracketed_paste) {
-                        ComposerWriteOutcome::Write(plan) => {
-                            if let Some(panel) = self.board.panel_mut(panel_id) {
-                                if let ComposerAction::Submit { attachments, .. } = &other {
-                                    for asset in attachments {
-                                        panel.record_attached_file(PathBuf::from(asset.as_str()));
-                                    }
-                                }
-                                panel.write_input(&plan.initial);
-                            }
-                            if let Some(follow_up) = plan.follow_up {
-                                let delay = follow_up.delay;
-                                self.delayed_composer_writes.schedule_submit_with_draft(
-                                    panel_id,
-                                    agent_state,
-                                    now,
-                                    follow_up,
-                                    submitted_draft,
-                                );
-                                ctx.request_repaint_after(delay);
-                            }
-                            ctx.request_repaint();
-                        }
-                        ComposerWriteOutcome::Refused(err) => {
-                            if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
-                                if let Some(draft) = submitted_draft {
-                                    composer.restore_draft_if_empty(draft);
-                                } else if let ComposerAction::Submit { text, .. } = &other
-                                    && composer.draft.is_empty()
-                                    && !text.is_empty()
-                                {
-                                    let _ = composer.draft.set_text(text.clone());
-                                }
-                                composer.set_submit_error(err.to_string());
-                            }
-                        }
-                        ComposerWriteOutcome::NoWrite => {}
-                    }
+                    self.execute_pty_composer_action(ctx, panel_id, &other, agent_state, now);
                 }
             }
+        }
+    }
+
+    fn execute_pty_composer_action(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        action: &ComposerAction,
+        agent_state: PanelAgentState,
+        now: Instant,
+    ) {
+        let Some((kind, bracketed_paste, current_doc, input_field)) = self.board.panel(panel_id).and_then(|panel| {
+            let kind = panel.kind.conversation_agent_kind()?;
+            let bp = panel
+                .terminal()
+                .is_some_and(|t| t.mode().contains(TermMode::BRACKETED_PASTE));
+            Some((
+                kind,
+                bp,
+                panel.conversation().current(),
+                panel.conversation().input_field().clone(),
+            ))
+        }) else {
+            return;
+        };
+
+        let submitted_draft = if matches!(action, ComposerAction::Submit { .. }) {
+            self.panel_render_caches
+                .conversation_composers
+                .get_mut(&panel_id)
+                .and_then(ComposerWidgetState::take_last_submitted_draft)
+        } else {
+            None
+        };
+
+        let active_prompt = active_permission(current_doc.as_deref());
+        let clearing_stopped = self
+            .stop_prompt_recoveries
+            .get(&panel_id)
+            .is_some_and(StopPromptRecovery::is_clearing);
+        match plan_composer_action_with_context(
+            action,
+            kind,
+            agent_state,
+            active_prompt,
+            bracketed_paste,
+            &input_field,
+            clearing_stopped,
+        ) {
+            ComposerWriteOutcome::Write(plan) => {
+                let is_interrupt = matches!(action, ComposerAction::Interrupt)
+                    || (agent_state == PanelAgentState::Working
+                        && matches!(
+                            action,
+                            ComposerAction::ForwardKey(ForwardedKey::Esc | ForwardedKey::CtrlC)
+                        ));
+                if let Some(panel) = self.board.panel_mut(panel_id) {
+                    if let ComposerAction::Submit { attachments, .. } = action {
+                        for asset in attachments {
+                            panel.record_attached_file(PathBuf::from(asset.as_str()));
+                        }
+                    }
+                    panel.write_input(&plan.initial);
+                }
+                if matches!(action, ComposerAction::Submit { .. }) && agent_state == PanelAgentState::WaitingForInput {
+                    let sent_text = String::from_utf8_lossy(&strip_bracketed_paste(&plan.initial)).into_owned();
+                    self.stop_prompt_recoveries
+                        .entry(panel_id)
+                        .or_default()
+                        .note_composer_submit(sent_text, submitted_draft.clone());
+                }
+                if is_interrupt {
+                    self.delayed_composer_writes.cancel_panel(panel_id);
+                    let recovery = self.stop_prompt_recoveries.entry(panel_id).or_default();
+                    recovery.note_interrupt_in_state(agent_state, now);
+                    if recovery.is_active() {
+                        ctx.request_repaint_after(STOP_CLEAR_OBSERVE_STEP);
+                    }
+                }
+                if let Some(follow_up) = plan.follow_up {
+                    let delay = follow_up.delay;
+                    self.delayed_composer_writes.schedule_submit_with_draft(
+                        panel_id,
+                        agent_state,
+                        now,
+                        follow_up,
+                        submitted_draft,
+                    );
+                    ctx.request_repaint_after(delay);
+                }
+                ctx.request_repaint();
+            }
+            ComposerWriteOutcome::Refused(err) => {
+                if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                    if let Some(draft) = submitted_draft {
+                        composer.restore_draft_if_empty(draft);
+                    } else if let ComposerAction::Submit { text, .. } = action
+                        && composer.draft.is_empty()
+                        && !text.is_empty()
+                    {
+                        let _ = composer.draft.set_text(text.clone());
+                    }
+                    composer.set_submit_error(err.to_string());
+                }
+            }
+            ComposerWriteOutcome::NoWrite => {}
         }
     }
 
@@ -372,6 +422,7 @@ impl HorizonApp {
     }
 
     pub(in crate::app) fn poll_delayed_composer_writes_at(&mut self, ctx: &Context, now: Instant) {
+        self.poll_stop_recoveries_at(ctx, now);
         if self.delayed_composer_writes.is_empty() {
             return;
         }
@@ -412,6 +463,60 @@ impl HorizonApp {
         }
         if let Some(delay) = self.delayed_composer_writes.next_due_delay(now) {
             ctx.request_repaint_after(delay);
+        }
+    }
+
+    pub(in crate::app) fn poll_stop_recoveries_at(&mut self, ctx: &Context, now: Instant) {
+        if self.stop_prompt_recoveries.is_empty() {
+            return;
+        }
+        self.stop_prompt_recoveries
+            .retain(|panel_id, _| self.board.panel(*panel_id).is_some());
+        let active_ids: Vec<PanelId> = self
+            .stop_prompt_recoveries
+            .iter()
+            .filter_map(|(&panel_id, rec)| rec.is_active().then_some(panel_id))
+            .collect();
+        for panel_id in active_ids {
+            let input_field = self
+                .board
+                .panel(panel_id)
+                .map_or(AgentInputField::Unavailable, |p| p.conversation().input_field().clone());
+            let Some(recovery) = self.stop_prompt_recoveries.get_mut(&panel_id) else {
+                continue;
+            };
+            let step = recovery.observe(now, &input_field);
+            let next_wake = recovery.next_wake();
+            match step {
+                StopRecoveryStep::RestoreAndClear {
+                    restored_text,
+                    restored_draft,
+                    clear_bytes,
+                } => {
+                    self.panel_render_caches
+                        .conversation_composers
+                        .entry(panel_id)
+                        .or_default()
+                        .recover_stopped_prompt(restored_text, restored_draft);
+                    if let Some(panel) = self.board.panel_mut(panel_id) {
+                        panel.write_input(&clear_bytes);
+                    }
+                    ctx.request_repaint();
+                }
+                StopRecoveryStep::ClearMore { clear_bytes } => {
+                    if let Some(panel) = self.board.panel_mut(panel_id) {
+                        panel.write_input(&clear_bytes);
+                    }
+                    ctx.request_repaint();
+                }
+                StopRecoveryStep::Completed | StopRecoveryStep::StoppedForeignText | StopRecoveryStep::Expired => {
+                    ctx.request_repaint();
+                }
+                StopRecoveryStep::Noop => {}
+            }
+            if let Some(due) = next_wake {
+                ctx.request_repaint_after(due.saturating_duration_since(now));
+            }
         }
     }
 

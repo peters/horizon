@@ -317,6 +317,44 @@ state again and drops the `\r` with an inline reason (restoring the draft) if
 the state changed (a question card or permission prompt opened, the card form
 changed, the agent started working or exited, or an alternate screen started).
 
+#### Stop restored-prompt recovery and non-empty input-field guard
+
+When a person presses Stop (`Esc` or the stop button) before an agent such as
+Claude Code emits any reply, the agent puts the stopped prompt back into its
+own terminal input field. The desktop composer calls the shared `horizon-core`
+rule (`StopPromptRecovery` and `check_input_field_for_composer_send`), driven
+by the reader's live `AgentInputField` observation
+(`extract_agent_input_field`):
+
+- After Stop, Horizon watches the agent's input field for up to
+  `STOP_RESTORE_OBSERVE_WINDOW` (1 s).
+- If the field holds the exact prompt that the composer last sent (normalized
+  for word-wrap and mid-word soft-wrap):
+  - When the desktop composer is empty, Horizon moves the stopped prompt back
+    into the composer draft so the person can edit and resend it.
+  - When the desktop composer already holds another draft, Horizon keeps that
+    draft untouched, stores the stopped prompt in prompt history, and shows a
+    quiet **Stopped prompt kept aside** banner with **Swap into draft** and
+    **Dismiss** so neither text is lost or merged silently. After **Swap into
+    draft**, the banner holds the person's unsent draft (**Draft kept aside**);
+    later automatic recoveries keep that swapped draft intact (recording any
+    new stopped prompt in prompt history if the editor is also non-empty), and
+    **Dismiss** moves the swapped draft into prompt history instead of dropping
+    it.
+  - Horizon clears the agent's input field in bounded screen-confirmed `Ctrl-U`
+    (`0x15`) rounds (`2` presses per visual row, capped at
+    `MAX_CLEAR_PRESSES_PER_ROUND = 16` and `MAX_CLEAR_ROUNDS = 8`), stopping as
+    soon as the reader confirms `AgentInputField::Empty`.
+- If the field holds foreign text (text that does not match what the composer
+  last sent, such as text typed in Terminal view), Horizon never clears it.
+  Desktop composer submits are refused with
+  `ComposerError::TerminalInputNotEmpty` until the field is empty. Direct
+  terminal input passes unchanged so the person can edit or clear the field in
+  Terminal view.
+- In Codex, a top-level `■ ` interrupt notice outside a tinted person band
+  (such as `■ Conversation interrupted - use /feedback if something went wrong`)
+  flushes the person bubble and renders as an agent notice line.
+
 | Panel state / card form | Submit text | Stop button | Digits `1`..`9` (empty) | `Esc` / `Ctrl+C` (empty) | `Shift+Tab` (empty) | `Tab` / `Left` / `Right` (empty) | `Enter` (empty) | `Space` (empty) | `Up` / `Down` (empty) | Slash popup | Model control |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `WaitingForInput` | Paste + delayed `\r` | `\x03` | No write | `\x1b` / `\x03` | `\x1b[Z` | No write | No write | No write | History (local) | Open | Paste + delayed `\r` (if recorded) |
