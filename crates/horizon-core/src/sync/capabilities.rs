@@ -53,6 +53,7 @@ pub(crate) fn sub_hello_capabilities(browser_video: bool, conversation_sync: boo
         CAPABILITY_FOLDER_LIST_V1.into(),
         CAPABILITY_PANEL_FILE_FETCH_V1.into(),
         CAPABILITY_PANEL_FILE_TRANSFER_V1.into(),
+        CAPABILITY_REPO_CLONE_V1.into(),
     ];
     if browser_video {
         caps.push(CAPABILITY_BROWSER_VIDEO_V1.into());
@@ -123,5 +124,6 @@ mod tests {
     fn sub_hello_capabilities_declares_folder_list_v1() {
         let caps = sub_hello_capabilities(false, false);
         assert!(caps.iter().any(|cap| cap == CAPABILITY_FOLDER_LIST_V1));
+        assert!(caps.iter().any(|cap| cap == CAPABILITY_REPO_CLONE_V1));
     }
 }

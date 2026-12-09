@@ -544,8 +544,7 @@ impl Drop for RepoCloneJobHandle {
     }
 }
 
-#[cfg(test)]
-pub(super) fn fire_wakes(wakes: impl IntoIterator<Item = RepoCloneWake>) {
+pub(crate) fn fire_wakes(wakes: impl IntoIterator<Item = RepoCloneWake>) {
     for wake in wakes {
         wake();
     }
