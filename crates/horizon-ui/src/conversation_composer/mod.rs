@@ -57,8 +57,8 @@ use self::input::{ByteLimitedBuffer, COMPOSER_EVENT_FILTER, take_pasted_images};
 use self::key_dispatch::handle_keyboard_events;
 use self::paint::{
     ActionRowProps, COMPOSER_MARGIN, COMPOSER_RADIUS, FIELD_FONT_SIZE, FIELD_LINE_HEIGHT, MAX_FIELD_HEIGHT,
-    SECTION_GAP, composer_border_stroke, composer_fill_color, field_height_for_galley, show_action_row,
-    show_attachment_tiles, show_question_card,
+    SECTION_GAP, StoppedDraftBannerAction, composer_border_stroke, composer_fill_color, field_height_for_galley,
+    show_action_row, show_attachment_tiles, show_question_card, show_stopped_draft_banner,
 };
 use self::prompt_card::show_permission_card;
 use self::slash_popup::{SlashPopupState, handle_slash_popup_keys, show_floating_slash_popup};
@@ -90,6 +90,10 @@ pub struct ComposerWidgetState {
     /// restore both text and attachments if immediate or delayed execution
     /// aborts before the agent receives the complete sequence.
     last_submitted_draft: Option<ComposerDraft>,
+    /// Stopped prompt recovered from the agent's own input field when the
+    /// composer already held another draft (Case d), offered back without
+    /// merging the two silently.
+    stashed_stopped_draft: Option<ComposerDraft>,
     ime_composing: bool,
     wants_initial_focus: bool,
     last_text_edit_id: Option<Id>,
@@ -116,6 +120,7 @@ impl ComposerWidgetState {
             submit_error_state: None,
             last_panel_state: None,
             last_submitted_draft: None,
+            stashed_stopped_draft: None,
             ime_composing: false,
             wants_initial_focus: true,
             last_text_edit_id: None,
@@ -180,6 +185,61 @@ impl ComposerWidgetState {
         if self.draft.is_empty() && !draft.is_empty() {
             self.draft = draft;
         }
+    }
+
+    /// Recover a prompt that the agent restored into its own terminal input
+    /// field after Stop.
+    ///
+    /// - When the composer draft is empty (Case a), moves the recovered prompt
+    ///   directly into the composer draft so the person can edit and resend.
+    /// - When the composer already holds a draft (Case d), keeps the current
+    ///   draft untouched, never merges the two silently, records the stopped
+    ///   text in prompt history, and keeps the stopped draft available via
+    ///   [`Self::swap_stashed_stopped_draft`].
+    pub fn recover_stopped_prompt(&mut self, text: String, draft: Option<ComposerDraft>) {
+        let recovered = draft.unwrap_or_else(|| {
+            let mut d = ComposerDraft::new();
+            let _ = d.set_text(text.clone());
+            d
+        });
+        if recovered.is_empty() {
+            return;
+        }
+        if !text.trim().is_empty() {
+            self.history.push(text);
+        }
+        if self.draft.is_empty() {
+            self.draft = recovered;
+            self.stashed_stopped_draft = None;
+            self.clear_submit_error();
+        } else {
+            self.stashed_stopped_draft = Some(recovered);
+        }
+    }
+
+    /// Stopped prompt held aside because the composer already held a draft.
+    #[must_use]
+    pub const fn stashed_stopped_draft(&self) -> Option<&ComposerDraft> {
+        self.stashed_stopped_draft.as_ref()
+    }
+
+    /// Swap the stashed stopped prompt with the current composer draft so
+    /// neither text is lost.
+    pub fn swap_stashed_stopped_draft(&mut self) {
+        let Some(stopped) = self.stashed_stopped_draft.take() else {
+            return;
+        };
+        let previous = std::mem::replace(&mut self.draft, stopped);
+        if !previous.is_empty() {
+            self.stashed_stopped_draft = Some(previous);
+        }
+        self.clear_submit_error();
+    }
+
+    /// Dismiss the stashed stopped prompt banner (its text remains in prompt
+    /// history).
+    pub fn dismiss_stashed_stopped_draft(&mut self) {
+        self.stashed_stopped_draft = None;
     }
 
     /// Whether this composer's text field currently holds egui keyboard focus.
@@ -505,6 +565,14 @@ fn show_composer_frame(
         ui.spacing_mut().item_spacing.y = SECTION_GAP;
 
         show_attachment_tiles(ui, &state.draft.attachments, enabled, &mut output.actions);
+
+        if state.stashed_stopped_draft.is_some() {
+            match show_stopped_draft_banner(ui, enabled) {
+                StoppedDraftBannerAction::Swap => state.swap_stashed_stopped_draft(),
+                StoppedDraftBannerAction::Dismiss => state.dismiss_stashed_stopped_draft(),
+                StoppedDraftBannerAction::None => {}
+            }
+        }
 
         let (field_height, is_scrolling, scroll_offset_y) =
             show_multiline_field(ui, state, text_edit_id, placeholder, enabled);

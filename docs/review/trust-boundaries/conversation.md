@@ -182,6 +182,13 @@ output control every byte on that screen.
   `MAX_CLEAR_PRESSES_PER_ROUND` (16) `Ctrl-U` (`0x15`) bytes.
   `StopPromptRecovery` never returns arbitrary screen text, never emits Enter
   and never approves a prompt.
+- **Worst case for the desktop composer (`horizon-ui`).** A forged non-empty
+  field can block desktop composer submits with
+  `ComposerError::TerminalInputNotEmpty` until the person clears the field or
+  uses Terminal view. After Stop, a forged field equal to the last sent prompt
+  places that prompt into the local composer draft or stashed banner. Horizon
+  then sends only bounded `Ctrl-U` (`0x15`) bytes. Restored text stays inert in
+  the composer until the person explicitly sends it.
 
 ## Untrusted: the ConversationDocument input of the renderer
 
@@ -531,6 +538,17 @@ until validated.
   (option keys, bare Enter not paired with a paste, Escape, arrow keys, and
   typed characters in the terminal mirror) and explicit `prompt_id`-bound
   `PromptAction::Approve` and `PromptAction::Reject` pass unchanged.
+- **Stop restored-prompt recovery and non-empty input-field guard.** The
+  desktop composer (`plan_composer_action_with_context` and
+  `HorizonApp::poll_stop_recoveries_at`) uses `StopPromptRecovery` and
+  `check_input_field_for_composer_send` in `horizon-core`, driven by
+  `extract_agent_input_field`. Clearing bytes (`Ctrl-U`, `0x15`) are emitted
+  only after Stop, only when the observed field matches the last composer-sent
+  prompt (normalized for line wrapping) or its prefix during an active clear,
+  and only in bounded screen-confirmed rounds (at most `MAX_CLEAR_ROUNDS = 8`
+  rounds of at most `MAX_CLEAR_PRESSES_PER_ROUND = 16` presses). Foreign text
+  typed in Terminal view is never cleared and causes desktop composer submits
+  to be refused with `ComposerError::TerminalInputNotEmpty`.
 
 ## What the composer integration does not guarantee
 
@@ -541,3 +559,6 @@ until validated.
 - It does not verify that a command approved in a permission prompt is safe to
   run; the user must inspect the displayed command or open Terminal view before
   choosing an option.
+- It does not clear an agent's terminal input field if the reader cannot locate
+  a recognized input box (`AgentInputField::Unavailable`), or if the text in
+  the field does not match what the composer last sent.

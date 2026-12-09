@@ -421,6 +421,8 @@ pub struct HorizonApp {
     conversation_repaint_hook: Option<horizon_core::RepaintHook>,
     /// Delayed trailing Enter writes for conversation composer submissions.
     delayed_composer_writes: horizon_core::DelayedTerminalWrites,
+    /// Per-panel Stop restored-prompt recovery state shared with `horizon-core`.
+    stop_prompt_recoveries: std::collections::HashMap<PanelId, horizon_core::StopPromptRecovery>,
     /// Off-UI-thread attachment validator for dropped and picked composer files.
     composer_attachments: conversation_composer::ComposerAttachmentStager,
     /// Active in-app file picker modal opened by a panel's conversation composer.

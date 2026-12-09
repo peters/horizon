@@ -855,6 +855,59 @@ pub(super) fn composer_fill_color(enabled: bool, file_drop_hovered: bool) -> Col
     }
 }
 
+/// User action clicked on the stashed stopped-prompt banner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StoppedDraftBannerAction {
+    None,
+    Swap,
+    Dismiss,
+}
+
+/// Render the quiet one-line recovery banner shown when Stop restored a prompt
+/// while the composer already held another draft (Case d).
+pub(super) fn show_stopped_draft_banner(ui: &mut Ui, enabled: bool) -> StoppedDraftBannerAction {
+    let mut action = StoppedDraftBannerAction::None;
+    let frame = egui::Frame::new()
+        .fill(theme::BG_ELEVATED())
+        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(10, 6));
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            ui.label(
+                RichText::new("Stopped prompt kept aside")
+                    .size(12.0)
+                    .color(theme::FG_SOFT()),
+            );
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if ui
+                    .add_enabled(
+                        enabled,
+                        egui::Button::new(RichText::new("Dismiss").size(11.5).color(theme::FG_DIM())).frame(false),
+                    )
+                    .clicked()
+                {
+                    action = StoppedDraftBannerAction::Dismiss;
+                }
+                if ui
+                    .add_enabled(
+                        enabled,
+                        egui::Button::new(RichText::new("Swap into draft").size(11.5).color(theme::ACCENT()))
+                            .frame(false),
+                    )
+                    .clicked()
+                {
+                    action = StoppedDraftBannerAction::Swap;
+                }
+            });
+        });
+    });
+    action
+}
+
 /// Convenience helper for converting a pixel size to `Vec2` in tests and layouts.
 #[cfg(test)]
 pub(super) const fn tile_size() -> egui::Vec2 {
