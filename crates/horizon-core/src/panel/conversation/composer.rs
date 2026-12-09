@@ -279,7 +279,8 @@ pub fn derive_agent_state(
 
 /// Derive the panel's [`PanelAgentState`], also honoring the panel's live
 /// terminal working indicator ([`AgentStatus::Working`]) when no higher-precedence
-/// state (exited, alternate screen, permission, overlay, or question) is active.
+/// state (exited, alternate screen, permission, overlay, or question) is active
+/// and the document does not carry a completed turn summary.
 #[must_use]
 pub fn derive_agent_state_with_status(
     doc: Option<&ConversationDocument>,
@@ -288,7 +289,10 @@ pub fn derive_agent_state_with_status(
     panel_status: AgentStatus,
 ) -> PanelAgentState {
     let base = derive_agent_state(doc, process_alive, alternate_screen);
-    if base == PanelAgentState::WaitingForInput && panel_status == AgentStatus::Working {
+    let has_completed_summary = doc
+        .and_then(|d| d.status.as_ref())
+        .is_some_and(StatusLine::is_completed_summary);
+    if base == PanelAgentState::WaitingForInput && !has_completed_summary && panel_status == AgentStatus::Working {
         PanelAgentState::Working
     } else {
         base

@@ -119,6 +119,9 @@ impl HorizonApp {
                 self.panel_render_caches.conversation_image_caches.remove(&panel_id);
                 self.delayed_composer_writes.cancel_panel(panel_id);
                 self.stop_prompt_recoveries.remove(&panel_id);
+                if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                    composer.stop_guard.reset();
+                }
                 if let Some(panel) = self.board.panel_mut(panel_id) {
                     panel.conversation_mut().reset(Some(&self.conversation_worker));
                 }
@@ -136,6 +139,9 @@ impl HorizonApp {
                 self.panel_render_caches.conversation_image_caches.remove(&panel_id);
                 self.delayed_composer_writes.cancel_panel(panel_id);
                 self.stop_prompt_recoveries.remove(&panel_id);
+                if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                    composer.stop_guard.reset();
+                }
                 if let Some(panel) = self.board.panel_mut(panel_id) {
                     panel.conversation_mut().reset(Some(&self.conversation_worker));
                 }

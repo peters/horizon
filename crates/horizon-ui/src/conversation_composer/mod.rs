@@ -47,7 +47,7 @@ use horizon_conversation::{
     PermissionPrompt, PermissionPromptForm, PermissionPromptKind, PromptHistory, Question, QuestionCardForm,
     model_command_for_agent,
 };
-use horizon_core::{PanelAgentState, plan_composer_messages};
+use horizon_core::{PanelAgentState, StopEpisodeGuard, plan_composer_messages};
 
 use self::drops::validate_dropped_files;
 pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
@@ -96,6 +96,9 @@ pub struct ComposerWidgetState {
     /// Stopped prompt or swapped-out draft held aside by the Stop-recovery
     /// state machine (`recovery.rs`), offered back without losing either draft.
     recovery_stash: RecoveryStash,
+    /// Per-panel episode-scoped idempotent Stop guard and bounded wrong-Working
+    /// fallback to Send.
+    pub stop_guard: StopEpisodeGuard,
     ime_composing: bool,
     wants_initial_focus: bool,
     last_text_edit_id: Option<Id>,
@@ -123,6 +126,7 @@ impl ComposerWidgetState {
             last_panel_state: None,
             last_submitted_draft: None,
             recovery_stash: RecoveryStash::Empty,
+            stop_guard: StopEpisodeGuard::new(),
             ime_composing: false,
             wants_initial_focus: true,
             last_text_edit_id: None,

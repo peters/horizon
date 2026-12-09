@@ -14,8 +14,8 @@ use horizon_conversation::{
 };
 use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
-    ComposerWriteOutcome, PanelAgentState, PanelId, PanelView, STOP_CLEAR_OBSERVE_STEP, StepAdvanceOutcome,
-    StopPromptRecovery, StopRecoveryStep, active_permission, derive_agent_state_with_status,
+    ComposerWriteOutcome, PanelAgentState, PanelId, PanelView, STOP_CLEAR_OBSERVE_STEP, STOP_FALLBACK_RELEASE_AFTER,
+    StepAdvanceOutcome, StopPromptRecovery, StopRecoveryStep, active_permission, derive_agent_state_with_status,
     plan_composer_action_with_context, strip_bracketed_paste, user_home_dir,
 };
 
@@ -333,12 +333,17 @@ impl HorizonApp {
             clearing_stopped,
         ) {
             ComposerWriteOutcome::Write(plan) => {
-                let is_interrupt = matches!(action, ComposerAction::Interrupt)
+                let is_stop_or_esc = matches!(action, ComposerAction::Interrupt)
                     || (agent_state == PanelAgentState::Working
-                        && matches!(
-                            action,
-                            ComposerAction::ForwardKey(ForwardedKey::Esc | ForwardedKey::CtrlC)
-                        ));
+                        && matches!(action, ComposerAction::ForwardKey(ForwardedKey::Esc)));
+                let is_interrupt = is_stop_or_esc
+                    || (agent_state == PanelAgentState::Working
+                        && matches!(action, ComposerAction::ForwardKey(ForwardedKey::CtrlC)));
+                if is_stop_or_esc
+                    && !self.try_begin_working_stop(ctx, panel_id, agent_state, current_doc.as_deref(), now)
+                {
+                    return;
+                }
                 if let Some(panel) = self.board.panel_mut(panel_id) {
                     if let ComposerAction::Submit { attachments, .. } = action {
                         for asset in attachments {
@@ -392,6 +397,34 @@ impl HorizonApp {
         }
     }
 
+    fn try_begin_working_stop(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        agent_state: PanelAgentState,
+        current_doc: Option<&horizon_conversation::ConversationDocument>,
+        now: Instant,
+    ) -> bool {
+        if agent_state != PanelAgentState::Working {
+            return true;
+        }
+        let active_status_text = current_doc
+            .and_then(|doc| doc.status.as_ref())
+            .filter(|status| status.is_active_work())
+            .map(|status| status.text.as_str());
+        let allowed = self
+            .panel_render_caches
+            .conversation_composers
+            .entry(panel_id)
+            .or_default()
+            .stop_guard
+            .try_begin_stop(agent_state, active_status_text, now);
+        if allowed {
+            ctx.request_repaint_after(STOP_FALLBACK_RELEASE_AFTER);
+        }
+        allowed
+    }
+
     fn handle_composer_attach_action(&mut self, ctx: &Context, panel_id: PanelId, data: ImageAttachmentData) {
         match data {
             ImageAttachmentData::Rgba { width, height, pixels } => {
@@ -436,12 +469,27 @@ impl HorizonApp {
                 || panel.conversation().is_alternate_screen(),
                 |t| t.mode().contains(TermMode::ALT_SCREEN),
             );
-            Some(derive_agent_state_with_status(
+            let raw_state = derive_agent_state_with_status(
                 current_doc.as_deref(),
                 process_alive,
                 alternate_screen,
                 panel.agent_status(),
-            ))
+            );
+            let active_status_text = current_doc
+                .as_deref()
+                .and_then(|doc| doc.status.as_ref())
+                .filter(|status| status.is_active_work())
+                .map(|status| status.text.as_str());
+            let effective = self
+                .panel_render_caches
+                .conversation_composers
+                .get_mut(&panel_id)
+                .map_or(raw_state, |composer| {
+                    composer
+                        .stop_guard
+                        .observe(raw_state, panel.agent_status(), active_status_text, now)
+                });
+            Some(effective)
         });
         for (panel_id, outcome) in outcomes {
             match outcome {

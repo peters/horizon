@@ -678,3 +678,104 @@ fn desktop_stop_with_draft_during_streaming_footer_only_leads_to_recovery_banner
     );
     assert_eq!(composer.stashed_stopped_draft().map(|d| d.text.as_str()), Some(prompt));
 }
+
+#[test]
+fn desktop_stop_is_idempotent_per_working_episode_and_releases_stuck_working_to_send() {
+    let (_tmp, ctx, mut app) = app_with_flag(true);
+    let (panel_id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Codex,
+        concat!(
+            "\x1b[?2004h\x1b[2J\x1b[H",
+            "\x1b[1;2m› \x1b[0mWrite 250 words about sea stars.\r\n\r\n",
+            "• Working (4s • esc to interrupt)\r\n\r\n",
+            "────────────────────────────────────────────────────────\r\n",
+            "› \r\n",
+            "────────────────────────────────────────────────────────\r\n",
+            "  ← for agents · esc to interrupt\r\n",
+        )
+        .as_bytes(),
+        [40.0, 40.0],
+        [900.0, 700.0],
+    );
+    let _ = wait_for_conversation(&ctx, &mut app, panel_id, "codex working", |conv| {
+        conv.current()
+            .and_then(|d| d.status.as_ref().map(horizon_conversation::StatusLine::is_active_work))
+            .unwrap_or(false)
+    });
+
+    // First Esc / Stop in this working episode sends exact 1 × 0x1b.
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+    assert_eq!(
+        take_writes(&writes),
+        vec![b"\x1b".to_vec()],
+        "first Stop in a working episode must send exactly one Esc byte"
+    );
+
+    // Second Esc / Stop in the same working episode sends ZERO bytes (never opens
+    // Codex's transcript rewind browser).
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+    assert!(
+        take_writes(&writes).is_empty(),
+        "second Stop in the same working episode must write zero bytes"
+    );
+
+    // Explicitly invoking a second ComposerAction::Interrupt also writes zero bytes.
+    app.execute_composer_actions(
+        &ctx,
+        panel_id,
+        vec![horizon_conversation::ComposerAction::Interrupt],
+        PanelAgentState::Working,
+    );
+    assert!(
+        take_writes(&writes).is_empty(),
+        "repeated Stop click in the same working episode must write zero bytes"
+    );
+
+    // If the screen remains stuck in Working while the panel is quiet
+    // (AgentStatus::Idle) past STOP_FALLBACK_RELEASE_AFTER, the guard releases
+    // back to WaitingForInput (Send) so the person is never locked out.
+    let t_release = Instant::now() + horizon_core::STOP_FALLBACK_RELEASE_AFTER + Duration::from_millis(50);
+    let released_state = app
+        .panel_render_caches
+        .conversation_composers
+        .get_mut(&panel_id)
+        .expect("composer")
+        .stop_guard
+        .observe(
+            PanelAgentState::Working,
+            horizon_core::AgentStatus::Idle,
+            Some("Working (4s • esc to interrupt)"),
+            t_release,
+        );
+    assert_eq!(
+        released_state,
+        PanelAgentState::WaitingForInput,
+        "quiet stuck Working state must fall back to Send after STOP_FALLBACK_RELEASE_AFTER"
+    );
+
+    // Transitioning to idle ends the episode; a new working episode re-arms Stop.
+    let _ = app
+        .panel_render_caches
+        .conversation_composers
+        .get_mut(&panel_id)
+        .expect("composer")
+        .stop_guard
+        .observe(
+            PanelAgentState::WaitingForInput,
+            horizon_core::AgentStatus::Idle,
+            None,
+            t_release + Duration::from_millis(100),
+        );
+    app.execute_composer_actions(
+        &ctx,
+        panel_id,
+        vec![horizon_conversation::ComposerAction::Interrupt],
+        PanelAgentState::Working,
+    );
+    assert_eq!(
+        take_writes(&writes),
+        vec![b"\x1b".to_vec()],
+        "Stop must send 1 × 0x1b again in a new working episode"
+    );
+}

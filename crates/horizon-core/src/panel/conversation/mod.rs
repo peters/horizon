@@ -13,6 +13,7 @@ pub mod composer_messages;
 mod extract;
 mod grid_copy;
 mod scroll_tracker;
+pub mod stop_guard;
 pub mod stop_recovery;
 mod worker;
 pub mod write_machine;
@@ -182,6 +183,7 @@ pub use extract::{
     extract_grid_snapshot_from_term, extract_terminal_lines,
 };
 pub use scroll_tracker::ConversationScrollTracker;
+pub use stop_guard::{STOP_FALLBACK_RELEASE_AFTER, StopEpisodeGuard};
 pub use worker::{CONVERSATION_WORKER_QUEUE_LIMIT, ConversationWorker, RepaintHook};
 
 pub(crate) use worker::{BuildOutcome, BuildRequest};

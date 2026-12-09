@@ -261,12 +261,24 @@ pub(super) fn show_conversation_body(
     let body_rect = ui.available_rect_before_wrap();
     let clicked = pointer_interactive && primary_press_inside(ui, body_rect);
 
-    let agent_state = derive_agent_state_with_status(
+    let raw_agent_state = derive_agent_state_with_status(
         Some(&doc),
         panel.conversation().is_process_alive(),
         panel.conversation().is_alternate_screen(),
         panel.agent_status(),
     );
+    let active_status_text = doc
+        .status
+        .as_ref()
+        .filter(|status| status.is_active_work())
+        .map(|status| status.text.as_str());
+    let now = Instant::now();
+    let agent_state = composer
+        .stop_guard
+        .observe(raw_agent_state, panel.agent_status(), active_status_text, now);
+    if let Some(due) = composer.stop_guard.next_wake(panel.agent_status()) {
+        ui.ctx().request_repaint_after(due.saturating_duration_since(now));
+    }
     let question = active_question(Some(&doc)).cloned();
     let permission_prompt = active_permission(Some(&doc)).cloned();
 

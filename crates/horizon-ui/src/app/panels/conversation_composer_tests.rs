@@ -392,9 +392,16 @@ fn send_while_working_keeps_draft_with_reason_and_stop_sends_interrupt() {
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Tab, Modifiers::SHIFT)]);
     assert_eq!(take_writes(&writes), vec![b"\x1b[Z".to_vec()]);
 
-    // Escape forwards 0x1B.
+    // First Escape in this working episode forwards 0x1B.
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
     assert_eq!(take_writes(&writes), vec![b"\x1b".to_vec()]);
+
+    // A repeated Escape in the same working episode writes zero bytes.
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+    assert!(
+        take_writes(&writes).is_empty(),
+        "repeated Escape in the same working episode must write zero bytes"
+    );
 }
 
 #[test]
