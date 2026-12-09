@@ -425,7 +425,13 @@ fn home_picker_enter_on_a_typed_path_keeps_the_path_until_the_person_chooses_a_r
     let _ = run_frame_at(&ctx, &mut picker, &mut lister, at(20), vec![key_press(Key::Tab)]);
     assert_eq!(picker.home_browse.as_ref().unwrap().rows()[0].name, "..");
     let mut enter_picker_lister = FakeHomeLister::default();
-    let action = run_frame_at(&ctx, &mut picker, &mut enter_picker_lister, at(30), vec![key_press(Key::Enter)]);
+    let action = run_frame_at(
+        &ctx,
+        &mut picker,
+        &mut enter_picker_lister,
+        at(30),
+        vec![key_press(Key::Enter)],
+    );
     assert_eq!(selected_path(action), PathBuf::from("/home/demo/github"));
 
     // The same state, but the person moves to a row first: Enter confirms that row.
@@ -446,7 +452,13 @@ fn home_picker_enter_on_a_typed_path_keeps_the_path_until_the_person_chooses_a_r
     let mut lister = FakeHomeLister::default();
     lister.push_ready(Ok(sample_home_listing()));
     let _ = run_frame_at(&ctx, &mut picker, &mut lister, t0, Vec::new());
-    let _ = run_frame_at(&ctx, &mut picker, &mut lister, at(10), vec![Event::Text("/srv/app".to_string())]);
+    let _ = run_frame_at(
+        &ctx,
+        &mut picker,
+        &mut lister,
+        at(10),
+        vec![Event::Text("/srv/app".to_string())],
+    );
     let action = run_frame_at(&ctx, &mut picker, &mut lister, at(20), vec![key_press(Key::Enter)]);
     assert_eq!(selected_path(action), PathBuf::from("/srv/app"));
     assert_eq!(lister.calls.len(), 1, "no list request left the debounce");
