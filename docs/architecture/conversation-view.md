@@ -324,7 +324,12 @@ by the reader's live `AgentInputField` observation
   - When the desktop composer already holds another draft, Horizon keeps that
     draft untouched, stores the stopped prompt in prompt history, and shows a
     quiet **Stopped prompt kept aside** banner with **Swap into draft** and
-    **Dismiss** so neither text is lost or merged silently.
+    **Dismiss** so neither text is lost or merged silently. After **Swap into
+    draft**, the banner holds the person's unsent draft (**Draft kept aside**);
+    later automatic recoveries keep that swapped draft intact (recording any
+    new stopped prompt in prompt history if the editor is also non-empty), and
+    **Dismiss** moves the swapped draft into prompt history instead of dropping
+    it.
   - Horizon clears the agent's input field in bounded screen-confirmed `Ctrl-U`
     (`0x15`) rounds (`2` presses per visual row, capped at
     `MAX_CLEAR_PRESSES_PER_ROUND = 16` and `MAX_CLEAR_ROUNDS = 8`), stopping as

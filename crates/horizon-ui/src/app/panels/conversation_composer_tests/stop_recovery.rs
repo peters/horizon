@@ -387,3 +387,189 @@ fn restored_stopped_prompt_stays_inert_in_desktop_composer_until_person_sends() 
         vec![format!("\x1b[200~{prompt}\x1b[201~").into_bytes()]
     );
 }
+
+fn submit_current_draft_and_enter_working(
+    ctx: &egui::Context,
+    app: &mut crate::app::HorizonApp,
+    panel_id: horizon_core::PanelId,
+    writes: &std::sync::Arc<std::sync::Mutex<Vec<Vec<u8>>>>,
+) {
+    let _ = frame(ctx, app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    let t_send = Instant::now();
+    let _ = take_writes(writes);
+    app.poll_delayed_composer_writes_at(ctx, t_send + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    let _ = take_writes(writes);
+
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes(working_claude_screen());
+    let _ = wait_for_conversation(ctx, app, panel_id, "working status", |conv| {
+        conv.current()
+            .and_then(|d| d.status.as_ref().map(horizon_conversation::StatusLine::is_active_work))
+            .unwrap_or(false)
+    });
+}
+
+#[test]
+fn desktop_stop_swap_send_stop_and_dismiss_never_loses_unsent_draft() {
+    let (_tmp, ctx, mut app) = app_with_flag(true);
+    let (panel_id, writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        empty_claude_screen(),
+        [40.0, 40.0],
+        [900.0, 700.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, panel_id);
+
+    // 1. Send prompt A, agent enters Working, person types unsent draft D, presses Stop (Case d).
+    let prompt_a = "Write a 35-line rhyming poem about tide pools.";
+    let draft_d = "Unsent draft D with notes.";
+    let _ = frame(&ctx, &mut app, vec![Event::Text(prompt_a.to_owned())]);
+    submit_current_draft_and_enter_working(&ctx, &mut app, panel_id, &writes);
+    let _ = frame(&ctx, &mut app, vec![Event::Text(draft_d.to_owned())]);
+    app.execute_composer_actions(
+        &ctx,
+        panel_id,
+        vec![ComposerAction::Interrupt],
+        PanelAgentState::Working,
+    );
+    let _ = take_writes(&writes);
+
+    let mut restored_d = b"\x1b[2J\x1b[H".to_vec();
+    restored_d.extend_from_slice(&decode_fixture(CLAUDE_STOP_D_FIXTURE));
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes(&restored_d);
+    let _ = wait_for_conversation(&ctx, &mut app, panel_id, "restored prompt A", |conv| {
+        conv.input_field().is_non_empty()
+    });
+    let _ = take_writes(&writes);
+
+    // 2. Person clicks Swap into draft: draft becomes A, stash becomes SwappedDraft(D).
+    let composer = app
+        .panel_render_caches
+        .conversation_composers
+        .get_mut(&panel_id)
+        .expect("composer");
+    assert_eq!(composer.draft.text, draft_d);
+    composer.swap_stashed_stopped_draft();
+    assert_eq!(composer.draft.text, prompt_a);
+    assert!(composer.recovery_stash().is_swapped_draft());
+    assert_eq!(composer.stashed_stopped_draft().map(|d| d.text.as_str()), Some(draft_d));
+
+    // Confirm terminal field cleared.
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes(empty_claude_screen());
+    let _ = wait_for_conversation(&ctx, &mut app, panel_id, "empty field", |conv| {
+        *conv.input_field() == AgentInputField::Empty
+    });
+
+    // 3. Person sends A and presses Stop again before any reply (Case a recovery).
+    submit_current_draft_and_enter_working(&ctx, &mut app, panel_id, &writes);
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
+    let _ = take_writes(&writes);
+
+    app.board
+        .panel(panel_id)
+        .expect("panel")
+        .terminal()
+        .expect("terminal")
+        .feed_static_bytes(&restored_d);
+    let _ = wait_for_conversation(&ctx, &mut app, panel_id, "restored prompt A again", |conv| {
+        conv.input_field().is_non_empty()
+    });
+    let _ = take_writes(&writes);
+
+    // Draft A is back in the editor AND unsent draft D is still preserved in the stash.
+    let composer = app
+        .panel_render_caches
+        .conversation_composers
+        .get_mut(&panel_id)
+        .expect("composer");
+    assert_eq!(composer.draft.text, prompt_a);
+    assert!(composer.recovery_stash().is_swapped_draft());
+    assert_eq!(
+        composer.stashed_stopped_draft().map(|d| d.text.as_str()),
+        Some(draft_d),
+        "Case a recovery must never drop a swapped-out person draft"
+    );
+
+    // 4. Case d recovery while SwappedDraft(D) is held must also preserve D and record prompt in history.
+    composer.recover_stopped_prompt("Second stopped prompt B".to_owned(), None);
+    assert_eq!(composer.draft.text, prompt_a);
+    assert_eq!(composer.stashed_stopped_draft().map(|d| d.text.as_str()), Some(draft_d));
+
+    // 5. Dismiss on SwappedDraft(D) moves D into prompt history instead of dropping it.
+    composer.dismiss_stashed_stopped_draft();
+    assert!(composer.stashed_stopped_draft().is_none());
+    assert_eq!(composer.history.step_prev(""), Some(draft_d));
+}
+
+#[test]
+fn desktop_stop_swapped_draft_survives_panel_restart_and_cancels_stale_recovery() {
+    let (_tmp, ctx, mut app) = app_with_flag(true);
+    let (panel_id, _writes) = add_capturing_panel(
+        &mut app,
+        PanelKind::Claude,
+        empty_claude_screen(),
+        [40.0, 40.0],
+        [900.0, 700.0],
+    );
+    let _ = wait_for_doc(&ctx, &mut app, panel_id);
+
+    // Stage an active draft, a swapped-out person draft in the stash, and an armed recovery.
+    let composer = app
+        .panel_render_caches
+        .conversation_composers
+        .entry(panel_id)
+        .or_default();
+    let _ = composer.draft.set_text("Unsent draft D");
+    composer.recover_stopped_prompt("Prompt A".to_owned(), None);
+    composer.swap_stashed_stopped_draft();
+    assert_eq!(composer.draft.text, "Prompt A");
+    assert!(composer.recovery_stash().is_swapped_draft());
+    assert_eq!(
+        composer.stashed_stopped_draft().map(|d| d.text.as_str()),
+        Some("Unsent draft D")
+    );
+
+    let now = Instant::now();
+    let rec = app.stop_prompt_recoveries.entry(panel_id).or_default();
+    rec.note_composer_submit("Prompt A".to_owned(), None);
+    rec.note_interrupt_in_state(PanelAgentState::Working, now);
+    assert!(rec.is_active());
+
+    // Restarting the panel cancels the stale pre-restart StopPromptRecovery while keeping
+    // the composer draft and swapped stash intact.
+    app.finish_panel_restart(panel_id);
+    assert!(
+        !app.stop_prompt_recoveries
+            .get(&panel_id)
+            .is_some_and(horizon_core::StopPromptRecovery::is_active),
+        "panel restart must cancel stale pre-restart StopPromptRecovery"
+    );
+    let composer = app
+        .panel_render_caches
+        .conversation_composers
+        .get_mut(&panel_id)
+        .expect("composer survives panel restart");
+    assert_eq!(composer.draft.text, "Prompt A");
+    assert!(composer.recovery_stash().is_swapped_draft());
+    assert_eq!(
+        composer.stashed_stopped_draft().map(|d| d.text.as_str()),
+        Some("Unsent draft D")
+    );
+    composer.swap_stashed_stopped_draft();
+    assert_eq!(composer.draft.text, "Unsent draft D");
+}

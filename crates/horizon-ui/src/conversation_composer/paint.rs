@@ -864,9 +864,24 @@ pub(super) enum StoppedDraftBannerAction {
 }
 
 /// Render the quiet one-line recovery banner shown when Stop restored a prompt
-/// while the composer already held another draft (Case d).
-pub(super) fn show_stopped_draft_banner(ui: &mut Ui, enabled: bool) -> StoppedDraftBannerAction {
+/// while the composer already held another draft (Case d), or after the person
+/// swapped their own unsent draft into the stash.
+pub(super) fn show_stopped_draft_banner(
+    ui: &mut Ui,
+    enabled: bool,
+    is_swapped_draft: bool,
+) -> StoppedDraftBannerAction {
     let mut action = StoppedDraftBannerAction::None;
+    let label = if is_swapped_draft {
+        "Draft kept aside"
+    } else {
+        "Stopped prompt kept aside"
+    };
+    let dismiss_tooltip = if is_swapped_draft {
+        "Move draft to prompt history"
+    } else {
+        "Dismiss banner (prompt remains in history)"
+    };
     let frame = egui::Frame::new()
         .fill(theme::BG_ELEVATED())
         .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
@@ -876,20 +891,16 @@ pub(super) fn show_stopped_draft_banner(ui: &mut Ui, enabled: bool) -> StoppedDr
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
-            ui.label(
-                RichText::new("Stopped prompt kept aside")
-                    .size(12.0)
-                    .color(theme::FG_SOFT()),
-            );
+            ui.label(RichText::new(label).size(12.0).color(theme::FG_SOFT()));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                if ui
+                let dismiss_resp = ui
                     .add_enabled(
                         enabled,
                         egui::Button::new(RichText::new("Dismiss").size(11.5).color(theme::FG_DIM())).frame(false),
                     )
-                    .clicked()
-                {
+                    .on_hover_text(dismiss_tooltip);
+                if dismiss_resp.clicked() {
                     action = StoppedDraftBannerAction::Dismiss;
                 }
                 if ui

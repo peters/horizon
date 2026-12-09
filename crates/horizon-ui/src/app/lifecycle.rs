@@ -286,6 +286,7 @@ impl HorizonApp {
             self.panel_render_caches.conversation_composers.remove(&panel_id);
             self.panel_render_caches.conversation_image_caches.remove(&panel_id);
             self.delayed_composer_writes.cancel_panel(panel_id);
+            self.stop_prompt_recoveries.remove(&panel_id);
             self.pasted_path_checker.cancel_panel(panel_id);
             self.deferred_paste_input.remove(&panel_id);
             self.panel_render_caches.browser_ui_state.remove(&panel_id);
