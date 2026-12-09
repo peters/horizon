@@ -25,7 +25,7 @@ clear timer (default: 600 s) so a shaped interface cannot stay impaired by mista
 
 Options:
   --dev <interface>     Network interface name (for example eth0, wlan0, tailscale0)
-  --profile <name>      Profile: clean, mid-haul, long-haul, satellite, lossy-mobile, blackout
+  --profile <name>      Profile: clean, mid-haul, long-haul, satellite, lossy-mobile, blackout, train, weak-cell, geo-satellite
   --auto-clear-secs N   Automatic clear timeout in seconds (default: 600, must be >= 1)
   --dry-run             Print every tc/ip command without root or host mutation
   -h, --help            Show this help
