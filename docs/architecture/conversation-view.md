@@ -138,11 +138,16 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   `Type something else`) into typed question cards without leaking the topic
   into the person bubble. When Claude Code shows its multi-question
   `Ask <tabs> Submit` tab bar above a form with a `←/→ to switch` footer, the
-  reader keeps the tab bar out of the person bubble and shows a read-only
-  fallback card with **Open terminal view** until recordings prove every
-  tab-advance and submit byte sequence. `OpenCode` and Kilo Code drop `▣` turn
-  footers and `+ Thought` lines outside fenced code blocks when indented at most
-  5 spaces.
+  reader keeps the tab bar out of the person bubble and reads the tab titles (a
+  title that ends with ` ✔` is answered) and the question and options of the
+  open tab into a typed question card. A digit answers the open tab, and Claude
+  Code then shows the next tab. When all tabs are answered, the
+  `Submit answers` / `Cancel` screen becomes a review card with one
+  `<tab>: <answer>` row for each tab. A multi-select tab stays on a read-only
+  card with **Open terminal view**, because Enter toggles the option under the
+  cursor there instead of moving to the next tab. `OpenCode` and Kilo Code drop
+  `▣` turn footers and `+ Thought` lines outside fenced code blocks when
+  indented at most 5 spaces.
 - **Shared chrome.** All families skip startup banners at the top and remove
   embedded boxed banners outside fenced code blocks, model/effort and dismissed
   overlay command echoes with their `⎿` result lines, and embedded prompt menus.

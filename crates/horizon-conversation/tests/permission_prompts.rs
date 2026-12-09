@@ -847,42 +847,186 @@ fn command_with_interior_dashed_line_and_grey_trailing_comment_stays_intact() {
     assert_eq!(grey_code.text, "echo 'start'\n# keep this trailing comment");
 }
 
-#[test]
-fn real_claude_multi_question_ask_form_falls_back_read_only_without_leaking_tab_header() {
-    let doc = build_from_terminal_fixture(AgentKind::Claude, "claude-question-multi-open.txt");
-    assert!(doc.permission_prompt.is_none());
-
-    let person_text: String = doc
-        .blocks
+fn person_texts(doc: &horizon_conversation::ConversationDocument) -> String {
+    doc.blocks
         .iter()
         .filter_map(|b| match &b.body {
             BlockBody::Person(nodes) => Some(collect_nodes_text(nodes)),
             _ => None,
         })
         .collect::<Vec<_>>()
-        .join("\n");
+        .join("\n")
+}
+
+fn trailing_question(doc: &horizon_conversation::ConversationDocument) -> &horizon_conversation::Question {
+    let Some(BlockBody::Question(question)) = doc.blocks.last().map(|b| &b.body) else {
+        panic!("expected trailing Question block");
+    };
+    question
+}
+
+fn tab_states(question: &horizon_conversation::Question) -> Vec<(&str, bool)> {
+    question
+        .tabs
+        .iter()
+        .map(|tab| (tab.title.as_str(), tab.answered))
+        .collect()
+}
+
+#[test]
+fn real_claude_multi_question_ask_form_parses_first_tab_without_leaking_tab_header() {
+    let doc = build_from_terminal_fixture(AgentKind::Claude, "claude-question-multi-open.txt");
+    assert!(doc.permission_prompt.is_none());
+
+    let person_text = person_texts(&doc);
     assert!(
         !person_text.contains("Ask  Tide time") && !person_text.contains("Weather   Submit"),
         "multi-question tab header must not leak into the person bubble: {person_text:?}"
     );
 
-    let question = doc
-        .blocks
+    let question = trailing_question(&doc);
+    assert_eq!(question.title, "What time of day is the tide survey?");
+    assert_eq!(tab_states(question), vec![("Tide time", false), ("Weather", false)]);
+    assert!(!question.multi_select);
+    assert!(question.allow_free_text);
+    assert!(question.prompt.is_none());
+    assert!(question.review.is_empty());
+    let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(labels, vec!["Morning", "Evening"]);
+    assert!(question.options[0].selected);
+    assert_eq!(
+        question.options[1].description.as_deref(),
+        Some("Survey during the evening low tide")
+    );
+}
+
+#[test]
+fn real_claude_multi_question_next_tab_marks_answered_tab_and_parses_its_options() {
+    let doc = build_from_terminal_fixture(AgentKind::Claude, "claude-question-multi-next.txt");
+    assert!(doc.permission_prompt.is_none());
+    assert!(!person_texts(&doc).contains("Tide time ✔"));
+
+    let question = trailing_question(&doc);
+    assert_eq!(question.title, "What weather should the tidepool outing have?");
+    assert_eq!(
+        tab_states(question),
+        vec![("Tide time", true), ("Weather", false), ("Gear", false)]
+    );
+    assert!(!question.multi_select);
+    assert!(question.allow_free_text);
+    let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(labels, vec!["Clear", "Foggy"]);
+    assert!(question.options[0].selected);
+}
+
+#[test]
+fn real_claude_multi_question_review_screen_parses_answers_and_submit_options() {
+    let doc = build_from_terminal_fixture(AgentKind::Claude, "claude-question-multi-review.txt");
+    assert!(doc.permission_prompt.is_none());
+    assert!(!person_texts(&doc).contains("Gear ✔"));
+
+    let question = trailing_question(&doc);
+    assert_eq!(question.title, "Review your answers");
+    assert_eq!(
+        tab_states(question),
+        vec![("Tide time", true), ("Weather", true), ("Gear", true)]
+    );
+    assert!(!question.allow_free_text);
+    let labels: Vec<&str> = question.options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(labels, vec!["Submit answers", "Cancel"]);
+    let review: Vec<(&str, &str)> = question
+        .review
         .iter()
-        .find_map(|b| match &b.body {
-            BlockBody::Question(q) => Some(q),
-            _ => None,
-        })
-        .expect("multi-question form must produce a Question block");
+        .map(|a| (a.question.as_str(), a.answer.as_str()))
+        .collect();
+    assert_eq!(
+        review,
+        vec![("Tide time", "Evening"), ("Weather", "Clear"), ("Gear", "Camera")]
+    );
+}
+
+#[test]
+fn multi_question_review_with_unknown_rows_keeps_options_without_answers() {
+    let screen = "\
+❯ Ask me three things.
+──────────────────────────────────────────────────────────
+  Ask  Tide time ✔   Weather ✔   Submit
+
+  Tide time:  Evening
+  Gear:       Camera
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel";
+    let doc = build_from_screen(AgentKind::Claude, screen);
+    let question = trailing_question(&doc);
+    assert_eq!(question.title, "Review your answers");
+    assert_eq!(question.options.len(), 2);
+    assert!(
+        question.review.is_empty(),
+        "rows that do not match the tabs give no answers"
+    );
+    assert_eq!(tab_states(question), vec![("Tide time", true), ("Weather", true)]);
+}
+
+#[test]
+fn negative_multi_question_forms_that_are_not_proved_stay_on_fallback_card() {
+    let multi_select = "\
+❯ Ask me which animals to log.
+──────────────────────────────────────────────────────────
+  Ask  Animals   Weather   Submit
+
+  Which animals to log?
+  ❯ 1. [ ] Crabs
+           Log crab sightings
+    2. [ ] Snails
+           Log snail sightings
+    3. [ ] Starfish
+           Log starfish sightings
+    4. [ ] Type something else
+       Next
+
+  ↑/↓ to navigate · ←/→ to switch · Space to toggle · Esc to cancel";
+    let unanswered_review = "\
+❯ Ask me two things.
+──────────────────────────────────────────────────────────
+  Ask  Tide time ✔   Weather   Submit
+
+  Tide time:  Evening
+
+  ❯ 1. Submit answers
+    2. Cancel
+
+  ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel";
+    let multi_doc = build_from_screen(AgentKind::Claude, multi_select);
+    let overlay = multi_doc
+        .permission_prompt
+        .as_ref()
+        .expect("multi-select tab stays on the read-only agent menu card");
+    assert_eq!(overlay.kind, PermissionPromptKind::AgentOverlay);
+    assert!(overlay.options.is_empty());
+    assert!(
+        !multi_doc
+            .blocks
+            .iter()
+            .any(|b| matches!(&b.body, BlockBody::Question(q) if !q.options.is_empty())),
+        "multi-select tab must never offer option buttons"
+    );
+    assert!(!person_texts(&multi_doc).contains("Animals   Weather"));
+
+    let review_doc = build_from_screen(AgentKind::Claude, unanswered_review);
+    let question = trailing_question(&review_doc);
     assert!(
         question.options.is_empty(),
-        "unmodeled multi-question tab form must stay on the safe read-only fallback card: {question:?}"
+        "unanswered review must stay on the fallback card: {question:?}"
     );
-    let raw_prompt = question.prompt.as_deref().expect("fallback prompt text");
-    assert!(raw_prompt.contains("Tide time"));
-    assert!(raw_prompt.contains("Weather"));
-    assert!(raw_prompt.contains("Submit"));
-    assert!(raw_prompt.contains("What time of day is the tide survey?"));
+    let prompt = question.prompt.as_deref().expect("fallback prompt");
+    assert!(
+        prompt.contains("Weather   Submit"),
+        "fallback keeps the tab bar: {prompt:?}"
+    );
+    assert!(!person_texts(&review_doc).contains("Weather   Submit"));
 }
 
 #[test]
@@ -1470,11 +1614,10 @@ fn negative_multi_question_header_keeps_prose_and_lines_above_border() {
             BlockBody::Question(q) => Some(q),
             _ => None,
         })
-        .expect("multi-question form below border must still fall back");
-    assert!(multi_q.options.is_empty());
-    let raw_prompt = multi_q.prompt.as_deref().expect("fallback prompt");
-    assert!(raw_prompt.contains("Zone"));
-    assert!(raw_prompt.contains("Gear"));
+        .expect("multi-question form below border must still parse");
+    assert_eq!(multi_q.title, "Which zone?");
+    assert_eq!(tab_states(multi_q), vec![("Zone", false), ("Gear", false)]);
+    assert_eq!(multi_q.options.len(), 2);
 }
 
 #[test]

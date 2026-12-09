@@ -51,7 +51,9 @@ pub(crate) fn extract_trailing_question(lines: &[String]) -> Option<(usize, RawQ
     });
     let has_other = opts.iter().any(|o| is_other_option_label(&o.label));
     let review = if opts.len() == 2 && opts[0].label == "Submit answers" && opts[1].label == "Cancel" {
-        tail.iter().rposition(|l| trim_spaces(l) == "Review your answers")
+        tail.iter().rposition(|l| {
+            trim_spaces(l) == "Review your answers" || (has_tab_switch_footer && is_answered_ask_header(l))
+        })
     } else {
         None
     };
@@ -73,10 +75,7 @@ pub(crate) fn extract_trailing_question(lines: &[String]) -> Option<(usize, RawQ
         ));
     }
 
-    if has_footer
-        && !has_unmodeled_multi_question_form(&tail[start..], has_tab_switch_footer)
-        && let Some(form) = parse_strict(&tail[start..])
-    {
+    if has_footer && let Some(form) = parse_strict(&tail[start..], has_tab_switch_footer) {
         return Some((tail_start + start, RawQuestionState::Parsed(form)));
     }
 
@@ -177,7 +176,7 @@ fn build_review_state(
         if let Some(after) = part.strip_prefix('●') {
             part = trim_spaces(after);
         }
-        push_bounded(&mut summary, part, " ", ReaderLimits::MAX_TEXT_BYTES);
+        push_bounded(&mut summary, &normalized(part), " ", ReaderLimits::MAX_TEXT_BYTES);
     }
     let options = opts
         .into_iter()
@@ -189,9 +188,14 @@ fn build_review_state(
             is_checked: false,
         })
         .collect();
-    let confirmed = read_question_review(&tail[start..]);
+    let ask_tabs = parse_ask_tabs(&tail[rev_idx]).unwrap_or_default();
+    let confirmed = if ask_tabs.is_empty() {
+        read_question_review(&tail[start..])
+    } else {
+        read_ask_question_review(&tail[(rev_idx + 1)..first_o], &ask_tabs)
+    };
     RawQuestionState::Parsed(RawQuestionForm {
-        tabs: Vec::new(),
+        tabs: ask_tabs,
         question: "Review your answers".to_owned(),
         options,
         other_option_number: None,
@@ -211,14 +215,25 @@ struct RawOptRow {
     desc: String,
 }
 
-fn parse_strict_header(slice: &[String]) -> (Vec<RawQuestionTab>, usize) {
+struct StrictHeader {
+    tabs: Vec<RawQuestionTab>,
+    is_ask_tab_bar: bool,
+    box_start: usize,
+}
+
+fn parse_strict_header(slice: &[String], has_tab_switch_footer: bool) -> StrictHeader {
     let first_idx = slice
         .iter()
         .position(|l| !l.is_empty() && !is_border(l))
         .unwrap_or(slice.len());
-    let tabs = slice
-        .get(first_idx)
-        .and_then(|line| parse_tabs(line))
+    let first_line = slice.get(first_idx);
+    let ask_tabs = first_line
+        .filter(|_| has_tab_switch_footer)
+        .filter(|line| parse_tabs(line).is_none())
+        .and_then(|line| parse_ask_tabs(line));
+    let is_ask_tab_bar = ask_tabs.is_some();
+    let tabs = ask_tabs
+        .or_else(|| first_line.and_then(|line| parse_tabs(line)))
         .unwrap_or_default();
     let has_single_header = tabs.is_empty()
         && slice
@@ -232,11 +247,19 @@ fn parse_strict_header(slice: &[String]) -> (Vec<RawQuestionTab>, usize) {
             .and_then(|rest| rest.iter().position(|l| !l.is_empty()).map(|rel| first_idx + 1 + rel))
             .unwrap_or(slice.len())
     };
-    (tabs, box_start)
+    StrictHeader {
+        tabs,
+        is_ask_tab_bar,
+        box_start,
+    }
 }
 
-fn parse_strict(slice: &[String]) -> Option<RawQuestionForm> {
-    let (tabs, box_start) = parse_strict_header(slice);
+fn parse_strict(slice: &[String], has_tab_switch_footer: bool) -> Option<RawQuestionForm> {
+    let StrictHeader {
+        tabs,
+        is_ask_tab_bar,
+        box_start,
+    } = parse_strict_header(slice, has_tab_switch_footer);
     let (question_text, box_next) = parse_box(slice, box_start)?;
     let footer_idx = slice.iter().rposition(|l| !l.is_empty())?;
     if footer_idx <= box_next {
@@ -303,6 +326,12 @@ fn parse_strict(slice: &[String]) -> Option<RawQuestionForm> {
         return None;
     }
     let is_multi_select = box_count == raw.len();
+    // In the `Ask <tabs> Submit` form, Enter toggles the option under the
+    // cursor instead of moving to the next tab, so the Submit bytes of a
+    // multi-select tab are not proved and it stays on the read-only card.
+    if is_multi_select && is_ask_tab_bar {
+        return None;
+    }
     let options = raw
         .into_iter()
         .map(|o| RawQuestionOption {
@@ -444,23 +473,38 @@ fn parse_single_question_header(line: &str) -> Option<&str> {
 
 /// Multi-question tab bar printed by Claude Code v2.1+ (`Ask  <tab1>  <tab2>  Submit`)
 /// above a tabbed `AskUserQuestion` form whose footer carries `←/→ to switch`.
+/// An answered tab ends with ` ✔` (`Ask  Tide time ✔   Weather   Submit`).
 ///
 /// Requires at least two spaces after `Ask`, at least two spaces before `Submit`,
 /// and at least two tab labels separated by runs of two or more spaces so
 /// ordinary sentences like `Ask the user to click Submit` never match.
-fn is_ask_multi_question_header(line: &str) -> bool {
-    let t = trim_spaces(line);
-    let Some(after_ask) = t.strip_prefix("Ask  ") else {
-        return false;
-    };
-    let Some(middle) = after_ask.strip_suffix("  Submit") else {
-        return false;
-    };
-    let tabs = split_multi_space_tabs(middle);
-    tabs.len() >= 2
-        && tabs
-            .iter()
-            .all(|tab| !tab.contains('❯') && !tab.contains('?') && !tab.contains('·') && !tab.chars().any(is_box_char))
+fn parse_ask_tabs(line: &str) -> Option<Vec<RawQuestionTab>> {
+    let middle = trim_spaces(line).strip_prefix("Ask  ")?.strip_suffix("  Submit")?;
+    let labels = split_multi_space_tabs(middle);
+    if labels.len() < 2 {
+        return None;
+    }
+    labels
+        .into_iter()
+        .take(ReaderLimits::MAX_QUESTION_OPTIONS)
+        .map(|label| {
+            let (title, is_answered) = label
+                .strip_suffix(" ✔")
+                .map_or((label, false), |title| (trim_spaces(title), true));
+            let valid = !title.is_empty()
+                && !title
+                    .chars()
+                    .any(|ch| matches!(ch, '❯' | '?' | '·' | '✔') || is_box_char(ch));
+            valid.then(|| RawQuestionTab {
+                title: clamp_utf8(title, ReaderLimits::MAX_TEXT_BYTES).to_owned(),
+                is_answered,
+            })
+        })
+        .collect()
+}
+
+fn is_answered_ask_header(line: &str) -> bool {
+    parse_ask_tabs(line).is_some_and(|tabs| tabs.iter().all(|tab| tab.is_answered))
 }
 
 fn split_multi_space_tabs(text: &str) -> Vec<&str> {
@@ -494,22 +538,10 @@ fn split_multi_space_tabs(text: &str) -> Vec<&str> {
     tabs
 }
 
-/// Returns `true` when the trailing question uses Claude Code v2.1+'s
-/// multi-question `Ask <tabs> Submit` form (whose tab-advance and submit byte
-/// sequences are not yet proved by a full multi-step recording), so the reader
-/// keeps it on the safe read-only fallback card without hiding the other tabs.
-fn has_unmodeled_multi_question_form(slice: &[String], has_tab_switch_footer: bool) -> bool {
-    if !has_tab_switch_footer {
-        return false;
-    }
-    let first_non_empty = slice.iter().find(|l| !l.is_empty() && !is_border(l));
-    first_non_empty.is_some_and(|line| parse_tabs(line).is_none() && is_ask_multi_question_header(line))
-}
-
 fn is_question_header_line(line: &str, has_tab_switch_footer: bool) -> bool {
     parse_tabs(line).is_some()
         || parse_single_question_header(line).is_some()
-        || (has_tab_switch_footer && is_ask_multi_question_header(line))
+        || (has_tab_switch_footer && parse_ask_tabs(line).is_some())
 }
 
 fn parse_tabs(line: &str) -> Option<Vec<RawQuestionTab>> {
@@ -628,6 +660,30 @@ fn read_question_review(lines: &[String]) -> Option<RawQuestionReview> {
     } else {
         None
     }
+}
+
+/// Answer rows of the `Ask <tabs> Submit` review screen: one `<tab title>:  <answer>`
+/// row for each tab, in tab order.
+fn read_ask_question_review(lines: &[String], tabs: &[RawQuestionTab]) -> Option<RawQuestionReview> {
+    let mut rows = lines.iter().map(|l| trim_spaces(l)).filter(|t| !t.is_empty());
+    let mut answers = Vec::with_capacity(tabs.len());
+    for tab in tabs {
+        let value = normalized(rows.next()?.strip_prefix(tab.title.as_str())?.strip_prefix(':')?);
+        if value.is_empty() {
+            return None;
+        }
+        answers.push(RawReviewAnswer {
+            question: tab.title.clone(),
+            value: clamp_utf8(&value, ReaderLimits::MAX_TEXT_BYTES).to_owned(),
+        });
+    }
+    if rows.next().is_some() {
+        return None;
+    }
+    Some(RawQuestionReview {
+        tabs: tabs.iter().map(|tab| tab.title.clone()).collect(),
+        answers,
+    })
 }
 
 #[cfg(test)]

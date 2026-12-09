@@ -429,11 +429,18 @@ until validated.
   (`\xNN` or `\u{NNNN}`) so hidden characters cannot disguise a command, field,
   plan, or path. Option lists and key hints of a prompt or question never become
   a user turn or agent prose while open or in scrollback after an answer.
-  Unmodeled multi-question `Ask  <tab1>  <tab2>  Submit` forms (requiring two
-  spaces after `Ask`, two spaces before `Submit`, at least two
-  multi-space-separated tab labels, a tab-switch footer, and never crossing a
-  horizontal form border) map to `QuestionCardForm::Fallback` with zero header
-  leak and offer **Open terminal view**. Interactive agent overlays and pickers
+  The multi-question `Ask  <tab1>  <tab2>  Submit` tab bar is recognized only
+  with two spaces after `Ask`, two spaces before `Submit`, at least two
+  multi-space-separated tab labels, a tab-switch footer, and never across a
+  horizontal form border; the header never leaks. A single-select tab is a
+  typed question card only when the strict parser accepts its question, its
+  numbered options in order and its `Type something` row; the review screen is
+  a review card only when every tab ends with ` ✔` and the options are exactly
+  `Submit answers` and `Cancel`, and its answers are kept only when the rows are
+  `<tab title>: <answer>` in tab order. A multi-select tab never gets option
+  buttons: it shows the read-only agent menu card, and every other form maps to
+  `QuestionCardForm::Fallback`; both offer **Open terminal view**. Interactive
+  agent overlays and pickers
   (such as Claude Code `/model`, expanded `More models`, and `/status`, and
   Codex `/model` `Select Model and Effort` and `Select Reasoning Level`) map to
   `PermissionPromptKind::AgentOverlay` (`PanelAgentState::OverlayOpen`), which

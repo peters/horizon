@@ -1423,6 +1423,28 @@
     ]
   },
   {
+    "file": "claude-question-multi-next.txt",
+    "expected": "claude-question-multi-next.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-31"
+    ]
+  },
+  {
+    "file": "claude-question-multi-review.txt",
+    "expected": "claude-question-multi-review.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-31"
+    ]
+  },
+  {
     "file": "claude-perm-plan-approval.txt",
     "expected": "claude-perm-plan-approval.json",
     "agent_kind": "claude",

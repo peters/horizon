@@ -398,21 +398,41 @@
       ]
     },
     {
+      "form": {
+        "cursorNumber": 1,
+        "isMultiSelect": false,
+        "options": [
+          {
+            "description": "Survey during the morning low tide",
+            "isChecked": false,
+            "label": "Morning",
+            "number": 1
+          },
+          {
+            "description": "Survey during the evening low tide",
+            "isChecked": false,
+            "label": "Evening",
+            "number": 2
+          }
+        ],
+        "otherOptionNumber": 3,
+        "question": "What time of day is the tide survey?",
+        "review": null,
+        "submitOptionNumber": null,
+        "tabs": [
+          {
+            "isAnswered": false,
+            "title": "Tide time"
+          },
+          {
+            "isAnswered": false,
+            "title": "Weather"
+          }
+        ]
+      },
       "id": 68,
       "kind": "question",
-      "questionState": "fallback",
-      "rawLines": [
-        "  Ask  Tide time   Weather   Submit",
-        "",
-        "  What time of day is the tide survey?",
-        "  ❯ 1. Morning",
-        "       Survey during the morning low tide",
-        "    2. Evening",
-        "       Survey during the evening low tide",
-        "    3. Type something else",
-        "",
-        "  ↑/↓ to navigate · ←/→ to switch · Enter to select · Esc to cancel"
-      ]
+      "questionState": "parsed"
     }
   ],
   "hasConversationForm": true,

@@ -1,0 +1,15 @@
+\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231mCall AskUserQuestion ONCE with THREE questions in the questions array: Q1 tide time (Morning, Evening), Q2 weather (Clear, Foggy), Q3 \x1b[39m
+  \x1b[38;5;231mgear (Bucket, Camera). No other tools. Wait for my answer.\x1b[39m
+\x1b[49m
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  \x1b[1mAsk\x1b[0m  Tide time ✔  \x1b[1;7m Weather \x1b[0m  Gear   Submit
+
+  What weather should the tidepool outing have?
+  \x1b[38;5;153m❯\x1b[39m \x1b[38;5;246m1.\x1b[39m \x1b[38;5;153mClear\x1b[39m
+       \x1b[38;5;246mClear skies and good visibility.\x1b[39m
+    \x1b[38;5;246m2.\x1b[39m Foggy
+       \x1b[38;5;246mFog rolling over the shore.\x1b[39m
+    \x1b[38;5;246m3.\x1b[39m \x1b[38;5;246mType\x1b[39m \x1b[38;5;246msomething\x1b[39m \x1b[38;5;246melse\x1b[39m
+
+  \x1b[38;5;246m↑/↓\x1b[39m \x1b[38;5;246mto\x1b[39m \x1b[38;5;246mnavigate\x1b[39m \x1b[38;5;246m·\x1b[39m \x1b[38;5;246m←/→\x1b[39m \x1b[38;5;246mto\x1b[39m \x1b[38;5;246mswitch\x1b[39m \x1b[38;5;246m·\x1b[39m \x1b[38;5;246mEnter\x1b[39m \x1b[38;5;246mto\x1b[39m \x1b[38;5;246mselect\x1b[39m \x1b[38;5;246m·\x1b[39m \x1b[38;5;246mEsc\x1b[39m \x1b[38;5;246mto\x1b[39m \x1b[38;5;246mcancel\x1b[39m
+
