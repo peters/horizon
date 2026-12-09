@@ -471,6 +471,106 @@ fn synthetic_claude_clear_and_compact_in_tail_match_full_build() {
 }
 
 #[test]
+fn synthetic_claude_clear_with_privacy_notice_and_unclosed_fence_matches_full_build() {
+    // 1. Old turns with an unclosed fence, followed by a redrawn 3-row styled
+    //    banner, unknown privacy notice, `/clear`, and fresh post-clear turns.
+    let mut raw = Vec::new();
+    for t in 0..6usize {
+        raw.extend(claude_turn_lines(
+            t,
+            &format!("Old turn {t}"),
+            &format!("Old answer {t}."),
+            None,
+        ));
+    }
+    raw.push("❯ Show truncated snippet".to_owned());
+    raw.push("● Start of snippet:".to_owned());
+    raw.push("  ```rust".to_owned());
+    raw.push("  fn unclosed_old_fence() -> usize { 7 }".to_owned());
+    raw.push(String::new());
+    raw.push(
+        "\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[39m"
+            .to_owned(),
+    );
+    raw.push(
+        "\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku 5.5 · Claude Ultra\x1b[39m"
+            .to_owned(),
+    );
+    raw.push(
+        "\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m~/tide-pool\x1b[39m"
+            .to_owned(),
+    );
+    raw.push(String::new());
+    raw.push("  │ As we enter the new year, take a moment to review your privacy settings in Claude.".to_owned());
+    raw.push("  │ You can update them anytime. https://claude.ai/settings/data-privacy-controls".to_owned());
+    raw.push(String::new());
+    raw.push("\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/clear\x1b[39m".to_owned());
+    raw.push(String::new());
+    raw.extend(claude_turn_lines(
+        20,
+        "Fresh question after clear",
+        "Fresh answer after clear.",
+        None,
+    ));
+
+    let input = TerminalLines::from_raw_lines(0, &raw);
+    let lengths: Vec<usize> = (1..=input.lines.len()).collect();
+    replay_with_lengths(
+        "clear_privacy_notice_unclosed_fence",
+        AgentKind::Claude,
+        &input,
+        &lengths,
+    );
+
+    // 2. Quoted styled 3-row banner + `/clear` inside a CLOSED fence that
+    //    closes after `/clear`: incremental streaming must match full build on
+    //    every prefix including when the closing fence arrives.
+    let mut quoted = Vec::new();
+    for t in 0..5usize {
+        quoted.extend(claude_turn_lines(
+            t,
+            &format!("Context turn {t}"),
+            &format!("Context answer {t}."),
+            None,
+        ));
+    }
+    quoted.push("❯ Quote a styled banner inside a fence".to_owned());
+    quoted.push("● Here is the fenced quote:".to_owned());
+    quoted.push("  ```".to_owned());
+    quoted.push(
+        "\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[39m"
+            .to_owned(),
+    );
+    quoted.push(
+        "\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku 5.5 · Claude Ultra\x1b[39m"
+            .to_owned(),
+    );
+    quoted.push(
+        "\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m~/tide-pool\x1b[39m"
+            .to_owned(),
+    );
+    quoted.push(String::new());
+    quoted.push("\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/clear\x1b[39m".to_owned());
+    quoted.push("  ```".to_owned());
+    quoted.push(String::new());
+    quoted.extend(claude_turn_lines(
+        21,
+        "Turn after closed fence",
+        "Answer after closed fence.",
+        None,
+    ));
+
+    let quoted_input = TerminalLines::from_raw_lines(0, &quoted);
+    let quoted_lengths: Vec<usize> = (1..=quoted_input.lines.len()).collect();
+    replay_with_lengths(
+        "quoted_styled_banner_closed_fence",
+        AgentKind::Claude,
+        &quoted_input,
+        &quoted_lengths,
+    );
+}
+
+#[test]
 fn synthetic_soft_wrap_and_fence_across_splice_match_full_build() {
     // 1. Soft-wrapped prose split across chunk boundaries (including ANSI width increase).
     let mut wrap_raw = Vec::new();
