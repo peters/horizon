@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use horizon_conversation::reader::TerminalLines;
 use horizon_conversation::{
-    AgentInputField, AgentKind, ConversationDocument, ModelInfo, document, extract_agent_input_field,
+    AgentInputField, AgentKind, ConversationDocument, IncrementalDocumentBuilder, ModelInfo, extract_agent_input_field,
     extract_model_info,
 };
 
@@ -23,6 +23,7 @@ pub const CONVERSATION_WORKER_QUEUE_LIMIT: usize = 64;
 /// panel, so the UI wakes without a continuous repaint loop.
 pub type RepaintHook = Arc<dyn Fn() + Send + Sync>;
 
+#[cfg(test)]
 type BuildFn =
     Arc<dyn Fn(AgentKind, &TerminalLines, Option<&ConversationDocument>) -> ConversationDocument + Send + Sync>;
 
@@ -56,7 +57,8 @@ struct WorkerShared {
     state: Mutex<WorkerState>,
     changed: Condvar,
     queue_limit: usize,
-    build_fn: BuildFn,
+    #[cfg(test)]
+    custom_build_fn: Option<BuildFn>,
 }
 
 impl WorkerShared {
@@ -92,21 +94,29 @@ impl ConversationWorker {
     /// Create a conversation worker with the default bounded queue capacity.
     #[must_use]
     pub fn new() -> Self {
-        Self::with_limit_and_builder(CONVERSATION_WORKER_QUEUE_LIMIT, Arc::new(document::build))
+        Self::with_limit(CONVERSATION_WORKER_QUEUE_LIMIT)
     }
 
     #[cfg(test)]
     pub(crate) fn with_builder(queue_limit: usize, build_fn: BuildFn) -> Self {
-        Self::with_limit_and_builder(queue_limit.max(1), build_fn)
+        Self {
+            shared: Arc::new(WorkerShared {
+                state: Mutex::new(WorkerState::default()),
+                changed: Condvar::new(),
+                queue_limit: queue_limit.max(1),
+                custom_build_fn: Some(build_fn),
+            }),
+        }
     }
 
-    fn with_limit_and_builder(queue_limit: usize, build_fn: BuildFn) -> Self {
+    fn with_limit(queue_limit: usize) -> Self {
         Self {
             shared: Arc::new(WorkerShared {
                 state: Mutex::new(WorkerState::default()),
                 changed: Condvar::new(),
                 queue_limit,
-                build_fn,
+                #[cfg(test)]
+                custom_build_fn: None,
             }),
         }
     }
@@ -226,6 +236,7 @@ impl Drop for RunningGuard<'_> {
 fn worker_loop(shared: &WorkerShared) {
     let _guard = RunningGuard { shared };
     let mut last_docs: HashMap<PanelId, Arc<ConversationDocument>> = HashMap::new();
+    let mut incremental_builders: HashMap<PanelId, (AgentKind, IncrementalDocumentBuilder)> = HashMap::new();
     let mut last_models: HashMap<PanelId, Option<ModelInfo>> = HashMap::new();
     let mut last_input_fields: HashMap<PanelId, AgentInputField> = HashMap::new();
 
@@ -236,6 +247,7 @@ fn worker_loop(shared: &WorkerShared) {
                 if !state.clear_cache.is_empty() {
                     for panel_id in state.clear_cache.drain() {
                         last_docs.remove(&panel_id);
+                        incremental_builders.remove(&panel_id);
                         last_models.remove(&panel_id);
                         last_input_fields.remove(&panel_id);
                     }
@@ -252,7 +264,18 @@ fn worker_loop(shared: &WorkerShared) {
 
         let lines = req.snapshot.into_terminal_lines();
         let previous = last_docs.get(&req.panel_id);
-        let built = (shared.build_fn)(req.agent_kind, &lines, previous.map(Arc::as_ref));
+        let built = {
+            #[cfg(test)]
+            if let Some(custom) = &shared.custom_build_fn {
+                custom(req.agent_kind, &lines, previous.map(Arc::as_ref))
+            } else {
+                build_incremental(&mut incremental_builders, req.panel_id, req.agent_kind, &lines)
+            }
+            #[cfg(not(test))]
+            {
+                build_incremental(&mut incremental_builders, req.panel_id, req.agent_kind, &lines)
+            }
+        };
         let model_info = extract_model_info(req.agent_kind, &lines);
         let input_field = extract_agent_input_field(req.agent_kind, &lines);
         let model_changed = last_models.get(&req.panel_id).is_none_or(|prev| prev != &model_info);
@@ -294,10 +317,26 @@ fn worker_loop(shared: &WorkerShared) {
             }
         } else {
             last_docs.remove(&req.panel_id);
+            incremental_builders.remove(&req.panel_id);
             last_models.remove(&req.panel_id);
             last_input_fields.remove(&req.panel_id);
         }
     }
+}
+
+fn build_incremental(
+    builders: &mut HashMap<PanelId, (AgentKind, IncrementalDocumentBuilder)>,
+    panel_id: PanelId,
+    agent_kind: AgentKind,
+    lines: &TerminalLines,
+) -> ConversationDocument {
+    let entry = builders
+        .entry(panel_id)
+        .or_insert_with(|| (agent_kind, IncrementalDocumentBuilder::new(agent_kind)));
+    if entry.0 != agent_kind {
+        *entry = (agent_kind, IncrementalDocumentBuilder::new(agent_kind));
+    }
+    entry.1.build(lines).clone()
 }
 
 fn pop_next_request(state: &mut WorkerState) -> Option<BuildRequest> {

@@ -25,6 +25,10 @@ pub(crate) struct NormalizedTables {
     pub lines: Vec<String>,
     pub linked: HashMap<usize, RawParagraph>,
     pub in_table: HashSet<usize>,
+    /// Earliest index of an unclosed frame or trailing table reaching `end`.
+    pub unstable_from_idx: Option<usize>,
+    /// Whether any detected table reached index `0` of this slice.
+    pub has_table_at_start: bool,
 }
 
 /// Return `true` when `line` is a horizontal table rule (boxed or space-aligned).
@@ -141,10 +145,14 @@ pub(crate) fn mark_tables_and_frames(
     }
 
     let mut out: Option<Vec<String>> = None;
+    let mut open_frame_start: Option<usize> = None;
     let first_text = lines.iter().position(|s| !s.is_empty()).unwrap_or(end);
     let mut top = first_text.saturating_add(1);
     while top < end {
         let Some(close) = frame_close(&lines, top, end) else {
+            if open_frame_start.is_none() && is_unclosed_frame_at_end(&lines, top, end) {
+                open_frame_start = Some(top);
+            }
             top += 1;
             continue;
         };
@@ -163,6 +171,13 @@ pub(crate) fn mark_tables_and_frames(
     }
 
     let (in_table, pending_tables) = collect_pending_tables(&lines, terminal_lines, end);
+    let has_table_at_start = pending_tables.iter().any(|t| t.lo == 0);
+    let trailing_table_start = pending_tables.iter().filter(|t| t.hi + 1 >= end).map(|t| t.lo).min();
+    let unstable_from_idx = match (open_frame_start, trailing_table_start) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (Some(a), None) | (None, Some(a)) => Some(a),
+        (None, None) => None,
+    };
     let mut linked = HashMap::new();
     for idx in 0..pending_tables.len() {
         let superseded = idx + 1 < pending_tables.len()
@@ -188,6 +203,8 @@ pub(crate) fn mark_tables_and_frames(
         lines: final_lines,
         linked,
         in_table,
+        unstable_from_idx,
+        has_table_at_start,
     }
 }
 
@@ -313,35 +330,47 @@ fn is_table_row(line: &str, boxed: bool, outer_bordered: bool, starts: &[usize])
         .all(|&s| s >= 2 && s < chars.len() && chars[s - 1] == ' ' && chars[s - 2] == ' ')
 }
 
-fn frame_close(lines: &[String], top: usize, end: usize) -> Option<usize> {
-    let is_edge = |line: &str, left: &[char], right: &[char]| -> bool {
-        let t = trim_spaces(line);
-        let mut chars = t.chars();
-        let Some(first) = chars.next() else {
-            return false;
-        };
-        let Some(last) = chars.next_back() else {
-            return false;
-        };
-        if !left.contains(&first) || !right.contains(&last) {
-            return false;
-        }
-        let mut middle_count = 0usize;
-        for ch in chars {
-            if ch != '─' {
-                return false;
-            }
-            middle_count += 1;
-        }
-        middle_count >= 3
+fn is_frame_edge(line: &str, left: &[char], right: &[char]) -> bool {
+    let t = trim_spaces(line);
+    let mut chars = t.chars();
+    let Some(first) = chars.next() else {
+        return false;
     };
+    let Some(last) = chars.next_back() else {
+        return false;
+    };
+    if !left.contains(&first) || !right.contains(&last) {
+        return false;
+    }
+    let mut middle_count = 0usize;
+    for ch in chars {
+        if ch != '─' {
+            return false;
+        }
+        middle_count += 1;
+    }
+    middle_count >= 3
+}
 
-    if !is_edge(&lines[top], &['╭', '┌'], &['╮', '┐']) {
+fn is_unclosed_frame_at_end(lines: &[String], top: usize, end: usize) -> bool {
+    if !is_frame_edge(&lines[top], &['╭', '┌'], &['╮', '┐']) {
+        return false;
+    }
+    if end.saturating_sub(top) >= 80 {
+        return false;
+    }
+    lines[(top + 1)..end]
+        .iter()
+        .all(|line| trim_spaces(line).starts_with('│'))
+}
+
+fn frame_close(lines: &[String], top: usize, end: usize) -> Option<usize> {
+    if !is_frame_edge(&lines[top], &['╭', '┌'], &['╮', '┐']) {
         return None;
     }
     let limit = end.min(top + 80);
     for (row, line) in lines.iter().enumerate().take(limit).skip(top + 1) {
-        if is_edge(line, &['╰', '└'], &['╯', '┘']) {
+        if is_frame_edge(line, &['╰', '└'], &['╯', '┘']) {
             return Some(row);
         }
         if !trim_spaces(line).starts_with('│') {

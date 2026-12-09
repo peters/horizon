@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentKind, BlockBody, document};
+use horizon_conversation::{AgentInputField, AgentKind, BlockBody, document};
 
 use super::super::{
     CONVERSATION_MIN_BUILD_INTERVAL, CONVERSATION_WORKER_QUEUE_LIMIT, ConversationFallback, ConversationSource,
@@ -337,4 +337,146 @@ fn bounded_worker_queue_refuses_excess_distinct_panels() {
 
     assert!(refused_pending, "panel 4 must stay pending when queue is full");
     assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
+}
+
+fn worker_equivalence_revisions() -> Vec<Vec<String>> {
+    let border = "─".repeat(60);
+    let mut base_turns: Vec<String> = vec![
+        " ▐▛███▜▌   Claude Code v2.1.337".to_owned(),
+        "▝▜██████▀  Opus 5.5 with medium effort · Claude Ultra".to_owned(),
+        String::new(),
+    ];
+    for t in 0..24usize {
+        base_turns.push(format!("❯ Question {t} about tide-pool"));
+        base_turns.push(String::new());
+        base_turns.push(format!("● Answer {t} with details for tide-pool."));
+        base_turns.push(String::new());
+    }
+
+    let mut rev0 = base_turns.clone();
+    rev0.extend([
+        border.clone(),
+        "❯ ".to_owned(),
+        border.clone(),
+        "  ? for shortcuts".to_owned(),
+    ]);
+
+    let mut rev1 = base_turns.clone();
+    rev1.extend([
+        "❯ Follow-up prompt".to_owned(),
+        String::new(),
+        "● Streaming reply line 1.".to_owned(),
+        String::new(),
+        border.clone(),
+        "❯ restored draft after stop".to_owned(),
+        border.clone(),
+        "  ? for shortcuts".to_owned(),
+    ]);
+
+    let mut rev2 = base_turns.clone();
+    rev2.extend([
+        "❯ Follow-up prompt".to_owned(),
+        String::new(),
+        "● Streaming reply line 1.".to_owned(),
+        String::new(),
+        border.clone(),
+        "❯ ".to_owned(),
+        border.clone(),
+        "  ? for shortcuts".to_owned(),
+    ]);
+
+    let mut rev3 = base_turns;
+    rev3.extend([
+        "❯ Follow-up prompt".to_owned(),
+        String::new(),
+        "● Streaming reply line 1.".to_owned(),
+        String::new(),
+        "❯ /model".to_owned(),
+        "  ⎿  Set model to sonnet (Sonnet 5.1)".to_owned(),
+        String::new(),
+        border.clone(),
+        "❯ ".to_owned(),
+        border,
+        "  ? for shortcuts".to_owned(),
+    ]);
+
+    vec![rev0, rev1, rev2, rev3]
+}
+
+#[test]
+fn worker_incremental_and_full_outputs_match_every_revision() {
+    use super::super::extract::extract_grid_snapshot;
+    use super::super::scroll_tracker::ConversationScrollTracker;
+    use super::super::worker::BuildRequest;
+
+    let inc_worker = ConversationWorker::new();
+    let full_worker = ConversationWorker::with_builder(CONVERSATION_WORKER_QUEUE_LIMIT, Arc::new(document::build));
+    let revisions = worker_equivalence_revisions();
+
+    let mut saw_non_empty = false;
+    let mut saw_empty_after_non_empty = false;
+    let mut saw_model_change = false;
+    let mut prev_model = None;
+
+    for (seq, lines) in revisions.iter().enumerate() {
+        let terminal = make_mirror_terminal(24, 100, 512);
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        feed_lines(&terminal, &refs);
+
+        let mut t_inc = ConversationScrollTracker::default();
+        let mut t_full = ConversationScrollTracker::default();
+        let snap_inc = extract_grid_snapshot(&terminal, &mut t_inc);
+        let snap_full = extract_grid_snapshot(&terminal, &mut t_full);
+
+        let (inc_tx, inc_rx) = mpsc::channel();
+        let (full_tx, full_rx) = mpsc::channel();
+        let request_seq = (seq + 1) as u64;
+        assert!(inc_worker.submit(BuildRequest {
+            panel_id: PanelId(10),
+            request_seq,
+            agent_kind: AgentKind::Claude,
+            snapshot: snap_inc,
+            reply_tx: inc_tx,
+            repaint: None,
+        }));
+        assert!(full_worker.submit(BuildRequest {
+            panel_id: PanelId(10),
+            request_seq,
+            agent_kind: AgentKind::Claude,
+            snapshot: snap_full,
+            reply_tx: full_tx,
+            repaint: None,
+        }));
+
+        let inc_out = inc_rx.recv_timeout(Duration::from_secs(5)).expect("inc worker reply");
+        let full_out = full_rx.recv_timeout(Duration::from_secs(5)).expect("full worker reply");
+
+        assert_eq!(inc_out.document, full_out.document, "document diverged at rev {seq}");
+        assert_eq!(
+            inc_out.model_info, full_out.model_info,
+            "model_info diverged at rev {seq}"
+        );
+        assert_eq!(
+            inc_out.input_field, full_out.input_field,
+            "input_field diverged at rev {seq}"
+        );
+        assert_eq!(inc_out.changed, full_out.changed, "changed flag diverged at rev {seq}");
+        assert!(inc_out.changed, "expected changed=true at rev {seq}");
+
+        if matches!(inc_out.input_field, AgentInputField::NonEmpty { .. }) {
+            saw_non_empty = true;
+        } else if saw_non_empty && inc_out.input_field == AgentInputField::Empty {
+            saw_empty_after_non_empty = true;
+        }
+        if prev_model.is_some() && prev_model != inc_out.model_info {
+            saw_model_change = true;
+        }
+        prev_model = inc_out.model_info;
+    }
+
+    assert!(saw_non_empty, "expected NonEmpty input_field transition");
+    assert!(saw_empty_after_non_empty, "expected Empty after NonEmpty transition");
+    assert!(saw_model_change, "expected model_info change transition");
+    assert!(inc_worker.shutdown_and_wait(Duration::from_secs(2)));
+    assert!(full_worker.shutdown_and_wait(Duration::from_secs(2)));
 }

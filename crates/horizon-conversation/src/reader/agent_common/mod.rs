@@ -99,6 +99,15 @@ impl<'a, 'b> TranscriptBuilder<'a, 'b> {
         self.on_answer.is_some()
     }
 
+    #[must_use]
+    pub const fn active_start_line(&self) -> Option<u64> {
+        if self.active.is_some() {
+            Some(self.active_start)
+        } else {
+            None
+        }
+    }
+
     pub fn flush(&mut self) {
         if let Some(active) = self.active.take()
             && let Some(content) = active.finish()
