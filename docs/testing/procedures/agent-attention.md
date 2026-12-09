@@ -167,6 +167,58 @@ panel.
    Result: The `Claude` panel row and title bar show **Working**, and then clear
    to **Idle** when `PostToolUseFailure` arrives.
 
+   NOTE: Claude Code 2.1.340 sends no hook after `Esc`. Steps 9 to 14 test
+   the terminal-state reconciliation, which is the path that clears the badge
+   with that version. In these steps, the stand-in `Claude` panel writes the
+   recorded screens from `crates/horizon-conversation/tests/fixtures/terminal/`
+   to its terminal, and the `Claude` panel uses the Conversation view.
+
+9. Click `Beta`. Send `UserPromptSubmit` and `PreToolUse` with tool name
+   `AskUserQuestion` and a tool ID. Make the stand-in write the screen
+   `claude-question-ask-open.txt`. Wait until the question card shows in the
+   `Claude` panel. Then make the stand-in write the screen
+   `claude-question-ask-after.txt`. Send no hook.
+
+   Result: The `Claude` panel row shows **Needs you** while the question card
+   shows. Within two seconds after the idle prompt shows, the row clears and
+   shows no state word. It does not show **Done**.
+
+10. Send `UserPromptSubmit` and `PreToolUse` with tool name `AskUserQuestion`
+    and a tool ID. Do not write a question screen. Keep the idle prompt on the
+    screen for ten seconds.
+
+    Result: The `Claude` panel row shows **Needs you** for the full ten
+    seconds, because the reader did not see that prompt open.
+
+11. Send `PostToolUse` for that tool ID and then `Stop`. Then send
+    `UserPromptSubmit` and an `Elicitation` event. Keep the idle prompt on the
+    screen for ten seconds.
+
+    Result: The row shows **Done** after `Stop`. After the `Elicitation` event
+    it shows **Needs you** for the full ten seconds.
+
+12. Send `ElicitationResult` and then `Stop`. Then send `UserPromptSubmit` and
+    `PreToolUse` with tool name `Bash` and a tool ID. Make the stand-in write
+    a screen with a working line, and then a screen with the idle prompt and
+    no working line. Send no hook.
+
+    Result: The row shows **Working** while the working line shows. Within two
+    seconds after the idle prompt shows, the row clears and shows no state
+    word.
+
+13. Send `UserPromptSubmit` and `PreToolUse` with tool name `Bash` and a tool
+    ID. Do not write a working line. Keep the idle prompt on the screen for
+    ten seconds.
+
+    Result: The row shows **Working** for the full ten seconds, because the
+    reader did not see a working line for this turn.
+
+14. Do step 12 again, but send `Stop` for the turn one second after the row
+    clears.
+
+    Result: The row clears, and then shows **Done** with the accent check
+    circle. **Done** stays until the operator clicks the `Claude` panel row.
+
    NOTE: When no closing hook arrives, terminal-state reconciliation clears
    **Needs you** only for a recorded question tool or permission request after
    the reader saw that exact prompt open, saw the settled idle prompt, and a
@@ -342,7 +394,10 @@ panel.
 - 6.2 shows `Background` when background tasks remain, and shows `Done` or
   `Idle` when only a teammate remains (idle or working, see the note in 6.2). It clears failed `Needs you` states
   when the operator looks at the panel, clears `Needs you` and `Working`
-  when `PostToolUseFailure` arrives with `is_interrupt` set to `true`, and
+  when `PostToolUseFailure` arrives with `is_interrupt` set to `true`. With no
+  hook after `Esc`, it clears `Needs you` and `Working` only after the reader
+  saw that prompt or working line open and then the idle prompt (steps 9 and
+  12), shows `Done` when a later `Stop` arrives (step 14), and
   keeps `Elicitation`, unrecognised prompts, never-seen prompts, quiet-screen
   `Working` turns, and recorded `background_tasks` counts under terminal-state
   reconciliation.
