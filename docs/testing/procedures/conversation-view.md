@@ -96,10 +96,12 @@ that names the design.
   reaches the focused panel as before. Set the flag back to on and open a new
   Claude Code panel. Result: the stored per-kind choice stayed unchanged and the
   new Claude Code panel opens in Terminal.
-- **CV-05** In an agent panel, start a full-screen program from the agent
-  (for example its file viewer) that the reader does not know. Result: the
-  panel shows the terminal and one line in the view control tooltip with the
-  reason, and the stored view of that agent kind does not change.
+- **CV-05** Open a fresh agent panel with zero turns, and also start a
+  full-screen program from the agent (for example its file viewer) that the
+  reader does not know. Result: the panel shows the terminal, the **Terminal**
+  tab highlights as active, one quiet inline reason appears beside it in the
+  panel head, the tooltip on both tabs gives the full reason, and the stored
+  view of that agent kind does not change.
 
 ### 6.2 Reader with real agents
 
@@ -116,7 +118,7 @@ that names the design.
 
 - **CV-17** In the checkout, run
   `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome`.
-  Result: the run passes. The `--no-capture` output shows all 108 recorded
+  Result: the run passes. The `--no-capture` output shows all 119 recorded
   captures match with zero skipped, and adversarial marker and plain-versus-raw
   checks pass for every family. Every fixture file is in the `footer_chrome`
   table, and real captures keep agent chrome out of blocks. The same footer or
@@ -258,9 +260,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   prompt (with an agent description line outside the command), an edit diff
   permission prompt, and an unknown permission prompt. Verify in both dark and
   light themes, wide and narrow panels, and at canvas zoom 1.0, 0.8, and 0.6:
-  1. The command code block contains only the exact command; the agent
-     description renders outside it in prose style labelled as the agent
-     description.
+  1. The command code block contains only the exact command with dashed
+     separator rules dropped; the agent description renders outside it in prose
+     style labelled as the agent description. The edit diff box contains only
+     the diff with dashed rules dropped, and long lines show a visible
+     horizontal scrollbar.
   2. While a permission prompt is open, typing text and pressing `Enter`, or
      pressing `Enter` in an empty composer, keeps the draft, shows the refusal
      reason when text was submitted, and writes zero bytes to the byte log.

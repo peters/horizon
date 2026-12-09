@@ -52,9 +52,12 @@ key binding; you can bind a key in **Settings > Shortcuts**.
 - Agent kinds without a reader and non-agent panels have no entry.
 - The terminal continues to run in the two views. A change of view does not
   change the size of the terminal and sends nothing to the agent.
-- If the reader finds no conversation in the terminal, the panel shows the
-  terminal and one line in the view control tooltip that gives the reason. No
-  text is lost.
+- If the reader finds no conversation in the terminal, or if the terminal enters
+  the alternate screen or starts up, the panel shows the terminal. The **Terminal**
+  tab highlights as the active view, one quiet inline reason appears beside it in
+  the panel head (`No conversation yet`, `Full-screen app`, or `Starting…`), and
+  the tooltip on both tabs gives the full reason. No text is lost, and the stored
+  view choice does not change.
 
 ### 2. One reader crate, at the home workstation
 
@@ -71,7 +74,13 @@ It has no dependency on the UI and does no I/O.
 3. **One Markdown step makes typed blocks** with `pulldown-cmark`: paragraph,
    heading, list, quote, code, table and embed.
 4. **One step adds syntax token classes** to code, so each surface colors code
-   from the same tokens.
+   from the same tokens. When an agent omits the fence language, the reader maps
+   terminal SGR colors on those lines to the same bounded `TokenClass` tokens so
+   colors stay intact across dark and light themes and over Device Sync.
+5. **Scrollback redraw cleanup.** An unclosed boxed table fragment whose data
+   rows are an exact prefix of the immediately following boxed table is dropped.
+   A standalone duplicate of the last code line separated by one blank line is
+   dropped. Complete tables and repeated lines inside one code block stay intact.
 
 Each reader removes agent chrome so UI hints do not appear as blocks:
 
@@ -143,6 +152,10 @@ the full document in each frame and has no block model.
 - A panel that is not in view does no reader pass for the desktop.
 - The text column is at most 720 points wide and is in the center of the
   panel.
+- A code block without a fence language omits the left language label and keeps
+  only the **Copy** control in its header. Every horizontally scrollable code
+  block or permission command box shows a visible horizontal scrollbar and a
+  right-edge fade cue whenever a line exceeds the box width.
 - There is no animation loop. The status line changes only when the terminal
   changes.
 
@@ -197,12 +210,13 @@ The conversation view has a text field below the conversation.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
 - A prompt that waits for permission shows as a card above the field, with the
   full command or diff (with control and bidi characters escaped), any agent
-  description outside the command block in prose style, the option buttons and
-  their keys (`1`, `2`, `3`), and an **Open terminal view** button when the
-  content is cut or the prompt form is unknown. Monospace text in the prompt
-  card, code blocks, inline code, tool output, and embed labels uses one shared
-  painter (`mono_text`) that keeps thin `-` and `_` glyphs visible below zoom
-  1.0.
+  description outside the command block in prose style (including descriptions
+  printed above dashed separator rules in Claude Code, with the dashed rules
+  dropped), the option buttons and their keys (`1`, `2`, `3`), and an **Open
+  terminal view** button when the content is cut or the prompt form is unknown.
+  Monospace text in the prompt card, code blocks, inline code, tool output, and
+  embed labels uses one shared painter (`mono_text`) that keeps thin `-` and `_`
+  glyphs visible below zoom 1.0.
 
 #### Composer PTY write table
 
