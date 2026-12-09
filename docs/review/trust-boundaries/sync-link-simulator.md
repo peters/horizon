@@ -53,14 +53,25 @@ untrusted until validated.
   `reset_simulated_link_measurements` snapshot and reset the active collector.
   `stop_simulated_link` stops the run, clears `blackout_in_progress`, and
   returns the final snapshot.
-- **MCP requests validate profile and duration bounds before host dispatch.**
+- **MCP requests validate profile, custom parameters, schedule, and duration bounds before host dispatch.**
   `sync_simulated_link` (`crates/horizon-core/src/browser/manifest/sync_sim.rs`,
   `crates/horizon-ui/src/mcp/sync_sim_dispatch.rs`,
   `crates/horizon-ui/src/app/sync_sim_requests.rs`) validates canonical profile
-  names and duration bounds (`60..=28800` seconds) before enqueueing a private
-  JSON request (`0600`) to the live Horizon host. The host checks `host_instance`,
-  request deadline, and active away subscriber presence on the UI thread while
-  queue I/O stays on the coordination worker.
+  names, explicit custom parameter ranges (`delay_ms` `0..=5000`, `jitter_ms`
+  `0..=2000`, `loss_percent` `0..=50`, optional `down_kbit`/`up_kbit`
+  `10..=1000000`, paired optional `blackout_every_secs` `5..=3600` and
+  `blackout_for_secs` `1..=300`), schedules of `1..=16` steps (each step at
+  least `1` second), and total duration bounds (`60..=28800` seconds) before
+  enqueueing a private JSON request (`0600`) to the live Horizon host. The host
+  checks `host_instance`, request deadline, and active away subscriber presence
+  on the UI thread while queue I/O stays on the coordination worker. Custom
+  parameters and schedules inherit the same loopback-only single-accept proxy,
+  memory-only lifetime, and automatic turn-off limits as canonical profiles and
+  never add any capability to reach other hosts. Proxy measurements use bounded
+  fixed-size atomic counters and histograms (`~2.7 KiB` per active simulation,
+  zero per-frame heap allocation) updated only on proxy threads and snapshotted
+  only on MCP `status`, `reset`, or `stop`. Inactive MCP outcomes (including
+  `stop`) always clear `blackout_in_progress`.
 - **Netem scripts validate inputs and arm an automatic clear.**
   `scripts/netsim-shape.sh` validates the interface name against
   `^[a-zA-Z0-9._:-]{1,15}$`, requires a positive integer for
