@@ -25,6 +25,7 @@ mod mcp;
 mod mono_text;
 mod native_app;
 mod panel_zoom;
+mod pasted_path_check;
 mod plugin_install;
 mod primary_selection;
 mod remote_hosts_overlay;

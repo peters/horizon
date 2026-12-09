@@ -274,6 +274,8 @@ pub struct HorizonApp {
     workspace_colors: Vec<(WorkspaceId, Color32)>,
     primary_selection: PrimarySelection,
     clipboard_images: crate::clipboard_image::ClipboardImages,
+    pasted_path_checker: crate::pasted_path_check::PastedPathChecker,
+    deferred_paste_input: HashMap<PanelId, Vec<input::TerminalInputEvent>>,
     terminal_selection_drag: TerminalSelectionDragState,
     panel_render_caches: PanelRenderCaches,
     /// The Device requests a claim took, and the answers the host owes for
@@ -629,6 +631,7 @@ impl eframe::App for HorizonApp {
             self.handle_native_image_pastes(ctx);
         }
         self.apply_clipboard_image_pastes(ctx);
+        self.apply_pasted_path_checks(ctx);
         if raw_input.viewport_id == egui::ViewportId::ROOT && self.press_frame.split(&mut raw_input.events) {
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         }

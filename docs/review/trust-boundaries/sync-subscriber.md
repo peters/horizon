@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-core/src/picture.rs"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
@@ -369,7 +369,21 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   path into the same home panel only after all files of the drop are saved,
   quoted for a POSIX shell by `format_posix_path` and through the paste
   encoder of the mirror terminal. It never types a path of this device into a
-  mirrored panel, and it types nothing when a file fails. The frame loop only
+  mirrored panel on a drag or file drop, and it types nothing when a file fails.
+  When a person pastes text into a mirrored panel or an SSH panel, the pasted
+  text is untrusted clipboard input: the pure parser
+  (`crates/horizon-core/src/pasted_paths.rs`) refuses empty text, text over
+  `64 KiB`, paths over `4096` bytes, more than `8` non-empty lines, control
+  characters and NUL, relative paths, non-local `file://` hosts, invalid
+  percent-encoding or non-UTF-8 sequences, mixed backslash-escaped and unescaped
+  spaces, and any non-path line (all or nothing). A bounded off-UI-thread worker
+  (`crates/horizon-ui/src/pasted_path_check.rs`, queue cap `8`, `250 ms`
+  deadline) checks every candidate with `symlink_metadata` (following symlinks
+  with `metadata`, matching `PanelUploadFile`) and refuses folders, missing
+  paths, sockets, FIFOs, and devices without opening the file. While a
+  pasted-path mirror upload sends or shows a failure card (and only before home
+  paths are typed), the card offers **Type the original path** so the person can
+  explicitly cancel the upload and type the original text instead. The frame loop only
   polls a channel and the upload handle. File bytes are held in memory, one
   file in flight and one read ahead, and are never written to
   `SyncSubscriberCache`.

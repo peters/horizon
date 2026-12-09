@@ -247,10 +247,51 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
    Horizon cannot give it files from this device. The home page gets no
    file.
 
+### 6.6 FDROP-06 - Paste a local file path as text
+
+1. Put the path of `second shot.png` on the clipboard as plain text and paste
+   it into the mirrored terminal panel:
+
+   ```sh
+   printf '%s' "$T/files/second shot.png" | xclip -selection clipboard
+   ```
+
+   Result: Horizon starts the file upload to the home instead of typing
+   `$T/files/second shot.png`. The card shows the **Type the original path**
+   button while the file sends. After the upload completes, the card hides the
+   button and the panel shows the saved path on the home.
+
+2. Put the path of `photo.png` on the clipboard as plain text, paste it into
+   the mirrored panel, and click **Type the original path** while the card
+   shows **Sending to the home**.
+
+   Result: Horizon cancels the upload, closes the card, and types
+   `$T/files/photo.png` into the panel.
+
+3. Put the path of `notes.txt` on the clipboard as plain text and paste it
+   into the mirrored panel.
+
+   Result: The card shows **Nothing was sent** and the **Type the original
+   path** button. Click **Type the original path**.
+
+   Result: The card closes and the panel gets `$T/files/notes.txt`.
+
+4. Paste a missing path (`$T/files/missing.png`), a folder path (`$T/files`),
+   and ordinary text (`echo /tmp/ok`) into the mirrored panel, one at a time.
+
+   Result: Horizon starts no upload and types each string into the panel
+   unchanged.
+
+5. Put the path of `shot.png` on the clipboard as plain text and paste it into
+   a mirrored panel on a **View & approve** device.
+
+   Result: The panel shows the **View & approve** notice, starts no upload,
+   and types nothing.
+
 ## 7. Pass criteria
 
-- FDROP-01 to FDROP-05 give the results above.
-- `cargo nextest run -p horizon-core -p horizon-ui -- sync_upload_client sync_subscriber_uploads sync_file_drop`
+- FDROP-01 to FDROP-06 give the results above.
+- `cargo nextest run -p horizon-core -p horizon-ui -- sync_upload_client sync_subscriber_uploads sync_file_drop sync_pasted_path pasted_paths pasted_path_check`
   passes.
   `sync_file_drop_on_a_mirror_never_types_the_local_path` also proves that
   the notice at the top of the window gives the cause when no window shows

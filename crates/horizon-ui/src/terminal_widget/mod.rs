@@ -71,6 +71,22 @@ pub struct TerminalView<'a> {
     pointer_blocked: bool,
 }
 
+/// Candidate local file paths captured from a terminal `Event::Paste` on a
+/// remote panel, together with any trailing keyboard events from the same frame
+/// that must wait until the off-UI-thread check finishes.
+#[derive(Default)]
+pub struct PastedPathOut {
+    pub pasted: Option<PendingTerminalPathPaste>,
+    pub deferred_events: Vec<super::input::TerminalInputEvent>,
+}
+
+/// One parsed `Event::Paste` payload waiting for off-UI-thread regular-file
+/// validation.
+pub struct PendingTerminalPathPaste {
+    pub text: String,
+    pub candidates: Vec<horizon_core::PastedPathCandidate>,
+}
+
 pub struct TerminalKeyboardContext<'a> {
     pub keyboard_events: &'a [super::input::TerminalInputEvent],
     pub primary_selection: &'a PrimarySelection,
@@ -84,6 +100,10 @@ pub struct TerminalKeyboardContext<'a> {
     pub input_blocked_triggered: &'a mut bool,
     /// Active predictive echo clock when this panel is an eligible mirrored terminal.
     pub predictive_echo_now: Option<Instant>,
+    /// When `Some`, pasted text that parses as local file path candidates is
+    /// routed here for off-UI-thread validation instead of writing directly to
+    /// the PTY.
+    pub pasted_path_out: Option<&'a mut PastedPathOut>,
 }
 
 impl<'a> TerminalView<'a> {
@@ -363,6 +383,7 @@ impl<'a> TerminalView<'a> {
                     input_blocked: keyboard.input_blocked,
                     input_blocked_triggered: keyboard.input_blocked_triggered,
                     predictive_echo_now: None,
+                    pasted_path_out: keyboard.pasted_path_out,
                 };
                 let reconnect_requested = handle_terminal_keyboard_input(ui, kbd_id, self.panel, &mut filtered_kbd);
                 *filtered_kbd.reconnect_requested |= reconnect_requested;

@@ -459,10 +459,13 @@ fn view_and_approve_mirror_blocks_terminal_input_with_notice_while_allowing_prom
         Some(VIEW_AND_APPROVE_NOTICE)
     );
     app.sync.notice = None;
-    app.deliver_primary_paste(&PrimarySelectionPaste {
-        panel_id: mir_id,
-        text: "middle paste".into(),
-    });
+    app.deliver_primary_paste(
+        &ctx,
+        &PrimarySelectionPaste {
+            panel_id: mir_id,
+            text: "middle paste".into(),
+        },
+    );
     assert_eq!(
         app.sync.notice.as_ref().map(|(msg, _)| msg.as_str()),
         Some(VIEW_AND_APPROVE_NOTICE)

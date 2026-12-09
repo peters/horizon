@@ -14,7 +14,8 @@ use crate::conversation_view::ConversationView;
 use crate::input::TerminalInputEvent;
 use crate::primary_selection::PrimarySelection;
 use crate::terminal_widget::{
-    PredictiveEchoFrame, TerminalGridCache, TerminalKeyboardContext, TerminalSelectionDragState, TerminalView,
+    PastedPathOut, PredictiveEchoFrame, TerminalGridCache, TerminalKeyboardContext, TerminalSelectionDragState,
+    TerminalView,
 };
 use crate::theme;
 
@@ -52,6 +53,7 @@ pub(super) struct PanelBodyContext<'a> {
     pub(super) input_blocked: bool,
     pub(super) input_blocked_triggered: &'a mut bool,
     pub(super) predictive_echo: Option<PredictiveEchoFrame>,
+    pub(super) pasted_path_out: Option<&'a mut PastedPathOut>,
     pub(super) conversation: Option<ConversationBodyContext<'a>>,
 }
 
@@ -102,7 +104,7 @@ pub(super) fn show_panel_body_contents(
     panel: &mut Panel,
     is_focused: bool,
     interactive: bool,
-    body_context: PanelBodyContext<'_>,
+    mut body_context: PanelBodyContext<'_>,
 ) -> bool {
     if let Some(placeholder) = panel.sync_placeholder() {
         show_sync_placeholder_body(ui, &panel.title, placeholder);
@@ -134,7 +136,7 @@ pub(super) fn show_panel_body_contents(
             .show(ui, body_context.browser_events, is_focused, interactive)
         }
         _ => {
-            if let Some(conv) = body_context.conversation
+            if let Some(conv) = body_context.conversation.take()
                 && panel.effective_view(true) == PanelView::Conversation
                 && let ConversationBodyOutcome::Rendered {
                     clicked,
@@ -157,16 +159,7 @@ pub(super) fn show_panel_body_contents(
                     conv.frame_index,
                     body_context.terminal_scrollbar_bottom_clearance,
                     body_context.terminal_resize_locked,
-                    TerminalKeyboardContext {
-                        keyboard_events: body_context.keyboard_events,
-                        primary_selection: body_context.primary_selection,
-                        clipboard_images: body_context.clipboard_images,
-                        local_ssh_reconnect_enabled: body_context.local_ssh_reconnect_enabled,
-                        reconnect_requested: body_context.reconnect_requested,
-                        input_blocked: body_context.input_blocked,
-                        input_blocked_triggered: body_context.input_blocked_triggered,
-                        predictive_echo_now: None,
-                    },
+                    terminal_keyboard_context(&mut body_context),
                 )
             {
                 if !composer_actions.is_empty() {
@@ -177,31 +170,56 @@ pub(super) fn show_panel_body_contents(
                 }
                 return clicked;
             }
-            TerminalView::new(
-                panel,
-                body_context.terminal_grid_cache,
-                body_context.terminal_scrollbar_bottom_clearance,
-            )
-            .with_resize_locked(body_context.terminal_resize_locked)
-            .with_predictive_echo(body_context.predictive_echo)
-            .with_pointer_blocked(body_context.pointer_blocked)
-            .show(
-                ui,
-                is_focused,
-                interactive,
-                body_context.terminal_selection_drag,
-                TerminalKeyboardContext {
-                    keyboard_events: body_context.keyboard_events,
-                    primary_selection: body_context.primary_selection,
-                    clipboard_images: body_context.clipboard_images,
-                    local_ssh_reconnect_enabled: body_context.local_ssh_reconnect_enabled,
-                    reconnect_requested: body_context.reconnect_requested,
-                    input_blocked: body_context.input_blocked,
-                    input_blocked_triggered: body_context.input_blocked_triggered,
-                    predictive_echo_now: None,
-                },
-            )
+            show_terminal_body(ui, panel, is_focused, interactive, body_context)
         }
+    }
+}
+
+fn show_terminal_body(
+    ui: &mut egui::Ui,
+    panel: &mut Panel,
+    is_focused: bool,
+    interactive: bool,
+    body_context: PanelBodyContext<'_>,
+) -> bool {
+    TerminalView::new(
+        panel,
+        body_context.terminal_grid_cache,
+        body_context.terminal_scrollbar_bottom_clearance,
+    )
+    .with_resize_locked(body_context.terminal_resize_locked)
+    .with_predictive_echo(body_context.predictive_echo)
+    .with_pointer_blocked(body_context.pointer_blocked)
+    .show(
+        ui,
+        is_focused,
+        interactive,
+        body_context.terminal_selection_drag,
+        TerminalKeyboardContext {
+            keyboard_events: body_context.keyboard_events,
+            primary_selection: body_context.primary_selection,
+            clipboard_images: body_context.clipboard_images,
+            local_ssh_reconnect_enabled: body_context.local_ssh_reconnect_enabled,
+            reconnect_requested: body_context.reconnect_requested,
+            input_blocked: body_context.input_blocked,
+            input_blocked_triggered: body_context.input_blocked_triggered,
+            predictive_echo_now: None,
+            pasted_path_out: body_context.pasted_path_out,
+        },
+    )
+}
+
+fn terminal_keyboard_context<'a>(body_context: &'a mut PanelBodyContext<'_>) -> TerminalKeyboardContext<'a> {
+    TerminalKeyboardContext {
+        keyboard_events: body_context.keyboard_events,
+        primary_selection: body_context.primary_selection,
+        clipboard_images: body_context.clipboard_images,
+        local_ssh_reconnect_enabled: body_context.local_ssh_reconnect_enabled,
+        reconnect_requested: body_context.reconnect_requested,
+        input_blocked: body_context.input_blocked,
+        input_blocked_triggered: body_context.input_blocked_triggered,
+        predictive_echo_now: None,
+        pasted_path_out: body_context.pasted_path_out.as_deref_mut(),
     }
 }
 
@@ -308,6 +326,9 @@ impl HorizonApp {
                         let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
                         let predictive_echo = self.mirror_predictive_echo_frame(panel_id, input_blocked);
                         let mut input_blocked_triggered = false;
+                        let route_pasted_paths = self.panel_routes_pasted_local_paths(panel_id);
+                        let mut pasted_path_out = PastedPathOut::default();
+                        let buffered_keyboard_events = self.take_panel_keyboard_events(panel_id, true, interactive);
                         let conversation_enabled = self.template_config.features.conversation_view;
                         let conversation_repaint =
                             conversation_enabled.then(|| self.ensure_conversation_repaint_hook(ui.ctx()));
@@ -361,7 +382,9 @@ impl HorizonApp {
                                 interactive,
                                 PanelBodyContext {
                                     pointer_blocked: false,
-                                    keyboard_events: &self.terminal_keyboard_events,
+                                    keyboard_events: buffered_keyboard_events
+                                        .as_deref()
+                                        .unwrap_or(&self.terminal_keyboard_events),
                                     browser_events: &browser_events,
                                     local_ssh_reconnect_enabled,
                                     primary_selection: &self.primary_selection,
@@ -381,6 +404,7 @@ impl HorizonApp {
                                     input_blocked,
                                     input_blocked_triggered: &mut input_blocked_triggered,
                                     predictive_echo,
+                                    pasted_path_out: route_pasted_paths.then_some(&mut pasted_path_out),
                                     conversation,
                                 },
                             );
@@ -388,6 +412,7 @@ impl HorizonApp {
                         if let Some(pending) = pending_composer_actions {
                             self.execute_composer_actions(ui.ctx(), panel_id, pending.actions, pending.agent_state);
                         }
+                        self.finish_terminal_pasted_path_out(ui.ctx(), panel_id, pasted_path_out);
                         if input_blocked_triggered {
                             self.sync.show_view_and_approve_notice();
                         }

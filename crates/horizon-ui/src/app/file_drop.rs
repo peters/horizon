@@ -1,15 +1,22 @@
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::Instant;
 
 use egui::{Context, Pos2, Rect};
 use horizon_core::{PanelId, PanelKind, WorkspaceId};
 
 use crate::input;
+use crate::pasted_path_check::{PastedPathSubmission, PastedTextKind};
 
 mod browser;
 mod native_cursor;
 
 use super::HorizonApp;
+use super::sync::OriginalPastedPath;
+
+/// Maximum trailing keyboard events buffered for one panel while an off-UI
+/// pasted-path file check runs (bounded by the 250 ms check deadline).
+const MAX_DEFERRED_PASTE_INPUT_EVENTS: usize = 64;
 
 #[derive(Clone, Copy)]
 enum FileDropScope {
@@ -212,11 +219,213 @@ impl HorizonApp {
         viewport_id: egui::ViewportId,
         focus: bool,
     ) {
-        if !self.maybe_start_mirror_file_upload(panel_id, files, focus)
+        self.deliver_files_to_terminal_with_origin(panel_id, files, viewport_id, focus, None);
+    }
+
+    pub(super) fn deliver_files_to_terminal_with_origin(
+        &mut self,
+        panel_id: PanelId,
+        files: &[egui::DroppedFileHandle],
+        viewport_id: egui::ViewportId,
+        focus: bool,
+        original_paste: Option<OriginalPastedPath>,
+    ) {
+        if !self.maybe_start_mirror_file_upload_with_origin(panel_id, files, focus, original_paste)
             && !self.maybe_start_ssh_file_drop(panel_id, files, viewport_id)
         {
             self.paste_dropped_paths_into_terminal(panel_id, files, focus);
         }
+    }
+
+    /// Whether a local filesystem path pasted as text is wrong for `panel_id`
+    /// and should be checked as local files for remote upload.
+    pub(in crate::app) fn panel_routes_pasted_local_paths(&self, panel_id: PanelId) -> bool {
+        if self.sync.is_mirror_panel(panel_id) {
+            return true;
+        }
+        self.board.panel(panel_id).is_some_and(|panel| {
+            panel.kind == PanelKind::Ssh || panel.remote_workspace().is_some() || panel.cloud_wait().is_some()
+        })
+    }
+
+    /// Routes pasted text on remote panels through the off-UI-thread regular
+    /// file checker when it parses as local path candidates; otherwise pastes
+    /// the text immediately in the same frame.
+    pub(super) fn route_or_paste_text(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        viewport_id: egui::ViewportId,
+        kind: PastedTextKind,
+        text: &str,
+    ) {
+        if self.sync.is_mirror_input_blocked(panel_id) {
+            self.sync.show_view_and_approve_notice();
+            return;
+        }
+        if self.panel_routes_pasted_local_paths(panel_id)
+            && let Some(candidates) = horizon_core::parse_pasted_paths(text)
+            && self
+                .pasted_path_checker
+                .submit(
+                    ctx,
+                    PastedPathSubmission {
+                        panel_id,
+                        viewport_id,
+                        kind,
+                        original_text: text.to_owned(),
+                        candidates,
+                    },
+                )
+                .is_ok()
+        {
+            return;
+        }
+        self.paste_text_with_kind(panel_id, kind, text);
+    }
+
+    /// Writes pasted text into `panel_id` using the exact semantics of `kind`.
+    pub(in crate::app) fn paste_text_with_kind(&mut self, panel_id: PanelId, kind: PastedTextKind, text: &str) -> bool {
+        match kind {
+            PastedTextKind::NativeText => self.paste_native_text_into_terminal(panel_id, text, false),
+            PastedTextKind::PrimarySelection => {
+                if self.sync.is_mirror_input_blocked(panel_id) {
+                    self.sync.show_view_and_approve_notice();
+                    return false;
+                }
+                let Some(panel) = self.board.panel_mut(panel_id) else {
+                    return false;
+                };
+                if panel.cloud_wait().is_some() {
+                    return false;
+                }
+                let Some(mode) = panel.terminal().map(horizon_core::Terminal::mode) else {
+                    return false;
+                };
+                let bytes = input::paste_bytes(text, mode, true);
+                panel.write_input(&bytes);
+                true
+            }
+            PastedTextKind::TerminalEventPaste => {
+                if self.sync.is_mirror_input_blocked(panel_id) {
+                    self.sync.show_view_and_approve_notice();
+                    return false;
+                }
+                let Some(panel) = self.board.panel_mut(panel_id) else {
+                    return false;
+                };
+                let Some(terminal) = panel.terminal_mut() else {
+                    return false;
+                };
+                terminal.clear_selection();
+                terminal.reset_mirror_predictor();
+                let bytes = input::paste_bytes(text, terminal.mode(), true);
+                terminal.write_input(&bytes);
+                true
+            }
+        }
+    }
+
+    /// Polls completed or timed-out pasted-path checks and delivers either the
+    /// checked files or the original pasted text.
+    pub(super) fn apply_pasted_path_checks(&mut self, ctx: &Context) {
+        self.apply_pasted_path_checks_at(ctx, Instant::now());
+    }
+
+    pub(in crate::app) fn apply_pasted_path_checks_at(&mut self, ctx: &Context, now: Instant) {
+        for checked in self.pasted_path_checker.poll(ctx, now) {
+            if let Some(paths) = checked.files {
+                if self.sync.is_mirror_input_blocked(checked.panel_id) {
+                    self.sync.show_view_and_approve_notice();
+                    continue;
+                }
+                let files: Vec<egui::DroppedFileHandle> = paths
+                    .into_iter()
+                    .map(|path| std::sync::Arc::new(ClipboardFile(path)) as egui::DroppedFileHandle)
+                    .collect();
+                if self.deliver_files_to_conversation_composer(ctx, checked.panel_id, &files, false) {
+                    continue;
+                }
+                self.deliver_files_to_terminal_with_origin(
+                    checked.panel_id,
+                    &files,
+                    checked.viewport_id,
+                    false,
+                    Some(OriginalPastedPath {
+                        text: checked.original_text,
+                        kind: checked.kind,
+                    }),
+                );
+            } else {
+                self.paste_text_with_kind(checked.panel_id, checked.kind, &checked.original_text);
+            }
+        }
+    }
+
+    /// Buffers keyboard events for `panel_id` while a pasted-path check is in
+    /// flight so later keys cannot overtake the paste, and drains them once the
+    /// check settles. Returns `None` on the common path when no buffering is
+    /// active so callers can borrow `self.terminal_keyboard_events` directly.
+    pub(super) fn take_panel_keyboard_events(
+        &mut self,
+        panel_id: PanelId,
+        is_focused: bool,
+        interactive: bool,
+    ) -> Option<Vec<input::TerminalInputEvent>> {
+        if self.pasted_path_checker.has_pending_for(panel_id) {
+            if is_focused && interactive && !self.terminal_keyboard_events.is_empty() {
+                self.push_deferred_paste_input(panel_id, &self.terminal_keyboard_events.clone());
+            }
+            return Some(Vec::new());
+        }
+        let mut deferred = self.deferred_paste_input.remove(&panel_id)?;
+        if is_focused && interactive {
+            deferred.extend(self.terminal_keyboard_events.iter().cloned());
+        }
+        Some(deferred)
+    }
+
+    /// Handles a pasted-path candidate captured by the terminal widget's
+    /// `Event::Paste` branch.
+    pub(super) fn finish_terminal_pasted_path_out(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        out: crate::terminal_widget::PastedPathOut,
+    ) {
+        let Some(pasted) = out.pasted else {
+            return;
+        };
+        let submitted = self.pasted_path_checker.submit(
+            ctx,
+            PastedPathSubmission {
+                panel_id,
+                viewport_id: ctx.viewport_id(),
+                kind: PastedTextKind::TerminalEventPaste,
+                original_text: pasted.text,
+                candidates: pasted.candidates,
+            },
+        );
+        match submitted {
+            Ok(()) => {
+                if !out.deferred_events.is_empty() {
+                    self.push_deferred_paste_input(panel_id, &out.deferred_events);
+                }
+            }
+            Err(original_text) => {
+                self.paste_text_with_kind(panel_id, PastedTextKind::TerminalEventPaste, &original_text);
+                if !out.deferred_events.is_empty() {
+                    self.push_deferred_paste_input(panel_id, &out.deferred_events);
+                    ctx.request_repaint();
+                }
+            }
+        }
+    }
+
+    fn push_deferred_paste_input(&mut self, panel_id: PanelId, events: &[input::TerminalInputEvent]) {
+        let queue = self.deferred_paste_input.entry(panel_id).or_default();
+        let remaining = MAX_DEFERRED_PASTE_INPUT_EVENTS.saturating_sub(queue.len());
+        queue.extend(events.iter().take(remaining).cloned());
     }
 
     fn panel_is_in_root_viewport(&self, panel_id: PanelId) -> bool {
@@ -380,7 +589,7 @@ impl HorizonApp {
     pub(super) fn handle_native_image_pastes(&mut self, ctx: &Context) {
         for paste in self.observed_keyboard_inputs.take_native_pastes() {
             if let Some(text) = paste.text {
-                self.paste_native_text_into_terminal(paste.panel, &text, false);
+                self.route_or_paste_text(ctx, paste.panel, paste.viewport, PastedTextKind::NativeText, &text);
                 continue;
             }
             let files: Vec<egui::DroppedFileHandle> = paste
