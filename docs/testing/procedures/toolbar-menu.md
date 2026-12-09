@@ -13,9 +13,11 @@ owner: peters
 ## 1. Purpose
 
 This procedure makes sure that the toolbar shows **Menu** at the right without
-cloud controls, that each Menu row shows a title and a one-line description,
-that each row does its action, and that **Menu** stays in the toolbar in a
-narrow window.
+cloud controls, and that **Menu** stays in a narrow window.
+It also makes sure that each Menu row shows a title and a one-line description
+and does its action.
+In addition, it tests the toolbar frame-rate reading during idle frames, short
+bursts and continuous frames in both themes.
 
 ## 2. Applicability
 
@@ -132,7 +134,42 @@ Give each result to the report with the task ID.
 
    Result: The Menu opens. Press Escape.
 
-### 6.5 LIGHT — Light theme
+### 6.5 FPS: Top bar frame-rate reading
+
+1. Leave the candidate window idle with no input for 2 seconds.
+
+   Result: The frame-rate dot is dim gray. The number shows actual paints per
+   second (for example `0` or `1`).
+
+2. Move the pointer over the frame-rate reading.
+
+   Result: The tooltip shows `Idle (<N> paints/s). Render pace is shown during
+   continuous rendering (panning, animation, or streaming output).`
+
+3. Click an empty part of the board one time and wait 1 second.
+
+   Result: This short reactive burst keeps the dot dim gray. The number shows
+   actual paints per second, not a red render pace. The tooltip keeps the idle
+   wording.
+
+4. Drag the board with the middle mouse button for 2 seconds to paint 3 or more
+   continuous frames.
+
+   Result: The reading switches to continuous render pace. The dot is green at
+   100 `fps` or more, accent color from 60 to 99 `fps`, or red below 60 `fps`.
+
+5. Move the pointer over the frame-rate reading during continuous output in a
+   terminal panel (for example `yes | head -n 50000`).
+
+   Result: The tooltip shows `<N> fps render pace over <K> continuous frames
+   (<avg> ms average, <slowest> ms slowest; <P> paints/s)`.
+
+6. Stop all input and output and wait 2 seconds.
+
+   Result: The dot returns to dim gray and the number returns to actual paints
+   per second.
+
+### 6.6 LIGHT: Light theme
 
 1. Open **Menu › Settings**. Under **Appearance**, choose **Light**.
 
@@ -143,7 +180,18 @@ Give each result to the report with the task ID.
    Result: The menu uses light colors. All titles, descriptions and shortcut
    chips are readable.
 
-3. Under **Appearance**, choose the first theme again. Close Settings.
+3. Press Escape and wait 2 seconds, then move the pointer over the frame-rate
+   reading.
+
+   Result: The idle dim gray dot, the number, and the idle tooltip are readable
+   in the light theme.
+
+4. Drag the board with the middle mouse button for 2 seconds.
+
+   Result: The continuous pace dot and number are readable in the light theme.
+
+5. Open **Menu › Settings**, choose the first theme under **Appearance**, and
+   close Settings.
 
    Result: The board uses the first theme.
 
@@ -153,7 +201,11 @@ Give each result to the report with the task ID.
 - MENU opens each action from its row and shows the captions, descriptions and
   shortcuts as written, with no cloud entries.
 - KEYS moves a focus ring to **Menu**, and Enter opens the Menu.
-- LIGHT shows readable controls and menus in the light theme.
+- FPS shows dim gray paints per second during idle frames and short bursts,
+  shows continuous render pace only after 3 or more continuous frames, and
+  shows both tooltips clearly in dark and light themes.
+- LIGHT shows readable controls, menus and frame-rate readings in the light
+  theme.
 - NARROW keeps **Menu** in the toolbar in a narrow window.
 
 ## 8. Cleanup

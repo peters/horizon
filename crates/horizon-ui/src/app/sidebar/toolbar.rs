@@ -236,10 +236,35 @@ mod tests {
         assert_eq!(settle.value, "2");
         assert_eq!(settle.accent, theme::FG_DIM());
         assert!(settle.tooltip.contains("2 paints/s"));
+
+        // Two continuous intervals are still below the 3-interval threshold.
+        let short_burst = toolbar_fps_reading(FrameStatsSnapshot {
+            fps: 45.0,
+            frame_time_ms: 22.2,
+            slowest_frame_time_ms: 24.0,
+            sample_count: 2,
+            paints_per_sec: 3,
+        });
+        assert_eq!(short_burst.value, "3");
+        assert_eq!(short_burst.accent, theme::FG_DIM());
+        assert!(short_burst.tooltip.contains("3 paints/s"));
     }
 
     #[test]
     fn continuous_rendering_shows_render_pace_and_paints_in_tooltip() {
+        // Negative check: exactly 3 continuous intervals switches to render pace.
+        let at_threshold = toolbar_fps_reading(FrameStatsSnapshot {
+            fps: 120.0,
+            frame_time_ms: 8.33,
+            slowest_frame_time_ms: 9.0,
+            sample_count: 3,
+            paints_per_sec: 4,
+        });
+        assert_eq!(at_threshold.value, "120");
+        assert_eq!(at_threshold.accent, theme::PALETTE_GREEN());
+        assert!(at_threshold.tooltip.contains("120 fps render pace"));
+        assert!(at_threshold.tooltip.contains("4 paints/s"));
+
         let active = toolbar_fps_reading(FrameStatsSnapshot {
             fps: 60.0,
             frame_time_ms: 16.67,
