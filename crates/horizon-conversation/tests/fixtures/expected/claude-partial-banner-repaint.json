@@ -1,0 +1,310 @@
+{
+  "blocks": [
+    {
+      "id": 30,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: T1_ALPHA"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: T1_ALPHA"
+        }
+      ]
+    },
+    {
+      "id": 32,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "T1_ALPHA"
+                }
+              ]
+            }
+          ],
+          "text": "T1_ALPHA"
+        }
+      ]
+    },
+    {
+      "id": 36,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: T2_BRAVO"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: T2_BRAVO"
+        }
+      ]
+    },
+    {
+      "id": 38,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "T2_BRAVO"
+                }
+              ]
+            }
+          ],
+          "text": "T2_BRAVO"
+        }
+      ]
+    },
+    {
+      "id": 42,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: T3_CHARLIE"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: T3_CHARLIE"
+        }
+      ]
+    },
+    {
+      "id": 44,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "T3_CHARLIE"
+                }
+              ]
+            }
+          ],
+          "text": "T3_CHARLIE"
+        }
+      ]
+    },
+    {
+      "id": 48,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: T4_DELTA"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: T4_DELTA"
+        }
+      ]
+    },
+    {
+      "id": 50,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "T4_DELTA"
+                }
+              ]
+            }
+          ],
+          "text": "T4_DELTA"
+        }
+      ]
+    },
+    {
+      "id": 54,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: T5_ECHO"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: T5_ECHO"
+        }
+      ]
+    },
+    {
+      "id": 56,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "T5_ECHO"
+                }
+              ]
+            }
+          ],
+          "text": "T5_ECHO"
+        }
+      ]
+    },
+    {
+      "id": 63,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: T6_FOXTROT"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: T6_FOXTROT"
+        }
+      ]
+    },
+    {
+      "id": 65,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "T6_FOXTROT"
+                }
+              ]
+            }
+          ],
+          "text": "T6_FOXTROT"
+        }
+      ]
+    },
+    {
+      "id": 69,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: T7_GOLF"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: T7_GOLF"
+        }
+      ]
+    },
+    {
+      "id": 71,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "T7_GOLF"
+                }
+              ]
+            }
+          ],
+          "text": "T7_GOLF"
+        }
+      ]
+    }
+  ],
+  "hasConversationForm": true,
+  "status": {
+    "symbol": "✻",
+    "text": "Crunched for 1s · done 12:51 PM"
+  }
+}

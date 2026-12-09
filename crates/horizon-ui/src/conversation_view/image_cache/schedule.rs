@@ -5,13 +5,17 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use horizon_conversation::AssetRef;
-use horizon_core::conversation_assets::{ImageLoadFailure, ImageLoadPhase};
+use horizon_core::conversation_assets::ImageLoadPhase;
 
 use super::super::image_budget::{
-    MAX_DECODE_REQUESTS_PER_FRAME, MAX_REDECODES_PER_IMAGE_PER_WINDOW, PlannedImageTarget, VisibleImageDemand,
-    plan_visible_targets, should_redecode_for_target,
+    MAX_DECODE_REQUESTS_PER_FRAME, PlannedImageTarget, VisibleImageDemand, plan_visible_targets,
+    should_redecode_for_target,
 };
-use super::{ConversationImageCache, EntryJobState, ImageEntry, MAX_IN_FLIGHT_DECODES, missing_reprobe_interval};
+use super::{ConversationImageCache, EntryJobState, ImageEntry, MAX_IN_FLIGHT_DECODES};
+
+/// A transient failure asks for its own repaint at the retry time only this many times in
+/// sequence. After that, the retry waits for a frame that another cause paints.
+const MAX_SELF_SCHEDULED_TRANSIENT_RETRIES: u8 = 6;
 
 impl ConversationImageCache {
     /// Upload ready decoded textures for visible assets after the full visible set
@@ -28,7 +32,7 @@ impl ConversationImageCache {
             let is_ready_shrink = self.entries.get(asset).is_some_and(|entry| {
                 matches!(
                     (&entry.uploaded, &entry.job),
-                    (Some(uploaded), EntryJobState::ReadyToUpload { preview })
+                    (Some(uploaded), EntryJobState::ReadyToUpload { preview, .. })
                         if preview.rgba.len() < uploaded.texture_bytes
                 )
             });
@@ -42,16 +46,22 @@ impl ConversationImageCache {
         }
     }
 
+    /// `ScrolledOut`: cancel the request of each entry that is not visible in this frame and
+    /// drop its decoded preview.
     pub(super) fn cancel_offscreen_jobs(&mut self) {
         let mut to_remove = Vec::new();
+        let mut cancelled = false;
         for (asset, entry) in &mut self.entries {
             if self.visible_this_frame.contains_key(asset) {
                 continue;
             }
             match &entry.job {
-                EntryJobState::PendingHeader { cancel, .. } | EntryJobState::Decoding { cancel, .. } => {
+                EntryJobState::Probing { cancel, .. }
+                | EntryJobState::ReprobingMissing { cancel, .. }
+                | EntryJobState::Decoding { cancel, .. } => {
                     cancel.store(true, Ordering::Release);
                     self.stats.cancellations = self.stats.cancellations.saturating_add(1);
+                    cancelled = true;
                     entry.job = EntryJobState::Idle;
                     if entry.uploaded.is_none() && entry.known_size.is_none() {
                         to_remove.push(asset.clone());
@@ -60,12 +70,41 @@ impl ConversationImageCache {
                 EntryJobState::ReadyToUpload { .. } | EntryJobState::WaitingForBudget => {
                     entry.job = EntryJobState::Idle;
                 }
-                EntryJobState::Idle | EntryJobState::Failed { .. } => {}
+                EntryJobState::Idle
+                | EntryJobState::RetryWait { .. }
+                | EntryJobState::Missing { .. }
+                | EntryJobState::Failed(_) => {}
             }
         }
         for key in to_remove {
             self.entries.remove(&key);
         }
+        if cancelled {
+            self.backend.flush_cancellations();
+        }
+    }
+
+    fn ready_to_upload_usage(&self) -> (usize, usize) {
+        let mut count = 0usize;
+        let mut bytes = 0usize;
+        for entry in self.entries.values() {
+            if let EntryJobState::ReadyToUpload { preview, .. } = &entry.job {
+                count = count.saturating_add(1);
+                bytes = bytes.saturating_add(preview.rgba.len());
+            }
+        }
+        (count, bytes)
+    }
+
+    fn probe_budget_allows(&self, in_flight: usize) -> bool {
+        if in_flight >= MAX_IN_FLIGHT_DECODES || self.decode_requests_this_frame >= MAX_DECODE_REQUESTS_PER_FRAME {
+            return false;
+        }
+        if self.backend.supports_non_budget_shrink() {
+            return true;
+        }
+        let (ready_count, ready_bytes) = self.ready_to_upload_usage();
+        in_flight.saturating_add(ready_count) < MAX_IN_FLIGHT_DECODES && ready_bytes < self.budget_bytes
     }
 
     pub(super) fn ensure_visible_entries_and_probes(&mut self, in_flight: &mut usize) {
@@ -84,10 +123,13 @@ impl ConversationImageCache {
                 {
                     entry.known_size = Some(hint);
                 }
-                if entry.known_size.is_none()
-                    && matches!(entry.job, EntryJobState::Idle)
-                    && *in_flight < MAX_IN_FLIGHT_DECODES
-                    && self.decode_requests_this_frame < MAX_DECODE_REQUESTS_PER_FRAME
+                let can_probe = self.probe_budget_allows(*in_flight);
+                let entry_needs_probe = self
+                    .entries
+                    .get(&asset)
+                    .is_some_and(|e| e.known_size.is_none() && matches!(e.job, EntryJobState::Idle));
+                if entry_needs_probe
+                    && can_probe
                     && let Some(cancel) = self.backend.submit(
                         self.generation,
                         asset.clone(),
@@ -95,15 +137,17 @@ impl ConversationImageCache {
                         ImageLoadPhase::ProbeHeader,
                     )
                 {
-                    entry.job = EntryJobState::PendingHeader {
-                        cancel,
-                        missing_retries: 0,
-                    };
+                    if let Some(entry) = self.entries.get_mut(&asset) {
+                        entry.job = EntryJobState::Probing {
+                            cancel,
+                            requested_max_side: self.backend.max_deliverable_side(),
+                        };
+                    }
                     self.stats.header_probes = self.stats.header_probes.saturating_add(1);
                     self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
                     *in_flight = in_flight.saturating_add(1);
                 } else {
-                    self.maybe_reprobe_missing_entry(&asset, now, doc_revision, in_flight);
+                    self.retry_failed_entry_if_due(&asset, now, doc_revision, in_flight);
                 }
                 continue;
             }
@@ -111,21 +155,10 @@ impl ConversationImageCache {
             if req.hint_size.is_some() {
                 self.evict_entry_if_full();
                 if self.entries.len() < self.max_entries {
-                    self.entries.insert(
-                        asset,
-                        ImageEntry {
-                            known_size: req.hint_size,
-                            byte_len: None,
-                            uploaded: None,
-                            job: EntryJobState::Idle,
-                            last_used_frame: frame,
-                            recent_decodes: [None; MAX_REDECODES_PER_IMAGE_PER_WINDOW as usize],
-                        },
-                    );
+                    self.entries
+                        .insert(asset, ImageEntry::new(req.hint_size, EntryJobState::Idle, frame));
                 }
-            } else if *in_flight < MAX_IN_FLIGHT_DECODES
-                && self.decode_requests_this_frame < MAX_DECODE_REQUESTS_PER_FRAME
-            {
+            } else if self.probe_budget_allows(*in_flight) {
                 self.evict_entry_if_full();
                 if self.entries.len() < self.max_entries
                     && let Some(cancel) = self.backend.submit(
@@ -138,50 +171,58 @@ impl ConversationImageCache {
                     self.stats.header_probes = self.stats.header_probes.saturating_add(1);
                     self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
                     *in_flight = in_flight.saturating_add(1);
-                    self.entries.insert(
-                        asset,
-                        ImageEntry {
-                            known_size: None,
-                            byte_len: None,
-                            uploaded: None,
-                            job: EntryJobState::PendingHeader {
-                                cancel,
-                                missing_retries: 0,
-                            },
-                            last_used_frame: frame,
-                            recent_decodes: [None; MAX_REDECODES_PER_IMAGE_PER_WINDOW as usize],
-                        },
-                    );
+                    let job = EntryJobState::Probing {
+                        cancel,
+                        requested_max_side: self.backend.max_deliverable_side(),
+                    };
+                    self.entries.insert(asset, ImageEntry::new(None, job, frame));
                 }
             }
         }
     }
 
-    fn maybe_reprobe_missing_entry(
-        &mut self,
-        asset: &AssetRef,
-        now: Instant,
-        doc_revision: u64,
-        in_flight: &mut usize,
-    ) {
-        if *in_flight >= MAX_IN_FLIGHT_DECODES || self.decode_requests_this_frame >= MAX_DECODE_REQUESTS_PER_FRAME {
+    /// `RetryDue`: retry a visible `RetryWait` or `Missing` entry when its wait ended or the
+    /// document revision advanced.
+    fn retry_failed_entry_if_due(&mut self, asset: &AssetRef, now: Instant, doc_revision: u64, in_flight: &mut usize) {
+        if !self.probe_budget_allows(*in_flight) {
             return;
         }
         let Some(entry) = self.entries.get_mut(asset) else {
             return;
         };
-        let EntryJobState::Failed {
-            failure: ImageLoadFailure::Missing,
-            failed_at,
-            failed_at_revision,
-            missing_retries,
-        } = entry.job
-        else {
-            return;
+        let (retry_at, failed_at_revision, missing_retries) = match entry.job {
+            EntryJobState::RetryWait {
+                retry_at,
+                failed_at_revision,
+            } => (retry_at, failed_at_revision, None),
+            EntryJobState::Missing {
+                retry_at,
+                failed_at_revision,
+                missing_retries,
+            } => (retry_at, failed_at_revision, Some(missing_retries)),
+            EntryJobState::Idle
+            | EntryJobState::Probing { .. }
+            | EntryJobState::ReprobingMissing { .. }
+            | EntryJobState::Decoding { .. }
+            | EntryJobState::ReadyToUpload { .. }
+            | EntryJobState::WaitingForBudget
+            | EntryJobState::Failed(_) => return,
         };
-        let revision_advanced = doc_revision != failed_at_revision;
-        let backoff_elapsed = now.saturating_duration_since(failed_at) >= missing_reprobe_interval(missing_retries);
-        if !(revision_advanced || backoff_elapsed) || !entry.can_start_decode(now) {
+        if doc_revision == failed_at_revision && now < retry_at {
+            if missing_retries.is_none()
+                && entry.transient_attempts < MAX_SELF_SCHEDULED_TRANSIENT_RETRIES
+                && let Some(ctx) = &self.frame_ctx
+            {
+                ctx.request_repaint_after(retry_at.saturating_duration_since(now));
+            }
+            return;
+        }
+        if !entry.can_start_decode(now) {
+            return;
+        }
+        if missing_retries.is_none() && entry.known_size.is_some() {
+            // The size is known: the decode scheduling of this frame sends the retry.
+            entry.job = EntryJobState::Idle;
             return;
         }
         let Some(cancel) = self.backend.submit(
@@ -193,9 +234,17 @@ impl ConversationImageCache {
             return;
         };
         entry.record_decode_started(now);
-        entry.job = EntryJobState::PendingHeader {
-            cancel,
-            missing_retries: missing_retries.saturating_add(1),
+        let requested_max_side = self.backend.max_deliverable_side();
+        entry.job = match missing_retries {
+            Some(missing_retries) => EntryJobState::ReprobingMissing {
+                cancel,
+                missing_retries: missing_retries.saturating_add(1),
+                requested_max_side,
+            },
+            None => EntryJobState::Probing {
+                cancel,
+                requested_max_side,
+            },
         };
         self.stats.header_probes = self.stats.header_probes.saturating_add(1);
         self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
@@ -212,7 +261,7 @@ impl ConversationImageCache {
             let Some(entry) = self.entries.get(asset) else {
                 continue;
             };
-            if matches!(entry.job, EntryJobState::Failed { .. }) {
+            if entry.is_failure_phase() {
                 continue;
             }
             if let Some(intrinsic_size) = entry.known_size {
@@ -261,6 +310,9 @@ impl ConversationImageCache {
         now: Instant,
         in_flight: &mut usize,
     ) {
+        if !budget_pressure && !self.backend.supports_non_budget_shrink() {
+            return;
+        }
         for ((asset, demand), target) in candidates.iter().zip(planned) {
             if *in_flight >= MAX_IN_FLIGHT_DECODES || self.decode_requests_this_frame >= MAX_DECODE_REQUESTS_PER_FRAME {
                 return;
@@ -344,6 +396,7 @@ impl ConversationImageCache {
                 continue;
             }
             if target.target_max_side > uploaded.decoded_max_side
+                && target.target_max_side > uploaded.requested_max_side
                 && should_redecode_for_target(
                     uploaded.decoded_max_side,
                     target.target_max_side,
@@ -441,10 +494,66 @@ impl ConversationImageCache {
             return false;
         };
         entry.record_decode_started(now);
-        entry.job = EntryJobState::Decoding { cancel, is_shrink };
+        entry.job = EntryJobState::Decoding {
+            cancel,
+            is_shrink,
+            requested_max_side: target_max_side,
+        };
         self.stats.decode_requests = self.stats.decode_requests.saturating_add(1);
         self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
         *in_flight = in_flight.saturating_add(1);
         true
+    }
+
+    /// Evict only non-visible LRU textures until `needed_bytes` and `needed_slots` fit.
+    ///
+    /// Never evicts a texture drawn in the current or previous frame.
+    pub(super) fn try_evict_lru_for(&mut self, needed_bytes: usize, needed_slots: usize, protect: &AssetRef) -> bool {
+        while self.texture_bytes_used.saturating_add(needed_bytes) > self.budget_bytes
+            || self.uploaded_texture_count.saturating_add(needed_slots) > self.max_uploaded_textures
+        {
+            let candidate = self
+                .entries
+                .iter()
+                .filter(|(k, e)| *k != protect && e.uploaded.is_some() && !self.is_protected_visible(k))
+                .min_by_key(|(_, e)| e.last_used_frame)
+                .map(|(k, _)| k.clone());
+
+            let Some(evict_key) = candidate else {
+                return false;
+            };
+            if let Some(entry) = self.entries.get_mut(&evict_key)
+                && let Some(old) = entry.uploaded.take()
+            {
+                self.texture_bytes_used = self.texture_bytes_used.saturating_sub(old.texture_bytes);
+                self.uploaded_texture_count = self.uploaded_texture_count.saturating_sub(1);
+                self.stats.evictions = self.stats.evictions.saturating_add(1);
+                self.stats.texture_bytes_used = self.texture_bytes_used;
+            }
+        }
+        true
+    }
+
+    pub(super) fn evict_entry_if_full(&mut self) {
+        while self.entries.len() >= self.max_entries {
+            let candidate = self
+                .entries
+                .iter()
+                .filter(|(k, e)| !self.is_protected_visible(k) && !e.is_in_flight())
+                .min_by_key(|(_, e)| (e.uploaded.is_some(), e.last_used_frame))
+                .map(|(k, _)| k.clone());
+
+            let Some(evict_key) = candidate else {
+                break;
+            };
+            if let Some(removed) = self.entries.remove(&evict_key)
+                && let Some(old) = removed.uploaded
+            {
+                self.texture_bytes_used = self.texture_bytes_used.saturating_sub(old.texture_bytes);
+                self.uploaded_texture_count = self.uploaded_texture_count.saturating_sub(1);
+                self.stats.evictions = self.stats.evictions.saturating_add(1);
+                self.stats.texture_bytes_used = self.texture_bytes_used;
+            }
+        }
     }
 }

@@ -699,6 +699,91 @@ fn property_random_splits_across_synthetic_and_redraw_transcripts() {
 }
 
 #[test]
+fn claude_new_local_command_spoof_and_resize_fixtures_match_full_build() {
+    for file in [
+        "claude-effort-confirm-and-dismiss.txt",
+        "claude-bash-model-spoof.txt",
+        "claude-resize-repaint-seam.txt",
+        "claude-partial-banner-repaint.txt",
+        "claude-resize-orphan-echo-seam.txt",
+    ] {
+        let input = load_terminal_lines(file, 0, None);
+        let lengths: Vec<usize> = (1..=input.lines.len()).collect();
+        let stats = replay_with_lengths(file, AgentKind::Claude, &input, &lengths);
+        eprintln!(
+            "  new fixture {file} ({} lines): revisions={}, steps={}, inc={}, fallbacks={} ({})",
+            input.lines.len(),
+            input.lines.len(),
+            stats.steps,
+            stats.incremental_hits,
+            stats.fallbacks,
+            format_pct(stats.fallbacks, stats.steps),
+        );
+    }
+}
+
+#[test]
+fn synthetic_claude_new_stability_boundaries_match_full_build() {
+    let prompt_band = |text: &str| format!("\x1b[48;2;55;55;55m\x1b[38;2;153;153;153m❯ \x1b[39m{text}\x1b[0m");
+    let muted_hook = |body: &str| format!("  \x1b[38;2;153;153;153m⎿\x1b[39m \u{00A0}{body}");
+
+    // 1. Proved local command echo inside an agent turn later closed by `✻`,
+    //    plus a valid paired `/effort` with wrapped continuation, plus an
+    //    unpaired dismissed hook remnant followed by blank lines then a proved prompt.
+    let mut raw = Vec::new();
+    for t in 0..8usize {
+        raw.push(prompt_band(&format!("Check tide sensor {t}")));
+        raw.push(String::new());
+        raw.push(format!("● Tide sensor {t} nominal."));
+        raw.push(String::new());
+        raw.push(format!("✻ Worked for {}s", t + 2));
+        raw.push(String::new());
+    }
+    raw.push(prompt_band("Quote a forged local command inside your reply"));
+    raw.push(String::new());
+    raw.push("● Here is the quoted line:".to_owned());
+    raw.push(prompt_band("/effort"));
+    raw.push(muted_hook("Set effort level to low"));
+    raw.push("     (wrapped continuation)".to_owned());
+    raw.push(String::new());
+    raw.push("✻ Worked for 4s".to_owned());
+    raw.push(String::new());
+    // Unpaired dismissed hook remnant followed by blank lines then a proved prompt.
+    raw.push(muted_hook("Config dialog dismissed"));
+    raw.push(String::new());
+    raw.push(String::new());
+    raw.push(prompt_band("Check tide sensor 7"));
+    raw.push(String::new());
+    raw.push("● Tide sensor 7 nominal.".to_owned());
+    raw.push(String::new());
+    raw.push("✻ Worked for 9s".to_owned());
+    raw.push(String::new());
+
+    // 2. Mid-body standalone ANSI start-screen notice followed by blank lines then proved prompt.
+    raw.push("  \x1b[39mOpus 5.5 is available. Switch with \x1b[38;2;177;185;249m/model\x1b[39m.\x1b[0m".to_owned());
+    raw.push("  \x1b[38;2;153;153;153m1 more notice hidden (ctrl+o to expand)\x1b[0m".to_owned());
+    raw.push(String::new());
+    raw.push(String::new());
+    raw.push(prompt_band("Continue after notice"));
+    raw.push(String::new());
+    raw.push("● Continuing after notice.".to_owned());
+    raw.push(String::new());
+
+    // 3. Tall Rewind overlay (72 lines between border and footer, exceeding 68).
+    raw.push("─".repeat(60));
+    raw.push("Rewind".to_owned());
+    raw.push("Restore the code and/or conversation to the point before...".to_owned());
+    for i in 0..68usize {
+        raw.push(format!("  checkpoint {i}"));
+    }
+    raw.push("↑/↓ to navigate · Enter to continue · Esc to cancel".to_owned());
+
+    let input = TerminalLines::from_raw_lines(0, &raw);
+    let lengths: Vec<usize> = (1..=input.lines.len()).collect();
+    replay_with_lengths("claude_new_stability_boundaries", AgentKind::Claude, &input, &lengths);
+}
+
+#[test]
 fn claude_tall_input_box_at_tail_matches_full_build() {
     let mut lines: Vec<TerminalLine> = Vec::new();
     for t in 0..14usize {

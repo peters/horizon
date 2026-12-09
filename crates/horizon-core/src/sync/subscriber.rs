@@ -1,6 +1,7 @@
 mod browser_video;
 mod connection;
 mod conversation;
+mod conversation_pictures;
 mod dead_link;
 mod folder_list;
 mod panel_files;
@@ -8,6 +9,12 @@ mod repo_clone;
 mod simulated_link;
 
 use self::connection::{expire_records, sync_view};
+pub use self::conversation_pictures::{
+    AwayPictureBoxSource, AwayPictureContent, AwayPictureContentAction, AwayPictureContentEvent,
+    AwayPictureContentTransition, CONVERSATION_PICTURE_REQUEST_TIMEOUT, ConversationPictureAbortReason,
+    ConversationPictureClientHandle, ConversationPictureDelivery, ConversationPictureFetchRequest,
+    ConversationPictureResult, MAX_OUTBOUND_PICTURE_FRAMES, away_picture_content_transition,
+};
 pub use self::dead_link::{
     DEAD_LINK_PROBE_RTT_MULTIPLIER, DEAD_LINK_REASON_MESSAGE, DeadLinkReason, MAX_ACK_PROBE_AFTER, MIN_ACK_PROBE_AFTER,
 };

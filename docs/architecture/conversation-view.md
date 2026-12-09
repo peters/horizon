@@ -121,13 +121,18 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   start-screen notice chrome (at most 8 non-empty notice-like lines, indented 1
   to 2 spaces or prefixed with a left bar or notice glyph, that are not
   conversation markers, borders, hints, or code fences) and never turns a
-  digit-leading notice count into a tool call. A proved 3-row styled redrawn
-  banner (`Claude Code v<digit>` at column 0 or 1 with colored block-drawing
-  cells on all three rows and no closing fence within 24 lines before the next
-  non-`/clear` conversation marker) also breaks out of an unclosed code fence
-  from an earlier session, while a banner quoted inside a closed fenced block
-  of an answer stays content. When column-0 `❯ /clear` immediately follows a
-  redrawn Claude Code banner and its stripped notices, the reader drops earlier
+  digit-leading notice count into a tool call. When the 3-line logo banner has
+  scrolled off the top of a long session before the first prompt, or when an
+  Ink redraw cuts in at ANSI-styled start-screen notices immediately before a
+  column-0 `❯ ` prompt, those proved notices are stripped under the same cell
+  styling rules while plain unstyled content before the first prompt on a
+  resumed session survives. A proved 3-row styled redrawn banner (`Claude Code
+  v<digit>` at column 0 or 1 with colored block-drawing cells on all three rows
+  and no closing fence within 24 lines before the next non-`/clear`
+  conversation marker) also breaks out of an unclosed code fence from an
+  earlier session, while a banner quoted inside a closed fenced block of an
+  answer stays content. When column-0 `❯ /clear` immediately follows a redrawn
+  Claude Code banner and its stripped notices, the reader drops earlier
   turns from the Conversation view (the Terminal view keeps the full
   scrollback), restarts fence state for the new session, emits a quiet
   `Conversation cleared` divider (`BlockBody::Divider`), and keeps the model
@@ -137,12 +142,28 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   active, the reader emits a quiet `Conversation compacted` divider, skips the
   muted `Earlier messages are saved in ...` line below it, and hides proved
   column-0 `/compact` + muted `⎿ Compacted` echoes outside code fences. Across
-  full-screen Ink redraws (such as `/model` or question overlays), the reader
-  collapses superseded multi-turn or incomplete single-turn redraw replays only
-  when every earlier block is preserved in the later frame and a proved redraw
-  signal holds (an incomplete turn with no completion status, a shared
-  completion status, or a tool-only multi-turn replay after a redraw seam),
-  while keeping genuine repeated user turns. It parses both multi-question tab
+  full-screen Ink redraws (such as `/model`, expanded `More models`,
+  `Switch model?`, Rewind, or question overlays), the reader strips proved
+  orphaned `/model` result lines, strips multi-block orphan tails that match an
+  earlier completed turn's suffix and completion status (while keeping the
+  turn's own preceding blocks), and collapses superseded multi-turn or
+  single-turn redraw replays only when every earlier block is preserved in the
+  later frame and a proved redraw signal holds (a proved redraw seam such as a
+  stripped `/model` echo, orphaned `/model` result, redrawn banner/notice
+  cut-in, or collapsed orphan tail; a mid-turn cutoff before a completion
+  footer; a stale earlier status; or a multi-turn replay sharing a completion
+  footer). Single-turn replays with equal text and completion status require a
+  proved redraw seam, and continuation-boundary `Agent` prefix matching is restricted
+  to unfinished turns across a proved redraw seam, so genuine repeated user
+  prompts (even within the same minute), verbatim repeated agent paragraphs,
+  and repeated identical tool runs stay intact. A repaint from scrollback can
+  repeat one local command echo on the next row, put an echo directly below
+  tool output, or leave a stale status footer below an echo and its result. The
+  reader hides each of these echoes with its proved result row and updates the
+  model chip from that row. Where the result row is not proved, the echo stays
+  visible, as before this rule. `tests/claude_real_recordings.rs` reads 433
+  snapshots of real Claude Code sessions and fails if the reader shows a person
+  turn that the earlier reader did not show. It parses both multi-question tab
   bars with check boxes and single-question `Ask · <topic>` headers (including
   `Type something else`) into typed question cards without leaking the topic
   into the person bubble. When Claude Code shows its multi-question
@@ -161,7 +182,25 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   the cursor row cannot be determined with certainty, no option is highlighted
   and `Enter` is not offered or forwarded. A multi-select tab stays on a
   read-only card with **Open terminal view**, because Enter toggles the option
-  under the cursor there instead of moving to the next tab. `OpenCode` and Kilo Code drop
+  under the cursor there instead of moving to the next tab. All readers derive
+  active working state only by position and positive structure in each program's
+  live region directly above or below the input box (`live_status.rs`), never by
+  matching status text mid-body. In Claude Code, a live status row directly
+  above the `❯` input box may be followed by any number of contiguous indented
+  sub-lines (such as `⎿` and active todo rows, ending only on a blank or
+  column-0 row), and accepts every recorded spinner frame glyph (`·`, `✢`, `*`,
+  `✳`, `✶`, `✻`, `✽`, and braille); ASCII `*` requires the Unicode ellipsis `…`
+  plus either end-of-line or a balanced parenthesised status clause (timer,
+  tokens, interrupt/key hint, `thinking`, or `hooks`) so Markdown bullets such
+  as `* Working...` or `* Loading… (see below)` stay prose. When Claude Code or
+  Codex streams prose with no
+  spinner row and no completed turn marker, question, or permission prompt, a
+  footer segment equal to `esc to interrupt` below the input box (or below the
+  last tail border) sets the active working status (`Working…`) unless the
+  footer also shows `? for shortcuts`. Wrapped drafts inside the input box, idle
+  answers that quote spinner glyphs or `esc to interrupt` in prose, quotes, tool
+  results, or code blocks, and lines that start with conversation or prompt
+  markers stay idle and keep their text verbatim. `OpenCode` and Kilo Code drop
   `▣` turn footers and `+ Thought` lines outside fenced code blocks when
   indented at most 5 spaces.
 - **Shared chrome.** All families skip startup banners at the top and remove
@@ -169,8 +208,10 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   overlay command echoes with their `⎿` result lines, and embedded prompt menus.
   The same hint or time text inside an answer stays as content.
 - **Interactive agent overlays.** Interactive menus and dialogs of the agent's
-  own UI (such as Claude Code `/model`, expanded `More models`, and `/status`,
-  and Codex `/model` `Select Model and Effort` and `Select Reasoning Level`)
+  own UI (such as Claude Code `/model`, expanded `More models`, `/status`, and
+  bordered navigation overlays like `Rewind` with `to navigate`,
+  `Enter to continue`, and `Esc to cancel`, and Codex `/model` `Select Model
+  and Effort` and `Select Reasoning Level`)
   are not permission prompts, not person text, and not tool calls. Any
   unmodeled interactive overlay maps to `PermissionPromptKind::AgentOverlay`
   (`PanelAgentState::OverlayOpen`), trims its terminal lines out of the

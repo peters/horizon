@@ -128,24 +128,41 @@ work as specified.
 
    Result: Both hub relay tests pass with zero SQLite writes.
 
-### 6.4 CONVO-PIC-04: Automated home-to-away and UI backend checks
+### 6.4 CONVO-PIC-04: Automated home-to-away, subscriber, and UI backend checks
 
-1. Run the end-to-end subscriber and UI backend tests on the candidate
+1. Run the subscriber, end-to-end, and UI backend tests on the candidate
    checkout:
 
    ```bash
+   cargo nextest run --locked -p horizon-core --lib -- sync::subscriber::conversation_pictures
    cargo nextest run --locked -p horizon-core --test sync_conversation_pictures
-   cargo nextest run --locked -p horizon-ui --lib -- away_remote_image_backend
+   cargo nextest run --locked -p horizon-ui --bin horizon -- remote_conversation_images
    ```
 
-   Result: Both tests pass and prove capability fallback when
+   Result: All tests pass. They include the late, duplicate, and malformed
+   chunk checks, the in-flight and timeout bounds, the subscriber and content
+   model property tests, the direct checks of each cell of the content table,
+   the single-request checks, the first-stamp keep checks, the checks of one
+   refetch when the delivered size is not the stamp, the transient retry
+   checks, the painted-state checks for transient, `NotFound` and final
+   failures, the refetch on a stamp change, and the capability fallback when
    `conversation-pictures-v1` is absent.
 
-### 6.5 CONVO-PIC-05: Live cross-machine picture delivery and original size
+2. Run the checks of the phase tables of the picture cache on the candidate
+   checkout:
+
+   ```bash
+   cargo nextest run --locked -p horizon-ui --bin horizon -- image_cache::phase_tests
+   ```
+
+   Result: All tests pass. They include the direct checks of each cell of the
+   phase table and of the painted-state table.
+
+### 6.5 CONVO-PIC-05: Live picture delivery, overwrite update, and lossy link
 
 1. Open an agent panel in `/home/demo/tide-pool` on the Linux home computer.
 
-   Result: The mirrored panel appears on the macOS away device.
+   Result: The mirrored panel appears on the away device.
 
 2. Emit a conversation reply that names the `1200 x 680` opaque PNG and the
    transparent PNG inside `/home/demo/tide-pool`.
@@ -153,17 +170,27 @@ work as specified.
    Result: The home probes original dimensions off the UI thread and stamps
    `embed.width` and `embed.height` onto the published document.
 
-3. Open the mirrored panel in Conversation view on the macOS away device.
+3. Open the mirrored panel in Conversation view on the away device.
 
-   Result: The away device reserves the exact aspect-ratio box before bytes
-   arrive and then renders both pictures with original dimensions in each
-   caption.
+   Result: The away device reserves each picture box from the stamp before
+   bytes arrive and then renders both pictures with original dimensions in each
+   caption and no layout jump.
 
-4. Click one rendered picture on the macOS away device.
+4. Overwrite one picture file on the home with a picture of different
+   dimensions, and emit one new line in the agent panel.
 
-   Result: The preview window opens with the shared size rule (at most 2 screen
-   pixels per file pixel, at most 90 % of the window, body aspect ratio 0.6 to
-   2.4).
+   Result: The home publishes the new stamp in a new revision, and the away
+   device updates the box and shows the new picture.
+
+5. Turn on the simulated link with the `lossy-mobile` profile on the away
+   device.
+
+   Result: The away device reconnects through the simulated link.
+
+6. Emit a new picture embed on the home.
+
+   Result: The away device keeps the reserved box while retries run, shows no
+   failure tile in that time, and shows the picture when its bytes arrive.
 
 ### 6.6 CONVO-PIC-06: File boundary refusals and cancellation across machines
 
@@ -171,7 +198,7 @@ work as specified.
    and `not-a-pic.png`.
 
    Result: The home refuses each path with `NotAllowed` or `NotAPicture`, and
-   the away device shows a placeholder tile with zero leaked bytes.
+   the away device shows a failure tile with zero leaked bytes.
 
 2. Scroll a picture block out of view on the macOS away device while it loads.
 

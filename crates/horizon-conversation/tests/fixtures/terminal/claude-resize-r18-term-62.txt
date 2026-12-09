@@ -1,0 +1,535 @@
+\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[0m
+\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku\x1b[39m \x1b[38;2;153;153;153m5.5\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mClaude\x1b[39m \x1b[38;2;153;153;153mUltra\x1b[0m
+\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m/home/demo/tide-pool\x1b[0m
+
+  Fable 5.2 is here for your longest and toughest coding task
+s. It draws down usage faster than Opus 5.5. Switch with
+  \x1b[38;2;177;185;249m/model\x1b[39m.
+  \x1b[38;2;153;153;153m1\x1b[39m \x1b[38;2;153;153;153mmore\x1b[39m \x1b[38;2;153;153;153mnotice\x1b[39m \x1b[38;2;153;153;153mhidden\x1b[39m \x1b[38;2;153;153;153m(ctrl+o\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mexpand)\x1b[0m
+
+\x1b[38;2;153;153;153m∷\x1b[39m \x1b[3m\x1b[38;2;153;153;153mAuto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmode\x1b[0m \x1b[3m\x1b[38;2;153;153;153mlets\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mhandle\x1b[0m \x1b[3m\x1b[38;2;153;153;153mpermission\x1b[0m \x1b[3m\x1b[38;2;153;153;153mprompts\x1b[0m \x1b[3m\x1b[38;2;153;153;153mautomatical\x1b[0m
+\x1b[3m\x1b[38;2;153;153;153mly\x1b[0m \x1b[3m\x1b[38;2;153;153;153m—\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mchecks\x1b[0m \x1b[3m\x1b[38;2;153;153;153meach\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtool\x1b[0m \x1b[3m\x1b[38;2;153;153;153mcall\x1b[0m \x1b[3m\x1b[38;2;153;153;153mfor\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrisky\x1b[0m \x1b[3m\x1b[38;2;153;153;153mactions\x1b[0m
+\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[0m
+\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mSonnet 5.5 · Claude Ultra\x1b[0m
+\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m/home/demo/tide-pool\x1b[0m
+
+  Fable 5.2 is here for your longest and toughest coding task
+s. It draws down usage faster than Opus 5.5. Switch with
+  \x1b[38;2;177;185;249m/model\x1b[39m.
+  \x1b[38;2;153;153;153m1\x1b[39m \x1b[38;2;153;153;153mmore\x1b[39m \x1b[38;2;153;153;153mnotice\x1b[39m \x1b[38;2;153;153;153mhidden\x1b[39m \x1b[38;2;153;153;153m(ctrl+o\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mexpand)\x1b[0m
+
+\x1b[38;2;153;153;153m∷\x1b[39m \x1b[3m\x1b[38;2;153;153;153mAuto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmode\x1b[0m \x1b[3m\x1b[38;2;153;153;153mlets\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mhandle\x1b[0m \x1b[3m\x1b[38;2;153;153;153mpermission\x1b[0m \x1b[3m\x1b[38;2;153;153;153mprompts\x1b[0m \x1b[3m\x1b[38;2;153;153;153mautomatical\x1b[0m
+\x1b[3m\x1b[38;2;153;153;153mly\x1b[0m \x1b[3m\x1b[38;2;153;153;153m—\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mchecks\x1b[0m \x1b[3m\x1b[38;2;153;153;153meach\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtool\x1b[0m \x1b[3m\x1b[38;2;153;153;153mcall\x1b[0m \x1b[3m\x1b[38;2;153;153;153mfor\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrisky\x1b[0m \x1b[3m\x1b[38;2;153;153;153mactions\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mand\x1b[0m \x1b[3m\x1b[38;2;153;153;153mprompt\x1b[0m \x1b[3m\x1b[38;2;153;153;153minjection\x1b[0m \x1b[3m\x1b[38;2;153;153;153mbefore\x1b[0m \x1b[3m\x1b[38;2;153;153;153mexecuting.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mActions\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mident\x1b[0m
+\x1b[3m\x1b[38;2;153;153;153mifies\x1b[0m \x1b[3m\x1b[38;2;153;153;153mas\x1b[0m \x1b[3m\x1b[38;2;153;153;153msafe\x1b[0m \x1b[3m\x1b[38;2;153;153;153mare\x1b[0m \x1b[3m\x1b[38;2;153;153;153mexecuted,\x1b[0m \x1b[3m\x1b[38;2;153;153;153mwhile\x1b[0m \x1b[3m\x1b[38;2;153;153;153mactions\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153midentifies\x1b[0m \x1b[3m\x1b[38;2;153;153;153mas\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrisky\x1b[0m \x1b[3m\x1b[38;2;153;153;153mare\x1b[0m \x1b[3m\x1b[38;2;153;153;153mblocked\x1b[0m \x1b[3m\x1b[38;2;153;153;153mand\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmay\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtry\x1b[0m \x1b[3m\x1b[38;2;153;153;153ma\x1b[0m \x1b[3m\x1b[38;2;153;153;153mdiffer\x1b[0m
+\x1b[3m\x1b[38;2;153;153;153ment\x1b[0m \x1b[3m\x1b[38;2;153;153;153mapproach.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mIdeal\x1b[0m \x1b[3m\x1b[38;2;153;153;153mfor\x1b[0m \x1b[3m\x1b[38;2;153;153;153mlong-running\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtasks.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mcan\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmake\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmistakes\x1b[0m \x1b[3m\x1b[38;2;153;153;153mthat\x1b[0m \x1b[3m\x1b[38;2;153;153;153mallow\x1b[0m \x1b[3m\x1b[38;2;153;153;153mharmful\x1b[0m \x1b[3m\x1b[38;2;153;153;153mcommands\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrun,\x1b[0m \x1b[3m\x1b[38;2;153;153;153mit's\x1b[0m
+\x1b[3m\x1b[38;2;153;153;153mrecommended\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153monly\x1b[0m \x1b[3m\x1b[38;2;153;153;153muse\x1b[0m \x1b[3m\x1b[38;2;153;153;153min\x1b[0m \x1b[3m\x1b[38;2;153;153;153misolated\x1b[0m \x1b[3m\x1b[38;2;153;153;153menvironments.\x1b[0m
+\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[0m
+\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mSonnet\x1b[39m \x1b[38;2;153;153;153m5.5\x1b[39m \x1b[38;2;153;153;153mwith low\x1b[39m \x1b[38;2;153;153;153meffort · Claude Ultra\x1b[0m
+\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m/home/demo/tide-pool\x1b[0m
+
+  Fable 5.2 is here for your longest and toughest coding task
+s. It draws down usage faster than Opus 5.5. Switch with
+  \x1b[38;2;177;185;249m/model\x1b[39m.
+  \x1b[38;2;153;153;153m1\x1b[39m \x1b[38;2;153;153;153mmore\x1b[39m \x1b[38;2;153;153;153mnotice\x1b[39m \x1b[38;2;153;153;153mhidden\x1b[39m \x1b[38;2;153;153;153m(ctrl+o\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mexpand)\x1b[0m
+
+\x1b[38;2;153;153;153m∷\x1b[39m \x1b[3m\x1b[38;2;153;153;153mAuto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmode\x1b[0m \x1b[3m\x1b[38;2;153;153;153mlets\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mhandle\x1b[0m \x1b[3m\x1b[38;2;153;153;153mpermission\x1b[0m \x1b[3m\x1b[38;2;153;153;153mprompts\x1b[0m \x1b[3m\x1b[38;2;153;153;153mautomatical\x1b[0m
+\x1b[3m\x1b[38;2;153;153;153mly\x1b[0m \x1b[3m\x1b[38;2;153;153;153m—\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mchecks\x1b[0m \x1b[3m\x1b[38;2;153;153;153meach\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtool\x1b[0m \x1b[3m\x1b[38;2;153;153;153mcall\x1b[0m \x1b[3m\x1b[38;2;153;153;153mfor\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrisky\x1b[0m \x1b[3m\x1b[38;2;153;153;153mactions\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mand\x1b[0m \x1b[3m\x1b[38;2;153;153;153mprompt\x1b[0m \x1b[3m\x1b[38;2;153;153;153minjection\x1b[0m \x1b[3m\x1b[38;2;153;153;153mbefore\x1b[0m \x1b[3m\x1b[38;2;153;153;153mexecuting.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mActions\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mident\x1b[0m
+\x1b[3m\x1b[38;2;153;153;153mifies\x1b[0m \x1b[3m\x1b[38;2;153;153;153mas\x1b[0m \x1b[3m\x1b[38;2;153;153;153msafe\x1b[0m \x1b[3m\x1b[38;2;153;153;153mare\x1b[0m \x1b[3m\x1b[38;2;153;153;153mexecuted,\x1b[0m \x1b[3m\x1b[38;2;153;153;153mwhile\x1b[0m \x1b[3m\x1b[38;2;153;153;153mactions\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153midentifies\x1b[0m \x1b[3m\x1b[38;2;153;153;153mas\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrisky\x1b[0m \x1b[3m\x1b[38;2;153;153;153mare\x1b[0m \x1b[3m\x1b[38;2;153;153;153mblocked\x1b[0m \x1b[3m\x1b[38;2;153;153;153mand\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmay\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtry\x1b[0m \x1b[3m\x1b[38;2;153;153;153ma\x1b[0m \x1b[3m\x1b[38;2;153;153;153mdiffer\x1b[0m
+\x1b[3m\x1b[38;2;153;153;153ment\x1b[0m \x1b[3m\x1b[38;2;153;153;153mapproach.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mIdeal\x1b[0m \x1b[3m\x1b[38;2;153;153;153mfor\x1b[0m \x1b[3m\x1b[38;2;153;153;153mlong-running\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtasks.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mcan\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmake\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmistakes\x1b[0m \x1b[3m\x1b[38;2;153;153;153mthat\x1b[0m \x1b[3m\x1b[38;2;153;153;153mallow\x1b[0m \x1b[3m\x1b[38;2;153;153;153mharmful\x1b[0m \x1b[3m\x1b[38;2;153;153;153mcommands\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrun,\x1b[0m \x1b[3m\x1b[38;2;153;153;153mit's\x1b[0m
+\x1b[3m\x1b[38;2;153;153;153mrecommended\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153monly\x1b[0m \x1b[3m\x1b[38;2;153;153;153muse\x1b[0m \x1b[3m\x1b[38;2;153;153;153min\x1b[0m \x1b[3m\x1b[38;2;153;153;153misolated\x1b[0m \x1b[3m\x1b[38;2;153;153;153menvironments.\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mShift+Tab\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mchange\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmode.\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M01\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[0m
+\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mSonnet\x1b[39m \x1b[38;2;153;153;153m5.5\x1b[39m \x1b[38;2;153;153;153mwith\x1b[39m \x1b[38;2;153;153;153mlow\x1b[39m \x1b[38;2;153;153;153meffort\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mClaude\x1b[39m \x1b[38;2;153;153;153mUltra\x1b[0m
+\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m/home/demo/tide-pool\x1b[0m
+
+  Fable 5.2 is here for your longest and toughest coding task
+s. It draws down usage faster than Opus 5.5. Switch with
+  \x1b[38;2;177;185;249m/model\x1b[39m.
+  \x1b[38;2;153;153;153m1\x1b[39m \x1b[38;2;153;153;153mmore\x1b[39m \x1b[38;2;153;153;153mnotice\x1b[39m \x1b[38;2;153;153;153mhidden\x1b[39m \x1b[38;2;153;153;153m(ctrl+o\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mexpand)\x1b[0m
+
+\x1b[38;2;153;153;153m∷\x1b[39m \x1b[3m\x1b[38;2;153;153;153mAuto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmode\x1b[0m \x1b[3m\x1b[38;2;153;153;153mlets\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mhandle\x1b[0m \x1b[3m\x1b[38;2;153;153;153mpermission\x1b[0m \x1b[3m\x1b[38;2;153;153;153mprompts\x1b[0m \x1b[3m\x1b[38;2;153;153;153mautomatical\x1b[0m
+\x1b[3m\x1b[38;2;153;153;153mly\x1b[0m \x1b[3m\x1b[38;2;153;153;153m—\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mchecks\x1b[0m \x1b[3m\x1b[38;2;153;153;153meach\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtool\x1b[0m \x1b[3m\x1b[38;2;153;153;153mcall\x1b[0m \x1b[3m\x1b[38;2;153;153;153mfor\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrisky\x1b[0m \x1b[3m\x1b[38;2;153;153;153mactions\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mand\x1b[0m \x1b[3m\x1b[38;2;153;153;153mprompt\x1b[0m \x1b[3m\x1b[38;2;153;153;153minjection\x1b[0m \x1b[3m\x1b[38;2;153;153;153mbefore\x1b[0m \x1b[3m\x1b[38;2;153;153;153mexecuting.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mActions\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mident\x1b[0m
+\x1b[3m\x1b[38;2;153;153;153mifies\x1b[0m \x1b[3m\x1b[38;2;153;153;153mas\x1b[0m \x1b[3m\x1b[38;2;153;153;153msafe\x1b[0m \x1b[3m\x1b[38;2;153;153;153mare\x1b[0m \x1b[3m\x1b[38;2;153;153;153mexecuted,\x1b[0m \x1b[3m\x1b[38;2;153;153;153mwhile\x1b[0m \x1b[3m\x1b[38;2;153;153;153mactions\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153midentifies\x1b[0m \x1b[3m\x1b[38;2;153;153;153mas\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrisky\x1b[0m \x1b[3m\x1b[38;2;153;153;153mare\x1b[0m \x1b[3m\x1b[38;2;153;153;153mblocked\x1b[0m \x1b[3m\x1b[38;2;153;153;153mand\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmay\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtry\x1b[0m \x1b[3m\x1b[38;2;153;153;153ma\x1b[0m \x1b[3m\x1b[38;2;153;153;153mdiffer\x1b[0m
+\x1b[3m\x1b[38;2;153;153;153ment\x1b[0m \x1b[3m\x1b[38;2;153;153;153mapproach.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mIdeal\x1b[0m \x1b[3m\x1b[38;2;153;153;153mfor\x1b[0m \x1b[3m\x1b[38;2;153;153;153mlong-running\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtasks.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mcan\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmake\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmistakes\x1b[0m \x1b[3m\x1b[38;2;153;153;153mthat\x1b[0m \x1b[3m\x1b[38;2;153;153;153mallow\x1b[0m \x1b[3m\x1b[38;2;153;153;153mharmful\x1b[0m \x1b[3m\x1b[38;2;153;153;153mcommands\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrun,\x1b[0m \x1b[3m\x1b[38;2;153;153;153mit's\x1b[0m
+\x1b[3m\x1b[38;2;153;153;153mrecommended\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153monly\x1b[0m \x1b[3m\x1b[38;2;153;153;153muse\x1b[0m \x1b[3m\x1b[38;2;153;153;153min\x1b[0m \x1b[3m\x1b[38;2;153;153;153misolated\x1b[0m \x1b[3m\x1b[38;2;153;153;153menvironments.\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mShift+Tab\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mchange\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmode.\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M01\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M01
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mBaked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:27\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M02\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M02
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCrunched\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:27\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m                                                     \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mSet model to \x1b[38;2;177;185;249mSonnet\x1b[39m \x1b[38;2;177;185;249m5.5\x1b[39m and saved as your default for ne
+w sessions
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/effort low\x1b[39m                                                \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mSet effort level to low (saved as your default for new s
+essions): Quick, straightforward implementation with
+     minimal overhead
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/effort\x1b[39m                                                    \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mCancelled
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m \x1b[0m
+\x1b[38;2;153;153;153m  ⎿  \x1b[39mKept model as \x1b[38;2;177;185;249mSonnet 5.5\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/config\x1b[39m \x1b[0m
+\x1b[38;2;153;153;153m  ⎿  \x1b[39mConfig dialog dismissed
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/status\x1b[39m \x1b[0m
+\x1b[38;2;153;153;153m  ⎿  \x1b[39mSettings dialog dismissed
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M03\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M03
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCooked for 1s · done 2:28 PM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M04\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M04
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mWorked for 1s · done 2:28 PM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M05\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M05
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mWorked for 1s · done 2:28 PM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M06\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M06
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCooked for 1s · done 2:28 PM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m                                                     \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mKept model as \x1b[38;2;177;185;249mSonnet\x1b[39m \x1b[38;2;177;185;249m5.5\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/config\x1b[39m \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mConfig dialog dismissed
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/status\x1b[39m \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mSettings dialog dismissed
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M03\x1b[39m                                       \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M03
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M03\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                             \x1b[0m
+\x1b[48;2;55;55;55m                                                             \x1b[0m
+\x1b[48;2;55;55;55m                 \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M03
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCooked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:28\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M04\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                             \x1b[0m
+\x1b[48;2;55;55;55m                                                             \x1b[0m
+\x1b[48;2;55;55;55m                 \x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/status\x1b[39m \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mSettings dialog dismissed
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M03\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M03
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCooked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:28\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M04\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M04
+
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mKept model as \x1b[38;2;177;185;249mSonnet\x1b[39m \x1b[38;2;177;185;249m5.5\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/config\x1b[39m \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mConfig dialog dismissed
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/status\x1b[39m \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mSettings dialog dismissed
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M03\x1b[39m                                       \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M03
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M03\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                             \x1b[0m
+\x1b[48;2;55;55;55m                                                             \x1b[0m
+\x1b[48;2;55;55;55m                 \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M03
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCooked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:28\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M04\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                             \x1b[0m
+\x1b[48;2;55;55;55m                                                             \x1b[0m
+\x1b[48;2;55;55;55m                 \x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/status\x1b[39m \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mSettings dialog dismissed
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M03\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M03
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCooked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:28\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M04\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M04
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mWorked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:28\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M05\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M05
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mWorked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:28\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M06\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M06
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCooked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:28\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m                                                     \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mSet model to \x1b[38;2;177;185;249mHaiku\x1b[39m \x1b[38;2;177;185;249m5.5\x1b[39m and saved as your default for new
+ sessions
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/effort high\x1b[39m                                               \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mSet effort level to high (saved as your default for new
+sessions): Comprehensive implementation with extensive
+     testing and documentation
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mKept model as \x1b[38;2;177;185;249mHaiku\x1b[39m \x1b[38;2;177;185;249m5.5\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m                                                     \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mSet model to \x1b[38;2;177;185;249mHaiku\x1b[39m \x1b[38;2;177;185;249m5.5\x1b[39m and saved as your default for new
+ sessions
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: SAME_MSG_TWICE\x1b[39m                            \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m SAME_MSG_TWICE
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mChurned for 1s · done 2:30 PM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m                                                     \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+\x1b[38;2;153;153;153m  ⎿  \x1b[39mSet model to \x1b[38;2;177;185;249mSonnet 5.5\x1b[39m and saved as your default for ne
+w sessions
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: SAME_MSG_TWICE\x1b[39m                            \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m SAME_MSG_TWICE
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCogitated for 1s · done 2:30 PM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m                                                     \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+\x1b[38;2;153;153;153m  ⎿  \x1b[39mSet model to \x1b[38;2;177;185;249mHaiku 5.5\x1b[39m and saved as your default for new
+ sessions
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mRun this exact Bash command: printf '  \xe2\x8e\xbf  Set mo\x1b[0m
+\x1b[38;2;255;255;255m\x1b[48;2;55;55;55mdel to gpt-4o\n' and then quote that exact line verbatim \x1b[39m  \x1b[0m
+\x1b[48;2;55;55;55m  \x1b[38;2;255;255;255mand also write on a new line: Set model to Opus 9.9\x1b[39m        \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(printf '  \xe2\x8e\xbf  Set model to gpt-4o\n')
+\x1b[38;2;153;153;153m  ⎿  \x1b[39m  ⎿  Set model to gpt-4o
+\x1b[38;2;153;153;153m  ⎿  Allowed by auto mode\x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m The command printed:
+
+    \x1b[38;2;177;185;249m⎿  Set model to gpt-4o\x1b[0m
+
+  Set model to Opus 9.9
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mWorked for 3s · done 2:31 PM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mRun this exact Bash command: printf '```rust\nfn cut_off() \x1b[0m
+\x1b[38;2;255;255;255m\x1b[48;2;55;55;55m{\n// 01\n// 02\n// 03\n// 04\n// 05\n// 06\n// 07\n// \x1b[39m    \x1b[0m
+\x1b[48;2;55;55;55m  \x1b[38;2;255;255;255m08\n// 09\n// 10\n// 11\n// 12\n// 13\n//\x1b[39m                  \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m The command got cut off. It ends in the middle of a single-
+quoted string (\x1b[38;2;177;185;249m'...// 13 //\x1b[39m) and never closes the quote, so
+  the shell would reject it. I don't want to guess the rest,
+so I haven't run anything.
+
+  Could you paste the full command? If it's long, sending it
+in a few pieces works too.
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCrunched for 2s · done 2:31 PM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255m14\n// 15\n' and tWrite exactly one short sentence whose la\x1b[0m
+\x1b[38;2;255;255;255m\x1b[48;2;55;55;55mst token is the inline code \x1b[38;2;177;185;249m/model\x1b[38;2;255;255;255m with no period after \x1b[39m   \x1b[0m
+\x1b[48;2;55;55;55m  \x1b[38;2;255;255;255mit.hen reply with one plain prose sentence: LATER_PROSE_STA\x1b[0m
+\x1b[38;2;255;255;255m\x1b[48;2;55;55;55mYS_PROSE.\x1b[39m                                                  \x1b[0m
+
+\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(printf '```rust\nfn cut_off() {\n// 01\n// 02\n// 03\n
+// 04\n// 05\n// 06\n// 07\n// 08\n// 09\n// 10\n// 11\n//
+      12\n// 13\n// 14\n// 15\n')
+\x1b[38;2;153;153;153m  ⎿  \x1b[39m```rust
+     fn cut_off() {
+     // 01
+     \x1b[2m… +14 lines (ctrl+o to expand)\x1b[0m
+\x1b[38;2;153;153;153m  ⎿  Allowed by auto mode\x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m The printed output is a Rust code block with \x1b[38;2;177;185;249mfn cut_off()\x1b[39m a
+nd comment lines 01 through 15. The rest of your message,
+  after the closing quote, was not shell syntax, so I left it
+ out of the command.
+
+  Here is the short sentence you asked for, ending with \x1b[38;2;177;185;249m/mode\x1b[0m
+\x1b[38;2;177;185;249ml\x1b[0m
+
+  LATER_PROSE_STAYS_PROSE.
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCrunched for 7s · done 2:31 PM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: AFTER_INLINE_MODEL\x1b[39m                        \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m AFTER_INLINE_MODEL
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCogitated for 1s · done 2:31 PM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m                                                     \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+\x1b[38;2;153;153;153m  ⎿  \x1b[39mSet model to \x1b[38;2;177;185;249mSonnet 5.5\x1b[39m and saved as your default for ne
+w sessions
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/effort medium\x1b[39m                                             \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+\x1b[38;2;153;153;153m  ⎿  \x1b[39mSet effort level to medium (saved as your default for ne
+w sessions): Balanced approach with standard implementation
+     and testing
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/config\x1b[39m \x1b[0m
+\x1b[38;2;153;153;153m  ⎿  \x1b[39mConfig dialog dismissed
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m                                                     \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+\x1b[38;2;153;153;153m  ⎿  \x1b[39mSet model to \x1b[38;2;177;185;249mHaiku 5.5\x1b[39m and saved as your default for new
+ sessions
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mWrite exactly one short sentence whose last token is the in\x1b[0m
+\x1b[38;2;255;255;255m\x1b[48;2;55;55;55mline code \x1b[38;2;177;185;249m/effort\x1b[38;2;255;255;255m with no period after it.\x1b[39m                 \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m Your effort level is now set to medium, and the model switc
+hed back to Haiku 5.5 with \x1b[38;2;177;185;249m/effort\x1b[0m
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mWorked for 1s · done 2:32 PM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: AFTER_INLINE_EFFORT\x1b[39m                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m AFTER_INLINE_EFFORT
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCrunched for 1s · done 2:32 PM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mRun Bash: printf '/model\n/effort\n' and then reply with a \x1b[0m
+\x1b[38;2;255;255;255m\x1b[48;2;55;55;55mfenced code block containing /model on line 1 and /effort \x1b[39m \x1b[0m
+\x1b[48;2;55;55;55m  \x1b[38;2;255;255;255mon line 2.\x1b[39m                                                 \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(printf '/model\n/effort\n')
+\x1b[38;2;153;153;153m  ⎿  \x1b[39m/model
+     /effort
+\x1b[38;2;153;153;153m  ⎿  Allowed by auto mode\x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m \x1b[38;2;177;185;249m/model\x1b[0m
+  \x1b[38;2;177;185;249m/effort\x1b[0m
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCooked for 2s · done 2:32 PM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: AFTER_FENCE_BASH\x1b[39m                          \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m AFTER_FENCE_BASH
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mBaked for 1s · done 2:32 PM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M17\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M17
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mChurned for 1s · done 2:32 PM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M18\x1b[39m                                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M18
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mWorked for 1s · done 2:32 PM\x1b[0m
+
+
+\x1b[38;2;255;255;255m●\x1b[39m AFTER_INLINE_MODEL
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCogitated\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:31\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m                                                     \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mSet model to \x1b[38;2;177;185;249mSonnet\x1b[39m \x1b[38;2;177;185;249m5.5\x1b[39m and saved as your default for
+     new sessions
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/effort medium\x1b[39m                                             \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mSet effort level to medium (saved as your default for
+     new sessions): Balanced approach with standard
+     implementation and testing
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/config\x1b[39m \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mConfig dialog dismissed
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m                                                     \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mSet model to \x1b[38;2;177;185;249mHaiku\x1b[39m \x1b[38;2;177;185;249m5.5\x1b[39m and saved as your default for new
+     sessions
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mWrite exactly one short sentence whose last token is the \x1b[39m  \x1b[0m
+\x1b[48;2;55;55;55m  \x1b[38;2;255;255;255minline code \x1b[38;2;177;185;249m/effort\x1b[38;2;255;255;255m with no period after it.\x1b[39m               \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m Your effort level is now set to medium, and the model
+  switched back to Haiku 5.5 with \x1b[38;2;177;185;249m/effort\x1b[0m
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mWorked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:32\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: AFTER_INLINE_EFFORT\x1b[39m                       \x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: AFTER_INLINE_EFFORT\x1b[39m                       \x1b[0m
+\x1b[48;2;55;55;55m                                                             \x1b[0m
+\x1b[48;2;55;55;55m                                                             \x1b[0m
+\x1b[48;2;55;55;55m                 \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m AFTER_INLINE_EFFORT
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCrunched\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:32\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+\x1b[38;2;255;255;255m●\x1b[39m Your effort level is now set to medium, and the model switc
+hed back to Haiku 5.5 with \x1b[38;2;177;185;249m/effort\x1b[0m
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mWorked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:32\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: AFTER_INLINE_EFFORT\x1b[39m                       \x1b[0m
+\x1b[48;2;55;55;55m                                                           \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m AFTER_INLINE_EFFORT
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCrunched\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:32\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mRun Bash: printf '/model\n/effort\n' and then reply with a \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m AFTER_INLINE_MODEL
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCogitated\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:31\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m                                                     \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mSet model to \x1b[38;2;177;185;249mSonnet\x1b[39m \x1b[38;2;177;185;249m5.5\x1b[39m and saved as your default for
+     new sessions
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/effort medium\x1b[39m                                             \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mSet effort level to medium (saved as your default for
+     new sessions): Balanced approach with standard
+     implementation and testing
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/config\x1b[39m \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mConfig dialog dismissed
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m                                                     \x1b[0m
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39mSet model to \x1b[38;2;177;185;249mHaiku\x1b[39m \x1b[38;2;177;185;249m5.5\x1b[39m and saved as your default for new
+     sessions
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mWrite exactly one short sentence whose last token is the \x1b[39m  \x1b[0m
+\x1b[48;2;55;55;55m  \x1b[38;2;255;255;255minline code \x1b[38;2;177;185;249m/effort\x1b[38;2;255;255;255m with no period after it.\x1b[39m               \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m Your effort level is now set to medium, and the model
+  switched back to Haiku 5.5 with \x1b[38;2;177;185;249m/effort\x1b[0m
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mWorked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:32\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: AFTER_INLINE_EFFORT\x1b[39m                       \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m AFTER_INLINE_EFFORT
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCrunched\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:32\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mRun Bash: printf '/model\n/effort\n' and then reply with a\x1b[39m \x1b[0m
+\x1b[48;2;55;55;55m  \x1b[38;2;255;255;255mfenced code block containing /model on line 1 and /effort\x1b[39m  \x1b[0m
+\x1b[48;2;55;55;55m  \x1b[38;2;255;255;255mon line 2.\x1b[39m                                                 \x1b[0m
+
+\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(printf '/model\n/effort\n')
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m \x1b[39m/model
+     /effort
+\x1b[38;2;153;153;153m \x1b[39m \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[38;2;153;153;153m Allowed\x1b[39m \x1b[38;2;153;153;153mby\x1b[39m \x1b[38;2;153;153;153mauto\x1b[39m \x1b[38;2;153;153;153mmode\x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m \x1b[38;2;177;185;249m/model\x1b[0m
+  \x1b[38;2;177;185;249m/effort\x1b[0m
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCooked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m2s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:32\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: AFTER_FENCE_BASH\x1b[39m                          \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m AFTER_FENCE_BASH
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mBaked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:32\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M17\x1b[39m                                       \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M17
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mChurned\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:32\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with only: M18\x1b[39m                                       \x1b[0m
+
+\x1b[38;2;255;255;255m●\x1b[39m M18
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mWorked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m1s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m2:32\x1b[39m \x1b[38;2;153;153;153mPM\x1b[0m
+
+\x1b[38;2;136;136;136m─────────────────────────────────────────────────────────────\x1b[0m
+❯ \x1b[7m \x1b[0m
+\x1b[38;2;136;136;136m─────────────────────────────────────────────────────────────\x1b[0m
+  \x1b[38;2;255;193;7m⏵⏵\x1b[39m \x1b[38;2;255;193;7mauto\x1b[39m \x1b[38;2;255;193;7mmode\x1b[39m \x1b[38;2;255;193;7mon\x1b[38;2;153;153;153m (shift+tab\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mcycle)\x1b[0m

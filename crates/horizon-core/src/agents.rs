@@ -38,8 +38,8 @@ const WORKING_HINTS: [&str; 3] = ["to interrupt", "to stop", "to cancel"];
 
 fn is_spinner_glyph(ch: char) -> bool {
     // Braille spinner frames (pi-tui, ink, codex) and star spinners (Claude
-    // Code uses \u{273B}).
-    ('\u{2800}'..='\u{28FF}').contains(&ch) || ('\u{2737}'..='\u{273B}').contains(&ch)
+    // Code uses \u{273B} and \u{273D}).
+    ('\u{2800}'..='\u{28FF}').contains(&ch) || ('\u{2737}'..='\u{273D}').contains(&ch)
 }
 
 /// A working indicator that receives no terminal output for this long is
@@ -62,6 +62,53 @@ pub fn is_agent_working_line(line: &str) -> bool {
     }
     WORKING_KEYWORDS.iter().any(|keyword| trimmed.contains(keyword))
         || WORKING_HINTS.iter().any(|hint| trimmed.contains(hint))
+}
+
+/// Detect agent working status from the bottom visible terminal rows, stopping
+/// before any completed turn marker (`Worked for ...`) so spinner glyphs inside
+/// an already-finished answer above the marker cannot trigger `Working`.
+#[must_use]
+pub fn detect_agent_status_from_bottom_lines(lines: &[String]) -> AgentStatus {
+    for line in lines.iter().rev() {
+        if is_completed_turn_marker(line) {
+            return AgentStatus::Idle;
+        }
+        if is_agent_working_line(line) {
+            return AgentStatus::Working;
+        }
+    }
+    AgentStatus::Idle
+}
+
+fn is_completed_turn_marker(line: &str) -> bool {
+    let trimmed = line.trim();
+    let worked_candidate = trimmed.strip_prefix("▸ ").unwrap_or(trimmed);
+    if let Some(rest) = worked_candidate.strip_prefix("Worked for ") {
+        return rest.chars().next().is_some_and(|ch| ch.is_ascii_digit());
+    }
+    let Some(first) = trimmed.chars().next() else {
+        return false;
+    };
+    if !matches!(first, '·' | '✢' | '✳' | '✶' | '✻' | '✽') {
+        return false;
+    }
+    let after = &trimmed[first.len_utf8()..];
+    if !after.starts_with(' ') {
+        return false;
+    }
+    let mut words = after.split_whitespace();
+    let Some(verb) = words.next() else {
+        return false;
+    };
+    let Some(for_word) = words.next() else {
+        return false;
+    };
+    let Some(dur) = words.next() else {
+        return false;
+    };
+    verb.chars().any(char::is_alphabetic)
+        && for_word.eq_ignore_ascii_case("for")
+        && dur.chars().next().is_some_and(|ch| ch.is_ascii_digit())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -275,7 +322,10 @@ pub const fn agent_definition(kind: PanelKind) -> Option<AgentDefinition> {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentPromptMode, AgentResumeMode, PanelKind, agent_definition, is_agent_working_line};
+    use super::{
+        AgentPromptMode, AgentResumeMode, AgentStatus, PanelKind, agent_definition,
+        detect_agent_status_from_bottom_lines, is_agent_working_line,
+    };
 
     #[test]
     fn exact_session_binding_support_is_reserved_for_catalog_backed_agents() {
@@ -373,6 +423,37 @@ mod tests {
         assert!(!is_agent_working_line("\u{280b} > ready"));
         assert!(!is_agent_working_line("\u{2713} Done"));
         assert!(!is_agent_working_line(""));
+    }
+
+    #[test]
+    fn bottom_lines_status_stops_before_completed_turn_marker() {
+        let codex_idle = vec![
+            "  ✻ Working (12s) esc to interrupt".to_owned(),
+            "  Worked for 2s · 3:08 PM".to_owned(),
+            "› Ask Codex to do anything".to_owned(),
+            "  GPT-6.2-Sol default · /home/demo/tide-pool".to_owned(),
+            "  ← for agents · ? for shortcuts".to_owned(),
+        ];
+        assert_eq!(detect_agent_status_from_bottom_lines(&codex_idle), AgentStatus::Idle);
+
+        let claude_idle = vec![
+            "✽ Thinking…".to_owned(),
+            "✻ Worked for 42s".to_owned(),
+            "❯ ".to_owned(),
+            "  ? for shortcuts".to_owned(),
+        ];
+        assert_eq!(detect_agent_status_from_bottom_lines(&claude_idle), AgentStatus::Idle);
+
+        let claude_live = vec![
+            "✻ Worked for 42s".to_owned(),
+            "✽ Working… (3s)".to_owned(),
+            "❯ ".to_owned(),
+            "  esc to interrupt".to_owned(),
+        ];
+        assert_eq!(
+            detect_agent_status_from_bottom_lines(&claude_live),
+            AgentStatus::Working
+        );
     }
 
     #[test]

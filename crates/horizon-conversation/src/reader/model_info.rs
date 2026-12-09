@@ -66,8 +66,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::{AgentKind, is_deceptive_display_char};
-use crate::reader::claude::history::claude_banner_notices_end;
-use crate::reader::common::{is_banner_line, is_border, trim_right, trim_spaces};
+use crate::reader::claude::history::{
+    ClaudeLinePosition, ClaudeLinePositions, ProvedLocalCommandResultKind, claude_banner_preamble_end_after,
+    is_proved_claude_person_prompt_line, prove_claude_local_command_pair_for_result,
+    prove_claude_orphaned_model_result,
+};
+use crate::reader::common::{
+    is_banner_line, is_border, parse_status, parse_tool_call, trim_right, trim_spaces, update_fence,
+};
 use crate::reader::input::{ReaderLimits, TerminalColor, TerminalLine, TerminalLines, clamp_utf8, is_zero_width};
 
 /// Maximum byte length of a parsed model display name.
@@ -133,9 +139,14 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
     let plain: Vec<String> = windowed.iter().map(|line| trim_right(&line.text)).collect();
 
     let footer_start = footer_window_start(kind, &plain);
+    let any_ansi = windowed.iter().any(TerminalLine::has_ansi);
+    let claude_positions =
+        (kind == AgentKind::Claude).then(|| ClaudeLinePositions::classify(&plain, windowed, plain.len()));
     let mut current_model: Option<String> = None;
     let mut current_effort: Option<String> = None;
     let mut claude_banner_preamble_end: Option<usize> = None;
+    let mut in_fence: Option<(char, usize)> = None;
+    let mut in_tool_call = false;
 
     for (idx, (line, raw_line)) in plain.iter().zip(windowed.iter()).enumerate() {
         let trimmed = trim_spaces(line);
@@ -143,82 +154,75 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
             continue;
         }
 
-        if is_session_start_or_restart(kind, line) {
-            current_model = None;
-            current_effort = None;
-            if let Some(info) = parse_banner_after_header(kind, &plain, idx) {
-                current_model = Some(info.model);
-                current_effort = info.effort;
-            }
-            claude_banner_preamble_end = if kind == AgentKind::Claude && current_model.is_some() {
-                let mut after_banner = idx + 1;
-                while after_banner < plain.len() {
-                    let next = trim_spaces(&plain[after_banner]);
-                    if next.is_empty()
-                        || starts_with_prompt_or_reply_marker(next)
-                        || !(is_banner_line(next) || next.to_lowercase().starts_with("tip:"))
-                    {
-                        break;
-                    }
-                    after_banner += 1;
+        if idx >= footer_start
+            && let Some(info) = parse_live_footer_line(kind, line, raw_line, &plain, idx)
+        {
+            (current_model, current_effort) = (Some(info.model), info.effort);
+            continue;
+        }
+        if let Some(positions) = &claude_positions {
+            match positions.at(idx) {
+                ClaudeLinePosition::CodeFence
+                | ClaudeLinePosition::ToolCallOrResult
+                | ClaudeLinePosition::PersonMessage => {
+                    claude_banner_preamble_end = None;
+                    continue;
                 }
-                Some(claude_banner_notices_end(&plain, windowed, after_banner, plain.len()))
+                ClaudeLinePosition::AgentProse => {
+                    handle_claude_agent_prose_line(
+                        &plain,
+                        windowed,
+                        positions,
+                        idx,
+                        &mut current_model,
+                        &mut current_effort,
+                        &mut claude_banner_preamble_end,
+                    );
+                    continue;
+                }
+                ClaudeLinePosition::LeadingPreamble | ClaudeLinePosition::TurnBoundary => {}
+            }
+        } else {
+            let fence_before = in_fence;
+            update_fence(&mut in_fence, trimmed);
+            if in_fence != fence_before || in_fence.is_some() {
+                continue;
+            }
+            update_non_claude_tool_call_state(&mut in_tool_call, line);
+        }
+        if is_session_start_or_restart(kind, line) {
+            (current_model, current_effort, in_tool_call) = (None, None, false);
+            if let Some(info) = parse_banner_after_header(kind, &plain, idx) {
+                (current_model, current_effort) = (Some(info.model), info.effort);
+            }
+            claude_banner_preamble_end = if kind == AgentKind::Claude
+                && current_model.is_some()
+                && let Some(positions) = &claude_positions
+            {
+                Some(claude_banner_preamble_end_after(&plain, windowed, positions, idx))
             } else {
                 None
             };
             continue;
         }
 
-        if let Some(preamble_end) = claude_banner_preamble_end {
-            if idx < preamble_end || is_banner_line(trimmed) {
-                continue;
-            }
-            claude_banner_preamble_end = None;
-            if !line.starts_with(' ')
-                && extract_user_slash_command(trimmed).is_some_and(|cmd| cmd.eq_ignore_ascii_case("/clear"))
-            {
-                continue;
-            }
-        }
-
-        if let Some(invalidation) = detect_invalidation(kind, line) {
-            match invalidation {
-                Invalidation::ModelAndEffort => {
-                    current_model = None;
-                    current_effort = None;
-                }
-                Invalidation::EffortOnly => {
-                    current_effort = None;
-                }
-            }
+        if skip_claude_banner_preamble_or_clear(line, trimmed, idx, &mut claude_banner_preamble_end) {
             continue;
         }
-
-        if let Some(confirm) = parse_confirmation_line(kind, line) {
-            match confirm {
-                ConfirmationEvidence::ModelClearingEffort(model) => {
-                    current_model = Some(model);
-                    current_effort = None;
-                }
-                ConfirmationEvidence::ModelKeepingEffort(model) => {
-                    current_model = Some(model);
-                }
-                ConfirmationEvidence::ModelAndEffort { model, effort } => {
-                    current_model = Some(model);
-                    current_effort = effort;
-                }
-                ConfirmationEvidence::EffortOnly(effort) => {
-                    current_effort = Some(effort);
-                }
-            }
+        if in_tool_call {
             continue;
         }
-
-        if idx >= footer_start
-            && let Some(info) = parse_live_footer_line(kind, line, raw_line, &plain, idx)
+        if let Some(inv) = detect_invalidation(kind, &plain, windowed, idx, any_ansi, claude_positions.as_ref()) {
+            if inv == Invalidation::ModelAndEffort {
+                current_model = None;
+            }
+            current_effort = None;
+            continue;
+        }
+        if let Some(confirm) =
+            parse_proved_confirmation_line(kind, &plain, windowed, idx, any_ansi, claude_positions.as_ref())
         {
-            current_model = Some(info.model);
-            current_effort = info.effort;
+            apply_confirmation_evidence(confirm, &mut current_model, &mut current_effort);
         }
     }
 
@@ -226,6 +230,85 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
         model,
         effort: current_effort,
     })
+}
+
+fn skip_claude_banner_preamble_or_clear(
+    line: &str,
+    trimmed: &str,
+    idx: usize,
+    claude_banner_preamble_end: &mut Option<usize>,
+) -> bool {
+    let Some(preamble_end) = *claude_banner_preamble_end else {
+        return false;
+    };
+    if idx < preamble_end || is_banner_line(trimmed) {
+        return true;
+    }
+    *claude_banner_preamble_end = None;
+    !line.starts_with(' ') && extract_user_slash_command(trimmed).is_some_and(|cmd| cmd.eq_ignore_ascii_case("/clear"))
+}
+
+fn apply_confirmation_evidence(
+    confirm: ConfirmationEvidence,
+    current_model: &mut Option<String>,
+    current_effort: &mut Option<String>,
+) {
+    match confirm {
+        ConfirmationEvidence::ModelClearingEffort(m) => (*current_model, *current_effort) = (Some(m), None),
+        ConfirmationEvidence::ModelKeepingEffort(m) => *current_model = Some(m),
+        ConfirmationEvidence::ModelAndEffort { model, effort } => {
+            (*current_model, *current_effort) = (Some(model), effort);
+        }
+        ConfirmationEvidence::EffortOnly(e) => *current_effort = Some(e),
+    }
+}
+
+fn handle_claude_agent_prose_line(
+    plain: &[String],
+    windowed: &[TerminalLine],
+    positions: &ClaudeLinePositions,
+    idx: usize,
+    current_model: &mut Option<String>,
+    current_effort: &mut Option<String>,
+    claude_banner_preamble_end: &mut Option<usize>,
+) {
+    let line = &plain[idx];
+    let trimmed = trim_spaces(line);
+    let col0_or_col1 = !line.starts_with("  ");
+    if col0_or_col1 && is_session_start_or_restart(AgentKind::Claude, line) {
+        (*current_model, *current_effort) = (None, None);
+        if let Some(info) = parse_banner_after_header(AgentKind::Claude, plain, idx) {
+            (*current_model, *current_effort) = (Some(info.model), info.effort);
+        }
+        *claude_banner_preamble_end = current_model
+            .is_some()
+            .then(|| claude_banner_preamble_end_after(plain, windowed, positions, idx));
+        return;
+    }
+    if claude_banner_preamble_end.is_some_and(|end| idx < end || is_banner_line(trimmed)) {
+        return;
+    }
+    *claude_banner_preamble_end = None;
+    if col0_or_col1 && is_shell_agent_launch(AgentKind::Claude, trimmed) {
+        (*current_model, *current_effort) = (None, None);
+    }
+}
+
+fn update_non_claude_tool_call_state(in_tool_call: &mut bool, plain: &str) {
+    if parse_status(plain).is_some()
+        || plain.starts_with("› ")
+        || plain.starts_with("> ")
+        || plain.starts_with("❯ ")
+        || plain.starts_with("┃ ")
+    {
+        *in_tool_call = false;
+        return;
+    }
+    if let Some(rest) = plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ ")) {
+        *in_tool_call = parse_tool_call(rest).is_some();
+    } else if plain.starts_with("• ") {
+        *in_tool_call = false;
+    }
 }
 
 fn footer_window_start(kind: AgentKind, lines: &[String]) -> usize {
@@ -301,17 +384,33 @@ fn parse_banner_after_header(kind: AgentKind, lines: &[String], header_idx: usiz
     None
 }
 
-fn detect_invalidation(kind: AgentKind, line: &str) -> Option<Invalidation> {
+fn detect_invalidation(
+    kind: AgentKind,
+    plain: &[String],
+    windowed: &[TerminalLine],
+    idx: usize,
+    any_ansi: bool,
+    claude_positions: Option<&ClaudeLinePositions>,
+) -> Option<Invalidation> {
+    let line = &plain[idx];
     let trimmed = trim_spaces(line);
     if let Some(cmd) = extract_user_slash_command(trimmed) {
-        if cmd.eq_ignore_ascii_case("/model")
-            || cmd.eq_ignore_ascii_case("/resume")
-            || cmd.eq_ignore_ascii_case("/clear")
-        {
-            return Some(Invalidation::ModelAndEffort);
-        }
-        if cmd.eq_ignore_ascii_case("/effort") {
-            return Some(Invalidation::EffortOnly);
+        let valid_slash_position = if kind == AgentKind::Claude {
+            claude_positions.is_some_and(|pos| pos.is_turn_boundary(idx))
+                && (!any_ansi || is_proved_claude_person_prompt_line(line, &windowed[idx]))
+        } else {
+            !line.starts_with(' ')
+        };
+        if valid_slash_position {
+            if cmd.eq_ignore_ascii_case("/model")
+                || cmd.eq_ignore_ascii_case("/resume")
+                || cmd.eq_ignore_ascii_case("/clear")
+            {
+                return Some(Invalidation::ModelAndEffort);
+            }
+            if cmd.eq_ignore_ascii_case("/effort") {
+                return Some(Invalidation::EffortOnly);
+            }
         }
     }
 
@@ -380,19 +479,69 @@ fn is_resume_notice(trimmed: &str) -> bool {
         || body.starts_with("Continuing conversation")
 }
 
-fn parse_confirmation_line(kind: AgentKind, line: &str) -> Option<ConfirmationEvidence> {
+fn parse_proved_confirmation_line(
+    kind: AgentKind,
+    plain: &[String],
+    windowed: &[TerminalLine],
+    idx: usize,
+    any_ansi: bool,
+    claude_positions: Option<&ClaudeLinePositions>,
+) -> Option<ConfirmationEvidence> {
+    let line = &plain[idx];
     let trimmed = trim_spaces(line);
     if trimmed.is_empty() || starts_with_user_prompt_marker(trimmed) {
         return None;
     }
-    let body = strip_agent_reply_prefix(trimmed);
 
     match kind {
-        AgentKind::Claude => parse_claude_confirmation(body),
-        AgentKind::Codex => parse_codex_confirmation(body),
-        AgentKind::Agy => parse_agy_confirmation(body),
+        AgentKind::Claude => parse_proved_claude_confirmation(plain, windowed, idx, any_ansi, claude_positions),
+        AgentKind::Codex => {
+            if line.starts_with(' ') {
+                return None;
+            }
+            parse_codex_confirmation(strip_agent_reply_prefix(trimmed))
+        }
+        AgentKind::Agy => {
+            if line.starts_with(' ') {
+                return None;
+            }
+            parse_agy_confirmation(strip_agent_reply_prefix(trimmed))
+        }
         AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => None,
     }
+}
+
+/// Accept a Claude Code model/effort confirmation ONLY through the single
+/// shared proof in [`prove_claude_local_command_pair`] (paired with any proved
+/// local command echo at `TurnBoundary`) or
+/// [`prove_claude_orphaned_model_result`] (orphaned accented model/effort row
+/// at `TurnBoundary`).
+///
+/// Because the transcript reader uses the exact same predicates to decide what
+/// is hidden, any row hidden as a model or effort change updates the chip and
+/// quoted text inside agent prose, tool output, code fences, or person
+/// messages is always rejected.
+fn parse_proved_claude_confirmation(
+    plain: &[String],
+    windowed: &[TerminalLine],
+    idx: usize,
+    any_ansi: bool,
+    claude_positions: Option<&ClaudeLinePositions>,
+) -> Option<ConfirmationEvidence> {
+    let positions = claude_positions?;
+    if let Some(pair) =
+        prove_claude_local_command_pair_for_result(plain, windowed, positions, idx, plain.len(), any_ansi)
+        && matches!(
+            pair.result_kind,
+            ProvedLocalCommandResultKind::Model | ProvedLocalCommandResultKind::Effort
+        )
+    {
+        return parse_claude_confirmation(&pair.result_body);
+    }
+    if any_ansi && let Some(orphan) = prove_claude_orphaned_model_result(plain, windowed, positions, idx, plain.len()) {
+        return parse_claude_confirmation(&orphan.result_body);
+    }
+    None
 }
 
 fn parse_claude_confirmation(body: &str) -> Option<ConfirmationEvidence> {
@@ -436,11 +585,12 @@ fn parse_claude_confirmation(body: &str) -> Option<ConfirmationEvidence> {
 
 fn strip_claude_saved_suffix(raw: &str) -> &str {
     let trimmed = trim_spaces(raw);
-    if let Some((before, _)) = trimmed.split_once(" and saved") {
-        trim_spaces(before)
-    } else {
-        trimmed
-    }
+    let trimmed = trimmed
+        .split_once(" and saved")
+        .map_or(trimmed, |(before, _)| trim_spaces(before));
+    trimmed
+        .strip_suffix(" for this session only")
+        .map_or(trimmed, trim_spaces)
 }
 
 fn parse_codex_confirmation(body: &str) -> Option<ConfirmationEvidence> {

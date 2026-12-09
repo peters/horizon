@@ -1,0 +1,581 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 30,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T1_ALPHA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 32,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T1_ALPHA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 36,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T2_BRAVO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 38,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T2_BRAVO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 42,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T3_CHARLIE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 44,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T3_CHARLIE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 48,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T4_DELTA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 50,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T4_DELTA",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 54,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T5_ECHO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 56,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T5_ECHO",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 63,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T6_FOXTROT",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 65,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T6_FOXTROT",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 69,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: T7_GOLF",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 71,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "T7_GOLF",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 87,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: SAME_MSG_TWICE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 89,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "SAME_MSG_TWICE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 96,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: SAME_MSG_TWICE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 98,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "SAME_MSG_TWICE",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 102,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Run this exact Bash command: printf '  \\xe2\\x8e\\xbf  Set model to gpt-4o\\n' and then quote the exact printed line verbatim in your final answer.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 104,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Bash",
+            "argument": "printf '  \\xe2\\x8e\\xbf  Set model to gpt-4o\\n'",
+            "preview": [
+              "   ⎿  Set model to gpt-4o",
+              " Allowed by auto mode"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 108,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The command printed:",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "⎿  Set model to gpt-4o",
+                "style": 4,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 182,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Write exactly one short sentence whose last token is the inline code /model with no period after it.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 185,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "/model",
+                "style": 4,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 191,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: AFTER_INLINE_MODEL",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 193,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "AFTER_INLINE_MODEL",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 197,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Write exactly one short sentence whose last token is the inline code /effort with no period after it.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 199,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Set the reasoning level with ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "/effort",
+                "style": 4,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 203,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: AFTER_INLINE_EFFORT",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 205,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "AFTER_INLINE_EFFORT",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 209,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Run Bash: printf '/model\\n/effort\\n' and then reply with a fenced code block containing /model on line 1 and /effort on line 2.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 211,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Bash",
+            "argument": "printf '/model\\n/effort\\n'",
+            "preview": [
+              " /model",
+              "/effort",
+              " Allowed by auto mode"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 216,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "/model",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "/effort",
+                "style": 4,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 221,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with only: AFTER_FENCE_BASH",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 223,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "AFTER_FENCE_BASH",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": {
+    "text": "Worked for 1s · done 12:54 PM"
+  },
+  "revision": 1
+}
