@@ -810,16 +810,30 @@ fn word_wise_question_hash_changes_on_every_field() {
     let base_question = Question {
         title: "Choose target".to_owned(),
         prompt: Some("Pick one".to_owned()),
-        options: vec![QuestionOption {
-            label: "Alpha".to_owned(),
-            description: Some("First".to_owned()),
-            selected: false,
-        }],
+        options: vec![
+            QuestionOption {
+                label: "Alpha".to_owned(),
+                description: Some("First".to_owned()),
+                selected: false,
+            },
+            QuestionOption {
+                label: "Beta".to_owned(),
+                description: Some("Second".to_owned()),
+                selected: false,
+            },
+        ],
         multi_select: false,
-        tabs: vec![QuestionTab {
-            title: "Step 1".to_owned(),
-            answered: false,
-        }],
+        tabs: vec![
+            QuestionTab {
+                title: "Step 1".to_owned(),
+                answered: false,
+            },
+            QuestionTab {
+                title: "Step 2".to_owned(),
+                answered: false,
+            },
+        ],
+        active_tab: Some(0),
         review: vec![QuestionReviewAnswer {
             question: "Env".to_owned(),
             answer: "Dev".to_owned(),
@@ -842,12 +856,27 @@ fn word_wise_question_hash_changes_on_every_field() {
     let mut q_tab = base_question.clone();
     q_tab.tabs[0].answered = true;
     assert_ne!(q_base, hash_block_body(&BlockBody::Question(q_tab)));
+    let mut q_active_1 = base_question.clone();
+    q_active_1.active_tab = Some(1);
+    assert_ne!(q_base, hash_block_body(&BlockBody::Question(q_active_1)));
+    let mut q_active_submit = base_question.clone();
+    q_active_submit.active_tab = Some(2);
+    assert_ne!(q_base, hash_block_body(&BlockBody::Question(q_active_submit)));
+    let mut q_active_none = base_question.clone();
+    q_active_none.active_tab = None;
+    assert_ne!(q_base, hash_block_body(&BlockBody::Question(q_active_none)));
     let mut q_review = base_question.clone();
     q_review.review[0].answer = "Prod".to_owned();
     assert_ne!(q_base, hash_block_body(&BlockBody::Question(q_review)));
-    let mut q_opt = base_question;
-    q_opt.options[0].selected = true;
-    assert_ne!(q_base, hash_block_body(&BlockBody::Question(q_opt)));
+    let mut q_cursor_0 = base_question.clone();
+    q_cursor_0.options[0].selected = true;
+    let h_cursor_0 = hash_block_body(&BlockBody::Question(q_cursor_0));
+    assert_ne!(q_base, h_cursor_0);
+    let mut q_cursor_1 = base_question;
+    q_cursor_1.options[1].selected = true;
+    let h_cursor_1 = hash_block_body(&BlockBody::Question(q_cursor_1));
+    assert_ne!(q_base, h_cursor_1);
+    assert_ne!(h_cursor_0, h_cursor_1);
 }
 
 #[test]
