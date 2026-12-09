@@ -145,10 +145,16 @@ fn question_start_in_tail(
     let anchor = review.unwrap_or_else(|| first_box.unwrap_or(tail.len()).min(question_idx.unwrap_or(tail.len())));
     let before = (0..anchor)
         .rev()
-        .find(|&i| {
-            !tail[i].is_empty() && !is_question_header_line(&tail[i], has_tab_switch_footer) && !is_border(&tail[i])
+        .find_map(|i| {
+            if is_border(&tail[i]) {
+                Some(i)
+            } else if !tail[i].is_empty() && !is_question_header_line(&tail[i], has_tab_switch_footer) {
+                Some(i + 1)
+            } else {
+                None
+            }
         })
-        .map_or(0, |i| i + 1);
+        .unwrap_or(0);
     tail[before..]
         .iter()
         .position(|l| !l.is_empty())
@@ -438,27 +444,54 @@ fn parse_single_question_header(line: &str) -> Option<&str> {
 
 /// Multi-question tab bar printed by Claude Code v2.1+ (`Ask  <tab1>  <tab2>  Submit`)
 /// above a tabbed `AskUserQuestion` form whose footer carries `←/→ to switch`.
+///
+/// Requires at least two spaces after `Ask`, at least two spaces before `Submit`,
+/// and at least two tab labels separated by runs of two or more spaces so
+/// ordinary sentences like `Ask the user to click Submit` never match.
 fn is_ask_multi_question_header(line: &str) -> bool {
     let t = trim_spaces(line);
-    let Some(after_ask) = t.strip_prefix("Ask") else {
+    let Some(after_ask) = t.strip_prefix("Ask  ") else {
         return false;
     };
-    if !after_ask.starts_with(' ') && !after_ask.starts_with('\t') {
-        return false;
-    }
-    let rest = trim_spaces(after_ask);
-    let Some(middle) = rest.strip_suffix("Submit") else {
+    let Some(middle) = after_ask.strip_suffix("  Submit") else {
         return false;
     };
-    if !middle.ends_with(' ') && !middle.ends_with('\t') {
-        return false;
+    let tabs = split_multi_space_tabs(middle);
+    tabs.len() >= 2
+        && tabs
+            .iter()
+            .all(|tab| !tab.contains('❯') && !tab.contains('?') && !tab.contains('·') && !tab.chars().any(is_box_char))
+}
+
+fn split_multi_space_tabs(text: &str) -> Vec<&str> {
+    let mut tabs = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut space_run = 0usize;
+    for (idx, ch) in text.char_indices() {
+        if ch == ' ' {
+            space_run += 1;
+            if space_run == 2
+                && let Some(seg_start) = start.take()
+            {
+                let seg = text[seg_start..(idx - 1)].trim();
+                if !seg.is_empty() {
+                    tabs.push(seg);
+                }
+            }
+        } else {
+            if start.is_none() {
+                start = Some(idx);
+            }
+            space_run = 0;
+        }
     }
-    let middle = trim_spaces(middle);
-    !middle.is_empty()
-        && !middle.contains('❯')
-        && !middle.contains('?')
-        && !middle.contains('·')
-        && !middle.chars().any(is_box_char)
+    if let Some(seg_start) = start {
+        let seg = text[seg_start..].trim();
+        if !seg.is_empty() {
+            tabs.push(seg);
+        }
+    }
+    tabs
 }
 
 /// Returns `true` when the trailing question uses Claude Code v2.1+'s

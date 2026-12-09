@@ -379,11 +379,19 @@ until validated.
   button. The command code block shows only the exact command with all line
   breaks intact; outer column-0 dashed separator rules (`╌`, `┄`, `┈`)
   bracketing a command, diff, tool payload, or plan are dropped while interior
-  lines stay verbatim, right-aligned header key hints separated by at least 4
-  spaces are stripped from prompt header lines only (never from commands or
-  field values), structured `key: value` tool fields (such as `url` and
-  `prompt` on WebFetch) render as escaped fields outside a code box, and plan
-  approval bodies (`PermissionPromptKind::Plan`) pass through
+  lines stay verbatim, right-aligned header key hints (a key prefix such as
+  `ctrl+`, `ctrl-`, `shift+tab`, `esc`, `tab`, or `enter` with ` to ` separated
+  by at least 4 spaces) are stripped from line 0 of prompt headers only (never
+  from commands, edit filenames, or field values), structured `url` and
+  `prompt` fields are extracted only from the proved `Fetch`/`WebFetch` form
+  (header, fetch question, paired column-0 dashed rules, and base-column
+  `url:`/`prompt:` lines with `url` present) while other tool payloads stay
+  verbatim in a monospace code box, and `PermissionPromptKind::Plan` is
+  classified only from the proved plan-approval form structure (recorded header
+  lines, paired column-0 dashed rules, question line, and plan-approval option
+  labels, or the empty-body `Ready to code?` form with plan-approval options)
+  so words inside a command, description, or diff can never turn a command card
+  into Markdown prose; proved plan bodies pass through
   `escape_untrusted_display_text` and `horizon_conversation::markdown::to_nodes`
   before rendering as wrapped Markdown prose. Any agent-supplied description
   (whether above the opening dashed rule or in `DIM`/`Ansi(8 | 240..=250)`
@@ -396,8 +404,11 @@ until validated.
   hidden characters cannot disguise a command, field, plan, or path. Option
   lists and key hints of a prompt or question never become a user turn or agent
   prose while open or in scrollback after an answer. Unmodeled multi-question
-  `Ask <tabs> Submit` forms map to `QuestionCardForm::Fallback` with zero
-  header leak and offer **Open terminal view**. Interactive agent overlays and
+  `Ask  <tab1>  <tab2>  Submit` forms (requiring two spaces after `Ask`, two
+  spaces before `Submit`, at least two multi-space-separated tab labels, a
+  tab-switch footer, and never crossing a horizontal form border) map to
+  `QuestionCardForm::Fallback` with zero header leak and offer **Open terminal
+  view**. Interactive agent overlays and
   pickers (such as `/model`, expanded `More models`, and `/status`) map to
   `PermissionPromptKind::AgentOverlay` (`PanelAgentState::OverlayOpen`), which
   trims the overlay lines out of the conversation body, refuses free text,

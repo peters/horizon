@@ -42,14 +42,13 @@ fn split_right_aligned_hint(trimmed: &str) -> Option<(&str, &str)> {
 
 fn is_header_key_hint(text: &str) -> bool {
     let lower = trim_spaces(text).to_lowercase();
-    lower.contains(" to report ")
-        || lower.contains(" to cancel")
-        || lower.contains(" to amend")
-        || lower.contains(" to edit")
-        || lower.contains(" to confirm")
-        || lower.contains(" to close")
-        || (lower.starts_with("ctrl+") && lower.contains(" to "))
-        || (lower.starts_with("shift+tab") && lower.contains(" to "))
+    let has_key_prefix = lower.starts_with("ctrl+")
+        || lower.starts_with("ctrl-")
+        || lower.starts_with("shift+tab ")
+        || lower.starts_with("esc ")
+        || lower.starts_with("tab ")
+        || lower.starts_with("enter ");
+    has_key_prefix && lower.contains(" to ")
 }
 
 pub(super) fn extract_command_target_and_description(
@@ -279,19 +278,18 @@ pub(super) fn extract_edit_target_and_diff(lines: &[&str]) -> (Option<String>, V
     let mut diff_start = 0usize;
 
     for (idx, line) in trimmed.iter().enumerate() {
-        let t = strip_right_aligned_key_hint(line);
-        let lower = t.to_lowercase();
-        if t.is_empty()
+        let header_clean = strip_right_aligned_key_hint(line);
+        let lower = header_clean.to_lowercase();
+        if header_clean.is_empty()
             || is_dashed_rule(line)
-            || lower == "edit file"
-            || lower == "create file"
-            || lower == "write file"
+            || (target.is_none() && (lower == "edit file" || lower == "create file" || lower == "write file"))
         {
             diff_start = idx + 1;
             continue;
         }
-        if target.is_none() && !looks_like_diff_line(&t) {
-            target = Some(t);
+        let raw_trimmed = trim_spaces(line);
+        if target.is_none() && !looks_like_diff_line(raw_trimmed) {
+            target = Some(raw_trimmed.to_owned());
             diff_start = idx + 1;
             continue;
         }
@@ -471,10 +469,11 @@ fn starts_with_list_marker(trimmed: &str) -> bool {
     digits > 0 && trimmed[digits..].starts_with(". ")
 }
 
-/// Extract target, prose description, structured `key: value` fields, and
-/// fallback code lines from a Claude Code tool permission prompt (such as
-/// `WebFetch`).
+/// Extract target, prose description, structured fields (for the proved
+/// Claude Code `WebFetch` / `Fetch` form only), and verbatim fallback code
+/// lines from a Claude Code tool permission prompt.
 pub(super) fn extract_tool_target_description_and_payload(
+    title_lower: &str,
     pairs: &[(&str, &TerminalLine)],
 ) -> (Option<String>, Option<String>, Vec<PermissionPromptField>, Vec<String>) {
     let start = pairs
@@ -494,19 +493,25 @@ pub(super) fn extract_tool_target_description_and_payload(
     let target = (!first_clean.is_empty()).then_some(first_clean);
     let rest = &trimmed[1..];
 
+    let is_webfetch_form = target
+        .as_deref()
+        .is_some_and(|t| t.eq_ignore_ascii_case("fetch") || t.eq_ignore_ascii_case("webfetch"))
+        && title_lower.starts_with("do you want to allow ")
+        && title_lower.contains("fetch")
+        && title_lower.ends_with('?');
+
     if let Some(first_rule) = rest.iter().position(|(l, _)| is_dashed_rule(l)) {
         let last_rule = rest.iter().rposition(|(l, _)| is_dashed_rule(l)).unwrap_or(first_rule);
-        let description = join_description_lines(&rest[..first_rule]);
-        let payload = if first_rule < last_rule {
-            &rest[(first_rule + 1)..last_rule]
-        } else {
-            &rest[(first_rule + 1)..]
-        };
-        if let Some(fields) = parse_tool_fields(payload) {
-            return (target, description, fields, Vec::new());
+        let trailing_non_empty = rest[(last_rule + 1)..].iter().any(|(l, _)| !l.trim().is_empty());
+        if first_rule < last_rule && !trailing_non_empty {
+            let description = join_description_lines(&rest[..first_rule]);
+            let payload = &rest[(first_rule + 1)..last_rule];
+            if is_webfetch_form && let Some(fields) = parse_webfetch_fields(payload) {
+                return (target, description, fields, Vec::new());
+            }
+            let code_lines = clean_command_lines(payload);
+            return (target, description, Vec::new(), code_lines);
         }
-        let code_lines = clean_command_lines(payload);
-        return (target, description, Vec::new(), code_lines);
     }
 
     let rest_refs: Vec<&str> = rest.iter().map(|(l, _)| *l).collect();
@@ -514,14 +519,17 @@ pub(super) fn extract_tool_target_description_and_payload(
     (target, None, Vec::new(), code_lines)
 }
 
-fn parse_tool_fields(slice: &[(&str, &TerminalLine)]) -> Option<Vec<PermissionPromptField>> {
+fn parse_webfetch_fields(slice: &[(&str, &TerminalLine)]) -> Option<Vec<PermissionPromptField>> {
     let mut fields: Vec<PermissionPromptField> = Vec::new();
     for &(line, _) in slice {
         let t = trim_spaces(line);
         if t.is_empty() {
             continue;
         }
-        if let Some((label, value)) = split_field_line(t) {
+        let leading_spaces = line.bytes().take_while(|&b| b == b' ').count();
+        if leading_spaces <= 1
+            && let Some((label, value)) = split_webfetch_field_line(t)
+        {
             if fields.len() >= DocumentLimits::MAX_PERMISSION_FIELDS {
                 break;
             }
@@ -529,8 +537,8 @@ fn parse_tool_fields(slice: &[(&str, &TerminalLine)]) -> Option<Vec<PermissionPr
                 label: clamp_utf8(label, DocumentLimits::MAX_ASSET_REF_BYTES).to_owned(),
                 value: clamp_utf8(value, DocumentLimits::MAX_TEXT_BYTES).to_owned(),
             });
-        } else if let Some(last) = fields.last_mut()
-            && line.starts_with("  ")
+        } else if leading_spaces >= 2
+            && let Some(last) = fields.last_mut()
         {
             if !last.value.is_empty() && last.value.len() + 1 < DocumentLimits::MAX_TEXT_BYTES {
                 last.value.push(' ');
@@ -541,19 +549,14 @@ fn parse_tool_fields(slice: &[(&str, &TerminalLine)]) -> Option<Vec<PermissionPr
             return None;
         }
     }
-    if fields.is_empty() { None } else { Some(fields) }
+    let has_url = fields.iter().any(|f| f.label == "url" && !f.value.is_empty());
+    if has_url { Some(fields) } else { None }
 }
 
-fn split_field_line(trimmed: &str) -> Option<(&str, &str)> {
+fn split_webfetch_field_line(trimmed: &str) -> Option<(&str, &str)> {
     let colon = trimmed.find(':')?;
-    if colon == 0 || colon > 24 {
-        return None;
-    }
     let key = &trimmed[..colon];
-    if !key
-        .bytes()
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-    {
+    if key != "url" && key != "prompt" {
         return None;
     }
     let after = &trimmed[(colon + 1)..];

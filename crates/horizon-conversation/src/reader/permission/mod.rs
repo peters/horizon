@@ -16,7 +16,7 @@ use crate::reader::input::{ReaderLimits, TerminalLine, clamp_utf8};
 
 use body::{
     build_bounded_code, extract_command_target_and_description, extract_edit_target_and_diff, extract_plan_markdown,
-    extract_tool_target_description_and_payload, strip_outer_dashed_rules, trim_outer_blank_lines,
+    extract_tool_target_description_and_payload, is_dashed_rule, strip_outer_dashed_rules, trim_outer_blank_lines,
 };
 
 const TAIL_SCAN_LIMIT: usize = 80;
@@ -410,7 +410,7 @@ fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Optio
     let term_before_title = &term_tail[start..title_idx];
 
     let (kind, target, description, fields, code) =
-        classify_claude_prompt(title_text, body_before_title, term_before_title);
+        classify_claude_prompt(title_text, body_before_title, term_before_title, &options);
     let (prompt_options, default_option) = build_numbered_prompt_options(&options);
 
     Some((
@@ -432,6 +432,7 @@ fn classify_claude_prompt(
     title: &str,
     body: &[String],
     body_terms: &[TerminalLine],
+    options: &[NumberedOption],
 ) -> (
     PermissionPromptKind,
     Option<String>,
@@ -477,16 +478,7 @@ fn classify_claude_prompt(
         return (PermissionPromptKind::Edit, target, None, Vec::new(), code);
     }
 
-    let is_plan = title_lower.contains("plan")
-        || title_lower.contains("ready to code")
-        || first_lower
-            .as_deref()
-            .is_some_and(|l| l.contains("plan") || l.contains("ready to code"))
-        || non_border.iter().take(4).any(|l| {
-            let lower = trim_spaces(l).to_lowercase();
-            lower.contains("here is claude's plan") || lower == "ready to code?"
-        });
-    if is_plan {
+    if is_claude_plan_prompt(&title_lower, &non_border, options) {
         let plan_lines = extract_plan_markdown(&non_border_pairs);
         let code = build_bounded_code(Some("markdown"), &plan_lines);
         return (PermissionPromptKind::Plan, None, None, Vec::new(), code);
@@ -505,9 +497,56 @@ fn classify_claude_prompt(
         }
     }
 
-    let (target, description, fields, code_lines) = extract_tool_target_description_and_payload(&non_border_pairs);
+    let (target, description, fields, code_lines) =
+        extract_tool_target_description_and_payload(&title_lower, &non_border_pairs);
     let code = build_bounded_code(None, &code_lines);
     (PermissionPromptKind::Tool, target, description, fields, code)
+}
+
+/// Match only the structurally proved Claude Code plan-approval forms so body
+/// text inside a Bash command, diff, or tool payload can never reclassify the
+/// card into Plan approval and rewrite the command as Markdown prose.
+fn is_claude_plan_prompt(title_lower: &str, non_border: &[&str], options: &[NumberedOption]) -> bool {
+    if !has_claude_plan_options(options) {
+        return false;
+    }
+    let non_empty: Vec<&str> = non_border.iter().copied().filter(|l| !l.trim().is_empty()).collect();
+
+    // Short plan prompt without an inline plan preview body.
+    if non_empty.is_empty() {
+        return title_lower == "ready to code?";
+    }
+
+    // Recorded full plan approval form:
+    //   Ready to code?
+    //   Here is Claude's plan:
+    //   ╌╌╌...╌╌╌
+    //   <plan markdown>
+    //   ╌╌╌...╌╌╌
+    //   Would you like to proceed?
+    if title_lower != "would you like to proceed?" || non_empty.len() < 4 {
+        return false;
+    }
+    let header_ok = trim_spaces(non_empty[0]).eq_ignore_ascii_case("ready to code?")
+        && trim_spaces(non_empty[1]).eq_ignore_ascii_case("here is claude's plan:");
+    let rules_ok = is_dashed_rule(non_empty[2]) && non_empty.last().is_some_and(|last| is_dashed_rule(last));
+    header_ok && rules_ok
+}
+
+fn has_claude_plan_options(options: &[NumberedOption]) -> bool {
+    if options.len() < 2 {
+        return false;
+    }
+    options.iter().any(|opt| {
+        let lower = trim_spaces(&opt.label).to_lowercase();
+        lower == "yes, and use auto mode"
+            || lower == "yes, manually approve edits"
+            || lower == "yes, auto-accept edits"
+            || lower == "no, keep planning"
+            || lower == "tell claude what to change"
+            || lower.starts_with("yes, clear context")
+            || lower.starts_with("yes, and bypass permissions")
+    })
 }
 
 fn parse_codex_permission(tail: &[String]) -> Option<(usize, PermissionPrompt)> {
