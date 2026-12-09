@@ -1,5 +1,6 @@
 //! Home conversation publisher and away conversation receiver state for `conversation-v1`.
 
+mod pictures;
 mod publisher;
 mod receiver;
 #[cfg(test)]

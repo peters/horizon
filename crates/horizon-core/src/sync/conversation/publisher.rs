@@ -1,4 +1,5 @@
 mod deferred;
+mod pictures;
 #[cfg(test)]
 mod test_support;
 
@@ -18,6 +19,7 @@ use horizon_sync_protocol::{
 use self::deferred::DeferredSubscribes;
 #[cfg(test)]
 pub(crate) use self::test_support::SyntheticPanelState;
+use super::pictures::ConversationPictureService;
 
 use crate::panel::PanelId;
 use crate::panel::conversation::{
@@ -201,6 +203,7 @@ pub(crate) struct ConversationPublisher {
     panel_order: VecDeque<String>,
     subscriptions_per_subscriber: HashMap<u64, usize>,
     deferred: DeferredSubscribes,
+    pictures: ConversationPictureService,
 }
 
 impl ConversationPublisher {
@@ -214,7 +217,7 @@ impl ConversationPublisher {
     }
 
     pub(crate) fn has_active_subscriptions(&self) -> bool {
-        !self.panels.is_empty()
+        !self.panels.is_empty() || self.pictures.has_pending_work()
     }
 
     fn record_sub(&mut self, subscriber_id: u64) {
@@ -242,6 +245,7 @@ impl ConversationPublisher {
     fn remove_panel_and_notify(&mut self, node_id: &str, pid: &str, out: &mut Vec<EnvelopePayload>) {
         if let Some(removed) = self.panels.remove(pid) {
             self.panel_order.retain(|id| id != pid);
+            self.pictures.cancel_panel(pid);
             if let Some(worker) = &self.worker {
                 worker.cancel_panel(removed.worker_id);
             }
@@ -266,6 +270,7 @@ impl ConversationPublisher {
         self.panel_order.clear();
         self.subscriptions_per_subscriber.clear();
         self.deferred.clear();
+        self.pictures.reset();
     }
 
     pub(crate) fn handle_subscribe(
@@ -373,6 +378,8 @@ impl ConversationPublisher {
             return;
         }
         self.deferred.remove(unsub.subscriber_id, &unsub.panel_id);
+        self.pictures
+            .cancel_subscriber_panel(unsub.subscriber_id, &unsub.panel_id);
         let (removed_sub, remove_panel) = if let Some(state) = self.panels.get_mut(&unsub.panel_id) {
             let removed_sub = state.subscribers.remove(&unsub.subscriber_id).is_some();
             (removed_sub, state.subscribers.is_empty())
@@ -434,8 +441,12 @@ impl ConversationPublisher {
         wake: &RepaintHook,
         now: Instant,
     ) -> (Vec<EnvelopePayload>, Option<Instant>) {
-        if self.panels.is_empty() {
+        if self.panels.is_empty() && !self.pictures.has_pending_work() {
             return (Vec::new(), None);
+        }
+        let mut picture_out = self.poll_picture_results(now);
+        if self.panels.is_empty() {
+            return (picture_out, None);
         }
         let _ = self.ensure_worker();
         let panel_map: HashMap<&str, &SyncPanelRegistration> =
@@ -479,8 +490,9 @@ impl ConversationPublisher {
         }
         self.shutdown_worker_if_idle();
 
-        // Emit terminal fallbacks (including PanelClosed) ahead of data frames.
+        // Emit terminal fallbacks (including PanelClosed) ahead of data frames and picture chunks.
         fallbacks_out.extend(data_out);
+        fallbacks_out.append(&mut picture_out);
         (fallbacks_out, next_wake)
     }
 }

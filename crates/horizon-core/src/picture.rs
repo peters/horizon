@@ -171,7 +171,7 @@ pub fn decode_preview(bytes: &[u8], max_side: u32) -> Result<PreviewPicture, Pic
     decode_preview_cancellable(bytes, max_side, &|| false)
 }
 
-fn decode_preview_cancellable(
+pub(crate) fn decode_preview_cancellable(
     bytes: &[u8],
     max_side: u32,
     is_cancelled: &dyn Fn() -> bool,

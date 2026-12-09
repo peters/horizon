@@ -627,3 +627,43 @@ home`) only when `features.conversation_view` is enabled.
   `PromptAction::Approve` and `PromptAction::Reject` pass unchanged.
   `refused_pastes` is bounded at `MAX_REFUSED_PASTES = 256` entries and purged
   on expiry.
+
+## Conversation picture serving (`conversation-pictures-v1`)
+
+`crates/horizon-core/src/sync/conversation/pictures.rs` resolves, decodes,
+downscales, re-encodes, and chunks conversation pictures on the home
+workstation off the UI thread.
+
+- **Untrusted input.** Every `ConversationPictureRequest` and
+  `ConversationPictureCancel` from an away device is untrusted.
+- **Document identity only, same resolver as desktop.** The home never accepts
+  a file path from an away device. It looks up `(panel_id, stream_epoch,
+  revision, block_id, embed_index)` inside the panel's active conversation
+  document or bounded revision history (`MAX_CONVERSATION_REVISION_HISTORY =
+  16`) for an actively subscribed `subscriber_id`. It verifies that the target
+  embed has `EmbedKind::Image` and resolves its `AssetRef` through
+  `open_resolved_asset` using the exact same `ConversationAssetRoots` as the
+  desktop conversation view (`launch_cwd`, `attached_files`, and
+  `doc.agent_sent_files`, with `MAX_CONVERSATION_ASSET_BYTES = 20 MiB`). An
+  away device can never read a file that the desktop conversation view would
+  not show.
+- **Off-UI-thread decode, content sniffing, and bounded re-encode.** All file
+  reads, content-sniffed image decoding (`ImageReader::with_guessed_format`,
+  never trusting file extensions), downscaling to at most
+  `CONVERSATION_PICTURE_MAX_SIDE` (`1_600` px longest side), and PNG or JPEG
+  re-encoding to at most `CONVERSATION_PICTURE_MAX_BYTES` (`1_572_864` bytes)
+  run on one lazily started worker thread (`horizon-sync-convo-pic`). Original
+  file dimensions (`1..=16_384` per side, `<= 64M` pixels) are returned in the
+  chunks and also stamped onto `Embed.width` and `Embed.height` in published
+  documents once probed.
+- **Bounded cache, fairness, and cancellation.** A bounded LRU RAM cache
+  (`CONVERSATION_PICTURE_CACHE_MAX_ENTRIES = 32`,
+  `CONVERSATION_PICTURE_CACHE_MAX_BYTES = 16 MiB`) keyed by content identity
+  (SHA-256 of opened file bytes plus target `max_side`) avoids repeat decode
+  work only after `open_resolved_asset` succeeds for the requesting panel.
+  Per-subscriber limits (`4` in-flight requests, `4 MiB/s` byte budget) refuse
+  flooding with `ConversationPictureOutcome::Busy`. `ConversationPictureCancel`,
+  unsubscribe, and session reset set the job's atomic cancel flag and drop
+  pending chunks.
+- **Not guaranteed.** The home does not send raw original files or animation
+  frames beyond the first frame; re-encoded JPEG output is lossy.
