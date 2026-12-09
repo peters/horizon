@@ -183,7 +183,7 @@ pub use extract::{
     extract_grid_snapshot_from_term, extract_terminal_lines,
 };
 pub use scroll_tracker::ConversationScrollTracker;
-pub use stop_guard::{STOP_FALLBACK_RELEASE_AFTER, StopEpisodeGuard};
+pub use stop_guard::{PostStopInput, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, StopEpisodeGuard};
 pub use worker::{CONVERSATION_WORKER_QUEUE_LIMIT, ConversationWorker, RepaintHook};
 
 pub(crate) use worker::{BuildOutcome, BuildRequest};

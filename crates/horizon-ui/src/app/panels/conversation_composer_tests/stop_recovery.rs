@@ -380,7 +380,25 @@ fn restored_stopped_prompt_stays_inert_in_desktop_composer_until_person_sends() 
         .expect("composer");
     assert_eq!(composer.draft.text, prompt);
 
-    // Only when the person presses Enter does the restored prompt send.
+    // Pressing Enter inside the post-Stop cooldown window keeps the restored
+    // prompt inert (preventing accidental immediate re-send); once the person
+    // edits or the cooldown window ends, pressing Enter sends it.
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
+    assert!(
+        take_writes(&writes).is_empty(),
+        "Enter during post-Stop cooldown must not re-send a restored prompt"
+    );
+    app.panel_render_caches
+        .conversation_composers
+        .get_mut(&panel_id)
+        .expect("composer")
+        .stop_guard
+        .observe(
+            PanelAgentState::WaitingForInput,
+            horizon_core::AgentStatus::Idle,
+            None,
+            Instant::now() + horizon_core::STOP_POST_COOLDOWN,
+        );
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
     assert_eq!(
         take_writes(&writes),

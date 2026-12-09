@@ -362,6 +362,8 @@ pub(super) fn show_conversation_body(
         permission_prompt: permission_prompt.as_ref(),
         pasted_image: None,
         file_drop_hovered,
+        send_click_blocked: composer.stop_guard.is_send_button_disabled(now),
+        enter_submit_blocked: composer.stop_guard.is_enter_submit_blocked(now),
     };
 
     let composer_col_width = (composer_outer_rect.width() - COMPOSER_SIDE_MARGIN * 2.0)

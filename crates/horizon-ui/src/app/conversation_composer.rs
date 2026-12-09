@@ -14,7 +14,7 @@ use horizon_conversation::{
 };
 use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
-    ComposerWriteOutcome, PanelAgentState, PanelId, PanelView, STOP_CLEAR_OBSERVE_STEP, STOP_FALLBACK_RELEASE_AFTER,
+    ComposerWriteOutcome, PanelAgentState, PanelId, PanelView, STOP_CLEAR_OBSERVE_STEP, STOP_POST_COOLDOWN,
     StepAdvanceOutcome, StopPromptRecovery, StopRecoveryStep, active_permission, derive_agent_state_with_status,
     plan_composer_action_with_context, strip_bracketed_paste, user_home_dir,
 };
@@ -333,12 +333,16 @@ impl HorizonApp {
             clearing_stopped,
         ) {
             ComposerWriteOutcome::Write(plan) => {
-                let is_stop_or_esc = matches!(action, ComposerAction::Interrupt)
+                let is_stop_or_esc = matches!(
+                    action,
+                    ComposerAction::Interrupt | ComposerAction::ForwardKey(ForwardedKey::Esc)
+                );
+                let is_interrupt = matches!(action, ComposerAction::Interrupt)
                     || (agent_state == PanelAgentState::Working
-                        && matches!(action, ComposerAction::ForwardKey(ForwardedKey::Esc)));
-                let is_interrupt = is_stop_or_esc
-                    || (agent_state == PanelAgentState::Working
-                        && matches!(action, ComposerAction::ForwardKey(ForwardedKey::CtrlC)));
+                        && matches!(
+                            action,
+                            ComposerAction::ForwardKey(ForwardedKey::Esc | ForwardedKey::CtrlC)
+                        ));
                 if is_stop_or_esc
                     && !self.try_begin_working_stop(ctx, panel_id, agent_state, current_doc.as_deref(), now)
                 {
@@ -381,19 +385,29 @@ impl HorizonApp {
                 ctx.request_repaint();
             }
             ComposerWriteOutcome::Refused(err) => {
-                if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
-                    if let Some(draft) = submitted_draft {
-                        composer.restore_draft_if_empty(draft);
-                    } else if let ComposerAction::Submit { text, .. } = action
-                        && composer.draft.is_empty()
-                        && !text.is_empty()
-                    {
-                        let _ = composer.draft.set_text(text.clone());
-                    }
-                    composer.set_submit_error(err.to_string());
-                }
+                self.handle_refused_composer_action(panel_id, action, submitted_draft, &err);
             }
             ComposerWriteOutcome::NoWrite => {}
+        }
+    }
+
+    fn handle_refused_composer_action(
+        &mut self,
+        panel_id: PanelId,
+        action: &ComposerAction,
+        submitted_draft: Option<horizon_conversation::ComposerDraft>,
+        err: &ComposerError,
+    ) {
+        if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+            if let Some(draft) = submitted_draft {
+                composer.restore_draft_if_empty(draft);
+            } else if let ComposerAction::Submit { text, .. } = action
+                && composer.draft.is_empty()
+                && !text.is_empty()
+            {
+                let _ = composer.draft.set_text(text.clone());
+            }
+            composer.set_submit_error(err.to_string());
         }
     }
 
@@ -405,9 +419,6 @@ impl HorizonApp {
         current_doc: Option<&horizon_conversation::ConversationDocument>,
         now: Instant,
     ) -> bool {
-        if agent_state != PanelAgentState::Working {
-            return true;
-        }
         let active_status_text = current_doc
             .and_then(|doc| doc.status.as_ref())
             .filter(|status| status.is_active_work())
@@ -419,8 +430,8 @@ impl HorizonApp {
             .or_default()
             .stop_guard
             .try_begin_stop(agent_state, active_status_text, now);
-        if allowed {
-            ctx.request_repaint_after(STOP_FALLBACK_RELEASE_AFTER);
+        if allowed && agent_state == PanelAgentState::Working {
+            ctx.request_repaint_after(STOP_POST_COOLDOWN);
         }
         allowed
     }
@@ -542,11 +553,13 @@ impl HorizonApp {
                     restored_draft,
                     clear_bytes,
                 } => {
-                    self.panel_render_caches
+                    let composer = self
+                        .panel_render_caches
                         .conversation_composers
                         .entry(panel_id)
-                        .or_default()
-                        .recover_stopped_prompt(restored_text, restored_draft);
+                        .or_default();
+                    composer.recover_stopped_prompt(restored_text, restored_draft);
+                    composer.stop_guard.note_prompt_restored(now);
                     if let Some(panel) = self.board.panel_mut(panel_id) {
                         panel.write_input(&clear_bytes);
                     }

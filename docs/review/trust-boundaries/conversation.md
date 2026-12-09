@@ -492,7 +492,14 @@ until validated.
   and is guarded by `StopEpisodeGuard`: at most one interrupt byte sequence
   (`\x1b`, or `\x03` for Grok) is written per working episode (repeated Stop
   clicks or `Esc` presses in the same episode write zero bytes until a new
-  working episode starts), and if the panel stays quiet (`AgentStatus::Idle`)
+  working episode starts), and for `STOP_POST_COOLDOWN` (600 ms) after Stop is
+  sent (a) further `Esc` and Stop are swallowed even if the agent already
+  returned to idle, (b) the **Send** button at the **Stop** coordinate is
+  painted disabled and ignores clicks so a trailing click cannot re-send a
+  restored prompt, and (c) `Enter` is unaffected unless Stop restored the
+  stopped prompt within that window (in which case a new key press after the
+  window is required), with any text edit by the person ending the window early.
+  If the panel stays quiet (`AgentStatus::Idle`)
   with unchanged active status for `STOP_FALLBACK_RELEASE_AFTER` (2 s) after
   Stop, the composer falls back to `WaitingForInput` (**Send**) so a wrong
   working state cannot lock out sends forever. While `Idle` with a draft, plain

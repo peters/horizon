@@ -231,7 +231,13 @@ fn apply_resolved_key_action(
 ) {
     let panel_state = frame_ctx.panel_state;
     match action {
-        ComposerAction::Submit { .. } => handle_submit_key(ctx, state, panel_state, key, actions),
+        ComposerAction::Submit { .. } => {
+            if props.enter_submit_blocked {
+                consume_key_event(ctx, key);
+            } else {
+                handle_submit_key(ctx, state, panel_state, key, actions);
+            }
+        }
         ComposerAction::InsertNewline => {
             let rule = plan_composer_key_rule(ComposerKeyClass::ShiftEnterEmpty, panel_state);
             if !frame_ctx.draft_empty_for_shortcuts || rule.consume {
@@ -240,6 +246,7 @@ fn apply_resolved_key_action(
             if !frame_ctx.draft_empty_for_shortcuts || rule.may_change_draft {
                 match insert_newline_at_cursor(ctx, frame_ctx.text_edit_id, state, frame_ctx.cursor_char_idx) {
                     Ok(()) => {
+                        state.stop_guard.note_user_text_edit();
                         clear_error_if_valid(state);
                         actions.push(ComposerAction::InsertNewline);
                     }
@@ -253,6 +260,7 @@ fn apply_resolved_key_action(
             if let Some(entry) = state.history.step_prev(&state.draft.text).map(str::to_owned) {
                 consume_key_event(ctx, key);
                 if state.draft.set_text(entry).is_ok() {
+                    state.stop_guard.note_user_text_edit();
                     set_cursor_to_end(ctx, frame_ctx.text_edit_id, &state.draft.text);
                     clear_error_if_valid(state);
                     actions.push(ComposerAction::HistoryPrev);
@@ -263,6 +271,7 @@ fn apply_resolved_key_action(
             if let Some(entry) = state.history.step_next().map(str::to_owned) {
                 consume_key_event(ctx, key);
                 if state.draft.set_text(entry).is_ok() {
+                    state.stop_guard.note_user_text_edit();
                     set_cursor_to_end(ctx, frame_ctx.text_edit_id, &state.draft.text);
                     clear_error_if_valid(state);
                     actions.push(ComposerAction::HistoryNext);

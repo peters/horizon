@@ -367,6 +367,14 @@ pub struct ComposerProps<'a> {
     /// this composer (driven by the host's resolved cursor position, never by
     /// egui pointer state).
     pub file_drop_hovered: bool,
+    /// Whether the Send button is temporarily disabled during the post-Stop
+    /// cooldown window so a trailing pointer click at the Stop coordinate
+    /// cannot fire Send after Stop flips to Send.
+    pub send_click_blocked: bool,
+    /// Whether `Enter` submission is temporarily blocked during the post-Stop
+    /// cooldown window because Stop restored the stopped prompt into the
+    /// composer.
+    pub enter_submit_blocked: bool,
 }
 
 impl<'a> ComposerProps<'a> {
@@ -387,6 +395,8 @@ impl<'a> ComposerProps<'a> {
             permission_prompt: None,
             pasted_image: None,
             file_drop_hovered: false,
+            send_click_blocked: false,
+            enter_submit_blocked: false,
         }
     }
 }
@@ -617,7 +627,7 @@ fn show_composer_frame(
         let row_props = ActionRowProps {
             agent_state: props.agent_state,
             has_draft: !state.draft.is_empty(),
-            can_submit: state.draft.can_submit() && send_allowed,
+            can_submit: state.draft.can_submit() && send_allowed && !props.send_click_blocked,
             enabled,
             slash_enabled,
             model_label: props.model_label,
@@ -690,6 +700,7 @@ fn handle_action_row_clicks(
         actions.push(ComposerAction::OpenModelPicker);
     }
     if insert_slash && row_props.slash_enabled {
+        state.stop_guard.note_user_text_edit();
         state.slash.reopen();
         let result = if state.draft.text.is_empty() {
             state.draft.set_text("/")
@@ -850,8 +861,11 @@ fn show_multiline_field(
             }
         });
 
-    if changed && state.draft.text.len() != previous_len {
-        state.history.reset_navigation();
+    if changed {
+        state.stop_guard.note_user_text_edit();
+        if state.draft.text.len() != previous_len {
+            state.history.reset_navigation();
+        }
     }
     if truncated {
         state.submit_error = Some(format!(

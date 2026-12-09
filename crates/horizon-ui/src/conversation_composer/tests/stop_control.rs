@@ -142,3 +142,100 @@ fn derive_agent_state_with_status_upgrades_idle_doc_when_panel_is_working() {
         PanelAgentState::Exited
     );
 }
+
+#[test]
+fn post_stop_cooldown_paints_send_disabled_blocks_click_and_gates_enter_only_on_restore() {
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let _ = state.draft.set_text("restored prompt");
+
+    // 1. Inside cooldown without prompt restore: Send click is blocked (painted disabled),
+    //    while Enter still submits normally.
+    let mut props = ComposerProps::new("stop_cooldown");
+    props.agent_state = AgentState::Idle;
+    props.send_click_blocked = true;
+    props.enter_submit_blocked = false;
+    let initial = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    let send_rect = initial.primary_button_rect.expect("send button rect");
+    let clicked = run_frame(&ctx, click_at(send_rect.center()), &mut state, &props);
+    assert!(
+        clicked.actions.is_empty(),
+        "Send click must be blocked during post-Stop cooldown, got {:?}",
+        clicked.actions
+    );
+    assert_eq!(state.draft.text, "restored prompt");
+
+    // Enter is unaffected when text was not restored by Stop in the cooldown window.
+    state.request_focus();
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    let enter_input = RawInput {
+        events: vec![
+            key_event(Key::Enter, Modifiers::NONE),
+            key_release(Key::Enter, Modifiers::NONE),
+        ],
+        ..RawInput::default()
+    };
+    let enter_out = run_frame(&ctx, enter_input, &mut state, &props);
+    assert!(
+        matches!(enter_out.actions.as_slice(), [ComposerAction::Submit { text, .. }] if text == "restored prompt"),
+        "Enter must submit when prompt was not restored by Stop, got {:?}",
+        enter_out.actions
+    );
+
+    // 2. Inside cooldown WITH prompt restored by Stop: both Send click AND Enter are blocked.
+    let _ = state.draft.set_text("restored prompt");
+    props.enter_submit_blocked = true;
+    state.request_focus();
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    let enter_blocked_input = RawInput {
+        events: vec![
+            key_event(Key::Enter, Modifiers::NONE),
+            key_release(Key::Enter, Modifiers::NONE),
+        ],
+        ..RawInput::default()
+    };
+    let enter_blocked = run_frame(&ctx, enter_blocked_input, &mut state, &props);
+    assert!(
+        enter_blocked.actions.is_empty(),
+        "Enter must be blocked while restored prompt is in post-Stop cooldown, got {:?}",
+        enter_blocked.actions
+    );
+    assert_eq!(state.draft.text, "restored prompt");
+
+    // 3. Any text edit by the person ends the stop_guard cooldown early.
+    let t0 = std::time::Instant::now();
+    assert!(
+        state
+            .stop_guard
+            .try_begin_stop(PanelAgentState::Working, Some("Working…"), t0)
+    );
+    state
+        .stop_guard
+        .note_prompt_restored(t0 + std::time::Duration::from_millis(136));
+    assert!(
+        state
+            .stop_guard
+            .is_send_button_disabled(t0 + std::time::Duration::from_millis(200))
+    );
+    assert!(
+        state
+            .stop_guard
+            .is_enter_submit_blocked(t0 + std::time::Duration::from_millis(200))
+    );
+
+    let edit_input = RawInput {
+        events: vec![Event::Text("!".to_owned())],
+        ..RawInput::default()
+    };
+    let _ = run_frame(&ctx, edit_input, &mut state, &props);
+    assert!(
+        !state
+            .stop_guard
+            .is_send_button_disabled(t0 + std::time::Duration::from_millis(200))
+    );
+    assert!(
+        !state
+            .stop_guard
+            .is_enter_submit_blocked(t0 + std::time::Duration::from_millis(200))
+    );
+}
