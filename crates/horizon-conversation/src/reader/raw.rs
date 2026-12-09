@@ -78,6 +78,8 @@ pub enum RawBlockContent {
     },
     /// Interactive question card at the tail of the session.
     Question(RawQuestionState),
+    /// Quiet session boundary divider (for example `"Conversation cleared"` or `"Conversation compacted"`).
+    Divider(String),
 }
 
 /// One styled inline span within a [`RawParagraphRow`].

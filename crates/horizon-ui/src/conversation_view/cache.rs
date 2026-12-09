@@ -188,6 +188,10 @@ pub fn hash_block_body(body: &BlockBody) -> u64 {
             hasher.write_u8(4);
             hash_question(&mut hasher, question);
         }
+        BlockBody::Divider(label) => {
+            hasher.write_u8(5);
+            hasher.write_str(label);
+        }
     }
     hasher.finish()
 }

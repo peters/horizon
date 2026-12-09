@@ -115,7 +115,11 @@ pub(super) fn show_question_card(
             }
         }
 
-        if question.multi_select {
+        if question.options.is_empty() {
+            if show_question_action_button(ui, "Open terminal view", false, true) {
+                actions.push(ComposerAction::SwitchToTerminal);
+            }
+        } else if question.multi_select {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if show_question_action_button(ui, "Submit", true, enabled) {

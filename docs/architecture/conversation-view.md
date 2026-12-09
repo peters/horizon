@@ -105,11 +105,37 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   window edges and have at most 2 spaces at the start.
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
   prompts, `●` or `⏺` background notices, and footer hint lines when no block
-  is active. It parses both multi-question tab bars and single-question
-  `Ask · <topic>` headers (including `Type something else`) into typed question
-  cards without leaking the topic into the person bubble. `OpenCode` and Kilo
-  Code drop `▣` turn footers and `+ Thought` lines outside fenced code blocks
-  when indented at most 5 spaces.
+  is active. Immediately after a proved Claude Code startup or redrawn banner
+  (column 0 or 1 with styled block-drawing logo cells, or column-0 boxed or
+  leading banner before the next conversation marker), it drops proved banner
+  notice lines (`⚠ ... · run /...` at column 0 with warning color, muted
+  `<N> more notice(s) hidden (ctrl+o to expand)`, indented banner notices, and
+  column-0 muted italic `∷ Auto mode ...` blocks) and never turns a
+  digit-leading notice count into a tool call. When column-0 `❯ /clear`
+  immediately follows a redrawn Claude Code banner, the reader drops earlier
+  turns from the Conversation view (the Terminal view keeps the full
+  scrollback), emits a quiet `Conversation cleared` divider
+  (`BlockBody::Divider`), and keeps the model name from that redrawn banner.
+  When `∷ Conversation compacted` appears at column 0 with muted `∷` and muted
+  italic body cells immediately after a redrawn banner while no prose block is
+  active, the reader emits a quiet `Conversation compacted` divider, skips the
+  muted `Earlier messages are saved in ...` line below it, and hides proved
+  column-0 `/compact` + muted `⎿ Compacted` echoes outside code fences. Across
+  full-screen Ink redraws (such as `/model` or question overlays), the reader
+  collapses superseded multi-turn or incomplete single-turn redraw replays only
+  when every earlier block is preserved in the later frame and a proved redraw
+  signal holds (an incomplete turn with no completion status, a shared
+  completion status, or a tool-only multi-turn replay after a redraw seam),
+  while keeping genuine repeated user turns. It parses both multi-question tab
+  bars with check boxes and single-question `Ask · <topic>` headers (including
+  `Type something else`) into typed question cards without leaking the topic
+  into the person bubble. When Claude Code shows its multi-question
+  `Ask <tabs> Submit` tab bar above a form with a `←/→ to switch` footer, the
+  reader keeps the tab bar out of the person bubble and shows a read-only
+  fallback card with **Open terminal view** until recordings prove every
+  tab-advance and submit byte sequence. `OpenCode` and Kilo Code drop `▣` turn
+  footers and `+ Thought` lines outside fenced code blocks when indented at most
+  5 spaces.
 - **Shared chrome.** All families skip startup banners at the top and remove
   embedded boxed banners outside fenced code blocks, model/effort and dismissed
   overlay command echoes with their `⎿` result lines, and embedded prompt menus.
@@ -133,9 +159,10 @@ already. A new source feeds step 3 and changes no surface.
 
 ### 3. Blocks with stable IDs
 
-A conversation is a list of blocks: a person block, an agent block, a tool run
-and a question. The ID of a block is the absolute line number of the terminal
-log where the block starts.
+A conversation is a list of blocks: a person block, an agent block, a tool run,
+a question, and a quiet session divider (`BlockBody::Divider`, such as
+`Conversation cleared` or `Conversation compacted`). The ID of a block is the
+absolute line number of the terminal log where the block starts.
 
 - A block above the first changed line keeps its ID and its content.
 - A reader pass reads only the tail again when the lines above did not change.
@@ -205,9 +232,11 @@ The conversation view has a text field below the conversation.
   model as`, `Set effort level to` for `Claude`; `Model changed to` for
   `Codex`; `Model set to` for `Agy`). Effort follows the same rule separately
   from the model. Any unconfirmed `/model`, `/effort` (effort only), `/resume`,
-  `/clear`, restart, or scrollback eviction out of `ReaderLimits::MAX_PARSED_LINES`
-  drops the stale value to neutral (`Model` for kinds with a model command;
-  hidden for read-only kinds). `OpenCode`, `KiloCode`, `Pi`, and `Grok` have no
+  mid-session `/clear` without a redrawn banner, restart, or scrollback eviction
+  out of `ReaderLimits::MAX_PARSED_LINES` drops the stale value to neutral
+  (`Model` for kinds with a model command; hidden for read-only kinds). When
+  Claude Code redraws its startup banner immediately before `❯ /clear` (after
+  `/clear` or `--resume`), that banner is current evidence for the new session. `OpenCode`, `KiloCode`, `Pi`, and `Grok` have no
   recorded confirmation lines in the repository, so after a model command with
   no newer live footer below it the chip stays neutral. Clicking the chip sends
   `/model` through the same total write rule and checked multi-step write;
@@ -217,6 +246,9 @@ The conversation view has a text field below the conversation.
 - While the agent works, the send button is a stop button. It sends the
   interrupt key of the agent.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
+  When a permission prompt, question card, or agent menu is open, plain `Esc`
+  always goes to the agent to cancel or close it while keeping any draft text
+  in the field.
 - While the composer of a focused agent panel has focus and the Horizon window
   is focused, Horizon reports the panel terminal as focused once on focus
   entry and emits zero repeated `ESC[O` / `ESC[I` focus bytes across frames.
@@ -225,11 +257,18 @@ The conversation view has a text field below the conversation.
   full command or diff (with control and bidi characters escaped), any agent
   description outside the command block in prose style (including descriptions
   printed above dashed separator rules in Claude Code, with the dashed rules
-  dropped), the option buttons and their keys (`1`, `2`, `3`), and an **Open
-  terminal view** button when the content is cut or the prompt form is unknown.
-  Monospace text in the prompt card, code blocks, inline code, tool output, and
-  embed labels uses one shared painter (`mono_text`) that keeps thin `-` and `_`
-  glyphs visible below zoom 1.0.
+  and right-aligned header key hints dropped), structured `key: value` fields
+  (such as `url` and `prompt` on WebFetch) rendered as fields instead of a
+  monospace box, plan approvals (`Ready to code?` / `Here is Claude's plan:`)
+  rendered as wrapped Markdown prose under **Plan approval**, the option
+  buttons and their keys (`1`, `2`, `3`), and an **Open terminal view** button
+  when the content is cut or the prompt form is unknown. In edit approval diff
+  boxes, only lines with a `+` or `-` marker in the diff marker column (column
+  0 in unified diffs, or one space after the line number in numbered diffs) get
+  addition or removal color, so unchanged lines whose text starts with `-` or
+  `+` stay neutral. Monospace text in the prompt card, code blocks, inline
+  code, tool output, and embed labels uses one shared painter (`mono_text`)
+  that keeps thin `-` and `_` glyphs visible below zoom 1.0.
 
 #### Composer PTY write table
 
@@ -322,6 +361,25 @@ text.
 
 The first kind is `image`. A later kind, for example a document page, adds a
 drawer and no new message type.
+
+#### Shared picture size rule for every client
+
+Every client (desktop local view, desktop away view, and any other away client)
+sizes a picture from its original pixel dimensions (`original_width` x
+`original_height`), using one shared rule:
+
+- **Inline conversation embed box:** preserve the exact aspect ratio inside the
+  centered reading column (at most `720` logical points wide), never upscale
+  beyond `1` logical point per file pixel (at most `2` screen pixels per file
+  pixel on a 2x display), and bound the box height to `[64, 420]` logical
+  points (scaled by canvas zoom). When `embed.width` and `embed.height` are
+  present in the document, reserve this exact height before picture bytes
+  arrive so layout does not jump.
+- **Standalone picture preview window (from #2382):** size the window body to
+  the picture's own pixels at a scale of at most `2` screen pixels per file
+  pixel (`max_fit = max(2.0 / pixels_per_point, 1.0)`), cap the window at `90 %`
+  of the host window in each direction, and clamp the body aspect ratio to
+  `0.6..=2.4` so extreme pictures do not create extreme windows.
 
 ### 8. Tool calls stay closed
 

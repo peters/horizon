@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-core/src/sync/conversation/**"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-core/src/sync/conversation/**"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -96,7 +96,28 @@ workstation. The receiver examines the block again.
   the fragment's rows is dropped; blank-line separated tables and repeated code
   lines are never dropped. In Claude Code, footer hint lines drop
   only when no block is active, not inside an active answer, quote, or code
-  block. In Codex, an agent cannot hide arbitrary answer text with a dim style
+  block. Claude Code startup/redrawn banners (column 0 or 1 with styled
+  block-drawing logo cells, or column-0 boxed/leading banners) and their
+  immediately following notices (`⚠ ... · run /...` at column 0 with warning
+  color, muted `<N> more notice(s) hidden (ctrl+o to expand)`, indented banner
+  notices, and column-0 muted italic `∷ Auto mode ...` blocks) drop only when
+  they appear outside fenced code and outside active prose; equal text quoted
+  on unfenced continuation lines inside an agent reply or code block stays
+  intact. A `/clear` boundary drops earlier turns from the Conversation view
+  only when standalone column-0 `❯ /clear` immediately follows a proved Claude
+  Code startup banner (emitting a bounded `BlockBody::Divider` capped at
+  `DocumentLimits::MAX_STATUS_BYTES` while the Terminal view keeps raw
+  scrollback). A `Conversation compacted` divider fires only on column-0
+  `∷ Conversation compacted` with muted `∷` and muted italic body cells
+  immediately after a redrawn banner while no prose block is active (skipping
+  only an immediately following muted `Earlier messages are saved in ...` line),
+  and `/compact` + `⎿ Compacted` echoes drop only at column 0 outside code
+  fences with muted/dim cells. Ink viewport redraw deduplication drops an
+  earlier turn frame only when every block of the earlier frame is preserved in
+  order in the later frame and a proved redraw signal holds (an incomplete turn
+  with no completion status, a shared completion status, or a tool-only
+  multi-turn replay after a redraw seam), never deleting genuine repeated user
+  turns. In Codex, an agent cannot hide arbitrary answer text with a dim style
   alone. A dropped Codex dim line must have `DIM` or `Ansi(8)` on every visible
   character and match `Worked for <duration> • <clock>` (or `·`). It must also
   sit outside fenced code and quotes, stand alone between blank lines or window
@@ -368,30 +389,53 @@ until validated.
   permission-card answers emit only the fixed bytes permitted by that state and
   card form.
 - **Permission prompt display and unknown-prompt safety net.** Terminal text
-  inside a permission prompt (command, agent description, diff, path, title,
-  option labels) is untrusted input. `PermissionPrompt` enforces fixed limits
-  (`MAX_TEXT_BYTES`, `MAX_PERMISSION_CODE_LINES`, `MAX_PERMISSION_OPTIONS`,
-  `MAX_PERMISSION_KEY_BYTES`, `MAX_PERMISSION_SEND_BYTES`) and never silently
-  elides the middle of a command or diff: when content exceeds a limit,
-  `truncated` is set to `true` and the UI displays a truncation warning with an
-  **Open terminal view** button. The command code block shows only the exact
-  command with all line breaks intact; outer column-0 dashed separator rules
-  (`╌`, `┄`, `┈`) bracketing a command or diff are dropped while interior lines
-  stay verbatim, and any agent-supplied description (whether above the opening
-  dashed rule or in `DIM`/`Ansi(8 | 240..=250)` style below the command) is
-  separated into `PermissionPrompt::description` and rendered outside the code
-  block in proportional prose style labelled as `Agent description:` so a
-  command-like description can never read as part of the command. Before
-  painting any permission prompt text, `escape_untrusted_display_text` renders
-  C0, DEL, C1, bidi override/isolate, and invisible format characters as visible
-  escapes (`\xNN` or `\u{NNNN}`) so hidden characters cannot disguise a command
-  or path. Option lists and key hints of a prompt or question never become a
-  user turn or agent prose while open or in scrollback after an answer. Interactive
-  agent overlays and pickers (such as `/model`, expanded `More models`, and `/status`)
-  map to `PermissionPromptKind::AgentOverlay` (`PanelAgentState::OverlayOpen`), which
-  trims the overlay lines out of the conversation body, refuses free text, digits,
-  Enter, slash popup, model control, and away composer submits, allows `Esc` and
-  `Ctrl+C` (empty draft), and offers **Open terminal view** on a neutral card.
+  inside a permission prompt (command, agent description, diff, structured
+  fields, plan Markdown, path, title, option labels) is untrusted input.
+  `PermissionPrompt` enforces fixed limits (`MAX_TEXT_BYTES`,
+  `MAX_PERMISSION_CODE_LINES`, `MAX_PERMISSION_FIELDS`,
+  `MAX_PERMISSION_OPTIONS`, `MAX_PERMISSION_KEY_BYTES`,
+  `MAX_PERMISSION_SEND_BYTES`) and never silently elides the middle of a
+  command or diff: when content exceeds a limit, `truncated` is set to `true`
+  and the UI displays a truncation warning with an **Open terminal view**
+  button. The command code block shows only the exact command with all line
+  breaks intact; outer column-0 dashed separator rules (`╌`, `┄`, `┈`)
+  bracketing a command, diff, tool payload, or plan are dropped while interior
+  lines stay verbatim, right-aligned header key hints (a key prefix such as
+  `ctrl+`, `ctrl-`, `shift+tab`, `esc`, `tab`, or `enter` with ` to ` separated
+  by at least 4 spaces) are stripped from line 0 of prompt headers only (never
+  from commands, edit filenames, or field values), structured `url` and
+  `prompt` fields are extracted only from the proved `Fetch`/`WebFetch` form
+  (header, fetch question, paired column-0 dashed rules, and base-column
+  `url:`/`prompt:` lines with `url` present) while other tool payloads stay
+  verbatim in a monospace code box, and `PermissionPromptKind::Plan` is
+  classified only from the proved plan-approval form structure (recorded header
+  lines, paired column-0 dashed rules, question line, and plan-approval option
+  labels, or the empty-body `Ready to code?` form with plan-approval options)
+  so words inside a command, description, or diff can never turn a command card
+  into Markdown prose; proved plan bodies pass through
+  `escape_untrusted_display_text` and `horizon_conversation::markdown::to_nodes`
+  before rendering as wrapped Markdown prose. Any agent-supplied description
+  (whether above the opening dashed rule or in `DIM`/`Ansi(8 | 240..=250)`
+  style below the command) is separated into `PermissionPrompt::description`
+  and rendered outside the code block in proportional prose style labelled as
+  `Agent description:` so a command-like description can never read as part of
+  the command. Before painting any permission prompt text,
+  `escape_untrusted_display_text` renders C0, DEL, C1, bidi override/isolate,
+  and invisible format characters as visible escapes (`\xNN` or `\u{NNNN}`) so
+  hidden characters cannot disguise a command, field, plan, or path. Option
+  lists and key hints of a prompt or question never become a user turn or agent
+  prose while open or in scrollback after an answer. Unmodeled multi-question
+  `Ask  <tab1>  <tab2>  Submit` forms (requiring two spaces after `Ask`, two
+  spaces before `Submit`, at least two multi-space-separated tab labels, a
+  tab-switch footer, and never crossing a horizontal form border) map to
+  `QuestionCardForm::Fallback` with zero header leak and offer **Open terminal
+  view**. Interactive agent overlays and
+  pickers (such as `/model`, expanded `More models`, and `/status`) map to
+  `PermissionPromptKind::AgentOverlay` (`PanelAgentState::OverlayOpen`), which
+  trims the overlay lines out of the conversation body, refuses free text,
+  digits, Enter, slash popup, model control, and away composer submits, allows
+  `Esc` (even with draft text, keeping the draft) and `Ctrl+C` (empty draft),
+  and offers **Open terminal view** on a neutral card.
   State-blocking composer refusals clear automatically when the panel leaves that
   state. Any other prompt-like screen whose exact form is not recognized maps to
   `PermissionPromptKind::Unknown`

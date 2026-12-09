@@ -1,0 +1,280 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 12,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with markdown only (no tools): a sentence with bold, italics, inline_code, and https://example.com/tides; a 2-item bullet list; a 2-item numbered list; a 2-column markdown table of 2 tide-pool animals; and a fenced python code block with a 4-line function that includes one 130-character print statement.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 22,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Tide pools",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " are ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "busy at low tide",
+                "style": 2,
+                "link": null
+              },
+              {
+                "text": ", so check ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide_chart",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " before you visit ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "https://example.com/tides",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": ".",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Arrive about an hour before low tide.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Keep one hand free for steadying yourself on wet rocks.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Look for animals under rocks and seaweed.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Put every rock back exactly where you found it.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Animal",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Notes",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "Sea anemone",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Closes up when the tide is out",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Hermit crab",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Scavenges along the pool floor",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "def pool_report(hour):\n    status = \"low\" if hour < 12 else \"high\"\n    print(\"Low tide exposes the pool: anemones stay closed, hermit crabs wander, and sea stars cling to rocks until waves return\")\n    return status",
+              "tokens": [
+                {
+                  "range": {
+                    "start": 0,
+                    "end": 3
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 4,
+                    "end": 15
+                  },
+                  "class": "Number"
+                },
+                {
+                  "range": {
+                    "start": 36,
+                    "end": 41
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 42,
+                    "end": 44
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 52,
+                    "end": 54
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 55,
+                    "end": 59
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 60,
+                    "end": 66
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 71,
+                    "end": 76
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 77,
+                    "end": 196
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 202,
+                    "end": 208
+                  },
+                  "class": "Keyword"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "status": {
+    "text": "Sautéed for 14s · done 1:13 AM"
+  },
+  "revision": 1
+}

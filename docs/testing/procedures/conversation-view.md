@@ -117,12 +117,14 @@ that names the design.
   lines.` Result: each of the six parts shows as its own block type.
 
 - **CV-17** In the checkout, run
-  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome`.
-  Result: the run passes. The `--no-capture` output shows all 119 recorded
-  captures match with zero skipped, and adversarial marker and plain-versus-raw
-  checks pass for every family. Every fixture file is in the `footer_chrome`
-  table, and real captures keep agent chrome out of blocks. The same footer or
-  time text stays inside code, quotes, and prose.
+  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome --test claude_history`.
+  Result: the run passes. All recorded captures match with zero skipped,
+  adversarial marker and plain-versus-raw checks pass for every family, and
+  Claude Code history integrity checks verify start-screen notices, `/model`
+  redraw deduplication, Turn 1 numbered list scrollback, `/compact`, `/clear`,
+  and `--resume` along with negative preservation tests. Every fixture file is
+  in the `footer_chrome` table, and real captures keep agent chrome out of
+  blocks. The same footer or time text stays inside code, quotes, and prose.
 - **CV-18** In the checkout, run
   `cargo nextest run -p horizon-conversation --test document`. Result:
   the run passes. All 108 fixtures match their snapshots under
@@ -217,16 +219,24 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-36** During a long turn, click the stop button. Result: the agent
   stops the turn.
 - **CV-37** With an empty field, press `Shift+Tab`. Result: the agent changes
-  its mode. Type a word and press `Esc`. Result: the agent gets no key. Press
-  `Ctrl+Escape`. Result: the composer gives keyboard focus back to the panel.
-- **CV-38** Ask the agent to run `ls` in a mode that asks for permission.
-  Result: a card shows the full command. Press `1`. Result: the command runs.
-  Do the task again with **Deny**.
-- **CV-39** In Claude Code, ask for a question with choices (including the
-  single-question `Ask · <topic>` form with `Type something else`). Result: the
-  topic does not leak into the person bubble, the question card shows clickable
-  options and free-text input, no duplicate bottom reply bar shows, and your
-  answer arrives at the agent.
+  its mode. Type a word and press `Esc` while idle. Result: the agent gets no
+  key. Open `/status` or a permission prompt, keep text in the composer, and
+  press `Esc`. Result: the open menu or prompt closes and the draft stays in
+  the field. Press `Ctrl+Escape`. Result: the composer gives keyboard focus
+  back to the panel.
+- **CV-38** Ask the agent to run `ls`, edit a file with lines starting with
+  `-`, fetch a URL, and present a plan in a mode that asks for permission.
+  Result: the Bash card shows the command alone, the Edit card keeps unchanged
+  `-` lines in neutral color, the Fetch card shows `url` and `prompt` as fields
+  without key-hint chrome in the header, and the Plan card shows **Plan
+  approval** with wrapped Markdown prose and the real options. Press `1` or
+  click an option. Result: the chosen option runs.
+- **CV-39** In Claude Code, ask for a single-question choice (`Ask · <topic>`
+  with `Type something else`) and a multi-question `Ask <tabs> Submit` form.
+  Result: neither header leaks into the person bubble, the single-question card
+  shows clickable options and free-text input, the multi-question form shows a
+  read-only fallback card with **Open terminal view**, no duplicate bottom
+  reply bar shows, and your answer arrives at the agent.
 - **CV-39g** In Claude Code, open `/model`, expand `More models`, open `/status`,
   and dismiss each overlay. Result: each open overlay shows a neutral **Agent
   menu** card with **Open terminal view** (not a permission confirmation card

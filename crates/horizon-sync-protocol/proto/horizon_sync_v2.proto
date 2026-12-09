@@ -1201,6 +1201,63 @@ message ConversationFallback {
   uint64 stream_epoch = 5;
 }
 
+// Re-encoded raster picture format carried in `ConversationPictureChunk`.
+enum ConversationPictureFormat {
+  CONVERSATION_PICTURE_FORMAT_UNSPECIFIED = 0;
+  CONVERSATION_PICTURE_FORMAT_PNG = 1;
+  CONVERSATION_PICTURE_FORMAT_JPEG = 2;
+}
+
+// Delivery outcome carried on `ConversationPictureChunk`.
+enum ConversationPictureOutcome {
+  CONVERSATION_PICTURE_OUTCOME_UNSPECIFIED = 0;
+  CONVERSATION_PICTURE_OUTCOME_OK = 1;
+  CONVERSATION_PICTURE_OUTCOME_NOT_FOUND = 2;
+  CONVERSATION_PICTURE_OUTCOME_TOO_LARGE = 3;
+  CONVERSATION_PICTURE_OUTCOME_NOT_A_PICTURE = 4;
+  CONVERSATION_PICTURE_OUTCOME_NOT_ALLOWED = 5;
+  CONVERSATION_PICTURE_OUTCOME_BUSY = 6;
+}
+
+// Away-device request for a picture embed identified strictly by document identity (never a path).
+message ConversationPictureRequest {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 request_id = 3;
+  uint64 subscriber_id = 4;
+  uint64 stream_epoch = 5;
+  uint64 revision = 6;
+  uint64 block_id = 7;
+  uint32 embed_index = 8;
+  uint32 max_side = 9;
+}
+
+// Ordered chunk of downscaled picture bytes (or terminal error) sent from home to away.
+message ConversationPictureChunk {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 request_id = 3;
+  uint64 subscriber_id = 4;
+  uint32 seq = 5;
+  bytes data = 6;
+  bool last = 7;
+  uint32 total_bytes = 8;
+  uint32 original_width = 9;
+  uint32 original_height = 10;
+  uint32 encoded_width = 11;
+  uint32 encoded_height = 12;
+  ConversationPictureFormat format = 13;
+  ConversationPictureOutcome outcome = 14;
+}
+
+// Away-device (or hub on disconnect/unsubscribe/revoke) cancellation of an in-flight picture request.
+message ConversationPictureCancel {
+  string node_id = 1;
+  string panel_id = 2;
+  uint64 request_id = 3;
+  uint64 subscriber_id = 4;
+}
+
 // Top-level binary WebSocket frame envelope for Horizon Sync v2.
 message SyncEnvelope {
   oneof payload {
@@ -1261,5 +1318,8 @@ message SyncEnvelope {
     ConversationFull conversation_full = 93;
     ConversationDelta conversation_delta = 94;
     ConversationFallback conversation_fallback = 95;
+    ConversationPictureRequest conversation_picture_request = 96;
+    ConversationPictureChunk conversation_picture_chunk = 97;
+    ConversationPictureCancel conversation_picture_cancel = 98;
   }
 }

@@ -1410,5 +1410,139 @@
       "CONV-07",
       "CONV-14"
     ]
+  },
+  {
+    "file": "claude-question-multi-open.txt",
+    "expected": "claude-question-multi-open.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-31"
+    ]
+  },
+  {
+    "file": "claude-perm-plan-approval.txt",
+    "expected": "claude-perm-plan-approval.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-30"
+    ]
+  },
+  {
+    "file": "claude-perm-webfetch.txt",
+    "expected": "claude-perm-webfetch.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-30"
+    ]
+  },
+  {
+    "file": "claude-start-notices.txt",
+    "expected": "claude-start-notices.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-06",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-plain-turn1.txt",
+    "expected": "claude-plain-turn1.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-11",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-model-confirmed.txt",
+    "expected": "claude-model-confirmed.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-scrollback-turn1.txt",
+    "expected": "claude-scrollback-turn1.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-11",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-long-33turns.txt",
+    "expected": "claude-long-33turns.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-after-compact.txt",
+    "expected": "claude-after-compact.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-after-clear.txt",
+    "expected": "claude-after-clear.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resumed.txt",
+    "expected": "claude-resumed.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
   }
 ]

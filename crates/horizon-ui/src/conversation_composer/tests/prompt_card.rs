@@ -19,6 +19,7 @@ pub(super) fn sample_command_prompt() -> PermissionPrompt {
         title: "Do you want to proceed?".to_owned(),
         target: Some("Bash command".to_owned()),
         description: Some("Remove stale build output".to_owned()),
+        fields: Vec::new(),
         code: Some(PermissionPromptCode {
             language: Some("bash".to_owned()),
             text: "rm -rf build_dir && echo snake_case".to_owned(),
@@ -54,6 +55,7 @@ fn sample_unknown_prompt() -> PermissionPrompt {
         title: "Unrecognized prompt".to_owned(),
         target: None,
         description: None,
+        fields: Vec::new(),
         code: Some(PermissionPromptCode {
             language: None,
             text: "Proceed with deployment? [y/N]".to_owned(),
@@ -542,6 +544,7 @@ fn permission_card_matches_non_digit_option_key_and_never_activates_button_on_en
         title: "Continue?".to_owned(),
         target: None,
         description: None,
+        fields: Vec::new(),
         code: None,
         options: vec![
             PermissionPromptOption {
@@ -792,6 +795,7 @@ fn agent_overlay_card_is_neutral_and_clears_refusal_when_overlay_closes() {
         title: "Select model".to_owned(),
         target: None,
         description: None,
+        fields: Vec::new(),
         code: None,
         options: Vec::new(),
         default_option: None,
@@ -839,4 +843,103 @@ fn agent_overlay_card_is_neutral_and_clears_refusal_when_overlay_closes() {
         after_close.submit_error, None,
         "delayed-Enter refusal must clear once the panel returns to WaitingForInput"
     );
+}
+
+#[test]
+fn diff_line_classifier_keeps_unchanged_lines_starting_with_dash_or_plus_neutral() {
+    use super::super::prompt_card::{is_diff_addition, is_diff_removal};
+
+    // Unchanged Claude Code numbered diff context lines whose file content starts with `-` or `+`.
+    assert!(!is_diff_removal(" 1  Survey notes:"));
+    assert!(!is_diff_removal(" 2  - Station A: rocky shelf, calm water"));
+    assert!(!is_diff_removal(" 3  - Station B: shaded crevice, hermit crabs"));
+    assert!(!is_diff_addition(" 2  +1 extra reading"));
+
+    // Actual Claude Code numbered diff additions and removals (marker one space after digits).
+    assert!(is_diff_addition(" 4 +- Station C: kelp bed"));
+    assert!(!is_diff_removal(" 4 +- Station C: kelp bed"));
+    assert!(is_diff_removal(" 4 -- Station C: kelp bed"));
+    assert!(is_diff_removal(" 4 -removed line"));
+    assert!(!is_diff_addition(" 4 -removed line"));
+
+    // Unified diff context, additions, removals, and file headers.
+    assert!(!is_diff_removal(" - unchanged bullet in unified diff"));
+    assert!(!is_diff_addition(" + unchanged plus in unified diff"));
+    assert!(is_diff_addition("+added line"));
+    assert!(is_diff_removal("-removed line"));
+    assert!(!is_diff_addition("+++ b/notes.txt"));
+    assert!(!is_diff_removal("--- a/notes.txt"));
+}
+
+#[test]
+fn plan_approval_and_webfetch_field_cards_render_in_dark_and_light() {
+    use horizon_conversation::PermissionPromptField;
+
+    let plan_prompt = PermissionPrompt {
+        kind: PermissionPromptKind::Plan,
+        title: "Would you like to proceed?".to_owned(),
+        target: None,
+        description: None,
+        fields: Vec::new(),
+        code: Some(PermissionPromptCode {
+            language: Some("markdown".to_owned()),
+            text: "# Plan: Add Station D\n\n## Steps\n\n1. Edit `notes.txt` to add Station D.\n2. Verify the diff."
+                .to_owned(),
+            truncated: false,
+        }),
+        options: vec![
+            PermissionPromptOption {
+                key: "1".to_owned(),
+                send_bytes: b"1".to_vec(),
+                label: "Yes, and use auto mode".to_owned(),
+                is_default: true,
+            },
+            PermissionPromptOption {
+                key: "2".to_owned(),
+                send_bytes: b"2".to_vec(),
+                label: "Yes, manually approve edits".to_owned(),
+                is_default: false,
+            },
+        ],
+        default_option: Some(0),
+    };
+
+    let fetch_prompt = PermissionPrompt {
+        kind: PermissionPromptKind::Tool,
+        title: "Do you want to allow Claude to fetch this content?".to_owned(),
+        target: Some("Fetch".to_owned()),
+        description: Some("Claude wants to fetch content from example.com".to_owned()),
+        fields: vec![
+            PermissionPromptField {
+                label: "url".to_owned(),
+                value: "https://example.com/".to_owned(),
+            },
+            PermissionPromptField {
+                label: "prompt".to_owned(),
+                value: "What is the title of this page?".to_owned(),
+            },
+        ],
+        code: None,
+        options: vec![PermissionPromptOption {
+            key: "1".to_owned(),
+            send_bytes: b"1".to_vec(),
+            label: "Yes".to_owned(),
+            is_default: true,
+        }],
+        default_option: Some(0),
+    };
+
+    for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+        let _guard = with_theme(resolved);
+        for (name, prompt) in [("plan", &plan_prompt), ("fetch", &fetch_prompt)] {
+            let ctx = egui::Context::default();
+            let mut state = ComposerWidgetState::new();
+            let id = format!("card_{name}_{resolved:?}");
+            let mut props = ComposerProps::new(&id);
+            props.agent_state = AgentState::Asking;
+            props.permission_prompt = Some(prompt);
+            let out = run_frame(&ctx, RawInput::default(), &mut state, &props);
+            assert!(out.actions.is_empty());
+        }
+    }
 }

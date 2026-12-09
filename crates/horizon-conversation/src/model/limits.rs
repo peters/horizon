@@ -52,6 +52,8 @@ impl DocumentLimits {
     pub const MAX_EMBEDS_PER_DOCUMENT: usize = 512;
     /// Maximum number of selectable options inside a [`PermissionPrompt`].
     pub const MAX_PERMISSION_OPTIONS: usize = 16;
+    /// Maximum number of structured fields inside a [`PermissionPrompt`].
+    pub const MAX_PERMISSION_FIELDS: usize = 16;
     /// Maximum byte length of a [`super::PermissionPromptOption::key`].
     pub const MAX_PERMISSION_KEY_BYTES: usize = 16;
     /// Maximum byte length of a [`super::PermissionPromptOption::send_bytes`].
@@ -112,6 +114,8 @@ pub enum DocumentError {
     TooManyEmbedsInDocument { count: usize, max: usize },
     #[error("permission prompt has {count} options, exceeding limit of {max}")]
     TooManyPermissionOptions { count: usize, max: usize },
+    #[error("permission prompt has {count} fields, exceeding limit of {max}")]
+    TooManyPermissionFields { count: usize, max: usize },
     #[error("permission option send bytes length {len} exceeds limit of {max}")]
     PermissionSendBytesTooLong { len: usize, max: usize },
     #[error("permission prompt default option {index} is out of bounds for {count} options")]
@@ -303,6 +307,20 @@ fn validate_permission_prompt(prompt: &PermissionPrompt) -> Result<(), DocumentE
         }
         check_text_len("permission.code.text", &code.text, DocumentLimits::MAX_TEXT_BYTES)?;
     }
+    if prompt.fields.len() > DocumentLimits::MAX_PERMISSION_FIELDS {
+        return Err(DocumentError::TooManyPermissionFields {
+            count: prompt.fields.len(),
+            max: DocumentLimits::MAX_PERMISSION_FIELDS,
+        });
+    }
+    for field in &prompt.fields {
+        check_text_len(
+            "permission.field.label",
+            &field.label,
+            DocumentLimits::MAX_ASSET_REF_BYTES,
+        )?;
+        check_text_len("permission.field.value", &field.value, DocumentLimits::MAX_TEXT_BYTES)?;
+    }
     if prompt.options.len() > DocumentLimits::MAX_PERMISSION_OPTIONS {
         return Err(DocumentError::TooManyPermissionOptions {
             count: prompt.options.len(),
@@ -347,6 +365,10 @@ fn validate_block(block: &Block) -> Result<usize, DocumentError> {
         }
         BlockBody::Question(question) => {
             validate_question(question)?;
+            Ok(0)
+        }
+        BlockBody::Divider(label) => {
+            check_text_len("divider.label", label, DocumentLimits::MAX_STATUS_BYTES)?;
             Ok(0)
         }
     }

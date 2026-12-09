@@ -233,6 +233,19 @@ fn convert_blocks(kind: AgentKind, raw: &RawDocument) -> Vec<Block> {
                 );
                 idx += 1;
             }
+            RawBlockContent::Divider(label) => {
+                let bounded = truncate_utf8(label.trim(), DocumentLimits::MAX_STATUS_BYTES).to_owned();
+                if !bounded.is_empty() {
+                    push_unique_block(
+                        &mut blocks,
+                        &mut seen_ids,
+                        &mut max_seen_id,
+                        raw_block.id,
+                        BlockBody::Divider(bounded),
+                    );
+                }
+                idx += 1;
+            }
         }
     }
 

@@ -1,0 +1,453 @@
+{
+  "blocks": [
+    {
+      "id": 12,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with markdown only (no tools): a sentence with "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "bold"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 2,
+                  "text": "italics"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "inline_code"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", and https://example.com/tides; a 2-item bullet list; a 2-item numbered list; a 2-column markdown table of 2 tide-pool animals; and a fenced python code block with a 4-line function that includes one 130-character print statement."
+                }
+              ]
+            }
+          ],
+          "text": "Reply with markdown only (no tools): a sentence with bold, italics, inline_code, and https://example.com/tides; a 2-item bullet list; a 2-item numbered list; a 2-column markdown table of 2 tide-pool animals; and a fenced python code block with a 4-line function that includes one 130-character print statement."
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "Tide pools"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " are "
+                },
+                {
+                  "linkURI": null,
+                  "style": 2,
+                  "text": "busy at low tide"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", so check "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "tide_chart"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " before you visit "
+                },
+                {
+                  "linkURI": "https://example.com/tides",
+                  "style": 0,
+                  "text": "https://example.com/tides"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "."
+                }
+              ]
+            }
+          ],
+          "text": "Tide pools are busy at low tide, so check tide_chart before you visit https://example.com/tides."
+        },
+        {
+          "rows": [
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Arrive about an hour before low tide."
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Keep one hand free for steadying yourself on wet rocks."
+                }
+              ]
+            }
+          ],
+          "text": "- Arrive about an hour before low tide.\n- Keep one hand free for steadying yourself on wet rocks."
+        },
+        {
+          "rows": [
+            {
+              "marker": "1.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Look for animals under rocks and seaweed."
+                }
+              ]
+            },
+            {
+              "marker": "2.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Put every rock back exactly where you found it."
+                }
+              ]
+            }
+          ],
+          "text": "1. Look for animals under rocks and seaweed.\n2. Put every rock back exactly where you found it."
+        },
+        {
+          "rows": null,
+          "text": "| Animal | Notes |\n|---|\n| Sea anemone | Closes up when the tide is out |\n|---|\n| Hermit crab | Scavenges along the pool floor |\n|---|"
+        },
+        {
+          "rows": null,
+          "text": "⁣def pool_report(hour):\n⁣    status = \"low\" if hour < 12 else \"high\"\n⁣    print(\"Low tide exposes the pool: anemones stay closed, hermit crabs wander, and sea stars cling to rocks until waves return\")\n⁣    return status"
+        }
+      ]
+    },
+    {
+      "id": 43,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Read README.md and run ls -la in this directory, then summarize in one sentence."
+                }
+              ]
+            }
+          ],
+          "text": "Read README.md and run ls -la in this directory, then summarize in one sentence."
+        }
+      ]
+    },
+    {
+      "id": 45,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "The tide-pool directory is a small synthetic fixture whose README lists barnacles, periwinkles, mussels, sea anemones, sea urchins, and kelp across the high, mid, and low tide zones, and it contains "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "README.md"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "notes.txt"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "sample.png"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", and a "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "src"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " folder."
+                }
+              ]
+            }
+          ],
+          "text": "The tide-pool directory is a small synthetic fixture whose README lists barnacles, periwinkles, mussels, sea anemones, sea urchins, and kelp across the high, mid, and low tide zones, and it contains README.md, notes.txt, sample.png, and a src folder."
+        }
+      ]
+    },
+    {
+      "id": 62,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Use the AskUserQuestion tool to ask me one single-select question about which tide zone (High, Mid, Low) to survey first, then wait for my answer."
+                }
+              ]
+            }
+          ],
+          "text": "Use the AskUserQuestion tool to ask me one single-select question about which tide zone (High, Mid, Low) to survey first, then wait for my answer."
+        }
+      ]
+    },
+    {
+      "argument": "",
+      "id": 65,
+      "kind": "tool",
+      "name": "Answered Claude's questions:",
+      "preview": ""
+    },
+    {
+      "id": 66,
+      "kind": "result",
+      "plainLines": [
+        " · Which tide zone should we survey first? → Mid"
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m ·\u001b[39m \u001b[38;2;153;153;153mWhich\u001b[39m \u001b[38;2;153;153;153mtide\u001b[39m \u001b[38;2;153;153;153mzone\u001b[39m \u001b[38;2;153;153;153mshould\u001b[39m \u001b[38;2;153;153;153mwe\u001b[39m \u001b[38;2;153;153;153msurvey\u001b[39m \u001b[38;2;153;153;153mfirst?\u001b[39m \u001b[38;2;153;153;153m→\u001b[39m \u001b[38;2;153;153;153mMid\u001b[39m"
+      ]
+    },
+    {
+      "id": 68,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "You chose the Mid zone to survey first, which has mussels and sea anemones."
+                }
+              ]
+            }
+          ],
+          "text": "You chose the Mid zone to survey first, which has mussels and sea anemones."
+        }
+      ]
+    },
+    {
+      "id": 84,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Use AskUserQuestion to ask one single-select question: pick tool (Camera, Notebook, Bucket). Wait for my answer."
+                }
+              ]
+            }
+          ],
+          "text": "Use AskUserQuestion to ask one single-select question: pick tool (Camera, Notebook, Bucket). Wait for my answer."
+        }
+      ]
+    },
+    {
+      "argument": "",
+      "id": 86,
+      "kind": "tool",
+      "name": "Answered Claude's questions:",
+      "preview": ""
+    },
+    {
+      "id": 87,
+      "kind": "result",
+      "plainLines": [
+        " · Which pick tool should we use for the survey? → Bucket"
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m ·\u001b[39m \u001b[38;2;153;153;153mWhich\u001b[39m \u001b[38;2;153;153;153mpick\u001b[39m \u001b[38;2;153;153;153mtool\u001b[39m \u001b[38;2;153;153;153mshould\u001b[39m \u001b[38;2;153;153;153mwe\u001b[39m \u001b[38;2;153;153;153muse\u001b[39m \u001b[38;2;153;153;153mfor\u001b[39m \u001b[38;2;153;153;153mthe\u001b[39m \u001b[38;2;153;153;153msurvey?\u001b[39m \u001b[38;2;153;153;153m→\u001b[39m \u001b[38;2;153;153;153mBucket\u001b[39m"
+      ]
+    },
+    {
+      "id": 89,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "You picked the Bucket as the survey tool, so we'll collect Mid zone specimens temporarily for closer inspection."
+                }
+              ]
+            }
+          ],
+          "text": "You picked the Bucket as the survey tool, so we'll collect Mid zone specimens temporarily for closer inspection."
+        }
+      ]
+    },
+    {
+      "id": 93,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Call AskUserQuestion ONCE with TWO questions in the questions array: Q1 tide time (Morning, Evening) and Q2 weather (Clear, Foggy). Wait for my answer."
+                }
+              ]
+            }
+          ],
+          "text": "Call AskUserQuestion ONCE with TWO questions in the questions array: Q1 tide time (Morning, Evening) and Q2 weather (Clear, Foggy). Wait for my answer."
+        }
+      ]
+    },
+    {
+      "argument": "",
+      "id": 96,
+      "kind": "tool",
+      "name": "Declined to answer Claude's questions:",
+      "preview": ""
+    },
+    {
+      "id": 97,
+      "kind": "result",
+      "plainLines": [
+        " · What time of day is the tide survey? (Morning / Evening)",
+        "· What is the weather like for the survey? (Clear / Foggy)"
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m ·\u001b[39m \u001b[38;2;153;153;153mWhat\u001b[39m \u001b[38;2;153;153;153mtime\u001b[39m \u001b[38;2;153;153;153mof\u001b[39m \u001b[38;2;153;153;153mday\u001b[39m \u001b[38;2;153;153;153mis\u001b[39m \u001b[38;2;153;153;153mthe\u001b[39m \u001b[38;2;153;153;153mtide\u001b[39m \u001b[38;2;153;153;153msurvey?\u001b[39m \u001b[38;2;153;153;153m(Morning\u001b[39m \u001b[38;2;153;153;153m/\u001b[39m \u001b[38;2;153;153;153mEvening)\u001b[39m",
+        "\u001b[38;2;153;153;153m·\u001b[39m \u001b[38;2;153;153;153mWhat\u001b[39m \u001b[38;2;153;153;153mis\u001b[39m \u001b[38;2;153;153;153mthe\u001b[39m \u001b[38;2;153;153;153mweather\u001b[39m \u001b[38;2;153;153;153mlike\u001b[39m \u001b[38;2;153;153;153mfor\u001b[39m \u001b[38;2;153;153;153mthe\u001b[39m \u001b[38;2;153;153;153msurvey?\u001b[39m \u001b[38;2;153;153;153m(Clear\u001b[39m \u001b[38;2;153;153;153m/\u001b[39m \u001b[38;2;153;153;153mFoggy)\u001b[39m"
+      ]
+    },
+    {
+      "id": 100,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Call AskUserQuestion with ONE question where multiSelect is true: which species to log (Barnacles, Mussels, Kelp). Wait for my answer."
+                }
+              ]
+            }
+          ],
+          "text": "Call AskUserQuestion with ONE question where multiSelect is true: which species to log (Barnacles, Mussels, Kelp). Wait for my answer."
+        }
+      ]
+    },
+    {
+      "argument": "",
+      "id": 103,
+      "kind": "tool",
+      "name": "Declined to answer Claude's questions:",
+      "preview": ""
+    },
+    {
+      "id": 104,
+      "kind": "result",
+      "plainLines": [
+        " · Which species should we log? (Barnacles / Mussels / Kelp)"
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m ·\u001b[39m \u001b[38;2;153;153;153mWhich\u001b[39m \u001b[38;2;153;153;153mspecies\u001b[39m \u001b[38;2;153;153;153mshould\u001b[39m \u001b[38;2;153;153;153mwe\u001b[39m \u001b[38;2;153;153;153mlog?\u001b[39m \u001b[38;2;153;153;153m(Barnacles\u001b[39m \u001b[38;2;153;153;153m/\u001b[39m \u001b[38;2;153;153;153mMussels\u001b[39m \u001b[38;2;153;153;153m/\u001b[39m \u001b[38;2;153;153;153mKelp)\u001b[39m"
+      ]
+    }
+  ],
+  "hasConversationForm": true,
+  "status": null
+}

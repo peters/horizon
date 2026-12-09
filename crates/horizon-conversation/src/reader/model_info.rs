@@ -66,7 +66,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::{AgentKind, is_deceptive_display_char};
-use crate::reader::common::{is_border, trim_right, trim_spaces};
+use crate::reader::claude::history::is_banner_notice_line;
+use crate::reader::common::{is_banner_line, is_border, trim_right, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLines, clamp_utf8};
 
 /// Maximum byte length of a parsed model display name.
@@ -128,17 +129,17 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
         return None;
     }
     let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
-    let plain: Vec<String> = input.lines[slice_start..]
-        .iter()
-        .map(|line| trim_right(&line.text))
-        .collect();
+    let windowed = &input.lines[slice_start..];
+    let plain: Vec<String> = windowed.iter().map(|line| trim_right(&line.text)).collect();
 
     let footer_start = footer_window_start(kind, &plain);
     let mut current_model: Option<String> = None;
     let mut current_effort: Option<String> = None;
+    let mut in_claude_banner_preamble = false;
 
-    for (idx, line) in plain.iter().enumerate() {
-        if trim_spaces(line).is_empty() {
+    for (idx, (line, raw_line)) in plain.iter().zip(windowed.iter()).enumerate() {
+        let trimmed = trim_spaces(line);
+        if trimmed.is_empty() {
             continue;
         }
 
@@ -149,7 +150,20 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
                 current_model = Some(info.model);
                 current_effort = info.effort;
             }
+            in_claude_banner_preamble = kind == AgentKind::Claude && current_model.is_some();
             continue;
+        }
+
+        if in_claude_banner_preamble {
+            if is_banner_line(trimmed) || is_banner_notice_line(line, raw_line) {
+                continue;
+            }
+            in_claude_banner_preamble = false;
+            if !line.starts_with(' ')
+                && extract_user_slash_command(trimmed).is_some_and(|cmd| cmd.eq_ignore_ascii_case("/clear"))
+            {
+                continue;
+            }
         }
 
         if let Some(invalidation) = detect_invalidation(kind, line) {

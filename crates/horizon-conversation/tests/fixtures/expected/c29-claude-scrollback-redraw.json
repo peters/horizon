@@ -1,24 +1,6 @@
 {
   "blocks": [
     {
-      "id": 4,
-      "isMonospace": true,
-      "kind": "agent",
-      "paragraphs": [
-        {
-          "rows": null,
-          "text": "  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with /model."
-        }
-      ]
-    },
-    {
-      "argument": "more notice hidden",
-      "id": 5,
-      "kind": "tool",
-      "name": "1",
-      "preview": "more notice hidden"
-    },
-    {
       "id": 12,
       "kind": "person",
       "paragraphs": [

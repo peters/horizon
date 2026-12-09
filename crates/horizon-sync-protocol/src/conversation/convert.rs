@@ -95,6 +95,17 @@ pub fn conversation_block_from_model(block: &Block) -> ConversationBlock {
             tool_calls: Vec::new(),
             question: Some(question_from_model(q)),
         },
+        BlockBody::Divider(label) => ConversationBlock {
+            id: block.id.line(),
+            kind: ConversationBlockKind::Agent as i32,
+            nodes: vec![node_from_model(&Node::Paragraph(vec![Inline {
+                text: label.clone(),
+                style: InlineStyle::ITALIC,
+                link: None,
+            }]))],
+            tool_calls: Vec::new(),
+            question: None,
+        },
     }
 }
 

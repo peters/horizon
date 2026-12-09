@@ -445,7 +445,7 @@ pub(crate) fn collapsed_tool(plain: &str) -> Option<(String, String)> {
     let body = trim_spaces(&t[..t.len() - suffix.len()]);
     let mut parts = body.splitn(2, ' ');
     let name = parts.next()?.trim();
-    if name.is_empty() {
+    if name.is_empty() || !name.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic()) {
         return None;
     }
     let arg = parts.next().map_or_else(String::new, str::to_owned);

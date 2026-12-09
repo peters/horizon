@@ -1,0 +1,80 @@
+\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[39m
+\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku\x1b[39m \x1b[38;2;153;153;153m5.5\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mClaude\x1b[39m \x1b[38;2;153;153;153mUltra\x1b[39m
+\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m~/tide-pool\x1b[39m
+
+  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with \x1b[38;2;177;185;249m/model\x1b[39m.
+  \x1b[38;2;153;153;153m1\x1b[39m \x1b[38;2;153;153;153mmore\x1b[39m \x1b[38;2;153;153;153mnotice\x1b[39m \x1b[38;2;153;153;153mhidden\x1b[39m \x1b[38;2;153;153;153m(ctrl+o\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mexpand)\x1b[39m
+
+\x1b[38;2;153;153;153m∷\x1b[39m \x1b[3m\x1b[38;2;153;153;153mAuto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmode\x1b[0m \x1b[3m\x1b[38;2;153;153;153mlets\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mhandle\x1b[0m \x1b[3m\x1b[38;2;153;153;153mpermission\x1b[0m \x1b[3m\x1b[38;2;153;153;153mprompts\x1b[0m \x1b[3m\x1b[38;2;153;153;153mautomatically\x1b[0m \x1b[3m\x1b[38;2;153;153;153m—\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mchecks\x1b[0m \x1b[3m\x1b[38;2;153;153;153meach\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtool\x1b[0m \x1b[3m\x1b[38;2;153;153;153mcall\x1b[0m \x1b[3m\x1b[38;2;153;153;153mfor\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrisky\x1b[0m \x1b[3m\x1b[38;2;153;153;153mactions\x1b[0m \x1b[3m\x1b[38;2;153;153;153mand\x1b[0m \x1b[3m\x1b[38;2;153;153;153mprompt\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153minjection\x1b[0m \x1b[3m\x1b[38;2;153;153;153mbefore\x1b[0m \x1b[3m\x1b[38;2;153;153;153mexecuting.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mActions\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153midentifies\x1b[0m \x1b[3m\x1b[38;2;153;153;153mas\x1b[0m \x1b[3m\x1b[38;2;153;153;153msafe\x1b[0m \x1b[3m\x1b[38;2;153;153;153mare\x1b[0m \x1b[3m\x1b[38;2;153;153;153mexecuted,\x1b[0m \x1b[3m\x1b[38;2;153;153;153mwhile\x1b[0m \x1b[3m\x1b[38;2;153;153;153mactions\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153midentifies\x1b[0m \x1b[3m\x1b[38;2;153;153;153mas\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrisky\x1b[0m \x1b[3m\x1b[38;2;153;153;153mare\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mblocked\x1b[0m \x1b[3m\x1b[38;2;153;153;153mand\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmay\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtry\x1b[0m \x1b[3m\x1b[38;2;153;153;153ma\x1b[0m \x1b[3m\x1b[38;2;153;153;153mdifferent\x1b[0m \x1b[3m\x1b[38;2;153;153;153mapproach.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mIdeal\x1b[0m \x1b[3m\x1b[38;2;153;153;153mfor\x1b[0m \x1b[3m\x1b[38;2;153;153;153mlong-running\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtasks.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mcan\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmake\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmistakes\x1b[0m \x1b[3m\x1b[38;2;153;153;153mthat\x1b[0m \x1b[3m\x1b[38;2;153;153;153mallow\x1b[0m \x1b[3m\x1b[38;2;153;153;153mharmful\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mcommands\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrun,\x1b[0m \x1b[3m\x1b[38;2;153;153;153mit's\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrecommended\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153monly\x1b[0m \x1b[3m\x1b[38;2;153;153;153muse\x1b[0m \x1b[3m\x1b[38;2;153;153;153min\x1b[0m \x1b[3m\x1b[38;2;153;153;153misolated\x1b[0m \x1b[3m\x1b[38;2;153;153;153menvironments.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mShift+Tab\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mchange\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmode.\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply with markdown only (no tools): a sentence with \x1b[1mbold\x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;55;55;55m, \x1b[3mitalics\x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;55;55;55m, \x1b[38;2;177;185;249minline_code\x1b[38;2;255;255;255m, and https://example.com/tides; a 2-item bullet \x1b[39m
+  \x1b[38;2;255;255;255mlist; a 2-item numbered list; a 2-column markdown table of 2 tide-pool animals; and a fenced python code block with a 4-line \x1b[39m
+  \x1b[38;2;255;255;255mfunction that includes one 130-character print statement.\x1b[39m
+
+\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m \x1b[1mTide pools\x1b[0m are \x1b[3mbusy at low tide\x1b[0m, so check \x1b[38;2;177;185;249mtide_chart\x1b[39m before you visit \x1b]8;id=16tf20s;https://example.com/tides\x1b\https://example.com/tides\x1b]8;;\x1b\.
+
+  - Arrive about an hour before low tide.
+  - Keep one hand free for steadying yourself on wet rocks.
+
+  1. Look for animals under rocks and seaweed.
+  2. Put every rock back exactly where you found it.
+  │   Animal    │             Notes              │
+  ├─────────────┼────────────────────────────────┤
+  │ Sea anemone │ Closes up when the tide is out │
+  ├─────────────┼────────────────────────────────┤
+  │ Hermit crab │ Scavenges along the pool floor │
+  └─────────────┴────────────────────────────────┘
+
+  \x1b[94mdef\x1b[39m \x1b[33mpool_report\x1b[39m(hour):
+      status = \x1b[31m"low"\x1b[39m \x1b[94mif\x1b[39m hour < \x1b[32m12\x1b[39m \x1b[94melse\x1b[39m \x1b[31m"high"\x1b[39m
+      \x1b[36mprint\x1b[39m(\x1b[31m"Low\x1b[39m \x1b[31mtide\x1b[39m \x1b[31mexposes\x1b[39m \x1b[31mthe\x1b[39m \x1b[31mpool:\x1b[39m \x1b[31manemones\x1b[39m \x1b[31mstay\x1b[39m \x1b[31mclosed,\x1b[39m \x1b[31mhermit\x1b[39m \x1b[31mcrabs\x1b[39m \x1b[31mwander,\x1b[39m \x1b[31mand\x1b[39m \x1b[31msea\x1b[39m \x1b[31mstars\x1b[39m \x1b[31mcling\x1b[39m \x1b[31mto\x1b[39m \x1b[31mrocks\x1b[39m \x1b[31muntil\x1b[39m \x1b[31mwaves\x1b[39m \x1b[31mreturn"\x1b[39m)
+      \x1b[94mreturn\x1b[39m status
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mSautéed\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m14s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m1:13\x1b[39m \x1b[38;2;153;153;153mAM\x1b[39m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mRead README.md and run ls -la in this directory, then summarize in one sentence.\x1b[39m
+
+\x1b[49m  \x1b[38;2;153;153;153mRead\x1b[39m \x1b[1m\x1b[38;2;153;153;153m1\x1b[0m\x1b[38;2;153;153;153m file,\x1b[39m \x1b[38;2;153;153;153mlisted\x1b[39m \x1b[1m\x1b[38;2;153;153;153m1\x1b[0m\x1b[38;2;153;153;153m directory\x1b[39m \x1b[38;2;153;153;153m(ctrl+o\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mexpand)\x1b[39m
+
+\x1b[38;2;255;255;255m●\x1b[39m The tide-pool directory is a small synthetic fixture whose README lists barnacles, periwinkles, mussels, sea anemones, sea urchins,
+  and kelp across the high, mid, and low tide zones, and it contains \x1b[38;2;177;185;249mREADME.md\x1b[39m, \x1b[38;2;177;185;249mnotes.txt\x1b[39m, \x1b[38;2;177;185;249msample.png\x1b[39m, and a \x1b[38;2;177;185;249msrc\x1b[39m folder.
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mWorked\x1b[39m \x1b[38;2;153;153;153mfor\x1b[39m \x1b[38;2;153;153;153m3s\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mdone\x1b[39m \x1b[38;2;153;153;153m1:13\x1b[39m \x1b[38;2;153;153;153mAM\x1b[39m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mUse the AskUserQuestion tool to ask me one single-select question about which tide zone (High, Mid, Low) to survey first, then wait \x1b[39m
+  \x1b[38;2;255;255;255mfor my answer.\x1b[39m
+
+\x1b[38;2;153;153;153m\x1b[49m●\x1b[39m Answered Claude's questions:
+\x1b[38;2;153;153;153m  ⎿  · Which tide zone should we survey first? → Mid\x1b[39m
+
+\x1b[38;2;255;255;255m●\x1b[39m You chose the Mid zone to survey first, which has mussels and sea anemones.
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mCogitated for 2s · done 1:15 AM\x1b[39m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mUse AskUserQuestion to ask one single-select question: pick tool (Camera, Notebook, Bucket). Wait for my answer.\x1b[39m
+
+\x1b[38;2;153;153;153m\x1b[49m●\x1b[39m Answered Claude's questions:
+\x1b[38;2;153;153;153m  ⎿  · Which pick tool should we use for the survey? → Bucket\x1b[39m
+
+\x1b[38;2;255;255;255m●\x1b[39m You picked the Bucket as the survey tool, so we'll collect Mid zone specimens temporarily for closer inspection.
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mSautéed for 3s · done 1:15 AM\x1b[39m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mCall AskUserQuestion ONCE with TWO questions in the questions array: Q1 tide time (Morning, Evening) and Q2 weather (Clear, Foggy). \x1b[39m
+  \x1b[38;2;255;255;255mWait for my answer.\x1b[39m
+\x1b[49m
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  \x1b[1mAsk\x1b[0m \x1b[1;7m Tide time \x1b[0m  Weather   Submit
+
+  What time of day is the tide survey?
+  \x1b[38;2;177;185;249m❯\x1b[39m \x1b[38;2;153;153;153m1.\x1b[39m \x1b[38;2;177;185;249mMorning\x1b[39m
+       \x1b[38;2;153;153;153mSurvey during the morning low tide\x1b[39m
+    \x1b[38;2;153;153;153m2.\x1b[39m Evening
+       \x1b[38;2;153;153;153mSurvey\x1b[39m \x1b[38;2;153;153;153mduring\x1b[39m \x1b[38;2;153;153;153mthe\x1b[39m \x1b[38;2;153;153;153mevening\x1b[39m \x1b[38;2;153;153;153mlow\x1b[39m \x1b[38;2;153;153;153mtide\x1b[39m
+    \x1b[38;2;153;153;153m3.\x1b[39m \x1b[38;2;153;153;153mType\x1b[39m \x1b[38;2;153;153;153msomething\x1b[39m \x1b[38;2;153;153;153melse\x1b[39m
+
+  \x1b[38;2;153;153;153m↑/↓\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mnavigate\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153m←/→\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mswitch\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mEnter\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mselect\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mEsc\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mcancel
+

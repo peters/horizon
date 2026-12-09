@@ -544,6 +544,146 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Terminal,
+        file: "claude-question-multi-open.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-perm-plan-approval.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &["Would you like to proceed?", "ctrl+g to edit in Vim"],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-perm-webfetch.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Do you want to allow Claude to fetch this content?",
+            "ctrl+x r to report unwanted prompt",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-start-notices.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealStartScreen,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-plain-turn1.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Sautéed for 14s · done 1:13 AM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-model-confirmed.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Kept model as Haiku 5.5",
+            "Set model to Sonnet 5.5",
+            "Enter to collapse · Esc to cancel",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-scrollback-turn1.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Auto mode lets Claude",
+            "accept edits on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Worked for 4s · done 1:27 AM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-long-33turns.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "accept edits on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Churned for 1s · done 1:31 AM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-after-compact.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "Earlier messages are saved in",
+            "Compacted (ctrl+o to see full summary)",
+            "accept edits on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Churned for 1s · done 1:31 AM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-after-clear.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "MARKER_16",
+            "accept edits on (shift+tab to cycle)",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resumed.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "MCP servers need authentication",
+            "Fable 5.2 is here",
+            "more notice hidden",
+            "auto mode on (shift+tab to cycle)",
+        ],
+        expected_status: Some("Worked for 1s · done 1:33 AM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
         file: "status-and-premarker.txt",
         kind: AgentKind::Claude,
         origin: FixtureOrigin::SyntheticUnitFixture,
@@ -953,6 +1093,9 @@ fn collect_document_texts(doc: &ConversationDocument) -> Vec<String> {
                         out.push(desc.clone());
                     }
                 }
+            }
+            BlockBody::Divider(label) => {
+                out.push(label.clone());
             }
         }
     }

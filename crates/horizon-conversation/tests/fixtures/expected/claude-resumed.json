@@ -1,0 +1,57 @@
+{
+  "blocks": [
+    {
+      "id": 9,
+      "kind": "divider",
+      "label": "Conversation cleared"
+    },
+    {
+      "id": 11,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Remember the keyword BARNACLE_42 and reply ONLY with BARNACLE_42."
+                }
+              ]
+            }
+          ],
+          "text": "Remember the keyword BARNACLE_42 and reply ONLY with BARNACLE_42."
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "BARNACLE_42"
+                }
+              ]
+            }
+          ],
+          "text": "BARNACLE_42"
+        }
+      ]
+    }
+  ],
+  "hasConversationForm": true,
+  "status": {
+    "symbol": "✻",
+    "text": "Worked for 1s · done 1:33 AM"
+  }
+}

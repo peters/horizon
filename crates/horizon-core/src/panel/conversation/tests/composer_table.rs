@@ -532,6 +532,7 @@ fn sample_parsed_permission_prompt() -> PermissionPrompt {
         title: "Do you want to proceed?".to_owned(),
         target: Some("Bash command".to_owned()),
         description: None,
+        fields: Vec::new(),
         code: None,
         options: vec![
             PermissionPromptOption {

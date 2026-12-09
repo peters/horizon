@@ -619,7 +619,10 @@ impl KeyInput {
 /// - `Shift+Enter` inserts a newline.
 /// - Plain `Enter` submits when the draft is submittable.
 /// - When the field is empty: `Esc`, `Shift+Tab`, and `Ctrl+C` forward to the agent.
-/// - When the field is non-empty: `Esc`, `Shift+Tab`, and `Ctrl+C` stay local (`None`).
+/// - When an interactive prompt, question, or agent menu is open (`AgentState::Asking`),
+///   plain `Esc` always forwards to the agent to cancel or close it even if the field
+///   holds draft text (the draft stays intact).
+/// - Otherwise, when the field is non-empty: `Esc`, `Shift+Tab`, and `Ctrl+C` stay local (`None`).
 /// - `Up` on the first line navigates to older history; `Down` on the last line
 ///   navigates to newer history.
 /// - When the agent is [`AgentState::Asking`] and the field is empty, digit keys
@@ -635,9 +638,8 @@ pub fn resolve_key_action(input: KeyInput, draft: &ComposerDraft, agent_state: A
 
     match input.key {
         ComposerKey::Enter => resolve_enter_key(input, draft, agent_state),
-        ComposerKey::Escape => {
-            (input.no_modifiers() && empty_for_ctrl).then_some(ComposerAction::ForwardKey(ForwardedKey::Esc))
-        }
+        ComposerKey::Escape => (input.no_modifiers() && (agent_state == AgentState::Asking || empty_for_ctrl))
+            .then_some(ComposerAction::ForwardKey(ForwardedKey::Esc)),
         ComposerKey::Tab => {
             if input.shift && !input.ctrl && !input.alt && !input.command && empty_for_ctrl {
                 Some(ComposerAction::ForwardKey(ForwardedKey::ShiftTab))
@@ -816,6 +818,25 @@ mod tests {
         let mut ctrl_c = KeyInput::plain(ComposerKey::Char('c'));
         ctrl_c.ctrl = true;
         assert_eq!(resolve_key_action(ctrl_c, &draft, AgentState::Idle), None);
+    }
+
+    #[test]
+    fn esc_with_non_empty_draft_forwards_when_asking_and_stays_local_otherwise() {
+        let mut draft = ComposerDraft::new();
+        draft.set_text("keep this draft").expect("valid");
+
+        assert_eq!(
+            resolve_key_action(KeyInput::plain(ComposerKey::Escape), &draft, AgentState::Asking),
+            Some(ComposerAction::ForwardKey(ForwardedKey::Esc))
+        );
+        assert_eq!(
+            resolve_key_action(KeyInput::plain(ComposerKey::Escape), &draft, AgentState::Idle),
+            None
+        );
+        assert_eq!(
+            resolve_key_action(KeyInput::plain(ComposerKey::Escape), &draft, AgentState::Working),
+            None
+        );
     }
 
     #[test]
