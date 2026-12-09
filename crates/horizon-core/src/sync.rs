@@ -4,6 +4,7 @@ mod away_pair;
 mod browser;
 mod cache;
 mod capabilities;
+mod catalog;
 mod conversation;
 mod device;
 pub mod device_video;
@@ -531,59 +532,7 @@ impl SyncActivePrompt {
     }
 }
 
-#[derive(Clone)]
-pub struct SyncPanelRegistration {
-    pub summary: SyncPanelSummary,
-    pub active_prompt: Option<SyncActivePrompt>,
-    pub terminal: Option<SyncTerminalHandle>,
-    /// Trusted local folder for file transfers. Absent for remote and non-terminal panels.
-    pub file_working_dir: Option<PathBuf>,
-    pub browser: Option<SyncBrowserHandle>,
-    pub device: Option<SyncDeviceHandle>,
-}
-
-impl SyncPanelRegistration {
-    #[must_use]
-    pub fn new(id: &str, ws: &str, name: &str, kind: SyncPanelKind, terminal: Option<SyncTerminalHandle>) -> Self {
-        let mut summary = SyncPanelSummary::default();
-        (summary.panel_id, summary.workspace_id) = (id.into(), ws.into());
-        (summary.name, summary.kind) = (name.into(), kind as i32);
-        Self {
-            summary,
-            active_prompt: None,
-            terminal,
-            file_working_dir: None,
-            browser: None,
-            device: None,
-        }
-    }
-
-    #[must_use]
-    pub fn new_browser(id: &str, ws: &str, name: &str, meta: SyncBrowserPanelMeta, browser: SyncBrowserHandle) -> Self {
-        let mut reg = Self::new(id, ws, name, SyncPanelKind::Browser, None);
-        reg.summary.browser_meta = Some(meta);
-        reg.browser = Some(browser);
-        reg
-    }
-
-    #[must_use]
-    pub fn new_device(id: &str, ws: &str, name: &str, meta: SyncDevicePanelMeta, device: SyncDeviceHandle) -> Self {
-        device.set_cached_dims(meta.framebuffer_width, meta.framebuffer_height);
-        let mut reg = Self::new(id, ws, name, SyncPanelKind::Device, None);
-        reg.summary.device_meta = Some(meta);
-        reg.device = Some(device);
-        reg
-    }
-}
-
-#[derive(Clone, Default)]
-pub struct SyncNodeCatalog {
-    pub workspaces: Vec<SyncWorkspaceSummary>,
-    pub panels: Vec<SyncPanelRegistration>,
-    pub machines: Vec<SyncMachineSummary>,
-    /// The planned restart that this home announced, for its away devices.
-    pub pending_restart: Option<SyncPendingRestart>,
-}
+pub use self::catalog::{SyncNodeCatalog, SyncPanelRegistration};
 
 /// Validated inbound [`SyncBoardAction`] queued for the home workstation UI to execute.
 #[derive(Clone, Debug, PartialEq)]

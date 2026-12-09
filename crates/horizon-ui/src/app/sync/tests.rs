@@ -945,3 +945,39 @@ fn synced_terminal_mirror_uses_summary_dimensions_and_scrollback_meter() {
     let term = app.board.panel(pid).expect("panel").terminal().expect("terminal");
     assert_eq!((term.rows(), term.cols()), (71, 273));
 }
+
+#[test]
+fn catalog_conversation_assets_skip_dot_fallback_and_republish_on_attach() {
+    let (_tmp, mut app) = test_app();
+    let ws = app.board.create_workspace("Work");
+    let pid = app
+        .board
+        .create_panel(
+            horizon_core::PanelOptions {
+                name: Some("Agent".into()),
+                kind: PanelKind::Claude,
+                ..horizon_core::PanelOptions::default()
+            },
+            ws,
+        )
+        .expect("create panel");
+    app.board.panel_mut(pid).expect("panel").launch_cwd = None;
+
+    let cat1 = app.next_sync_catalog().expect("initial catalog");
+    let reg1 = cat1.panels.iter().find(|p| p.summary.name == "Agent").expect("agent");
+    assert_eq!(reg1.file_working_dir, Some(std::path::PathBuf::from(".")));
+    assert!(reg1.conversation_assets.allow_local_resolution);
+    assert_eq!(reg1.conversation_assets.launch_cwd, None);
+    assert!(reg1.conversation_assets.attached_files.is_empty());
+
+    let attached = std::path::PathBuf::from("/home/demo/attached/shot.png");
+    app.board
+        .panel_mut(pid)
+        .expect("panel")
+        .record_attached_file(attached.clone());
+    let cat2 = app
+        .next_sync_catalog()
+        .expect("republish catalog when attached_files changes");
+    let reg2 = cat2.panels.iter().find(|p| p.summary.name == "Agent").expect("agent");
+    assert_eq!(reg2.conversation_assets.attached_files, vec![attached]);
+}

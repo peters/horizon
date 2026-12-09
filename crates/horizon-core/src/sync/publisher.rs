@@ -1184,6 +1184,7 @@ mod tests {
             browser: None,
             device: None,
             file_working_dir: None,
+            conversation_assets: crate::conversation_assets::PanelConversationAssetSource::disallowed(),
             active_prompt: Some(SyncActivePrompt {
                 prompt_id: "prompt:p1:1".into(),
                 label: crate::SYNC_PROMPT_LABEL_QUESTION.into(),
@@ -1250,6 +1251,7 @@ mod tests {
             browser: None,
             device: None,
             file_working_dir: None,
+            conversation_assets: crate::conversation_assets::PanelConversationAssetSource::disallowed(),
             active_prompt: None,
         });
         rt.flush_pending_prompt_submits(now + Duration::from_millis(250), Some(&cat));

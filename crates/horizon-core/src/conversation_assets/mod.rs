@@ -80,6 +80,74 @@ impl ConversationAssetRoots {
     }
 }
 
+/// Panel-owned inputs to [`ConversationAssetRoots`] shared by the desktop
+/// conversation view and the home picture server.
+///
+/// Always carries the panel's real `launch_cwd` (never a process-directory `.`
+/// fallback) and files explicitly attached by the person in that panel.
+/// Transient or synced-mirror panels produce [`Self::disallowed`], which always
+/// builds empty roots (including no `agent_sent_files`) so a remote mirror
+/// never opens local paths.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PanelConversationAssetSource {
+    /// Whether this panel may resolve local files (`false` for transient or synced-mirror panels).
+    pub allow_local_resolution: bool,
+    /// Launch working directory of the panel, if any. Never falls back to `.`.
+    pub launch_cwd: Option<PathBuf>,
+    /// Files explicitly attached by the person in this panel.
+    pub attached_files: Vec<PathBuf>,
+}
+
+impl PanelConversationAssetSource {
+    /// Source for a panel that must never resolve local files (transient or synced mirror).
+    #[must_use]
+    pub const fn disallowed() -> Self {
+        Self {
+            allow_local_resolution: false,
+            launch_cwd: None,
+            attached_files: Vec::new(),
+        }
+    }
+
+    /// Source for a local panel with an optional launch directory and attached files.
+    #[must_use]
+    pub fn local(launch_cwd: Option<PathBuf>, attached_files: Vec<PathBuf>) -> Self {
+        Self {
+            allow_local_resolution: true,
+            launch_cwd,
+            attached_files,
+        }
+    }
+
+    /// Capture the panel-owned asset inputs for one [`crate::Panel`].
+    #[must_use]
+    pub fn from_panel(panel: &crate::Panel) -> Self {
+        if panel.transient || panel.terminal().is_some_and(crate::Terminal::is_synced_mirror) {
+            return Self::disallowed();
+        }
+        Self::local(panel.launch_cwd.clone(), panel.attached_files().to_vec())
+    }
+
+    /// Build [`ConversationAssetRoots`] for `doc` from this panel source.
+    ///
+    /// Both the desktop conversation view (via [`panel_conversation_asset_roots`])
+    /// and the home picture server call this single function so their allowed
+    /// roots are identical by construction.
+    #[must_use]
+    pub fn roots_for_document(&self, doc: &horizon_conversation::ConversationDocument) -> ConversationAssetRoots {
+        if !self.allow_local_resolution {
+            return ConversationAssetRoots::default();
+        }
+        ConversationAssetRoots {
+            panel_cwd: self.launch_cwd.clone(),
+            attached_files: self.attached_files.clone(),
+            agent_output_dirs: Vec::new(),
+            agent_sent_files: doc.agent_sent_files.clone(),
+            max_bytes: MAX_CONVERSATION_ASSET_BYTES,
+        }
+    }
+}
+
 /// Build the allowed conversation asset sources for one [`crate::Panel`] from its
 /// real launch working directory, files attached by the person in that panel, and
 /// files explicitly sent by the agent in non-code, non-quote agent blocks of `doc`.
@@ -95,16 +163,7 @@ pub fn panel_conversation_asset_roots(
     panel: &crate::Panel,
     doc: &horizon_conversation::ConversationDocument,
 ) -> ConversationAssetRoots {
-    if panel.transient || panel.terminal().is_some_and(crate::Terminal::is_synced_mirror) {
-        return ConversationAssetRoots::default();
-    }
-    ConversationAssetRoots {
-        panel_cwd: panel.launch_cwd.clone(),
-        attached_files: panel.attached_files().to_vec(),
-        agent_output_dirs: Vec::new(),
-        agent_sent_files: doc.agent_sent_files.clone(),
-        max_bytes: MAX_CONVERSATION_ASSET_BYTES,
-    }
+    PanelConversationAssetSource::from_panel(panel).roots_for_document(doc)
 }
 
 /// Typed refusal returned by [`resolve_asset`] and [`open_resolved_asset`].

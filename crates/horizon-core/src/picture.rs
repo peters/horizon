@@ -125,12 +125,11 @@ pub fn decode_preview_from_opened_file(
     decode_preview_from_opened_file_cancellable(file, max_side, max_file_bytes, || false)
 }
 
-pub(crate) fn decode_preview_from_opened_file_cancellable(
+pub(crate) fn read_bounded_opened_file_cancellable(
     file: File,
-    max_side: u32,
     max_file_bytes: u64,
-    is_cancelled: impl Fn() -> bool,
-) -> Result<PreviewPicture, PictureError> {
+    is_cancelled: &impl Fn() -> bool,
+) -> Result<Vec<u8>, PictureError> {
     if is_cancelled() {
         return Err(PictureError::Unreadable);
     }
@@ -158,6 +157,16 @@ pub(crate) fn decode_preview_from_opened_file_cancellable(
             return Err(PictureError::TooLarge);
         }
     }
+    Ok(bytes)
+}
+
+pub(crate) fn decode_preview_from_opened_file_cancellable(
+    file: File,
+    max_side: u32,
+    max_file_bytes: u64,
+    is_cancelled: impl Fn() -> bool,
+) -> Result<PreviewPicture, PictureError> {
+    let bytes = read_bounded_opened_file_cancellable(file, max_file_bytes, &is_cancelled)?;
     decode_preview_cancellable(&bytes, max_side, &is_cancelled)
 }
 

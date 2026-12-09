@@ -630,9 +630,10 @@ home`) only when `features.conversation_view` is enabled.
 
 ## Conversation picture serving (`conversation-pictures-v1`)
 
-`crates/horizon-core/src/sync/conversation/pictures.rs` resolves, decodes,
-downscales, re-encodes, and chunks conversation pictures on the home
-workstation off the UI thread.
+`crates/horizon-core/src/sync/conversation/pictures/` (`mod.rs` and
+`encode.rs`) and `crates/horizon-core/src/sync/conversation/publisher/pictures.rs`
+resolve, decode, downscale, re-encode, and chunk conversation pictures on the
+home workstation off the UI thread.
 
 - **Untrusted input.** Every `ConversationPictureRequest` and
   `ConversationPictureCancel` from an away device is untrusted.
@@ -641,21 +642,21 @@ workstation off the UI thread.
   revision, block_id, embed_index)` inside the panel's active conversation
   document or bounded revision history (`MAX_CONVERSATION_REVISION_HISTORY =
   16`) for an actively subscribed `subscriber_id`. It verifies that the target
-  embed has `EmbedKind::Image` and resolves its `AssetRef` through
-  `open_resolved_asset` using the exact same `ConversationAssetRoots` as the
-  desktop conversation view (`launch_cwd`, `attached_files`, and
-  `doc.agent_sent_files`, with `MAX_CONVERSATION_ASSET_BYTES = 20 MiB`). An
-  away device can never read a file that the desktop conversation view would
-  not show.
+  embed has `EmbedKind::Image`, builds `ConversationAssetRoots` through the
+  single shared `PanelConversationAssetSource::roots_for_document` function
+  used by desktop `panel_conversation_asset_roots` (`launch_cwd` with no `.`
+  fallback when absent, `attached_files`, and `doc.agent_sent_files`, with
+  `MAX_CONVERSATION_ASSET_BYTES = 20 MiB`), and opens the file through
+  `open_resolved_asset`. An away device can never read a file that the desktop
+  conversation view would not show.
 - **Off-UI-thread decode, content sniffing, and bounded re-encode.** All file
-  reads, content-sniffed image decoding (`ImageReader::with_guessed_format`,
-  never trusting file extensions), downscaling to at most
-  `CONVERSATION_PICTURE_MAX_SIDE` (`1_600` px longest side), and PNG or JPEG
-  re-encoding to at most `CONVERSATION_PICTURE_MAX_BYTES` (`1_572_864` bytes)
-  run on one lazily started worker thread (`horizon-sync-convo-pic`). Original
-  file dimensions (`1..=16_384` per side, `<= 64M` pixels) are returned in the
-  chunks and also stamped onto `Embed.width` and `Embed.height` in published
-  documents once probed.
+  reads (`read_bounded_opened_file_cancellable`), content-sniffed image
+  decoding (`ImageReader::with_guessed_format`, never trusting file extensions),
+  downscaling to at most `CONVERSATION_PICTURE_MAX_SIDE` (`1_600` px longest
+  side), and PNG or JPEG re-encoding to at most
+  `CONVERSATION_PICTURE_MAX_BYTES` (`1_572_864` bytes) run on one lazily
+  started worker thread (`horizon-sync-convo-pic`). Original file dimensions
+  (`1..=16_384` per side, `<= 64M` pixels) are returned in the chunks.
 - **Bounded cache, fairness, and cancellation.** A bounded LRU RAM cache
   (`CONVERSATION_PICTURE_CACHE_MAX_ENTRIES = 32`,
   `CONVERSATION_PICTURE_CACHE_MAX_BYTES = 16 MiB`) keyed by content identity

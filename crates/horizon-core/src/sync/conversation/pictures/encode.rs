@@ -3,7 +3,7 @@
 //! `conversation-pictures-v1`.
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{Cursor, Read as _};
+use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use horizon_conversation::AssetRef;
@@ -18,7 +18,7 @@ use image::{ColorType, DynamicImage, ImageEncoder as _};
 use sha2::{Digest as _, Sha256};
 
 use crate::conversation_assets::{AssetResolveError, ConversationAssetRoots, open_resolved_asset};
-use crate::picture::{PictureError, decode_preview_cancellable};
+use crate::picture::{PictureError, decode_preview_cancellable, read_bounded_opened_file_cancellable};
 
 /// Re-encoded picture ready to be chunked and sent over `conversation-pictures-v1`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,17 +125,17 @@ pub(crate) fn resolve_and_encode_picture(
     }
 
     let opened = open_resolved_asset(asset, roots).map_err(map_resolve_error_to_outcome)?;
-    let max_bytes = roots.max_bytes;
-    let file = opened.file;
-    let meta = file.metadata().map_err(|_| ConversationPictureOutcome::NotAllowed)?;
-    if !meta.file_type().is_file() {
-        return Err(ConversationPictureOutcome::NotAllowed);
-    }
-    if meta.len() > max_bytes {
-        return Err(ConversationPictureOutcome::TooLarge);
-    }
-
-    let raw = read_bounded_bytes(file, max_bytes, cancel)?;
+    let raw = read_bounded_opened_file_cancellable(opened.file, roots.max_bytes, &|| cancel.load(Ordering::Acquire))
+        .map_err(|err| {
+            if cancel.load(Ordering::Acquire) {
+                ConversationPictureOutcome::NotFound
+            } else {
+                match err {
+                    PictureError::TooLarge => ConversationPictureOutcome::TooLarge,
+                    PictureError::Unreadable => ConversationPictureOutcome::NotAllowed,
+                }
+            }
+        })?;
     let effective_max_side = if requested_max_side == 0 {
         CONVERSATION_PICTURE_MAX_SIDE
     } else {
@@ -178,32 +178,6 @@ const fn map_resolve_error_to_outcome(err: AssetResolveError) -> ConversationPic
         | AssetResolveError::NotRegularFile
         | AssetResolveError::Unreadable => ConversationPictureOutcome::NotAllowed,
     }
-}
-
-fn read_bounded_bytes(
-    file: std::fs::File,
-    max_bytes: u64,
-    cancel: &AtomicBool,
-) -> Result<Vec<u8>, ConversationPictureOutcome> {
-    let mut out = Vec::new();
-    let mut limited = file.take(max_bytes.saturating_add(1));
-    let mut buf = [0u8; 16 * 1024];
-    loop {
-        if cancel.load(Ordering::Acquire) {
-            return Err(ConversationPictureOutcome::NotFound);
-        }
-        let n = limited
-            .read(&mut buf)
-            .map_err(|_| ConversationPictureOutcome::NotAllowed)?;
-        if n == 0 {
-            break;
-        }
-        out.extend_from_slice(&buf[..n]);
-        if (out.len() as u64) > max_bytes {
-            return Err(ConversationPictureOutcome::TooLarge);
-        }
-    }
-    Ok(out)
 }
 
 fn reencode_bounded(
