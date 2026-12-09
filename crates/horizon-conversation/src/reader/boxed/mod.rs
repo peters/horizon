@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::{
     AGENT_TOOL_VERBS, MARKER_SEARCH_WINDOW, SidebarCounts, TranscriptBuilder, drop_agent_tail, full_row_band_bg,
-    is_heavy_rail, open_code_composer_bottom_edge, parse_agent_status, split_verb_arg, strip_heavy_border,
+    is_heavy_rail, open_code_composer_bottom_edge, split_verb_arg, strip_heavy_border,
 };
 use crate::reader::common::{
     ActiveBlock, PrefixCut, PrefixKind, cut_line_prefix, hide_model_command_echoes, is_border, strip_embedded_banners,
@@ -16,6 +16,7 @@ use crate::reader::input::{
     CellAttributes, ReaderLimits, TerminalColor, TerminalLine, TerminalLines, display_width, is_zero_width,
 };
 use crate::reader::layout::{AnswerLine, LayoutColors, mark_layout};
+use crate::reader::live_status::parse_boxed_live_status;
 use crate::reader::permission::{extract_trailing_permission, strip_embedded_prompt_menus};
 use crate::reader::raw::RawDocument;
 use crate::reader::stability::ReaderStability;
@@ -383,50 +384,27 @@ fn parse_boxed_format(
         };
     }
 
+    let live_status_idx = boxed_live_status_index(kind, plain_slice, &boxes, body_end, is_pi);
+
     let mut builder = TranscriptBuilder::new(window_base, colors, on_answer);
     let mut user_band_bg: Option<TerminalColor> = None;
     let mut idx = 0usize;
 
     while idx < body_end {
         if let Some(span) = boxes.get(&idx) {
-            if let Some(first) = span.rows.first() {
-                let header = trim_spaces(&first.1);
-                let tool = if is_pi {
-                    let is_different_bg = user_band_bg.is_some() && span.bg != user_band_bg;
-                    let has_expanded_body = span.rows[1..].iter().any(|r| !trim_spaces(&r.1).is_empty());
-                    parse_pi_tool_header(header, &terminal_slice[first.0], is_different_bg, has_expanded_body)
-                } else {
-                    parse_open_code_box_tool(header)
-                };
-                if tool.is_some() {
-                    builder.emit_box(&span.rows, terminal_slice, tool);
-                } else if !is_pi || user_band_bg.is_none() || span.bg == user_band_bg {
-                    if is_pi {
-                        user_band_bg = span.bg;
-                    }
-                    builder.emit_box(&span.rows, terminal_slice, None);
-                } else if builder.saw_marker {
-                    for row in &span.rows {
-                        if trim_spaces(&row.1).is_empty() {
-                            if let Some(active) = builder.active.as_mut() {
-                                active.append_blank();
-                            }
-                        } else {
-                            builder.append_agent(
-                                &row.1,
-                                &terminal_slice[row.0],
-                                window_base.saturating_add(row.0 as u64),
-                                false,
-                                false,
-                            );
-                        }
-                    }
-                }
-            }
+            emit_boxed_span(
+                span,
+                terminal_slice,
+                window_base,
+                is_pi,
+                &mut user_band_bg,
+                &mut builder,
+            );
             idx = span.end + 1;
             continue;
         }
 
+        let cur_idx = idx;
         let line_no = window_base.saturating_add(idx as u64);
         let plain = &plain_slice[idx];
         let terminal_line = &terminal_slice[idx];
@@ -442,7 +420,9 @@ fn parse_boxed_format(
         } else if !is_pi && (is_open_code_footer(plain) || is_open_code_thought(plain, trimmed)) {
             builder.flush();
             builder.saw_marker = true;
-        } else if let Some(status) = parse_agent_status(plain) {
+        } else if live_status_idx == Some(cur_idx)
+            && let Some(status) = parse_boxed_live_status(kind, plain)
+        {
             builder.flush();
             builder.latest_status = Some(status);
         } else if !is_pi && let Some((name, arg)) = parse_open_code_inline_tool(plain) {
@@ -465,6 +445,68 @@ fn parse_boxed_format(
         trailing_box_start,
         pi_user_band_bg: user_band_bg,
     }
+}
+
+fn emit_boxed_span(
+    span: &BoxSpan,
+    terminal_slice: &[TerminalLine],
+    window_base: u64,
+    is_pi: bool,
+    user_band_bg: &mut Option<TerminalColor>,
+    builder: &mut TranscriptBuilder<'_, '_>,
+) {
+    let Some(first) = span.rows.first() else {
+        return;
+    };
+    let header = trim_spaces(&first.1);
+    let tool = if is_pi {
+        let is_different_bg = user_band_bg.is_some() && span.bg != *user_band_bg;
+        let has_expanded_body = span.rows[1..].iter().any(|r| !trim_spaces(&r.1).is_empty());
+        parse_pi_tool_header(header, &terminal_slice[first.0], is_different_bg, has_expanded_body)
+    } else {
+        parse_open_code_box_tool(header)
+    };
+    if tool.is_some() {
+        builder.emit_box(&span.rows, terminal_slice, tool);
+    } else if !is_pi || user_band_bg.is_none() || span.bg == *user_band_bg {
+        if is_pi {
+            *user_band_bg = span.bg;
+        }
+        builder.emit_box(&span.rows, terminal_slice, None);
+    } else if builder.saw_marker {
+        for row in &span.rows {
+            if trim_spaces(&row.1).is_empty() {
+                if let Some(active) = builder.active.as_mut() {
+                    active.append_blank();
+                }
+            } else {
+                builder.append_agent(
+                    &row.1,
+                    &terminal_slice[row.0],
+                    window_base.saturating_add(row.0 as u64),
+                    false,
+                    false,
+                );
+            }
+        }
+    }
+}
+
+fn boxed_live_status_index(
+    kind: AgentKind,
+    plain_slice: &[String],
+    boxes: &HashMap<usize, BoxSpan>,
+    body_end: usize,
+    is_pi: bool,
+) -> Option<usize> {
+    let last = (0..body_end).rev().find(|&i| !plain_slice[i].is_empty())?;
+    let in_box = boxes.iter().any(|(&start, span)| start <= last && last <= span.end);
+    let isolated_above = last == 0 || plain_slice[last - 1].is_empty();
+    let is_open_code_chrome = !is_pi
+        && (is_open_code_footer(&plain_slice[last])
+            || is_open_code_thought(&plain_slice[last], trim_spaces(&plain_slice[last])));
+    (!in_box && isolated_above && !is_open_code_chrome && parse_boxed_live_status(kind, &plain_slice[last]).is_some())
+        .then_some(last)
 }
 
 fn parse_open_code_box_tool(header: &str) -> Option<(String, String)> {

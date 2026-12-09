@@ -1,0 +1,12 @@
+❯ Reply with ONLY two items: 1) prose line with 'esc to interrupt' 2) a fenced code block containing 'Thinking... esc to interrupt'.
+
+● esc to interrupt
+
+  ```
+  Thinking... esc to interrupt
+  ```
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ? for shortcuts
