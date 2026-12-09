@@ -26,7 +26,7 @@ use horizon_core::sync::{
 };
 use horizon_core::{
     ConversationWorker, Panel, PanelAgentState, PanelId, PanelView, RepaintHook, active_permission, active_question,
-    derive_agent_state_with_status,
+    active_status_text, derive_agent_state_with_status,
 };
 
 use super::super::HorizonApp;
@@ -387,17 +387,14 @@ pub(super) fn show_conversation_body(
         panel.conversation().is_alternate_screen(),
         panel.agent_status(),
     );
-    let active_status_text = doc
-        .status
-        .as_ref()
-        .filter(|status| status.is_active_work())
-        .map(|status| status.text.as_str());
     let now = stop_guard_now(ui.ctx());
-    let panel_status = panel.agent_status();
-    let agent_state = panel
-        .stop_guard_mut()
-        .observe(raw_agent_state, panel_status, active_status_text, now);
-    if let Some(due) = panel.stop_guard().next_wake(panel_status) {
+    let agent_state = panel.stop_guard().effective_agent_state(
+        raw_agent_state,
+        panel.agent_status(),
+        active_status_text(Some(&doc)),
+        now,
+    );
+    if let Some(due) = panel.stop_guard().next_wake(now) {
         ui.ctx().request_repaint_after(due.saturating_duration_since(now));
     }
     let question = active_question(Some(&doc)).cloned();

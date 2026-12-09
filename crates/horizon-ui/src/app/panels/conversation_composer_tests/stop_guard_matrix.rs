@@ -1,13 +1,13 @@
-//! Exhaustive table-driven tests for the unified per-panel `StopEpisodeGuard`
-//! across all seven `AgentKind`s, every interactive audit-table input path,
-//! every interrupt-like key/encoding, and every timing phase (inside window,
-//! after window, next episode).
+//! Exhaustive table-driven tests for the per-panel `StopGuard` across all
+//! seven `AgentKind`s, every interactive audit-table input path, every
+//! interrupt-like key/encoding, and every timing phase (inside the Stop
+//! window, after it with an idle agent, after it with a working agent).
 
 use std::time::{Duration, Instant};
 
 use egui::{Event, Key, Modifiers};
 use horizon_conversation::{AgentKind, ComposerAction, ForwardedKey, PermissionPromptForm, QuestionCardForm};
-use horizon_core::{AgentStatus, PanelAgentState, PanelKind, PanelView, STOP_POST_COOLDOWN};
+use horizon_core::{PanelAgentState, PanelKind, PanelView, STOP_POST_COOLDOWN};
 
 use super::{add_capturing_panel, app_with_flag, frame, key_press, take_writes, wait_for_doc};
 use crate::terminal_widget::set_test_stop_guard_now;
@@ -119,13 +119,13 @@ const ALL_INTERRUPT_KEYS: [InterruptKey; 6] = [
 enum TimingPhase {
     InsideWindow,
     AfterWindow,
-    NextEpisode,
+    AfterWindowWorking,
 }
 
 const ALL_TIMING_PHASES: [TimingPhase; 3] = [
     TimingPhase::InsideWindow,
     TimingPhase::AfterWindow,
-    TimingPhase::NextEpisode,
+    TimingPhase::AfterWindowWorking,
 ];
 
 fn key_applies_to_path(path: AuditPath, key: InterruptKey) -> bool {
@@ -214,7 +214,7 @@ fn expected_pty_bytes(kind: AgentKind, path: AuditPath, key: InterruptKey, phase
                 InterruptKey::CtrlCKittyPressRelease => b"\x1b[99;5u\x1b[99;5:3u".to_vec(),
             },
         },
-        TimingPhase::NextEpisode => match path {
+        TimingPhase::AfterWindowWorking => match path {
             AuditPath::ComposerStopControl => expected_stop_control_bytes(kind, PanelAgentState::Working).to_vec(),
             AuditPath::ComposerKeyDispatch => match key {
                 InterruptKey::StopControl => Vec::new(),
@@ -274,7 +274,7 @@ fn dispatch_composer_key_cell(
             };
             let _ = frame(ctx, app, events);
         }
-        TimingPhase::NextEpisode => {
+        TimingPhase::AfterWindowWorking => {
             let action = match key {
                 InterruptKey::StopControl => return,
                 InterruptKey::EscLegacy | InterruptKey::EscKittyPressRelease => ComposerAction::Interrupt,
@@ -322,7 +322,7 @@ fn dispatch_cell(
         AuditPath::ComposerStopControl => {
             let state = match phase {
                 TimingPhase::InsideWindow | TimingPhase::AfterWindow => PanelAgentState::WaitingForInput,
-                TimingPhase::NextEpisode => PanelAgentState::Working,
+                TimingPhase::AfterWindowWorking => PanelAgentState::Working,
             };
             app.execute_composer_actions(ctx, panel_id, vec![ComposerAction::Interrupt], state);
         }
@@ -424,7 +424,7 @@ fn all_seven_agent_kinds_x_audit_paths_x_interrupt_keys_match_stop_guard_matrix(
                     continue;
                 }
                 for phase in ALL_TIMING_PHASES {
-                    // Reset guard and start a fresh Stop episode at t0.
+                    // Forget the last Stop and send a new Stop at t0.
                     let t0 = base_t0 + Duration::from_secs(10);
                     set_test_stop_guard_now(&ctx, Some(t0));
                     app.board.panel_mut(panel_id).expect("panel").stop_guard_mut().reset();
@@ -445,29 +445,12 @@ fn all_seven_agent_kinds_x_audit_paths_x_interrupt_keys_match_stop_guard_matrix(
                         "{kind:?} / {path:?} / {key:?} / {phase:?}: initial Stop bytes mismatch"
                     );
 
-                    // Agent returns to idle at +130 ms (before the 600 ms window ends).
-                    let t_idle = t0 + Duration::from_millis(130);
-                    let _ = app.board.panel_mut(panel_id).expect("panel").stop_guard_mut().observe(
-                        PanelAgentState::WaitingForInput,
-                        AgentStatus::Idle,
-                        None,
-                        t_idle,
-                    );
-
-                    // Advance deterministic clock to the tested timing phase.
+                    // Advance the deterministic clock to the tested timing
+                    // phase. The guard needs no other step between the keys.
                     let t_check = match phase {
                         TimingPhase::InsideWindow => t0 + Duration::from_millis(300),
-                        TimingPhase::AfterWindow => t0 + STOP_POST_COOLDOWN + Duration::from_millis(10),
-                        TimingPhase::NextEpisode => {
-                            let t_next = t0 + STOP_POST_COOLDOWN + Duration::from_millis(100);
-                            let _ = app.board.panel_mut(panel_id).expect("panel").stop_guard_mut().observe(
-                                PanelAgentState::Working,
-                                AgentStatus::Working,
-                                Some("Working…"),
-                                t_next,
-                            );
-                            t_next
-                        }
+                        TimingPhase::AfterWindow => t0 + STOP_POST_COOLDOWN,
+                        TimingPhase::AfterWindowWorking => t0 + STOP_POST_COOLDOWN + Duration::from_millis(100),
                     };
                     set_test_stop_guard_now(&ctx, Some(t_check));
                     let _ = take_writes(&writes);

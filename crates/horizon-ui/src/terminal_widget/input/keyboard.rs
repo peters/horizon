@@ -3,8 +3,8 @@ use std::collections::VecDeque;
 use alacritty_terminal::term::TermMode;
 use egui::Key;
 use horizon_core::{
-    OutgoingPanelAction, Panel, PanelKind, PostStopInput, ShortcutBinding, ShortcutKey, ShortcutModifiers,
-    SshConnectionStatus, classify_interrupt_like_action,
+    InterruptDecision, InterruptPath, OutgoingPanelAction, Panel, PanelKind, ShortcutBinding, ShortcutKey,
+    ShortcutModifiers, SshConnectionStatus, classify_interrupt_like_action,
 };
 
 use super::super::ime::{prepare_terminal_keyboard_events, store_terminal_ime_enabled, terminal_ime_enabled};
@@ -16,7 +16,7 @@ use crate::primary_selection::PrimarySelection;
 #[cfg(test)]
 const TEST_STOP_GUARD_CLOCK_KEY: &str = "horizon_test_stop_guard_now";
 
-/// Current monotonic clock for [`horizon_core::StopEpisodeGuard`] checks.
+/// Current monotonic clock for [`horizon_core::StopGuard`] checks.
 /// In production this is `Instant::now()`; tests can inject a deterministic
 /// clock via [`set_test_stop_guard_now`].
 #[must_use]
@@ -61,7 +61,8 @@ pub(crate) fn handle_terminal_keyboard_input(
     let card_or_overlay_open = panel.conversation().has_active_card_or_overlay();
     let terminal_interrupt_allowed = panel
         .stop_guard()
-        .allows_input(PostStopInput::for_terminal_interrupt(card_or_overlay_open), now);
+        .decide_interrupt(InterruptPath::for_terminal_handler(card_or_overlay_open), now)
+        != InterruptDecision::Swallow;
     let Some(terminal) = panel.terminal_mut() else {
         return false;
     };

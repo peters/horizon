@@ -5,8 +5,8 @@
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
 use horizon_conversation::{AgentKind, AgentState, ComposerAction, ConversationDocument};
 use horizon_core::{
-    AgentStatus, ComposerWriteOutcome, PanelAgentState, StopEpisodeGuard, derive_agent_state_with_status,
-    plan_composer_action,
+    AgentStatus, ComposerWriteOutcome, InterruptDecision, InterruptPath, PanelAgentState, StopGuard,
+    derive_agent_state_with_status, plan_composer_action,
 };
 
 use super::super::{ComposerProps, ComposerWidgetState};
@@ -203,11 +203,14 @@ fn post_stop_cooldown_paints_send_disabled_blocks_click_and_gates_enter_only_on_
     );
     assert_eq!(state.draft.text, "restored prompt");
 
-    // 3. Any text edit by the person sets `user_edited_text`, which ends the
-    //    per-panel StopEpisodeGuard cooldown early.
-    let mut guard = StopEpisodeGuard::new();
+    // 3. Any text edit by the person sets `user_edited_text`, which lifts the
+    //    Send and Enter blocks of the per-panel StopGuard at once.
+    let mut guard = StopGuard::new();
     let t0 = std::time::Instant::now();
-    assert!(guard.try_begin_stop(PanelAgentState::Working, Some("Working…"), t0));
+    assert_eq!(
+        guard.apply_interrupt(InterruptPath::ComposerWhileWorking, Some("Working…"), t0),
+        InterruptDecision::WriteAsStop
+    );
     guard.note_prompt_restored(t0 + std::time::Duration::from_millis(136));
     assert!(guard.is_send_button_disabled(t0 + std::time::Duration::from_millis(200)));
     assert!(guard.is_enter_submit_blocked(t0 + std::time::Duration::from_millis(200)));
@@ -224,6 +227,14 @@ fn post_stop_cooldown_paints_send_disabled_blocks_click_and_gates_enter_only_on_
     guard.note_user_text_edit();
     assert!(!guard.is_send_button_disabled(t0 + std::time::Duration::from_millis(200)));
     assert!(!guard.is_enter_submit_blocked(t0 + std::time::Duration::from_millis(200)));
+    assert_eq!(
+        guard.decide_interrupt(
+            InterruptPath::ComposerWhileIdle,
+            t0 + std::time::Duration::from_millis(200)
+        ),
+        InterruptDecision::Swallow,
+        "a text edit must not end the Stop window for interrupt-like keys"
+    );
 }
 
 #[test]

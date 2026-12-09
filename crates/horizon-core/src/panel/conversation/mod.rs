@@ -110,14 +110,14 @@ impl Panel {
         &mut self.conversation
     }
 
-    /// Per-panel episode-scoped Stop guard and post-Stop safety cooldown.
+    /// Per-panel record of the last Stop, for the Stop window.
     #[must_use]
-    pub const fn stop_guard(&self) -> &StopEpisodeGuard {
+    pub const fn stop_guard(&self) -> &StopGuard {
         self.conversation.stop_guard()
     }
 
-    /// Mutable accessor for this panel's Stop episode guard.
-    pub fn stop_guard_mut(&mut self) -> &mut StopEpisodeGuard {
+    /// Mutable accessor for this panel's Stop guard.
+    pub fn stop_guard_mut(&mut self) -> &mut StopGuard {
         self.conversation.stop_guard_mut()
     }
 
@@ -195,9 +195,8 @@ pub use extract::{
 };
 pub use scroll_tracker::ConversationScrollTracker;
 pub use stop_guard::{
-    OutgoingPanelAction, PostStopInput, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, StopEpisodeGuard,
-    StopGuardEvent, StopGuardTransition, classify_interrupt_like_action, is_interrupt_like_terminal_bytes,
-    transition_stop_guard,
+    InterruptDecision, InterruptPath, OutgoingPanelAction, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, StopGuard,
+    active_status_text, classify_interrupt_like_action, decide_interrupt, is_interrupt_like_terminal_bytes,
 };
 pub use worker::{CONVERSATION_WORKER_QUEUE_LIMIT, ConversationWorker, RepaintHook};
 
@@ -262,7 +261,7 @@ pub struct ConversationSource {
     repaint: Option<RepaintHook>,
     attached_files: Vec<PathBuf>,
     attached_files_version: u64,
-    stop_guard: StopEpisodeGuard,
+    stop_guard: StopGuard,
 }
 
 impl std::fmt::Debug for ConversationSource {
@@ -304,18 +303,18 @@ impl ConversationSource {
             repaint: None,
             attached_files: Vec::new(),
             attached_files_version: 0,
-            stop_guard: StopEpisodeGuard::new(),
+            stop_guard: StopGuard::new(),
         }
     }
 
-    /// Per-panel episode-scoped Stop guard and post-Stop safety cooldown.
+    /// Per-panel record of the last Stop, for the Stop window.
     #[must_use]
-    pub const fn stop_guard(&self) -> &StopEpisodeGuard {
+    pub const fn stop_guard(&self) -> &StopGuard {
         &self.stop_guard
     }
 
-    /// Mutable accessor for this panel's Stop episode guard.
-    pub fn stop_guard_mut(&mut self) -> &mut StopEpisodeGuard {
+    /// Mutable accessor for this panel's Stop guard.
+    pub fn stop_guard_mut(&mut self) -> &mut StopGuard {
         &mut self.stop_guard
     }
 

@@ -156,7 +156,7 @@ workstation. The receiver examines the block again.
   column-0 `* Loading…` (Unicode ellipsis with no parenthesised clause) or
   `* Loading… (5s)` placed directly above an idle Claude Code input box with no
   completed summary below is structurally identical to a real `*` spinner frame
-  and reports `Working` (bounded by the 2 s Stop fallback release), whereas
+  and reports `Working` (**Send** returns 2 s after a **Stop**, see below), whereas
   indented `* ` bullets, `* Working...`, and `* Loading… (see below)` stay idle
   and remain in the transcript. In Claude Code and Codex, footer busy detection
   (`has_claude_interrupt_footer`, `has_codex_interrupt_footer`) inspects only
@@ -498,30 +498,47 @@ until validated.
   turn markers. Clicking **Stop** keeps keyboard focus where it was (the
   composer stays focused if it held focus). While `Working`, clicking **Stop**
   or pressing plain `Esc` (with or without a draft) emits
-  `ComposerAction::Interrupt`, keeps the draft, and is guarded by one per-panel
-  `StopEpisodeGuard` owned by `ConversationSource` in `horizon-core`
-  (`transition_stop_guard` and `classify_interrupt_like_action`): at most one
-  interrupt byte sequence (`\x1b`, or `\x03` for Grok) is written per working
-  episode (repeated Stop clicks, `Esc`, or `Ctrl+C` presses in the same episode
-  write zero bytes until a new working episode starts), and for
-  `STOP_POST_COOLDOWN` (600 ms) after Stop is sent (a) further `Esc`, `Ctrl+C`,
-  and Stop are swallowed across every local input path of the panel (composer
-  key dispatch, Stop control, and the panel terminal keyboard handler in both
-  Conversation view and Terminal view, including Kitty `Esc` and `Ctrl+C` press
-  and release sequences) for every agent kind even if the agent already returned
-  to idle,
-  while `Esc` on an open permission card, question card, or agent overlay
-  (`PostStopInput::CardOrOverlayEsc`) still works immediately and non-interrupt
-  keys in Terminal view are unaffected, (b) the **Send** button at the **Stop**
-  coordinate is painted disabled and ignores clicks so a trailing click cannot
-  re-send a restored prompt, and (c) `Enter` is unaffected unless Stop restored
-  the stopped prompt within that window (in which case a new key press after
-  the window is required), with any text edit by the person ending the window
-  early.
-  If the panel stays quiet (`AgentStatus::Idle`)
-  with unchanged active status for `STOP_FALLBACK_RELEASE_AFTER` (2 s) after
-  Stop, the composer falls back to `WaitingForInput` (**Send**) so a wrong
-  working state cannot lock out sends forever. While `Idle` with a draft, plain
+  `ComposerAction::Interrupt` and keeps the draft. One per-panel `StopGuard`,
+  which `ConversationSource` in `horizon-core` owns, holds the record of the
+  last Stop: the last interrupt-like key (the **Stop** control, `Esc` in any
+  encoding, or `Ctrl+C`) that the composer wrote while it showed `Working`.
+  The pure function `decide_interrupt` makes the decision for each
+  interrupt-like key from the time, the time of the last Stop, and the path
+  (`InterruptPath`), with a total match. `classify_interrupt_like_action`
+  gives each key class the same path value, so the decision cannot be
+  different for `Esc`, `Ctrl+C`, and the **Stop** control. For
+  `STOP_POST_COOLDOWN` (600 ms) after a Stop, (a) each further `Esc`,
+  `Ctrl+C`, and **Stop** writes zero bytes on every local input path of the
+  panel (composer key dispatch, the **Stop** control, and the panel terminal
+  keyboard handler in Conversation view and in Terminal view, including Kitty
+  `Esc` and `Ctrl+C` press and release sequences), for every agent kind, while
+  the agent works and after it returns to idle. A key that writes zero bytes
+  does not move the window. `Esc` or `Ctrl+C` to an open permission card,
+  question card, or agent overlay (`InterruptPath::CardOrOverlay`) is written
+  at once, and keys that are not interrupt-like are not changed. (b) The
+  **Send** button is painted disabled and ignores clicks, so a click on the
+  place of **Stop** cannot send a restored prompt. (c) `Enter` sends, unless
+  Stop restored the stopped prompt in that window. A text edit by the person
+  permits **Send** and `Enter` again at once and does not end (a). After the
+  window, the next interrupt-like key is written again, and only a Stop
+  starts a new window. The guard has no phases and reads no derived agent
+  state after the Stop. No code must advance it for each frame, so a view
+  that does not render, a view switch, or a turn that starts in Terminal view
+  cannot make **Stop** write zero bytes after the window. With no Stop from
+  the composer, the guard changes no key. If the document shows the same
+  working status text and the panel is quiet (`AgentStatus::Idle`)
+  `STOP_FALLBACK_RELEASE_AFTER` (2 s) after a Stop,
+  `StopGuard::effective_agent_state` gives `WaitingForInput` (**Send**), so a
+  wrong working state does not prevent a send. This rule is a pure function of
+  the record of the last Stop. It changes the shown state only and never makes
+  a key write zero bytes. Stated limits: (1) a second **Stop** more than
+  600 ms after the first is written while the composer still shows `Working`,
+  also when the working state is wrong and the agent is idle; (2) keys through
+  the terminal keyboard handler with no Stop from the composer are not
+  guarded, which is the usual terminal behavior; (3) the **Send** rule
+  compares the working status text with the text at the last Stop, so a later
+  turn that shows the same text while `AgentStatus` is `Idle` also shows
+  **Send** until the text changes. While `Idle` with a draft, plain
   `Esc` writes zero bytes. Stop, forwarded keys, question-card
   actions, and permission-card answers emit only the fixed bytes permitted by
   that state and card form.

@@ -269,15 +269,21 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   until the turn finishes. Result: the composer shows **Send** (not **Stop**),
   the answer text stays in the conversation, and the next prompt sends
   normally. During a working turn, click **Stop** three times and press `Esc`
-  twice in one fast burst (within 600 ms). Result: clicking **Stop** keeps
-  keyboard focus in the composer, the agent receives only one `\x1b` byte even
-  if it returns to idle in 100-150 ms (and even if focus moves to the panel
-  terminal handler or Terminal view), it does not open its transcript rewind
-  browser, and **Send** stays disabled for the 600 ms post-Stop window so a
-  trailing click at the **Stop** coordinate cannot re-send a restored prompt.
-  If a permission card or question card opens during that window, `Esc` still
-  cancels the card at once. If the person edits text in the composer during
-  that window, **Send** and `Enter` re-enable immediately.
+  two times in one fast burst (in less than 600 ms). Result: the click on
+  **Stop** keeps keyboard focus in the composer. The agent receives only one
+  `\x1b` byte, also when it returns to idle in 100 to 150 ms and when focus
+  moves to the panel terminal handler or to Terminal view. The agent does not
+  open its transcript rewind browser. **Send** stays disabled for the 600 ms
+  Stop window, so a click on the place of **Stop** cannot send a restored
+  prompt. If a permission card or question card opens in that window, `Esc`
+  cancels the card at once. If the person edits text in the composer in that
+  window, **Send** and `Enter` operate again at once. Click **Stop** during a
+  working turn, switch to Terminal view, wait until the turn stops, start a
+  new turn in Terminal view, switch back to Conversation view while the agent
+  works, and click **Stop**. Result: the agent receives one `\x1b` byte and
+  the turn stops. During a turn that does not stop on the first **Stop**,
+  click **Stop** again after 1 s. Result: the agent receives a second
+  interrupt byte.
 - **CV-37** With an empty field, press `Shift+Tab`. Result: the agent changes
   its mode. Type a word and press `Esc` while idle. Result: the agent gets no
   key. Start a turn so the agent works, keep text in the composer, and press

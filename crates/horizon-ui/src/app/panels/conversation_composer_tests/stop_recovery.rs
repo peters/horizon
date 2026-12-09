@@ -22,7 +22,7 @@ fn decode_fixture(raw: &str) -> Vec<u8> {
     raw.replace("\\x1b", "\x1b").replace('\n', "\r\n").into_bytes()
 }
 
-fn empty_claude_screen() -> &'static [u8] {
+pub(super) fn empty_claude_screen() -> &'static [u8] {
     concat!(
         "\x1b[?2004h\x1b[2J\x1b[H\x1b[39m● Previous reply\r\n\r\n",
         "\x1b[38;2;136;136;136m────────────────────────────────────────────────────────\r\n",
@@ -33,7 +33,7 @@ fn empty_claude_screen() -> &'static [u8] {
     .as_bytes()
 }
 
-fn working_claude_screen() -> &'static [u8] {
+pub(super) fn working_claude_screen() -> &'static [u8] {
     concat!(
         "\x1b[?2004h\x1b[2J\x1b[H\x1b[39m❯ Write a 50-line essay about coastal kelp forests.\r\n\r\n",
         "\x1b[38;2;153;153;153m✻ Thinking… (esc to interrupt)\x1b[39m\r\n\r\n",
@@ -308,6 +308,8 @@ fn desktop_stop_while_question_open_does_not_start_recovery() {
 #[test]
 fn restored_stopped_prompt_stays_inert_in_desktop_composer_until_person_sends() {
     let (_tmp, ctx, mut app) = app_with_flag(true);
+    let t_guard = Instant::now();
+    set_test_stop_guard_now(&ctx, Some(t_guard));
     let (panel_id, writes) = add_capturing_panel(
         &mut app,
         PanelKind::Claude,
@@ -382,20 +384,15 @@ fn restored_stopped_prompt_stays_inert_in_desktop_composer_until_person_sends() 
         .expect("composer");
     assert_eq!(composer.draft.text, prompt);
 
-    // Pressing Enter inside the post-Stop cooldown window keeps the restored
-    // prompt inert (preventing accidental immediate re-send); once the person
-    // edits or the cooldown window ends, pressing Enter sends it.
+    // Pressing Enter inside the Stop window keeps the restored prompt inert
+    // (preventing accidental immediate re-send); once the person edits or the
+    // Stop window ends, pressing Enter sends it.
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
     assert!(
         take_writes(&writes).is_empty(),
-        "Enter during post-Stop cooldown must not re-send a restored prompt"
+        "Enter inside the Stop window must not re-send a restored prompt"
     );
-    app.board.panel_mut(panel_id).expect("panel").stop_guard_mut().observe(
-        PanelAgentState::WaitingForInput,
-        horizon_core::AgentStatus::Idle,
-        None,
-        Instant::now() + horizon_core::STOP_POST_COOLDOWN,
-    );
+    set_test_stop_guard_now(&ctx, Some(t_guard + horizon_core::STOP_POST_COOLDOWN));
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
     assert_eq!(
         take_writes(&writes),
@@ -695,8 +692,10 @@ fn desktop_stop_with_draft_during_streaming_footer_only_leads_to_recovery_banner
 }
 
 #[test]
-fn desktop_stop_is_idempotent_per_working_episode_and_releases_stuck_working_to_send() {
+fn desktop_stop_repeats_write_zero_bytes_for_600_ms_and_stuck_working_shows_send_after_2_s() {
     let (_tmp, ctx, mut app) = app_with_flag(true);
+    let t0 = Instant::now();
+    set_test_stop_guard_now(&ctx, Some(t0));
     let (panel_id, writes) = add_capturing_panel(
         &mut app,
         PanelKind::Codex,
@@ -719,23 +718,19 @@ fn desktop_stop_is_idempotent_per_working_episode_and_releases_stuck_working_to_
             .unwrap_or(false)
     });
 
-    // First Esc / Stop in this working episode sends exact 1 × 0x1b.
+    // The first Esc while working sends exactly 1 x 0x1b.
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
     assert_eq!(
         take_writes(&writes),
         vec![b"\x1b".to_vec()],
-        "first Stop in a working episode must send exactly one Esc byte"
+        "first Stop must send exactly one Esc byte"
     );
 
-    // Second Esc / Stop in the same working episode sends ZERO bytes (never opens
-    // Codex's transcript rewind browser).
+    // A second Esc and a Stop click inside the 600 ms Stop window send ZERO
+    // bytes (never opens Codex's transcript rewind browser).
+    set_test_stop_guard_now(&ctx, Some(t0 + Duration::from_millis(200)));
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
-    assert!(
-        take_writes(&writes).is_empty(),
-        "second Stop in the same working episode must write zero bytes"
-    );
-
-    // Explicitly invoking a second ComposerAction::Interrupt also writes zero bytes.
+    set_test_stop_guard_now(&ctx, Some(t0 + Duration::from_millis(599)));
     app.execute_composer_actions(
         &ctx,
         panel_id,
@@ -744,43 +739,49 @@ fn desktop_stop_is_idempotent_per_working_episode_and_releases_stuck_working_to_
     );
     assert!(
         take_writes(&writes).is_empty(),
-        "repeated Stop click in the same working episode must write zero bytes"
+        "repeated Stop inside the Stop window must write zero bytes"
     );
 
-    // If the screen remains stuck in Working while the panel is quiet
-    // (AgentStatus::Idle) past STOP_FALLBACK_RELEASE_AFTER, the guard releases
-    // back to WaitingForInput (Send) so the person is never locked out.
-    let t_release = Instant::now() + horizon_core::STOP_FALLBACK_RELEASE_AFTER + Duration::from_millis(50);
-    let released_state = app.board.panel_mut(panel_id).expect("panel").stop_guard_mut().observe(
-        PanelAgentState::Working,
-        horizon_core::AgentStatus::Idle,
-        Some("Working (4s • esc to interrupt)"),
-        t_release,
+    // The screen still shows the same working status and the panel is quiet
+    // (AgentStatus::Idle) STOP_FALLBACK_RELEASE_AFTER after the Stop: the
+    // composer state is WaitingForInput (Send), so the person is not locked out.
+    let stuck_text = app
+        .board
+        .panel(panel_id)
+        .and_then(|panel| panel.conversation().current())
+        .and_then(|doc| horizon_core::active_status_text(Some(&doc)).map(str::to_owned))
+        .expect("working status text");
+    let t_release = t0 + horizon_core::STOP_FALLBACK_RELEASE_AFTER;
+    let guard = app.board.panel(panel_id).expect("panel").stop_guard().clone();
+    assert_eq!(
+        guard.effective_agent_state(
+            PanelAgentState::Working,
+            horizon_core::AgentStatus::Idle,
+            Some(&stuck_text),
+            t0 + Duration::from_millis(1_999),
+        ),
+        PanelAgentState::Working
     );
     assert_eq!(
-        released_state,
+        guard.effective_agent_state(
+            PanelAgentState::Working,
+            horizon_core::AgentStatus::Idle,
+            Some(&stuck_text),
+            t_release,
+        ),
         PanelAgentState::WaitingForInput,
-        "quiet stuck Working state must fall back to Send after STOP_FALLBACK_RELEASE_AFTER"
+        "a quiet panel with the same working status must show Send again"
     );
 
-    // Transitioning to idle ends the episode; a new working episode re-arms Stop.
-    let _ = app.board.panel_mut(panel_id).expect("panel").stop_guard_mut().observe(
-        PanelAgentState::WaitingForInput,
-        horizon_core::AgentStatus::Idle,
-        None,
-        t_release + Duration::from_millis(100),
-    );
-    app.execute_composer_actions(
-        &ctx,
-        panel_id,
-        vec![horizon_conversation::ComposerAction::Interrupt],
-        PanelAgentState::Working,
-    );
+    // After the Stop window the agent still works: the next Stop is written.
+    set_test_stop_guard_now(&ctx, Some(t0 + Duration::from_millis(600)));
+    let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
     assert_eq!(
         take_writes(&writes),
         vec![b"\x1b".to_vec()],
-        "Stop must send 1 × 0x1b again in a new working episode"
+        "Stop must send 1 x 0x1b again after the Stop window while the agent still works"
     );
+    set_test_stop_guard_now(&ctx, None);
 }
 
 #[test]

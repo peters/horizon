@@ -330,20 +330,26 @@ The conversation view has a text field below the conversation.
   button and a disabled **Send** button stay visible side by side. Clicking
   **Stop** keeps keyboard focus where it was (the composer stays focused if it
   held focus). **Stop** sends the interrupt key of the agent (`\x1b`, or `\x03`
-  for Grok) at most once per working episode through one per-panel
-  `StopEpisodeGuard` owned by `ConversationSource` in `horizon-core` and keeps
-  any draft. For `STOP_POST_COOLDOWN` (600 ms) after Stop is sent, trailing
-  `Esc` and `Ctrl+C` are swallowed across both the composer and the panel
-  terminal keyboard handler (in Conversation view and in Terminal view, without
-  blocking other keys in Terminal view), while `Esc` on an open permission
-  card, question card, or agent overlay still works immediately. If the panel
-  stays quiet (`AgentStatus::Idle`) with unchanged active status for 2 s after
-  Stop, the composer falls back to **Send**.
+  for Grok) and keeps any draft. One per-panel `StopGuard`, which
+  `ConversationSource` in `horizon-core` owns, holds the record of the last
+  Stop: the last interrupt-like key (the **Stop** control, `Esc`, or `Ctrl+C`)
+  that the composer wrote while it showed the working state. For
+  `STOP_POST_COOLDOWN` (600 ms) after a Stop, `decide_interrupt` gives zero
+  bytes for each further **Stop**, `Esc`, and `Ctrl+C` in the composer and in
+  the panel terminal keyboard handler (in Conversation view and in Terminal
+  view). Other keys are not changed, and `Esc` to an open permission card,
+  question card, or agent overlay is written at once. After the window, the
+  next interrupt-like key is written again, also when the agent still works.
+  The guard has no phases and no step that runs for each frame, so a view
+  switch cannot leave it in an old state. If the document shows the same
+  working status text and the panel is quiet (`AgentStatus::Idle`) 2 s after a
+  Stop, `StopGuard::effective_agent_state` shows **Send** again. This rule
+  changes the shown state only.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
   When the field holds text, `Shift+Tab` and `Ctrl+C` stay local. While the
   agent works with text in the field, plain `Esc` interrupts the agent
-  (`ComposerAction::Interrupt`, idempotent per working episode) and keeps the
-  draft. When a permission prompt, question card, or agent menu is open with
+  (`ComposerAction::Interrupt`; a repeat in the 600 ms Stop window writes zero
+  bytes) and keeps the draft. When a permission prompt, question card, or agent menu is open with
   text in the field, plain `Esc` cancels or closes it and keeps the draft.
   While the agent is idle with text in the field, plain `Esc` does nothing and
   writes zero bytes.

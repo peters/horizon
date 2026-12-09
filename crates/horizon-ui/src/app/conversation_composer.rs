@@ -14,10 +14,10 @@ use horizon_conversation::{
 };
 use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
-    ComposerWriteOutcome, OutgoingPanelAction, PanelAgentState, PanelId, PanelView, PostStopInput,
-    STOP_CLEAR_OBSERVE_STEP, STOP_POST_COOLDOWN, StepAdvanceOutcome, StopGuardEvent, StopPromptRecovery,
-    StopRecoveryStep, active_permission, classify_interrupt_like_action, derive_agent_state_with_status,
-    plan_composer_action_with_context, strip_bracketed_paste, transition_stop_guard, user_home_dir,
+    ComposerWriteOutcome, InterruptDecision, InterruptPath, OutgoingPanelAction, PanelAgentState, PanelId, PanelView,
+    STOP_CLEAR_OBSERVE_STEP, STOP_POST_COOLDOWN, StepAdvanceOutcome, StopPromptRecovery, StopRecoveryStep,
+    active_permission, active_status_text, classify_interrupt_like_action, derive_agent_state_with_status,
+    plan_composer_action_with_context, strip_bracketed_paste, user_home_dir,
 };
 
 use crate::conversation_composer::{ComposerWidgetState, DroppedFileOffer};
@@ -335,14 +335,15 @@ impl HorizonApp {
             clearing_stopped,
         ) {
             ComposerWriteOutcome::Write(plan) => {
-                let stop_input = classify_interrupt_like_action(OutgoingPanelAction::Composer {
+                let interrupt_path = classify_interrupt_like_action(OutgoingPanelAction::Composer {
                     action,
                     effective_state: agent_state,
                 });
                 let is_interrupt = matches!(action, ComposerAction::Interrupt)
-                    || stop_input == Some(PostStopInput::StopOrEscWhileWorking);
-                if let Some(input) = stop_input
-                    && !self.try_allow_stop_guard_input(ctx, panel_id, input, current_doc.as_deref(), now)
+                    || interrupt_path == Some(InterruptPath::ComposerWhileWorking);
+                if let Some(path) = interrupt_path
+                    && self.apply_stop_guard(ctx, panel_id, path, current_doc.as_deref(), now)
+                        == InterruptDecision::Swallow
                 {
                     return;
                 }
@@ -409,29 +410,26 @@ impl HorizonApp {
         }
     }
 
-    fn try_allow_stop_guard_input(
+    /// Decide one interrupt-like composer key with the panel's Stop guard.
+    /// A missing panel swallows the key.
+    fn apply_stop_guard(
         &mut self,
         ctx: &Context,
         panel_id: PanelId,
-        input: PostStopInput,
+        path: InterruptPath,
         current_doc: Option<&horizon_conversation::ConversationDocument>,
         now: Instant,
-    ) -> bool {
-        let active_status_text = current_doc
-            .and_then(|doc| doc.status.as_ref())
-            .filter(|status| status.is_active_work())
-            .map(|status| status.text.as_str());
-        let Some((allowed, started_cooldown)) = self
-            .board
-            .panel_mut(panel_id)
-            .map(|panel| panel.stop_guard_mut().evaluate_input(input, active_status_text, now))
-        else {
-            return false;
+    ) -> InterruptDecision {
+        let Some(panel) = self.board.panel_mut(panel_id) else {
+            return InterruptDecision::Swallow;
         };
-        if started_cooldown {
+        let decision = panel
+            .stop_guard_mut()
+            .apply_interrupt(path, active_status_text(current_doc), now);
+        if decision == InterruptDecision::WriteAsStop {
             ctx.request_repaint_after(STOP_POST_COOLDOWN);
         }
-        allowed
+        decision
     }
 
     fn handle_composer_attach_action(&mut self, ctx: &Context, panel_id: PanelId, data: ImageAttachmentData) {
@@ -484,23 +482,12 @@ impl HorizonApp {
                 alternate_screen,
                 panel.agent_status(),
             );
-            let active_status_text = current_doc
-                .as_deref()
-                .and_then(|doc| doc.status.as_ref())
-                .filter(|status| status.is_active_work())
-                .map(|status| status.text.as_str());
-            let effective = transition_stop_guard(
-                panel.stop_guard(),
-                StopGuardEvent::Observe {
-                    raw_state,
-                    panel_status: panel.agent_status(),
-                    active_status_text,
-                    now,
-                },
-            )
-            .effective_state
-            .unwrap_or(raw_state);
-            Some(effective)
+            Some(panel.stop_guard().effective_agent_state(
+                raw_state,
+                panel.agent_status(),
+                active_status_text(current_doc.as_deref()),
+                now,
+            ))
         });
         for (panel_id, outcome) in outcomes {
             match outcome {
@@ -560,7 +547,7 @@ impl HorizonApp {
                         .or_default();
                     composer.recover_stopped_prompt(restored_text, restored_draft);
                     if let Some(panel) = self.board.panel_mut(panel_id) {
-                        panel.stop_guard_mut().note_prompt_restored(now);
+                        panel.stop_guard_mut().note_prompt_restored(stop_guard_now(ctx));
                         panel.write_input(&clear_bytes);
                     }
                     ctx.request_repaint();

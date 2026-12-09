@@ -14,6 +14,7 @@ mod idle_and_layout;
 mod permission_card;
 mod stop_guard_matrix;
 mod stop_recovery;
+mod stop_window;
 
 const VIEWPORT: [f32; 2] = [1280.0, 1400.0];
 
@@ -307,6 +308,8 @@ fn delayed_enter_is_cancelled_when_panel_closes() {
 #[test]
 fn send_while_working_keeps_draft_with_reason_and_stop_sends_interrupt() {
     let (_temp, ctx, mut app) = app_with_flag(true);
+    // A fixed clock keeps each repeated key below inside the 600 ms Stop window.
+    crate::terminal_widget::set_test_stop_guard_now(&ctx, Some(Instant::now()));
     let (panel_id, writes) = add_capturing_panel(
         &mut app,
         PanelKind::Claude,
@@ -345,7 +348,7 @@ fn send_while_working_keeps_draft_with_reason_and_stop_sends_interrupt() {
         .clear();
     let _ = frame(&ctx, &mut app, Vec::new());
 
-    // Real Event::Copy with Ctrl modifier on Linux forwards Ctrl+C (0x03) once per episode.
+    // Real Event::Copy with Ctrl modifier on Linux forwards Ctrl+C (0x03) once per Stop window.
     ctx.set_os(OperatingSystem::Nix);
     let linux_ctrl = Modifiers::CTRL | Modifiers::COMMAND;
     let _ = frame(
@@ -360,7 +363,7 @@ fn send_while_working_keeps_draft_with_reason_and_stop_sends_interrupt() {
     );
     assert_eq!(take_writes(&writes), vec![b"\x03".to_vec()]);
 
-    // A second Ctrl+C in the same working episode is swallowed by StopEpisodeGuard.
+    // A second Ctrl+C inside the Stop window is swallowed by StopGuard.
     let _ = frame(
         &ctx,
         &mut app,
@@ -373,10 +376,10 @@ fn send_while_working_keeps_draft_with_reason_and_stop_sends_interrupt() {
     );
     assert!(
         take_writes(&writes).is_empty(),
-        "repeated Ctrl+C in the same working episode must write zero bytes"
+        "repeated Ctrl+C inside the Stop window must write zero bytes"
     );
 
-    // Start a fresh episode to verify macOS Cmd+C vs Ctrl+C.
+    // Forget the Stop to verify macOS Cmd+C vs Ctrl+C.
     app.board.panel_mut(panel_id).expect("panel").stop_guard_mut().reset();
 
     // On macOS, Cmd+C produces Event::Copy (must NOT interrupt), while Ctrl+C arrives as Key::C + CTRL.
@@ -408,22 +411,22 @@ fn send_while_working_keeps_draft_with_reason_and_stop_sends_interrupt() {
     );
     assert_eq!(take_writes(&writes), vec![b"\x03".to_vec()]);
 
-    // Shift+Tab forwards CSI Z even inside the post-Stop cooldown.
+    // Shift+Tab forwards CSI Z even inside the Stop window.
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Tab, Modifiers::SHIFT)]);
     assert_eq!(take_writes(&writes), vec![b"\x1b[Z".to_vec()]);
 
-    // Start a fresh episode to verify Escape idempotency.
+    // Forget the Stop to verify the repeated Escape.
     app.board.panel_mut(panel_id).expect("panel").stop_guard_mut().reset();
 
-    // First Escape in this working episode forwards 0x1B.
+    // The first Escape while working forwards 0x1B.
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
     assert_eq!(take_writes(&writes), vec![b"\x1b".to_vec()]);
 
-    // A repeated Escape in the same working episode writes zero bytes.
+    // A repeated Escape inside the Stop window writes zero bytes.
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Escape, Modifiers::NONE)]);
     assert!(
         take_writes(&writes).is_empty(),
-        "repeated Escape in the same working episode must write zero bytes"
+        "repeated Escape inside the Stop window must write zero bytes"
     );
 }
 
