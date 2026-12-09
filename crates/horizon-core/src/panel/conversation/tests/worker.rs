@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentInputField, AgentKind, BlockBody, document};
+use horizon_conversation::{AgentInputField, AgentKind, BlockBody, InterruptMarkerKind, document};
 
 use super::super::{
     CONVERSATION_MIN_BUILD_INTERVAL, CONVERSATION_WORKER_QUEUE_LIMIT, ConversationFallback, ConversationSource,
@@ -385,8 +385,23 @@ fn worker_equivalence_revisions() -> Vec<Vec<String>> {
         "  ? for shortcuts".to_owned(),
     ]);
 
-    let mut rev3 = base_turns;
+    let mut rev3 = base_turns.clone();
     rev3.extend([
+        "❯ Follow-up prompt".to_owned(),
+        String::new(),
+        "● Streaming reply line 1.".to_owned(),
+        String::new(),
+        "\x1b[38;2;153;153;153m∷\x1b[39m \x1b[3m\x1b[38;2;153;153;153mInterrupted · What should Claude do instead?\x1b[0m"
+            .to_owned(),
+        String::new(),
+        border.clone(),
+        "❯ ".to_owned(),
+        border.clone(),
+        "  ? for shortcuts".to_owned(),
+    ]);
+
+    let mut rev4 = base_turns;
+    rev4.extend([
         "❯ Follow-up prompt".to_owned(),
         String::new(),
         "● Streaming reply line 1.".to_owned(),
@@ -400,7 +415,7 @@ fn worker_equivalence_revisions() -> Vec<Vec<String>> {
         "  ? for shortcuts".to_owned(),
     ]);
 
-    vec![rev0, rev1, rev2, rev3]
+    vec![rev0, rev1, rev2, rev3, rev4]
 }
 
 #[test]
@@ -415,8 +430,11 @@ fn worker_incremental_and_full_outputs_match_every_revision() {
 
     let mut saw_non_empty = false;
     let mut saw_empty_after_non_empty = false;
+    let mut saw_interrupt_marker = false;
     let mut saw_model_change = false;
     let mut prev_model = None;
+    let inc_repaints = Arc::new(AtomicUsize::new(0));
+    let full_repaints = Arc::new(AtomicUsize::new(0));
 
     for (seq, lines) in revisions.iter().enumerate() {
         let terminal = make_mirror_terminal(24, 100, 512);
@@ -431,13 +449,17 @@ fn worker_incremental_and_full_outputs_match_every_revision() {
         let (inc_tx, inc_rx) = mpsc::channel();
         let (full_tx, full_rx) = mpsc::channel();
         let request_seq = (seq + 1) as u64;
+        let inc_repaints_hook = Arc::clone(&inc_repaints);
+        let full_repaints_hook = Arc::clone(&full_repaints);
         assert!(inc_worker.submit(BuildRequest {
             panel_id: PanelId(10),
             request_seq,
             agent_kind: AgentKind::Claude,
             snapshot: snap_inc,
             reply_tx: inc_tx,
-            repaint: None,
+            repaint: Some(Arc::new(move || {
+                inc_repaints_hook.fetch_add(1, Ordering::Release);
+            })),
         }));
         assert!(full_worker.submit(BuildRequest {
             panel_id: PanelId(10),
@@ -445,7 +467,9 @@ fn worker_incremental_and_full_outputs_match_every_revision() {
             agent_kind: AgentKind::Claude,
             snapshot: snap_full,
             reply_tx: full_tx,
-            repaint: None,
+            repaint: Some(Arc::new(move || {
+                full_repaints_hook.fetch_add(1, Ordering::Release);
+            })),
         }));
 
         let inc_out = inc_rx.recv_timeout(Duration::from_secs(5)).expect("inc worker reply");
@@ -455,6 +479,10 @@ fn worker_incremental_and_full_outputs_match_every_revision() {
         assert_eq!(
             inc_out.model_info, full_out.model_info,
             "model_info diverged at rev {seq}"
+        );
+        assert_eq!(
+            inc_out.interrupt_marker, full_out.interrupt_marker,
+            "interrupt_marker diverged at rev {seq}"
         );
         assert_eq!(
             inc_out.input_field, full_out.input_field,
@@ -468,6 +496,12 @@ fn worker_incremental_and_full_outputs_match_every_revision() {
         } else if saw_non_empty && inc_out.input_field == AgentInputField::Empty {
             saw_empty_after_non_empty = true;
         }
+        if inc_out
+            .interrupt_marker
+            .is_some_and(|marker| marker.kind == InterruptMarkerKind::StreamInterrupted)
+        {
+            saw_interrupt_marker = true;
+        }
         if prev_model.is_some() && prev_model != inc_out.model_info {
             saw_model_change = true;
         }
@@ -476,7 +510,18 @@ fn worker_incremental_and_full_outputs_match_every_revision() {
 
     assert!(saw_non_empty, "expected NonEmpty input_field transition");
     assert!(saw_empty_after_non_empty, "expected Empty after NonEmpty transition");
+    assert!(saw_interrupt_marker, "expected StreamInterrupted marker transition");
     assert!(saw_model_change, "expected model_info change transition");
     assert!(inc_worker.shutdown_and_wait(Duration::from_secs(2)));
     assert!(full_worker.shutdown_and_wait(Duration::from_secs(2)));
+    assert_eq!(
+        inc_repaints.load(Ordering::Acquire),
+        revisions.len(),
+        "incremental worker must invoke repaint hook for every changed revision"
+    );
+    assert_eq!(
+        full_repaints.load(Ordering::Acquire),
+        revisions.len(),
+        "full worker must invoke repaint hook for every changed revision"
+    );
 }

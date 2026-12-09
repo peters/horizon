@@ -801,7 +801,7 @@ fn is_background_notice(text: &str) -> bool {
     parts.len() == 3 && SUFFIXES.iter().any(|s| parts[2].starts_with(s))
 }
 
-fn drop_input_box_end(lines: &[String], terminal_slice: &[TerminalLine]) -> usize {
+pub(crate) fn drop_input_box_end(lines: &[String], terminal_slice: &[TerminalLine]) -> usize {
     if let Some((upper, _lower)) = input_box_span(lines, terminal_slice) {
         let mut end = upper;
         while end > 0 {

@@ -26,12 +26,17 @@ pub(super) enum AttentionJob {
         panels: Vec<WatchedAgentPanel>,
         wake: egui::Context,
     },
+    PollNow {
+        generation: u64,
+        confirm_seq: u64,
+    },
     Forget(String),
     ResetCache,
 }
 
 pub(super) struct AttentionResult {
     pub generation: u64,
+    pub confirm_seq: Option<u64>,
     pub entries: AttentionRead,
     pub sessions: Vec<ReconciledPanelSession>,
     pub foreign_claude_sessions: HashSet<String>,
@@ -107,6 +112,15 @@ impl AttentionWorker {
             .is_ok()
     }
 
+    pub(super) fn poll_now(&self, generation: u64, confirm_seq: u64) -> bool {
+        self.jobs
+            .send(AttentionJob::PollNow {
+                generation,
+                confirm_seq,
+            })
+            .is_ok()
+    }
+
     pub(super) fn forget(&self, local_id: String) {
         let _ = self.jobs.send(AttentionJob::Forget(local_id));
     }
@@ -159,6 +173,7 @@ fn poll_watched(
     cache: &mut WorkerCache,
     reads: &Sender<AttentionResult>,
     force_reply: bool,
+    confirm_seq: Option<u64>,
 ) -> bool {
     let poll = poll_watched_agent_panels(store, user_home, &watched.panels);
     let resolved = cache
@@ -192,6 +207,7 @@ fn poll_watched(
         if reads
             .send(AttentionResult {
                 generation: watched.generation,
+                confirm_seq,
                 entries: poll.entries,
                 sessions: poll.sessions,
                 foreign_claude_sessions: poll.foreign_claude_sessions,
@@ -203,7 +219,7 @@ fn poll_watched(
         {
             return false;
         }
-        if differed {
+        if differed || confirm_seq.is_some() {
             watched.wake.request_repaint();
         }
     }
@@ -233,6 +249,19 @@ fn handle_prepare_restart(
     }
     wake.request_repaint();
     true
+}
+
+fn handle_forget(store: &WorkStore, local_id: &str, cache: &mut WorkerCache, watched: &mut Option<WatchedBoard>) {
+    cache.ledgers.remove(local_id);
+    cache.git_facts.remove(local_id);
+    cache.session_ids.retain(|(id, _)| id != local_id);
+    if let Some(board) = watched {
+        board.panels.retain(|panel| panel.local_id != local_id);
+        board.git_targets.retain(|target| target.local_id != local_id);
+    }
+    if let Err(error) = store.forget(local_id) {
+        tracing::debug!(%error, "the work record of a closed panel stays");
+    }
 }
 
 fn run_worker(
@@ -272,7 +301,9 @@ fn run_worker(
                     git_targets,
                     wake,
                 };
-                if board.has_targets() && !poll_watched(store, user_home.as_deref(), &board, &mut cache, reads, true) {
+                if board.has_targets()
+                    && !poll_watched(store, user_home.as_deref(), &board, &mut cache, reads, true, None)
+                {
                     return;
                 }
                 if !board.has_targets() {
@@ -298,17 +329,28 @@ fn run_worker(
                     return;
                 }
             }
+            Some(AttentionJob::PollNow {
+                generation,
+                confirm_seq,
+            }) => {
+                if let Some(board) = &watched
+                    && board.generation == generation
+                    && board.has_targets()
+                    && !poll_watched(
+                        store,
+                        user_home.as_deref(),
+                        board,
+                        &mut cache,
+                        reads,
+                        true,
+                        Some(confirm_seq),
+                    )
+                {
+                    return;
+                }
+            }
             Some(AttentionJob::Forget(local_id)) => {
-                cache.ledgers.remove(&local_id);
-                cache.git_facts.remove(&local_id);
-                cache.session_ids.retain(|(id, _)| id != &local_id);
-                if let Some(board) = &mut watched {
-                    board.panels.retain(|panel| panel.local_id != local_id);
-                    board.git_targets.retain(|target| target.local_id != local_id);
-                }
-                if let Err(error) = store.forget(&local_id) {
-                    tracing::debug!(%error, "the work record of a closed panel stays");
-                }
+                handle_forget(store, &local_id, &mut cache, &mut watched);
             }
             Some(AttentionJob::ResetCache) => {
                 cache = WorkerCache::default();
@@ -317,7 +359,7 @@ fn run_worker(
             None => {
                 if let Some(board) = &watched
                     && board.has_targets()
-                    && !poll_watched(store, user_home.as_deref(), board, &mut cache, reads, false)
+                    && !poll_watched(store, user_home.as_deref(), board, &mut cache, reads, false, None)
                 {
                     return;
                 }

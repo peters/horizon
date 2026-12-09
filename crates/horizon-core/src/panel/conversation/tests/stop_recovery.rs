@@ -528,3 +528,97 @@ fn forged_input_field_never_emits_non_ctrl_u_bytes_or_arbitrary_restored_text() 
         "clear bytes must contain only Ctrl-U (0x15)"
     );
 }
+
+#[test]
+fn claude_stop_before_reply_recovery_and_attention_reconcile_do_not_fight() {
+    use super::{feed_lines, make_mirror_terminal, wait_until};
+    use crate::agent_work::{HookEvent, TurnLedger};
+    use crate::attention::{Attention, AttentionBoard, TerminalStateObservation};
+    use crate::panel::conversation::{ConversationSource, ConversationWorker, derive_agent_state};
+    use crate::panel::{PanelId, PanelKind};
+
+    let path = conversation_fixtures_root()
+        .join("terminal")
+        .join("claude-stop-a-before-reply.txt");
+    let raw = fs::read_to_string(&path).unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()));
+    let decoded = raw.replace("\\x1b", "\x1b").replace("\\x20", " ");
+    let raw_lines: Vec<&str> = decoded.split('\n').collect();
+
+    let terminal = make_mirror_terminal(50, 200, 1_024);
+    feed_lines(&terminal, &raw_lines);
+
+    let worker = ConversationWorker::new();
+    let mut source = ConversationSource::new(PanelId(1), PanelKind::Claude);
+    let t0 = Instant::now();
+    source.update_at(&terminal, &worker, true, true, t0);
+    wait_until(
+        || {
+            let _ = source.poll();
+            source.is_settled(&terminal)
+        },
+        "worker must settle claude-stop-a-before-reply snapshot",
+    );
+
+    let expected_prompt = "Write a 50-line essay about coastal kelp forests.";
+    assert_eq!(
+        source.input_field(),
+        &AgentInputField::NonEmpty {
+            text: expected_prompt.to_owned(),
+            line_count: 1,
+        }
+    );
+    assert_eq!(source.interrupt_marker(), None);
+    let doc = source.current().expect("conversation document built");
+    let panel_state = derive_agent_state(Some(&doc), true, source.is_alternate_screen());
+    assert_eq!(panel_state, PanelAgentState::WaitingForInput);
+
+    // Stop recovery sees the restored prompt and begins bounded Ctrl-U clearing.
+    let mut recovery = StopPromptRecovery::new();
+    recovery.note_composer_submit(expected_prompt.to_owned(), None);
+    recovery.note_interrupt_in_state(PanelAgentState::Working, t0);
+    assert_eq!(
+        recovery.observe(t0 + Duration::from_millis(50), source.input_field()),
+        StopRecoveryStep::RestoreAndClear {
+            restored_text: expected_prompt.to_owned(),
+            restored_draft: None,
+            clear_bytes: vec![STOP_CLEAR_BYTE; 2],
+        }
+    );
+    assert!(recovery.is_clearing());
+
+    // Attention reconciliation sees no interrupt marker, so it keeps Working
+    // without requesting a fresh-ledger clear or fighting Stop recovery.
+    let mut board = AttentionBoard::default();
+    let mut ledger = TurnLedger::default();
+    ledger.apply(
+        &HookEvent {
+            session_id: "s1".into(),
+            prompt_id: Some("p1".into()),
+            hook_event_name: "UserPromptSubmit".into(),
+            ..HookEvent::default()
+        },
+        100,
+    );
+    assert!(board.observe_ledger("claude", &ledger, 100));
+    assert_eq!(board.state("claude"), Attention::Working);
+
+    let observation = TerminalStateObservation {
+        panel_state,
+        settled: source.is_settled(&terminal),
+        terminal_working: false,
+        title_working: false,
+        interrupt_marker: source.interrupt_marker(),
+    };
+    assert!(!board.reconcile_terminal_state("claude", observation, 200));
+    assert_eq!(board.begin_fresh_ledger_read(), None);
+    assert_eq!(board.state("claude"), Attention::Working);
+
+    // Once clearing finishes, recovery completes while attention still holds Working.
+    assert_eq!(
+        recovery.observe(t0 + Duration::from_millis(90), &AgentInputField::Empty),
+        StopRecoveryStep::Completed
+    );
+    assert!(!recovery.is_active());
+    assert!(!board.reconcile_terminal_state("claude", observation, 250));
+    assert_eq!(board.state("claude"), Attention::Working);
+}

@@ -54,7 +54,7 @@ pub(super) fn is_block_drawing_char(ch: char) -> bool {
     ('\u{2580}'..='\u{259F}').contains(&ch)
 }
 
-pub(super) fn is_muted_fg(color: TerminalColor, attrs: CellAttributes) -> bool {
+pub(crate) fn is_muted_fg(color: TerminalColor, attrs: CellAttributes) -> bool {
     if attrs.contains(CellAttributes::DIM) {
         return true;
     }
@@ -65,13 +65,13 @@ pub(super) fn is_muted_fg(color: TerminalColor, attrs: CellAttributes) -> bool {
     }
 }
 
-pub(super) fn run_at_byte(line: &TerminalLine, byte_offset: usize) -> Option<&StyleRun> {
+pub(crate) fn run_at_byte(line: &TerminalLine, byte_offset: usize) -> Option<&StyleRun> {
     line.runs
         .iter()
         .find(|run| byte_offset >= run.start && byte_offset < run.end)
 }
 
-pub(super) fn all_visible_runs_match(
+pub(crate) fn all_visible_runs_match(
     line: &TerminalLine,
     start: usize,
     end: usize,
