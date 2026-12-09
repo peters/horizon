@@ -83,7 +83,24 @@ Remote Hosts overlay adds and removes machines and that the sidebar
    today's cost. The `gpu-box` row shows `Build release · NVIDIA A40`,
    `24m · $0.24`, and a muted outline status dot.
 
-3. Call `machine` with `operation: "set"`, `name: "gpu-box"`, loopback `host`,
+3. Call `machine` with `operation: "set"` for `cpu-box` with the loopback
+   `host`, `task: "Unpriced run"`, and no `price_per_hour`.
+
+   Result: The tool returns `ok: true` and stamps `started_at_millis` on
+   `cpu-box`. The **MACHINES** header shows `MACHINES · 2` and the cost
+   `$0.59/h + ? · $0.24 + ? today`. The `cpu-box` row shows no cost.
+
+4. Put the mouse pointer on the **MACHINES** header row.
+
+   Result: The tooltip shows `Hide machines` and
+   `1 running machine has no price`.
+
+5. Call `machine` with `operation: "remove"` and `name: "cpu-box"`.
+
+   Result: The header shows `MACHINES · 1` and `$0.59/h · $0.24 today`
+   with no `+ ?`. The tooltip shows only `Hide machines`.
+
+6. Call `machine` with `operation: "set"`, `name: "gpu-box"`, loopback `host`,
    `folder: "/tmp"`, `price_per_hour: ""`, `task: ""`, and
    `started_at_millis: 0`.
 
@@ -178,7 +195,8 @@ Remote Hosts overlay adds and removes machines and that the sidebar
 ## 7. Pass criteria
 
 - 6.1 shows **MACHINES** live in the sidebar with live uptime, accrued cost,
-  and task text, keeps omitted fields on a partial `set` call, and clears
+  and task text, adds `+ ?` and a tooltip count for a running machine that has
+  no price, keeps omitted fields on a partial `set` call, and clears
   `price_per_hour`, `task`, and `started_at_millis` when set to `""` or `0`.
 - 6.2 opens a live SSH `tmux` panel, focuses the same panel on a repeat `open`
   call, and opens a new panel in `/var/tmp` when `folder` is set while

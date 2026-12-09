@@ -163,6 +163,11 @@ pub fn format_idle_millis(elapsed_millis: i64) -> String {
     format!("Idle {days} d")
 }
 
+/// Footer cost term for machines whose price is unknown.
+const UNKNOWN_COST: &str = "?";
+/// Footer hourly label when no running machine has a price.
+const UNKNOWN_HOURLY_RATE: &str = "?/h";
+
 /// Input describing one machine's pricing and start time for footer cost totals.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MachineCostInput<'a> {
@@ -181,9 +186,14 @@ pub struct CurrencyCostGroup {
 
 /// Aggregated hourly rates and today's accrued costs across machines with a
 /// parsable hourly rate, grouped by currency prefix.
+///
+/// `unpriced_count` counts running machines (with `started_at_millis`) that
+/// have no `price_per_hour`: their cost is unknown, so the totals are only a
+/// lower bound when it is above zero.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MachinesCostSummary {
     pub groups: Vec<CurrencyCostGroup>,
+    pub unpriced_count: usize,
 }
 
 impl MachinesCostSummary {
@@ -195,16 +205,17 @@ impl MachinesCostSummary {
 
     /// Format the summary for the sidebar Machines footer header, such as
     /// `"$0.78/h · $1.77 today"`, `"$0.69/h + €0.42/h · $1.50 + €0.80 today"`,
-    /// or `"$0.78/h"`.
+    /// or `"$0.78/h"`. Unpriced running machines add an unknown term: the
+    /// label becomes `"$0.24/h + ? · $0.80 + ? today"`, or `"?/h"` when no
+    /// machine has a price.
     #[must_use]
     pub fn format_label(&self) -> String {
-        let hourly = self
+        let mut hourly_parts: Vec<String> = self
             .groups
             .iter()
             .map(|group| format!("{}{:.2}/h", group.currency_prefix, group.hourly_rate))
-            .collect::<Vec<_>>()
-            .join(" + ");
-        let today_parts: Vec<String> = self
+            .collect();
+        let mut today_parts: Vec<String> = self
             .groups
             .iter()
             .filter_map(|group| {
@@ -213,10 +224,33 @@ impl MachinesCostSummary {
                     .map(|today| format!("{}{:.2}", group.currency_prefix, today))
             })
             .collect();
+        if self.unpriced_count > 0 {
+            if hourly_parts.is_empty() {
+                hourly_parts.push(UNKNOWN_HOURLY_RATE.to_owned());
+            } else {
+                hourly_parts.push(UNKNOWN_COST.to_owned());
+            }
+            if !today_parts.is_empty() {
+                today_parts.push(UNKNOWN_COST.to_owned());
+            }
+        }
+        let hourly = hourly_parts.join(" + ");
         if today_parts.is_empty() {
             hourly
         } else {
             format!("{hourly} \u{00b7} {} today", today_parts.join(" + "))
+        }
+    }
+
+    /// Hover text that names the unpriced machines, such as
+    /// `"2 running machines have no price"`, or `None` when every running
+    /// machine has a price.
+    #[must_use]
+    pub fn unpriced_note(&self) -> Option<String> {
+        match self.unpriced_count {
+            0 => None,
+            1 => Some("1 running machine has no price".to_owned()),
+            count => Some(format!("{count} running machines have no price")),
         }
     }
 }
@@ -225,6 +259,9 @@ impl MachinesCostSummary {
 /// hourly rate, grouped by currency prefix.
 ///
 /// Only machines with a parsable `price_per_hour` contribute to `hourly_rate`.
+/// A machine with `started_at_millis` and no `price_per_hour` counts in
+/// `unpriced_count`; an unparsable price (such as `"free"`) is a deliberate
+/// label and does not count.
 /// Only priced machines with a `started_at_millis` contribute to `today_cost`,
 /// accruing from `started_at_millis.max(midnight_millis)` up to `now_millis`.
 /// An empty currency prefix joins the sole non-empty prefix when exactly one
@@ -237,8 +274,12 @@ pub fn summarize_machines_cost(
     midnight_millis: i64,
 ) -> Option<MachinesCostSummary> {
     let mut parsed: Vec<(&str, f64, Option<f64>)> = Vec::new();
+    let mut unpriced_count = 0;
     for machine in machines {
-        let Some(price) = machine.price_per_hour else {
+        let Some(price) = machine.price_per_hour.filter(|price| !price.trim().is_empty()) else {
+            if machine.started_at_millis.is_some() {
+                unpriced_count += 1;
+            }
             continue;
         };
         let Some((prefix, rate)) = parse_hourly_rate(price) else {
@@ -252,7 +293,7 @@ pub fn summarize_machines_cost(
         parsed.push((prefix, rate, today));
     }
 
-    if parsed.is_empty() {
+    if parsed.is_empty() && unpriced_count == 0 {
         return None;
     }
 
@@ -293,7 +334,7 @@ pub fn summarize_machines_cost(
             .then_with(|| a.currency_prefix.cmp(&b.currency_prefix))
     });
 
-    Some(MachinesCostSummary { groups })
+    Some(MachinesCostSummary { groups, unpriced_count })
 }
 
 /// Unix epoch milliseconds of local midnight (`00:00:00` local time) for the
