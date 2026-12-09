@@ -938,6 +938,122 @@ fn negative_person_message_matching_multi_question_header_is_kept() {
 }
 
 #[test]
+fn real_codex_model_and_effort_pickers_classify_as_agent_overlay_without_leaking() {
+    for (fixture, expected_title) in [
+        ("codex-model-picker-open.txt", "Select Model and Effort"),
+        ("codex-effort-picker-open.txt", "Select Reasoning Level for GPT-6-Luna"),
+    ] {
+        let doc = build_from_terminal_fixture(AgentKind::Codex, fixture);
+        let prompt = doc
+            .permission_prompt
+            .as_ref()
+            .unwrap_or_else(|| panic!("{fixture} must produce an AgentOverlay prompt"));
+        assert_eq!(prompt.kind, PermissionPromptKind::AgentOverlay, "{fixture}");
+        assert_eq!(prompt.title, expected_title, "{fixture}");
+        assert!(
+            prompt.options.is_empty(),
+            "{fixture} overlay must have no clickable options"
+        );
+        assert!(prompt.code.is_none(), "{fixture} overlay must have no raw code box");
+
+        let all_text: String = doc
+            .blocks
+            .iter()
+            .map(|b| collect_block_text(&b.body))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !all_text.contains(expected_title),
+            "{fixture} title must not leak into prose: {all_text}"
+        );
+        assert!(
+            !all_text.contains("esc back"),
+            "{fixture} key legend must not leak into prose: {all_text}"
+        );
+    }
+
+    // Negative test: numbered list plus prose mentioning `enter select · esc back`
+    // inside a normal idle Codex answer must stay prose and must not open an overlay.
+    let negative_screen = "\
+› Explain keyboard shortcuts for pickers.
+
+• Common picker shortcuts include:
+  1. First item in a list
+  2. Second item in a list
+  The footer reads enter select · esc back when a picker is open.
+
+›
+  GPT-6.2-Sol default · /home/demo/tide-pool
+  ← for agents · ? for shortcuts";
+    let neg_doc = build_from_screen(AgentKind::Codex, negative_screen);
+    assert!(
+        neg_doc.permission_prompt.is_none(),
+        "ordinary idle prose mentioning picker footer must not trigger AgentOverlay"
+    );
+    let neg_text: String = neg_doc
+        .blocks
+        .iter()
+        .map(|b| collect_block_text(&b.body))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        neg_text.contains("enter select · esc back"),
+        "ordinary prose mentioning picker footer must be kept: {neg_text}"
+    );
+
+    // Negative test: an agent reply ending with a bullet heading, a cursor-marked
+    // numbered list, and a prose line mentioning `enter` and `esc back` (or even
+    // quoting `enter select · esc back`) must stay prose and not open an overlay.
+    let trailing_prose_screen = "\
+› Show how a picker list looks.
+
+• Example picker layout:
+› 1. First option
+  2. Second option
+  Press enter to select and esc back to return to the previous list.";
+    let trailing_prose_doc = build_from_screen(AgentKind::Codex, trailing_prose_screen);
+    assert_ne!(
+        trailing_prose_doc.permission_prompt.as_ref().map(|p| p.kind),
+        Some(PermissionPromptKind::AgentOverlay),
+        "agent prose ending with a numbered list and enter/esc-back sentence must not open an AgentOverlay"
+    );
+    let trailing_prose_text: String = trailing_prose_doc
+        .blocks
+        .iter()
+        .map(|b| collect_block_text(&b.body))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        trailing_prose_text.contains("Press enter to select and esc back"),
+        "trailing picker-like prose must be kept: {trailing_prose_text}"
+    );
+
+    let quoted_footer_screen = "\
+› Quote the picker footer.
+
+• Example picker layout:
+› 1. First option
+  2. Second option
+  enter select · esc back";
+    let quoted_footer_doc = build_from_screen(AgentKind::Codex, quoted_footer_screen);
+    assert_ne!(
+        quoted_footer_doc.permission_prompt.as_ref().map(|p| p.kind),
+        Some(PermissionPromptKind::AgentOverlay),
+        "agent reply with bullet heading and quoted picker footer must not open an AgentOverlay"
+    );
+    let quoted_footer_text: String = quoted_footer_doc
+        .blocks
+        .iter()
+        .map(|b| collect_block_text(&b.body))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        quoted_footer_text.contains("enter select · esc back"),
+        "quoted picker footer in agent prose must be kept: {quoted_footer_text}"
+    );
+}
+
+#[test]
 fn real_claude_plan_approval_parses_as_plan_markdown_with_real_options() {
     let doc = build_from_terminal_fixture(AgentKind::Claude, "claude-perm-plan-approval.txt");
     let prompt = doc.permission_prompt.as_ref().expect("plan approval prompt must parse");
@@ -1359,4 +1475,93 @@ fn negative_multi_question_header_keeps_prose_and_lines_above_border() {
     let raw_prompt = multi_q.prompt.as_deref().expect("fallback prompt");
     assert!(raw_prompt.contains("Zone"));
     assert!(raw_prompt.contains("Gear"));
+}
+
+#[test]
+fn real_codex_permission_separates_environment_and_reason_from_command() {
+    let doc = build_from_terminal_fixture(AgentKind::Codex, "codex-perm-command-open.txt");
+    let prompt = doc
+        .permission_prompt
+        .as_ref()
+        .expect("codex permission prompt must be parsed");
+    assert_eq!(prompt.kind, PermissionPromptKind::Command);
+    assert_eq!(prompt.title, "Would you like to run the following command?");
+    assert_eq!(prompt.environment.as_deref(), Some("local"));
+    assert_eq!(
+        prompt.description.as_deref(),
+        Some("Do you want to allow writing scratch.txt with the requested text? The current workspace is read-only.")
+    );
+    let code = prompt.code.as_ref().expect("command code box");
+    assert_eq!(code.text, "echo \"low tide\" > scratch.txt");
+    assert!(!code.text.contains("Environment:"));
+    assert!(!code.text.contains("Reason:"));
+    assert_eq!(prompt.options.len(), 3);
+
+    // The in-progress `• Running echo "low tide" > scratch.txt` above the prompt
+    // must be parsed as a ToolRun row rather than leaked agent prose.
+    let tool_names: Vec<&str> = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::ToolRun(calls) => Some(calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(
+        tool_names.contains(&"Running"),
+        "real Codex `• Running ...` must be parsed as a tool row: {tool_names:?}"
+    );
+
+    // Negative test: a command that itself prints `Environment: local` or `Reason: ...`
+    // must stay verbatim inside the command box.
+    let literal_cmd_screen = "\
+› Print labels.
+• I will print both labels.
+  Would you like to run the following command?
+
+  $ printf 'Environment: local\\nReason: test\\n'
+
+› 1. Yes, proceed (y)
+  2. No, and tell Codex what to do differently (esc)
+
+  Press enter to confirm or esc to cancel";
+    let literal_doc = build_from_screen(AgentKind::Codex, literal_cmd_screen);
+    let literal_prompt = literal_doc.permission_prompt.as_ref().expect("literal command prompt");
+    assert_eq!(literal_prompt.environment, None);
+    assert_eq!(literal_prompt.description, None);
+    assert_eq!(
+        literal_prompt.code.as_ref().map(|c| c.text.as_str()),
+        Some("printf 'Environment: local\\nReason: test\\n'")
+    );
+
+    // Negative test: an Edit permission prompt whose diff starts with unchanged
+    // YAML/config context lines `Environment:` and `Reason:` (no `$ ` command line)
+    // must keep those lines verbatim inside the diff box.
+    let yaml_edit_screen = "\
+› Update the sync timeout.
+• Updating config.yaml.
+
+  Would you like to make the following edits?
+
+  Environment: production
+  Reason: nightly-sync
+  -timeout: 10
+  +timeout: 30
+
+› 1. Yes, proceed
+  2. No, and tell Codex what to do differently
+
+  Press enter to confirm or esc to cancel";
+    let yaml_doc = build_from_screen(AgentKind::Codex, yaml_edit_screen);
+    let yaml_prompt = yaml_doc.permission_prompt.as_ref().expect("yaml edit prompt");
+    assert_eq!(yaml_prompt.kind, PermissionPromptKind::Edit);
+    assert_eq!(yaml_prompt.environment, None);
+    assert_eq!(yaml_prompt.description, None);
+    let yaml_code = yaml_prompt.code.as_ref().expect("yaml diff code");
+    assert!(
+        yaml_code.text.contains("Environment: production") && yaml_code.text.contains("Reason: nightly-sync"),
+        "unchanged diff context lines starting with Environment:/Reason: must stay in the diff: {:?}",
+        yaml_code.text
+    );
 }

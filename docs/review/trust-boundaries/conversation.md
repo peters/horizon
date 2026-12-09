@@ -389,48 +389,53 @@ until validated.
   permission-card answers emit only the fixed bytes permitted by that state and
   card form.
 - **Permission prompt display and unknown-prompt safety net.** Terminal text
-  inside a permission prompt (command, agent description, diff, structured
-  fields, plan Markdown, path, title, option labels) is untrusted input.
-  `PermissionPrompt` enforces fixed limits (`MAX_TEXT_BYTES`,
+  inside a permission prompt (command, environment, agent description, diff,
+  structured fields, plan Markdown, path, title, option labels) is untrusted
+  input. `PermissionPrompt` enforces fixed limits (`MAX_TEXT_BYTES`,
   `MAX_PERMISSION_CODE_LINES`, `MAX_PERMISSION_FIELDS`,
   `MAX_PERMISSION_OPTIONS`, `MAX_PERMISSION_KEY_BYTES`,
-  `MAX_PERMISSION_SEND_BYTES`) and never silently elides the middle of a
-  command or diff: when content exceeds a limit, `truncated` is set to `true`
-  and the UI displays a truncation warning with an **Open terminal view**
-  button. The command code block shows only the exact command with all line
-  breaks intact; outer column-0 dashed separator rules (`╌`, `┄`, `┈`)
-  bracketing a command, diff, tool payload, or plan are dropped while interior
-  lines stay verbatim, right-aligned header key hints (a key prefix such as
-  `ctrl+`, `ctrl-`, `shift+tab`, `esc`, `tab`, or `enter` with ` to ` separated
-  by at least 4 spaces) are stripped from line 0 of prompt headers only (never
-  from commands, edit filenames, or field values), structured `url` and
-  `prompt` fields are extracted only from the proved `Fetch`/`WebFetch` form
-  (header, fetch question, paired column-0 dashed rules, and base-column
-  `url:`/`prompt:` lines with `url` present) while other tool payloads stay
-  verbatim in a monospace code box, and `PermissionPromptKind::Plan` is
-  classified only from the proved plan-approval form structure (recorded header
-  lines, paired column-0 dashed rules, question line, and plan-approval option
-  labels, or the empty-body `Ready to code?` form with plan-approval options)
-  so words inside a command, description, or diff can never turn a command card
-  into Markdown prose; proved plan bodies pass through
+  `MAX_PERMISSION_SEND_BYTES`) on every field including `environment` and never
+  silently elides the middle of a command or diff: when content exceeds a limit,
+  `truncated` is set to `true` and the UI displays a truncation warning with an
+  **Open terminal view** button. The command code block shows only the exact
+  command with all line breaks intact; outer column-0 dashed separator rules
+  (`╌`, `┄`, `┈`) bracketing a command, diff, tool payload, or plan are dropped
+  while interior lines stay verbatim, right-aligned header key hints (a key
+  prefix such as `ctrl+`, `ctrl-`, `shift+tab`, `esc`, `tab`, or `enter` with
+  ` to ` separated by at least 4 spaces) are stripped from line 0 of prompt
+  headers only (never from commands, edit filenames, or field values),
+  structured `url` and `prompt` fields are extracted only from the proved
+  `Fetch`/`WebFetch` form (header, fetch question, paired column-0 dashed rules,
+  and base-column `url:`/`prompt:` lines with `url` present) while other tool
+  payloads stay verbatim in a monospace code box, `PermissionPromptKind::Plan`
+  is classified only from the proved plan-approval form structure (recorded
+  header lines, paired column-0 dashed rules, question line, and plan-approval
+  option labels, or the empty-body `Ready to code?` form with plan-approval
+  options) so words inside a command, description, or diff can never turn a
+  command card into Markdown prose (proved plan bodies pass through
   `escape_untrusted_display_text` and `horizon_conversation::markdown::to_nodes`
-  before rendering as wrapped Markdown prose. Any agent-supplied description
-  (whether above the opening dashed rule or in `DIM`/`Ansi(8 | 240..=250)`
-  style below the command) is separated into `PermissionPrompt::description`
-  and rendered outside the code block in proportional prose style labelled as
-  `Agent description:` so a command-like description can never read as part of
-  the command. Before painting any permission prompt text,
-  `escape_untrusted_display_text` renders C0, DEL, C1, bidi override/isolate,
-  and invisible format characters as visible escapes (`\xNN` or `\u{NNNN}`) so
-  hidden characters cannot disguise a command, field, plan, or path. Option
-  lists and key hints of a prompt or question never become a user turn or agent
-  prose while open or in scrollback after an answer. Unmodeled multi-question
-  `Ask  <tab1>  <tab2>  Submit` forms (requiring two spaces after `Ask`, two
-  spaces before `Submit`, at least two multi-space-separated tab labels, a
-  tab-switch footer, and never crossing a horizontal form border) map to
-  `QuestionCardForm::Fallback` with zero header leak and offer **Open terminal
-  view**. Interactive agent overlays and
-  pickers (such as `/model`, expanded `More models`, and `/status`) map to
+  before rendering as wrapped Markdown prose), leading Codex `Environment:` and
+  `Reason:` metadata lines above `$ ` are separated into
+  `PermissionPrompt::environment` (rendered as a quiet metadata field) and
+  `PermissionPrompt::description` (stopping at `$ ` so literal `Environment:` or
+  `Reason:` text inside a command stays verbatim), and any agent-supplied
+  description (whether above the opening dashed rule, from `Reason:`, or in
+  `DIM`/`Ansi(8 | 240..=250)` style below the command) is separated into
+  `PermissionPrompt::description` and rendered outside the code block in
+  proportional prose style labelled as `Agent description:` so a command-like
+  description can never read as part of the command. Before painting any
+  permission prompt text, `escape_untrusted_display_text` renders C0, DEL, C1,
+  bidi override/isolate, and invisible format characters as visible escapes
+  (`\xNN` or `\u{NNNN}`) so hidden characters cannot disguise a command, field,
+  plan, or path. Option lists and key hints of a prompt or question never become
+  a user turn or agent prose while open or in scrollback after an answer.
+  Unmodeled multi-question `Ask  <tab1>  <tab2>  Submit` forms (requiring two
+  spaces after `Ask`, two spaces before `Submit`, at least two
+  multi-space-separated tab labels, a tab-switch footer, and never crossing a
+  horizontal form border) map to `QuestionCardForm::Fallback` with zero header
+  leak and offer **Open terminal view**. Interactive agent overlays and pickers
+  (such as Claude Code `/model`, expanded `More models`, and `/status`, and
+  Codex `/model` `Select Model and Effort` and `Select Reasoning Level`) map to
   `PermissionPromptKind::AgentOverlay` (`PanelAgentState::OverlayOpen`), which
   trims the overlay lines out of the conversation body, refuses free text,
   digits, Enter, slash popup, model control, and away composer submits, allows

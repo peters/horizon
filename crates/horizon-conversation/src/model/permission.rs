@@ -79,6 +79,10 @@ pub struct PermissionPrompt {
     /// Optional target summary (tool name, file path, or subtitle).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// Optional execution environment label shown as a quiet metadata field
+    /// outside the command block (for example `"local"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
     /// Optional agent-supplied description shown outside the command block in prose style.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,

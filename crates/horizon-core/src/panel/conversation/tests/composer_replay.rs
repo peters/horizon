@@ -904,3 +904,69 @@ fn real_claude_ask_question_and_overlays_replay_safely_through_total_write_rule(
         );
     }
 }
+
+#[test]
+fn real_codex_streaming_busy_and_pickers_replay_safely_through_total_write_rule() {
+    let busy_raw = read_fixture_text("codex-streaming-busy.txt");
+    let busy_doc = parse_screen(AgentKind::Codex, &busy_raw);
+    let busy_state = derive_agent_state(Some(&busy_doc), true, false);
+    assert_eq!(
+        busy_state,
+        PanelAgentState::Working,
+        "streaming Codex fixture must derive Working state for composer Stop button"
+    );
+    assert_eq!(
+        plan_composer_action(&ComposerAction::Interrupt, AgentKind::Codex, busy_state, true),
+        ComposerWriteOutcome::Write(TerminalWritePlan {
+            initial: b"\x1b".to_vec(),
+            follow_up: None,
+        }),
+        "Stop on streaming Codex must emit Esc (matching `esc to interrupt`)"
+    );
+    assert_eq!(
+        plan_composer_action(
+            &ComposerAction::Submit {
+                text: "next prompt".to_owned(),
+                attachments: Vec::new(),
+            },
+            AgentKind::Codex,
+            busy_state,
+            true,
+        ),
+        ComposerWriteOutcome::Refused(ComposerError::AgentBusy)
+    );
+
+    for fixture in ["codex-model-picker-open.txt", "codex-effort-picker-open.txt"] {
+        let raw = read_fixture_text(fixture);
+        let doc = parse_screen(AgentKind::Codex, &raw);
+        let state = derive_agent_state(Some(&doc), true, false);
+        assert_eq!(state, PanelAgentState::OverlayOpen, "{fixture} must derive OverlayOpen");
+        assert!(!state.accepts_free_text());
+        assert!(!state.allows_slash_popup());
+        assert!(!state.allows_model_control());
+        assert_eq!(
+            plan_composer_action(
+                &ComposerAction::Submit {
+                    text: "hello".to_owned(),
+                    attachments: Vec::new(),
+                },
+                AgentKind::Codex,
+                state,
+                true,
+            ),
+            ComposerWriteOutcome::Refused(ComposerError::OverlayRequiresTerminal)
+        );
+        assert_eq!(
+            plan_composer_action(
+                &ComposerAction::ForwardKey(ForwardedKey::Esc),
+                AgentKind::Codex,
+                state,
+                true,
+            ),
+            ComposerWriteOutcome::Write(TerminalWritePlan {
+                initial: b"\x1b".to_vec(),
+                follow_up: None,
+            })
+        );
+    }
+}

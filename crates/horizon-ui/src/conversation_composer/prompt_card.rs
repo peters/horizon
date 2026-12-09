@@ -69,6 +69,10 @@ pub(super) fn show_permission_card(
             return;
         }
 
+        if let Some(environment) = prompt.environment.as_deref().filter(|e| !e.trim().is_empty()) {
+            show_prompt_environment(ui, environment);
+        }
+
         if prompt.fields.is_empty() {
             if let Some(code) = &prompt.code {
                 if prompt.kind == PermissionPromptKind::Plan {
@@ -302,6 +306,22 @@ fn show_prompt_fields(ui: &mut Ui, fields: &[PermissionPromptField]) {
             ui.label(job);
         }
     });
+}
+
+fn show_prompt_environment(ui: &mut Ui, environment: &str) {
+    let safe_env = escape_untrusted_display_text(environment);
+    let mut job = LayoutJob::default();
+    job.append(
+        "Environment: ",
+        0.0,
+        typeface::format(&FontId::proportional(11.5), theme::FG_DIM(), Weight::Regular),
+    );
+    job.append(
+        &safe_env,
+        0.0,
+        typeface::format(&FontId::proportional(11.5), theme::FG_SOFT(), Weight::Medium),
+    );
+    ui.label(job);
 }
 
 fn show_prompt_description(ui: &mut Ui, description: &str) {

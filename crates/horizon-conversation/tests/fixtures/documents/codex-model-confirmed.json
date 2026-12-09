@@ -1,0 +1,464 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 8,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with markdown only (no tools): a sentence with bold, italics, inline_code, and https://example.com/tides; a 2-item bullet list; a 2-item numbered list; a 2-column markdown table of 2 tide-pool animals; and a fenced python code block with a 4-line function.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 13,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide pool",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " is ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "shallow",
+                "style": 2,
+                "link": null
+              },
+              {
+                "text": " at low tide, and ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "water_depth",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " tracks its depth (",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide guide",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": " (",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "https://example.com/tides",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": ")).",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Look for barnacles on exposed rocks.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Watch for hermit crabs under ledges.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Check when the tide will be lowest.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Observe animals from a stable spot.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Animal",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Where to look",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "Sea anemone",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Rocky crevices",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Hermit crab",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Shallow pools",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "def count_animals(sightings):\n    \"\"\"Return the total number of animals observed.\"\"\"\n    total = sum(sightings.values())\n    return total",
+              "tokens": [
+                {
+                  "range": {
+                    "start": 0,
+                    "end": 4
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 4,
+                    "end": 17
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 17,
+                    "end": 18
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 18,
+                    "end": 27
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 27,
+                    "end": 29
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 30,
+                    "end": 84
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 85,
+                    "end": 95
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 95,
+                    "end": 96
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 96,
+                    "end": 97
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 97,
+                    "end": 100
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 100,
+                    "end": 101
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 101,
+                    "end": 110
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 110,
+                    "end": 111
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 111,
+                    "end": 117
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 117,
+                    "end": 120
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 121,
+                    "end": 137
+                  },
+                  "class": "Keyword"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 35,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Read README.md and run ls -la in this directory, then summarize in one sentence.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 38,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "I’ll read the README and list the directory, then summarize both in one sentence.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 40,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Explored",
+            "argument": "",
+            "preview": [
+              "Read README.md (exit 1)",
+              "List ls -la (exit 1)"
+            ]
+          },
+          {
+            "name": "Ran",
+            "argument": "ls -la && cat README.md",
+            "preview": [
+              "total 12",
+              "drwxr-xr-x 3 demo demo  89 Dec  9 00:58 .",
+              "drwxr-xr-x 3 demo demo  23 Dec  9 00:58 ..",
+              "+12 lines (^t to view transcript)"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 50,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Tide Pool is a small synthetic fixture for verifying Horizon’s conversation view, with a ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "README.md",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " describing three intertidal zones alongside ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "notes.txt",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "sample.png",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", and ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "src/",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ".",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 55,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Model changed to gpt-6-luna medium",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

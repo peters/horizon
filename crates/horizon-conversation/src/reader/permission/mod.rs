@@ -15,8 +15,9 @@ use crate::reader::common::{STATUS_GLYPHS, is_border, is_hint_line, trim_spaces}
 use crate::reader::input::{ReaderLimits, TerminalLine, clamp_utf8};
 
 use body::{
-    build_bounded_code, extract_command_target_and_description, extract_edit_target_and_diff, extract_plan_markdown,
-    extract_tool_target_description_and_payload, is_dashed_rule, strip_outer_dashed_rules, trim_outer_blank_lines,
+    build_bounded_code, extract_codex_permission_metadata, extract_command_target_and_description,
+    extract_edit_target_and_diff, extract_plan_markdown, extract_tool_target_description_and_payload, is_dashed_rule,
+    strip_outer_dashed_rules, trim_outer_blank_lines,
 };
 
 const TAIL_SCAN_LIMIT: usize = 80;
@@ -63,6 +64,9 @@ pub(crate) fn extract_trailing_permission(
             }
         }
         AgentKind::Codex => {
+            if let Some((rel_start, overlay)) = parse_codex_agent_overlay(tail) {
+                return Some((tail_start + rel_start, overlay));
+            }
             if let Some((rel_start, prompt)) = parse_codex_permission(tail) {
                 return Some((tail_start + rel_start, prompt));
             }
@@ -324,6 +328,7 @@ fn parse_claude_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPromp
             kind: PermissionPromptKind::AgentOverlay,
             title: clamp_text(&title),
             target: None,
+            environment: None,
             description: None,
             fields: Vec::new(),
             code: None,
@@ -422,6 +427,7 @@ fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Optio
             kind,
             title: clamp_text(title_text),
             target: target.map(|t| clamp_text(&t)),
+            environment: None,
             description: description.map(|d| clamp_text(&d)),
             fields,
             code,
@@ -552,6 +558,83 @@ fn has_claude_plan_options(options: &[NumberedOption]) -> bool {
     })
 }
 
+fn parse_codex_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPrompt)> {
+    let last_idx = tail.iter().rposition(|l| !l.trim().is_empty() && !is_border(l))?;
+    let last_trimmed = trim_spaces(&tail[last_idx]);
+    if ["• ", "● ", "› ", "❯ ", "└", "⎿"]
+        .iter()
+        .any(|p| last_trimmed.starts_with(p))
+    {
+        return None;
+    }
+    let last_lower = last_trimmed.to_lowercase();
+
+    // Recorded Codex picker footers (`codex-model-picker-open.txt`, `codex-effort-picker-open.txt`):
+    //   `enter select · esc back`
+    //   `enter default · s session · esc back`
+    let is_overlay_footer = last_lower.starts_with("enter ")
+        && (last_lower.ends_with("· esc back") || last_lower.ends_with("· esc to close"))
+        && !last_lower.contains("press enter to confirm")
+        && !last_lower.contains("esc to cancel")
+        && last_lower.split('·').all(|seg| {
+            let s = trim_spaces(seg);
+            !s.is_empty() && !s.ends_with('.') && s.split_whitespace().count() <= 4
+        });
+    if !is_overlay_footer {
+        return None;
+    }
+
+    let options = collect_numbered_options(&tail[..last_idx], &['›', '❯']);
+    if options.len() < 2 || options.iter().filter(|o| o.cursor).count() != 1 {
+        return None;
+    }
+
+    let last_opt_idx = options.last()?.line_idx;
+    if tail[last_opt_idx + 1..last_idx]
+        .iter()
+        .any(|l| !trim_spaces(l).is_empty() && !is_border(l))
+    {
+        return None;
+    }
+
+    let first_opt_idx = options[0].line_idx;
+    let title_idx = tail[..first_opt_idx]
+        .iter()
+        .rposition(|l| !l.trim().is_empty() && !is_border(l))?;
+    let raw_title = trim_spaces(&tail[title_idx]);
+    if !tail[title_idx].starts_with("  ")
+        || ["• ", "● ", "› ", "❯ ", "└", "⎿"]
+            .iter()
+            .any(|p| raw_title.starts_with(p))
+    {
+        return None;
+    }
+    let title_lower = raw_title.to_lowercase();
+    if title_lower.ends_with('?')
+        || title_lower.ends_with(':')
+        || title_lower.ends_with('.')
+        || title_lower.contains("would you like to")
+        || title_lower.contains("approve")
+    {
+        return None;
+    }
+
+    Some((
+        title_idx,
+        PermissionPrompt {
+            kind: PermissionPromptKind::AgentOverlay,
+            title: clamp_text(raw_title),
+            target: None,
+            environment: None,
+            description: None,
+            fields: Vec::new(),
+            code: None,
+            options: Vec::new(),
+            default_option: None,
+        },
+    ))
+}
+
 fn parse_codex_permission(tail: &[String]) -> Option<(usize, PermissionPrompt)> {
     let options = collect_numbered_options(tail, &['›', '❯']);
     if options.len() < 2 {
@@ -590,11 +673,12 @@ fn parse_codex_permission(tail: &[String]) -> Option<(usize, PermissionPrompt)> 
         .filter(|l| !is_border(l))
         .collect();
     let trimmed_detail = trim_outer_blank_lines(&detail_lines);
+    let (environment, description, body_lines) = extract_codex_permission_metadata(&trimmed_detail);
 
     let (kind, language, code_lines) = if title_lower.contains("edit") || title_lower.contains("apply") {
-        (PermissionPromptKind::Edit, Some("diff"), trimmed_detail)
+        (PermissionPromptKind::Edit, Some("diff"), body_lines)
     } else {
-        let cleaned: Vec<String> = trimmed_detail
+        let cleaned: Vec<String> = body_lines
             .into_iter()
             .map(|line| {
                 let t = trim_spaces(&line);
@@ -613,7 +697,8 @@ fn parse_codex_permission(tail: &[String]) -> Option<(usize, PermissionPrompt)> 
             kind,
             title: clamp_text(title_text),
             target: Some("Codex".to_owned()),
-            description: None,
+            environment: environment.map(|e| clamp_text(&e)),
+            description: description.map(|d| clamp_text(&d)),
             fields: Vec::new(),
             code,
             options: prompt_options,
@@ -676,6 +761,7 @@ fn detect_unknown_prompt_tail(tail: &[String]) -> Option<(usize, PermissionPromp
             kind: PermissionPromptKind::Unknown,
             title: "Unrecognized prompt".to_owned(),
             target: None,
+            environment: None,
             description: None,
             fields: Vec::new(),
             code,

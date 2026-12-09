@@ -1,0 +1,83 @@
+
+
+  \x1b[38;2;99;168;248m>_ \x1b[1m\x1b[39mOpenAI Codex\x1b[0;2m (v0.174.0)\x1b[0m
+     \x1b[2m/home/demo/tide-pool\x1b[0m
+
+  \x1b[1m\x1b[38;2;243;139;168mTip:\x1b[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower cost.
+
+\x1b[48;2;53;56;64m
+\x1b[1;2m› \x1b[0m\x1b[48;2;53;56;64mReply with markdown only (no tools): a sentence with \x1b[1m\x1b[38;2;243;139;168mbold\x1b[0m\x1b[48;2;53;56;64m, \x1b[3m\x1b[38;2;243;139;168mitalics\x1b[0m\x1b[48;2;53;56;64m, \x1b[38;2;166;227;161minline_code\x1b[39m, and \x1b[4m\x1b[38;2;137;180;250m\x1b]8;;https://example.com/tides\x1b\https://example.com/tides\x1b[0m\x1b[48;2;53;56;64m\x1b]8;;\x1b\; a 2-item bullet
+  list; a 2-item numbered list; a 2-column markdown table of 2 tide-pool animals; and a fenced python code block with a 4-line
+  function.
+
+
+\x1b[2m\x1b[49m• \x1b[0mThe \x1b[1m\x1b[38;2;243;139;168mtide pool\x1b[0m is \x1b[3m\x1b[38;2;243;139;168mshallow\x1b[0m at low tide, and \x1b[38;2;166;227;161mwater_depth\x1b[39m tracks its depth (\x1b[4m\x1b[38;2;137;180;250m\x1b]8;;https://example.com/tides\x1b\tide guide\x1b[0m\x1b]8;;\x1b\ (\x1b[4m\x1b[38;2;137;180;250m\x1b]8;;https://example.com/tides\x1b\https://example.com/tides\x1b[0m\x1b]8;;\x1b\)).
+
+  \x1b[38;2;148;226;213m• \x1b[39mLook for barnacles on exposed rocks.
+  \x1b[38;2;148;226;213m• \x1b[39mWatch for hermit crabs under ledges.
+
+  \x1b[38;5;12m1. \x1b[39mCheck when the tide will be lowest.
+  \x1b[38;5;12m2. \x1b[39mObserve animals from a stable spot.
+
+\x1b[1m\x1b[38;2;249;226;175m   Animal         Where to look\x1b[0m
+  \x1b[38;2;56;61;70m━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━━
+\x1b[39m   Sea anemone    Rocky crevices
+  \x1b[38;2;56;61;70m─────────────  ────────────────
+\x1b[39m   Hermit crab    Shallow pools
+
+  \x1b[38;2;203;166;247mdef\x1b[38;2;205;214;244m \x1b[38;2;137;180;250mcount_animals\x1b[38;2;147;153;178m(\x1b[38;2;235;160;172msightings\x1b[38;2;147;153;178m):\x1b[39m
+  \x1b[38;2;205;214;244m    \x1b[38;2;147;153;178m"""Return the total number of animals observed."""\x1b[39m
+  \x1b[38;2;205;214;244m    total \x1b[38;2;148;226;213m=\x1b[38;2;205;214;244m \x1b[38;2;250;179;135msum\x1b[38;2;147;153;178m(\x1b[38;2;137;180;250msightings\x1b[38;2;148;226;213m.\x1b[38;2;137;180;250mvalues\x1b[38;2;147;153;178m())\x1b[39m
+  \x1b[38;2;205;214;244m    \x1b[38;2;203;166;247mreturn\x1b[38;2;205;214;244m total\x1b[39m
+
+\x1b[2m  Worked for 4s • 01:02\x1b[0m
+
+\x1b[48;2;53;56;64m
+\x1b[1;2m› \x1b[0m\x1b[48;2;53;56;64mRead README.md and run ls -la in this directory, then summarize in one sentence.
+
+
+\x1b[2m\x1b[49m• \x1b[0mI’ll read the README and list the directory, then summarize both in one sentence.
+
+\x1b[2m•\x1b[0m \x1b[1mExplored\x1b[0m
+\x1b[2m  └ \x1b[0m\x1b[38;2;99;168;248mRead\x1b[39m README.md\x1b[38;5;1m (exit 1)\x1b[39m
+    \x1b[38;2;99;168;248mList\x1b[39m ls -la\x1b[38;5;1m (exit 1)\x1b[39m
+
+\x1b[1m\x1b[38;5;2m•\x1b[0m \x1b[1mRan\x1b[0m \x1b[38;2;137;180;250mls\x1b[38;2;147;153;178m -\x1b[38;2;235;160;172mla\x1b[38;2;205;214;244m \x1b[38;2;148;226;213m&&\x1b[38;2;205;214;244m \x1b[38;2;137;180;250mcat\x1b[38;2;205;214;244m README.md\x1b[39m
+\x1b[2m  └ total 12\x1b[0m
+    \x1b[2mdrwxr-xr-x 3 demo demo  89 Dec  9 00:58 .\x1b[0m
+    \x1b[2mdrwxr-xr-x 3 demo demo  23 Dec  9 00:58 ..\x1b[0m
+    \x1b[2m+12 lines (^t to view transcript)\x1b[0m
+
+\x1b[2m• \x1b[0mTide Pool is a small synthetic fixture for verifying Horizon’s conversation view, with a \x1b[38;2;166;227;161mREADME.md\x1b[39m describing three intertidal zones
+  alongside \x1b[38;2;166;227;161mnotes.txt\x1b[39m, \x1b[38;2;166;227;161msample.png\x1b[39m, and \x1b[38;2;166;227;161msrc/\x1b[39m.
+
+\x1b[2m  Worked for 10s • 01:02\x1b[0m
+
+\x1b[2m• \x1b[0mModel changed to gpt-6-luna medium
+
+\x1b[2m• \x1b[0mPermission selection requested: Read Only
+
+\x1b[48;2;53;56;64m
+\x1b[1;2m› \x1b[0m\x1b[48;2;53;56;64mRun the shell command: echo "low tide" > scratch.txt
+
+
+\x1b[2m\x1b[49m• \x1b[0mI’ll create \x1b[38;2;166;227;161mscratch.txt\x1b[39m with the requested text.
+
+\x1b[1m\x1b[38;2;224;230;241m•\x1b[0m \x1b[1mRunning\x1b[0m \x1b[38;2;137;180;250mecho\x1b[38;2;205;214;244m \x1b[38;2;166;227;161m"low tide"\x1b[38;2;205;214;244m \x1b[38;2;148;226;213m>\x1b[38;2;205;214;244m scratch.txt\x1b[39m
+
+\x1b[48;2;43;47;55m
+  \x1b[1mWould you like to run the following command?\x1b[0m\x1b[48;2;43;47;55m
+
+  Environment: \x1b[1mlocal\x1b[0m\x1b[48;2;43;47;55m
+
+  Reason: \x1b[3mDo you want to allow writing scratch.txt with the requested text? The current workspace is read-only.\x1b[0m\x1b[48;2;43;47;55m
+
+  $ \x1b[38;2;137;180;250mecho\x1b[38;2;205;214;244m \x1b[38;2;166;227;161m"low tide"\x1b[38;2;205;214;244m \x1b[38;2;148;226;213m>\x1b[38;2;205;214;244m scratch.txt\x1b[39m
+
+
+\x1b[1m\x1b[38;2;0;0;46m\x1b[48;2;99;168;248m› 1. Yes, proceed (\x1b[38;2;57;59;62my\x1b[38;2;0;0;46m)
+\x1b[0m\x1b[48;2;43;47;55m  2. Yes, and don't ask again for commands that start with `echo "low tide" > scratch.txt` (\x1b[1m\x1b[38;2;224;230;241mp\x1b[0m\x1b[48;2;43;47;55m)
+  3. No, and tell Codex what to do differently (\x1b[1m\x1b[38;2;224;230;241mesc\x1b[0m\x1b[48;2;43;47;55m)
+
+\x1b[49m  \x1b[2mPress \x1b[0;1m\x1b[38;2;224;230;241menter\x1b[0;2m to confirm or \x1b[0;1m\x1b[38;2;224;230;241mesc\x1b[0;2m to cancel
+

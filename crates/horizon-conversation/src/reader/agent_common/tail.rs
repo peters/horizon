@@ -258,14 +258,12 @@ pub(crate) fn is_agent_footer_hint(plain: &str, kind: AgentKind) -> bool {
         return false;
     }
     let t = trim_spaces(plain);
-    if t.is_empty() {
+    if t.is_empty() || ["• ", "● ", "› ", "❯ "].iter().any(|p| t.starts_with(p)) {
         return false;
     }
     let lower = t.to_lowercase();
     if AGENT_FOOTER_HINTS.iter().any(|h| lower.contains(h)) || (kind == AgentKind::Grok && t.contains('⇣')) {
         return true;
     }
-    matches!(kind, AgentKind::Codex | AgentKind::Grok)
-        && !["• ", "● ", "› ", "❯ "].iter().any(|p| t.starts_with(p))
-        && (t.contains(" · /") || t.contains(" · ~/"))
+    matches!(kind, AgentKind::Codex | AgentKind::Grok) && (t.contains(" · /") || t.contains(" · ~/"))
 }
