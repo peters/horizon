@@ -42,7 +42,10 @@ tool (`--browser-mcp`).
   `price_per_hour` for a paid machine. A running machine (with
   `started_at_millis`) that has no `price_per_hour` adds `+ ?` to the footer
   total (`?/h` when no machine has a price), and the header tooltip counts the
-  machines that have no price.
+  machines that have no price. A `task` stamps `started_at_millis`, so for an
+  unpaid machine with a `task` (an own PC, a free tier) pass
+  `price_per_hour: "free"`: a label that is not a rate keeps the machine out of
+  the total and out of the unpriced count.
 - **`remove`** removes a registered machine by `name` from `machines.json`.
 - **`list`** returns all registered machines from `machines.json`.
 - **`open`** focuses an existing SSH panel matching `(name, session)` or opens
@@ -309,7 +312,8 @@ Once SSH answers:
    Always include `"price_per_hour"` for a paid machine: read the hourly
    price from the provider (for RunPod, `costPerHr` in
    `runpodctl pod list -o json`). Without it, the sidebar total does not
-   include the machine and shows `+ ?`.
+   include the machine and shows `+ ?`. For an unpaid machine with a `"task"`,
+   pass `"price_per_hour": "free"`.
    Include `"folder"` (single clean absolute POSIX path) or
    `"task"` (short label of what the machine is doing) when known; omitting
    `"started_at_millis"` on a newly registered machine with `"price_per_hour"`

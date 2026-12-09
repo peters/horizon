@@ -641,6 +641,23 @@ fn marks_totals_as_partial_when_running_machines_have_no_price() {
         Some("1 running machine has no price")
     );
 
+    // An unpaid own machine with a task gets an automatic start time. Its
+    // "free" label keeps it out of the unpriced count, so the label stays plain.
+    let free_own_machine = [
+        MachineCostInput {
+            price_per_hour: Some("$0.25/h"),
+            started_at_millis: Some(midnight),
+        },
+        MachineCostInput {
+            price_per_hour: Some("free"),
+            started_at_millis: Some(midnight + HOUR_MS),
+        },
+    ];
+    let with_free = summarize_machines_cost(&free_own_machine, now, midnight).expect("free summary");
+    assert_eq!(with_free.unpriced_count, 0);
+    assert_eq!(with_free.format_label(), "$0.25/h \u{00b7} $0.50 today");
+    assert_eq!(with_free.unpriced_note(), None);
+
     // Every running machine priced: no unknown term and no note.
     let priced = [MachineCostInput {
         price_per_hour: Some("$0.25/h"),
