@@ -682,4 +682,62 @@ mod tests {
         assert!(none_measurements.is_none());
         assert_eq!(state.generation(), 2);
     }
+
+    #[test]
+    fn schedule_step_change_mid_blackout_neither_double_counts_nor_loses_windows() {
+        let mut state = SimulatedLinkState::default();
+        let t0 = Instant::now();
+        let step2_custom =
+            CustomLinkParams::validated(100, 0, 0.0, None, None, Some(10), Some(2)).expect("step 2 custom");
+        let req = SimulatedLinkRequest::schedule(vec![
+            ScheduleStep {
+                spec: LinkSpec::Profile(ProfileName::Blackout),
+                duration: Duration::from_secs(32),
+            },
+            ScheduleStep {
+                spec: LinkSpec::Custom(step2_custom),
+                duration: Duration::from_secs(28),
+            },
+        ]);
+        assert!(state.set(Some(req), t0));
+        let link1 = state.snapshot().0.expect("step 1");
+        let p1 = link1.spec.as_network_profile();
+        let mut s1 = horizon_netsim::DirectionShaper::new(p1, horizon_netsim::Direction::Up, 1, p1.gap);
+
+        // Step 1 enters blackout [30s, 35s) at t = 31 s.
+        link1.metrics.record_connection();
+        link1.metrics.record_scheduled(
+            horizon_netsim::Direction::Up,
+            s1.schedule_chunk(31_000_000_000, 64, false),
+        );
+        let snap1 = link1.metrics.snapshot_at(31_500_000_000);
+        assert_eq!(snap1.blackout_count, 1);
+        assert_eq!(snap1.blackout_total_ms, 5_000);
+
+        // Step change at t = 32 s (mid-blackout) preserves the same LinkMetrics.
+        assert!(state.advance_if_due(t0 + Duration::from_secs(32)));
+        let link2 = state.snapshot().0.expect("step 2");
+        assert!(Arc::ptr_eq(&link1.metrics, &link2.metrics));
+        link2.metrics.record_connection();
+
+        // Overlapping step-2 window [34s, 36s) extends the ongoing blackout by 1 s without double counting.
+        let p2 = link2.spec.as_network_profile();
+        let mut s2 = horizon_netsim::DirectionShaper::new(p2, horizon_netsim::Direction::Up, 2, p2.gap);
+        link2.metrics.record_scheduled(
+            horizon_netsim::Direction::Up,
+            s2.schedule_chunk(34_200_000_000, 64, false),
+        );
+        let snap2 = link2.metrics.snapshot_at(36_000_000_000);
+        assert_eq!(snap2.blackout_count, 1);
+        assert_eq!(snap2.blackout_total_ms, 6_000);
+
+        // Next disjoint step-2 window [46s, 48s) is counted (never lost).
+        link2.metrics.record_scheduled(
+            horizon_netsim::Direction::Up,
+            s2.schedule_chunk(46_500_000_000, 64, false),
+        );
+        let snap3 = link2.metrics.snapshot_at(48_000_000_000);
+        assert_eq!(snap3.blackout_count, 2);
+        assert_eq!(snap3.blackout_total_ms, 8_000);
+    }
 }
