@@ -13,7 +13,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::NetSimError;
-use crate::model::{ChunkDecision, Clock, DirectionShaper, LinkMeasurements, LinkMetrics, ns_to_duration};
+use crate::model::{
+    ChunkDecision, Clock, DirectionShaper, LinkMeasurements, LinkMetrics, LinkMetricsGuard, LinkStateSnapshot,
+    ns_to_duration,
+};
 use crate::profile::{Direction, GapSchedule, NetworkProfile};
 
 /// Default loopback listen address for the CLI binary.
@@ -200,18 +203,22 @@ struct ProxyCtrl {
     stalls_down: AtomicU64,
     gaps: AtomicU64,
     scheduled_chunks: AtomicU64,
-    metrics: Arc<LinkMetrics>,
+    metrics: LinkMetricsGuard,
     wake_mu: Mutex<WakeState>,
     wake_cv: Condvar,
     sockets: Mutex<HashMap<u64, (TcpStream, TcpStream)>>,
 }
 
 impl ProxyCtrl {
-    fn new(config: &ProxyConfig) -> Self {
-        let metrics = config.metrics.clone().unwrap_or_else(|| Arc::new(LinkMetrics::new()));
-        metrics.set_gap_schedule(config.gap);
+    fn new(config: &ProxyConfig) -> Result<Self, NetSimError> {
+        let collector = config.metrics.clone().unwrap_or_else(|| Arc::new(LinkMetrics::new()));
+        let metrics = collector.attach(LinkStateSnapshot {
+            gap: config.gap,
+            manual_blackout: false,
+            awaiting_first_frame: false,
+        })?;
         let clock = metrics.clock();
-        Self {
+        Ok(Self {
             profile: config.profile,
             seed: config.seed,
             gap: config.gap,
@@ -237,7 +244,7 @@ impl ProxyCtrl {
             }),
             wake_cv: Condvar::new(),
             sockets: Mutex::new(HashMap::new()),
-        }
+        })
     }
 
     fn stats(&self) -> LinkStats {
@@ -307,7 +314,8 @@ impl LinkProxy {
     /// Binds the local listener and starts forwarding connections to `config.target_addr`.
     ///
     /// # Errors
-    /// Returns [`NetSimError`] if the target cannot be resolved or the listener cannot bind.
+    /// Returns [`NetSimError`] if the target cannot be resolved, the listener cannot bind,
+    /// or `config.metrics` already has an active attached owner.
     pub fn start(config: ProxyConfig) -> Result<Self, NetSimError> {
         let target_addr = config
             .target_addr
@@ -327,7 +335,7 @@ impl LinkProxy {
             source,
         })?;
         let addr = listener.local_addr().map_err(NetSimError::LocalAddr)?;
-        let ctrl = Arc::new(ProxyCtrl::new(&config));
+        let ctrl = Arc::new(ProxyCtrl::new(&config)?);
         let bg = Arc::clone(&ctrl);
 
         std::thread::Builder::new()
@@ -362,7 +370,7 @@ impl LinkProxy {
     /// Returns a shared handle to this proxy's metrics collector.
     #[must_use]
     pub fn metrics(&self) -> Arc<LinkMetrics> {
-        Arc::clone(&self.ctrl.metrics)
+        self.ctrl.metrics.collector()
     }
 
     /// Returns the number of chunks read and enqueued for scheduled delivery (for deterministic test synchronization).
@@ -373,6 +381,9 @@ impl LinkProxy {
 
     /// Enables or disables a manual full blackout (severs active sockets and refuses new ones).
     pub fn set_blackout(&self, down: bool) {
+        if self.ctrl.stop.load(Ordering::Acquire) {
+            return;
+        }
         self.ctrl.blackout.store(down, Ordering::Release);
         self.ctrl.metrics.set_manual_blackout(down);
         {
@@ -405,6 +416,7 @@ impl LinkProxy {
         if already_stopped {
             return;
         }
+        self.ctrl.metrics.detach();
         {
             let mut guard = self
                 .ctrl

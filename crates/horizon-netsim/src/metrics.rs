@@ -1,21 +1,55 @@
-//! Link measurement collector, delay histogram, and clock-based blackout timeline.
+//! Link measurement collector, delay histogram, and owned clock-based blackout timeline.
 //!
-//! Blackout counters (`blackout_count`, `blackout_total_ms`, `blackout_in_progress`) are a
-//! pure function of elapsed time on the shared [`Clock`] and the active profile/schedule
-//! gap segments (plus any manual blackouts). Traffic counters (`bytes_forwarded`,
-//! `frames_forwarded`, `frames_dropped_by_loss`, `frames_delayed`, delay percentiles,
-//! `reconnects_seen`, `first_frame_after_reconnect_ms`) are recorded only when each event
-//! actually happens on the link clock (accept time or delivery time), never at scheduling time.
+//! # Level-fact ownership
+//!
+//! Every open interval or "in progress" level fact in [`LinkMetrics`] is owned by at most
+//! one live link controller at a time, represented by [`LinkMetricsGuard`]. Attaching a
+//! second live owner while one is already attached is forbidden and returns
+//! [`NetSimError::MetricsAlreadyAttached`].
+//!
+//! | Level fact | Owner | Set by | Closed by |
+//! | --- | --- | --- | --- |
+//! | Active link attachment (`active_owner`) | Single live [`LinkMetricsGuard`] (held by [`crate::LinkProxy`]) | [`LinkMetrics::attach`] / [`LinkMetrics::attach_at`] | [`LinkMetricsGuard::detach`] / [`LinkMetricsGuard::detach_at`] / `Drop` |
+//! | Active periodic gap schedule (open `GapSegment`) | Single live [`LinkMetricsGuard`] | [`LinkMetrics::attach`] / [`LinkMetrics::attach_at`] (`LinkStateSnapshot::gap`), [`LinkMetricsGuard::set_gap_schedule`] / `set_gap_schedule_at` | Next `set_gap_schedule` / `set_gap_schedule_at`, or [`LinkMetricsGuard::detach`] / `detach_at` / `Drop` |
+//! | Manual full-link blackout (open `ManualBlackout`) | Single live [`LinkMetricsGuard`] | [`LinkMetrics::attach`] / [`LinkMetrics::attach_at`] (`LinkStateSnapshot::manual_blackout`), [`LinkMetricsGuard::set_manual_blackout`] / `set_manual_blackout_at` | `set_manual_blackout(false)` / `set_manual_blackout_at(false, now_ns)`, or [`LinkMetricsGuard::detach`] / `detach_at` / `Drop` |
+//! | Post-connection first-frame wait (`awaiting_first_frame`) | Single live [`LinkMetricsGuard`] | [`LinkMetrics::attach`] / [`LinkMetrics::attach_at`] (`LinkStateSnapshot::awaiting_first_frame`), [`LinkMetricsGuard::record_connection`] | First [`LinkMetricsGuard::record_delivered`] / `record_delivered_at`, [`LinkMetrics::reset`] / `reset_at`, or [`LinkMetricsGuard::detach`] / `detach_at` / `Drop` |
+//! | `blackout_in_progress` (reported snapshot level) | Derived from live [`LinkMetricsGuard`]'s open `GapSegment` and `ManualBlackout` | Live owner attached and `now_ns` inside open manual blackout or open gap window | Automatically `false` whenever detached or outside both intervals |
+//!
+//! Traffic counters (`bytes_forwarded`, `frames_forwarded`, `frames_dropped_by_loss`,
+//! `frames_delayed`, delay percentiles, `reconnects_seen`, `first_frame_after_reconnect_ms`)
+//! are cumulative event counters recorded only when each event actually happens on the link
+//! clock (accept time or delivery time), never at scheduling time.
+
+mod timeline;
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use self::timeline::BlackoutTimeline;
+use crate::NetSimError;
 use crate::model::{ChunkDecision, Clock, SystemClock};
 use crate::profile::{Direction, GapSchedule};
 
 const HIST_BUCKETS: usize = 167;
 const NO_SAMPLE: u64 = u64::MAX;
+const NO_OWNER: u64 = 0;
+
+/// Full initial state of every level fact owned by a live link controller when attaching
+/// to a [`LinkMetrics`] collector.
+///
+/// Intentionally does not implement `Default`: every caller must supply every field
+/// explicitly so no level fact can be silently inherited from a prior owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkStateSnapshot {
+    /// Active periodic gap schedule of the attaching link (`None` when periodic gaps are disabled).
+    pub gap: Option<GapSchedule>,
+    /// Whether the attaching link starts with a manual full-link blackout active.
+    pub manual_blackout: bool,
+    /// Whether the attaching link is currently awaiting the first delivered frame after an
+    /// accepted connection.
+    pub awaiting_first_frame: bool,
+}
 
 /// Fixed-size atomic histogram of applied chunk delays in milliseconds.
 ///
@@ -188,7 +222,7 @@ pub struct DirectionMeasurement {
 ///
 /// Every counter and timestamp in this snapshot is owned by one [`LinkMetrics`] instance and
 /// evaluated against that collector's single shared [`Clock`], including across reconnects,
-/// concurrent connections, both directions, resets, and schedule step transitions.
+/// concurrent connections, both directions, resets, proxy replacements, and schedule steps.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LinkMeasurements {
     /// Elapsed milliseconds since [`LinkMetrics`] creation or the last reset.
@@ -202,35 +236,39 @@ pub struct LinkMeasurements {
     pub up: DirectionMeasurement,
     /// Target -> client (home -> away) traffic counters and applied delay percentiles.
     pub down: DirectionMeasurement,
-    /// Number of distinct contiguous blackout/gap windows that have elapsed in the current epoch.
+    /// Number of distinct contiguous blackout/gap windows that have elapsed while an owner was live.
     ///
-    /// - Basis: clock (pure function of elapsed time on the shared [`LinkMetrics`] clock and
-    ///   active profile/schedule gap segments plus manual blackouts; independent of traffic,
-    ///   connection count, and directions).
+    /// - Basis: clock (pure function of elapsed time on the shared [`LinkMetrics`] clock during
+    ///   intervals when an owner was attached and in a scheduled gap or manual blackout;
+    ///   independent of traffic, connection count, and directions).
     /// - Unit: count of distinct contiguous blackout intervals with at least 1 ns elapsed in
-    ///   `[epoch_offset_ns, now_ns)`. Touching blackout windows across a schedule step change
-    ///   merge into one contiguous blackout; future windows count `0`.
+    ///   `[epoch_offset_ns, now_ns)`. Touching blackout windows across a step change or instant
+    ///   replacement merge into one contiguous blackout; future windows and detached intervals
+    ///   count `0`.
     /// - When recorded: integrated on read (`snapshot` / `snapshot_at`).
-    /// - Reset: prunes prior segments and re-anchors the active segment at `now_ns`, so this
-    ///   restarts from `0` and an ongoing blackout counts only after post-reset time elapses.
+    /// - Reset: prunes prior segments and re-anchors any active live-owner segment or manual
+    ///   blackout at `now_ns`, so this restarts from `0` and an ongoing blackout counts only
+    ///   after post-reset time elapses.
     pub blackout_count: u64,
-    /// Total elapsed blackout/gap duration in milliseconds in the current epoch.
+    /// Total elapsed blackout/gap duration in milliseconds in the current epoch while an owner was live.
     ///
-    /// - Basis: clock (pure function of elapsed time on the shared [`LinkMetrics`] clock and
-    ///   active profile/schedule gap segments plus manual blackouts; independent of traffic).
+    /// - Basis: clock (pure function of elapsed time on the shared [`LinkMetrics`] clock during
+    ///   intervals when an owner was attached and in blackout; independent of traffic).
     /// - Unit: whole milliseconds (`total_elapsed_blackout_ns / 1_000_000`). A window in
-    ///   progress contributes only its elapsed portion up to `now_ns`; future windows contribute `0`.
+    ///   progress contributes only its elapsed portion up to `now_ns`; future windows and detached
+    ///   intervals contribute `0`.
     /// - When recorded: integrated on read (`snapshot` / `snapshot_at`).
-    /// - Reset: prunes prior segments and re-anchors the active segment at `now_ns`, so this
-    ///   restarts from `0`.
+    /// - Reset: prunes prior segments and re-anchors any active live-owner segment or manual
+    ///   blackout at `now_ns`, so this restarts from `0`.
     pub blackout_total_ms: u64,
-    /// Whether a blackout/gap window is currently in progress at the snapshot timestamp.
+    /// Whether the currently attached live owner is in a blackout/gap window at the snapshot timestamp.
     ///
-    /// - Basis: clock (active profile gap schedule and manual blackout state at `now_ns`;
-    ///   independent of traffic).
-    /// - Unit: boolean (`true` when `now_ns` falls inside an active blackout window).
+    /// - Basis: clock + owner presence (`false` whenever no owner is attached).
+    /// - Unit: boolean (`true` only when a live owner is attached and `now_ns` falls inside its
+    ///   active manual blackout or periodic gap window).
     /// - When recorded: evaluated on read (`snapshot` / `snapshot_at`).
-    /// - Reset: reflects the live clock state at `now_ns` (remains `true` if reset inside a window).
+    /// - Reset: reflects the live owner's state at `now_ns` (stays `true` if reset while a live
+    ///   owner is in a manual or scheduled blackout; `false` when detached).
     pub blackout_in_progress: bool,
     /// Number of additional proxied TCP connections accepted after the initial connection.
     ///
@@ -283,479 +321,114 @@ impl DirectionMetrics {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct GapSegment {
-    start_ns: u64,
-    end_ns: Option<u64>,
-    gap: Option<GapSchedule>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ManualBlackout {
-    start_ns: u64,
-    end_ns: Option<u64>,
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-struct SegmentIntegration {
-    count: u64,
-    total_ns: u128,
-    touches_start: bool,
-    touches_end: bool,
-}
-
-#[derive(Debug, Default)]
-struct IntegrationAcc {
-    count: u64,
-    total_ns: u128,
-    prev_blackout_end_ns: Option<u64>,
-}
-
-impl IntegrationAcc {
-    fn fold(&mut self, a: u64, b: u64, part: SegmentIntegration) {
-        if part.count > 0 {
-            let merged = self.prev_blackout_end_ns == Some(a) && part.touches_start;
-            self.count = self.count.saturating_add(part.count - u64::from(merged));
-            self.total_ns = self.total_ns.saturating_add(part.total_ns);
-            self.prev_blackout_end_ns = part.touches_end.then_some(b);
-        } else {
-            self.prev_blackout_end_ns = None;
-        }
-    }
-}
-
-#[derive(Debug)]
-struct BlackoutTimeline {
-    epoch_ns: u64,
-    segments: Vec<GapSegment>,
-    manual_blackouts: Vec<ManualBlackout>,
-}
-
-impl BlackoutTimeline {
-    fn new(start_ns: u64, initial_gap: Option<GapSchedule>) -> Self {
-        Self {
-            epoch_ns: start_ns,
-            segments: vec![GapSegment {
-                start_ns,
-                end_ns: None,
-                gap: initial_gap,
-            }],
-            manual_blackouts: Vec::new(),
-        }
-    }
-
-    fn set_gap_schedule(&mut self, gap: Option<GapSchedule>, now_ns: u64) {
-        if let Some(last) = self.segments.last_mut() {
-            if last.gap == gap {
-                return;
-            }
-            let change_ns = now_ns.max(last.start_ns);
-            if change_ns == last.start_ns {
-                last.gap = gap;
-                return;
-            }
-            last.end_ns = Some(change_ns);
-            self.segments.push(GapSegment {
-                start_ns: change_ns,
-                end_ns: None,
-                gap,
-            });
-        } else {
-            self.segments.push(GapSegment {
-                start_ns: now_ns,
-                end_ns: None,
-                gap,
-            });
-        }
-    }
-
-    fn set_manual_blackout(&mut self, active: bool, now_ns: u64) {
-        if active {
-            if self.manual_blackouts.last().is_some_and(|m| m.end_ns.is_none()) {
-                return;
-            }
-            self.manual_blackouts.push(ManualBlackout {
-                start_ns: now_ns,
-                end_ns: None,
-            });
-        } else if let Some(last) = self.manual_blackouts.last_mut()
-            && last.end_ns.is_none()
-        {
-            let end_ns = now_ns.max(last.start_ns);
-            if end_ns == last.start_ns {
-                self.manual_blackouts.pop();
-            } else {
-                last.end_ns = Some(end_ns);
-            }
-        }
-    }
-
-    fn reset(&mut self, now_ns: u64) {
-        self.epoch_ns = now_ns;
-        self.segments.retain_mut(|seg| {
-            if let Some(end_ns) = seg.end_ns
-                && end_ns <= now_ns
-            {
-                return false;
-            }
-            seg.start_ns = seg.start_ns.max(now_ns);
-            true
-        });
-        if self.segments.is_empty() {
-            self.segments.push(GapSegment {
-                start_ns: now_ns,
-                end_ns: None,
-                gap: None,
-            });
-        }
-        self.manual_blackouts.retain_mut(|m| {
-            if let Some(end_ns) = m.end_ns
-                && end_ns <= now_ns
-            {
-                return false;
-            }
-            m.start_ns = m.start_ns.max(now_ns);
-            true
-        });
-    }
-
-    fn active_gap_at(&self, now_ns: u64) -> Option<GapSchedule> {
-        self.segments
-            .iter()
-            .rev()
-            .find(|seg| seg.start_ns <= now_ns && seg.end_ns.is_none_or(|e| now_ns < e))
-            .and_then(|seg| seg.gap)
-    }
-
-    fn is_in_progress(&self, now_ns: u64) -> bool {
-        let manual_active = self
-            .manual_blackouts
-            .iter()
-            .any(|m| m.start_ns <= now_ns && m.end_ns.is_none_or(|e| now_ns < e));
-        manual_active || is_in_gap(self.active_gap_at(now_ns), now_ns)
-    }
-
-    fn evaluate(&self, now_ns: u64) -> (u64, u64, u64, bool) {
-        let elapsed_ms = now_ns.saturating_sub(self.epoch_ns) / 1_000_000;
-        let in_progress = self.is_in_progress(now_ns);
-        if now_ns <= self.epoch_ns {
-            return (elapsed_ms, 0, 0, in_progress);
-        }
-
-        let mut acc = IntegrationAcc::default();
-        if self.manual_blackouts.is_empty() {
-            for seg in &self.segments {
-                let a = seg.start_ns.max(self.epoch_ns);
-                let b = seg.end_ns.unwrap_or(now_ns).min(now_ns);
-                if a >= b {
-                    continue;
-                }
-                let part = seg
-                    .gap
-                    .map_or_else(SegmentIntegration::default, |gap| integrate_gap_segment(a, b, gap));
-                acc.fold(a, b, part);
-            }
-        } else {
-            let manuals = self.merged_manual_intervals(now_ns);
-            for seg in &self.segments {
-                let a = seg.start_ns.max(self.epoch_ns);
-                let b = seg.end_ns.unwrap_or(now_ns).min(now_ns);
-                if a >= b {
-                    continue;
-                }
-                integrate_segment_with_manuals(&mut acc, a, b, seg.gap, &manuals);
-            }
-        }
-
-        let total_ms = u64::try_from(acc.total_ns / 1_000_000).unwrap_or(u64::MAX);
-        (elapsed_ms, acc.count, total_ms, in_progress)
-    }
-
-    fn merged_manual_intervals(&self, now_ns: u64) -> Vec<(u64, u64)> {
-        let mut intervals: Vec<(u64, u64)> = self
-            .manual_blackouts
-            .iter()
-            .filter_map(|m| {
-                let s = m.start_ns.max(self.epoch_ns);
-                let e = m.end_ns.unwrap_or(now_ns).min(now_ns);
-                (s < e).then_some((s, e))
-            })
-            .collect();
-        intervals.sort_unstable();
-        let mut merged: Vec<(u64, u64)> = Vec::with_capacity(intervals.len());
-        for (s, e) in intervals {
-            if let Some(last) = merged.last_mut()
-                && s <= last.1
-            {
-                last.1 = last.1.max(e);
-            } else {
-                merged.push((s, e));
-            }
-        }
-        merged
-    }
-}
-
-fn integrate_segment_with_manuals(
-    acc: &mut IntegrationAcc,
-    a: u64,
-    b: u64,
-    gap: Option<GapSchedule>,
-    manuals: &[(u64, u64)],
-) {
-    let mut cursor = a;
-    for &(ms, me) in manuals {
-        if me <= cursor {
-            continue;
-        }
-        if ms >= b {
-            break;
-        }
-        if ms > cursor {
-            let part = gap.map_or_else(SegmentIntegration::default, |g| integrate_gap_segment(cursor, ms, g));
-            acc.fold(cursor, ms, part);
-            cursor = ms;
-        }
-        let m_end = me.min(b);
-        if m_end > cursor {
-            acc.fold(
-                cursor,
-                m_end,
-                SegmentIntegration {
-                    count: 1,
-                    total_ns: u128::from(m_end - cursor),
-                    touches_start: true,
-                    touches_end: true,
-                },
-            );
-            cursor = m_end;
-        }
-    }
-    if cursor < b {
-        let part = gap.map_or_else(SegmentIntegration::default, |g| integrate_gap_segment(cursor, b, g));
-        acc.fold(cursor, b, part);
-    }
-}
-
-fn is_in_gap(gap: Option<GapSchedule>, now_ns: u64) -> bool {
-    let Some(g) = gap else {
-        return false;
-    };
-    if g.interval_ms == 0 || g.duration_ms == 0 {
-        return false;
-    }
-    let interval_ns = u128::from(g.interval_ms) * 1_000_000;
-    let duration_ns = u128::from(g.duration_ms) * 1_000_000;
-    let cycle_ns = interval_ns + duration_ns;
-    (u128::from(now_ns) % cycle_ns) >= interval_ns
-}
-
-fn integrate_gap_segment(a: u64, b: u64, gap: GapSchedule) -> SegmentIntegration {
-    if a >= b || gap.interval_ms == 0 || gap.duration_ms == 0 {
-        return SegmentIntegration::default();
-    }
-    let interval_ns = u128::from(gap.interval_ms) * 1_000_000;
-    let duration_ns = u128::from(gap.duration_ms) * 1_000_000;
-    let cycle_ns = interval_ns + duration_ns;
-    let a128 = u128::from(a);
-    let b128 = u128::from(b);
-
-    if b128 <= interval_ns {
-        return SegmentIntegration::default();
-    }
-    let k_min = a128 / cycle_ns;
-    let k_max = (b128 - 1 - interval_ns) / cycle_ns;
-    if k_min > k_max {
-        return SegmentIntegration::default();
-    }
-
-    let count = u64::try_from(k_max - k_min + 1).unwrap_or(u64::MAX);
-    if k_min == k_max {
-        let w_start = k_min * cycle_ns + interval_ns;
-        let w_end = (k_min + 1) * cycle_ns;
-        let clipped_start = w_start.max(a128);
-        let clipped_end = w_end.min(b128);
-        return SegmentIntegration {
-            count,
-            total_ns: clipped_end.saturating_sub(clipped_start),
-            touches_start: w_start <= a128,
-            touches_end: w_end >= b128,
-        };
-    }
-
-    let first_start = k_min * cycle_ns + interval_ns;
-    let first_end = (k_min + 1) * cycle_ns;
-    let first_ns = first_end - first_start.max(a128);
-
-    let last_start = k_max * cycle_ns + interval_ns;
-    let last_end = (k_max + 1) * cycle_ns;
-    let last_ns = last_end.min(b128) - last_start;
-
-    let mid_ns = (k_max - k_min - 1) * duration_ns;
-
-    SegmentIntegration {
-        count,
-        total_ns: first_ns + mid_ns + last_ns,
-        touches_start: first_start <= a128,
-        touches_end: last_end >= b128,
-    }
-}
-
-/// Shared measurement collector attached to one or more [`crate::LinkProxy`] sessions.
+/// Exclusive ownership guard for one live link controller attached to a [`LinkMetrics`] collector.
 ///
-/// Owns one [`Clock`] and every measurement counter for the simulated link session.
-/// Proxy data-plane threads update only atomic traffic counters at delivery time; clock-based
-/// blackout metrics are integrated across profile segments on read (`snapshot` / `snapshot_at`).
-pub struct LinkMetrics {
-    clock: Arc<dyn Clock>,
-    epoch_offset_ns: AtomicU64,
-    up: DirectionMetrics,
-    down: DirectionMetrics,
-    has_initial_connection: AtomicBool,
-    reconnects_seen: AtomicU64,
-    awaiting_first_frame: AtomicBool,
-    first_frame_after_reconnect_ms: AtomicU64,
-    blackout_timeline: Mutex<BlackoutTimeline>,
+/// Every level-mutating and event-recording operation on [`LinkMetrics`] requires this guard.
+/// Dropping the guard detaches at `clock.now_ns()`, closing every open blackout interval and
+/// zeroing every level fact. Calling [`Self::detach`] or [`Self::detach_at`] detaches eagerly
+/// and idempotently.
+#[derive(Debug)]
+pub struct LinkMetricsGuard {
+    metrics: Arc<LinkMetrics>,
+    owner_id: u64,
+    attached: AtomicBool,
 }
 
-impl fmt::Debug for LinkMetrics {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LinkMetrics")
-            .field("epoch_offset_ns", &self.epoch_offset_ns.load(Ordering::Relaxed))
-            .field("reconnects_seen", &self.reconnects_seen.load(Ordering::Relaxed))
-            .finish_non_exhaustive()
-    }
-}
-
-impl Default for LinkMetrics {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl LinkMetrics {
-    /// Creates a new zeroed collector anchored at a fresh [`SystemClock`] (origin `0`).
+impl LinkMetricsGuard {
+    /// Returns a shared handle to the underlying [`LinkMetrics`] collector.
     #[must_use]
-    pub fn new() -> Self {
-        Self::with_clock_at(Arc::new(SystemClock::new()), 0, None)
+    pub fn collector(&self) -> Arc<LinkMetrics> {
+        Arc::clone(&self.metrics)
     }
 
-    /// Creates a new zeroed collector anchored at `clock.now_ns()` on an injected [`Clock`].
-    #[must_use]
-    pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
-        let start_ns = clock.now_ns();
-        Self::with_clock_at(clock, start_ns, None)
-    }
-
-    /// Creates a new zeroed collector anchored at `clock.now_ns()` with an initial periodic gap schedule.
-    #[must_use]
-    pub fn with_clock_and_gap(clock: Arc<dyn Clock>, gap: Option<GapSchedule>) -> Self {
-        let start_ns = clock.now_ns();
-        Self::with_clock_at(clock, start_ns, gap)
-    }
-
-    fn with_clock_at(clock: Arc<dyn Clock>, start_ns: u64, initial_gap: Option<GapSchedule>) -> Self {
-        Self {
-            clock,
-            epoch_offset_ns: AtomicU64::new(start_ns),
-            up: DirectionMetrics::default(),
-            down: DirectionMetrics::default(),
-            has_initial_connection: AtomicBool::new(false),
-            reconnects_seen: AtomicU64::new(0),
-            awaiting_first_frame: AtomicBool::new(false),
-            first_frame_after_reconnect_ms: AtomicU64::new(NO_SAMPLE),
-            blackout_timeline: Mutex::new(BlackoutTimeline::new(start_ns, initial_gap)),
-        }
-    }
-
-    /// Returns a handle to the single shared [`Clock`] owned by this collector.
+    /// Returns a handle to the single shared [`Clock`] owned by the collector.
     #[must_use]
     pub fn clock(&self) -> Arc<dyn Clock> {
-        Arc::clone(&self.clock)
+        self.metrics.clock()
     }
 
-    /// Returns the current monotonic timestamp in nanoseconds on this collector's clock.
+    /// Returns `true` while this guard still owns the collector.
     #[must_use]
-    pub fn now_ns(&self) -> u64 {
-        self.clock.now_ns()
+    pub fn is_attached(&self) -> bool {
+        self.attached.load(Ordering::Acquire)
     }
 
-    fn dir(&self, direction: Direction) -> &DirectionMetrics {
-        match direction {
-            Direction::Up => &self.up,
-            Direction::Down => &self.down,
-        }
+    /// Takes a snapshot of all collector measurements at `clock.now_ns()`.
+    #[must_use]
+    pub fn snapshot(&self) -> LinkMeasurements {
+        self.metrics.snapshot()
     }
 
-    fn elapsed_ms_at(&self, now_ns: u64) -> u64 {
-        let offset = self.epoch_offset_ns.load(Ordering::Acquire);
-        now_ns.saturating_sub(offset) / 1_000_000
+    /// Takes a snapshot of all collector measurements at `now_ns`.
+    #[must_use]
+    pub fn snapshot_at(&self, now_ns: u64) -> LinkMeasurements {
+        self.metrics.snapshot_at(now_ns)
     }
 
     /// Transitions the active periodic gap schedule at `clock.now_ns()`, closing the previous
-    /// profile segment and opening the next.
+    /// segment and opening the next. No-op once detached.
     pub fn set_gap_schedule(&self, gap: Option<GapSchedule>) {
-        self.set_gap_schedule_at(gap, self.clock.now_ns());
+        self.set_gap_schedule_at(gap, self.metrics.now_ns());
     }
 
     /// Deterministic variant of [`Self::set_gap_schedule`] evaluated at `now_ns`.
     pub fn set_gap_schedule_at(&self, gap: Option<GapSchedule>, now_ns: u64) {
+        if !self.attached.load(Ordering::Acquire) {
+            return;
+        }
         let mut timeline = self
+            .metrics
             .blackout_timeline
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        timeline.set_gap_schedule(gap, now_ns);
+        timeline.set_gap_schedule(self.owner_id, gap, now_ns);
     }
 
-    /// Starts or ends a manual full-link blackout at `clock.now_ns()`.
+    /// Starts or ends a manual full-link blackout at `clock.now_ns()`. No-op once detached.
     pub fn set_manual_blackout(&self, active: bool) {
-        self.set_manual_blackout_at(active, self.clock.now_ns());
+        self.set_manual_blackout_at(active, self.metrics.now_ns());
     }
 
     /// Deterministic variant of [`Self::set_manual_blackout`] evaluated at `now_ns`.
     pub fn set_manual_blackout_at(&self, active: bool, now_ns: u64) {
+        if !self.attached.load(Ordering::Acquire) {
+            return;
+        }
         let mut timeline = self
+            .metrics
             .blackout_timeline
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        timeline.set_manual_blackout(active, now_ns);
+        timeline.set_manual_blackout(self.owner_id, active, now_ns);
     }
 
     /// Records a newly accepted proxied TCP connection without disturbing blackout accounting.
+    /// No-op once detached.
     pub fn record_connection(&self) {
-        if self.has_initial_connection.swap(true, Ordering::AcqRel) {
-            self.reconnects_seen.fetch_add(1, Ordering::Relaxed);
+        if !self.attached.load(Ordering::Acquire) {
+            return;
         }
-        self.awaiting_first_frame.store(true, Ordering::Release);
+        self.metrics.record_connection_for(self.owner_id);
     }
 
     /// Records a delivered chunk at `clock.now_ns()` (bytes, frames, loss stall, applied delay,
-    /// and first-frame-after-reconnect timestamp).
+    /// and first-frame-after-reconnect timestamp). No-op once detached.
     pub fn record_delivered(&self, direction: Direction, bytes: u64, decision: ChunkDecision) {
-        self.record_delivered_at(direction, bytes, decision, self.clock.now_ns());
+        self.record_delivered_at(direction, bytes, decision, self.metrics.now_ns());
     }
 
     /// Deterministic variant of [`Self::record_delivered`] using an explicit delivery timestamp.
     pub fn record_delivered_at(&self, direction: Direction, bytes: u64, decision: ChunkDecision, now_ns: u64) {
-        let dir = self.dir(direction);
-        dir.bytes_forwarded.fetch_add(bytes, Ordering::Relaxed);
-        dir.frames_forwarded.fetch_add(1, Ordering::Relaxed);
-        if decision.stalled {
-            dir.frames_dropped_by_loss.fetch_add(1, Ordering::Relaxed);
+        if !self.attached.load(Ordering::Acquire) {
+            return;
         }
-        if decision.applied_delay_ms > 0 {
-            dir.frames_delayed.fetch_add(1, Ordering::Relaxed);
-        }
-        dir.delay.record(decision.applied_delay_ms);
-        if self.awaiting_first_frame.swap(false, Ordering::AcqRel) {
-            let elapsed = self.elapsed_ms_at(now_ns);
-            self.first_frame_after_reconnect_ms.store(elapsed, Ordering::Relaxed);
-        }
+        self.metrics
+            .record_delivered_for(self.owner_id, direction, bytes, decision, now_ns);
     }
 
     /// Convenience helper recording an undelayed, unstalled forwarded chunk at `clock.now_ns()`.
     pub fn record_forwarded(&self, direction: Direction, bytes: u64) {
-        self.record_forwarded_at(direction, bytes, self.clock.now_ns());
+        self.record_forwarded_at(direction, bytes, self.metrics.now_ns());
     }
 
     /// Deterministic variant of [`Self::record_forwarded`] using an explicit delivery timestamp.
@@ -774,7 +447,207 @@ impl LinkMetrics {
         );
     }
 
+    /// Detaches this owner at `clock.now_ns()`, closing every open blackout interval and
+    /// zeroing every level fact. Idempotent.
+    pub fn detach(&self) {
+        self.detach_at(self.metrics.now_ns());
+    }
+
+    /// Deterministic variant of [`Self::detach`] evaluated at `now_ns`. Idempotent.
+    pub fn detach_at(&self, now_ns: u64) {
+        if self.attached.swap(false, Ordering::AcqRel) {
+            self.metrics.detach_owner(self.owner_id, now_ns);
+        }
+    }
+}
+
+impl Drop for LinkMetricsGuard {
+    fn drop(&mut self) {
+        self.detach();
+    }
+}
+
+/// Shared measurement collector for a simulated link session.
+///
+/// Owns one [`Clock`] and every measurement counter for the session. At most one live
+/// controller may be attached at a time via [`Self::attach`] / [`Self::attach_at`], which
+/// returns a [`LinkMetricsGuard`] whose `Drop` closes every open interval and zeroes every
+/// level fact. While detached, cumulative event counters and closed blackout intervals
+/// remain readable, and `blackout_in_progress` is always `false`.
+pub struct LinkMetrics {
+    clock: Arc<dyn Clock>,
+    epoch_offset_ns: AtomicU64,
+    active_owner_id: AtomicU64,
+    up: DirectionMetrics,
+    down: DirectionMetrics,
+    has_initial_connection: AtomicBool,
+    reconnects_seen: AtomicU64,
+    awaiting_first_frame: AtomicBool,
+    first_frame_after_reconnect_ms: AtomicU64,
+    blackout_timeline: Mutex<BlackoutTimeline>,
+}
+
+impl fmt::Debug for LinkMetrics {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LinkMetrics")
+            .field("epoch_offset_ns", &self.epoch_offset_ns.load(Ordering::Relaxed))
+            .field("attached", &self.is_attached())
+            .field("reconnects_seen", &self.reconnects_seen.load(Ordering::Relaxed))
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for LinkMetrics {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LinkMetrics {
+    /// Creates a new detached, zeroed collector anchored at a fresh [`SystemClock`] (origin `0`).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_clock_at(Arc::new(SystemClock::new()), 0)
+    }
+
+    /// Creates a new detached, zeroed collector anchored at `clock.now_ns()` on an injected [`Clock`].
+    #[must_use]
+    pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
+        let start_ns = clock.now_ns();
+        Self::with_clock_at(clock, start_ns)
+    }
+
+    fn with_clock_at(clock: Arc<dyn Clock>, start_ns: u64) -> Self {
+        Self {
+            clock,
+            epoch_offset_ns: AtomicU64::new(start_ns),
+            active_owner_id: AtomicU64::new(NO_OWNER),
+            up: DirectionMetrics::default(),
+            down: DirectionMetrics::default(),
+            has_initial_connection: AtomicBool::new(false),
+            reconnects_seen: AtomicU64::new(0),
+            awaiting_first_frame: AtomicBool::new(false),
+            first_frame_after_reconnect_ms: AtomicU64::new(NO_SAMPLE),
+            blackout_timeline: Mutex::new(BlackoutTimeline::new(start_ns)),
+        }
+    }
+
+    /// Attaches a live link controller at `clock.now_ns()`, initializing every level fact
+    /// from `snapshot`.
+    ///
+    /// # Errors
+    /// Returns [`NetSimError::MetricsAlreadyAttached`] if another live owner is already attached.
+    pub fn attach(self: &Arc<Self>, snapshot: LinkStateSnapshot) -> Result<LinkMetricsGuard, NetSimError> {
+        self.attach_at(snapshot, self.clock.now_ns())
+    }
+
+    /// Deterministic variant of [`Self::attach`] evaluated at `now_ns`.
+    ///
+    /// # Errors
+    /// Returns [`NetSimError::MetricsAlreadyAttached`] if another live owner is already attached.
+    pub fn attach_at(
+        self: &Arc<Self>,
+        snapshot: LinkStateSnapshot,
+        now_ns: u64,
+    ) -> Result<LinkMetricsGuard, NetSimError> {
+        let mut timeline = self
+            .blackout_timeline
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let owner_id = timeline.attach(snapshot, now_ns)?;
+        self.active_owner_id.store(owner_id, Ordering::Release);
+        self.awaiting_first_frame
+            .store(snapshot.awaiting_first_frame, Ordering::Release);
+        drop(timeline);
+        Ok(LinkMetricsGuard {
+            metrics: Arc::clone(self),
+            owner_id,
+            attached: AtomicBool::new(true),
+        })
+    }
+
+    /// Returns `true` if a live link controller is currently attached to this collector.
+    #[must_use]
+    pub fn is_attached(&self) -> bool {
+        self.active_owner_id.load(Ordering::Acquire) != NO_OWNER
+    }
+
+    /// Returns a handle to the single shared [`Clock`] owned by this collector.
+    #[must_use]
+    pub fn clock(&self) -> Arc<dyn Clock> {
+        Arc::clone(&self.clock)
+    }
+
+    /// Returns the current monotonic timestamp in nanoseconds on this collector's clock.
+    #[must_use]
+    pub fn now_ns(&self) -> u64 {
+        self.clock.now_ns()
+    }
+
+    fn detach_owner(&self, owner_id: u64, now_ns: u64) {
+        let mut timeline = self
+            .blackout_timeline
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if timeline.detach(owner_id, now_ns) {
+            self.active_owner_id.store(NO_OWNER, Ordering::Release);
+            self.awaiting_first_frame.store(false, Ordering::Release);
+        }
+    }
+
+    fn dir(&self, direction: Direction) -> &DirectionMetrics {
+        match direction {
+            Direction::Up => &self.up,
+            Direction::Down => &self.down,
+        }
+    }
+
+    fn elapsed_ms_at(&self, now_ns: u64) -> u64 {
+        let offset = self.epoch_offset_ns.load(Ordering::Acquire);
+        now_ns.saturating_sub(offset) / 1_000_000
+    }
+
+    fn record_connection_for(&self, owner_id: u64) {
+        if self.active_owner_id.load(Ordering::Acquire) != owner_id {
+            return;
+        }
+        if self.has_initial_connection.swap(true, Ordering::AcqRel) {
+            self.reconnects_seen.fetch_add(1, Ordering::Relaxed);
+        }
+        self.awaiting_first_frame.store(true, Ordering::Release);
+    }
+
+    fn record_delivered_for(
+        &self,
+        owner_id: u64,
+        direction: Direction,
+        bytes: u64,
+        decision: ChunkDecision,
+        now_ns: u64,
+    ) {
+        if self.active_owner_id.load(Ordering::Acquire) != owner_id {
+            return;
+        }
+        let dir = self.dir(direction);
+        dir.bytes_forwarded.fetch_add(bytes, Ordering::Relaxed);
+        dir.frames_forwarded.fetch_add(1, Ordering::Relaxed);
+        if decision.stalled {
+            dir.frames_dropped_by_loss.fetch_add(1, Ordering::Relaxed);
+        }
+        if decision.applied_delay_ms > 0 {
+            dir.frames_delayed.fetch_add(1, Ordering::Relaxed);
+        }
+        dir.delay.record(decision.applied_delay_ms);
+        if self.awaiting_first_frame.swap(false, Ordering::AcqRel) {
+            let elapsed = self.elapsed_ms_at(now_ns);
+            self.first_frame_after_reconnect_ms.store(elapsed, Ordering::Relaxed);
+        }
+    }
+
     /// Resets all counters, histograms, and the measurement window origin to `clock.now_ns()`.
+    ///
+    /// If a live owner is currently attached and in a manual or scheduled blackout, that open
+    /// interval restarts at `clock.now_ns()` and stays in progress.
     pub fn reset(&self) {
         self.reset_at(self.clock.now_ns());
     }

@@ -21,7 +21,9 @@ use std::io;
 
 use thiserror::Error;
 
-pub use metrics::{DelayHistogram, DirectionMeasurement, LinkMeasurements, LinkMetrics};
+pub use metrics::{
+    DelayHistogram, DirectionMeasurement, LinkMeasurements, LinkMetrics, LinkMetricsGuard, LinkStateSnapshot,
+};
 pub use model::{
     ChunkDecision, Clock, DirectionShaper, GapWindow, ScheduleOutcome, SeededRng, SystemClock, TokenBucket,
 };
@@ -68,4 +70,7 @@ pub enum NetSimError {
     /// A required CLI option was missing or invalid.
     #[error("{0}")]
     InvalidArgument(String),
+    /// The shared [`LinkMetrics`] collector already has an active attached link owner.
+    #[error("metrics collector already has an active attached link owner")]
+    MetricsAlreadyAttached,
 }

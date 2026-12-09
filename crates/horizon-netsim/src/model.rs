@@ -5,7 +5,9 @@
 
 use std::time::{Duration, Instant};
 
-pub use crate::metrics::{DelayHistogram, DirectionMeasurement, LinkMeasurements, LinkMetrics};
+pub use crate::metrics::{
+    DelayHistogram, DirectionMeasurement, LinkMeasurements, LinkMetrics, LinkMetricsGuard, LinkStateSnapshot,
+};
 use crate::profile::{Direction, GapSchedule, NetworkProfile};
 
 /// Default burst size in bytes for the token-bucket rate limiter (16 KiB).
@@ -585,12 +587,22 @@ mod tests {
     fn link_metrics_tracks_deterministic_stream_reconnects_blackouts_and_reset() {
         let profile = ProfileName::Blackout.profile(); // 150 +- 20 ms, 2% loss, 5 s gap every 30 s
         let gap = profile.gap.expect("blackout gap");
-        let metrics = LinkMetrics::with_clock_and_gap(Arc::new(FakeClock::new(0)), Some(gap));
+        let metrics = Arc::new(LinkMetrics::with_clock(Arc::new(FakeClock::new(0))));
+        let guard = metrics
+            .attach_at(
+                LinkStateSnapshot {
+                    gap: Some(gap),
+                    manual_blackout: false,
+                    awaiting_first_frame: false,
+                },
+                0,
+            )
+            .expect("attach");
         let mut up = DirectionShaper::new(profile, Direction::Up, 9, Some(gap));
         let mut down = DirectionShaper::new(profile, Direction::Down, 9, Some(gap));
 
         // Initial connection (connection #1 -> reconnects_seen stays 0).
-        metrics.record_connection();
+        guard.record_connection();
 
         let mut expected_up_stalls = 0u64;
         let mut expected_down_stalls = 0u64;
@@ -601,13 +613,13 @@ mod tests {
             if du.stalled {
                 expected_up_stalls += 1;
             }
-            metrics.record_delivered_at(Direction::Up, 512, du, du.depart_ns);
+            guard.record_delivered_at(Direction::Up, 512, du, du.depart_ns);
 
             let dd = down.schedule_chunk(t_ns, 1_024, true);
             if dd.stalled {
                 expected_down_stalls += 1;
             }
-            metrics.record_delivered_at(Direction::Down, 1_024, dd, dd.depart_ns);
+            guard.record_delivered_at(Direction::Down, 1_024, dd, dd.depart_ns);
         }
 
         let snap = metrics.snapshot_at(40_000_000_000);
@@ -634,8 +646,8 @@ mod tests {
         assert!(snap.first_frame_after_reconnect_ms.is_some());
 
         // Second connection increments reconnects_seen and records time to first forwarded frame.
-        metrics.record_connection();
-        metrics.record_forwarded_at(Direction::Down, 64, 41_250_000_000);
+        guard.record_connection();
+        guard.record_forwarded_at(Direction::Down, 64, 41_250_000_000);
         let after_reconn = metrics.snapshot_at(42_000_000_000);
         assert_eq!(after_reconn.reconnects_seen, 1);
         assert_eq!(after_reconn.first_frame_after_reconnect_ms, Some(41_250));
@@ -652,8 +664,8 @@ mod tests {
         assert_eq!(zeroed.reconnects_seen, 0);
         assert_eq!(zeroed.first_frame_after_reconnect_ms, None);
 
-        metrics.record_connection();
-        metrics.record_forwarded_at(Direction::Up, 128, 50_420_000_000);
+        guard.record_connection();
+        guard.record_forwarded_at(Direction::Up, 128, 50_420_000_000);
         let after_reset_reconn = metrics.snapshot_at(51_000_000_000);
         assert_eq!(after_reset_reconn.elapsed_ms, 1_000);
         assert_eq!(after_reset_reconn.reconnects_seen, 1);
