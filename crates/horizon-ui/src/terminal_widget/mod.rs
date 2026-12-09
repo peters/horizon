@@ -45,6 +45,17 @@ pub struct PredictiveEchoFrame {
     pub max_age: Duration,
 }
 
+/// Focus and keyboard-routing state for syncing a panel's terminal behind its
+/// conversation view.
+#[derive(Clone, Copy, Debug)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct ConversationTerminalSync {
+    pub is_active_panel: bool,
+    pub composer_has_panel_focus: bool,
+    pub interactive: bool,
+    pub preserve_copy_for_selection: bool,
+}
+
 pub struct TerminalView<'a> {
     panel: &'a mut Panel,
     grid_cache: Option<&'a mut TerminalGridCache>,
@@ -277,16 +288,14 @@ impl<'a> TerminalView<'a> {
     /// Keep the underlying PTY sized to `available` and forward keyboard/paste/Ctrl+C
     /// input to the terminal while the panel displays its conversation view.
     ///
-    /// When `preserve_copy_for_selection` is `true`, `egui::Event::Copy` is left
-    /// for the conversation view's text selection instead of sending `\x03`.
+    /// When `sync.preserve_copy_for_selection` is `true`, `egui::Event::Copy` is
+    /// left for the conversation view's text selection instead of sending `\x03`.
     #[profiling::function]
     pub fn sync_for_conversation_view(
         &mut self,
         ui: &mut egui::Ui,
         available: Vec2,
-        is_active_panel: bool,
-        interactive: bool,
-        preserve_copy_for_selection: bool,
+        sync: ConversationTerminalSync,
         mut keyboard: TerminalKeyboardContext<'_>,
     ) {
         clipboard_paste::keep_frames(ui.ctx());
@@ -295,7 +304,7 @@ impl<'a> TerminalView<'a> {
         let kbd_id = ui.make_persistent_id(("terminal", self.panel.id.0));
         let kbd_rect = egui::Rect::from_min_size(ui.min_rect().min, egui::Vec2::ZERO);
         let kbd_response = ui.interact(kbd_rect, kbd_id, egui::Sense::focusable_noninteractive());
-        if !is_active_panel && kbd_response.has_focus() {
+        if !sync.is_active_panel && kbd_response.has_focus() {
             kbd_response.surrender_focus();
         }
         let window_focused = ui.input(|input| input.viewport().focused.unwrap_or(true));
@@ -303,10 +312,15 @@ impl<'a> TerminalView<'a> {
             .memory(egui::Memory::focused)
             .is_some_and(|focused| focused != kbd_id);
         let has_terminal_focus =
-            window_focused && (kbd_response.has_focus() || (is_active_panel && !other_widget_has_focus));
-        self.panel.set_focused(has_terminal_focus);
+            window_focused && (kbd_response.has_focus() || (sync.is_active_panel && !other_widget_has_focus));
+        // Report focus to the PTY once per frame from the combined panel focus state:
+        // while the conversation composer of this focused panel holds focus, the person
+        // is typing to this agent, so the agent stays focused without toggling focus-out
+        // and focus-in on every frame.
+        let panel_has_focus = window_focused && (has_terminal_focus || sync.composer_has_panel_focus);
+        self.panel.set_focused(panel_has_focus);
 
-        if interactive && has_terminal_focus {
+        if sync.interactive && has_terminal_focus {
             let target_id = egui::Id::unique(("native_image_paste_target", ui.ctx().viewport_id()));
             ui.ctx()
                 .data_mut(|data| data.insert_temp(target_id, (self.panel.id, kbd_id)));
@@ -328,7 +342,7 @@ impl<'a> TerminalView<'a> {
             if !focus_lock_ready {
                 ui.ctx().request_repaint();
             }
-            if preserve_copy_for_selection
+            if sync.preserve_copy_for_selection
                 && keyboard
                     .keyboard_events
                     .iter()
