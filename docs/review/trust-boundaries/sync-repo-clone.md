@@ -85,6 +85,12 @@ rows are in `docs/architecture/sync-contract.md`.
   `check_destination` on a worker thread again, refuses non-free/non-empty
   destinations with `DESTINATION` and the mapped state, and removes a partial
   folder only when that `CloneJob` created it.
+- **A running clone is not a checkout.** `git` writes the origin of a
+  repository early in a clone, so the folder of a running clone looks like a
+  complete checkout. While a clone runs, a probe of its destination answers
+  `OCCUPIED`. The home compares the destination resolved against the disk, so
+  a symlink or another letter case on macOS names the same folder. The away
+  device must not open a workspace in that folder before the clone ends.
 - **Concurrency, rate limits, workspace creation, cancel, and shutdown.** The
   home allows at most 2 active clones (`MAX_ACTIVE_CLONES = 2`) and refuses a
   third clone or a second clone to the same destination with `BUSY`. A
