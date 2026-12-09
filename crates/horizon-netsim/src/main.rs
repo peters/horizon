@@ -37,7 +37,7 @@ Usage:
 Options:
   --listen <addr:port>   Local bind address (default: 127.0.0.1:18787)
   --target <host:port>   Target host:port to forward connections to
-  --profile <name>       Profile: clean, mid-haul, long-haul, satellite, lossy-mobile, blackout
+  --profile <name>       Profile: clean, mid-haul, long-haul, satellite, lossy-mobile, blackout, train, weak-cell, geo-satellite
   --seed <N>             Deterministic PRNG seed (default: 1)
   --stats-secs <N>       Stats reporting interval in seconds, 0 = on exit only (default: 10)
   -h, --help             Show this help"

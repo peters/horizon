@@ -66,8 +66,26 @@ resolve_netsim_profile() {
             GAP_INTERVAL_SECS=30
             GAP_DURATION_SECS=5
             ;;
+        train)
+            NETEM_UP="delay 180ms 100ms loss 3.5% rate 500kbit"
+            NETEM_DOWN="delay 180ms 100ms loss 3.5% rate 1500kbit"
+            GAP_INTERVAL_SECS=30
+            GAP_DURATION_SECS=5
+            ;;
+        weak-cell)
+            NETEM_UP="delay 200ms 30ms loss 3% rate 120kbit"
+            NETEM_DOWN="delay 200ms 30ms loss 3% rate 200kbit"
+            GAP_INTERVAL_SECS=0
+            GAP_DURATION_SECS=0
+            ;;
+        geo-satellite)
+            NETEM_UP="delay 350ms 25ms loss 1%"
+            NETEM_DOWN="delay 350ms 25ms loss 1%"
+            GAP_INTERVAL_SECS=0
+            GAP_DURATION_SECS=0
+            ;;
         *)
-            echo "netsim-profiles.sh: unknown profile '$profile' (expected: clean, mid-haul, long-haul, satellite, lossy-mobile, blackout)" >&2
+            echo "netsim-profiles.sh: unknown profile '$profile' (expected: clean, mid-haul, long-haul, satellite, lossy-mobile, blackout, train, weak-cell, geo-satellite)" >&2
             return 2
             ;;
     esac
