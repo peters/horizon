@@ -167,8 +167,8 @@ from a full redraw when you view them on a smaller display.
 
 - **Search across all terminals** finds text inside mirror panels on the home
   board.
-- The **Threads** view in the sidebar and the panel headers show the agent
-  sessions and attention states (`Needs you`, `Working`, `Done`) of the home.
+- The Workspaces sidebar and the panel headers show the agent panels and
+  attention states (`Needs you`, `Working`, `Done`) of the home.
 - The **Machines** section in the sidebar shows the machines of the home. With
   **Full access**, you can open a panel on a home machine without SSH keys on
   the away device.

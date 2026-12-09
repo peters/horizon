@@ -91,7 +91,7 @@ pub enum BlockedCause {
 }
 
 impl BlockedCause {
-    /// Short label shown on a `Needs you` thread row.
+    /// Short label for the blocked cause of a `Needs you` agent.
     #[must_use]
     pub const fn word(self) -> &'static str {
         match self {

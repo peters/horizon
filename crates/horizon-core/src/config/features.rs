@@ -6,21 +6,12 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::panel::{PanelKind, PanelView};
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum SidebarView {
-    #[default]
-    Workspaces,
-    Threads,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct FeaturesConfig {
     #[serde(alias = "organize_workspaces_on_startup")]
     pub organize_workspaces_on_session_load: bool,
     pub sidebar_accordion: bool,
-    pub sidebar_view: SidebarView,
     pub sidebar_workspace_order: crate::SidebarWorkspaceOrder,
     pub keep_agents_through_restart: bool,
     /// Restart an idle agent panel whose agent program was updated on disk.
@@ -46,7 +37,6 @@ impl Default for FeaturesConfig {
         Self {
             organize_workspaces_on_session_load: true,
             sidebar_accordion: false,
-            sidebar_view: SidebarView::default(),
             sidebar_workspace_order: crate::SidebarWorkspaceOrder::default(),
             keep_agents_through_restart: false,
             restart_updated_agents: false,

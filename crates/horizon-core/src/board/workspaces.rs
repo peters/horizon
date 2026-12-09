@@ -370,8 +370,6 @@ impl Board {
             .map(|index| self.panels.remove(index));
         if let Some(panel) = &removed_panel {
             cloud_groups::remove_panel(&mut self.cloud_groups, &panel.local_id);
-            self.thread_marks
-                .retire_closed_panel(panel.kind, &panel.local_id, panel.session_id());
         }
         let ws_id = removed_panel.as_ref().map(|panel| panel.workspace_id);
         for ws in &mut self.workspaces {

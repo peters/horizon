@@ -8,11 +8,15 @@
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::hash::BuildHasher;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::board::Board;
+use crate::folder_id::lexical_folder_identity;
+use crate::panel::Panel;
 use crate::session_pickup::{PickupList, PickupState};
-use crate::thread_list::{ExternalClaudeSession, ThreadWorkspaceFolder, compact_state_duration};
 use crate::workspace::WorkspaceId;
 
 /// Sort mode for the sidebar Workspaces view.
@@ -160,22 +164,96 @@ pub fn group_workspaces_by_activity(
     buckets
 }
 
+/// A workspace matched by its working directory (and optional resolved symlink target).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceFolder {
+    pub workspace_id: WorkspaceId,
+    pub cwd: PathBuf,
+    pub resolved_cwd: Option<PathBuf>,
+}
+
+impl WorkspaceFolder {
+    #[must_use]
+    pub fn new(workspace_id: WorkspaceId, cwd: impl Into<PathBuf>, resolved_cwd: Option<PathBuf>) -> Self {
+        Self {
+            workspace_id,
+            cwd: cwd.into(),
+            resolved_cwd,
+        }
+    }
+
+    #[must_use]
+    pub fn matches_folder(&self, folder: &Path) -> bool {
+        let target = lexical_folder_identity(folder);
+        lexical_folder_identity(&self.cwd) == target
+            || self
+                .resolved_cwd
+                .as_deref()
+                .is_some_and(|r| lexical_folder_identity(r) == target)
+    }
+}
+
+/// Collects workspaces on `board` that have a configured working directory.
+#[must_use]
+pub fn workspace_folders_from_board<S: BuildHasher>(
+    board: &Board,
+    resolved_workspaces: &HashMap<WorkspaceId, (PathBuf, PathBuf), S>,
+) -> Vec<WorkspaceFolder> {
+    board
+        .workspaces
+        .iter()
+        .filter_map(|ws| {
+            let cwd = ws.cwd.clone()?;
+            let resolved = resolved_workspaces
+                .get(&ws.id)
+                .and_then(|(raw, target)| (*raw == cwd).then(|| target.clone()));
+            Some(WorkspaceFolder::new(ws.id, cwd, resolved))
+        })
+        .collect()
+}
+
+/// Effective state/activity start timestamp for `panel`, falling back to its
+/// last output or launch timestamp when `attention_since_millis <= 0`.
+#[must_use]
+pub fn panel_since_millis(panel: &Panel, attention_since_millis: i64) -> i64 {
+    if attention_since_millis > 0 {
+        attention_since_millis
+    } else {
+        panel.last_output_at_millis().unwrap_or(panel.launched_at_millis)
+    }
+}
+
+/// Most recent activity timestamp for `panel`, used for sidebar workspace sorting.
+#[must_use]
+pub fn panel_last_activity_millis(panel: &Panel, since_millis: i64) -> i64 {
+    panel
+        .last_output_at_millis()
+        .unwrap_or(0)
+        .max(since_millis)
+        .max(panel.launched_at_millis)
+}
+
 /// Formats the short relative activity age shown on a workspace row (`<1m`,
-/// `3m`, `2h`, `5d`, or empty when `last_activity_millis <= 0`), reusing the
-/// Threads view's [`compact_state_duration`] formatter.
+/// `3m`, `2h`, `5d`, or empty when `last_activity_millis <= 0`).
 #[must_use]
 pub fn format_workspace_relative_time(now_millis: i64, last_activity_millis: i64) -> String {
-    compact_state_duration(now_millis, last_activity_millis)
+    if last_activity_millis <= 0 {
+        return String::new();
+    }
+    match now_millis.saturating_sub(last_activity_millis).max(0) {
+        ms if ms < MINUTE_MILLIS => "<1m".to_owned(),
+        ms if ms < ACTIVE_NOW_WINDOW_MILLIS => format!("{}m", ms / MINUTE_MILLIS),
+        ms if ms < EARLIER_TODAY_WINDOW_MILLIS => format!("{}h", ms / ACTIVE_NOW_WINDOW_MILLIS),
+        ms => format!("{}d", ms / EARLIER_TODAY_WINDOW_MILLIS),
+    }
 }
 
 /// Collects the most recent activity timestamp per workspace from closed
-/// session-pickup transcripts and live external Claude sessions matched by
-/// workspace folder, reusing [`ThreadWorkspaceFolder::matches_folder`].
+/// session-pickup transcripts matched by workspace folder.
 #[must_use]
 pub fn folder_activity_by_workspace(
     pickup: &PickupList,
-    externals: &[ExternalClaudeSession],
-    workspace_folders: &[ThreadWorkspaceFolder],
+    workspace_folders: &[WorkspaceFolder],
 ) -> HashMap<WorkspaceId, i64> {
     let mut by_workspace: HashMap<WorkspaceId, i64> = HashMap::new();
     if workspace_folders.is_empty() {
@@ -198,27 +276,9 @@ pub fn folder_activity_by_workspace(
         for candidate in workspace_folders {
             if candidate.matches_folder(&folder.path) {
                 by_workspace
-                    .entry(candidate.workspace.id)
+                    .entry(candidate.workspace_id)
                     .and_modify(|cur| *cur = (*cur).max(max_ts))
                     .or_insert(max_ts);
-            }
-        }
-    }
-
-    for ext in externals {
-        let Some(cwd) = ext.cwd.as_deref() else {
-            continue;
-        };
-        let ts = ext.last_activity_millis();
-        if ts <= 0 {
-            continue;
-        }
-        for candidate in workspace_folders {
-            if candidate.matches_folder(cwd) {
-                by_workspace
-                    .entry(candidate.workspace.id)
-                    .and_modify(|cur| *cur = (*cur).max(ts))
-                    .or_insert(ts);
             }
         }
     }

@@ -66,7 +66,7 @@ documents that are not yet STE.
 | [sync-protocol-v2](procedures/sync-protocol-v2.md) | `horizon-sync-protocol` v2 wire schema, validation bounds, and SGR sanitizer | none |
 | [sync-publisher-v2](procedures/sync-publisher-v2.md) | Sync v2 publisher worker, grid/scrollback export, and input execution | none |
 | [sync-subscriber-v2](procedures/sync-subscriber-v2.md) | Sync v2 subscriber worker, SQLite cache, and PTY-less mirror convergence | none |
-| [sync-ui-v2](procedures/sync-ui-v2.md) | Sync v2 UI pairing, identity, Threads/attention sync, View & approve prompts, and idle guarantees | none |
+| [sync-ui-v2](procedures/sync-ui-v2.md) | Sync v2 UI pairing, identity, Workspaces/attention sync, View & approve prompts, and idle guarantees | none |
 | [sync-v2-qualification](procedures/sync-v2-qualification.md) | Sync v2 network impairment qualification (latency, loss, reconnect) | none |
 | [toolbar-menu](procedures/toolbar-menu.md) | The toolbar Menu | none |
 | [vnc-recording](procedures/vnc-recording.md) | Device panel video | none |
