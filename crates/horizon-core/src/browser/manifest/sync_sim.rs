@@ -303,10 +303,13 @@ pub struct SimulatedLinkMeasurementsDto {
     pub up: DirectionMeasurementDto,
     /// Home to away direction counters and applied delay percentiles.
     pub down: DirectionMeasurementDto,
-    /// Number of blackout/gap windows entered.
+    /// Number of distinct contiguous blackout/gap windows that have elapsed in the current epoch.
     pub blackout_count: u64,
-    /// Total blackout/gap time in milliseconds.
+    /// Total elapsed blackout/gap time in milliseconds in the current epoch.
     pub blackout_total_ms: u64,
+    /// Whether a blackout/gap window is currently in progress at the snapshot timestamp.
+    #[serde(default)]
+    pub blackout_in_progress: bool,
     /// Number of proxy reconnects seen after the initial proxied connection.
     pub reconnects_seen: u64,
     /// Milliseconds from start (or last reset) to the first forwarded frame after a reconnect, if observed.
@@ -322,6 +325,7 @@ impl From<LinkMeasurements> for SimulatedLinkMeasurementsDto {
             down: m.down.into(),
             blackout_count: m.blackout_count,
             blackout_total_ms: m.blackout_total_ms,
+            blackout_in_progress: m.blackout_in_progress,
             reconnects_seen: m.reconnects_seen,
             first_frame_after_reconnect_ms: m.first_frame_after_reconnect_ms,
         }

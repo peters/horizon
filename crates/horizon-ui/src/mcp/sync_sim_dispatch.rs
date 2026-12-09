@@ -126,6 +126,7 @@ mod tests {
                 },
                 blackout_count: 1,
                 blackout_total_ms: 1_000,
+                blackout_in_progress: false,
                 reconnects_seen: 1,
                 first_frame_after_reconnect_ms: Some(120),
             };
