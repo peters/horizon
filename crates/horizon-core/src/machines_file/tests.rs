@@ -522,7 +522,7 @@ fn summarizes_total_hourly_rate_and_today_cost_across_rates_and_midnight() {
 
     // "$0.69/h" started 2h after midnight -> 1h today ($0.69)
     // "0.09" started 5h before midnight -> clamped to midnight, 3h today ($0.27)
-    // missing and unparsable rates are ignored.
+    // missing rates without a start time and unparsable rates are ignored.
     let inputs = [
         MachineCostInput {
             price_per_hour: Some("$0.69/h"),
@@ -534,7 +534,7 @@ fn summarizes_total_hourly_rate_and_today_cost_across_rates_and_midnight() {
         },
         MachineCostInput {
             price_per_hour: None,
-            started_at_millis: Some(midnight),
+            started_at_millis: None,
         },
         MachineCostInput {
             price_per_hour: Some("free"),
@@ -572,11 +572,11 @@ fn summarizes_total_hourly_rate_and_today_cost_across_rates_and_midnight() {
     assert_eq!(rate_only.groups[0].today_cost, None);
     assert_eq!(rate_only.format_label(), "$0.78/h");
 
-    // When no machine has a parsable rate, return None.
+    // When no machine has a parsable rate and none runs without a price, return None.
     let unpriced = [
         MachineCostInput {
             price_per_hour: None,
-            started_at_millis: Some(midnight),
+            started_at_millis: None,
         },
         MachineCostInput {
             price_per_hour: Some("custom"),
@@ -584,6 +584,89 @@ fn summarizes_total_hourly_rate_and_today_cost_across_rates_and_midnight() {
         },
     ];
     assert_eq!(summarize_machines_cost(&unpriced, now, midnight), None);
+}
+
+#[test]
+fn marks_totals_as_partial_when_running_machines_have_no_price() {
+    const HOUR_MS: i64 = 3_600_000;
+    let midnight = 1_764_979_200_000_i64;
+    let now = midnight + 2 * HOUR_MS;
+
+    // One priced pod and two running pods without a price (one empty string).
+    // A machine without a start time (an own PC) and a deliberate unparsable
+    // label do not count as unpriced.
+    let partial = [
+        MachineCostInput {
+            price_per_hour: Some("0.24"),
+            started_at_millis: Some(midnight),
+        },
+        MachineCostInput {
+            price_per_hour: None,
+            started_at_millis: Some(midnight),
+        },
+        MachineCostInput {
+            price_per_hour: Some(" "),
+            started_at_millis: Some(midnight + HOUR_MS),
+        },
+        MachineCostInput {
+            price_per_hour: None,
+            started_at_millis: None,
+        },
+        MachineCostInput {
+            price_per_hour: Some("free"),
+            started_at_millis: Some(midnight),
+        },
+    ];
+    let summary = summarize_machines_cost(&partial, now, midnight).expect("partial summary");
+    assert_eq!(summary.unpriced_count, 2);
+    assert_eq!(summary.groups.len(), 1);
+    assert_eq!(summary.groups[0].machine_count, 1);
+    assert_eq!(summary.format_label(), "0.24/h + ? \u{00b7} 0.48 + ? today");
+    assert_eq!(
+        summary.unpriced_note().as_deref(),
+        Some("2 running machines have no price")
+    );
+
+    // Only unpriced running machines: the rate is unknown, not absent.
+    let only_unpriced = [MachineCostInput {
+        price_per_hour: None,
+        started_at_millis: Some(midnight),
+    }];
+    let unknown = summarize_machines_cost(&only_unpriced, now, midnight).expect("unknown summary");
+    assert!(unknown.groups.is_empty());
+    assert!(!unknown.has_today_cost());
+    assert_eq!(unknown.format_label(), "?/h");
+    assert_eq!(
+        unknown.unpriced_note().as_deref(),
+        Some("1 running machine has no price")
+    );
+
+    // An unpaid own machine with a task gets an automatic start time. Its
+    // "free" label keeps it out of the unpriced count, so the label stays plain.
+    let free_own_machine = [
+        MachineCostInput {
+            price_per_hour: Some("$0.25/h"),
+            started_at_millis: Some(midnight),
+        },
+        MachineCostInput {
+            price_per_hour: Some("free"),
+            started_at_millis: Some(midnight + HOUR_MS),
+        },
+    ];
+    let with_free = summarize_machines_cost(&free_own_machine, now, midnight).expect("free summary");
+    assert_eq!(with_free.unpriced_count, 0);
+    assert_eq!(with_free.format_label(), "$0.25/h \u{00b7} $0.50 today");
+    assert_eq!(with_free.unpriced_note(), None);
+
+    // Every running machine priced: no unknown term and no note.
+    let priced = [MachineCostInput {
+        price_per_hour: Some("$0.25/h"),
+        started_at_millis: None,
+    }];
+    let complete = summarize_machines_cost(&priced, now, midnight).expect("complete summary");
+    assert_eq!(complete.unpriced_count, 0);
+    assert_eq!(complete.format_label(), "$0.25/h");
+    assert_eq!(complete.unpriced_note(), None);
 }
 
 #[test]
