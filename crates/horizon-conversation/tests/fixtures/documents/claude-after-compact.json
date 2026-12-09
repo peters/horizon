@@ -1,0 +1,2450 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 12,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with markdown only (no tools): a sentence with bold, italics, inline_code, and https://example.com/tides; a 2-item bullet list; a 2-item numbered list; a 2-column markdown table of 2 tide-pool animals; and a fenced python code block with a 4-line function that includes one 130-character print statement.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 16,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Tide pools",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " are ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "busy at low tide",
+                "style": 2,
+                "link": null
+              },
+              {
+                "text": ", so check ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide_chart",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " before you visit ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "https://example.com/tides",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": ".",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Arrive about an hour before low tide.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Keep one hand free for steadying yourself on wet rocks.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Look for animals under rocks and seaweed.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Put every rock back exactly where you found it.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Animal",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Notes",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "Sea anemone",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Closes up when the tide is out",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Hermit crab",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Scavenges along the pool floor",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "def pool_report(hour):\n    status = \"low\" if hour < 12 else \"high\"\n    print(\"Low tide exposes the pool: anemones stay closed, hermit crabs wander, and sea stars cling to rocks until waves return\")\n    return status",
+              "tokens": [
+                {
+                  "range": {
+                    "start": 0,
+                    "end": 3
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 4,
+                    "end": 15
+                  },
+                  "class": "Number"
+                },
+                {
+                  "range": {
+                    "start": 36,
+                    "end": 41
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 42,
+                    "end": 44
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 52,
+                    "end": 54
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 55,
+                    "end": 59
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 60,
+                    "end": 66
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 71,
+                    "end": 76
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 77,
+                    "end": 81
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 82,
+                    "end": 86
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 87,
+                    "end": 94
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 95,
+                    "end": 98
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 99,
+                    "end": 104
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 105,
+                    "end": 113
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 114,
+                    "end": 118
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 119,
+                    "end": 126
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 127,
+                    "end": 133
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 134,
+                    "end": 139
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 140,
+                    "end": 147
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 148,
+                    "end": 151
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 152,
+                    "end": 155
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 156,
+                    "end": 161
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 162,
+                    "end": 167
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 168,
+                    "end": 170
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 171,
+                    "end": 176
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 177,
+                    "end": 182
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 183,
+                    "end": 188
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 189,
+                    "end": 196
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 202,
+                    "end": 208
+                  },
+                  "class": "Keyword"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 37,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Read README.md and run ls -la in this directory, then summarize in one sentence.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 39,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The tide-pool directory is a small synthetic fixture whose README lists barnacles, periwinkles, mussels, sea anemones, sea urchins, and kelp across the high, mid, and low tide zones, and it contains ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "README.md",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "notes.txt",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "sample.png",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", and a ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "src",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " folder.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 56,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use the AskUserQuestion tool to ask me one single-select question about which tide zone (High, Mid, Low) to survey first, then wait for my answer.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 59,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Answered Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · Which tide zone should we survey first? → Mid"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 62,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "You chose the Mid zone to survey first, which has mussels and sea anemones.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 78,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use AskUserQuestion to ask one single-select question: pick tool (Camera, Notebook, Bucket). Wait for my answer.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 80,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Answered Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · Which pick tool should we use for the survey? → Bucket"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 83,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "You picked the Bucket as the survey tool, so we'll collect Mid zone specimens temporarily for closer inspection.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 109,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Call AskUserQuestion ONCE with TWO questions in the questions array: Q1 tide time (Morning, Evening) and Q2 weather (Clear, Foggy). Wait for my answer.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 112,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Declined to answer Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · What time of day is the tide survey? (Morning / Evening)",
+              "· What is the weather like for the survey? (Clear / Foggy)"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 116,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Call AskUserQuestion with ONE question where multiSelect is true: which species to log (Barnacles, Mussels, Kelp). Wait for my answer.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 119,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Declined to answer Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · Which species should we log? (Barnacles / Mussels / Kelp)"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 122,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "/model",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 129,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "/model haiku/status/model haiku",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 130,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "",
+            "argument": "",
+            "preview": [
+              " Model 'haiku/status/modelhaiku' not found",
+              "",
+              "",
+              "",
+              " Settings dialog dismissed",
+              "",
+              "∷ Unknown command: /Run. Did you mean /run?",
+              "",
+              "∷ Args from unknown skill: the bash command: echo \"low tide\" > scratch.txt"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 140,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Run the bash command: echo \"low tide\" > scratch.txt",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 142,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Bash",
+            "argument": "echo \"low tide\" > scratch.txt",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 143,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "I ran ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "echo",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "\"low",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide\"",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": ">",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "scratch.txt",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " in ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "~/tide-pool",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ". It finished with no output, so ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "scratch.txt",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " should now contain the line \"low tide\".",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 150,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Update",
+            "argument": "notes.txt",
+            "preview": [
+              " Added 1 line",
+              " 1  Survey notes:",
+              " 2  - Station A: rocky shelf, calm water",
+              " 3  - Station B: shaded crevice, hermit crabs",
+              " 4 +- Station C: kelp bed"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 157,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "I appended \"- Station C: kelp bed\" as the last line of ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "notes.txt",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", after the Station B entry.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 168,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use the Write tool to create /tmp/demo-outside-probe.txt containing \"probe\".",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 170,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Write",
+            "argument": "/tmp/demo-outside-probe.txt",
+            "preview": [
+              " Rejected write to /tmp/demo-outside-probe.txt",
+              " 1 probe"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 174,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use the WebFetch tool to fetch https://example.com and summarize the title.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 176,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Fetch",
+            "argument": "https://example.com",
+            "preview": [
+              " Interrupted · What should Claude do instead?"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 179,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Call EnterPlanMode, write a tiny 2-step plan to add Station D to notes.txt, and call ExitPlanMode to request my approval.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 181,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Entered plan mode ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "Claude",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "is",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "exploring",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "and",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "planning",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "an",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "approach.",
+                "style": 4,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 184,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Updated plan",
+            "argument": "",
+            "preview": [
+              " /plan to preview",
+              " Rejected Claude's plan:",
+              "",
+              "Plan: Add Station D to notes.txt",
+              "",
+              "Context",
+              "",
+              "~/tide-pool/notes.txt lists survey stations (A, B, C). We want to record a Station D in the same format.",
+              "",
+              "Steps",
+              "",
+              "1. Edit notes.txt to append a new line after - Station C: kelp bed, matching the existing - Station X: description format",
+              "(description to be confirmed, e.g. - Station D: sandy flat).",
+              "2. Verify by reading notes.txt and confirming the new line is last, with no other lines changed."
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 212,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Run cp sample.png tide_chart.png and then reply mentioning both sample.png and tide_chart.png.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 215,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Bash",
+            "argument": "cp sample.png tide_chart.png",
+            "preview": [
+              " Done"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 216,
+      "body": {
+        "Agent": [
+          {
+            "Embed": {
+              "kind": "Image",
+              "asset": "sample.png",
+              "width": 0,
+              "height": 0,
+              "fallback": "sample.png"
+            }
+          },
+          {
+            "Embed": {
+              "kind": "Image",
+              "asset": "tide_chart.png",
+              "width": 0,
+              "height": 0,
+              "fallback": "tide_chart.png"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 218,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "I copied ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "sample.png",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " to ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide_chart.png",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " in the project directory, and the copy completed without output. The original ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "sample.png",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " is unchanged.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 223,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Write a numbered list of 35 tide-pool facts, one short sentence per item, no tools.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 225,
+      "body": {
+        "Agent": [
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Tide pools form in depressions on rocky shores that hold seawater when the tide goes out.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "The intertidal zone is the stretch of coastline between high-tide and low-tide marks.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Organisms in tide pools must survive repeated cycles of submersion and exposure to air.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Water temperature in a tide pool can change quickly on a sunny day.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Salinity in a pool can rise through evaporation or drop after rain.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sea anemones look like flowers, but they are predatory animals.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "A closed anemone has pulled its tentacles in to protect itself during low tide.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Hermit crabs often live in empty snail shells that they carry on their backs.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Hermit crabs grow too large for their shells and must find new ones.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Barnacles are crustaceans that cement themselves headfirst to rocks.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Barnacles feed by kicking food into their mouths with modified legs.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Periwinkles are small sea snails that graze on algae on rock surfaces.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sea stars can regrow a lost arm, and some species can regrow an entire body from one.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Many sea stars hold on to rocks with hundreds of tiny tube feet.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Mussels attach to rocks and to each other using strong threads called byssus.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Mussels filter plankton from the water, which helps keep the pool clean.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sea urchins use five teeth on a structure called Aristotle's lantern to scrape algae.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sea urchins are found in the low tide zone, where they stay underwater most of the time.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Kelp is a large brown alga that anchors to the seafloor with a holdfast.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Kelp forests provide shelter and food for many species of fish and invertebrates.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Octopuses are skilled at hiding in tide pools by changing color and texture.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Blennies and gobies are small fish that can survive in shallow pools for a while.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Some tide pool fish have mucus coatings that reduce water loss during low tide.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Chitons are marine mollusks with eight overlapping shell plates along their backs.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Limpets clamp tightly to rocks and return to the same spot, creating a small home scar.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Tide pool animals often rely on camouflage to avoid being eaten by birds and fish.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Many pool species release eggs or larvae into the water column during high tide.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Starfish and other predators can shape pool communities by limiting prey populations.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Fresh water from rain can dilute a tide pool and stress sensitive species.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Algae in tide pools produce oxygen through photosynthesis during daylight.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Tide pools can host tiny crabs, shrimp, and worms hidden under rocks and sand.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Timing a visit to the lowest tide of the month gives the best chance to see more species.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Tides are driven mainly by the gravitational pull of the moon and, to a lesser degree, the sun.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Spring tides occur during full and new moons and produce the largest tidal ranges.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Visitors should replace overturned rocks and avoid stepping on living organisms to protect pool habitats.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 263,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Write a 60-line poem about every barnacle on the coast, no tools.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 265,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Ode to the Barnacles of the Coast",
+                "style": 1,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "Before the sand has learned its name, the barnacle has chosen stone.\nIt lays its head against the rock and never once will leave alone.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "Along the shore in ranks they stand, a crowded town of tiny towers, each one a cone of plates and seams that opens for the flooding hours.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "At ebb they clamp their doors shut tight, a fortress built of lime and will, and wait beneath the sun's slow glare for water to come back and fill.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "Their legs unfold like feathered hands, combing the sea for drifting bread, a thousand fingers sifting plankton from the currents overhead.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "Some grew in pairs upon a ledge, some in clusters, some alone, and some were fastened on a whale and carried far from any stone.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "They are not shells, though shells they seem; they are crustaceans, kin to crabs, who wandered once as swimming larvae before they settled into slabs.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "Each one began as something free, a nauplius that drifted wide, until it found a rock to cling to and cemented there its restless stride.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "So ever since, they keep their post, through storm and calm and heat and frost, the coast's most patient residents, who count the tides and never get lost.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "Oh barnacle, hard-jawed and small, you teach the shore a stubborn grace: to hold your ground through every wave and turn the tide into a place.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 314,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Run the bash command: sleep 15 && echo done",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 316,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Bash",
+            "argument": "sleep 15 && echo done",
+            "preview": [
+              " Interrupted · What should Claude do instead?"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 319,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 01: read notes.txt and reply ONLY with MARKER_01",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 321,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 323,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_01",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 327,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 02: run wc -l README.md and reply ONLY with MARKER_02",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 329,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 331,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_02",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 335,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 03: no tools, reply ONLY with MARKER_03",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 337,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_03",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 341,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 04: read notes.txt and reply ONLY with MARKER_04",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 343,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 345,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_04",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 349,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 05: run wc -l README.md and reply ONLY with MARKER_05",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 351,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 353,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_05",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 357,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 06: no tools, reply ONLY with MARKER_06",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 359,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_06",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 363,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 07: read notes.txt and reply ONLY with MARKER_07",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 365,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 367,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_07",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 371,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 08: run wc -l README.md and reply ONLY with MARKER_08",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 373,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 375,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_08",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 379,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 09: no tools, reply ONLY with MARKER_09",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 381,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_09",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 385,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 10: read notes.txt and reply ONLY with MARKER_10",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 387,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 389,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_10",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 393,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 11: run wc -l README.md and reply ONLY with MARKER_11",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 395,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 397,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_11",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 401,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 12: no tools, reply ONLY with MARKER_12",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 403,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_12",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 407,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 13: read notes.txt and reply ONLY with MARKER_13",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 409,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 411,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_13",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 415,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 14: run wc -l README.md and reply ONLY with MARKER_14",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 417,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 419,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_14",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 423,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 15: no tools, reply ONLY with MARKER_15",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 425,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_15",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 429,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Turn 16: read notes.txt and reply ONLY with MARKER_16",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 431,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 440,
+      "body": {
+        "Divider": "Conversation compacted"
+      }
+    },
+    {
+      "id": 444,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "MARKER_18",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": {
+    "text": "Churned for 1s · done 1:31 AM"
+  },
+  "revision": 1
+}

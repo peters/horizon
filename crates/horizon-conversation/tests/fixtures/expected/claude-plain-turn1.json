@@ -1,0 +1,175 @@
+{
+  "blocks": [
+    {
+      "id": 12,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with markdown only (no tools): a sentence with "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "bold"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 2,
+                  "text": "italics"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "inline_code"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", and https://example.com/tides; a 2-item bullet list; a 2-item numbered list; a 2-column markdown table of 2 tide-pool animals; and a fenced python code block with a 4-line function that includes one 130-character print statement."
+                }
+              ]
+            }
+          ],
+          "text": "Reply with markdown only (no tools): a sentence with bold, italics, inline_code, and https://example.com/tides; a 2-item bullet list; a 2-item numbered list; a 2-column markdown table of 2 tide-pool animals; and a fenced python code block with a 4-line function that includes one 130-character print statement."
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "Tide pools"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " are "
+                },
+                {
+                  "linkURI": null,
+                  "style": 2,
+                  "text": "busy at low tide"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", so check "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "tide_chart"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " before you visit "
+                },
+                {
+                  "linkURI": "https://example.com/tides",
+                  "style": 0,
+                  "text": "https://example.com/tides"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "."
+                }
+              ]
+            }
+          ],
+          "text": "Tide pools are busy at low tide, so check tide_chart before you visit https://example.com/tides."
+        },
+        {
+          "rows": [
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Arrive about an hour before low tide."
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Keep one hand free for steadying yourself on wet rocks."
+                }
+              ]
+            }
+          ],
+          "text": "- Arrive about an hour before low tide.\n- Keep one hand free for steadying yourself on wet rocks."
+        },
+        {
+          "rows": [
+            {
+              "marker": "1.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Look for animals under rocks and seaweed."
+                }
+              ]
+            },
+            {
+              "marker": "2.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Put every rock back exactly where you found it."
+                }
+              ]
+            }
+          ],
+          "text": "1. Look for animals under rocks and seaweed.\n2. Put every rock back exactly where you found it."
+        },
+        {
+          "rows": null,
+          "text": "|---|\n| Animal | Notes |\n|---|\n| Sea anemone | Closes up when the tide is out |\n|---|\n| Hermit crab | Scavenges along the pool floor |\n|---|"
+        },
+        {
+          "rows": null,
+          "text": "⁣def pool_report(hour):\n⁣    status = \"low\" if hour < 12 else \"high\"\n⁣    print(\"Low tide exposes the pool: anemones stay closed, hermit crabs wander, and sea stars cling to rocks until waves return\")\n⁣    return status"
+        }
+      ]
+    }
+  ],
+  "hasConversationForm": true,
+  "status": {
+    "symbol": "✻",
+    "text": "Sautéed for 14s · done 1:13 AM"
+  }
+}

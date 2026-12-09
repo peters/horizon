@@ -1,0 +1,463 @@
+//! Claude Code history integrity tests over real recordings and negative cases.
+//!
+//! Verifies:
+//! - Start-screen and redrawn-banner chrome never leaks into conversation blocks.
+//! - Multi-turn and single-turn Ink viewport redraw replays deduplicate without
+//!   dropping any real turn or genuine repeated user prompt.
+//! - `/clear` and `/compact` emit quiet `BlockBody::Divider` blocks and handle
+//!   redrawn banner model evidence truthfully.
+//! - Every drop rule has a negative test proving equal-looking real content is
+//!   kept intact.
+
+use std::fs;
+use std::path::PathBuf;
+
+use horizon_conversation::document::build;
+use horizon_conversation::reader::TerminalLines;
+use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, ModelInfo, Node, extract_model_info};
+
+fn load_claude_fixture(file: &str) -> (TerminalLines, ConversationDocument) {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("terminal")
+        .join(file);
+    let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+    let lines: Vec<String> = raw.lines().map(|l| l.replace("\\x1b", "\x1b")).collect();
+    let input = TerminalLines::from_raw_lines(0, &lines);
+    let doc = build(AgentKind::Claude, &input, None);
+    assert_eq!(doc.validate(), Ok(()), "{file}: document must validate");
+    (input, doc)
+}
+
+fn flatten_nodes_text(nodes: &[Node], out: &mut String) {
+    for node in nodes {
+        match node {
+            Node::Paragraph(inlines) | Node::Heading { text: inlines, .. } => {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                for inline in inlines {
+                    out.push_str(&inline.text);
+                }
+            }
+            Node::List { items, .. } => {
+                for item in items {
+                    flatten_nodes_text(&item.nodes, out);
+                }
+            }
+            Node::Quote(children) => flatten_nodes_text(children, out),
+            Node::Code { text, .. } => {
+                if !out.is_empty() {
+                    out.push('\n');
+                }
+                out.push_str(text);
+            }
+            Node::Table { head, rows } => {
+                for cell in head {
+                    for inline in cell {
+                        out.push_str(&inline.text);
+                    }
+                }
+                for row in rows {
+                    for cell in row {
+                        for inline in cell {
+                            out.push_str(&inline.text);
+                        }
+                    }
+                }
+            }
+            Node::Embed(e) => {
+                out.push_str(e.asset.as_str());
+            }
+        }
+    }
+}
+
+fn person_prompts(doc: &ConversationDocument) -> Vec<String> {
+    doc.blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::Person(nodes) => {
+                let mut text = String::new();
+                flatten_nodes_text(nodes, &mut text);
+                Some(text)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn agent_texts(doc: &ConversationDocument) -> Vec<String> {
+    doc.blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::Agent(nodes) => {
+                let mut text = String::new();
+                flatten_nodes_text(nodes, &mut text);
+                Some(text)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn dividers(doc: &ConversationDocument) -> Vec<&str> {
+    doc.blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::Divider(label) => Some(label.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn build_claude(lines: &[&str]) -> (TerminalLines, ConversationDocument) {
+    let input = TerminalLines::from_raw_lines(0, lines.iter().copied());
+    let doc = build(AgentKind::Claude, &input, None);
+    assert_eq!(doc.validate(), Ok(()), "built document must validate");
+    (input, doc)
+}
+
+#[test]
+fn property_every_real_claude_recording_has_no_banner_chrome_or_doubled_prompts() {
+    let recordings = [
+        "c17-input-draft.txt",
+        "c17-notices.txt",
+        "c20-claude-layout.txt",
+        "c21-claude-wrapped-table.txt",
+        "c23-claude-inline.txt",
+        "c25-claude-start-screen.txt",
+        "c26-claude-plain-answer.txt",
+        "c27-claude-perm-bash-open.txt",
+        "c28-claude-perm-edit-open.txt",
+        "c29-claude-scrollback-redraw.txt",
+        "claude-model-picker-open.txt",
+        "claude-model-picker-expanded.txt",
+        "claude-overlays-dismissed.txt",
+        "claude-question-ask-open.txt",
+        "claude-question-ask-after.txt",
+        "claude-status-overlay.txt",
+        "claude-start-notices.txt",
+        "claude-plain-turn1.txt",
+        "claude-model-confirmed.txt",
+        "claude-scrollback-turn1.txt",
+        "claude-long-33turns.txt",
+        "claude-after-compact.txt",
+        "claude-after-clear.txt",
+        "claude-resumed.txt",
+    ];
+
+    for file in recordings {
+        let (_, doc) = load_claude_fixture(file);
+
+        // No start-screen or redrawn-banner chrome leaks into any block.
+        for block in &doc.blocks {
+            match &block.body {
+                BlockBody::Agent(nodes) | BlockBody::Person(nodes) => {
+                    let mut text = String::new();
+                    flatten_nodes_text(nodes, &mut text);
+                    for forbidden in [
+                        "Fable 5.2 is here",
+                        "more notice hidden",
+                        "MCP servers need authentication",
+                        "Auto mode lets Claude",
+                    ] {
+                        assert!(
+                            !text.contains(forbidden),
+                            "{file}: start-screen chrome {forbidden:?} leaked into block {}",
+                            block.id.line()
+                        );
+                    }
+                }
+                BlockBody::ToolRun(calls) => {
+                    for call in calls {
+                        assert_ne!(
+                            call.name, "1",
+                            "{file}: phantom tool call named '1' from hidden notice line"
+                        );
+                        assert!(
+                            !call.argument.contains("more notice hidden"),
+                            "{file}: hidden notice line became tool call"
+                        );
+                    }
+                }
+                BlockBody::Question(_) | BlockBody::Divider(_) => {}
+            }
+        }
+
+        // Recordings where the person genuinely sent the same prompt twice in
+        // a row with distinct replies and timestamps must keep both turns; all
+        // other real recordings must have zero consecutive duplicate prompts.
+        let genuine_repeat_fixtures = [
+            "c26-claude-plain-answer.txt",
+            "c27-claude-perm-bash-open.txt",
+            "c28-claude-perm-edit-open.txt",
+            "c29-claude-scrollback-redraw.txt",
+            "claude-model-picker-open.txt",
+            "claude-model-picker-expanded.txt",
+            "claude-overlays-dismissed.txt",
+            "claude-question-ask-open.txt",
+            "claude-question-ask-after.txt",
+            "claude-status-overlay.txt",
+        ];
+        if !genuine_repeat_fixtures.contains(&file) {
+            let prompts = person_prompts(&doc);
+            for pair in prompts.windows(2) {
+                assert_ne!(
+                    pair[0], pair[1],
+                    "{file}: adjacent duplicate person prompt {:?}",
+                    pair[0]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn real_claude_model_confirmed_has_exact_turns_once_and_sonnet_model() {
+    let (input, doc) = load_claude_fixture("claude-model-confirmed.txt");
+    assert!(doc.has_conversation_form);
+    assert!(
+        doc.permission_prompt.is_none(),
+        "ghost overlay footer below idle composer must not open a prompt"
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &input),
+        Some(ModelInfo {
+            model: "Sonnet 5.5".to_owned(),
+            effort: None,
+        })
+    );
+
+    let prompts = person_prompts(&doc);
+    let expected_prefixes = [
+        "Reply with markdown only (no tools):",
+        "Read README.md and run ls -la in this directory",
+        "Use the AskUserQuestion tool to ask me one single-select question about which tide zone",
+        "Use AskUserQuestion to ask one single-select question: pick tool",
+        "Call AskUserQuestion ONCE with TWO questions",
+        "Call AskUserQuestion with ONE question where multiSelect is true",
+    ];
+    assert_eq!(
+        prompts.len(),
+        expected_prefixes.len(),
+        "expected exactly {} unique turns, got {:?}",
+        expected_prefixes.len(),
+        prompts
+    );
+    for (prompt, prefix) in prompts.iter().zip(expected_prefixes) {
+        assert!(
+            prompt.starts_with(prefix),
+            "prompt {prompt:?} did not start with expected {prefix:?}"
+        );
+    }
+}
+
+#[test]
+fn real_claude_turn1_numbered_list_preserved_in_plain_and_scrollback() {
+    for file in ["claude-plain-turn1.txt", "claude-scrollback-turn1.txt"] {
+        let (_, doc) = load_claude_fixture(file);
+        let first_agent = doc
+            .blocks
+            .iter()
+            .find_map(|b| match &b.body {
+                BlockBody::Agent(nodes) => Some(nodes),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{file}: expected Turn 1 agent block"));
+
+        let ordered_list = first_agent.iter().find_map(|n| match n {
+            Node::List {
+                ordered: true, items, ..
+            } => Some(items),
+            _ => None,
+        });
+        let items = ordered_list.unwrap_or_else(|| panic!("{file}: Turn 1 ordered list missing"));
+        assert_eq!(items.len(), 2, "{file}: expected 2 numbered items in Turn 1");
+        let mut text = String::new();
+        for item in items {
+            flatten_nodes_text(&item.nodes, &mut text);
+        }
+        assert!(text.contains("Look for animals under rocks and seaweed."));
+        assert!(text.contains("Put every rock back exactly where you found it."));
+    }
+}
+
+#[test]
+fn real_claude_long_session_preserves_every_marker_in_order() {
+    let (_, doc) = load_claude_fixture("claude-long-33turns.txt");
+    let prompts = person_prompts(&doc);
+    let answers = agent_texts(&doc);
+
+    let marker_prompts: Vec<&String> = prompts.iter().filter(|p| p.contains("MARKER_")).collect();
+    let expected_prompts: Vec<String> = (1..=18).map(|i| format!("MARKER_{i:02}")).collect();
+    assert_eq!(marker_prompts.len(), 18, "expected 18 marker prompts");
+    for (prompt, expected) in marker_prompts.iter().zip(&expected_prompts) {
+        assert!(
+            prompt.contains(expected.as_str()),
+            "expected prompt containing {expected}, got {prompt:?}"
+        );
+    }
+
+    let marker_answers: Vec<&String> = answers.iter().filter(|a| a.starts_with("MARKER_")).collect();
+    assert_eq!(marker_answers.len(), 18, "expected 18 marker answers");
+    for (answer, expected) in marker_answers.iter().zip(&expected_prompts) {
+        assert_eq!(answer.trim(), expected.as_str());
+    }
+}
+
+#[test]
+fn real_claude_after_compact_emits_divider_and_strips_chrome_and_echo() {
+    let (_, doc) = load_claude_fixture("claude-after-compact.txt");
+    assert_eq!(dividers(&doc), vec!["Conversation compacted"]);
+
+    let prompts = person_prompts(&doc);
+    assert!(
+        !prompts.iter().any(|p| p.trim() == "/compact"),
+        "/compact echo must not appear as a person bubble"
+    );
+    let divider_pos = doc
+        .blocks
+        .iter()
+        .position(|b| matches!(&b.body, BlockBody::Divider(l) if l == "Conversation compacted"))
+        .expect("expected Conversation compacted divider");
+    for block in &doc.blocks[divider_pos..] {
+        if let BlockBody::ToolRun(calls) = &block.body {
+            assert!(
+                !calls.iter().any(|c| c.name.is_empty()),
+                "compact result must not become an unnamed tool call"
+            );
+        }
+    }
+    for block in &doc.blocks {
+        if let BlockBody::ToolRun(calls) = &block.body {
+            for call in calls {
+                assert!(
+                    !call
+                        .preview
+                        .iter()
+                        .any(|line| line.contains("Compacted (ctrl+o to see full summary)")),
+                    "compact result preview must not leak as a tool call"
+                );
+            }
+        }
+    }
+    let answers = agent_texts(&doc);
+    assert!(
+        answers.iter().any(|a| a.trim() == "MARKER_18"),
+        "post-compact MARKER_18 answer must be preserved"
+    );
+}
+
+#[test]
+fn real_claude_after_clear_and_resumed_emit_divider_and_keep_redrawn_banner_model() {
+    let (clear_input, clear_doc) = load_claude_fixture("claude-after-clear.txt");
+    assert!(clear_doc.has_conversation_form);
+    assert_eq!(dividers(&clear_doc), vec!["Conversation cleared"]);
+    assert_eq!(clear_doc.blocks.len(), 1, "old turns before /clear must be removed");
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &clear_input),
+        Some(ModelInfo {
+            model: "Haiku 5.5".to_owned(),
+            effort: None,
+        })
+    );
+
+    let (resumed_input, resumed_doc) = load_claude_fixture("claude-resumed.txt");
+    assert!(resumed_doc.has_conversation_form);
+    assert_eq!(dividers(&resumed_doc), vec!["Conversation cleared"]);
+    assert_eq!(
+        person_prompts(&resumed_doc),
+        vec!["Remember the keyword BARNACLE_42 and reply ONLY with BARNACLE_42."]
+    );
+    assert_eq!(agent_texts(&resumed_doc), vec!["BARNACLE_42"]);
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &resumed_input),
+        Some(ModelInfo {
+            model: "Haiku 5.5".to_owned(),
+            effort: None,
+        })
+    );
+}
+
+#[test]
+fn negative_genuine_repeated_user_turns_are_kept() {
+    // Same prompt + same reply sent twice by a real person: both must stay.
+    let (_, doc) = build_claude(&[
+        "❯ status",
+        "● All good.",
+        "✻ Worked for 1s · done 1:10 AM",
+        "❯ status",
+        "● All good.",
+        "✻ Worked for 1s · done 1:11 AM",
+    ]);
+    assert_eq!(person_prompts(&doc), vec!["status", "status"]);
+    assert_eq!(agent_texts(&doc), vec!["All good.", "All good."]);
+
+    // Same 2-turn sequence repeated with different timestamps: all 4 turns stay.
+    let (_, doc_multi) = build_claude(&[
+        "❯ check A",
+        "● A ok",
+        "✻ Worked for 1s · done 1:10 AM",
+        "❯ check B",
+        "● B ok",
+        "✻ Worked for 1s · done 1:11 AM",
+        "❯ check A",
+        "● A ok",
+        "✻ Worked for 1s · done 1:15 AM",
+        "❯ check B",
+        "● B ok",
+        "✻ Worked for 1s · done 1:16 AM",
+    ]);
+    assert_eq!(
+        person_prompts(&doc_multi),
+        vec!["check A", "check B", "check A", "check B"]
+    );
+    assert_eq!(agent_texts(&doc_multi), vec!["A ok", "B ok", "A ok", "B ok"]);
+}
+
+#[test]
+fn negative_notice_and_divider_text_inside_agent_answer_is_kept() {
+    let (_, doc) = build_claude(&[
+        "❯ Quote the notices",
+        "● Here are the literal lines:",
+        "  Fable 5.2 is here for your longest and toughest coding tasks. Switch with /model.",
+        "  1 more notice hidden (ctrl+o to expand)",
+        "  ⚠ 5 MCP servers need authentication · run /mcp",
+        "  ∷ Auto mode lets Claude handle permission prompts automatically.",
+        "  ```",
+        "  ∷ Conversation compacted (ctrl+o to see the summary)",
+        "  ```",
+    ]);
+    assert!(dividers(&doc).is_empty());
+    let answers = agent_texts(&doc).join("\n");
+    assert!(answers.contains("Fable 5.2 is here"));
+    assert!(answers.contains("1 more notice hidden (ctrl+o to expand)"));
+    assert!(answers.contains("5 MCP servers need authentication"));
+    assert!(answers.contains("Auto mode lets Claude"));
+    assert!(answers.contains("Conversation compacted"));
+}
+
+#[test]
+fn negative_clear_and_compact_without_proved_signal_are_kept() {
+    // `/clear` without a preceding Claude Code startup banner does not clear
+    // history, and still invalidates a stale earlier banner model.
+    let (input, doc) = build_claude(&[
+        " ▐▛███▛█   Claude Code v2.1.340",
+        "▝▜██████▀  Haiku 5.5 · Claude Ultra",
+        " ▝▝   ▝▝   ~/tide-pool",
+        "",
+        "❯ First question",
+        "● First answer",
+        "❯ /clear",
+        "❯ /compact",
+    ]);
+    assert!(dividers(&doc).is_empty());
+    assert_eq!(person_prompts(&doc), vec!["First question", "/clear", "/compact"]);
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &input),
+        None,
+        "mid-session /clear without a redrawn banner must still drop model to neutral"
+    );
+}

@@ -162,6 +162,11 @@ fn serialize_block(block: &RawBlock) -> Value {
                 "rawLines": raw_lines,
             }),
         },
+        RawBlockContent::Divider(label) => json!({
+            "id": block.id,
+            "kind": "divider",
+            "label": label,
+        }),
     }
 }
 

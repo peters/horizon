@@ -953,3 +953,33 @@ fn conversation_view_invalidates_layout_cache_after_set_fonts() {
     assert_eq!(view.layout_stats().hits, 1);
     assert!(std::sync::Arc::ptr_eq(&after, &steady));
 }
+
+#[test]
+fn divider_blocks_render_cleanly_in_dark_and_light() {
+    let mut builder = ConversationDocumentBuilder::new(1);
+    builder
+        .push_block(Block {
+            id: BlockId::new(1),
+            body: BlockBody::Divider("Conversation cleared".to_owned()),
+        })
+        .expect("cleared divider");
+    builder
+        .push_block(Block {
+            id: BlockId::new(2),
+            body: BlockBody::Divider("Conversation compacted".to_owned()),
+        })
+        .expect("compacted divider");
+    let doc = builder.build();
+
+    for resolved_theme in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+        crate::theme::set_theme(resolved_theme);
+        let ctx = test_ctx();
+        let mut view = ConversationView::new(901);
+        let options = ConversationViewOptions {
+            zoom: 1.0,
+            ..ConversationViewOptions::default()
+        };
+        let _ = run_frame(&ctx, Vec2::new(720.0, 400.0), &mut view, &doc, options);
+        assert!(view.layout_stats().misses >= 2);
+    }
+}
