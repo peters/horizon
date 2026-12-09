@@ -95,7 +95,7 @@ fn serialize_review(review: &RawQuestionReview) -> Value {
 }
 
 fn serialize_form(form: &RawQuestionForm) -> Value {
-    json!({
+    let mut obj = json!({
         "tabs": form.tabs.iter().map(|tab| json!({
             "title": tab.title,
             "isAnswered": tab.is_answered,
@@ -112,7 +112,13 @@ fn serialize_form(form: &RawQuestionForm) -> Value {
         "isMultiSelect": form.is_multi_select,
         "cursorNumber": form.cursor_number,
         "review": form.review.as_ref().map(serialize_review),
-    })
+    });
+    if let Some(active_tab) = form.active_tab
+        && let Some(map) = obj.as_object_mut()
+    {
+        map.insert("activeTab".to_owned(), json!(active_tab));
+    }
+    obj
 }
 
 fn serialize_block(block: &RawBlock) -> Value {

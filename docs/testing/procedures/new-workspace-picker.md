@@ -22,8 +22,8 @@ restarts, handles deleted folders, and renders cleanly in dark and light themes.
 
 - Candidate: desktop `horizon` builds from this change.
 - Platforms: Linux and macOS.
-- This procedure does not test: remote home workspaces or live network access
-  to GitHub.
+- This procedure does not test: live network access to GitHub, or cloning a
+  GitHub repository on a remote home.
 
 ## 4. Equipment and preconditions
 
@@ -344,11 +344,62 @@ restarts, handles deleted folders, and renders cleanly in dark and light themes.
    the `~` expansion with the home folder of the home, Tab completion and the
    path that Enter sends.
 
+### 6.16 NWP-16 - Home workspace picker browse, recents, path mode, and states
+
+1. Connect an away Horizon desktop with the **Full access** role to a paired
+   home node that advertises `folder-list-v1` and has synthetic folders under
+   its home folder, such as `parking-web` (with a `.git` folder), `github`,
+   and `.config`. Switch the board to the home node and open **New workspace
+   on home**.
+
+   Result: The picker opens with heading **New workspace on home**, hint
+   `Search folders on the home, or type a path`, and footer button **Create
+   workspace**. With an empty field, the picker shows **RECENT** (up to 8
+   recent folders from the home, with `~` abbreviated against the home's home
+   folder) and **FOLDERS** (direct subfolders of the home folder, with the Git
+   mark on `parking-web`).
+
+2. Type a bare name such as `park`.
+
+   Result: **RECENT** filters by name or path words and **FOLDERS** filters by
+   case-insensitive prefix first, then substring.
+
+3. Clear the field, select `github`, and push `Tab`.
+
+   Result: The field completes to `~/github/` and lists that subfolder in a
+   single unlabeled section with `..` as the first row. Pushing `Enter` at
+   once creates a workspace on the home in `~/github`, the typed folder, not
+   in its parent. After `ArrowDown` to a row, `Enter` creates the workspace at
+   the absolute path of that row. A typed path with `Enter` before the list
+   answers also creates the workspace at the typed path.
+
+4. Type `~/github/.` in the field.
+
+   Result: The picker requests hidden folders only when the filter starts with
+   `.` and shows dot-prefixed subfolders when present.
+
+5. Check each error and fallback state:
+   - Take the home offline: the list shows
+     `The home is offline. Type an absolute path, or try again.`.
+   - Connect to a home or hub without `folder-list-v1`: the list shows
+     `This home cannot list its folders. Type an absolute path.`.
+   - Connect with a **View & approve** granted role: the list shows
+     `This device can view and approve only.`.
+   - Type a missing subfolder path or a path outside the home folder: the list
+     shows `No such folder on the home.` or
+     `The home does not allow this folder.`.
+   - On a timeout or unavailable reply: the list shows
+     `The home did not answer. Try again.` and retries on the next key or on
+     `Enter`.
+   - In every state, typing an absolute path and pushing `Enter` (or clicking
+     **Create workspace**) still sends that path to the home, and `~` text is
+     expanded with the home's home folder so `~` is never sent.
+
 ## 7. Pass criteria
 
-- Tasks `NWP-1` through `NWP-15` produce their expected results.
-- **Select terminal directory** (`AddPanel`) and **New workspace on home**
-  (`HomeWorkspace`) keep their previous headings and behavior.
+- Tasks `NWP-1` through `NWP-16` produce their expected results.
+- **Select terminal directory** (`AddPanel`) keeps its previous heading and
+  behavior.
 - No errors or panics appear in the Horizon log.
 
 ## 8. Cleanup

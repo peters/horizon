@@ -15,7 +15,10 @@ mod tests;
 use std::time::Instant;
 
 use egui::Context;
-use horizon_core::sync::{SyncBoardAction, SyncBoardActionKind, SyncInboundBoardAction, SyncInputOutcome};
+use horizon_core::sync::{
+    SyncBoardAction, SyncBoardActionKind, SyncCreateWorkspaceAction, SyncInboundBoardAction, SyncInputOutcome,
+    SyncRepoCloneWorkspaceRequest,
+};
 use horizon_core::{PanelId, WorkspaceId};
 
 pub(super) use self::fit_lease::{AwayFitLease, HomeFitLease, release_away_fit_leases_with_sub};
@@ -30,6 +33,7 @@ impl HorizonApp {
         let mut changed = self.expire_home_fit_leases(now);
         changed |= self.renew_away_fit_leases(now);
         changed |= self.advance_model_switches(ctx);
+        changed |= self.poll_repo_clone_workspace_requests(ctx);
         let actions: Vec<SyncInboundBoardAction> = if let Some(home) = &self.sync.home_service {
             match home.try_lock() {
                 Ok(svc) => svc.take_board_actions(),
@@ -62,6 +66,46 @@ impl HorizonApp {
             ctx.request_repaint();
         }
         changed
+    }
+
+    /// Drain workspace creation requests from finished `repo-clone-v1` jobs and
+    /// create each workspace through the same path as `CreateWorkspaceAction`.
+    fn poll_repo_clone_workspace_requests(&mut self, ctx: &Context) -> bool {
+        let requests: Vec<SyncRepoCloneWorkspaceRequest> = if let Some(home) = &self.sync.home_service {
+            match home.try_lock() {
+                Ok(svc) => svc.take_repo_clone_workspace_requests(),
+                Err(_) => Vec::new(),
+            }
+        } else {
+            self.sync
+                .pub_sub
+                .0
+                .as_ref()
+                .map(horizon_core::sync::SyncPublisher::take_repo_clone_workspace_requests)
+                .unwrap_or_default()
+        };
+        if requests.is_empty() {
+            return false;
+        }
+        for req in requests {
+            let action = SyncCreateWorkspaceAction {
+                name: req.workspace_name,
+                color_idx: req.color_idx,
+                cwd: req.cwd,
+            };
+            let ws_id = self.create_synced_workspace(ctx, &action);
+            if let Some(home) = &self.sync.home_service {
+                if let Ok(svc) = home.try_lock() {
+                    svc.complete_repo_clone_workspace(req.request_id, ws_id.as_deref());
+                }
+            } else if let Some(publisher) = &self.sync.pub_sub.0 {
+                publisher.complete_repo_clone_workspace(req.request_id, ws_id.as_deref());
+            }
+        }
+        self.sync.cursors.1 = None;
+        self.mark_runtime_dirty();
+        ctx.request_repaint();
+        true
     }
 
     /// Report the outcome of an inbound board action to the device that sent it. Returns whether it was delivered.

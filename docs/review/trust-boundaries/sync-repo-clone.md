@@ -7,13 +7,12 @@ applyTo: "crates/horizon-sync-protocol/src/repo_clone.rs,crates/horizon-hub/src/
 Horizon Sync v2 lets an away device with the Full access role search GitHub
 repositories on a home node and clone a repository into a folder on that home.
 The wire contract lives in `crates/horizon-sync-protocol/src/repo_clone.rs` and
-`crates/horizon-sync-protocol/proto/horizon_sync_v2.proto`. The home search and
-probe service lives in `crates/horizon-core/src/sync/repo_clone_node.rs` and
-`crates/horizon-core/src/sync/repo_clone_node/mapping.rs`. Later changes add
-home clone execution, the hub relay (`crates/horizon-hub/src/repo_clone*`), and
-the away client. The clone engine notes are in
-`docs/architecture/repo-clone.md` and the sync contract rows are in
-`docs/architecture/sync-contract.md`.
+`crates/horizon-sync-protocol/proto/horizon_sync_v2.proto`. The home service
+lives in `crates/horizon-core/src/sync/repo_clone_node.rs` and
+`crates/horizon-core/src/sync/repo_clone_node/mapping.rs`. Other lanes add the
+hub relay (`crates/horizon-hub/src/repo_clone*`) and the away client. The clone
+engine notes are in `docs/architecture/repo-clone.md` and the sync contract
+rows are in `docs/architecture/sync-contract.md`.
 
 ## Untrusted input
 
@@ -60,12 +59,11 @@ the away client. The clone engine notes are in
   `state` is `Failed` and `error` is `Other`, requires `destination_state` only
   when `refusal` is `Destination`, and forbids unused fields for each state.
 
-## What the home search and probe service implements
+## What the home service implements
 
-- **Capability withheld until clone execution lands.** The home publisher does
-  not advertise `CAPABILITY_REPO_CLONE_V1` in its `Hello` yet. If a
-  `RepoCloneStart` arrives, the home replies with `RepoCloneEvent` `REFUSED`
-  (`UNAVAILABLE`) so no request goes unanswered. `RepoCloneCancel` is ignored.
+- **Capability advertisement.** The home publisher advertises
+  `CAPABILITY_REPO_CLONE_V1` (`"repo-clone-v1"`) in its `Hello` alongside
+  `CAPABILITY_FOLDER_LIST_V1`.
 - **Bounded off-thread search and checkout index.** `RepoCloneNodeService`
   keeps one repository list from `gh` (`repo_clone::github::spawn_repo_list` on
   a worker thread, never on the publisher loop or the UI thread), loaded on the
@@ -75,28 +73,43 @@ the away client. The clone engine notes are in
   with `match_repos`, cap at 50 rows with `truncated`, and attach an indexed
   local checkout path (`dir_search::spawn_checkout_search_in`, off-thread and
   bounded) when a checkout of the same repository exists on the home.
-- **Destination probe safety.** Probe parses `source` with
-  `parse_clone_source_with_shorthand` and refuses invalid input with
-  `INVALID_SOURCE`. It checks at most 8 destinations concurrently on worker
-  threads with a 3-second limit, suggests `<clone_root>/<repo>` from the home's
-  own folders when `destination` is empty, and maps `DestinationState` through
-  one exhaustive function (`map_destination_state`).
-- **No credentials on the wire.** The home uses its own `gh` credentials; no
-  token or password crosses the wire.
+- **No shell execution and rebuilt URLs.** Both probe and start parse `source`
+  with `parse_clone_source_with_shorthand` and refuse invalid input with
+  `INVALID_SOURCE`. `CloneJob` passes rebuilt targets as separate arguments to
+  `git`, never to a shell.
+- **Destination safety and re-check on start.** Probe checks at most 8
+  destinations concurrently on worker threads with a 3-second limit, suggests
+  `<clone_root>/<repo>` from the home's own folders when `destination` is
+  empty, and maps `DestinationState` through one exhaustive function shared
+  with start. Start never trusts a prior probe: it parses `source` and runs
+  `check_destination` on a worker thread again, refuses non-free/non-empty
+  destinations with `DESTINATION` and the mapped state, and removes a partial
+  folder only when that `CloneJob` created it.
+- **Concurrency, rate limits, workspace creation, cancel, and shutdown.** The
+  home allows at most 2 active clones (`MAX_ACTIVE_CLONES = 2`) and refuses a
+  third clone or a second clone to the same destination with `BUSY`. A
+  destination with a `..` part is refused with `DESTINATION` and `INVALID_PATH`
+  before any check. On the start-check worker the home also resolves the
+  destination against the disk (`resolved_dest_key`: the nearest existing
+  ancestor made canonical, lower case on macOS) and refuses it with `BUSY` when
+  a running clone has the same resolved key, so a symlink or another letter
+  case cannot name the folder of a running clone. Not detected: a path through
+  a symlink whose target does not exist yet, and on a macOS volume that keeps
+  letter case two folders that differ only in case count as one (`BUSY`). `PROGRESS`
+  events emit at most 4 times per second per clone (newest wins). `error_detail`
+  is sent only on `FAILED` with `OTHER`, sanitized to one line of at most 200
+  characters via `clone_error_line`. On `Done`, the home creates the workspace
+  through the same path as `CreateWorkspaceAction` (desktop and headless home),
+  records the recent folder, and sends `DONE` with `workspace_id` (or an empty
+  `workspace_id` if workspace creation does not complete within 5 seconds).
+  Running clones continue across away disconnect or hub reconnect so the
+  workspace is still created. `RepoCloneCancel` cancels the `CloneJob` and
+  sends `CANCELLED` after process-group kill and cleanup. Home stop cancels all
+  running clones with a bounded 2-second wait (`cancel_all_and_wait`) so no
+  `git` process remains.
+- **No credentials on the wire.** The home uses its own `gh` and `git`
+  credentials; no token or password crosses the wire.
 
-## What later changes implement (home clone execution and away)
-
-- **No shell execution and rebuilt URLs.** Home clone execution parses `source`
-  again with `horizon_core::repo_clone::parse_clone_source_with_shorthand` and
-  passes rebuilt targets as separate arguments to `git`, never to a shell.
-- **Destination safety.** Home clone execution checks every destination again
-  with `horizon_core::repo_clone::check_destination` and removes a partial
-  folder only when that clone job created it.
-- **Concurrency and disconnect behavior.** The home allows at most two clones
-  at one time. A clone continues on the home if the away device disconnects,
-  and the home creates the workspace when the clone ends.
-- **Capability advertisement.** The home advertises `repo-clone-v1` only once
-  clone execution is implemented.
 
 ## Hub relay (`crates/horizon-hub/src/repo_clone/mod.rs`, `outbound.rs`)
 
@@ -142,6 +155,25 @@ the away client. The clone engine notes are in
   clones receive `REFUSED` (`UNAVAILABLE`), because the clone may still run on
   the home. The hub keeps all relay state in bounded RAM maps and writes zero
   SQLite transactions.
+
+## Away client state (`crates/horizon-core/src/sync/repo_clone_client.rs`)
+
+- **Bounds, coalescing, and reconnect.** Searches and probes supersede older
+  requests for the same node (`Superseded`), enforce `12` s and `7` s timeouts
+  (`TimedOut`), and resolve to `HomeOffline` on disconnect. At most one active
+  clone runs on the device (`Refused` + `Busy` locally without sending).
+  `Progress` updates coalesce in bounded memory (newest wins). On disconnect, a
+  running clone emits `ConnectionLost` once (non-terminal) and stays open; after
+  reconnect `RepoCloneJobHandle::needs_probe()` is `true` so the caller can
+  probe for `ExistingSameRepo` while any relayed events for that `request_id`
+  continue to be accepted.
+- **Defense-in-depth validation and zero local disk access.** Every inbound
+  `RepoSearchReply`, `RepoCloneProbeReply`, and `RepoCloneEvent` is matched on
+  `(node_id, request_id)` and validated again with protocol validators and
+  limits. Unmatched frames are dropped with a `tracing` warning, malformed
+  replies resolve to `Invalid` without a panic, `error_detail` is sanitized to
+  one line of at most `200` characters, and no path from the home touches the
+  local filesystem.
 
 ## What the guarantees do not cover
 

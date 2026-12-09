@@ -512,6 +512,7 @@ fn assert_tool_and_question_limits() {
                         is_answered: true,
                     })
                     .collect(),
+                active_tab: None,
                 question: "Pick?".to_owned(),
                 options: (1..=100)
                     .map(|i| RawQuestionOption {
@@ -524,7 +525,7 @@ fn assert_tool_and_question_limits() {
                 other_option_number: Some(101),
                 submit_option_number: None,
                 is_multi_select: false,
-                cursor_number: 1,
+                cursor_number: Some(1),
                 review: Some(RawQuestionReview {
                     tabs: Vec::new(),
                     answers: (0..100)

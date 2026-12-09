@@ -442,9 +442,16 @@ until validated.
   numbered options in order and its `Type something` row; the review screen is
   a review card only when every tab ends with ` ✔` and the options are exactly
   `Submit answers` and `Cancel`, and its answers are kept only when the rows are
-  `<tab title>: <answer>` in tab order. A multi-select tab never gets option
-  buttons: it shows the read-only agent menu card, and every other form maps to
-  `QuestionCardForm::Fallback`; both offer **Open terminal view**. Interactive
+  `<tab title>: <answer>` in tab order. The card's highlighted option always
+  matches the terminal's unique `❯` cursor row (never a stale local UI choice);
+  when the cursor row is missing or ambiguous, no option is highlighted and
+  `Enter` is neither offered nor forwarded. The active tab is set only when
+  `←/→ to switch` is present and SGR inverse styling uniquely marks one tab or
+  `Submit`; clicking an inactive tab emits only the exact repeated `Left` or
+  `Right` bytes from the proved active tab, and unproved tab bars stay static.
+  A multi-select tab never gets option buttons: it shows the read-only agent
+  menu card, and every other form maps to `QuestionCardForm::Fallback`; both
+  offer **Open terminal view**. Interactive
   agent overlays and pickers
   (such as Claude Code `/model`, expanded `More models`, and `/status`, and
   Codex `/model` `Select Model and Effort` and `Select Reasoning Level`) map to

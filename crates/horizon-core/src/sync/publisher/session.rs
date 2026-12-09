@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
     ConversationPictureRequest, ConversationSubscribe, EnvelopePayload, LineLogBatch, MAX_COORDINATE_MAGNITUDE,
-    MAX_LABEL_CHARS, Ping, RepoCloneDestinationState, RepoCloneProbeRequest, RepoCloneRefusal, RepoCloneStart,
-    RepoSearchRequest, ScreenSnapshot, repo_clone_refused_event, sanitize_label,
+    MAX_LABEL_CHARS, Ping, RepoCloneCancel, RepoCloneProbeRequest, RepoCloneStart, RepoSearchRequest, ScreenSnapshot,
+    sanitize_label,
 };
 
 use super::super::device_video::{VideoCapabilities, video_capabilities_are_stale};
@@ -112,7 +112,7 @@ fn next_poll_timeout(
     if let Some(due) = ctx.rt.held_inputs.next_wake() {
         wait = wait.min(due.saturating_duration_since(now));
     }
-    if let Some(due) = ctx.rt.repo_clones.next_wake() {
+    if let Some(due) = ctx.rt.repo_clones.next_wake(now) {
         wait = wait.min(due.saturating_duration_since(now));
     }
     if ctx.rt.browser_exporter.has_active_watchers()
@@ -125,7 +125,7 @@ fn next_poll_timeout(
         let frame_wait = ctx.next_frame_wait(now);
         wait = wait.min(read_wait(publisher_read_poll(ctx.cfg.poll_interval), frame_wait));
     }
-    if !ctx.slot.board_action_results_lock().is_empty() {
+    if !ctx.slot.board_action_results_lock().is_empty() || ctx.slot.clone_workspaces.has_results() {
         return Duration::ZERO;
     }
     wait
@@ -198,6 +198,18 @@ pub(super) fn init_repo_clones(cfg: &SyncPublisherConfig) -> RepoCloneNodeServic
     }
 }
 
+pub(super) fn poll_offline_repo_clones(rt: &mut PublisherRuntime, slot: &PublisherSlot) {
+    for (request_id, ws_id) in slot.clone_workspaces.take_results() {
+        let _ = rt.repo_clones.complete_workspace(request_id, ws_id.as_deref());
+    }
+    let out = rt.repo_clones.poll(Instant::now());
+    for ws_req in out.workspace_requests {
+        if !slot.clone_workspaces.push_request(ws_req.clone()) {
+            let _ = rt.repo_clones.complete_workspace(ws_req.request_id, None);
+        }
+    }
+}
+
 pub(super) fn handle_repo_search(ctx: &mut SessionCtx<'_>, req: RepoSearchRequest) -> bool {
     if req.node_id != ctx.cfg.node_id {
         return true;
@@ -220,20 +232,46 @@ pub(super) fn handle_repo_start(ctx: &mut SessionCtx<'_>, req: RepoCloneStart) -
     if req.node_id != ctx.cfg.node_id {
         return true;
     }
-    let event = repo_clone_refused_event(
-        req.node_id,
-        req.request_id,
-        RepoCloneRefusal::Unavailable,
-        RepoCloneDestinationState::Unspecified,
-        req.destination,
-    );
-    send_payload(ctx.ws, EnvelopePayload::RepoCloneEvent(event)).is_ok()
+    if let Some(event) = ctx.rt.repo_clones.handle_start(req, Instant::now()) {
+        return send_payload(ctx.ws, EnvelopePayload::RepoCloneEvent(event)).is_ok();
+    }
+    true
+}
+
+pub(super) fn handle_repo_cancel(ctx: &mut SessionCtx<'_>, req: &RepoCloneCancel) -> bool {
+    if req.node_id != ctx.cfg.node_id {
+        return true;
+    }
+    if let Some(event) = ctx.rt.repo_clones.handle_cancel(req) {
+        return send_payload(ctx.ws, EnvelopePayload::RepoCloneEvent(event)).is_ok();
+    }
+    true
 }
 
 pub(super) fn flush_repo_clone_outputs(ctx: &mut SessionCtx<'_>) -> bool {
+    for (request_id, ws_id) in ctx.slot.clone_workspaces.take_results() {
+        if let Some(event) = ctx.rt.repo_clones.complete_workspace(request_id, ws_id.as_deref())
+            && send_payload(ctx.ws, EnvelopePayload::RepoCloneEvent(event)).is_err()
+        {
+            return false;
+        }
+    }
     let out = ctx.rt.repo_clones.poll(Instant::now());
     for reply in out.probe_replies {
         if send_payload(ctx.ws, EnvelopePayload::RepoCloneProbeReply(reply)).is_err() {
+            return false;
+        }
+    }
+    for ws_req in out.workspace_requests {
+        if !ctx.slot.clone_workspaces.push_request(ws_req.clone())
+            && let Some(event) = ctx.rt.repo_clones.complete_workspace(ws_req.request_id, None)
+            && send_payload(ctx.ws, EnvelopePayload::RepoCloneEvent(event)).is_err()
+        {
+            return false;
+        }
+    }
+    for event in out.events {
+        if send_payload(ctx.ws, EnvelopePayload::RepoCloneEvent(event)).is_err() {
             return false;
         }
     }
