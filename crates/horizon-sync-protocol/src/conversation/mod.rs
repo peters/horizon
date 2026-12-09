@@ -5,6 +5,7 @@
 
 mod chunks;
 mod convert;
+mod pictures;
 mod validate;
 
 pub use self::chunks::{
@@ -13,6 +14,16 @@ pub use self::chunks::{
 pub use self::convert::{
     conversation_block_from_model, conversation_block_into_model, conversation_block_to_model,
     conversation_status_from_model, conversation_status_into_model, conversation_status_to_model,
+};
+pub use self::pictures::{
+    CONVERSATION_PICTURE_CACHE_MAX_BYTES, CONVERSATION_PICTURE_CACHE_MAX_ENTRIES, CONVERSATION_PICTURE_CHUNK_BYTES,
+    CONVERSATION_PICTURE_MAX_BYTES, CONVERSATION_PICTURE_MAX_BYTES_PER_SEC_PER_DEVICE, CONVERSATION_PICTURE_MAX_CHUNKS,
+    CONVERSATION_PICTURE_MAX_IN_FLIGHT_PER_DEVICE, CONVERSATION_PICTURE_MAX_ORIGINAL_PIXELS,
+    CONVERSATION_PICTURE_MAX_ORIGINAL_SIDE, CONVERSATION_PICTURE_MAX_REQUESTS_PER_WINDOW,
+    CONVERSATION_PICTURE_MAX_SIDE, CONVERSATION_PICTURE_RATE_WINDOW_SECS, CONVERSATION_PICTURE_REQUEST_TIMEOUT_SECS,
+    conversation_picture_error_chunk, conversation_pictures_usable_on_connection, find_block_embed_by_index,
+    find_embed_index_in_block, has_conversation_pictures_capabilities, sanitize_conversation_picture_cancel,
+    sanitize_conversation_picture_chunk, sanitize_conversation_picture_request, split_conversation_picture_chunks,
 };
 pub use self::validate::{
     sanitize_conversation_delta, sanitize_conversation_fallback, sanitize_conversation_full,

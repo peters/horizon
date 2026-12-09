@@ -1,0 +1,214 @@
+---
+procedure: sync-conversation-pictures
+feature: Device Sync conversation pictures (conversation-pictures-v1)
+platforms: [linux, macos]
+cost: none
+destructive: no
+secrets: none
+owner: peters
+---
+
+# Device Sync conversation pictures test procedure
+
+## 1. Purpose
+
+This procedure proves that `conversation-pictures-v1` sends conversation
+pictures from a home to an away device safely across two operating systems. It
+also proves that limits, file access rules, cancellation, and old-peer fallback
+work as specified.
+
+## 2. Applicability
+
+- Candidate: any build that changes `conversation-pictures-v1` wire types, hub
+  relay, home picture server, or away picture receiver.
+- Platforms: Linux (home) and macOS (away device) over a private network, plus
+  automated unit and integration checks on Linux.
+- This procedure does not test: raw file downloads or video streams.
+
+## 3. Safety
+
+> **CAUTION:** USE AN ISOLATED `HORIZON_HOME` DIRECTORY ON EACH COMPUTER. If
+> you use your default `HORIZON_HOME`, this procedure can change your real
+> settings or paired devices.
+
+> **CAUTION:** KEEP PRIVATE HOST NAMES, IP ADDRESSES, TAILNET NAMES, AND LOCAL
+> PATHS OUT OF ANY REPORT. Public reports must contain only synthetic names
+> such as `/home/demo/tide-pool`.
+
+## 4. Equipment and preconditions
+
+- One Linux computer (home) and one macOS computer (away device) on the same
+  private network.
+- The same candidate Horizon binary on both computers.
+- One supported coding agent or a stand-in script on the home computer.
+- One synthetic PNG picture (`1200 x 680`, opaque) and one synthetic PNG
+  picture with transparency inside `/home/demo/tide-pool`.
+- One plain text file renamed to `not-a-pic.png` and one symlink to a file
+  outside `/home/demo/tide-pool`.
+
+## 5. Setup
+
+1. Create an isolated `HORIZON_HOME` directory on the Linux home computer and
+   on the macOS away device.
+
+   Result: Each computer has an empty isolated settings directory.
+
+2. Set `features.conversation_view = true` in the isolated settings store on
+   both computers.
+
+   Result: Both Horizon instances enable Conversation view and advertise
+   `conversation-pictures-v1`.
+
+3. Start Horizon in Home mode (or `horizon home` headless) on the Linux home
+   computer.
+
+   Result: The home listener starts and shows a pairing code.
+
+4. Start Horizon on the macOS away device and pair with the home computer with
+   the eight-character pairing code.
+
+   Result: The away device connects and shows the home workspace catalog.
+
+## 6. Tasks
+
+### 6.1 CONVO-PIC-01: Protocol wire checks
+
+1. Run the protocol unit tests on the candidate checkout:
+
+   ```bash
+   cargo nextest run --locked -p horizon-sync-protocol -- conversation_picture
+   cargo nextest run --locked -p horizon-sync-protocol -- embed_index_lookup
+   ```
+
+   Result: All four protocol tests pass with zero warnings.
+
+### 6.2 CONVO-PIC-02: Home picture server and dimension stamping checks
+
+1. Run the home picture server tests on the candidate checkout:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core --lib -- sync::conversation::pictures
+   cargo nextest run --locked -p horizon-core --lib -- sync::conversation::publisher::pictures
+   ```
+
+   Result: All home resolver, downscale, cache, rate-limit, cancel, and
+   dimension-stamping tests pass.
+
+### 6.3 CONVO-PIC-03: Hub relay and limit checks
+
+1. Run the hub picture relay integration tests on the candidate checkout:
+
+   ```bash
+   cargo nextest run --locked -p horizon-hub --test conversation_pictures_relay
+   ```
+
+   Result: Both hub relay tests pass with zero SQLite writes.
+
+### 6.4 CONVO-PIC-04: Automated home-to-away and UI backend checks
+
+1. Run the end-to-end subscriber and UI backend tests on the candidate
+   checkout:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core --test sync_conversation_pictures
+   cargo nextest run --locked -p horizon-ui --lib -- away_remote_image_backend
+   ```
+
+   Result: Both tests pass and prove capability fallback when
+   `conversation-pictures-v1` is absent.
+
+### 6.5 CONVO-PIC-05: Live cross-machine picture delivery and original size
+
+1. Open an agent panel in `/home/demo/tide-pool` on the Linux home computer.
+
+   Result: The mirrored panel appears on the macOS away device.
+
+2. Emit a conversation reply that names the `1200 x 680` opaque PNG and the
+   transparent PNG inside `/home/demo/tide-pool`.
+
+   Result: The home probes original dimensions off the UI thread and stamps
+   `embed.width` and `embed.height` onto the published document.
+
+3. Open the mirrored panel in Conversation view on the macOS away device.
+
+   Result: The away device reserves the exact aspect-ratio box before bytes
+   arrive and then renders both pictures with original dimensions in each
+   caption.
+
+4. Click one rendered picture on the macOS away device.
+
+   Result: The preview window opens with the shared size rule (at most 2 screen
+   pixels per file pixel, at most 90 % of the window, body aspect ratio 0.6 to
+   2.4).
+
+### 6.6 CONVO-PIC-06: File boundary refusals and cancellation across machines
+
+1. Emit a conversation reply that names `../outside.png`, the outside symlink,
+   and `not-a-pic.png`.
+
+   Result: The home refuses each path with `NotAllowed` or `NotAPicture`, and
+   the away device shows a placeholder tile with zero leaked bytes.
+
+2. Scroll a picture block out of view on the macOS away device while it loads.
+
+   Result: The away device sends `ConversationPictureCancel` and drops any late
+   chunk for that request.
+
+### 6.7 CONVO-PIC-07: Terminal fidelity, service lifecycle, revocation, and old-peer fallback
+
+1. Switch the mirrored panel to Terminal view on the macOS away device and
+   print 16-color, 256-color, 24-bit RGB, Unicode, and box-drawing lines from
+   the home shell, then type live input.
+
+   Result: Colors, Unicode, box-drawing characters, and live input match the
+   home terminal.
+
+2. Restart the home service through `systemd --user` on Linux (or `LaunchAgent`
+   on macOS when roles swap), then reconnect the away device.
+
+   Result: The away device reconnects and renders conversation pictures again.
+
+> **CAUTION:** REVOKE ONLY THE TEST AWAY DEVICE IN THE ISOLATED `HORIZON_HOME`.
+> If you revoke a real device, that device loses access until you pair it
+> again.
+
+3. Run `horizon home revoke <device_id>` on the home computer while a picture
+   panel is open on the away device.
+
+   Result: The away device disconnects at once, and the hub sends
+   `ConversationPictureCancel` to the home.
+
+4. Run `horizon home stop` on the home computer.
+
+   Result: The home service stops cleanly.
+
+5. Pair the away device with an older peer or a home with
+   `features.conversation_view = false`.
+
+   Result: The away device sends zero picture requests and keeps the tile or
+   terminal mirror.
+
+## 7. Pass criteria
+
+- `CONVO-PIC-01` through `CONVO-PIC-04` pass with zero warnings.
+- `CONVO-PIC-05` renders both opaque and transparent pictures on the away
+  device with original dimensions and no layout jump.
+- `CONVO-PIC-06` refuses path traversal, symlink escape, and non-picture bytes.
+- `CONVO-PIC-07` keeps terminal fidelity, service lifecycle, revocation, stop,
+  and old-peer fallback intact.
+
+## 8. Cleanup
+
+1. Stop Horizon on both computers.
+
+   Result: Both Horizon processes exit cleanly.
+
+2. Remove the temporary isolated `HORIZON_HOME` directories on both computers.
+
+   Result: No test settings or test pairing records remain.
+
+## 9. Record of results
+
+If the run must be kept, write a report in `docs/testing/reports/` with
+[the report template](../reports/TEMPLATE.md). If not, put the results in the
+pull request. Keep private evidence out of the repository.

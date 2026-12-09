@@ -337,6 +337,25 @@ text.
 The first kind is `image`. A later kind, for example a document page, adds a
 drawer and no new message type.
 
+#### Shared picture size rule for every client
+
+Every client (desktop local view, desktop away view, and any other away client)
+sizes a picture from its original pixel dimensions (`original_width` x
+`original_height`), using one shared rule:
+
+- **Inline conversation embed box:** preserve the exact aspect ratio inside the
+  centered reading column (at most `720` logical points wide), never upscale
+  beyond `1` logical point per file pixel (at most `2` screen pixels per file
+  pixel on a 2x display), and bound the box height to `[64, 420]` logical
+  points (scaled by canvas zoom). When `embed.width` and `embed.height` are
+  present in the document, reserve this exact height before picture bytes
+  arrive so layout does not jump.
+- **Standalone picture preview window (from #2382):** size the window body to
+  the picture's own pixels at a scale of at most `2` screen pixels per file
+  pixel (`max_fit = max(2.0 / pixels_per_point, 1.0)`), cap the window at `90 %`
+  of the host window in each direction, and clamp the body aspect ratio to
+  `0.6..=2.4` so extreme pictures do not create extreme windows.
+
 ### 8. Tool calls stay closed
 
 A run of tool calls shows as one row, `N tool calls`. A click opens the list.
