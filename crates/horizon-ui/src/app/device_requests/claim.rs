@@ -122,7 +122,8 @@ impl HorizonApp {
     /// at most every [`super::DEVICE_REQUEST_POLL`]. One claim runs at a time,
     /// so a slow disk never queues one per tick; a claim that starts after a
     /// session switch replaced the board takes nothing, and a later frame or
-    /// pump wake applies what it took.
+    /// pump wake applies what it took. A claim that takes nothing does not wake
+    /// the UI; a later frame or tick applies it.
     pub(in crate::app) fn claim_device_requests(&mut self, root: Option<&Path>) {
         let now = Instant::now();
         if self.device_claim.claiming
@@ -137,8 +138,9 @@ impl HorizonApp {
         self.device_claim.claiming = true;
         let claiming = root.map(Path::to_path_buf);
         let board = self.browser_create_host.io.board_fence();
-        self.browser_create_host.io.then(
+        self.browser_create_host.io.then_if_wake(
             move || board.holds().then(|| claim_requests(claiming.as_deref())),
+            |claimed| claimed.as_ref().is_some_and(|claimed| !claimed.is_empty()),
             |app, claimed| app.apply_device_claim(claimed.flatten()),
         );
     }

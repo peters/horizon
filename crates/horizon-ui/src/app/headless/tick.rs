@@ -41,7 +41,7 @@ impl HorizonApp {
         if self.named_secrets.is_busy() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
-        let host_io_applied = self.apply_browser_host_io();
+        self.apply_browser_host_io();
         self.apply_settings_io(ctx);
         self.poll_headless_window_wake(ctx, check_window_wake);
 
@@ -114,18 +114,19 @@ impl HorizonApp {
         timing.lap(HomePhase::Persist);
         timing.finish(self.board.panels.len());
 
+        let host_io_news = self.browser_create_host.io.take_applied_news();
         let active = had_panel_output
             || device_status_changed
             || sync_activity
             || grids_fitted
             || reaped_mirrors
-            || host_io_applied
+            || host_io_news
             || host_activity
             || pickup_activity
             || self.settings_io.is_busy()
             || self.panel_starts.has_waiting()
             || self.panel_restarts.has_in_flight()
-            || self.browser_create_host.io.busy()
+            || self.browser_create_host.io.work_in_flight()
             || !self.browser_create_host.pending.is_empty()
             || !self.browser_create_host.pending_closes.is_empty()
             || self.board.has_pending_browser_cleanup();
