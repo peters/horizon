@@ -288,6 +288,12 @@ impl HorizonApp {
         if !panel.kind.is_agent() || panel.child_exited() || panel.terminal().is_none() {
             return None;
         }
+        if self.template_config.features.conversation_view
+            && panel.effective_view(true) == horizon_core::PanelView::Conversation
+            && panel.conversation().current().is_some()
+        {
+            return None;
+        }
         let (attention, since_ms) = self.panel_attention_and_since(panel);
         if attention != Attention::NeedsYou {
             return None;

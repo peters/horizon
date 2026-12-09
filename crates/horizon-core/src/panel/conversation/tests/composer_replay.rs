@@ -829,3 +829,78 @@ fn open_model_picker_and_picked_commands_replay_through_total_write_rule_per_kin
         assert_eq!(race_err, Some(ComposerError::SubmitStateChanged));
     }
 }
+
+#[test]
+fn real_claude_ask_question_and_overlays_replay_safely_through_total_write_rule() {
+    let q_raw = read_fixture_text("claude-question-ask-open.txt");
+    let q_doc = parse_screen(AgentKind::Claude, &q_raw);
+    let q_state = derive_agent_state(Some(&q_doc), true, false);
+    assert_eq!(
+        q_state,
+        PanelAgentState::QuestionOpen(QuestionCardForm::SingleSelect {
+            option_count: 3,
+            free_text_option: Some(4),
+            tab_count: 0,
+        })
+    );
+    assert_eq!(
+        plan_composer_action(
+            &ComposerAction::AnswerQuestion { option: 1 },
+            AgentKind::Claude,
+            q_state,
+            true,
+        ),
+        ComposerWriteOutcome::Write(TerminalWritePlan {
+            initial: b"2".to_vec(),
+            follow_up: None,
+        })
+    );
+
+    for fixture in [
+        "claude-status-overlay.txt",
+        "claude-model-picker-open.txt",
+        "claude-model-picker-expanded.txt",
+    ] {
+        let raw = read_fixture_text(fixture);
+        let doc = parse_screen(AgentKind::Claude, &raw);
+        let state = derive_agent_state(Some(&doc), true, false);
+        assert_eq!(state, PanelAgentState::OverlayOpen, "{fixture} must derive OverlayOpen");
+        assert!(!state.accepts_free_text());
+        assert!(!state.allows_slash_popup());
+        assert!(!state.allows_model_control());
+        assert_eq!(
+            plan_composer_action(
+                &ComposerAction::Submit {
+                    text: "/effort".to_owned(),
+                    attachments: Vec::new(),
+                },
+                AgentKind::Claude,
+                state,
+                true,
+            ),
+            ComposerWriteOutcome::Refused(ComposerError::OverlayRequiresTerminal),
+            "{fixture} must refuse free-text submission"
+        );
+        assert_eq!(
+            plan_composer_action(
+                &ComposerAction::ForwardKey(ForwardedKey::Esc),
+                AgentKind::Claude,
+                state,
+                true,
+            ),
+            ComposerWriteOutcome::Write(TerminalWritePlan {
+                initial: b"\x1b".to_vec(),
+                follow_up: None,
+            }),
+            "{fixture} must allow Esc to close the overlay"
+        );
+        assert_eq!(
+            crate::panel::conversation::composer::validate_remote_raw_bytes(
+                state,
+                crate::panel::conversation::composer::RemoteTerminalInputKind::ComposerSubmit,
+            ),
+            Err(ComposerError::OverlayRequiresTerminal),
+            "{fixture} must refuse away composer submit"
+        );
+    }
+}

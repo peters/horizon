@@ -36,18 +36,37 @@ pub(super) fn show_permission_card(
     card_notice: Option<(&str, CardNoticeTone)>,
     actions: &mut Vec<ComposerAction>,
 ) {
+    let is_overlay = prompt.kind == PermissionPromptKind::AgentOverlay;
     let yellow = theme::PALETTE_YELLOW();
-    let frame = egui::Frame::new()
-        .fill(theme::blend(theme::BG_ELEVATED(), yellow, 0.08))
-        .stroke(Stroke::new(1.0, theme::alpha(yellow, 153)))
-        .corner_radius(CornerRadius::same(PROMPT_RADIUS))
-        .inner_margin(Margin::symmetric(12, 10));
+    let frame = if is_overlay {
+        egui::Frame::new()
+            .fill(theme::BG_ELEVATED())
+            .stroke(Stroke::new(1.0, theme::BORDER_STRONG()))
+            .corner_radius(CornerRadius::same(PROMPT_RADIUS))
+            .inner_margin(Margin::symmetric(12, 10))
+    } else {
+        egui::Frame::new()
+            .fill(theme::blend(theme::BG_ELEVATED(), yellow, 0.08))
+            .stroke(Stroke::new(1.0, theme::alpha(yellow, 153)))
+            .corner_radius(CornerRadius::same(PROMPT_RADIUS))
+            .inner_margin(Margin::symmetric(12, 10))
+    };
 
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 8.0;
 
         show_prompt_header(ui, prompt, yellow);
+
+        if is_overlay {
+            if let Some((notice_text, tone)) = card_notice {
+                paint_card_notice(ui, notice_text, tone);
+            }
+            if show_prompt_button(ui, "Open terminal view", None, false, true) {
+                actions.push(ComposerAction::SwitchToTerminal);
+            }
+            return;
+        }
 
         if let Some(code) = &prompt.code {
             show_prompt_code_box(ui, id_salt, code, actions);
@@ -190,25 +209,30 @@ const fn key_to_option_char(key: Key, shift: bool) -> Option<char> {
 }
 
 fn show_prompt_header(ui: &mut Ui, prompt: &PermissionPrompt, yellow: Color32) {
+    let is_overlay = prompt.kind == PermissionPromptKind::AgentOverlay;
     let badge = match prompt.kind {
         PermissionPromptKind::Command => "Permission",
         PermissionPromptKind::Edit => "Edit approval",
         PermissionPromptKind::Plan => "Plan approval",
         PermissionPromptKind::TrustFolder => "Trust folder",
         PermissionPromptKind::Tool => "Confirmation",
+        PermissionPromptKind::AgentOverlay => "Agent menu",
         PermissionPromptKind::Unknown => "Unrecognized prompt",
     };
 
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
-        let (mark_rect, _) = ui.allocate_exact_size(vec2(12.0, 14.0), Sense::hover());
-        if ui.is_rect_visible(mark_rect) {
-            paint_needs_mark(ui.painter(), mark_rect.center(), yellow);
+        if !is_overlay {
+            let (mark_rect, _) = ui.allocate_exact_size(vec2(12.0, 14.0), Sense::hover());
+            if ui.is_rect_visible(mark_rect) {
+                paint_needs_mark(ui.painter(), mark_rect.center(), yellow);
+            }
         }
 
+        let badge_color = if is_overlay { theme::FG() } else { yellow };
         let badge_job = LayoutJob::single_section(
             badge.to_owned(),
-            typeface::format(&FontId::proportional(12.5), yellow, Weight::Semibold),
+            typeface::format(&FontId::proportional(12.5), badge_color, Weight::Semibold),
         );
         ui.label(badge_job);
 

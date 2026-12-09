@@ -17,6 +17,7 @@ pub(super) enum SubmitRule {
     RefusedAgentBusy,
     RefusedPermissionRequiresChoice,
     RefusedUnknownPromptRequiresTerminal,
+    RefusedOverlayRequiresTerminal,
     RefusedQuestionRequiresChoice,
     RefusedAgentExited,
     RefusedAlternateScreenActive,
@@ -30,6 +31,7 @@ impl SubmitRule {
             Self::RefusedAgentBusy => "Refused (`AgentBusy`)",
             Self::RefusedPermissionRequiresChoice => "Refused (`PermissionRequiresChoice`)",
             Self::RefusedUnknownPromptRequiresTerminal => "Refused (`UnknownPromptRequiresTerminal`)",
+            Self::RefusedOverlayRequiresTerminal => "Refused (`OverlayRequiresTerminal`)",
             Self::RefusedQuestionRequiresChoice => "Refused (`QuestionRequiresChoice`)",
             Self::RefusedAgentExited => "Refused (`AgentExited`)",
             Self::RefusedAlternateScreenActive => "Refused (`AlternateScreenActive`)",
@@ -46,6 +48,7 @@ impl SubmitRule {
             Self::RefusedAgentBusy => Some(ComposerError::AgentBusy),
             Self::RefusedPermissionRequiresChoice => Some(ComposerError::PermissionRequiresChoice),
             Self::RefusedUnknownPromptRequiresTerminal => Some(ComposerError::UnknownPromptRequiresTerminal),
+            Self::RefusedOverlayRequiresTerminal => Some(ComposerError::OverlayRequiresTerminal),
             Self::RefusedQuestionRequiresChoice => Some(ComposerError::QuestionRequiresChoice),
             Self::RefusedAgentExited => Some(ComposerError::AgentExited),
             Self::RefusedAlternateScreenActive => Some(ComposerError::AlternateScreenActive),
@@ -127,6 +130,7 @@ impl TabNavRule {
                 ) => tab_count > 1,
                 PanelAgentState::QuestionOpen(QuestionCardForm::Fallback)
                 | PanelAgentState::PermissionOpen(_)
+                | PanelAgentState::OverlayOpen
                 | PanelAgentState::WaitingForInput
                 | PanelAgentState::Working
                 | PanelAgentState::Exited
@@ -163,6 +167,7 @@ enum ModelControlRule {
     RefusedAgentBusy,
     RefusedPermissionRequiresChoice,
     RefusedUnknownPromptRequiresTerminal,
+    RefusedOverlayRequiresTerminal,
     RefusedQuestionRequiresChoice,
     RefusedAgentExited,
     RefusedAlternateScreenActive,
@@ -175,6 +180,7 @@ impl ModelControlRule {
             Self::RefusedAgentBusy => "Refused (`AgentBusy`)",
             Self::RefusedPermissionRequiresChoice => "Refused (`PermissionRequiresChoice`)",
             Self::RefusedUnknownPromptRequiresTerminal => "Refused (`UnknownPromptRequiresTerminal`)",
+            Self::RefusedOverlayRequiresTerminal => "Refused (`OverlayRequiresTerminal`)",
             Self::RefusedQuestionRequiresChoice => "Refused (`QuestionRequiresChoice`)",
             Self::RefusedAgentExited => "Refused (`AgentExited`)",
             Self::RefusedAlternateScreenActive => "Refused (`AlternateScreenActive`)",
@@ -187,6 +193,7 @@ impl ModelControlRule {
             Self::RefusedAgentBusy => Some(ComposerError::AgentBusy),
             Self::RefusedPermissionRequiresChoice => Some(ComposerError::PermissionRequiresChoice),
             Self::RefusedUnknownPromptRequiresTerminal => Some(ComposerError::UnknownPromptRequiresTerminal),
+            Self::RefusedOverlayRequiresTerminal => Some(ComposerError::OverlayRequiresTerminal),
             Self::RefusedQuestionRequiresChoice => Some(ComposerError::QuestionRequiresChoice),
             Self::RefusedAgentExited => Some(ComposerError::AgentExited),
             Self::RefusedAlternateScreenActive => Some(ComposerError::AlternateScreenActive),
@@ -308,6 +315,22 @@ pub(super) const DECISION_TABLE: &[DocTableRow] = &[
         up_down: UpDownRule::NoWrite,
         slash_popup: false,
         model_control: ModelControlRule::RefusedUnknownPromptRequiresTerminal,
+        submit_q: None,
+    },
+    DocTableRow {
+        doc_label: "`OverlayOpen`",
+        states: &[PanelAgentState::OverlayOpen],
+        submit: SubmitRule::RefusedOverlayRequiresTerminal,
+        stop: StopRule::EscOrGrokCtrlC,
+        digits: DigitRule::NoWrite,
+        esc_ctrl_c: true,
+        shift_tab: false,
+        tab_left_right: TabNavRule::NoWrite,
+        enter_empty: false,
+        space_empty: false,
+        up_down: UpDownRule::NoWrite,
+        slash_popup: false,
+        model_control: ModelControlRule::RefusedOverlayRequiresTerminal,
         submit_q: None,
     },
     DocTableRow {
@@ -562,6 +585,7 @@ fn expected_skip_q(state: PanelAgentState) -> Option<&'static [u8]> {
             QuestionCardForm::SingleSelect { .. } | QuestionCardForm::Review { .. } | QuestionCardForm::Fallback,
         )
         | PanelAgentState::PermissionOpen(_)
+        | PanelAgentState::OverlayOpen
         | PanelAgentState::WaitingForInput
         | PanelAgentState::Working
         | PanelAgentState::Exited
@@ -884,7 +908,9 @@ fn remote_raw_bytes_validation_matches_decision_table() {
                 "DirectTerminalInput must pass in {label}"
             );
             let expected_remote_submit = match state {
-                PanelAgentState::PermissionOpen(_) => Err(row.submit.expected_error().expect("permission error")),
+                PanelAgentState::PermissionOpen(_) | PanelAgentState::OverlayOpen => {
+                    Err(row.submit.expected_error().expect("permission or overlay error"))
+                }
                 PanelAgentState::WaitingForInput
                 | PanelAgentState::Working
                 | PanelAgentState::QuestionOpen(_)

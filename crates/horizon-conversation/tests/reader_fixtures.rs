@@ -211,6 +211,12 @@ fn all_fixtures_match_expected_json() {
         let actual = serialize_document(&doc);
 
         let expected_path = fixtures_root().join("expected").join(&entry.expected);
+        if std::env::var_os("UPDATE_EXPECTED_FIXTURES").is_some() && !expected_path.exists() {
+            let actual_pretty = format!("{}\n", serde_json::to_string_pretty(&actual).expect("serialize actual"));
+            fs::write(&expected_path, actual_pretty).expect("write expected fixture");
+            passed += 1;
+            continue;
+        }
         let expected_text = fs::read_to_string(&expected_path)
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", expected_path.display()));
         let expected: Value = serde_json::from_str(&expected_text)
@@ -267,7 +273,7 @@ fn all_fixture_result_blocks_keep_plain_and_raw_in_sync() {
                     checked_lines += 1;
                     // `mark_code` in the shared layout pass inserts the zero-width `CODE_MARK`
                     // sentinel on syntax-highlighted lines; strip it before comparing visible text.
-                    let plain_visible = plain.strip_prefix(CODE_MARK).unwrap_or(plain);
+                    let plain_visible: String = plain.chars().filter(|&ch| ch != CODE_MARK).collect();
                     let stripped_raw = TerminalLine::from_raw(raw)
                         .text
                         .trim_end_matches([' ', '\t', '\r', '\u{00A0}'])

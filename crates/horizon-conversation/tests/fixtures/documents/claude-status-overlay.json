@@ -1,0 +1,1036 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 4,
+      "body": {
+        "Agent": [
+          {
+            "Code": {
+              "language": null,
+              "text": "  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with /model.",
+              "tokens": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "1",
+            "argument": "more notice hidden",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply in Markdown about tide pools with: one paragraph containing bold, italics, inline_code, and a link [NOAA](https://example.com/tides); a 3-item bullet list; a 2-item numbered list; a 2-column 3-row table; and a 3-line fenced python code block. Do not run tools or edit files.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 16,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Tide pools are small, rocky ecosystems left behind on the shore when the tide retreats, and they support a surprising variety of life, from anemones and sea stars to hermit crabs. Their ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "biggest challenge is the daily swing",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " between submersion and exposure, which means their residents must tolerate changes in temperature, salinity, and oxygen; you can read the local tide schedule from sources like NOAA (",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "https://example.com/tides",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": ") before you go exploring.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Visit at low tide, ideally during a spring tide, when more of the pool is exposed.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Move slowly and place rocks back exactly as you found them.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "──",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "-",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "Never",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "remove",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "animals",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "from",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "the",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "pool,",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "since",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "many",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "species",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "are",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "fragile",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "and",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "need",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "their",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "home",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "intact.",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─────────────────────────────────",
+                "style": 4,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Check the tide chart and arrive about an hour before low tide.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Wear sturdy shoes, watch for slippery algae, and look under rocks gently.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Organism",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Where you'll find it",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "Sea anemone",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Shaded crevices and pool walls",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Hermit crab",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Sandy patches and among seaweed",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "pools = {\"sea anemone\": \"crevices\", \"hermit crab\": \"sand and seaweed\"}\nfor animal, habitat in pools.items():\n    print(f\"{animal.title()} lives in {habitat}.\")",
+              "tokens": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 43,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply in Markdown about tide pools with: one paragraph containing bold, italics, inline_code, and a link [NOAA](https://example.com/tides); a 3-item bullet list; a 2-item numbered list; a 2-column 3-row table; and a 3-line fenced python code block. Do not run tools or edit files.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 47,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Tide pools are small, rocky ecosystems left behind on the shore when the tide retreats, and they support a surprising variety of life, from anemones and sea stars to hermit crabs. Their ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "biggest challenge is the daily swing",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " between submersion and exposure, so their residents must tolerate changes in ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "temperature",
+                "style": 2,
+                "link": null
+              },
+              {
+                "text": ", ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "salinity",
+                "style": 2,
+                "link": null
+              },
+              {
+                "text": ", and oxygen. You can check the local tide schedule on sources like NOAA (",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "https://example.com/tides",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": ") before you go, and the ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "low tide",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " window is the best time to explore.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Visit at low tide, ideally during a spring tide, when more of the pool is exposed.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Move slowly and place rocks back exactly as you found them.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Never remove animals from the pool, since many species are fragile and need their home intact.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Check the tide chart and arrive about an hour before low tide.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Wear sturdy shoes, watch for slippery algae, and look under rocks gently.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Organism",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Where you'll find it",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "Sea anemone",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Shaded crevices and pool walls",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Hermit crab",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Sandy patches and among seaweed",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Sea star",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Under rocks and on the pool floor",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Organism",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Where you'll find it",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Sea anemone",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Shaded crevices and pool walls",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Hermit crab",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Sandy patches and among seaweed",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Sea star",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Under rocks and on the pool floor",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "pools = {\"sea anemone\": \"crevices\", \"hermit crab\": \"sand and seaweed\", \"sea star\": \"under rocks\"}\nfor animal, habitat in pools.items():\n    print(f\"{animal.title()} lives in {habitat}.\")",
+              "tokens": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 83,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Read notes.txt and run the shell command ls -la src, then summarize both in two short sentences. print(f\"{animal.title()} lives in {habitat}.\")",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 88,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Read notes.txt and run the shell command ls -la src, then summarize both in two short sentences.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 90,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file, listed 1 directory",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 92,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The notes.txt file is a low tide survey that records barnacles on the high rock, mussels in the mid-zone, and sea stars in the deep pools. The ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "src",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " directory holds three Rust files, ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "lib.rs",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "species.rs",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", and ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "zones.rs",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", each about 100 bytes, and no subdirectories.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 101,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Run the shell command: echo \"low tide\" > scratch.txt",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 103,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Bash",
+            "argument": "echo \"low tide\" > scratch.txt",
+            "preview": [
+              " (No output)"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 106,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "I ran ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "echo",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "\"low",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide\"",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": ">",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "scratch.txt",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", and it finished with no output. The command creates or overwrites ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "scratch.txt",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " in the working directory with the text \"low tide\".",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 111,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Edit notes.txt to append one line: High tide reaches the upper barnacle belt.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 113,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Update",
+            "argument": "notes.txt",
+            "preview": [
+              " Added 1 line",
+              " 1  Low tide survey: barnacles on high rock, mussels mid-zone, sea stars in deep pools.",
+              " 2 +High tide reaches the upper barnacle belt."
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 118,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "I added \"High tide reaches the upper barnacle belt.\" as a new line at the end of ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "notes.txt",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", directly after the low tide survey line.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 123,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use the AskUserQuestion tool to ask me one multiple-choice question: which tide zone should we survey first (High, Mid, or Low)? Do not edit files.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 126,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Answered Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · Which tide zone should we survey first? → Mid"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 129,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "You chose the Mid zone to survey first, the area with the mussels. I haven't edited any files.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 133,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "/status",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1,
+  "permission_prompt": {
+    "kind": "AgentOverlay",
+    "title": "Settings"
+  }
+}
