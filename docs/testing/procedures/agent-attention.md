@@ -110,20 +110,31 @@ panel.
    Result: The `Claude` panel row shows **Background** with a static muted green
    ring and center dot. `Alpha` shows the muted green ring and `1`.
 
-2. In the `Claude` panel, ask Claude to start a named agent with the Agent tool:
+2. Click `Beta`. Send `UserPromptSubmit` and then `Stop` on the `Claude` panel
+   for the same turn. In the `Stop` event, set `background_tasks` to this list.
+   This is the payload that Claude Code sends for a teammate agent that
+   answered and waits for messages:
 
-   ```text
-   Start a named agent called helper with the Agent tool. Give it the prompt: "Reply with the word ready, then wait for further messages."
+   ```json
+   [{"id": "tjak17tad", "type": "teammate", "status": "running", "description": "Wait for orders"}]
    ```
 
-   Result: Claude starts the teammate, which answers and waits idle.
-
-3. Click `Beta` while the turn runs.
-
-   Result: When the turn ends, the `Claude` panel row shows **Done**, not
+   Result: The turn ends, and the `Claude` panel row shows **Done**, not
    **Background**.
 
-4. Click the `Claude` panel row in the sidebar.
+3. Send `UserPromptSubmit` and then `Stop` again. In this `Stop` event, set
+   `background_tasks` to a list with the same teammate entry and one shell
+   entry:
+
+   ```json
+   [{"id": "tjak17tad", "type": "teammate", "status": "running", "description": "Wait for orders"}, {"id": "bsm0pxqsj", "type": "shell", "status": "running", "description": "Sleep", "command": "sleep 40"}]
+   ```
+
+   Result: The `Claude` panel row shows **Background**, because the shell
+   entry counts.
+
+4. Send `UserPromptSubmit` and then `Stop` with only the teammate list of
+   step 2. Then click the `Claude` panel row in the sidebar.
 
    Result: The `Claude` panel row changes to **Idle**, not **Background**.
 
