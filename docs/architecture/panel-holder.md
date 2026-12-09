@@ -252,7 +252,6 @@ is `runtime/agent-plugins/<encoded host>` in the Horizon home.
 | `-e <host folder>/work-report/pi-report.mjs` | pi | The file stays. |
 | `HORIZON_BROWSER_HOST_INSTANCE=<host>` | Each agent, and the tool server that it starts | The next Horizon takes the same identity, so it answers the tools of the program. |
 | `HORIZON_BROWSER_ACTOR` | Each agent | It names the panel, and it does not change. |
-| `HORIZON_HOST_ROLE` | Each agent, **Shell** and **Command** panel that runs on this computer | The value of the start: `home` from a headless home, `desktop` from the desktop app. A program that a home started keeps `home` when the desktop app attaches to it later. |
 | `HORIZON_WORK_ROOT`, `HORIZON_WORK_PANEL`, `HORIZON_WORK_OWNER`, `HORIZON_WORK_KIND` | Claude and pi, when the panel continues its work | They name the home, the panel and the owner in the work ledger of the home. They do not change, and an attach writes no new owner. |
 | `HORIZON_WORK_EXECUTABLE` | The same panels | The path of the program file of Horizon. It is correct while that file is on the disk. |
 | `HORIZON_EXECUTABLE`, and `HORIZON_BROWSER_MCP_EXECUTABLE` of Grok | Each agent | On Linux it is `/proc/<pid>/exe` of the Horizon that ended, which names no file. On macOS it is the path of the program file. |

@@ -16,7 +16,6 @@ pub mod dir_search;
 mod error;
 mod folder_id;
 mod horizon_home;
-pub mod host_role;
 mod layout;
 mod local_store;
 pub mod machine_forward;

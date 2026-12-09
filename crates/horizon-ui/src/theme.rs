@@ -504,7 +504,7 @@ fn visuals(theme: ResolvedTheme) -> Visuals {
     visuals.panel_fill = palette.toolbar_bg;
     visuals.faint_bg_color = palette.panel_bg_alt;
     visuals.extreme_bg_color = palette.bg;
-    visuals.code.bg_color = palette.bg_elevated;
+    visuals.code_bg_color = palette.bg_elevated;
     visuals.override_text_color = Some(palette.fg);
     visuals.hyperlink_color = palette.accent;
     visuals.resize_corner_size = 15.0;
