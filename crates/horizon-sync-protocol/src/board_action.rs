@@ -86,7 +86,7 @@ pub const fn clamp_machine_timestamp_ms(timestamp_ms: u64, now_ms: u64) -> u64 {
     }
 }
 
-fn current_unix_ms() -> u64 {
+pub(crate) fn current_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .ok()

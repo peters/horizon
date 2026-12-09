@@ -173,7 +173,9 @@ candidate, and WebSocket frame from a network peer is untrusted input.
   `MAX_SYNC_SCROLLBACK_LINES` (`24_000`), and returns only stored non-secret
   `MachineSummary` records (storing and relaying fields `10` `started_at_ms`
   and `11` `last_agent_activity_ms` after protocol sanitization as home-side
-  display hints without computing billing).
+  display hints without computing billing). The hub also relays
+  `PanelSummary.last_activity_at_ms` (field `35`) after protocol sanitization
+  as a home-side display and sort hint.
 - **Browser and device frames stay RAM-only with bounded LRU storage, demand aggregation, and lower outbound priority.**
   `BrowserFrameCache` and `DeviceFrameCache` (backed by `FrameCache` in
   `crates/horizon-hub/src/frame_relay.rs`) store either the newest latest-slot

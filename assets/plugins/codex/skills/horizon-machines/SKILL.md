@@ -38,7 +38,14 @@ tool (`--browser-mcp`).
   when passed `0` (negative values are rejected). When `started_at_millis` is
   set, the sidebar **Machines** row shows live elapsed runtime (and accrued cost
   such as `24m · $0.24` when `price_per_hour` parses as a numeric rate) and
-  keeps the hourly rate and full spec in the hover tooltip.
+  keeps the hourly rate and full spec in the hover tooltip. Always pass
+  `price_per_hour` for a paid machine. A running machine (with
+  `started_at_millis`) that has no `price_per_hour` adds `+ ?` to the footer
+  total (`?/h` when no machine has a price), and the header tooltip counts the
+  machines that have no price. A `task` stamps `started_at_millis`, so for an
+  unpaid machine with a `task` (an own PC, a free tier) pass
+  `price_per_hour: "free"`: a label that is not a rate keeps the machine out of
+  the total and out of the unpriced count.
 - **`remove`** removes a registered machine by `name` from `machines.json`.
 - **`list`** returns all registered machines from `machines.json`.
 - **`open`** focuses an existing SSH panel matching `(name, session)` or opens
@@ -302,7 +309,12 @@ Once SSH answers:
    }
    ```
 
-   Include `"folder"` (single clean absolute POSIX path), `"price_per_hour"`, or
+   Always include `"price_per_hour"` for a paid machine: read the hourly
+   price from the provider (for RunPod, `costPerHr` in
+   `runpodctl pod list -o json`). Without it, the sidebar total does not
+   include the machine and shows `+ ?`. For an unpaid machine with a `"task"`,
+   pass `"price_per_hour": "free"`.
+   Include `"folder"` (single clean absolute POSIX path) or
    `"task"` (short label of what the machine is doing) when known; omitting
    `"started_at_millis"` on a newly registered machine with `"price_per_hour"`
    or `"task"` stamps the start time automatically so Horizon shows live uptime

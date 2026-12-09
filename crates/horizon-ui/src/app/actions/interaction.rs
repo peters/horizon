@@ -555,7 +555,10 @@ impl HorizonApp {
             return false;
         };
         if candidate.effective_view(self.template_config.features.conversation_view) == PanelView::Conversation
-            && candidate.conversation().current().is_some()
+            && candidate
+                .conversation()
+                .fallback_reason()
+                .is_none_or(|reason| reason == horizon_core::ConversationFallback::NotBuiltYet)
         {
             return false;
         }

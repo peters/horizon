@@ -973,3 +973,95 @@ fn device_self_revoke_messages_roundtrip_and_capability_validates() {
             .contains(&CAPABILITY_DEVICE_SELF_REVOKE_V1.to_string())
     );
 }
+
+#[test]
+fn panel_summary_last_activity_roundtrips_clamps_future_and_old_peer_ignores_field_35() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use horizon_sync_protocol::MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS;
+
+    #[derive(prost::Message)]
+    struct LegacyPanelSummary {
+        #[prost(string, tag = "1")]
+        node_id: String,
+        #[prost(string, tag = "2")]
+        panel_id: String,
+        #[prost(string, tag = "3")]
+        workspace_id: String,
+        #[prost(string, tag = "4")]
+        name: String,
+        #[prost(uint64, tag = "19")]
+        attention_updated_at_ms: u64,
+    }
+
+    let now_ms = u64::try_from(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock after epoch")
+            .as_millis(),
+    )
+    .expect("u64 ms");
+    let panel = |panel_id: &str, last_activity_at_ms| PanelSummary {
+        node_id: "n1".into(),
+        panel_id: panel_id.into(),
+        workspace_id: "w1".into(),
+        name: "Shell".into(),
+        attention_updated_at_ms: 1_700_000_000_000,
+        last_activity_at_ms,
+        ..Default::default()
+    };
+    let recent = now_ms.saturating_sub(120_000);
+    // A home rounds up to a full minute, so a value a short time in the future is normal.
+    let rounded_up = now_ms.saturating_add(59_000);
+    let far_future = now_ms.saturating_add(MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS + 60_000);
+    let panels = vec![
+        panel("p-recent", recent),
+        panel("p-rounded", rounded_up),
+        panel("p-future", far_future),
+        panel("p-unknown", 0),
+    ];
+    let expected = [recent, rounded_up, 0, 0];
+
+    let EnvelopePayload::NodePublish(published) = roundtrip_wire(EnvelopePayload::NodePublish(NodePublish {
+        node_id: "n1".into(),
+        catalog_rev: 1,
+        panels: panels.clone(),
+        ..Default::default()
+    })) else {
+        panic!("expected NodePublish");
+    };
+    let published_times: Vec<u64> = published.panels.iter().map(|p| p.last_activity_at_ms).collect();
+    assert_eq!(published_times, expected);
+
+    let EnvelopePayload::BoardSummary(board) = roundtrip_wire(EnvelopePayload::BoardSummary(BoardSummary {
+        store_id: "store-activity".into(),
+        board_rev: 1,
+        panels,
+        ..Default::default()
+    })) else {
+        panic!("expected BoardSummary");
+    };
+    let board_times: Vec<u64> = board.panels.iter().map(|p| p.last_activity_at_ms).collect();
+    assert_eq!(board_times, expected);
+
+    // An older peer ignores field 35 and keeps the fields that it knows.
+    let wire_panel = published.panels[0].encode_to_vec();
+    let old_peer = LegacyPanelSummary::decode(wire_panel.as_slice()).expect("old peer decodes");
+    assert_eq!(old_peer.panel_id, "p-recent");
+    assert_eq!(old_peer.attention_updated_at_ms, 1_700_000_000_000);
+
+    // A panel from an older peer decodes with an unknown activity time.
+    let from_old_peer = PanelSummary::decode(old_peer.encode_to_vec().as_slice()).expect("new peer decodes");
+    assert_eq!(from_old_peer.last_activity_at_ms, 0);
+    assert_eq!(from_old_peer.attention_updated_at_ms, 1_700_000_000_000);
+
+    // The field is omitted from the wire when it is zero.
+    assert_eq!(
+        panel("p-unknown", 0).encode_to_vec(),
+        PanelSummary {
+            last_activity_at_ms: 0,
+            ..panel("p-unknown", 7)
+        }
+        .encode_to_vec()
+    );
+}

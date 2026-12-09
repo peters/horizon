@@ -34,6 +34,7 @@ mod key_dispatch;
 mod paint;
 mod prompt_card;
 mod prompt_plan;
+mod recovery;
 mod slash_popup;
 #[cfg(test)]
 mod tests;
@@ -50,6 +51,8 @@ use horizon_core::{PanelAgentState, plan_composer_messages};
 
 use self::drops::validate_dropped_files;
 pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
+pub use self::recovery::RecoveryStash;
+use self::recovery::{RecoveryEvent, RecoveryState, transition_recovery};
 
 use crate::theme;
 
@@ -57,8 +60,8 @@ use self::input::{ByteLimitedBuffer, COMPOSER_EVENT_FILTER, take_pasted_images};
 use self::key_dispatch::handle_keyboard_events;
 use self::paint::{
     ActionRowProps, COMPOSER_MARGIN, COMPOSER_RADIUS, FIELD_FONT_SIZE, FIELD_LINE_HEIGHT, MAX_FIELD_HEIGHT,
-    SECTION_GAP, composer_border_stroke, composer_fill_color, field_height_for_galley, show_action_row,
-    show_attachment_tiles, show_question_card,
+    SECTION_GAP, StoppedDraftBannerAction, composer_border_stroke, composer_fill_color, field_height_for_galley,
+    show_action_row, show_attachment_tiles, show_question_card, show_stopped_draft_banner,
 };
 use self::prompt_card::show_permission_card;
 use self::slash_popup::{SlashPopupState, handle_slash_popup_keys, show_floating_slash_popup};
@@ -90,6 +93,9 @@ pub struct ComposerWidgetState {
     /// restore both text and attachments if immediate or delayed execution
     /// aborts before the agent receives the complete sequence.
     last_submitted_draft: Option<ComposerDraft>,
+    /// Stopped prompt or swapped-out draft held aside by the Stop-recovery
+    /// state machine (`recovery.rs`), offered back without losing either draft.
+    recovery_stash: RecoveryStash,
     ime_composing: bool,
     wants_initial_focus: bool,
     last_text_edit_id: Option<Id>,
@@ -116,6 +122,7 @@ impl ComposerWidgetState {
             submit_error_state: None,
             last_panel_state: None,
             last_submitted_draft: None,
+            recovery_stash: RecoveryStash::Empty,
             ime_composing: false,
             wants_initial_focus: true,
             last_text_edit_id: None,
@@ -179,6 +186,66 @@ impl ComposerWidgetState {
     pub fn restore_draft_if_empty(&mut self, draft: ComposerDraft) {
         if self.draft.is_empty() && !draft.is_empty() {
             self.draft = draft;
+        }
+    }
+
+    /// Recover a prompt that the agent restored into its own terminal input
+    /// field after Stop.
+    ///
+    /// Delegates to [`transition_recovery`] so a swapped-out person draft in
+    /// the stash is never overwritten or silently discarded by an automatic
+    /// recovery event.
+    pub fn recover_stopped_prompt(&mut self, text: String, draft: Option<ComposerDraft>) {
+        let recovered = draft.unwrap_or_else(|| {
+            let mut d = ComposerDraft::new();
+            let _ = d.set_text(text.clone());
+            d
+        });
+        let event = if self.draft.is_empty() {
+            RecoveryEvent::RecoverCaseA { text, draft: recovered }
+        } else {
+            RecoveryEvent::RecoverCaseD { text, draft: recovered }
+        };
+        self.apply_recovery_event(event);
+    }
+
+    /// Stopped prompt or swapped-out person draft currently held aside in the
+    /// recovery banner, if any.
+    #[must_use]
+    pub const fn stashed_stopped_draft(&self) -> Option<&ComposerDraft> {
+        self.recovery_stash.draft()
+    }
+
+    /// Current recovery stash state (`Empty`, `RestoredPrompt`, or `SwappedDraft`).
+    #[must_use]
+    pub const fn recovery_stash(&self) -> &RecoveryStash {
+        &self.recovery_stash
+    }
+
+    /// Swap the stashed draft with the current composer draft so neither text
+    /// is lost.
+    pub fn swap_stashed_stopped_draft(&mut self) {
+        self.apply_recovery_event(RecoveryEvent::Swap);
+    }
+
+    /// Dismiss the recovery banner. Any stashed text (including a swapped-out
+    /// person draft) is moved into prompt history so it is never silently
+    /// dropped.
+    pub fn dismiss_stashed_stopped_draft(&mut self) {
+        self.apply_recovery_event(RecoveryEvent::Dismiss);
+    }
+
+    fn apply_recovery_event(&mut self, event: RecoveryEvent) {
+        let draft = std::mem::take(&mut self.draft);
+        let stash = std::mem::take(&mut self.recovery_stash);
+        let outcome = transition_recovery(RecoveryState { draft, stash }, event);
+        self.draft = outcome.state.draft;
+        self.recovery_stash = outcome.state.stash;
+        for entry in outcome.push_history {
+            self.history.push(entry);
+        }
+        if outcome.clear_submit_error {
+            self.clear_submit_error();
         }
     }
 
@@ -506,6 +573,14 @@ fn show_composer_frame(
 
         show_attachment_tiles(ui, &state.draft.attachments, enabled, &mut output.actions);
 
+        if state.recovery_stash.is_some() {
+            match show_stopped_draft_banner(ui, enabled, state.recovery_stash.is_swapped_draft()) {
+                StoppedDraftBannerAction::Swap => state.swap_stashed_stopped_draft(),
+                StoppedDraftBannerAction::Dismiss => state.dismiss_stashed_stopped_draft(),
+                StoppedDraftBannerAction::None => {}
+            }
+        }
+
         let (field_height, is_scrolling, scroll_offset_y) =
             show_multiline_field(ui, state, text_edit_id, placeholder, enabled);
         output.field_height = field_height;
@@ -675,10 +750,13 @@ fn commit_submit(state: &mut ComposerWidgetState, actions: &mut Vec<ComposerActi
     match state.draft.try_take_submit_action() {
         Ok(action) => {
             if let ComposerAction::Submit { ref text, .. } = action {
-                state.history.push(text.clone());
+                state.apply_recovery_event(RecoveryEvent::Send {
+                    submitted_text: text.clone(),
+                });
+            } else {
+                state.submit_error = None;
             }
             state.last_submitted_draft = Some(snapshot);
-            state.submit_error = None;
             actions.push(action);
         }
         Err(err) => {

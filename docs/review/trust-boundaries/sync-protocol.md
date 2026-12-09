@@ -163,6 +163,10 @@ input.
   `last_agent_activity_ms` to `0` when a value exceeds the receiver's current
   clock by more than `MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS` (`300_000` ms).
   Older peers ignore fields `10` and `11` cleanly.
+  `sanitize_panel_summary` applies the same clamp to
+  `PanelSummary.last_activity_at_ms` (field `35`), a home-side activity time
+  rounded up to a full minute (`0` when unknown). The value is a display and
+  sort hint only, and older peers ignore field `35` cleanly.
   `sanitize_board_action` validates every `BoardAction` variant: identifiers use
   `validate_sync_id`, coordinates stay finite within `MAX_COORDINATE_MAGNITUDE`
   with non-negative panel sizes, `CreatePanel.command` stays within

@@ -162,5 +162,6 @@ pub use workspace_order::{
     ACTIVE_NOW_WINDOW_MILLIS, EARLIER_TODAY_WINDOW_MILLIS, OLDER_THRESHOLD_DAYS, OLDER_THRESHOLD_MILLIS,
     SidebarWorkspaceOrder, WorkspaceActivityBucket, WorkspaceActivityGroup, WorkspaceActivityInput, WorkspaceFolder,
     classify_workspace_group, folder_activity_by_workspace, format_workspace_relative_time,
-    group_workspaces_by_activity, panel_last_activity_millis, panel_since_millis, workspace_folders_from_board,
+    group_workspaces_by_activity, panel_last_activity_millis, panel_since_millis, published_panel_activity_ms,
+    workspace_folders_from_board, workspace_panel_activity_millis,
 };

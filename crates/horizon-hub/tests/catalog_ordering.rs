@@ -563,3 +563,62 @@ fn hub_relays_the_pending_restart_of_a_node_and_clears_it_on_a_new_session_or_pu
     });
     assert!(restart_of(&second).is_none(), "a publish without a restart clears it");
 }
+
+#[test]
+fn hub_relays_panel_last_activity_and_clamps_future_values() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_hub(&fast_hub_config(tmp.path().join("hub.sqlite"))).expect("start hub");
+    let now = unix_now_ms();
+    let (tok_node, tok_laptop, tok_desktop) = hub
+        .with_store(|s| {
+            Ok::<_, horizon_hub::HubError>((
+                s.issue_device("dev-home", "Home", DeviceRole::Full, "rig-home", now)?
+                    .bearer_token,
+                s.issue_device("dev-laptop", "Laptop", DeviceRole::Full, "", now)?
+                    .bearer_token,
+                s.issue_device("dev-desktop", "Desktop", DeviceRole::Full, "", now)?
+                    .bearer_token,
+            ))
+        })
+        .expect("issue");
+    let mut ws_node = connect_peer(hub.local_addr(), &tok_node, "dev-home", DeviceRole::Full, "rig-home");
+    let mut ws_laptop = connect_peer(hub.local_addr(), &tok_laptop, "dev-laptop", DeviceRole::Full, "");
+    let mut ws_desktop = connect_peer(hub.local_addr(), &tok_desktop, "dev-desktop", DeviceRole::Full, "");
+
+    let active = now.saturating_sub(180_000);
+    let panel_at = |panel_id: &str, last_activity_at_ms| {
+        let mut panel = mk_panel(panel_id, "ws-1", "Shell", 0, [0.0, 0.0], [640.0, 400.0]);
+        panel.last_activity_at_ms = last_activity_at_ms;
+        panel
+    };
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::NodePublish(NodePublish {
+            node_id: "rig-home".into(),
+            catalog_rev: 1,
+            workspaces: vec![mk_ws("ws-1", "Work", 0, [0.0, 0.0])],
+            panels: vec![
+                panel_at("p-active", active),
+                panel_at("p-future", now.saturating_add(3_600_000)),
+                panel_at("p-unknown", 0),
+            ],
+            ..NodePublish::default()
+        }),
+    );
+
+    // Each away device gets the same home-side times.
+    for ws_away in [&mut ws_laptop, &mut ws_desktop] {
+        let board = recv_board_summary(ws_away, |b| b.panels.len() == 3);
+        let time_of = |panel_id: &str| {
+            board
+                .panels
+                .iter()
+                .find(|p| p.panel_id == panel_id)
+                .unwrap_or_else(|| panic!("missing {panel_id}"))
+                .last_activity_at_ms
+        };
+        assert_eq!(time_of("p-active"), active);
+        assert_eq!(time_of("p-future"), 0);
+        assert_eq!(time_of("p-unknown"), 0);
+    }
+}

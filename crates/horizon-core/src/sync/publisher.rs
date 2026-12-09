@@ -881,8 +881,10 @@ fn build_panel_summaries(
     tracks: &HashMap<String, PanelTrack>,
 ) -> (Vec<PanelSummary>, Vec<PanelSummary>) {
     let (mut wire, mut sig) = (Vec::with_capacity(panels.len()), Vec::with_capacity(panels.len()));
+    let now = now_ms();
     for p in panels {
         let mut item = p.summary.clone();
+        item.last_activity_at_ms = clamp_machine_timestamp_ms(item.last_activity_at_ms, now);
         let tr = tracks.get(&item.panel_id);
         (item.node_id, item.name) = (node_id.into(), clean_or(&item.name, &item.panel_id));
         item.title = sanitize_label(&item.title, MAX_LABEL_CHARS);
