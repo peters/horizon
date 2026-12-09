@@ -295,6 +295,10 @@ pub(super) fn handle_conversation_inbound(ctx: &mut SessionCtx<'_>, payload: &En
             handle_conversation_picture_request(ctx, req)
         }
         EnvelopePayload::ConversationPictureCancel(cancel) if ctx.rt.conversation_pictures_usable => {
+            tracing::debug!(
+                request_id = cancel.request_id,
+                "home received conversation picture cancel"
+            );
             ctx.rt.conversation.handle_picture_cancel(&ctx.cfg.node_id, cancel);
             true
         }
@@ -315,6 +319,16 @@ pub(super) fn handle_conversation_subscribe(ctx: &mut SessionCtx<'_>, sub: &Conv
 }
 
 pub(super) fn handle_conversation_picture_request(ctx: &mut SessionCtx<'_>, req: &ConversationPictureRequest) -> bool {
+    tracing::debug!(
+        request_id = req.request_id,
+        panel_id = %req.panel_id,
+        stream_epoch = req.stream_epoch,
+        revision = req.revision,
+        block_id = req.block_id,
+        embed_index = req.embed_index,
+        max_side = req.max_side,
+        "home received conversation picture request"
+    );
     let cat = ctx.slot.catalog_lock().clone();
     let panels = cat.as_ref().map(super::clamp_panels).unwrap_or_default();
     let immediate =

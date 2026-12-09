@@ -473,4 +473,411 @@ proptest! {
             }
         }
     }
+
+    #[test]
+    fn model_property_away_entry_requests_bounded_by_content_changes_and_retries(
+        events in prop::collection::vec(arb_entry_event(), 1..120)
+    ) {
+        let mut state = AwayPictureEntryState::new(AwayPictureKnownStamp::None);
+        let mut sub = ConversationPictureSubState::default();
+        sub.connected(true, &full_caps());
+        let (tx, _rx) = mpsc::channel();
+        let now = Instant::now();
+        let mut active_wire_id: Option<u64> = None;
+        let mut next_corr = 1u64;
+        let mut epoch = 1u64;
+        let mut rev = 1u64;
+
+        let mut sent_in_epoch = 0usize;
+        let mut allowed_in_epoch = 0usize;
+        let mut initial_fetch_credited = false;
+        let mut needs_refetch_after_idle = false;
+
+        for ev in events {
+            let prev = state;
+            let tr = away_picture_transition(prev, ev);
+
+            // Credit the exact upper bound allowed by the invariant before updating state.
+            match (prev.stamp, prev.transfer, ev) {
+                (_, _, AwayPictureEvent::EpochOrBindingChanged) => {
+                    // New (panel binding, stream epoch) starts a fresh accounting window.
+                    prop_assert!(sent_in_epoch <= allowed_in_epoch);
+                    sent_in_epoch = 0;
+                    allowed_in_epoch = 0;
+                    initial_fetch_credited = false;
+                    needs_refetch_after_idle = false;
+                    epoch += 1;
+                    sub.on_panel_epoch_changed("node-1", "p1", epoch);
+                }
+                (_, AwayPictureTransferState::Idle, AwayPictureEvent::ScrolledIn) => {
+                    if !initial_fetch_credited {
+                        initial_fetch_credited = true;
+                        allowed_in_epoch += 1;
+                    } else if needs_refetch_after_idle {
+                        needs_refetch_after_idle = false;
+                        allowed_in_epoch += 1;
+                    }
+                }
+                (
+                    AwayPictureKnownStamp::Dims(a),
+                    _,
+                    AwayPictureEvent::DocumentRevision(AwayPictureKnownStamp::Dims(b)),
+                ) if a != b => {
+                    rev += 1;
+                    if prev.visible {
+                        allowed_in_epoch += 1;
+                    } else {
+                        needs_refetch_after_idle = true;
+                    }
+                }
+                (
+                    AwayPictureKnownStamp::None,
+                    AwayPictureTransferState::Delivered { size },
+                    AwayPictureEvent::DocumentRevision(AwayPictureKnownStamp::Dims(d)),
+                ) if size != d => {
+                    rev += 1;
+                    if prev.visible {
+                        allowed_in_epoch += 1;
+                    } else {
+                        needs_refetch_after_idle = true;
+                    }
+                }
+                (
+                    AwayPictureKnownStamp::Dims(d),
+                    AwayPictureTransferState::InFlight,
+                    AwayPictureEvent::BytesDelivered { size },
+                ) if size != d && !prev.mismatch_retried => {
+                    if prev.visible {
+                        allowed_in_epoch += 1;
+                    } else {
+                        needs_refetch_after_idle = true;
+                    }
+                }
+                (
+                    _,
+                    AwayPictureTransferState::FailedTransient,
+                    AwayPictureEvent::Timeout | AwayPictureEvent::DocumentRevision(_),
+                ) => {
+                    if matches!(ev, AwayPictureEvent::DocumentRevision(_)) {
+                        rev += 1;
+                    }
+                    if prev.visible {
+                        allowed_in_epoch += 1;
+                    } else {
+                        needs_refetch_after_idle = true;
+                    }
+                }
+                (_, AwayPictureTransferState::InFlight, AwayPictureEvent::ScrolledOut)
+                | (_, AwayPictureTransferState::InFlight | AwayPictureTransferState::Delivered { .. }, AwayPictureEvent::Evicted) => {
+                    needs_refetch_after_idle = true;
+                }
+                _ => {
+                    if matches!(ev, AwayPictureEvent::DocumentRevision(_)) {
+                        rev += 1;
+                    }
+                }
+            }
+
+            // Knowledge improvement alone (`None -> Dims(d)` when Idle/InFlight/FailedFinal or matching Delivered)
+            // must NEVER send a wire request or drop a matching texture.
+            if let (AwayPictureKnownStamp::None, AwayPictureEvent::DocumentRevision(AwayPictureKnownStamp::Dims(d))) =
+                (prev.stamp, ev)
+            {
+                match prev.transfer {
+                    AwayPictureTransferState::Idle | AwayPictureTransferState::FailedFinal => {
+                        prop_assert_eq!(tr.wire, AwayPictureWireAction::None);
+                        prop_assert_eq!(tr.texture, AwayPictureTextureAction::Keep);
+                    }
+                    AwayPictureTransferState::InFlight => {
+                        prop_assert_eq!(tr.wire, AwayPictureWireAction::KeepInFlight);
+                        prop_assert_eq!(tr.texture, AwayPictureTextureAction::Keep);
+                    }
+                    AwayPictureTransferState::Delivered { size } if size == d => {
+                        prop_assert_eq!(tr.wire, AwayPictureWireAction::None);
+                        prop_assert_eq!(tr.texture, AwayPictureTextureAction::Keep);
+                    }
+                    _ => {}
+                }
+            }
+
+            // If the in-flight request completed on the wire (BytesDelivered or TransferFailed),
+            // retire it from `sub` before executing any follow-up wire action (such as mismatch refetch).
+            if matches!(
+                ev,
+                AwayPictureEvent::BytesDelivered { .. } | AwayPictureEvent::TransferFailed(_)
+            ) && prev.transfer == AwayPictureTransferState::InFlight
+                && let Some(id) = active_wire_id.take()
+            {
+                sub.cancel(id);
+            }
+
+            // Drive the wire subscriber state machine alongside the entry transition.
+            match tr.wire {
+                AwayPictureWireAction::CancelInFlight => {
+                    if let Some(id) = active_wire_id.take() {
+                        sub.cancel(id);
+                    }
+                }
+                AwayPictureWireAction::CancelAndSend => {
+                    if let Some(id) = active_wire_id.take() {
+                        sub.cancel(id);
+                    }
+                    sent_in_epoch += 1;
+                    let req = sample_req("p1", epoch, rev);
+                    let id = sub.request(req, next_corr, tx.clone(), None, now);
+                    next_corr += 1;
+                    active_wire_id = id;
+                }
+                AwayPictureWireAction::Send => {
+                    sent_in_epoch += 1;
+                    let req = sample_req("p1", epoch, rev);
+                    let id = sub.request(req, next_corr, tx.clone(), None, now);
+                    next_corr += 1;
+                    active_wire_id = id;
+                }
+                AwayPictureWireAction::None | AwayPictureWireAction::KeepInFlight => {}
+            }
+
+            let _ = sub.take_outbound();
+            prop_assert!(sub.in_flight.len() <= 1, "one asset must never have >1 in-flight wire request");
+            prop_assert!(
+                sent_in_epoch <= allowed_in_epoch,
+                "sent {sent_in_epoch} wire requests but invariant allows at most {allowed_in_epoch}"
+            );
+
+            state = tr.next;
+        }
+    }
+}
+
+fn arb_dims() -> impl Strategy<Value = [u32; 2]> {
+    prop_oneof![Just([800, 400]), Just([960, 480]), Just([1_200, 400]),]
+}
+
+fn arb_entry_event() -> impl Strategy<Value = AwayPictureEvent> {
+    prop_oneof![
+        2 => Just(AwayPictureEvent::DocumentRevision(AwayPictureKnownStamp::None)),
+        4 => arb_dims().prop_map(|d| AwayPictureEvent::DocumentRevision(AwayPictureKnownStamp::Dims(d))),
+        4 => arb_dims().prop_map(|size| AwayPictureEvent::BytesDelivered { size }),
+        2 => Just(AwayPictureEvent::TransferFailed(AwayPictureFailureKind::Transient)),
+        1 => Just(AwayPictureEvent::TransferFailed(AwayPictureFailureKind::Final)),
+        2 => Just(AwayPictureEvent::ScrolledOut),
+        4 => Just(AwayPictureEvent::ScrolledIn),
+        1 => Just(AwayPictureEvent::Evicted),
+        1 => Just(AwayPictureEvent::EpochOrBindingChanged),
+        2 => Just(AwayPictureEvent::Timeout),
+    ]
+}
+
+#[test]
+fn away_entry_state_table_direct_send_cells() {
+    use AwayPictureEvent as Ev;
+    use AwayPictureKnownStamp as St;
+    use AwayPictureTextureAction as Tex;
+    use AwayPictureTransferState as Tr;
+    use AwayPictureWireAction as Wire;
+
+    let d1 = [960, 480];
+    let d2 = [1_200, 400];
+    let st = |stamp, transfer, visible, mismatch_retried| AwayPictureEntryState {
+        stamp,
+        transfer,
+        visible,
+        mismatch_retried,
+    };
+
+    // --- Every cell that SENDS a wire request ---
+    // 1. ScrolledIn on Idle (both None and Dims).
+    for stamp in [St::None, St::Dims(d1)] {
+        let tr = away_picture_transition(st(stamp, Tr::Idle, false, false), Ev::ScrolledIn);
+        assert_eq!(tr.next, st(stamp, Tr::InFlight, true, false));
+        assert_eq!(tr.wire, Wire::Send);
+        assert_eq!(tr.texture, Tex::Keep);
+    }
+
+    // 2. DocumentRevision(None) on FailedTransient (visible -> Send; off-screen -> Idle/None).
+    for stamp in [St::None, St::Dims(d1)] {
+        let vis = away_picture_transition(
+            st(stamp, Tr::FailedTransient, true, false),
+            Ev::DocumentRevision(St::None),
+        );
+        assert_eq!(vis.next, st(St::None, Tr::InFlight, true, false));
+        assert_eq!(vis.wire, Wire::Send);
+        let off = away_picture_transition(
+            st(stamp, Tr::FailedTransient, false, false),
+            Ev::DocumentRevision(St::None),
+        );
+        assert_eq!(off.next, st(St::None, Tr::Idle, false, false));
+        assert_eq!(off.wire, Wire::None);
+    }
+
+    // 3. DocumentRevision(Dims(d2)) on (None, Delivered(d1)) when d2 != d1 -> Send + Drop + mismatch_retried=true.
+    let tr = away_picture_transition(
+        st(St::None, Tr::Delivered { size: d1 }, true, false),
+        Ev::DocumentRevision(St::Dims(d2)),
+    );
+    assert_eq!(tr.next, st(St::Dims(d2), Tr::InFlight, true, true));
+    assert_eq!(tr.wire, Wire::Send);
+    assert_eq!(tr.texture, Tex::Drop);
+    assert_eq!(tr.next.box_size(), Some(d2));
+
+    // 4. DocumentRevision(Dims(d1)) on (None, FailedTransient) -> Send.
+    let tr = away_picture_transition(
+        st(St::None, Tr::FailedTransient, true, false),
+        Ev::DocumentRevision(St::Dims(d1)),
+    );
+    assert_eq!(tr.next, st(St::Dims(d1), Tr::InFlight, true, false));
+    assert_eq!(tr.wire, Wire::Send);
+
+    // 5. DocumentRevision(Dims(d2)) on (Dims(d1), Idle | Delivered | FailedTransient | FailedFinal) when d2 != d1 -> Send + Drop.
+    for transfer in [
+        Tr::Idle,
+        Tr::Delivered { size: d1 },
+        Tr::FailedTransient,
+        Tr::FailedFinal,
+    ] {
+        let tr = away_picture_transition(
+            st(St::Dims(d1), transfer, true, true),
+            Ev::DocumentRevision(St::Dims(d2)),
+        );
+        assert_eq!(tr.next, st(St::Dims(d2), Tr::InFlight, true, false));
+        assert_eq!(tr.wire, Wire::Send);
+        assert_eq!(tr.texture, Tex::Drop);
+    }
+
+    // 6. DocumentRevision(Dims(d1)) on (Dims(d1), FailedTransient) (same stamp, rev advanced) -> Send + Keep.
+    let tr = away_picture_transition(
+        st(St::Dims(d1), Tr::FailedTransient, true, false),
+        Ev::DocumentRevision(St::Dims(d1)),
+    );
+    assert_eq!(tr.next, st(St::Dims(d1), Tr::InFlight, true, false));
+    assert_eq!(tr.wire, Wire::Send);
+    assert_eq!(tr.texture, Tex::Keep);
+
+    // 7. BytesDelivered { size: d1 } on (Dims(d2), InFlight, mr=false) -> mismatch refetch ONCE (Send + Drop, stamp wins box).
+    let tr = away_picture_transition(
+        st(St::Dims(d2), Tr::InFlight, true, false),
+        Ev::BytesDelivered { size: d1 },
+    );
+    assert_eq!(tr.next, st(St::Dims(d2), Tr::InFlight, true, true));
+    assert_eq!(tr.wire, Wire::Send);
+    assert_eq!(tr.texture, Tex::Drop);
+    assert_eq!(tr.next.box_size(), Some(d2));
+
+    // Second mismatch delivery on mr=true accepts delivered texture and keeps stamp box without refetching again.
+    let tr2 = away_picture_transition(tr.next, Ev::BytesDelivered { size: d1 });
+    assert_eq!(tr2.next, st(St::Dims(d2), Tr::Delivered { size: d1 }, true, true));
+    assert_eq!(tr2.wire, Wire::None);
+    assert_eq!(tr2.texture, Tex::AcceptDelivered);
+    assert_eq!(tr2.next.box_size(), Some(d2));
+
+    // 8. Timeout on FailedTransient (visible -> Send; off-screen -> Idle/None).
+    for stamp in [St::None, St::Dims(d1)] {
+        let vis = away_picture_transition(st(stamp, Tr::FailedTransient, true, false), Ev::Timeout);
+        assert_eq!(vis.next, st(stamp, Tr::InFlight, true, false));
+        assert_eq!(vis.wire, Wire::Send);
+        let off = away_picture_transition(st(stamp, Tr::FailedTransient, false, false), Ev::Timeout);
+        assert_eq!(off.next, st(stamp, Tr::Idle, false, false));
+        assert_eq!(off.wire, Wire::None);
+    }
+}
+
+#[test]
+fn away_entry_state_table_direct_cancel_and_keep_cells() {
+    use AwayPictureEvent as Ev;
+    use AwayPictureFailureKind as Fail;
+    use AwayPictureKnownStamp as St;
+    use AwayPictureTextureAction as Tex;
+    use AwayPictureTransferState as Tr;
+    use AwayPictureWireAction as Wire;
+
+    let d1 = [960, 480];
+    let d2 = [1_200, 400];
+    let st = |stamp, transfer, visible, mismatch_retried| AwayPictureEntryState {
+        stamp,
+        transfer,
+        visible,
+        mismatch_retried,
+    };
+
+    // --- Every cell that CANCELS a wire request ---
+    // 9. DocumentRevision(Dims(d2)) on (Dims(d1), InFlight) when d2 != d1 -> CancelAndSend (visible) / CancelInFlight (off-screen).
+    let vis = away_picture_transition(
+        st(St::Dims(d1), Tr::InFlight, true, false),
+        Ev::DocumentRevision(St::Dims(d2)),
+    );
+    assert_eq!(vis.next, st(St::Dims(d2), Tr::InFlight, true, false));
+    assert_eq!(vis.wire, Wire::CancelAndSend);
+    assert_eq!(vis.texture, Tex::Drop);
+    let off = away_picture_transition(
+        st(St::Dims(d1), Tr::InFlight, false, false),
+        Ev::DocumentRevision(St::Dims(d2)),
+    );
+    assert_eq!(off.next, st(St::Dims(d2), Tr::Idle, false, false));
+    assert_eq!(off.wire, Wire::CancelInFlight);
+    assert_eq!(off.texture, Tex::Drop);
+
+    // 10. ScrolledOut on InFlight -> CancelInFlight.
+    for stamp in [St::None, St::Dims(d1)] {
+        let tr = away_picture_transition(st(stamp, Tr::InFlight, true, false), Ev::ScrolledOut);
+        assert_eq!(tr.next, st(stamp, Tr::Idle, false, false));
+        assert_eq!(tr.wire, Wire::CancelInFlight);
+    }
+
+    // 11. Evicted on InFlight -> CancelInFlight + Drop.
+    for stamp in [St::None, St::Dims(d1)] {
+        let tr = away_picture_transition(st(stamp, Tr::InFlight, true, false), Ev::Evicted);
+        assert_eq!(tr.next, st(stamp, Tr::Idle, true, false));
+        assert_eq!(tr.wire, Wire::CancelInFlight);
+        assert_eq!(tr.texture, Tex::Drop);
+    }
+
+    // 12. EpochOrBindingChanged on InFlight -> CancelInFlight + Drop + reset to (None, Idle).
+    for stamp in [St::None, St::Dims(d1)] {
+        let tr = away_picture_transition(st(stamp, Tr::InFlight, true, true), Ev::EpochOrBindingChanged);
+        assert_eq!(tr.next, st(St::None, Tr::Idle, false, false));
+        assert_eq!(tr.wire, Wire::CancelInFlight);
+        assert_eq!(tr.texture, Tex::Drop);
+    }
+
+    // 13. Timeout on InFlight -> CancelInFlight + FailedTransient.
+    for stamp in [St::None, St::Dims(d1)] {
+        let tr = away_picture_transition(st(stamp, Tr::InFlight, true, false), Ev::Timeout);
+        assert_eq!(tr.next, st(stamp, Tr::FailedTransient, true, false));
+        assert_eq!(tr.wire, Wire::CancelInFlight);
+    }
+
+    // --- Knowledge improvement cells: NEVER send, NEVER cancel, NEVER drop matching texture ---
+    let tr = away_picture_transition(
+        st(St::None, Tr::Delivered { size: d1 }, true, false),
+        Ev::DocumentRevision(St::Dims(d1)),
+    );
+    assert_eq!(tr.next, st(St::Dims(d1), Tr::Delivered { size: d1 }, true, false));
+    assert_eq!(tr.wire, Wire::None);
+    assert_eq!(tr.texture, Tex::Keep);
+
+    let tr = away_picture_transition(
+        st(St::None, Tr::InFlight, true, false),
+        Ev::DocumentRevision(St::Dims(d1)),
+    );
+    assert_eq!(tr.next, st(St::Dims(d1), Tr::InFlight, true, false));
+    assert_eq!(tr.wire, Wire::KeepInFlight);
+    assert_eq!(tr.texture, Tex::Keep);
+
+    let tr = away_picture_transition(
+        st(St::None, Tr::FailedFinal, true, false),
+        Ev::DocumentRevision(St::Dims(d1)),
+    );
+    assert_eq!(tr.next, st(St::Dims(d1), Tr::FailedFinal, true, false));
+    assert_eq!(tr.wire, Wire::None);
+    assert_eq!(tr.texture, Tex::Keep);
+
+    // TransferFailed on InFlight updates state cleanly.
+    let tr = away_picture_transition(
+        st(St::Dims(d1), Tr::InFlight, true, false),
+        Ev::TransferFailed(Fail::Final),
+    );
+    assert_eq!(tr.next, st(St::Dims(d1), Tr::FailedFinal, true, false));
+    assert_eq!(tr.wire, Wire::None);
+    assert_eq!(tr.texture, Tex::Drop);
 }

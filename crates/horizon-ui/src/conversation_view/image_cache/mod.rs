@@ -24,7 +24,11 @@ use horizon_core::conversation_assets::{
 };
 use horizon_core::picture::{PreviewPicture, valid_picture_dims};
 
-use super::embed::{ImageEmbedPaintState, paint_image_embed, paint_unknown_embed};
+#[cfg(test)]
+pub(crate) use super::embed::ImageEmbedPaintState;
+#[cfg(not(test))]
+use super::embed::ImageEmbedPaintState;
+use super::embed::{paint_image_embed, paint_unknown_embed};
 mod schedule;
 
 use super::image_budget::{
@@ -90,6 +94,12 @@ pub trait ImageDecodeBackend {
     fn supports_non_budget_shrink(&self) -> bool {
         true
     }
+
+    /// Notify the backend that one asset's uploaded texture or pending preview was evicted.
+    fn on_asset_evicted(&self, _asset: &AssetRef) {}
+
+    /// Notify the backend that all uploaded textures and pending previews were evicted.
+    fn on_all_evicted(&self) {}
 }
 
 #[cfg(test)]
@@ -383,6 +393,7 @@ impl ConversationImageCache {
         self.texture_bytes_used = 0;
         self.uploaded_texture_count = 0;
         self.stats.texture_bytes_used = 0;
+        self.backend.on_all_evicted();
         self.generation = self.generation.saturating_add(1);
         self.roots = roots;
     }
@@ -429,6 +440,13 @@ impl ConversationImageCache {
         }
         if freed_budget {
             self.wake_waiting_for_budget();
+        }
+    }
+
+    /// Update `known_size` without cancelling an in-flight job or dropping an uploaded texture.
+    pub fn adopt_known_size(&mut self, asset: &AssetRef, known_size: Option<[u32; 2]>) {
+        if let (Some(entry), Some(size)) = (self.entries.get_mut(asset), known_size) {
+            entry.known_size = Some(size);
         }
     }
 
@@ -479,6 +497,7 @@ impl ConversationImageCache {
         self.texture_bytes_used = 0;
         self.uploaded_texture_count = 0;
         self.stats.texture_bytes_used = 0;
+        self.backend.on_all_evicted();
         let stats = self.stats();
         tracing::debug!(
             header_probes = stats.header_probes,
@@ -693,58 +712,6 @@ impl ConversationImageCache {
         }
     }
 
-    /// Evict only non-visible LRU textures until `needed_bytes` and `needed_slots` fit.
-    ///
-    /// Never evicts a texture drawn in the current or previous frame.
-    fn try_evict_lru_for(&mut self, needed_bytes: usize, needed_slots: usize, protect: &AssetRef) -> bool {
-        while self.texture_bytes_used.saturating_add(needed_bytes) > self.budget_bytes
-            || self.uploaded_texture_count.saturating_add(needed_slots) > self.max_uploaded_textures
-        {
-            let candidate = self
-                .entries
-                .iter()
-                .filter(|(k, e)| *k != protect && e.uploaded.is_some() && !self.is_protected_visible(k))
-                .min_by_key(|(_, e)| e.last_used_frame)
-                .map(|(k, _)| k.clone());
-
-            let Some(evict_key) = candidate else {
-                return false;
-            };
-            if let Some(entry) = self.entries.get_mut(&evict_key)
-                && let Some(old) = entry.uploaded.take()
-            {
-                self.texture_bytes_used = self.texture_bytes_used.saturating_sub(old.texture_bytes);
-                self.uploaded_texture_count = self.uploaded_texture_count.saturating_sub(1);
-                self.stats.evictions = self.stats.evictions.saturating_add(1);
-                self.stats.texture_bytes_used = self.texture_bytes_used;
-            }
-        }
-        true
-    }
-
-    fn evict_entry_if_full(&mut self) {
-        while self.entries.len() >= self.max_entries {
-            let candidate = self
-                .entries
-                .iter()
-                .filter(|(k, e)| !self.is_protected_visible(k) && !e.is_in_flight())
-                .min_by_key(|(_, e)| (e.uploaded.is_some(), e.last_used_frame))
-                .map(|(k, _)| k.clone());
-
-            let Some(evict_key) = candidate else {
-                break;
-            };
-            if let Some(removed) = self.entries.remove(&evict_key)
-                && let Some(old) = removed.uploaded
-            {
-                self.texture_bytes_used = self.texture_bytes_used.saturating_sub(old.texture_bytes);
-                self.uploaded_texture_count = self.uploaded_texture_count.saturating_sub(1);
-                self.stats.evictions = self.stats.evictions.saturating_add(1);
-                self.stats.texture_bytes_used = self.texture_bytes_used;
-            }
-        }
-    }
-
     pub(super) fn maybe_upload_ready(&mut self, ctx: &Context, asset: &AssetRef) -> bool {
         let is_ready = self
             .entries
@@ -812,6 +779,7 @@ impl ConversationImageCache {
                     };
                 } else if entry.uploaded.is_none() {
                     entry.job = EntryJobState::WaitingForBudget;
+                    self.backend.on_asset_evicted(asset);
                 } else {
                     entry.job = EntryJobState::Idle;
                 }
@@ -852,6 +820,11 @@ impl ConversationImageCache {
         self.stats.repaint_requests = self.stats.repaint_requests.saturating_add(1);
         ctx.request_repaint();
         true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn paint_state_for_embed(&self, embed: &Embed) -> ImageEmbedPaintState {
+        self.paint_state_for(&embed.asset, embed)
     }
 
     fn paint_state_for(&self, asset: &AssetRef, embed: &Embed) -> ImageEmbedPaintState {

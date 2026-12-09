@@ -44,6 +44,7 @@ impl ConversationImageCache {
 
     pub(super) fn cancel_offscreen_jobs(&mut self) {
         let mut to_remove = Vec::new();
+        let mut evicted_previews = Vec::new();
         let mut cancelled = false;
         for (asset, entry) in &mut self.entries {
             if self.visible_this_frame.contains_key(asset) {
@@ -59,7 +60,13 @@ impl ConversationImageCache {
                         to_remove.push(asset.clone());
                     }
                 }
-                EntryJobState::ReadyToUpload { .. } | EntryJobState::WaitingForBudget => {
+                EntryJobState::ReadyToUpload { .. } => {
+                    entry.job = EntryJobState::Idle;
+                    if entry.uploaded.is_none() {
+                        evicted_previews.push(asset.clone());
+                    }
+                }
+                EntryJobState::WaitingForBudget => {
                     entry.job = EntryJobState::Idle;
                 }
                 EntryJobState::Idle | EntryJobState::Failed { .. } => {}
@@ -67,6 +74,9 @@ impl ConversationImageCache {
         }
         for key in to_remove {
             self.entries.remove(&key);
+        }
+        for key in &evicted_previews {
+            self.backend.on_asset_evicted(key);
         }
         if cancelled {
             self.backend.flush_cancellations();
@@ -512,5 +522,59 @@ impl ConversationImageCache {
         self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
         *in_flight = in_flight.saturating_add(1);
         true
+    }
+
+    /// Evict only non-visible LRU textures until `needed_bytes` and `needed_slots` fit.
+    ///
+    /// Never evicts a texture drawn in the current or previous frame.
+    pub(super) fn try_evict_lru_for(&mut self, needed_bytes: usize, needed_slots: usize, protect: &AssetRef) -> bool {
+        while self.texture_bytes_used.saturating_add(needed_bytes) > self.budget_bytes
+            || self.uploaded_texture_count.saturating_add(needed_slots) > self.max_uploaded_textures
+        {
+            let candidate = self
+                .entries
+                .iter()
+                .filter(|(k, e)| *k != protect && e.uploaded.is_some() && !self.is_protected_visible(k))
+                .min_by_key(|(_, e)| e.last_used_frame)
+                .map(|(k, _)| k.clone());
+
+            let Some(evict_key) = candidate else {
+                return false;
+            };
+            if let Some(entry) = self.entries.get_mut(&evict_key)
+                && let Some(old) = entry.uploaded.take()
+            {
+                self.texture_bytes_used = self.texture_bytes_used.saturating_sub(old.texture_bytes);
+                self.uploaded_texture_count = self.uploaded_texture_count.saturating_sub(1);
+                self.stats.evictions = self.stats.evictions.saturating_add(1);
+                self.stats.texture_bytes_used = self.texture_bytes_used;
+                self.backend.on_asset_evicted(&evict_key);
+            }
+        }
+        true
+    }
+
+    pub(super) fn evict_entry_if_full(&mut self) {
+        while self.entries.len() >= self.max_entries {
+            let candidate = self
+                .entries
+                .iter()
+                .filter(|(k, e)| !self.is_protected_visible(k) && !e.is_in_flight())
+                .min_by_key(|(_, e)| (e.uploaded.is_some(), e.last_used_frame))
+                .map(|(k, _)| k.clone());
+
+            let Some(evict_key) = candidate else {
+                break;
+            };
+            if let Some(removed) = self.entries.remove(&evict_key)
+                && let Some(old) = removed.uploaded
+            {
+                self.texture_bytes_used = self.texture_bytes_used.saturating_sub(old.texture_bytes);
+                self.uploaded_texture_count = self.uploaded_texture_count.saturating_sub(1);
+                self.stats.evictions = self.stats.evictions.saturating_add(1);
+                self.stats.texture_bytes_used = self.texture_bytes_used;
+                self.backend.on_asset_evicted(&evict_key);
+            }
+        }
     }
 }

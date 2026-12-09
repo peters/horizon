@@ -39,7 +39,7 @@ fn doc_with_embeds(rev: u64, embeds: Vec<Embed>) -> ConversationDocument {
 }
 
 #[test]
-fn remote_doc_embed_map_extracts_validates_and_diffs_stamps() {
+fn remote_doc_embed_map_extracts_and_validates_stamps() {
     let doc1 = doc_with_embeds(
         5,
         vec![
@@ -76,31 +76,19 @@ fn remote_doc_embed_map_extracts_validates_and_diffs_stamps() {
     assert_eq!(map1.embeds.get(&AssetRef::new("second.png")), Some(&(12, 1, None)));
     assert_eq!(map1.embeds.get(&AssetRef::new("bad_stamp.png")), Some(&(12, 2, None)));
 
-    // Overwrite first.png with new dimensions; stamp second.png.
-    let doc2 = doc_with_embeds(
-        6,
-        vec![
-            Embed {
-                kind: EmbedKind::Image,
-                asset: AssetRef::new("first.png"),
-                width: 1_200,
-                height: 400,
-                fallback: String::new(),
-            },
-            Embed {
-                kind: EmbedKind::Image,
-                asset: AssetRef::new("second.png"),
-                width: 640,
-                height: 480,
-                fallback: String::new(),
-            },
-        ],
+    let states = map1.initial_entry_states();
+    assert_eq!(
+        states.get(&AssetRef::new("first.png")).map(|s| s.stamp),
+        Some(AwayPictureKnownStamp::Dims([800, 600]))
     );
-    let map2 = RemoteDocEmbedMap::from_document(77, &doc2);
-    let diff = map1.diff_stamps(&map2);
-    assert!(diff.contains(&(AssetRef::new("first.png"), Some([1_200, 400]))));
-    assert!(diff.contains(&(AssetRef::new("second.png"), Some([640, 480]))));
-    assert!(diff.contains(&(AssetRef::new("bad_stamp.png"), None)));
+    assert_eq!(
+        states.get(&AssetRef::new("second.png")).map(|s| s.stamp),
+        Some(AwayPictureKnownStamp::None)
+    );
+    assert_eq!(
+        states.get(&AssetRef::new("bad_stamp.png")).map(|s| s.stamp),
+        Some(AwayPictureKnownStamp::None)
+    );
 }
 
 fn insert_test_job(
@@ -385,6 +373,8 @@ fn accept_panel_outcome_drops_wrong_epoch_superseded_and_cancelled_outcomes() {
     let make_tagged = |corr: u64, epoch: u64| TaggedOutcome {
         correlation_id: corr,
         stream_epoch: epoch,
+        wire_original_size: None,
+        max_side: CONVERSATION_PICTURE_MAX_SIDE,
         outcome: ImageWorkerOutcome {
             generation: 1,
             asset: asset.clone(),

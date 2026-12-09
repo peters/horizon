@@ -13,22 +13,26 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use egui::{Align, Layout, PointerButton, Rect, Ui, UiBuilder, pos2};
-use horizon_conversation::{ComposerAction, ConversationDocument, ModelInfo};
+use horizon_conversation::{AssetRef, ComposerAction, ConversationDocument, ModelInfo};
 use horizon_core::conversation_assets::{
     ConversationAssetRoots, ConversationImageWorker, panel_conversation_asset_roots,
 };
-use horizon_core::sync::{ConversationPictureClientHandle, RemoteConversationStatus, SyncSubscriber};
+use horizon_core::sync::{
+    AwayPictureEntryState, ConversationPictureClientHandle, RemoteConversationStatus, SyncSubscriber,
+};
 use horizon_core::{
     ConversationWorker, Panel, PanelAgentState, PanelId, PanelView, RepaintHook, active_permission, active_question,
     derive_agent_state,
 };
 
 use super::super::HorizonApp;
-use super::remote_conversation_images::{RemoteConversationImageBackend, RemoteDocEmbedMap};
+use super::remote_conversation_images::{
+    RemoteConversationImageBackend, RemoteDocEmbedMap, reconcile_remote_doc_update,
+};
 use crate::conversation_composer::{self, ComposerProps, ComposerWidgetState};
 use crate::conversation_view::image_cache::ConversationImageCache;
 use crate::conversation_view::{ConversationAction, ConversationView, ConversationViewOptions};
@@ -65,6 +69,7 @@ struct RemotePanelBinding {
     stream_epoch: u64,
     last_session_epoch: u64,
     doc_map: Arc<Mutex<RemoteDocEmbedMap>>,
+    entry_states: Arc<Mutex<HashMap<AssetRef, AwayPictureEntryState>>>,
 }
 
 impl RemotePanelBinding {
@@ -138,13 +143,16 @@ impl PanelConversationImageCache {
     ) -> Self {
         let client = sub.conversation_picture_client();
         let last_session_epoch = client.session_epoch();
-        let doc_map = Arc::new(Mutex::new(RemoteDocEmbedMap::from_document(stream_epoch, doc)));
+        let initial_map = RemoteDocEmbedMap::from_document(stream_epoch, doc);
+        let entry_states = Arc::new(Mutex::new(initial_map.initial_entry_states()));
+        let doc_map = Arc::new(Mutex::new(initial_map));
         let backend = RemoteConversationImageBackend::new(
             client.clone(),
             node_id.to_owned(),
             remote_panel_id.to_owned(),
             stream_epoch,
             Arc::clone(&doc_map),
+            Arc::clone(&entry_states),
             Arc::clone(repaint_hook),
         );
         Self {
@@ -156,6 +164,7 @@ impl PanelConversationImageCache {
                 stream_epoch,
                 last_session_epoch,
                 doc_map,
+                entry_states,
             }),
             #[cfg(test)]
             worker_repaint_requests: Arc::new(AtomicU64::new(0)),
@@ -188,16 +197,13 @@ impl PanelConversationImageCache {
             return;
         }
         self.last_doc_revision = doc.revision;
-        let next_map = RemoteDocEmbedMap::from_document(stream_epoch, doc);
-        let changed_stamps = {
-            let mut guard = binding.doc_map.lock().unwrap_or_else(PoisonError::into_inner);
-            let diff = guard.diff_stamps(&next_map);
-            *guard = next_map;
-            diff
-        };
-        for (asset, new_dims) in changed_stamps {
-            self.cache.invalidate_asset(&asset, new_dims);
-        }
+        reconcile_remote_doc_update(
+            &mut self.cache,
+            &binding.doc_map,
+            &binding.entry_states,
+            stream_epoch,
+            doc,
+        );
     }
 
     const fn is_remote(&self) -> bool {

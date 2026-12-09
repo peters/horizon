@@ -188,14 +188,23 @@ fn wait_for_wake_count(wakes: &AtomicUsize, target: usize) {
     }
 }
 
+type RemoteCacheHarness = (
+    ConversationImageCache,
+    Arc<Mutex<RemoteDocEmbedMap>>,
+    Arc<Mutex<HashMap<AssetRef, AwayPictureEntryState>>>,
+    Arc<AtomicUsize>,
+);
+
 fn make_remote_cache(
     client: Arc<FakePictureClient>,
     worker: Arc<DecodeWorker>,
     doc: &ConversationDocument,
     stream_epoch: u64,
     budget_bytes: usize,
-) -> (ConversationImageCache, Arc<Mutex<RemoteDocEmbedMap>>, Arc<AtomicUsize>) {
-    let doc_map = Arc::new(Mutex::new(RemoteDocEmbedMap::from_document(stream_epoch, doc)));
+) -> RemoteCacheHarness {
+    let initial_map = RemoteDocEmbedMap::from_document(stream_epoch, doc);
+    let entry_states = Arc::new(Mutex::new(initial_map.initial_entry_states()));
+    let doc_map = Arc::new(Mutex::new(initial_map));
     let wakes = Arc::new(AtomicUsize::new(0));
     let wakes_clone = Arc::clone(&wakes);
     let wake: RepaintHook = Arc::new(move || {
@@ -207,6 +216,7 @@ fn make_remote_cache(
         "panel-1".to_owned(),
         stream_epoch,
         Arc::clone(&doc_map),
+        Arc::clone(&entry_states),
         wake,
         worker,
     );
@@ -219,7 +229,7 @@ fn make_remote_cache(
         2,
         512,
     );
-    (cache, doc_map, wakes)
+    (cache, doc_map, entry_states, wakes)
 }
 
 fn paint_embeds_frame(
@@ -260,7 +270,7 @@ fn unstamped_embed_sends_exactly_one_wire_request_and_never_jumps_after_size_kno
         let doc = doc_with_embeds(1, vec![embed.clone()]);
         let client = FakePictureClient::new(4);
         let worker = DecodeWorker::spawn();
-        let (mut cache, _doc_map, wakes) =
+        let (mut cache, _doc_map, _entry_states, wakes) =
             make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc, 5, 64 * 1024 * 1024);
         let ctx = egui::Context::default();
         let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
@@ -319,7 +329,7 @@ fn n_unstamped_embeds_send_exactly_one_wire_request_each() {
     let doc = doc_with_embeds(1, embeds.clone());
     let client = FakePictureClient::new(4);
     let worker = DecodeWorker::spawn();
-    let (mut cache, _doc_map, wakes) =
+    let (mut cache, _doc_map, _entry_states, wakes) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc, 9, 64 * 1024 * 1024);
     let ctx = egui::Context::default();
     let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
@@ -360,7 +370,7 @@ fn neighbour_retry_after_transient_never_duplicates_while_in_flight() {
     let doc = doc_with_embeds(1, vec![embed.clone()]);
     let client = FakePictureClient::new(4);
     let worker = DecodeWorker::spawn();
-    let (mut cache, _doc_map, wakes) =
+    let (mut cache, _doc_map, _entry_states, wakes) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc, 3, 64 * 1024 * 1024);
     let ctx = egui::Context::default();
     let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
@@ -418,40 +428,31 @@ fn neighbour_stamp_change_cancels_in_flight_before_refetch() {
     let embed_v1 = Embed {
         kind: EmbedKind::Image,
         asset: AssetRef::new("overwritten.png"),
-        width: 0,
-        height: 0,
+        width: 800,
+        height: 600,
         fallback: String::new(),
     };
     let doc1 = doc_with_embeds(1, vec![embed_v1.clone()]);
     let client = FakePictureClient::new(4);
     let worker = DecodeWorker::spawn();
-    let (mut cache, doc_map, wakes) =
+    let (mut cache, doc_map, entry_states, wakes) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc1, 4, 64 * 1024 * 1024);
     let ctx = egui::Context::default();
     let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
 
-    // Frame 1: rev 1 unstamped request in flight.
+    // Frame 1: rev 1 stamped (800x600) request in flight.
     let _ = paint_embeds_frame(&ctx, &mut cache, &metrics, std::slice::from_ref(&embed_v1), 1, 600.0);
     assert_eq!(client.request_count(), 1);
     let (req1_id, _, req1_corr) = client.request_log()[0].clone();
 
-    // Rev 2 arrives with a new stamp while rev 1 is still in flight.
+    // Rev 2 arrives with a DIFFERENT stamp (1200x400) while rev 1 is still in flight.
     let embed_v2 = Embed {
         width: 1_200,
         height: 400,
         ..embed_v1
     };
     let doc2 = doc_with_embeds(2, vec![embed_v2.clone()]);
-    let next_map = RemoteDocEmbedMap::from_document(4, &doc2);
-    let diff = {
-        let mut guard = doc_map.lock().expect("lock");
-        let diff = guard.diff_stamps(&next_map);
-        *guard = next_map;
-        diff
-    };
-    for (asset, dims) in diff {
-        cache.invalidate_asset(&asset, dims);
-    }
+    reconcile_remote_doc_update(&mut cache, &doc_map, &entry_states, 4, &doc2);
 
     // Rev 1 wire request must already be cancelled before rev 2 submits.
     assert!(client.cancelled_ids().contains(&req1_id));
@@ -497,7 +498,7 @@ fn neighbour_scroll_out_and_in_retains_uploaded_and_cancels_in_flight() {
     let doc = doc_with_embeds(1, vec![embed.clone()]);
     let client = FakePictureClient::new(4);
     let worker = DecodeWorker::spawn();
-    let (mut cache, _doc_map, wakes) =
+    let (mut cache, _doc_map, _entry_states, wakes) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc, 6, 64 * 1024 * 1024);
     let ctx = egui::Context::default();
     let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
@@ -541,9 +542,9 @@ fn neighbour_two_panels_of_same_home_panel_send_one_each() {
     let doc = doc_with_embeds(1, vec![embed.clone()]);
     let client = FakePictureClient::new(4);
     let worker = DecodeWorker::spawn();
-    let (mut cache_a, _, wakes_a) =
+    let (mut cache_a, _, _, wakes_a) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc, 8, 64 * 1024 * 1024);
-    let (mut cache_b, _, wakes_b) =
+    let (mut cache_b, _, _, wakes_b) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc, 8, 64 * 1024 * 1024);
     let ctx = egui::Context::default();
     let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
@@ -583,7 +584,7 @@ fn neighbour_reconnect_retries_once_without_duplication() {
     let doc = doc_with_embeds(1, vec![embed.clone()]);
     let client = FakePictureClient::new(4);
     let worker = DecodeWorker::spawn();
-    let (mut cache, _doc_map, wakes) =
+    let (mut cache, _doc_map, _entry_states, wakes) =
         make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc, 11, 64 * 1024 * 1024);
     let ctx = egui::Context::default();
     let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
@@ -611,5 +612,331 @@ fn neighbour_reconnect_retries_once_without_duplication() {
 
     let _ = paint_embeds_frame(&ctx, &mut cache, &metrics, std::slice::from_ref(&embed), 1, 600.0);
     assert!(cache.has_uploaded_texture(&embed.asset));
+    assert_eq!(client.request_count(), 2);
+}
+
+#[test]
+fn reviewer_unstamped_then_matching_stamp_sends_one_request_and_keeps_texture_without_placeholder_frame() {
+    use crate::conversation_view::image_cache::ImageEmbedPaintState;
+
+    let embed_rev_n = Embed {
+        kind: EmbedKind::Image,
+        asset: AssetRef::new("new_chart.png"),
+        width: 0,
+        height: 0,
+        fallback: String::new(),
+    };
+    let doc_n = doc_with_embeds(10, vec![embed_rev_n.clone()]);
+    let client = FakePictureClient::new(4);
+    let worker = DecodeWorker::spawn();
+    let (mut cache, doc_map, entry_states, wakes) =
+        make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc_n, 21, 64 * 1024 * 1024);
+    let ctx = egui::Context::default();
+    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+
+    // Frame 1 (rev N, unstamped): paints Placeholder and sends 1 wire request.
+    assert!(matches!(
+        cache.paint_state_for_embed(&embed_rev_n),
+        ImageEmbedPaintState::Placeholder { known_size: None, .. }
+    ));
+    let _ = paint_embeds_frame(
+        &ctx,
+        &mut cache,
+        &metrics,
+        std::slice::from_ref(&embed_rev_n),
+        10,
+        600.0,
+    );
+    assert_eq!(client.request_count(), 1);
+
+    // Wire delivers 960x480 before rev N+1 arrives.
+    let req1_id = client.in_flight_ids()[0];
+    let before = wakes.load(Ordering::Acquire);
+    client.deliver_ready(req1_id, [960, 480], make_png(960, 480, [40, 180, 120, 255]));
+    wait_for_wake_count(&wakes, before + 2);
+
+    // Frame 2: uploads texture and enters Ready paint state.
+    let _ = paint_embeds_frame(
+        &ctx,
+        &mut cache,
+        &metrics,
+        std::slice::from_ref(&embed_rev_n),
+        10,
+        600.0,
+    );
+    let tex_before = match cache.paint_state_for_embed(&embed_rev_n) {
+        ImageEmbedPaintState::Ready {
+            texture_id,
+            file_size: [960, 480],
+            ..
+        } => texture_id,
+        other => panic!("expected Ready 960x480 before stamp rev, got {other:?}"),
+    };
+
+    // Rev N+1 arrives with the matching 960x480 stamp.
+    let embed_rev_n1 = Embed {
+        width: 960,
+        height: 480,
+        ..embed_rev_n
+    };
+    let doc_n1 = doc_with_embeds(11, vec![embed_rev_n1.clone()]);
+    reconcile_remote_doc_update(&mut cache, &doc_map, &entry_states, 21, &doc_n1);
+
+    // Immediately after reconciling rev N+1 and across subsequent frames:
+    // painted state stays Ready with the exact same texture_id, zero placeholder frames, 1 wire request total.
+    for _ in 0..3 {
+        match cache.paint_state_for_embed(&embed_rev_n1) {
+            ImageEmbedPaintState::Ready {
+                texture_id,
+                file_size: [960, 480],
+                ..
+            } => assert_eq!(texture_id, tex_before, "texture must not be dropped or re-uploaded"),
+            other => panic!("expected Ready without placeholder flicker, got {other:?}"),
+        }
+        let _ = paint_embeds_frame(
+            &ctx,
+            &mut cache,
+            &metrics,
+            std::slice::from_ref(&embed_rev_n1),
+            11,
+            600.0,
+        );
+        assert_eq!(client.request_count(), 1, "must send exactly one wire request");
+        assert!(client.cancelled_ids().is_empty(), "must cancel nothing");
+    }
+}
+
+#[test]
+fn reviewer_unstamped_then_matching_stamp_while_in_flight_keeps_single_transfer() {
+    use crate::conversation_view::image_cache::ImageEmbedPaintState;
+
+    let embed_rev_n = Embed {
+        kind: EmbedKind::Image,
+        asset: AssetRef::new("in_flight_chart.png"),
+        width: 0,
+        height: 0,
+        fallback: String::new(),
+    };
+    let doc_n = doc_with_embeds(10, vec![embed_rev_n.clone()]);
+    let client = FakePictureClient::new(4);
+    let worker = DecodeWorker::spawn();
+    let (mut cache, doc_map, entry_states, wakes) =
+        make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc_n, 22, 64 * 1024 * 1024);
+    let ctx = egui::Context::default();
+    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+
+    // Frame 1 (rev N, unstamped): sends 1 wire request.
+    let _ = paint_embeds_frame(
+        &ctx,
+        &mut cache,
+        &metrics,
+        std::slice::from_ref(&embed_rev_n),
+        10,
+        600.0,
+    );
+    assert_eq!(client.request_count(), 1);
+    let req1_id = client.in_flight_ids()[0];
+
+    // Rev N+1 arrives with stamp 960x480 WHILE req 1 is still in flight.
+    let embed_rev_n1 = Embed {
+        width: 960,
+        height: 480,
+        ..embed_rev_n
+    };
+    let doc_n1 = doc_with_embeds(11, vec![embed_rev_n1.clone()]);
+    reconcile_remote_doc_update(&mut cache, &doc_map, &entry_states, 22, &doc_n1);
+
+    // Transfer must NOT be cancelled or restarted; box immediately reserves 960x480.
+    assert!(client.cancelled_ids().is_empty());
+    assert_eq!(client.in_flight_ids(), vec![req1_id]);
+    assert!(matches!(
+        cache.paint_state_for_embed(&embed_rev_n1),
+        ImageEmbedPaintState::Placeholder {
+            known_size: Some([960, 480]),
+            ..
+        }
+    ));
+    let _ = paint_embeds_frame(
+        &ctx,
+        &mut cache,
+        &metrics,
+        std::slice::from_ref(&embed_rev_n1),
+        11,
+        600.0,
+    );
+    assert_eq!(client.request_count(), 1);
+
+    // Original in-flight transfer completes with matching 960x480 bytes.
+    let before = wakes.load(Ordering::Acquire);
+    client.deliver_ready(req1_id, [960, 480], make_png(960, 480, [80, 120, 220, 255]));
+    wait_for_wake_count(&wakes, before + 2);
+
+    let _ = paint_embeds_frame(
+        &ctx,
+        &mut cache,
+        &metrics,
+        std::slice::from_ref(&embed_rev_n1),
+        11,
+        600.0,
+    );
+    assert!(matches!(
+        cache.paint_state_for_embed(&embed_rev_n1),
+        ImageEmbedPaintState::Ready {
+            file_size: [960, 480],
+            ..
+        }
+    ));
+    assert_eq!(client.request_count(), 1, "still exactly one wire request");
+}
+
+#[test]
+fn stamp_disagreeing_with_delivered_size_after_delivery_keeps_stamp_box_and_refetches_once() {
+    use crate::conversation_view::image_cache::ImageEmbedPaintState;
+
+    // Delivered unstamped [960, 480], then rev N+1 stamps [1200, 400] -> refetches once.
+    // Even if the refetch also delivers [960, 480], stamp [1200, 400] wins for the box and no 3rd request is sent.
+    let embed_n = Embed {
+        kind: EmbedKind::Image,
+        asset: AssetRef::new("mismatch_a.png"),
+        width: 0,
+        height: 0,
+        fallback: String::new(),
+    };
+    let doc_n = doc_with_embeds(1, vec![embed_n.clone()]);
+    let client = FakePictureClient::new(4);
+    let worker = DecodeWorker::spawn();
+    let (mut cache, doc_map, entry_states, wakes) =
+        make_remote_cache(Arc::clone(&client), Arc::clone(&worker), &doc_n, 23, 64 * 1024 * 1024);
+    let ctx = egui::Context::default();
+    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+
+    let _ = paint_embeds_frame(&ctx, &mut cache, &metrics, std::slice::from_ref(&embed_n), 1, 600.0);
+    let req1 = client.in_flight_ids()[0];
+    let before = wakes.load(Ordering::Acquire);
+    client.deliver_ready(req1, [960, 480], make_png(960, 480, [10, 100, 200, 255]));
+    wait_for_wake_count(&wakes, before + 2);
+    let _ = paint_embeds_frame(&ctx, &mut cache, &metrics, std::slice::from_ref(&embed_n), 1, 600.0);
+    assert!(cache.has_uploaded_texture(&embed_n.asset));
+
+    let embed_n1 = Embed {
+        width: 1_200,
+        height: 400,
+        ..embed_n
+    };
+    let doc_n1 = doc_with_embeds(2, vec![embed_n1.clone()]);
+    reconcile_remote_doc_update(&mut cache, &doc_map, &entry_states, 23, &doc_n1);
+    assert!(!cache.has_uploaded_texture(&embed_n1.asset));
+    assert_eq!(cache.known_size(&embed_n1.asset), Some([1_200, 400]));
+
+    let _ = paint_embeds_frame(&ctx, &mut cache, &metrics, std::slice::from_ref(&embed_n1), 2, 600.0);
+    assert_eq!(client.request_count(), 2, "must refetch once on mismatch");
+    let req2 = client.in_flight_ids()[0];
+    let before = wakes.load(Ordering::Acquire);
+    client.deliver_ready(req2, [960, 480], make_png(960, 480, [20, 140, 200, 255]));
+    wait_for_wake_count(&wakes, before + 2);
+    let _ = paint_embeds_frame(&ctx, &mut cache, &metrics, std::slice::from_ref(&embed_n1), 2, 600.0);
+    assert!(matches!(
+        cache.paint_state_for_embed(&embed_n1),
+        ImageEmbedPaintState::Ready {
+            file_size: [1_200, 400],
+            ..
+        }
+    ));
+    assert_eq!(
+        client.request_count(),
+        2,
+        "must not loop past the single mismatch refetch"
+    );
+}
+
+#[test]
+fn stamp_disagreeing_with_delivered_size_while_in_flight_keeps_stamp_box_and_refetches_once() {
+    use crate::conversation_view::image_cache::ImageEmbedPaintState;
+
+    // Unstamped in flight, rev N+1 stamps [1200, 400] while in flight, req 1 delivers stale [960, 480].
+    // Drops stale bytes, keeps stamp box [1200, 400], fetches once more (req 2), then uploads [1200, 400].
+    let embed_initial = Embed {
+        kind: EmbedKind::Image,
+        asset: AssetRef::new("mismatch_b.png"),
+        width: 0,
+        height: 0,
+        fallback: String::new(),
+    };
+    let doc_initial = doc_with_embeds(1, vec![embed_initial.clone()]);
+    let client = FakePictureClient::new(4);
+    let worker = DecodeWorker::spawn();
+    let (mut cache, doc_map, entry_states, wakes) = make_remote_cache(
+        Arc::clone(&client),
+        Arc::clone(&worker),
+        &doc_initial,
+        24,
+        64 * 1024 * 1024,
+    );
+    let ctx = egui::Context::default();
+    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+
+    let _ = paint_embeds_frame(
+        &ctx,
+        &mut cache,
+        &metrics,
+        std::slice::from_ref(&embed_initial),
+        1,
+        600.0,
+    );
+    assert_eq!(client.request_count(), 1);
+    let req1 = client.in_flight_ids()[0];
+
+    let embed_stamped = Embed {
+        width: 1_200,
+        height: 400,
+        ..embed_initial
+    };
+    let doc_stamped = doc_with_embeds(2, vec![embed_stamped.clone()]);
+    reconcile_remote_doc_update(&mut cache, &doc_map, &entry_states, 24, &doc_stamped);
+    assert_eq!(client.request_count(), 1, "kept in flight on None -> Dims");
+
+    // Req 1 delivers stale [960, 480] -> backend drops it and sends 1 refetch at rev 2.
+    let before = wakes.load(Ordering::Acquire);
+    client.deliver_ready(req1, [960, 480], make_png(960, 480, [200, 40, 40, 255]));
+    wait_for_wake_count(&wakes, before + 2);
+    let _ = paint_embeds_frame(
+        &ctx,
+        &mut cache,
+        &metrics,
+        std::slice::from_ref(&embed_stamped),
+        2,
+        600.0,
+    );
+    assert!(!cache.has_uploaded_texture(&embed_stamped.asset));
+    assert_eq!(client.request_count(), 2, "refetched once on in-flight mismatch");
+    assert_eq!(client.request_log()[1].1.revision, 2);
+    assert!(matches!(
+        cache.paint_state_for_embed(&embed_stamped),
+        ImageEmbedPaintState::Placeholder {
+            known_size: Some([1_200, 400]),
+            ..
+        }
+    ));
+
+    // Req 2 delivers matching [1200, 400] -> uploads cleanly.
+    let req2 = client.in_flight_ids()[0];
+    let before = wakes.load(Ordering::Acquire);
+    client.deliver_ready(req2, [1_200, 400], make_png(1_200, 400, [40, 220, 80, 255]));
+    wait_for_wake_count(&wakes, before + 2);
+    let _ = paint_embeds_frame(
+        &ctx,
+        &mut cache,
+        &metrics,
+        std::slice::from_ref(&embed_stamped),
+        2,
+        600.0,
+    );
+    assert!(matches!(
+        cache.paint_state_for_embed(&embed_stamped),
+        ImageEmbedPaintState::Ready {
+            file_size: [1_200, 400],
+            ..
+        }
+    ));
     assert_eq!(client.request_count(), 2);
 }
