@@ -727,3 +727,42 @@ fn streaming_ordered_list_9_to_10_and_99_to_100_rewraps_without_overflow() {
     );
     assert_list_paragraphs_no_overflow(&view, col_w_100, marker_col_100, 100, "99 -> 100 streaming");
 }
+
+#[test]
+fn virtual_list_sorted_merge_preserves_measured_heights_across_sliding_eviction() {
+    use super::style::{ConversationMetrics, quantize_width_key, quantize_zoom_key};
+    use super::virtual_list::VirtualListState;
+    use crate::theme::ResolvedTheme;
+
+    let metrics = ConversationMetrics::for_zoom(1.0, ResolvedTheme::Dark);
+    let width_px = quantize_width_key(720.0);
+    let zoom_key = quantize_zoom_key(1.0);
+    let mut vlist = VirtualListState::default();
+
+    let make_doc = |start: u64, end: u64, rev: u64| {
+        let blocks = (start..=end)
+            .map(|id| Block {
+                id: BlockId(id),
+                body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(&format!("Turn {id}"))])]),
+            })
+            .collect();
+        ConversationDocument::from_parts(true, blocks, None, rev, Vec::new())
+    };
+
+    let doc1 = make_doc(10, 40, 1);
+    vlist.sync_document(&doc1, width_px, zoom_key, false, &metrics);
+    let _ = vlist.record_measured_height(5, 123.0, 0.0); // BlockId(15)
+    let _ = vlist.record_measured_height(20, 234.0, 0.0); // BlockId(30)
+    vlist.flush_offsets(metrics.block_gap);
+
+    // Slide window forward: evict 10..=14, keep 15..=40, append 41..=45.
+    let doc2 = make_doc(15, 45, 2);
+    vlist.sync_document(&doc2, width_px, zoom_key, false, &metrics);
+    assert_eq!(vlist.slots()[0].id, BlockId(15));
+    assert!((vlist.slots()[0].height - 123.0).abs() < 0.01);
+    assert!(vlist.slots()[0].measured);
+    assert_eq!(vlist.slots()[15].id, BlockId(30));
+    assert!((vlist.slots()[15].height - 234.0).abs() < 0.01);
+    assert!(vlist.slots()[15].measured);
+    assert!(!vlist.slots().last().expect("tail slot").measured);
+}
