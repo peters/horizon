@@ -61,6 +61,9 @@ fn wait_for<T>(ws: &mut ClientWs, mut pred: impl FnMut(EnvelopePayload) -> Optio
                     return found;
                 }
             }
+            Ok(Message::Ping(_)) => {
+                let _ = ws.flush();
+            }
             Ok(_) => {}
             Err(tungstenite::Error::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
             Err(e) => panic!("unexpected ws error: {e}"),
@@ -103,7 +106,15 @@ fn connect_peer(
     (ws, welcome)
 }
 
-fn publish_panels(node_ws: &mut ClientWs, node_id: &str, catalog_rev: u64, panel_ids: &[&str]) {
+fn ping_pong_barrier(ws: &mut ClientWs, seq: u64) {
+    send_env(ws, EnvelopePayload::Ping(Ping { seq, sent_at_ms: 0 }));
+    wait_for(ws, |p| match p {
+        EnvelopePayload::Pong(pong) if pong.seq == seq => Some(()),
+        _ => None,
+    });
+}
+
+fn send_node_publish(node_ws: &mut ClientWs, node_id: &str, catalog_rev: u64, panel_ids: &[&str]) {
     send_env(
         node_ws,
         EnvelopePayload::NodePublish(NodePublish {
@@ -136,6 +147,20 @@ fn publish_panels(node_ws: &mut ClientWs, node_id: &str, catalog_rev: u64, panel
             pending_restart: None,
         }),
     );
+}
+
+fn publish_panels(node_ws: &mut ClientWs, node_id: &str, catalog_rev: u64, panel_ids: &[&str]) {
+    send_node_publish(node_ws, node_id, catalog_rev, panel_ids);
+    let _ = wait_for(node_ws, |p| match p {
+        EnvelopePayload::BoardSummary(b)
+            if panel_ids
+                .iter()
+                .all(|pid| b.panels.iter().any(|p| p.node_id == node_id && p.panel_id == *pid)) =>
+        {
+            Some(b)
+        }
+        _ => None,
+    });
 }
 
 fn publish_panel(node_ws: &mut ClientWs, node_id: &str, panel_id: &str) {
@@ -361,7 +386,7 @@ fn hub_enforces_conversation_picture_limits_direction_capabilities_and_cancel() 
 
     // 2. Capable home: enforce in-flight limit (4) and cancel forwarding.
     let (mut node_ws, _) = connect_peer(addr, &node_tok, "home-dev", "node-1", DeviceRole::Full, pic_caps());
-    publish_panel(&mut node_ws, "node-1", "panel-1");
+    send_node_publish(&mut node_ws, "node-1", 1, &["panel-1"]);
     let _ = wait_for(&mut node_ws, |p| match p {
         EnvelopePayload::ConversationSubscribe(s) => Some(s),
         _ => None,
@@ -455,6 +480,9 @@ fn hub_picture_chunks_and_errors_survive_full_away_control_queue() {
             5,
         ),
     );
+
+    // Ensure the hub has ingested both picture chunks before unpausing away outbound.
+    ping_pong_barrier(&mut node_ws, 1);
 
     // Resume away outbound and verify zero drops: both chunks in order plus NotAllowed for 101.
     assert_eq!(hub.set_device_outbound_paused("away-dev", false), 1);
@@ -601,7 +629,7 @@ fn hub_panel_close_cancels_in_flight_picture_frees_slot_and_sends_not_found() {
     }
 
     // Home closes panel-1 by publishing a catalog with only panel-2.
-    publish_panels(&mut node_ws, "node-1", 2, &["panel-2"]);
+    send_node_publish(&mut node_ws, "node-1", 2, &["panel-2"]);
 
     // Home must receive ConversationPictureCancel for all 4 relays of panel-1.
     let mut cancelled_ids = Vec::new();
@@ -781,7 +809,7 @@ fn hub_home_disconnect_ends_in_flight_picture_with_not_found_and_frees_slot() {
 
     // Home reconnects; away's slot was freed and a new request succeeds.
     let (mut node_ws2, _) = connect_peer(addr, &node_tok, "home-dev", "node-1", DeviceRole::Full, pic_caps());
-    publish_panel(&mut node_ws2, "node-1", "panel-1");
+    send_node_publish(&mut node_ws2, "node-1", 1, &["panel-1"]);
     let _ = wait_for(&mut node_ws2, |p| match p {
         EnvelopePayload::ConversationSubscribe(s) => Some(s),
         _ => None,

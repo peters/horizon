@@ -907,7 +907,7 @@ fn hub_stores_and_replays_stream_epoch_with_last_revision_on_home_reconnect() {
         DeviceRole::ViewAndApprove,
         convo_caps(),
     );
-    let _ = wait_for(&mut away_ws, Duration::from_secs(3), |p| match p {
+    let _ = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::BoardSummary(b) if !b.panels.is_empty() => Some(b),
         _ => None,
     })
@@ -917,7 +917,7 @@ fn hub_stores_and_replays_stream_epoch_with_last_revision_on_home_reconnect() {
     let mut full = sample_full("node-home", "panel-1", sub_id, 40);
     full.stream_epoch = 0x1234_5678_9abc_def0;
     send_env(&mut home_ws, EnvelopePayload::ConversationFull(full));
-    let got = wait_for(&mut away_ws, Duration::from_secs(3), |p| match p {
+    let got = wait_for(&mut away_ws, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::ConversationFull(f) => Some(f),
         _ => None,
     })
@@ -935,7 +935,7 @@ fn hub_stores_and_replays_stream_epoch_with_last_revision_on_home_reconnect() {
         DeviceRole::Full,
         convo_caps(),
     );
-    let replayed = wait_for(&mut home_ws2, Duration::from_secs(3), |p| match p {
+    let replayed = wait_for(&mut home_ws2, EVENT_WAIT_TIMEOUT, |p| match p {
         EnvelopePayload::ConversationSubscribe(s) => Some(s),
         _ => None,
     })
