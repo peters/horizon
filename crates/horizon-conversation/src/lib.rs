@@ -36,4 +36,4 @@ pub use model::{
     QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall, escape_untrusted_display_text,
     is_deceptive_display_char,
 };
-pub use reader::{ModelInfo, extract_model_info};
+pub use reader::{InterruptMarker, InterruptMarkerKind, ModelInfo, extract_interrupt_marker, extract_model_info};

@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentKind, ConversationDocument, ModelInfo};
+use horizon_conversation::{AgentKind, ConversationDocument, InterruptMarker, ModelInfo};
 use serde::{Deserialize, Serialize};
 
 use super::{Panel, PanelId, PanelKind};
@@ -226,6 +226,7 @@ pub struct ConversationSource {
     scroll_tracker: ConversationScrollTracker,
     current_doc: Option<Arc<ConversationDocument>>,
     model_info: Option<ModelInfo>,
+    interrupt_marker: Option<InterruptMarker>,
     last_submitted_generation: Option<u64>,
     pending_generation: Option<u64>,
     last_submitted_at: Option<Instant>,
@@ -265,6 +266,7 @@ impl ConversationSource {
             scroll_tracker: ConversationScrollTracker::default(),
             current_doc: None,
             model_info: None,
+            interrupt_marker: None,
             last_submitted_generation: None,
             pending_generation: None,
             last_submitted_at: None,
@@ -320,6 +322,12 @@ impl ConversationSource {
         self.repaint = hook;
     }
 
+    /// Whether a repaint hook is currently attached to this panel.
+    #[must_use]
+    pub const fn has_repaint_hook(&self) -> bool {
+        self.repaint.is_some()
+    }
+
     /// Agent kind recognized for this panel, or `None` for non-agent panels.
     #[must_use]
     pub const fn agent_kind(&self) -> Option<AgentKind> {
@@ -342,6 +350,13 @@ impl ConversationSource {
     #[must_use]
     pub const fn model_info(&self) -> Option<&ModelInfo> {
         self.model_info.as_ref()
+    }
+
+    /// Trailing user-interrupt marker positively observed on the latest built
+    /// snapshot, if any.
+    #[must_use]
+    pub const fn interrupt_marker(&self) -> Option<InterruptMarker> {
+        self.interrupt_marker
     }
 
     /// Latest built conversation document when the panel is eligible to display
@@ -395,6 +410,7 @@ impl ConversationSource {
                         let is_first = self.current_doc.is_none();
                         self.current_doc = Some(outcome.document);
                         self.model_info = outcome.model_info;
+                        self.interrupt_marker = outcome.interrupt_marker;
                         if is_first || outcome.changed {
                             applied_change = true;
                         }
@@ -511,6 +527,7 @@ impl ConversationSource {
         self.alternate_screen = false;
         self.scroll_tracker.reset();
         self.current_doc = None;
+        self.interrupt_marker = None;
         self.last_submitted_generation = None;
         self.pending_generation = None;
         self.last_submitted_at = None;

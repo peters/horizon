@@ -659,7 +659,7 @@ fn is_background_notice(text: &str) -> bool {
     parts.len() == 3 && SUFFIXES.iter().any(|s| parts[2].starts_with(s))
 }
 
-fn drop_input_box_end(lines: &[String]) -> usize {
+pub(crate) fn drop_input_box_end(lines: &[String]) -> usize {
     if let Some(upper) = input_box_start(lines) {
         let mut end = upper;
         while end > 0 {

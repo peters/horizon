@@ -8,7 +8,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use horizon_conversation::reader::TerminalLines;
-use horizon_conversation::{AgentKind, ConversationDocument, ModelInfo, document, extract_model_info};
+use horizon_conversation::{
+    AgentKind, ConversationDocument, InterruptMarker, ModelInfo, document, extract_interrupt_marker, extract_model_info,
+};
 
 use super::extract::GridSnapshot;
 use crate::panel::PanelId;
@@ -36,6 +38,7 @@ pub(crate) struct BuildOutcome {
     pub(crate) request_seq: u64,
     pub(crate) document: Arc<ConversationDocument>,
     pub(crate) model_info: Option<ModelInfo>,
+    pub(crate) interrupt_marker: Option<InterruptMarker>,
     pub(crate) changed: bool,
 }
 
@@ -223,6 +226,7 @@ fn worker_loop(shared: &WorkerShared) {
     let _guard = RunningGuard { shared };
     let mut last_docs: HashMap<PanelId, Arc<ConversationDocument>> = HashMap::new();
     let mut last_models: HashMap<PanelId, Option<ModelInfo>> = HashMap::new();
+    let mut last_interrupts: HashMap<PanelId, Option<InterruptMarker>> = HashMap::new();
 
     loop {
         let req = {
@@ -232,6 +236,7 @@ fn worker_loop(shared: &WorkerShared) {
                     for panel_id in state.clear_cache.drain() {
                         last_docs.remove(&panel_id);
                         last_models.remove(&panel_id);
+                        last_interrupts.remove(&panel_id);
                     }
                 }
                 if state.shutdown {
@@ -248,13 +253,18 @@ fn worker_loop(shared: &WorkerShared) {
         let previous = last_docs.get(&req.panel_id);
         let built = (shared.build_fn)(req.agent_kind, &lines, previous.map(Arc::as_ref));
         let model_info = extract_model_info(req.agent_kind, &lines);
+        let interrupt_marker = extract_interrupt_marker(req.agent_kind, &lines);
         let model_changed = last_models.get(&req.panel_id).is_none_or(|prev| prev != &model_info);
+        let interrupt_changed = last_interrupts
+            .get(&req.panel_id)
+            .is_none_or(|prev| prev != &interrupt_marker);
         let changed = match previous {
             None => true,
             Some(prev) => {
                 built.revision != prev.revision
                     || built.has_conversation_form != prev.has_conversation_form
                     || model_changed
+                    || interrupt_changed
             }
         };
         let doc = Arc::new(built);
@@ -269,6 +279,7 @@ fn worker_loop(shared: &WorkerShared) {
                 request_seq: req.request_seq,
                 document: Arc::clone(&doc),
                 model_info: model_info.clone(),
+                interrupt_marker,
                 changed,
             })
             .is_ok();
@@ -276,12 +287,14 @@ fn worker_loop(shared: &WorkerShared) {
         if delivered {
             last_docs.insert(req.panel_id, doc);
             last_models.insert(req.panel_id, model_info);
+            last_interrupts.insert(req.panel_id, interrupt_marker);
             if changed && let Some(repaint) = req.repaint {
                 repaint();
             }
         } else {
             last_docs.remove(&req.panel_id);
             last_models.remove(&req.panel_id);
+            last_interrupts.remove(&req.panel_id);
         }
     }
 }

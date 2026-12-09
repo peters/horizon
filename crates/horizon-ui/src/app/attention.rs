@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 
 use horizon_core::agent_work::{
     AgentBrief, PromptDetail, ReconciledPanelSession, TITLE_SETTLE_MILLIS, ThreadGitFacts, TurnLedger, TurnState,
-    WatchedAgentPanel, WatchedPanelGitTarget, title_reports_state, title_state, watched_panel_git_targets,
+    WatchedAgentPanel, WatchedPanelGitTarget, title_reports_state, title_shows_working_spinner, title_state,
+    watched_panel_git_targets,
 };
 use horizon_core::thread_list::ExternalClaudeSession;
 use horizon_core::{
@@ -29,6 +30,11 @@ use super::HorizonApp;
 
 /// How often the work ledgers of the agent panels are read at most.
 pub(super) const INTERVAL: Duration = Duration::from_millis(500);
+
+/// Maximum number of off-screen hooked `Working`/`Blocked` panels whose
+/// conversation snapshots may be submitted to the background conversation
+/// worker during one [`INTERVAL`] reconciliation poll.
+const MAX_BACKGROUND_RECONCILE_PARSES_PER_POLL: usize = 8;
 
 /// How long the quiet notice stays visible when no agent waits.
 const NOTICE_DURATION: Duration = Duration::from_secs(4);
@@ -64,6 +70,7 @@ pub(in crate::app) struct AttentionState {
     pending_restarts: HashSet<PanelId>,
     rebound_restarts: HashSet<PanelId>,
     indicator_checked_at: Option<Instant>,
+    background_reconcile_checked_at: Option<Instant>,
     in_flight: bool,
     focused: Option<PanelId>,
     window_in_front: bool,
@@ -101,6 +108,7 @@ impl AttentionState {
         self.pending_restarts.clear();
         self.rebound_restarts.clear();
         self.indicator_checked_at = None;
+        self.background_reconcile_checked_at = None;
         self.in_flight = false;
         self.focused = None;
         self.known_panels.clear();
@@ -364,7 +372,7 @@ impl HorizonApp {
             self.note_changed_panels(indicator_moves, ctx);
         }
 
-        let (reconciled, reconciled_moves) = self.reconcile_terminal_attention(now_millis);
+        let (reconciled, reconciled_moves) = self.reconcile_terminal_attention(ctx, now, now_millis);
         if reconciled {
             self.attention.count_change();
             ctx.request_repaint();
@@ -649,10 +657,23 @@ impl HorizonApp {
         (changed, moved)
     }
 
-    fn reconcile_terminal_attention(&mut self, now_millis: i64) -> (bool, Vec<String>) {
+    fn reconcile_terminal_attention(
+        &mut self,
+        ctx: &egui::Context,
+        now: Instant,
+        now_millis: i64,
+    ) -> (bool, Vec<String>) {
         let mut changed = false;
         let mut moved = Vec::new();
-        for panel in &self.board.panels {
+        let background_due = self
+            .attention
+            .background_reconcile_checked_at
+            .is_none_or(|checked| now.duration_since(checked) >= INTERVAL);
+        let mut background_parses = 0usize;
+        let mut needs_background_wake = false;
+        let mut repaint_hook = self.conversation_repaint_hook.clone();
+
+        for panel in &mut self.board.panels {
             if !panel.kind.is_agent() || self.sync.is_mirror_panel(panel.id) || panel.child_exited() {
                 continue;
             }
@@ -664,6 +685,25 @@ impl HorizonApp {
             {
                 continue;
             }
+            let _ = panel.conversation_mut().poll();
+            let title_working = title_shows_working_spinner(panel.kind, &panel.terminal_title);
+            if panel.kind.conversation_agent_kind().is_some() && !panel.conversation_is_settled() && !title_working {
+                if background_due && background_parses < MAX_BACKGROUND_RECONCILE_PARSES_PER_POLL {
+                    if !panel.conversation().has_repaint_hook() {
+                        let hook = repaint_hook.get_or_insert_with(|| {
+                            let repaint_ctx = ctx.clone();
+                            std::sync::Arc::new(move || repaint_ctx.request_repaint())
+                        });
+                        panel
+                            .conversation_mut()
+                            .set_repaint_hook(Some(std::sync::Arc::clone(hook)));
+                    }
+                    panel.update_conversation_at(&self.conversation_worker, true, true, now);
+                    background_parses += 1;
+                } else {
+                    needs_background_wake = true;
+                }
+            }
             let Some(doc) = panel.conversation().current() else {
                 continue;
             };
@@ -671,6 +711,8 @@ impl HorizonApp {
                 panel_state: derive_agent_state(Some(&doc), true, panel.conversation().is_alternate_screen()),
                 settled: panel.conversation_is_settled(),
                 terminal_working: panel.agent_status() == horizon_core::AgentStatus::Working,
+                title_working,
+                interrupt_marker: panel.conversation().interrupt_marker(),
             };
             if self
                 .attention
@@ -680,6 +722,25 @@ impl HorizonApp {
                 changed = true;
                 moved.push(panel.local_id.clone());
             }
+        }
+        if self.conversation_repaint_hook.is_none()
+            && let Some(hook) = repaint_hook
+        {
+            self.conversation_repaint_hook = Some(hook);
+        }
+        if background_parses > 0 {
+            self.attention.background_reconcile_checked_at = Some(now);
+        }
+        if needs_background_wake {
+            let remaining =
+                self.attention
+                    .background_reconcile_checked_at
+                    .map_or(Duration::from_millis(50), |checked| {
+                        INTERVAL
+                            .saturating_sub(now.saturating_duration_since(checked))
+                            .max(Duration::from_millis(50))
+                    });
+            ctx.request_repaint_after(remaining);
         }
         if let Some(worker) = &self.attention.worker
             && let Some(confirm_seq) = self.attention.states.begin_fresh_ledger_read()

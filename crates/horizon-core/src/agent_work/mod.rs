@@ -39,7 +39,8 @@ pub use repository::{
 };
 pub use store::{HookInput, StoredWork, WorkStore};
 pub use title::{
-    MAX_STATE_TITLE_BYTES, TITLE_SETTLE_MILLIS, TitleClaim, TitleState, title_name, title_reports_state, title_state,
+    MAX_STATE_TITLE_BYTES, TITLE_SETTLE_MILLIS, TitleClaim, TitleState, title_name, title_reports_state,
+    title_shows_working_spinner, title_state,
 };
 pub use transcript::{TranscriptSnapshot, TurnState};
 

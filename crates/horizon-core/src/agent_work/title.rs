@@ -36,17 +36,22 @@ const CODEX_APPROVAL: [&str; 2] = ["[ . ] Action Required", "[ ! ] Action Requir
 const TITLE_FIELD_SEPARATOR: &str = " | ";
 
 fn codex_title_state(title: &str) -> TitleState {
-    let mut characters = title.chars();
-    if let Some(first) = characters.next()
-        && is_spinner_frame(first)
-        && characters.next().is_none_or(|next| next == ' ')
-    {
+    if starts_with_spinner(title, is_braille_spinner_frame) {
         return TitleState::Working;
     }
     if approval_line(title).is_some() {
         return TitleState::NeedsYou;
     }
     TitleState::Plain
+}
+
+fn claude_title_working_spinner(title: &str) -> bool {
+    starts_with_spinner(title, is_claude_spinner_frame)
+}
+
+fn starts_with_spinner(title: &str, is_spinner: fn(char) -> bool) -> bool {
+    let mut characters = title.chars();
+    characters.next().is_some_and(is_spinner) && characters.next().is_none_or(|next| next == ' ')
 }
 
 fn approval_line(title: &str) -> Option<&str> {
@@ -57,8 +62,12 @@ fn approval_line(title: &str) -> Option<&str> {
     })
 }
 
-const fn is_spinner_frame(character: char) -> bool {
+const fn is_braille_spinner_frame(character: char) -> bool {
     character >= '\u{2800}' && character <= '\u{28FF}'
+}
+
+const fn is_claude_spinner_frame(character: char) -> bool {
+    is_braille_spinner_frame(character) || matches!(character, '\u{25D0}'..='\u{25D3}')
 }
 
 fn title_rule(kind: PanelKind) -> Option<fn(&str) -> TitleState> {
@@ -84,6 +93,24 @@ pub fn title_state(kind: PanelKind, title: &str) -> TitleState {
         return TitleState::Plain;
     }
     rule(title)
+}
+
+/// Whether `title` currently carries a live working spinner for `kind`.
+///
+/// Shares the [`MAX_STATE_TITLE_BYTES`] bound and spinner prefix rules with
+/// [`title_state`]. Covers both `Codex` (braille spinner frames) and `Claude`
+/// (braille and half-circle `◐◑◒◓` spinner frames; Claude's idle `✳` prefix
+/// returns `false`).
+#[must_use]
+pub fn title_shows_working_spinner(kind: PanelKind, title: &str) -> bool {
+    if title.is_empty() || title.len() > MAX_STATE_TITLE_BYTES {
+        return false;
+    }
+    match kind {
+        PanelKind::Codex => codex_title_state(title) == TitleState::Working,
+        PanelKind::Claude => claude_title_working_spinner(title),
+        _ => false,
+    }
 }
 
 /// The stable panel name extracted from a state title of `kind`, without the
@@ -274,7 +301,7 @@ impl TitleClaim {
 mod tests {
     use super::{
         MAX_STATE_TITLE_BYTES, TITLE_SETTLE_MILLIS, TitleClaim, TitleState, title_name, title_reports_state,
-        title_state,
+        title_shows_working_spinner, title_state,
     };
     use crate::PanelKind;
     use crate::agent_work::TurnState;
@@ -396,5 +423,40 @@ mod tests {
         claim.hear(TitleState::Plain, 30);
         assert!(claim.settle(30 + TITLE_SETTLE_MILLIS));
         assert_eq!(claim.ledger().state, TurnState::Interrupted);
+    }
+
+    #[test]
+    fn title_working_spinner_detects_claude_and_codex_spinners_without_idle_star() {
+        for title in [
+            "\u{25D0} Ready status check",
+            "\u{25D1} Ready status check",
+            "\u{25D2} Ready status check",
+            "\u{25D3} Ready status check",
+            "\u{280b} Ready status check",
+            "\u{25D0}",
+        ] {
+            assert!(
+                title_shows_working_spinner(PanelKind::Claude, title),
+                "expected Claude spinner for {title:?}"
+            );
+        }
+        for title in [
+            "\u{2733} Ready status check",
+            "Ready status check",
+            "\u{25D0}nospace",
+            "",
+        ] {
+            assert!(
+                !title_shows_working_spinner(PanelKind::Claude, title),
+                "expected non-spinner Claude title for {title:?}"
+            );
+        }
+        assert!(title_shows_working_spinner(PanelKind::Codex, "\u{280b} work"));
+        assert!(!title_shows_working_spinner(PanelKind::Codex, "\u{25D0} work"));
+        assert!(!title_shows_working_spinner(PanelKind::Codex, "work"));
+        assert!(!title_shows_working_spinner(PanelKind::Shell, "\u{25D0} work"));
+
+        let oversized = format!("\u{25D0} {}", "x".repeat(MAX_STATE_TITLE_BYTES));
+        assert!(!title_shows_working_spinner(PanelKind::Claude, &oversized));
     }
 }

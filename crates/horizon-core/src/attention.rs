@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use horizon_conversation::PermissionPromptForm;
+use horizon_conversation::{InterruptMarker, InterruptMarkerKind, PermissionPromptForm};
 
 use crate::agent_work::{BlockedCause, BlockedKind, TitleClaim, TitleState, TurnLedger, TurnState};
 use crate::{PanelAgentState, PanelId};
@@ -41,26 +41,31 @@ const fn clearable_blocker_screen(kind: BlockedKind) -> Option<ObservedBlockerSc
 
 /// Narrow terminal-derived observation passed into
 /// [`AttentionBoard::reconcile_terminal_state`] to clear a stale hooked
-/// `Working` or `Blocked` state when the agent returned to its idle input
-/// prompt without emitting a closing lifecycle hook.
+/// `Working` or `Blocked` state when the agent was interrupted without
+/// emitting a closing lifecycle hook.
 ///
-/// Trust boundary: terminal text is untrusted, agent-controlled output.
-/// Reconciliation never clears by a timer, never touches acknowledgement state
-/// (`seen_at_millis` or `marked_unread`), and never overwrites ledger fields.
-/// Before clearing, it requires one fresh ledger read taken strictly after the
-/// screen settled at `WaitingForInput` so it does not act inside the window in
-/// which an unread hook can exist. It clears `Blocked` only when the recorded
-/// [`BlockedKind`] is positively recognised by the conversation reader, that
-/// exact open screen (`QuestionOpen` or `PermissionOpen`) was observed after
-/// the blocking hook, and the screen has now settled back at `WaitingForInput`
-/// with no working indicator. It clears `Working` only after
-/// `PanelAgentState::Working` was positively observed for the turn and has now
-/// settled back at `WaitingForInput` with no working indicator. Any ledger
-/// state that advances after reconciliation clears the overlay and is shown
-/// exactly as if reconciliation had not happened. It preserves
-/// `background_tasks`, never raises attention, never escalates `Working` to
-/// `NeedsYou`, never mutates the on-disk `WorkStore` ledger, and never clears
-/// `Finished` (`Done`), `Background`, or `Failed` states.
+/// Trust boundary: terminal text and terminal titles are untrusted,
+/// agent-controlled output. Reconciliation never clears by a timer, never
+/// touches acknowledgement state (`seen_at_millis` or `marked_unread`), and
+/// never overwrites ledger fields. Before clearing, it requires one fresh
+/// ledger read taken strictly after the screen settled at `WaitingForInput` so
+/// it does not act inside the window in which an unread hook can exist. It
+/// clears `Blocked` only when the recorded [`BlockedKind`] is positively
+/// recognised by the conversation reader, that exact open screen
+/// (`QuestionOpen` or `PermissionOpen`) was observed after the blocking hook,
+/// the screen has now settled back at `WaitingForInput` with no working
+/// indicator, and the terminal title carries no working spinner. It clears
+/// `Working` only when the conversation reader positively observed a trailing
+/// structural [`InterruptMarker`] for this turn (strictly after the last hook
+/// of the ledger), the screen has settled at `WaitingForInput` with no working
+/// indicator, and the terminal title carries no working spinner; absence of a
+/// marker keeps `Working` (so streamed prose with the prompt visible and a
+/// spinning title never clears prematurely). Any ledger state that advances
+/// after reconciliation clears the overlay and is shown exactly as if
+/// reconciliation had not happened. It preserves `background_tasks`, never
+/// raises attention, never escalates `Working` to `NeedsYou`, never mutates
+/// the on-disk `WorkStore` ledger, and never clears `Finished` (`Done`),
+/// `Background`, or `Failed` states.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerminalStateObservation {
     /// State derived by the conversation reader from a parsed
@@ -72,6 +77,12 @@ pub struct TerminalStateObservation {
     /// Whether the terminal's bottom rows still show an active working
     /// indicator (`AgentStatus::Working`).
     pub terminal_working: bool,
+    /// Whether the panel's terminal title currently carries a working spinner
+    /// (classified via [`crate::agent_work::title_shows_working_spinner`]).
+    pub title_working: bool,
+    /// Positively observed trailing structural user-interrupt marker on the
+    /// terminal screen, if any. `None` cannot clear `Working`.
+    pub interrupt_marker: Option<InterruptMarker>,
 }
 
 /// The state of one agent panel, ordered by the weight that a workspace row
@@ -266,9 +277,10 @@ struct Panel {
     /// ledger clears this overlay.
     reconciled_idle_at_millis: Option<i64>,
     idle_confirm: IdleConfirm,
-    saw_working_screen: bool,
     saw_question_screen: bool,
     saw_permission_screen: bool,
+    last_seen_interrupt_line: Option<u64>,
+    turn_baseline_interrupt_line: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -303,9 +315,10 @@ impl Panel {
             marked_unread: false,
             reconciled_idle_at_millis: None,
             idle_confirm: IdleConfirm::None,
-            saw_working_screen: false,
             saw_question_screen: false,
             saw_permission_screen: false,
+            last_seen_interrupt_line: None,
+            turn_baseline_interrupt_line: None,
         }
     }
 
@@ -358,7 +371,6 @@ impl Panel {
 
     fn clear_terminal_observations(&mut self) {
         self.idle_confirm = IdleConfirm::None;
-        self.saw_working_screen = false;
         self.saw_question_screen = false;
         self.saw_permission_screen = false;
     }
@@ -371,6 +383,8 @@ impl Panel {
         self.blocked_cause = None;
         self.blocked_kind = None;
         self.reconciled_idle_at_millis = None;
+        self.last_seen_interrupt_line = None;
+        self.turn_baseline_interrupt_line = None;
         self.clear_terminal_observations();
     }
 
@@ -440,6 +454,7 @@ impl AttentionBoard {
                 held.state_since_millis = ledger.updated_at_millis;
                 held.reset_turn();
             } else if ledger_advanced {
+                held.turn_baseline_interrupt_line = held.last_seen_interrupt_line;
                 held.reconciled_idle_at_millis = None;
                 held.clear_terminal_observations();
             }
@@ -529,8 +544,8 @@ impl AttentionBoard {
 
     /// Reconciles an open hooked `Working` or `Blocked` state toward `Idle`
     /// (or `Background` when `background_tasks > 0`) using the conversation
-    /// reader's derived terminal state when the agent returned to its idle
-    /// input prompt without emitting a closing hook.
+    /// reader's derived terminal state when the agent was interrupted without
+    /// emitting a closing hook.
     ///
     /// Never clears by a timer, never touches acknowledgement state
     /// (`seen_at_millis` or `marked_unread`), and never overwrites ledger
@@ -541,16 +556,18 @@ impl AttentionBoard {
     /// so it does not act inside the window in which an unread hook can exist.
     /// `Blocked` clears only when `blocked_kind` maps via
     /// [`clearable_blocker_screen`] to a screen the reader positively
-    /// recognises, that exact screen was observed after the blocking hook, and
-    /// the reader is now settled at `WaitingForInput` with no working
-    /// indicator. `Working` clears only after `PanelAgentState::Working` was
-    /// positively observed for this turn and the reader is now settled at
-    /// `WaitingForInput` with no working indicator. Any ledger state that
-    /// advances after reconciliation clears the overlay and is shown exactly as
-    /// if reconciliation had not happened. Preserves `background_tasks`, never
-    /// raises attention, never escalates `Working` to `NeedsYou`, never mutates
-    /// the on-disk `WorkStore` ledger, and never clears `Finished` (`Done`),
-    /// `Background`, or `Failed` states.
+    /// recognises, that exact screen was observed after the blocking hook, the
+    /// reader is now settled at `WaitingForInput` with no working indicator,
+    /// and the terminal title carries no working spinner. `Working` clears only
+    /// when the reader positively observed a trailing structural
+    /// [`InterruptMarker`] for this turn (strictly after the last hook of the
+    /// ledger), the reader is settled at `WaitingForInput` with no working
+    /// indicator, and the terminal title carries no working spinner. Any ledger
+    /// state that advances after reconciliation clears the overlay and is shown
+    /// exactly as if reconciliation had not happened. Preserves
+    /// `background_tasks`, never raises attention, never escalates `Working` to
+    /// `NeedsYou`, never mutates the on-disk `WorkStore` ledger, and never
+    /// clears `Finished` (`Done`), `Background`, or `Failed` states.
     pub fn reconcile_terminal_state(
         &mut self,
         panel: &str,
@@ -560,6 +577,12 @@ impl AttentionBoard {
         let Some(held) = self.panels.get_mut(panel) else {
             return false;
         };
+        if let Some(marker) = observation.interrupt_marker {
+            held.last_seen_interrupt_line = Some(
+                held.last_seen_interrupt_line
+                    .map_or(marker.line_id, |prev| prev.max(marker.line_id)),
+            );
+        }
         if !held.hooked || held.reconciled_idle_at_millis.is_some() {
             held.clear_terminal_observations();
             return false;
@@ -581,7 +604,9 @@ impl AttentionBoard {
                         held.idle_confirm = IdleConfirm::None;
                         return false;
                     }
-                    PanelAgentState::WaitingForInput if observation.settled && !observation.terminal_working => {
+                    PanelAgentState::WaitingForInput
+                        if observation.settled && !observation.terminal_working && !observation.title_working =>
+                    {
                         let saw_matching = match required {
                             ObservedBlockerScreen::Question => held.saw_question_screen,
                             ObservedBlockerScreen::Permission => held.saw_permission_screen,
@@ -602,28 +627,36 @@ impl AttentionBoard {
                     }
                 }
             }
-            TurnState::Working => match observation.panel_state {
-                PanelAgentState::Working => {
-                    held.saw_working_screen = true;
-                    held.idle_confirm = IdleConfirm::None;
-                    return false;
-                }
-                PanelAgentState::WaitingForInput if observation.settled && !observation.terminal_working => {
-                    if !held.saw_working_screen {
+            TurnState::Working => {
+                let fresh_evidence = observation.interrupt_marker.filter(|marker| {
+                    held.turn_baseline_interrupt_line
+                        .is_none_or(|baseline| marker.line_id > baseline)
+                });
+                match (observation.panel_state, fresh_evidence) {
+                    (PanelAgentState::WaitingForInput, Some(marker))
+                        if observation.settled && !observation.terminal_working && !observation.title_working =>
+                    {
+                        match marker.kind {
+                            InterruptMarkerKind::ToolInterrupted
+                            | InterruptMarkerKind::StreamInterrupted
+                            | InterruptMarkerKind::QuestionDeclined => {}
+                        }
+                    }
+                    (
+                        PanelAgentState::WaitingForInput
+                        | PanelAgentState::Working
+                        | PanelAgentState::QuestionOpen(_)
+                        | PanelAgentState::PermissionOpen(_)
+                        | PanelAgentState::OverlayOpen
+                        | PanelAgentState::Exited
+                        | PanelAgentState::AlternateScreen,
+                        _,
+                    ) => {
                         held.idle_confirm = IdleConfirm::None;
                         return false;
                     }
                 }
-                PanelAgentState::WaitingForInput
-                | PanelAgentState::QuestionOpen(_)
-                | PanelAgentState::PermissionOpen(_)
-                | PanelAgentState::OverlayOpen
-                | PanelAgentState::Exited
-                | PanelAgentState::AlternateScreen => {
-                    held.idle_confirm = IdleConfirm::None;
-                    return false;
-                }
-            },
+            }
             TurnState::Unknown | TurnState::Finished | TurnState::Interrupted | TurnState::Failed => {
                 held.clear_terminal_observations();
                 return false;

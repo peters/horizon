@@ -630,7 +630,7 @@ fn is_block_drawing_char(ch: char) -> bool {
     ('\u{2580}'..='\u{259F}').contains(&ch)
 }
 
-fn is_muted_fg(color: TerminalColor, attrs: CellAttributes) -> bool {
+pub(crate) fn is_muted_fg(color: TerminalColor, attrs: CellAttributes) -> bool {
     if attrs.contains(CellAttributes::DIM) {
         return true;
     }
@@ -641,13 +641,18 @@ fn is_muted_fg(color: TerminalColor, attrs: CellAttributes) -> bool {
     }
 }
 
-fn run_at_byte(line: &TerminalLine, byte_offset: usize) -> Option<&StyleRun> {
+pub(crate) fn run_at_byte(line: &TerminalLine, byte_offset: usize) -> Option<&StyleRun> {
     line.runs
         .iter()
         .find(|run| byte_offset >= run.start && byte_offset < run.end)
 }
 
-fn all_visible_runs_match(line: &TerminalLine, start: usize, end: usize, pred: impl Fn(&StyleRun) -> bool) -> bool {
+pub(crate) fn all_visible_runs_match(
+    line: &TerminalLine,
+    start: usize,
+    end: usize,
+    pred: impl Fn(&StyleRun) -> bool,
+) -> bool {
     let clamped_end = end.min(line.text.len());
     if start >= clamped_end {
         return false;
