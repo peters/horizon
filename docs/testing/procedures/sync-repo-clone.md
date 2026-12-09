@@ -14,17 +14,16 @@ owner: peters
 
 This procedure proves that the `repo-clone-v1` wire contract accepts only
 valid messages, that the hub relays them with its limits, and that a home node
-serves repository search and destination probe requests safely. Later changes
-add home clone execution, the away client, and the picker. Each of them adds
+serves search, probe, start, cancel, workspace creation, and shutdown cleanup
+safely. Later changes add the away client and the picker. Each of them adds
 its tasks to this procedure.
 
 ## 2. Applicability
 
 - Candidate: any build that changes the `repo-clone-v1` wire types, their
-  validation, the hub relay, or the home repository search and probe service.
+  validation, the hub relay, or the home repository clone service.
 - Platforms: Linux and macOS, automated checks only.
-- This procedure does not test: a clone on a home. No home service or away
-  client runs `repo-clone-v1` at this time.
+- This procedure does not test: the away client or the picker UI.
 
 ## 3. Safety
 
@@ -83,22 +82,47 @@ devices or files outside the build directory.
 
 ### 6.3 REPO-CLONE-03: Home repository search and probe checks
 
-1. Run the home search, probe, and publisher tests:
+1. Run the home search and probe unit tests:
 
    ```bash
-   cargo nextest run --locked -p horizon-core -- sync_repo_clone_
+   cargo nextest run --locked -p horizon-core -- sync_repo_clone_mapping_covers_gh_and_destination sync_repo_clone_search_ sync_repo_clone_probe_
    ```
 
-   Result: All six tests pass. They prove that `repo-clone-v1` is not declared
-   in `Hello.capabilities`, `gh` status and error mapping, `LOADING` then `OK`
-   with 5-minute refresh, local ranking with the 50-row cap and `local_path`,
-   destination suggestion and every `DestinationState`, and the publisher wire
-   round trip (search, probe, `RepoCloneStart` refused with `UNAVAILABLE`, and
-   `RepoCloneCancel` ignored).
+   Result: All four tests pass. They prove `gh` status and error mapping,
+   `LOADING` then `OK` with 5-minute refresh, local ranking with the 50-row
+   cap and `local_path`, and destination suggestion and every
+   `DestinationState`.
+
+### 6.4 REPO-CLONE-04: Home repository clone execution checks
+
+1. Run the home clone execution, cancel, shutdown, and publisher tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- sync_repo_clone_mapping_covers_phase_and_errors sync_repo_clone_start_ sync_repo_clone_busy_ sync_repo_clone_failed_ sync_repo_clone_real_hub_ sync_repo_clone_publisher_ node_hello_capabilities_retains_every_baseline_and_optional_token
+   ```
+
+   Result: All seven tests pass. They prove `ClonePhase` and `CloneError`
+   mapping, start refusals (`INVALID_SOURCE`, `DESTINATION`, `BUSY` for 2
+   active clones and duplicate destinations), progress rate limiting (at most 4
+   updates per second), `FAILED` error sanitization, `CANCELLED` after
+   process-group cleanup, bounded cancel on home stop, `repo-clone-v1`
+   capability advertisement through the real hub, and the publisher wire round
+   trip.
+
+2. Run the headless home workspace creation test:
+
+   ```bash
+   cargo nextest run --locked -p horizon-ui -- sync_repo_clone_headless_home_creates_workspace_and_records_recent_folder
+   ```
+
+   Result: The test passes. On completion, the headless home creates the
+   workspace with the requested name, color, and folder, records the folder in
+   recent folders, and publishes the workspace in the sync catalog.
 
 ## 7. Pass criteria
 
-- `REPO-CLONE-01`, `REPO-CLONE-02`, and `REPO-CLONE-03` pass with zero warnings.
+- `REPO-CLONE-01`, `REPO-CLONE-02`, `REPO-CLONE-03`, and `REPO-CLONE-04` pass
+  with zero warnings.
 
 ## 8. Cleanup
 
