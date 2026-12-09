@@ -139,12 +139,24 @@ work as specified.
    cargo nextest run --locked -p horizon-ui --bin horizon -- remote_conversation_images
    ```
 
-   Result: All tests pass, including late, duplicate, and malformed chunk
-   checks, in-flight and timeout bounds, the subscriber and entry-state model
-   property tests, the direct entry state table checks, single-request and
-   `None -> Dims(D)` keep checks, stamp/delivered-size mismatch refetch-once
-   checks, transient retry checks, stamp-change invalidation, and capability
-   fallback when `conversation-pictures-v1` is absent.
+   Result: All tests pass. They include the late, duplicate, and malformed
+   chunk checks, the in-flight and timeout bounds, the subscriber and content
+   model property tests, the direct checks of each cell of the content table,
+   the single-request checks, the first-stamp keep checks, the checks of one
+   refetch when the delivered size is not the stamp, the transient retry
+   checks, the painted-state checks for transient, `NotFound` and final
+   failures, the refetch on a stamp change, and the capability fallback when
+   `conversation-pictures-v1` is absent.
+
+2. Run the checks of the phase tables of the picture cache on the candidate
+   checkout:
+
+   ```bash
+   cargo nextest run --locked -p horizon-ui --bin horizon -- image_cache::phase_tests
+   ```
+
+   Result: All tests pass. They include the direct checks of each cell of the
+   phase table and of the painted-state table.
 
 ### 6.5 CONVO-PIC-05: Live picture delivery, overwrite update, and lossy link
 
@@ -177,8 +189,8 @@ work as specified.
 
 6. Emit a new picture embed on the home.
 
-   Result: The away device keeps the reserved box while retries run and shows
-   the picture when its bytes arrive.
+   Result: The away device keeps the reserved box while retries run, shows no
+   failure tile in that time, and shows the picture when its bytes arrive.
 
 ### 6.6 CONVO-PIC-06: File boundary refusals and cancellation across machines
 
@@ -186,7 +198,7 @@ work as specified.
    and `not-a-pic.png`.
 
    Result: The home refuses each path with `NotAllowed` or `NotAPicture`, and
-   the away device shows a placeholder tile with zero leaked bytes.
+   the away device shows a failure tile with zero leaked bytes.
 
 2. Scroll a picture block out of view on the macOS away device while it loads.
 

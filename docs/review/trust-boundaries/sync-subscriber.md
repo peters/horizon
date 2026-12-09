@@ -971,26 +971,38 @@ reassemble, and decode conversation picture bytes on an away desktop when
   superseded `correlation_id`, or cancelled job. GPU textures stay within
   `ConversationImageCache` caps (`64 MiB`, `128` textures, `512` entries, `2`
   uploads per frame).
-- **Stamped size rule, entry state machine, transient retry, capability
-  fallback, and cancellation.** A validated stamp reserves the box from
-  `embed.width` and `embed.height` and pins `PreviewPicture::file_size` to that
-  stamp so layout never jumps when bytes arrive; unstamped `(0, 0)` or
-  out-of-bounds embeds use the default placeholder height until validated bytes
-  arrive. `away_picture_transition` (`entry_state.rs`) governs each entry and
-  sends one wire request per content change (or on initial/evicted visibility
-  or transient retry): a first stamp `None -> Dims(D)` keeps an in-flight
-  transfer or an agreeing texture and sends no new request; only
-  `Dims(a) -> Dims(b)` with `a != b` cancels or invalidates the entry and
-  fetches again; when the delivered wire size disagrees with the stamp, the
-  stamp wins for the box and the picture is fetched again once
-  (`mismatch_retried`). Transient errors (`Busy`, disconnect, timeout) keep the
-  reserved box and retry with bounded backoff, on revision advance, and on
-  reconnect. When `conversation-pictures-v1` is absent, the away device sends
-  zero picture requests and keeps the tile. Off-screen movement, panel close,
+- **Content, phase, failures, capability fallback, and cancellation.** Each
+  picture entry has two facts, and each fact has one owner. The content (the
+  stamp, the size of the accepted bytes and the box size) is
+  `AwayPictureContent` (`entry_state.rs`); the pure function
+  `away_picture_content_transition`, which has no wildcard arm, is its only
+  writer. The phase (the transfer and the painted state) is the
+  `EntryJobState` of `ConversationImageCache` (`image_cache/entry.rs`); the
+  painted state is the total function `ImageEntry::paint` of the phase and the
+  texture. A first stamp for a picture keeps a transfer in flight or a texture
+  of the same size and sends no request. A different stamp cancels the
+  transfer, drops the texture and fetches the picture again one time. A
+  document revision without a valid stamp for a picture changes no content
+  state. The box size is the validated stamp; without a stamp it is the wire
+  size of the accepted bytes, and before that the default placeholder height.
+  When the delivered wire size is not the stamp, the stamp keeps the box and
+  the picture is fetched again one time for that stamp (`mismatch_retried`). A
+  transient failure (`Busy`, disconnect, timeout, panel reset, unsubscribe)
+  paints the placeholder with the reserved box, or keeps the texture, in the
+  wait and while the retry is in flight; it paints no failure tile. `NotFound`
+  paints the failure tile and keeps it while the re-probe is in flight. A final
+  failure (`NotAllowed`, `TooLarge`, `NotAPicture`, a decode error) paints the
+  failure tile until the stamp changes or the binding is made again. The retry
+  of a transient failure and the re-probe after `NotFound` occur after a
+  bounded wait, on a new document revision and on reconnect. When
+  `conversation-pictures-v1` is absent, the away device sends zero picture
+  requests and keeps the tile. Off-screen movement of the panel, panel close,
   Terminal view switch, unsubscribe, `stream_epoch` change, or disconnect
   flushes `ConversationPictureCancel` and releases GPU textures.
 - **Not guaranteed.** Within the protocol bounds, the home controls which
   stamped dimensions and decoded pixels it sends for an embed; a hostile home
   can send an unhelpful picture or change stamps across revisions, and the away
   device relies on the safe Rust decoder crates within the stated pixel and
-  memory limits.
+  memory limits. A stamp is a pair of dimensions: a picture that changes on the
+  home and keeps its dimensions gets no new stamp, so the away device keeps the
+  old picture until it fetches the picture again for a different cause.

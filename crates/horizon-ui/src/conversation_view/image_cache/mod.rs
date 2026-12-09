@@ -14,26 +14,30 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use egui::{ColorImage, Context, TextureHandle, TextureOptions, Ui};
+use egui::{ColorImage, Context, TextureOptions, Ui};
 use horizon_conversation::{AssetRef, BlockId, Embed, EmbedKind};
 #[cfg(test)]
 use horizon_core::conversation_assets::ConversationImageWorker;
+#[cfg(test)]
+use horizon_core::conversation_assets::ImageLoadFailure;
 use horizon_core::conversation_assets::{
-    ConversationAssetRoots, ConversationImageClient, ImageLoadFailure, ImageLoadPhase, ImageWorkerOutcome,
-    ImageWorkerPayload,
+    ConversationAssetRoots, ConversationImageClient, ImageLoadPhase, ImageWorkerOutcome, ImageWorkerPayload,
 };
-use horizon_core::picture::{PreviewPicture, valid_picture_dims};
+use horizon_core::picture::valid_picture_dims;
 
 #[cfg(test)]
 pub(crate) use super::embed::ImageEmbedPaintState;
 #[cfg(not(test))]
 use super::embed::ImageEmbedPaintState;
 use super::embed::{paint_image_embed, paint_unknown_embed};
+mod entry;
 mod schedule;
 
-use super::image_budget::{
-    MAX_IMAGE_TARGET_SIDE, MAX_REDECODES_PER_IMAGE_PER_WINDOW, MIN_IMAGE_TARGET_SIDE, REDECODE_WINDOW,
+use self::entry::{
+    EntryJobState, EntryPaint, FailureClass, FinalFailure, ImageEntry, UploadedTexture, classify_failure,
 };
+
+use super::image_budget::{MAX_IMAGE_TARGET_SIDE, MIN_IMAGE_TARGET_SIDE};
 use super::style::ConversationMetrics;
 use super::{ConversationAction, EmbedPainter};
 
@@ -67,6 +71,11 @@ pub(super) fn missing_reprobe_interval(retry_count: u8) -> Duration {
         .min(MISSING_REPROBE_MAX_INTERVAL)
 }
 
+/// The time of the next retry after a failure at `now` with `retry_count` earlier retries.
+fn retry_time(now: Instant, retry_count: u8) -> Instant {
+    now.checked_add(missing_reprobe_interval(retry_count)).unwrap_or(now)
+}
+
 /// Pluggable off-UI-thread probe and decode backend used by [`ConversationImageCache`].
 pub trait ImageDecodeBackend {
     /// Submit a header probe or decode job without blocking.
@@ -94,12 +103,6 @@ pub trait ImageDecodeBackend {
     fn supports_non_budget_shrink(&self) -> bool {
         true
     }
-
-    /// Notify the backend that one asset's uploaded texture or pending preview was evicted.
-    fn on_asset_evicted(&self, _asset: &AssetRef) {}
-
-    /// Notify the backend that all uploaded textures and pending previews were evicted.
-    fn on_all_evicted(&self) {}
 }
 
 #[cfg(test)]
@@ -146,83 +149,6 @@ pub struct ImageCacheStats {
     pub cancellations: u64,
     pub repaint_requests: u64,
     pub texture_bytes_used: usize,
-}
-
-struct UploadedTexture {
-    texture: TextureHandle,
-    texture_bytes: usize,
-    decoded_max_side: u32,
-    requested_max_side: u32,
-}
-
-enum EntryJobState {
-    Idle,
-    PendingHeader {
-        cancel: Arc<AtomicBool>,
-        missing_retries: u8,
-        requested_max_side: u32,
-    },
-    Decoding {
-        cancel: Arc<AtomicBool>,
-        is_shrink: bool,
-        requested_max_side: u32,
-    },
-    ReadyToUpload {
-        preview: PreviewPicture,
-        requested_max_side: u32,
-    },
-    WaitingForBudget,
-    Failed {
-        failure: ImageLoadFailure,
-        failed_at: Instant,
-        failed_at_revision: u64,
-        missing_retries: u8,
-    },
-}
-
-struct ImageEntry {
-    known_size: Option<[u32; 2]>,
-    byte_len: Option<u64>,
-    uploaded: Option<UploadedTexture>,
-    job: EntryJobState,
-    last_used_frame: u64,
-    transient_retries: u8,
-    recent_decodes: [Option<Instant>; MAX_REDECODES_PER_IMAGE_PER_WINDOW as usize],
-}
-
-impl ImageEntry {
-    const fn is_in_flight(&self) -> bool {
-        matches!(
-            self.job,
-            EntryJobState::PendingHeader { .. } | EntryJobState::Decoding { .. }
-        )
-    }
-
-    const fn is_shrinking(&self) -> bool {
-        matches!(self.job, EntryJobState::Decoding { is_shrink: true, .. })
-    }
-
-    fn prune_expired_decodes(&mut self, now: Instant) {
-        for slot in &mut self.recent_decodes {
-            if let Some(t) = *slot
-                && now.saturating_duration_since(t) >= REDECODE_WINDOW
-            {
-                *slot = None;
-            }
-        }
-    }
-
-    fn can_start_decode(&mut self, now: Instant) -> bool {
-        self.prune_expired_decodes(now);
-        self.recent_decodes.iter().any(Option::is_none)
-    }
-
-    fn record_decode_started(&mut self, now: Instant) {
-        self.prune_expired_decodes(now);
-        if let Some(slot) = self.recent_decodes.iter_mut().find(|s| s.is_none()) {
-            *slot = Some(now);
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -393,7 +319,6 @@ impl ConversationImageCache {
         self.texture_bytes_used = 0;
         self.uploaded_texture_count = 0;
         self.stats.texture_bytes_used = 0;
-        self.backend.on_all_evicted();
         self.generation = self.generation.saturating_add(1);
         self.roots = roots;
     }
@@ -404,68 +329,92 @@ impl ConversationImageCache {
         &self.roots
     }
 
-    /// Invalidate one cached asset (for example when its remote dimension stamp changes),
-    /// cancelling any in-flight job, releasing its uploaded GPU texture, and updating
-    /// `known_size` to `new_known_size`.
-    pub fn invalidate_asset(&mut self, asset: &AssetRef, new_known_size: Option<[u32; 2]>) {
-        let mut cancelled = false;
-        let mut freed_budget = false;
-        if let Some(entry) = self.entries.get_mut(asset) {
-            match &entry.job {
-                EntryJobState::PendingHeader { cancel, .. } | EntryJobState::Decoding { cancel, .. } => {
-                    cancel.store(true, Ordering::Release);
-                    self.stats.cancellations = self.stats.cancellations.saturating_add(1);
-                    cancelled = true;
-                }
-                _ => {}
-            }
-            if let Some(old) = entry.uploaded.take() {
-                self.texture_bytes_used = self.texture_bytes_used.saturating_sub(old.texture_bytes);
-                self.uploaded_texture_count = self.uploaded_texture_count.saturating_sub(1);
-                self.stats.evictions = self.stats.evictions.saturating_add(1);
-                self.stats.texture_bytes_used = self.texture_bytes_used;
-                freed_budget = true;
-            }
-            entry.known_size = new_known_size;
-            entry.byte_len = None;
-            entry.job = EntryJobState::Idle;
-            entry.transient_retries = 0;
-            entry.recent_decodes = [None; MAX_REDECODES_PER_IMAGE_PER_WINDOW as usize];
-        }
-        if new_known_size.is_none() {
-            self.entries.remove(asset);
-        }
+    /// `Refetch`: the content of one picture changed (for example its remote dimension stamp).
+    ///
+    /// Cancels the request in flight, releases the uploaded GPU texture and sets the box size
+    /// to `size`. The entry goes to `Idle`, so the picture is requested again when it is visible.
+    pub fn refetch_asset(&mut self, asset: &AssetRef, size: [u32; 2]) {
+        let Some(entry) = self.entries.get_mut(asset) else {
+            return;
+        };
+        let cancelled = entry.in_flight_cancel().is_some_and(|cancel| {
+            cancel.store(true, Ordering::Release);
+            true
+        });
+        let freed = entry.uploaded.take();
+        entry.known_size = Some(size);
+        entry.byte_len = None;
+        entry.job = EntryJobState::Idle;
+        entry.reset_request_rate();
         if cancelled {
+            self.stats.cancellations = self.stats.cancellations.saturating_add(1);
             self.backend.flush_cancellations();
         }
-        if freed_budget {
+        if let Some(old) = freed {
+            self.release_texture_accounting(&old);
+            self.stats.evictions = self.stats.evictions.saturating_add(1);
             self.wake_waiting_for_budget();
         }
     }
 
-    /// Update `known_size` without cancelling an in-flight job or dropping an uploaded texture.
-    pub fn adopt_known_size(&mut self, asset: &AssetRef, known_size: Option<[u32; 2]>) {
-        if let (Some(entry), Some(size)) = (self.entries.get_mut(asset), known_size) {
+    /// Remove one asset that left the document: cancel its request in flight and release its
+    /// uploaded GPU texture.
+    pub fn forget_asset(&mut self, asset: &AssetRef) {
+        let Some(entry) = self.entries.remove(asset) else {
+            return;
+        };
+        if let Some(cancel) = entry.in_flight_cancel() {
+            cancel.store(true, Ordering::Release);
+            self.stats.cancellations = self.stats.cancellations.saturating_add(1);
+            self.backend.flush_cancellations();
+        }
+        if let Some(old) = entry.uploaded {
+            self.release_texture_accounting(&old);
+            self.stats.evictions = self.stats.evictions.saturating_add(1);
+            self.wake_waiting_for_budget();
+        }
+    }
+
+    /// Set the box size of one entry. The phase, the request in flight and the texture stay.
+    pub fn set_box_size(&mut self, asset: &AssetRef, size: [u32; 2]) {
+        if let Some(entry) = self.entries.get_mut(asset) {
             entry.known_size = Some(size);
         }
     }
 
-    /// Wake transient and missing failure entries (for example after a sync reconnect) so
-    /// visible pictures retry immediately without waiting for exponential backoff.
+    /// `Wake` (for example after a sync reconnect): a transient failure goes to `Idle` and a
+    /// missing picture becomes due for its re-probe immediately, without the wait.
     pub fn wake_transient_retries(&mut self) {
+        let now = (self.clock)();
         for entry in self.entries.values_mut() {
-            if matches!(
-                entry.job,
-                EntryJobState::Failed {
-                    failure: ImageLoadFailure::Transient | ImageLoadFailure::Missing,
-                    ..
+            match entry.job {
+                EntryJobState::RetryWait { .. } => {
+                    entry.job = EntryJobState::Idle;
+                    entry.reset_request_rate();
                 }
-            ) {
-                entry.job = EntryJobState::Idle;
-                entry.transient_retries = 0;
-                entry.recent_decodes = [None; MAX_REDECODES_PER_IMAGE_PER_WINDOW as usize];
+                EntryJobState::Missing { failed_at_revision, .. } => {
+                    entry.job = EntryJobState::Missing {
+                        retry_at: now,
+                        failed_at_revision,
+                        missing_retries: 0,
+                    };
+                    entry.reset_request_rate();
+                }
+                EntryJobState::Idle
+                | EntryJobState::Probing { .. }
+                | EntryJobState::ReprobingMissing { .. }
+                | EntryJobState::Decoding { .. }
+                | EntryJobState::ReadyToUpload { .. }
+                | EntryJobState::WaitingForBudget
+                | EntryJobState::Failed(_) => {}
             }
         }
+    }
+
+    fn release_texture_accounting(&mut self, old: &UploadedTexture) {
+        self.texture_bytes_used = self.texture_bytes_used.saturating_sub(old.texture_bytes);
+        self.uploaded_texture_count = self.uploaded_texture_count.saturating_sub(1);
+        self.stats.texture_bytes_used = self.texture_bytes_used;
     }
 
     /// Release uploaded GPU textures and cancel all in-flight jobs when the
@@ -490,14 +439,13 @@ impl ConversationImageCache {
             if entry.uploaded.take().is_some() {
                 self.stats.evictions = self.stats.evictions.saturating_add(1);
             }
-            if !matches!(entry.job, EntryJobState::Failed { .. }) {
+            if !entry.is_failure_phase() {
                 entry.job = EntryJobState::Idle;
             }
         }
         self.texture_bytes_used = 0;
         self.uploaded_texture_count = 0;
         self.stats.texture_bytes_used = 0;
-        self.backend.on_all_evicted();
         let stats = self.stats();
         tracing::debug!(
             header_probes = stats.header_probes,
@@ -582,8 +530,15 @@ impl ConversationImageCache {
     #[must_use]
     pub fn failure(&self, asset: &AssetRef) -> Option<ImageLoadFailure> {
         self.entries.get(asset).and_then(|e| match e.job {
-            EntryJobState::Failed { failure, .. } => Some(failure),
-            _ => None,
+            EntryJobState::Failed(failure) => Some(failure.as_load_failure()),
+            EntryJobState::Missing { .. } => Some(ImageLoadFailure::Missing),
+            EntryJobState::RetryWait { .. } => Some(ImageLoadFailure::Transient),
+            EntryJobState::Idle
+            | EntryJobState::Probing { .. }
+            | EntryJobState::ReprobingMissing { .. }
+            | EntryJobState::Decoding { .. }
+            | EntryJobState::ReadyToUpload { .. }
+            | EntryJobState::WaitingForBudget => None,
         })
     }
 
@@ -629,82 +584,116 @@ impl ConversationImageCache {
         if outcome.generation != self.generation {
             return;
         }
-        let mut freed_budget = false;
-        {
-            let Some(entry) = self.entries.get_mut(&outcome.asset) else {
-                return;
-            };
-            match outcome.result {
-                Ok(ImageWorkerPayload::Header { file_size, byte_len }) => {
-                    if matches!(entry.job, EntryJobState::PendingHeader { .. }) {
-                        entry.known_size = Some(file_size);
-                        entry.byte_len = Some(byte_len);
-                        entry.job = EntryJobState::Idle;
-                    }
+        let now = (self.clock)();
+        let doc_revision = self.doc_revision;
+        let Some(entry) = self.entries.get_mut(&outcome.asset) else {
+            return;
+        };
+        let freed = match outcome.result {
+            Ok(ImageWorkerPayload::Header { file_size, byte_len }) => {
+                entry.known_size = Some(file_size);
+                entry.byte_len = Some(byte_len);
+                if matches!(
+                    entry.job,
+                    EntryJobState::Probing { .. } | EntryJobState::ReprobingMissing { .. }
+                ) {
+                    entry.job = EntryJobState::Idle;
                 }
-                Ok(ImageWorkerPayload::Decoded { preview, byte_len }) => {
-                    let requested_max_side = match entry.job {
-                        EntryJobState::Decoding { requested_max_side, .. }
-                        | EntryJobState::PendingHeader { requested_max_side, .. } => Some(requested_max_side),
-                        _ => None,
+                None
+            }
+            Ok(ImageWorkerPayload::Decoded { preview, byte_len }) => {
+                entry.known_size = Some(preview.file_size);
+                entry.byte_len = Some(byte_len);
+                self.stats.decodes_completed = self.stats.decodes_completed.saturating_add(1);
+                // A backend without a cheap header probe answers a probe with the decoded
+                // picture, so one request gives both the size and the texture.
+                if let EntryJobState::Decoding { requested_max_side, .. }
+                | EntryJobState::Probing { requested_max_side, .. }
+                | EntryJobState::ReprobingMissing { requested_max_side, .. } = entry.job
+                {
+                    entry.transient_attempts = 0;
+                    entry.job = EntryJobState::ReadyToUpload {
+                        preview,
+                        requested_max_side,
                     };
-                    if let Some(requested_max_side) = requested_max_side {
-                        entry.known_size = Some(preview.file_size);
-                        entry.byte_len = Some(byte_len);
-                        entry.transient_retries = 0;
-                        self.stats.decodes_completed = self.stats.decodes_completed.saturating_add(1);
-                        entry.job = EntryJobState::ReadyToUpload {
-                            preview,
-                            requested_max_side,
+                }
+                None
+            }
+            Err(failure) => Self::apply_failure(entry, classify_failure(failure), now, doc_revision),
+        };
+        if let Some(old) = freed {
+            self.release_texture_accounting(&old);
+            self.wake_waiting_for_budget();
+        }
+    }
+
+    /// Apply one failed outcome to `entry` and return the texture that the failure dropped.
+    fn apply_failure(
+        entry: &mut ImageEntry,
+        class: FailureClass,
+        now: Instant,
+        doc_revision: u64,
+    ) -> Option<UploadedTexture> {
+        match class {
+            FailureClass::Transient => {
+                match entry.job {
+                    EntryJobState::Probing { .. } | EntryJobState::Decoding { .. } => {
+                        entry.transient_attempts = entry.transient_attempts.saturating_add(1);
+                        entry.job = EntryJobState::RetryWait {
+                            retry_at: retry_time(now, entry.transient_attempts),
+                            failed_at_revision: doc_revision,
                         };
                     }
-                }
-                Err(failure) => {
-                    if !entry.is_in_flight() {
-                        return;
+                    // The re-probe got no answer: the picture stays missing and its tile stays.
+                    EntryJobState::ReprobingMissing { missing_retries, .. } => {
+                        entry.job = EntryJobState::Missing {
+                            retry_at: retry_time(now, missing_retries),
+                            failed_at_revision: doc_revision,
+                            missing_retries,
+                        };
                     }
-                    let missing_retries = if failure == ImageLoadFailure::Transient {
-                        entry.transient_retries = entry.transient_retries.saturating_add(1);
-                        entry.transient_retries
-                    } else {
-                        match entry.job {
-                            EntryJobState::PendingHeader { missing_retries, .. }
-                            | EntryJobState::Failed { missing_retries, .. } => missing_retries,
-                            _ => 0,
-                        }
-                    };
-                    if failure != ImageLoadFailure::Transient
-                        && let Some(old) = entry.uploaded.take()
-                    {
-                        self.texture_bytes_used = self.texture_bytes_used.saturating_sub(old.texture_bytes);
-                        self.uploaded_texture_count = self.uploaded_texture_count.saturating_sub(1);
-                        self.stats.texture_bytes_used = self.texture_bytes_used;
-                        freed_budget = true;
-                    }
-                    entry.job = EntryJobState::Failed {
-                        failure,
-                        failed_at: (self.clock)(),
-                        failed_at_revision: self.doc_revision,
-                        missing_retries,
-                    };
+                    EntryJobState::Idle
+                    | EntryJobState::ReadyToUpload { .. }
+                    | EntryJobState::WaitingForBudget
+                    | EntryJobState::RetryWait { .. }
+                    | EntryJobState::Missing { .. }
+                    | EntryJobState::Failed(_) => {}
                 }
+                None
             }
-        }
-        if freed_budget {
-            self.wake_waiting_for_budget();
+            FailureClass::Missing => {
+                let missing_retries = match entry.job {
+                    EntryJobState::ReprobingMissing { missing_retries, .. }
+                    | EntryJobState::Missing { missing_retries, .. } => missing_retries,
+                    EntryJobState::Idle
+                    | EntryJobState::Probing { .. }
+                    | EntryJobState::Decoding { .. }
+                    | EntryJobState::ReadyToUpload { .. }
+                    | EntryJobState::WaitingForBudget
+                    | EntryJobState::RetryWait { .. }
+                    | EntryJobState::Failed(_) => 0,
+                };
+                entry.job = EntryJobState::Missing {
+                    retry_at: retry_time(now, missing_retries),
+                    failed_at_revision: doc_revision,
+                    missing_retries,
+                };
+                entry.uploaded.take()
+            }
+            FailureClass::Final(failure) => {
+                entry.job = EntryJobState::Failed(failure);
+                entry.uploaded.take()
+            }
         }
     }
 
     fn cancel_all_in_flight(&mut self) {
         let mut any = false;
         for entry in self.entries.values() {
-            match &entry.job {
-                EntryJobState::PendingHeader { cancel, .. } | EntryJobState::Decoding { cancel, .. } => {
-                    cancel.store(true, Ordering::Release);
-                    self.stats.cancellations = self.stats.cancellations.saturating_add(1);
-                    any = true;
-                }
-                _ => {}
+            if let Some(cancel) = entry.in_flight_cancel() {
+                cancel.store(true, Ordering::Release);
+                self.stats.cancellations = self.stats.cancellations.saturating_add(1);
+                any = true;
             }
         }
         if any {
@@ -751,12 +740,7 @@ impl ConversationImageCache {
         let texture_bytes = w.saturating_mul(h).saturating_mul(4);
         if w == 0 || h == 0 || preview.rgba.len() != texture_bytes {
             if let Some(entry) = self.entries.get_mut(asset) {
-                entry.job = EntryJobState::Failed {
-                    failure: ImageLoadFailure::DecodeError,
-                    failed_at: (self.clock)(),
-                    failed_at_revision: self.doc_revision,
-                    missing_retries: 0,
-                };
+                entry.job = EntryJobState::Failed(FinalFailure::DecodeError);
             }
             return false;
         }
@@ -779,7 +763,6 @@ impl ConversationImageCache {
                     };
                 } else if entry.uploaded.is_none() {
                     entry.job = EntryJobState::WaitingForBudget;
-                    self.backend.on_asset_evicted(asset);
                 } else {
                     entry.job = EntryJobState::Idle;
                 }
@@ -835,27 +818,18 @@ impl ConversationImageCache {
                 byte_len: None,
             };
         };
-        match entry.job {
-            EntryJobState::Failed {
-                failure: ImageLoadFailure::Transient,
-                ..
-            } => {}
-            EntryJobState::Failed { failure, .. } => return ImageEmbedPaintState::Failed(failure),
-            EntryJobState::PendingHeader { missing_retries, .. } if missing_retries > 0 => {
-                return ImageEmbedPaintState::Failed(ImageLoadFailure::Missing);
-            }
-            _ => {}
-        }
-        if let Some(uploaded) = &entry.uploaded {
-            return ImageEmbedPaintState::Ready {
-                texture_id: uploaded.texture.id(),
-                file_size: entry.known_size.or(hint_size).unwrap_or([1, 1]),
+        let box_size = entry.known_size.or(hint_size);
+        match entry.paint() {
+            EntryPaint::FailureTile(failure) => ImageEmbedPaintState::Failed(failure),
+            EntryPaint::Picture(texture_id) => ImageEmbedPaintState::Ready {
+                texture_id,
+                file_size: box_size.unwrap_or([1, 1]),
                 byte_len: entry.byte_len,
-            };
-        }
-        ImageEmbedPaintState::Placeholder {
-            known_size: entry.known_size.or(hint_size),
-            byte_len: entry.byte_len,
+            },
+            EntryPaint::Placeholder => ImageEmbedPaintState::Placeholder {
+                known_size: box_size,
+                byte_len: entry.byte_len,
+            },
         }
     }
 }
@@ -951,3 +925,6 @@ impl EmbedPainter for ConversationImageCache {
         self.schedule_visible_decodes(&mut in_flight);
     }
 }
+
+#[cfg(test)]
+mod phase_tests;

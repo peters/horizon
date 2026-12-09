@@ -19,40 +19,54 @@
 //!   [`RemoteConversationImageBackend`] therefore sends one wire request per
 //!   `(panel, stream_epoch, revision, asset, max_side)` whether [`ConversationImageCache`] asks
 //!   for `ProbeHeader` or `Decode`, and always returns `ImageWorkerPayload::Decoded`.
-//!   `ConversationImageCache::apply_outcome` accepts `Decoded` in `PendingHeader` through the same
-//!   single acceptor (`accept_outcome`: matching `stream_epoch`, `correlation_id`, active job, and
-//!   not cancelled), so an unstamped picture sets both its size and its texture in one transfer.
+//!   `ConversationImageCache::apply_outcome` accepts `Decoded` in the `Probing` phase through
+//!   the same single acceptor (`accept_outcome`: matching `stream_epoch`, `correlation_id`,
+//!   active job, and not cancelled), so an unstamped picture sets both its size and its texture
+//!   in one transfer.
 //!   `max_deliverable_side()` clamps planned targets to `CONVERSATION_PICTURE_MAX_SIDE` (`1600`)
 //!   so upgrades never loop past the wire cap, and `supports_non_budget_shrink()` returns `false`
 //!   so an uploaded picture is never re-fetched over the wire just to shrink outside budget
 //!   pressure.
-//! - **Single entry state machine.** One picture entry for one
-//!   `(panel binding, stream epoch, asset)` is governed by the pure state table in
-//!   [`horizon_core::sync::away_picture_transition`] (`AwayPictureEntryState`,
-//!   `crates/horizon-core/src/sync/subscriber/conversation_pictures/entry_state.rs`).
-//!   A new wire request is sent ONLY when picture content can have changed (`Dims(a) -> Dims(b)`
-//!   with `a != b`, or a delivered wire size disagrees with a stamp), when a transient failure's
-//!   retry rule fires, or when an idle/evicted entry becomes visible. Improving knowledge about
-//!   the same picture (`None -> Dims(D)` while in flight or after delivering `size == D`) never
-//!   cancels a transfer, never drops a matching texture, and never sends a second wire request.
-//! - **Stamped size rule.** A validated stamp (`1..=16_384` per side, `<= 64M` pixels) reserves
-//!   the picture box from `embed.width` and `embed.height` before bytes arrive, and always wins
-//!   for `PreviewPicture::file_size` so the box never jumps when bytes arrive. When the delivered
-//!   wire `original_size` disagrees with the stamp, the stamp keeps the box size and the entry
-//!   fetches the picture again once (`mismatch_retried`). An unstamped embed (`(0, 0)` or
-//!   out-of-bounds stamp) reserves `DEFAULT_EMBED_IMAGE_HEIGHT * zoom` until the single wire
-//!   transfer completes, then adopts the validated wire `original_size` once with no further
-//!   layout jump when the texture uploads or when a later revision publishes the matching stamp.
+//! - **One owner for each fact of a picture entry.** One picture entry for one
+//!   `(panel binding, stream epoch, asset)` has two facts:
+//!   - *Content* (which picture it is and which size its box has) is
+//!     [`horizon_core::sync::AwayPictureContent`]. The pure function
+//!     [`horizon_core::sync::away_picture_content_transition`] is its only writer
+//!     (`crates/horizon-core/src/sync/subscriber/conversation_pictures/entry_state.rs`). It gives
+//!     `Keep` or `Refetch` for a stamp of a document revision and for delivered bytes.
+//!   - *Phase* (where the transfer is and what is painted) is the `EntryJobState` of
+//!     [`ConversationImageCache`] (`conversation_view/image_cache/entry.rs`). Wire requests and
+//!     the painted state are derived from the phase only.
+//!
+//!   This backend stores no phase and the cache stores no stamp. A new wire request is sent only
+//!   when the content state gives `Refetch` (a different stamp, or a delivered size that is not
+//!   the stamp, one time for each stamp), when the retry of a `Transient` or `Missing` failure is
+//!   due, or when an entry without a texture is visible. Better knowledge about the same picture
+//!   (a first stamp while a transfer is in flight, or a first stamp equal to the delivered size)
+//!   gives `Keep`: no cancel, no texture drop, no second wire request.
+//! - **Box size rule.** `AwayPictureContent::box_source` is the one source of the box size: the
+//!   validated stamp (`1..=16_384` per side, `<= 64M` pixels) wins, then the validated wire
+//!   `original_size` of the accepted bytes, then `DEFAULT_EMBED_IMAGE_HEIGHT * zoom`.
+//!   [`RemoteConversationImageBackend::accept_outcome`] writes that size into
+//!   `PreviewPicture::file_size`, and `reconcile_remote_doc_update` writes a new stamp into the
+//!   cache. When the delivered wire `original_size` is not the stamp, the stamp keeps the box and
+//!   the entry fetches the picture again one time (`mismatch_retried`).
+//! - **Failures.** `Busy`, `Disconnected`, `TimedOut`, `PanelReset` and `Unsubscribed` are
+//!   `Transient`: the entry paints the placeholder with the reserved box (or keeps its texture)
+//!   in the wait and while the retry is in flight. `NotFound` is `Missing`: the entry paints the
+//!   failure tile, also while its re-probe is in flight. `NotAllowed`, `TooLarge`, `NotAPicture`
+//!   and a local decode error are final: the failure tile stays until the stamp changes or the
+//!   binding is made again.
 //!
 //! # Neighbours of the single-request rule
 //!
 //! - **Retry after `Transient` while the first is still in flight:** Cannot duplicate.
-//!   `EntryJobState::Failed { failure: Transient, .. }` is only entered after the previous job
+//!   The cache phase `RetryWait` is only entered after the previous job
 //!   terminates and `accept_outcome` removes it from `active_by_asset`. `wake_transient_retries`
 //!   ignores in-flight entries, and any late `Transient` from a superseded `correlation_id` is
 //!   dropped by `accept_outcome`.
-//! - **Invalidate on stamp change while in flight:** Single replacement, never two concurrent
-//!   requests for the same asset. `invalidate_asset` marks the in-flight job cancelled and calls
+//! - **Refetch on stamp change while in flight:** Single replacement, never two concurrent
+//!   requests for the same asset. `refetch_asset` marks the in-flight job cancelled and calls
 //!   `flush_cancellations()` immediately (sending `ConversationPictureCancel` and removing the old
 //!   job from `active_by_asset` and `worker.pending`) before the new revision submits; late
 //!   outcomes for the old `correlation_id` are dropped by `accept_outcome`.
@@ -77,7 +91,7 @@
 //!   `ready_to_upload_bytes < budget_bytes` (`64 MiB`).
 //! - **Unstamped box layout:** Both `(0, 0)` and out-of-bounds stamps validate to `None` through
 //!   `valid_picture_dims`, reserving `DEFAULT_EMBED_IMAGE_HEIGHT * zoom` before delivery, switching
-//!   once to the validated wire `original_size` when `Decoded` arrives in `PendingHeader`, and
+//!   once to the validated wire `original_size` when `Decoded` arrives in the `Probing` phase, and
 //!   staying at that exact height when uploaded and on all later frames.
 //!
 //! # What is compared with "current"
@@ -87,11 +101,11 @@
 //! | `ConversationPictureChunk` (bytes or error) | Unknown/late/duplicate `request_id`, wrong `(node_id, panel_id)`, bad `seq`/size/bounds | `ConversationPictureSubState::apply_chunk` drops or aborts with `ConversationPictureCancel` |
 //! | `ConversationPictureDelivery` on decode thread | `correlation_id` absent from `worker.pending`, `cancel` set, or worker stopped | `decode_loop` drops it before or after `decode_preview` |
 //! | Decoded `ImageWorkerOutcome` on UI thread | `stream_epoch` differs, `correlation_id` is not the asset's current active job, or `cancel` is set | `RemoteConversationImageBackend::accept_outcome` drops it |
-//! | Document revision for same asset | Stamp `Dims(a) -> Dims(b)` (`a != b`) or `None -> Dims(D)` with delivered `S != D` | `reconcile_remote_doc_update` calls `away_picture_transition`: keeps in-flight and agreeing textures, invalidates and refetches only on content change or mismatch |
+//! | Document revision for same asset | It carries a valid stamp that is not the known stamp, or a first stamp that is not the delivered size | `reconcile_remote_doc_update` calls `away_picture_content_transition`: `Refetch` cancels, drops the texture and fetches again; `Keep` only sets the box size |
 //! | `stream_epoch`, `(node_id, panel_id)`, or subscriber change | Binding does not match current panel snapshot | `PanelConversationImageCache` is dropped and recreated (cancels wire requests, frees textures) |
-//! | Transient failure (`Busy`, `Disconnected`, `TimedOut`) | Network/hub/home temporarily unavailable | Mapped to `ImageLoadFailure::Transient`: keeps reserved box, retries with bounded backoff, on doc revision advance, and immediately on reconnect |
-//! | `NotFound` | File absent on home or revision evicted from home history | Mapped to `ImageLoadFailure::Missing`: retries on doc revision advance, reconnect, or backoff without deadlock on stamped embeds |
-//! | Permanent failure (`NotAllowed`, `TooLarge`, `NotAPicture`, local decode error) | Home refused or bytes invalid | Cached until the asset's stamp changes or `stream_epoch` resets |
+//! | Transient failure (`Busy`, `Disconnected`, `TimedOut`, `PanelReset`, `Unsubscribed`) | Network/hub/home temporarily unavailable | Mapped to `ImageLoadFailure::Transient` (cache phase `RetryWait`): placeholder with the reserved box, retry after a bounded wait, on a new document revision, and immediately on reconnect |
+//! | `NotFound` | File absent on home or revision evicted from home history | Mapped to `ImageLoadFailure::Missing` (cache phase `Missing`): failure tile, re-probe after a bounded wait, on a new document revision, and immediately on reconnect; the tile stays while the re-probe is in flight |
+//! | Permanent failure (`NotAllowed`, `TooLarge`, `NotAPicture`, local decode error) | Home refused or bytes invalid | Cache phase `Failed`: failure tile until the stamp changes or `stream_epoch` resets |
 //! | Panel off-screen, closed, or switched to Terminal | Visibility or view changes | `flush_cancellations` / `Drop` sends `ConversationPictureCancel` immediately; `mark_offscreen` or drop frees GPU textures |
 
 use std::collections::HashMap;
@@ -107,10 +121,10 @@ use horizon_core::conversation_assets::{
 };
 use horizon_core::picture::{PictureError, decode_preview, valid_picture_dims};
 use horizon_core::sync::{
-    AwayPictureEntryState, AwayPictureEvent, AwayPictureFailureKind, AwayPictureKnownStamp, AwayPictureTextureAction,
-    AwayPictureTransferState, AwayPictureWireAction, CONVERSATION_PICTURE_MAX_SIDE, ConversationPictureAbortReason,
-    ConversationPictureClientHandle, ConversationPictureDelivery, ConversationPictureFetchRequest,
-    ConversationPictureResult, SyncConversationPictureOutcome, away_picture_transition,
+    AwayPictureContent, AwayPictureContentAction, AwayPictureContentEvent, CONVERSATION_PICTURE_MAX_SIDE,
+    ConversationPictureAbortReason, ConversationPictureClientHandle, ConversationPictureDelivery,
+    ConversationPictureFetchRequest, ConversationPictureResult, SyncConversationPictureOutcome,
+    away_picture_content_transition,
 };
 
 use crate::conversation_view::image_cache::{ConversationImageCache, ImageDecodeBackend};
@@ -175,93 +189,61 @@ impl RemoteDocEmbedMap {
         }
     }
 
-    /// Build initial away picture entry states matching the validated stamps of this document.
+    /// Make the content state of each picture of this document from its validated stamp.
     #[must_use]
-    pub(crate) fn initial_entry_states(&self) -> HashMap<AssetRef, AwayPictureEntryState> {
+    pub(crate) fn initial_content_states(&self) -> HashMap<AssetRef, AwayPictureContent> {
         self.embeds
             .iter()
-            .map(|(asset, &(_, _, dims))| {
-                (
-                    asset.clone(),
-                    AwayPictureEntryState::new(AwayPictureKnownStamp::from_option(dims)),
-                )
-            })
+            .map(|(asset, &(_, _, dims))| (asset.clone(), AwayPictureContent::new(dims)))
             .collect()
     }
 }
 
-enum DocSyncAction {
-    Invalidate(AssetRef, Option<[u32; 2]>),
-    AdoptKnownSize(AssetRef, Option<[u32; 2]>),
-}
-
-/// Reconcile a newer remote document revision against the panel's away picture entry states
-/// through the single pure transition function [`away_picture_transition`].
+/// Apply a newer remote document revision to the content states of the panel through the one
+/// pure function [`away_picture_content_transition`], and tell the cache what follows.
+///
+/// A revision without a valid stamp for an asset is no event for that asset. A new document
+/// revision by itself makes each `RetryWait` and `Missing` entry due in the cache.
 pub(crate) fn reconcile_remote_doc_update(
     cache: &mut ConversationImageCache,
     doc_map: &Mutex<RemoteDocEmbedMap>,
-    entry_states: &Mutex<HashMap<AssetRef, AwayPictureEntryState>>,
+    content_states: &Mutex<HashMap<AssetRef, AwayPictureContent>>,
     stream_epoch: u64,
     doc: &ConversationDocument,
 ) {
     let next_map = RemoteDocEmbedMap::from_document(stream_epoch, doc);
-    let removed_assets: Vec<AssetRef> = {
-        let mut guard = doc_map.lock().unwrap_or_else(PoisonError::into_inner);
-        let removed = guard
-            .embeds
-            .keys()
-            .filter(|asset| !next_map.embeds.contains_key(*asset))
-            .cloned()
-            .collect();
-        *guard = next_map.clone();
-        removed
-    };
-
-    let mut actions = Vec::new();
+    let mut removed = Vec::new();
+    let mut stamped = Vec::new();
     {
-        let mut states = entry_states.lock().unwrap_or_else(PoisonError::into_inner);
-        for asset in removed_assets {
-            states.remove(&asset);
-            actions.push(DocSyncAction::Invalidate(asset, None));
-        }
-        for (asset, &(_, _, next_dims)) in &next_map.embeds {
-            let next_stamp = AwayPictureKnownStamp::from_option(next_dims);
+        let mut states = content_states.lock().unwrap_or_else(PoisonError::into_inner);
+        states.retain(|asset, _| {
+            let stays = next_map.embeds.contains_key(asset);
+            if !stays {
+                removed.push(asset.clone());
+            }
+            stays
+        });
+        for (asset, &(_, _, dims)) in &next_map.embeds {
             let Some(state) = states.get_mut(asset) else {
-                states.insert(asset.clone(), AwayPictureEntryState::new(next_stamp));
+                states.insert(asset.clone(), AwayPictureContent::new(dims));
                 continue;
             };
-            let tr = away_picture_transition(*state, AwayPictureEvent::DocumentRevision(next_stamp));
-            let mut stored = tr.next;
-            let must_invalidate = tr.texture == AwayPictureTextureAction::Drop
-                || matches!(
-                    tr.wire,
-                    AwayPictureWireAction::CancelInFlight | AwayPictureWireAction::CancelAndSend
-                );
-            if must_invalidate {
-                // Keep transfer `Idle` until `ConversationImageCache::end_frame` actually submits.
-                if stored.transfer == AwayPictureTransferState::InFlight {
-                    stored.transfer = AwayPictureTransferState::Idle;
-                }
-                *state = stored;
-                actions.push(DocSyncAction::Invalidate(asset.clone(), next_dims));
-            } else if tr.wire == AwayPictureWireAction::Send {
-                // Transient failure woken by revision advance; `schedule.rs` submits on `end_frame`.
-                if stored.transfer == AwayPictureTransferState::InFlight {
-                    stored.transfer = AwayPictureTransferState::Idle;
-                }
-                *state = stored;
-                actions.push(DocSyncAction::AdoptKnownSize(asset.clone(), next_dims));
-            } else {
-                *state = stored;
-                actions.push(DocSyncAction::AdoptKnownSize(asset.clone(), next_dims));
+            if let Some(stamp) = dims {
+                let tr = away_picture_content_transition(*state, AwayPictureContentEvent::Stamp(stamp));
+                *state = tr.next;
+                stamped.push((asset.clone(), stamp, tr.action));
             }
         }
     }
+    *doc_map.lock().unwrap_or_else(PoisonError::into_inner) = next_map;
 
-    for action in actions {
+    for asset in removed {
+        cache.forget_asset(&asset);
+    }
+    for (asset, stamp, action) in stamped {
         match action {
-            DocSyncAction::Invalidate(asset, dims) => cache.invalidate_asset(&asset, dims),
-            DocSyncAction::AdoptKnownSize(asset, dims) => cache.adopt_known_size(&asset, dims),
+            AwayPictureContentAction::Keep => cache.set_box_size(&asset, stamp),
+            AwayPictureContentAction::Refetch => cache.refetch_asset(&asset, stamp),
         }
     }
 }
@@ -297,7 +279,6 @@ struct PendingDecodeMeta {
     stream_epoch: u64,
     generation: u64,
     asset: AssetRef,
-    stamped_dims: Option<[u32; 2]>,
     max_side: u32,
     cancel: Arc<AtomicBool>,
     outcome_tx: Sender<TaggedOutcome>,
@@ -389,7 +370,7 @@ pub(crate) struct RemoteConversationImageBackend {
     panel_id: String,
     stream_epoch: u64,
     doc_map: Arc<Mutex<RemoteDocEmbedMap>>,
-    entry_states: Arc<Mutex<HashMap<AssetRef, AwayPictureEntryState>>>,
+    content_states: Arc<Mutex<HashMap<AssetRef, AwayPictureContent>>>,
     wake: RepaintHook,
     worker: Arc<DecodeWorker>,
     outcome_tx: Sender<TaggedOutcome>,
@@ -405,7 +386,7 @@ impl RemoteConversationImageBackend {
         panel_id: String,
         stream_epoch: u64,
         doc_map: Arc<Mutex<RemoteDocEmbedMap>>,
-        entry_states: Arc<Mutex<HashMap<AssetRef, AwayPictureEntryState>>>,
+        content_states: Arc<Mutex<HashMap<AssetRef, AwayPictureContent>>>,
         wake: RepaintHook,
     ) -> Self {
         Self::new_with_client(
@@ -414,7 +395,7 @@ impl RemoteConversationImageBackend {
             panel_id,
             stream_epoch,
             doc_map,
-            entry_states,
+            content_states,
             wake,
             DecodeWorker::shared(),
         )
@@ -428,7 +409,7 @@ impl RemoteConversationImageBackend {
         panel_id: String,
         stream_epoch: u64,
         doc_map: Arc<Mutex<RemoteDocEmbedMap>>,
-        entry_states: Arc<Mutex<HashMap<AssetRef, AwayPictureEntryState>>>,
+        content_states: Arc<Mutex<HashMap<AssetRef, AwayPictureContent>>>,
         wake: RepaintHook,
         worker: Arc<DecodeWorker>,
     ) -> Self {
@@ -439,7 +420,7 @@ impl RemoteConversationImageBackend {
             panel_id,
             stream_epoch,
             doc_map,
-            entry_states,
+            content_states,
             wake,
             worker,
             outcome_tx,
@@ -449,6 +430,9 @@ impl RemoteConversationImageBackend {
     }
 
     /// Single acceptor for decoded outcomes belonging to this panel.
+    ///
+    /// Delivered bytes pass the content state of the entry: `Keep` accepts them with the box
+    /// size of the content state, `Refetch` drops them and sends the one mismatch request.
     fn accept_outcome(&self, tagged: TaggedOutcome) -> Option<ImageWorkerOutcome> {
         let wire_original_size = tagged.wire_original_size;
         let max_side = tagged.max_side;
@@ -456,65 +440,40 @@ impl RemoteConversationImageBackend {
             let mut active = self.active_by_asset.lock().unwrap_or_else(PoisonError::into_inner);
             accept_panel_outcome(self.stream_epoch, &mut active, tagged)?
         };
-
-        let asset = outcome.asset.clone();
-        match &mut outcome.result {
-            Ok(ImageWorkerPayload::Decoded { preview, .. }) => {
-                let wire_size = wire_original_size.unwrap_or(preview.file_size);
-                let tr = {
-                    let mut states = self.entry_states.lock().unwrap_or_else(PoisonError::into_inner);
-                    let entry = states
-                        .entry(asset.clone())
-                        .or_insert_with(|| AwayPictureEntryState::new(AwayPictureKnownStamp::None));
-                    let tr = away_picture_transition(*entry, AwayPictureEvent::BytesDelivered { size: wire_size });
-                    if tr.texture == AwayPictureTextureAction::Drop {
-                        let mut stored = tr.next;
-                        stored.transfer = AwayPictureTransferState::Idle;
-                        *entry = stored;
-                    } else {
-                        *entry = tr.next;
-                    }
-                    tr
-                };
-                if let AwayPictureKnownStamp::Dims(stamp) = tr.next.stamp {
-                    preview.file_size = stamp;
-                }
-                if tr.texture == AwayPictureTextureAction::Drop {
-                    if self.resubmit_for_mismatch(outcome.generation, &asset, max_side, cancel) {
-                        return None;
-                    }
-                    self.record_transfer_failed(&asset, AwayPictureFailureKind::Transient);
-                    return Some(ImageWorkerOutcome {
-                        generation: outcome.generation,
-                        asset,
-                        result: Err(ImageLoadFailure::Transient),
-                    });
-                }
+        let Ok(ImageWorkerPayload::Decoded { preview, .. }) = &mut outcome.result else {
+            // A failure or a header changes no content state. The cache owns the phase.
+            return Some(outcome);
+        };
+        let wire_size = wire_original_size.unwrap_or(preview.file_size);
+        let tr = {
+            let mut states = self.content_states.lock().unwrap_or_else(PoisonError::into_inner);
+            // No content state: the asset left the document, so its bytes are dropped.
+            let state = states.get_mut(&outcome.asset)?;
+            let tr = away_picture_content_transition(*state, AwayPictureContentEvent::Delivered(wire_size));
+            *state = tr.next;
+            tr
+        };
+        match tr.action {
+            AwayPictureContentAction::Keep => {
+                preview.file_size = tr.next.box_source().dims().unwrap_or(wire_size);
                 Some(outcome)
             }
-            Ok(ImageWorkerPayload::Header { .. }) => Some(outcome),
-            Err(failure) => {
-                let kind = if matches!(failure, ImageLoadFailure::Transient | ImageLoadFailure::Missing) {
-                    AwayPictureFailureKind::Transient
-                } else {
-                    AwayPictureFailureKind::Final
-                };
-                self.record_transfer_failed(&asset, kind);
-                Some(outcome)
+            AwayPictureContentAction::Refetch => {
+                if self.resubmit_for_mismatch(outcome.generation, &outcome.asset, max_side, cancel) {
+                    return None;
+                }
+                Some(ImageWorkerOutcome {
+                    generation: outcome.generation,
+                    asset: outcome.asset,
+                    result: Err(ImageLoadFailure::Transient),
+                })
             }
-        }
-    }
-
-    fn record_transfer_failed(&self, asset: &AssetRef, kind: AwayPictureFailureKind) {
-        let mut states = self.entry_states.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entry) = states.get_mut(asset) {
-            let tr = away_picture_transition(*entry, AwayPictureEvent::TransferFailed(kind));
-            *entry = tr.next;
         }
     }
 
     /// Re-submit one wire request after a stamp/delivered-size mismatch, reusing the active
-    /// `ConversationImageCache` job's `generation` and `cancel` handle.
+    /// `ConversationImageCache` job's `generation` and `cancel` handle, so the cache stays in
+    /// its in-flight phase.
     fn resubmit_for_mismatch(&self, generation: u64, asset: &AssetRef, max_side: u32, cancel: Arc<AtomicBool>) -> bool {
         if !self.client.is_supported() || self.stream_epoch == 0 || cancel.load(Ordering::Acquire) {
             return false;
@@ -522,16 +481,7 @@ impl RemoteConversationImageBackend {
         let Some(delivery_tx) = self.worker.delivery_sender() else {
             return false;
         };
-        let Some((stream_epoch, revision, block_id, embed_index, stamped_dims)) = ({
-            let map = self.doc_map.lock().unwrap_or_else(PoisonError::into_inner);
-            if map.stream_epoch != self.stream_epoch || map.revision == 0 {
-                None
-            } else {
-                map.embeds
-                    .get(asset)
-                    .map(|&(block_id, embed_index, dims)| (map.stream_epoch, map.revision, block_id, embed_index, dims))
-            }
-        }) else {
+        let Some((stream_epoch, revision, block_id, embed_index)) = self.embed_position(asset) else {
             return false;
         };
 
@@ -542,7 +492,6 @@ impl RemoteConversationImageBackend {
                 stream_epoch,
                 generation,
                 asset: asset.clone(),
-                stamped_dims,
                 max_side,
                 cancel,
                 outcome_tx: self.outcome_tx.clone(),
@@ -571,12 +520,18 @@ impl RemoteConversationImageBackend {
             self.client.cancel(wire_req_id);
             return false;
         }
-        let mut states = self.entry_states.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entry) = states.get_mut(asset) {
-            let tr = away_picture_transition(*entry, AwayPictureEvent::ScrolledIn);
-            *entry = tr.next;
-        }
         true
+    }
+
+    /// The `(stream_epoch, revision, block_id, embed_index)` that names `asset` in the current
+    /// document of this panel binding.
+    fn embed_position(&self, asset: &AssetRef) -> Option<(u64, u64, u64, u32)> {
+        let map = self.doc_map.lock().unwrap_or_else(PoisonError::into_inner);
+        if map.stream_epoch != self.stream_epoch || map.revision == 0 {
+            return None;
+        }
+        let &(block_id, embed_index, _) = map.embeds.get(asset)?;
+        Some((map.stream_epoch, map.revision, block_id, embed_index))
     }
 
     /// Register decode metadata before sending the wire request so a fast reply on
@@ -637,7 +592,7 @@ impl RemoteConversationImageBackend {
     }
 
     fn cancel_dropped_jobs(&self) {
-        let cancelled: Vec<(AssetRef, u64, Option<u64>)> = {
+        let cancelled: Vec<(u64, Option<u64>)> = {
             let mut active = self.active_by_asset.lock().unwrap_or_else(PoisonError::into_inner);
             let assets: Vec<AssetRef> = active
                 .iter()
@@ -647,21 +602,12 @@ impl RemoteConversationImageBackend {
             let mut out = Vec::with_capacity(assets.len());
             for asset in assets {
                 if let Some(job) = active.remove(&asset) {
-                    out.push((asset, job.correlation_id, job.wire_req_id));
+                    out.push((job.correlation_id, job.wire_req_id));
                 }
             }
             out
         };
-        if !cancelled.is_empty() {
-            let mut states = self.entry_states.lock().unwrap_or_else(PoisonError::into_inner);
-            for (asset, _, _) in &cancelled {
-                if let Some(entry) = states.get_mut(asset) {
-                    let tr = away_picture_transition(*entry, AwayPictureEvent::ScrolledOut);
-                    *entry = tr.next;
-                }
-            }
-        }
-        for (_, corr_id, wire_id) in cancelled {
+        for (corr_id, wire_id) in cancelled {
             self.worker.remove_pending(corr_id);
             if let Some(id) = wire_id {
                 self.client.cancel(id);
@@ -702,14 +648,7 @@ impl ImageDecodeBackend for RemoteConversationImageBackend {
             return None;
         }
         let delivery_tx = self.worker.delivery_sender()?;
-        let (stream_epoch, revision, block_id, embed_index, stamped_dims) = {
-            let map = self.doc_map.lock().unwrap_or_else(PoisonError::into_inner);
-            if map.stream_epoch != self.stream_epoch || map.revision == 0 {
-                return None;
-            }
-            let &(block_id, embed_index, stamped_dims) = map.embeds.get(&asset)?;
-            (map.stream_epoch, map.revision, block_id, embed_index, stamped_dims)
-        };
+        let (stream_epoch, revision, block_id, embed_index) = self.embed_position(&asset)?;
 
         let max_side = match phase {
             ImageLoadPhase::ProbeHeader => CONVERSATION_PICTURE_MAX_SIDE,
@@ -724,7 +663,6 @@ impl ImageDecodeBackend for RemoteConversationImageBackend {
                 stream_epoch,
                 generation,
                 asset: asset.clone(),
-                stamped_dims,
                 max_side,
                 cancel: Arc::clone(&cancel),
                 outcome_tx: self.outcome_tx.clone(),
@@ -755,17 +693,6 @@ impl ImageDecodeBackend for RemoteConversationImageBackend {
             return None;
         }
 
-        {
-            let mut states = self.entry_states.lock().unwrap_or_else(PoisonError::into_inner);
-            let entry = states
-                .entry(asset)
-                .or_insert_with(|| AwayPictureEntryState::new(AwayPictureKnownStamp::from_option(stamped_dims)));
-            if entry.transfer == AwayPictureTransferState::FailedTransient {
-                *entry = away_picture_transition(*entry, AwayPictureEvent::Timeout).next;
-            }
-            *entry = away_picture_transition(*entry, AwayPictureEvent::ScrolledIn).next;
-        }
-
         Some(cancel)
     }
 
@@ -789,20 +716,6 @@ impl ImageDecodeBackend for RemoteConversationImageBackend {
 
     fn supports_non_budget_shrink(&self) -> bool {
         false
-    }
-
-    fn on_asset_evicted(&self, asset: &AssetRef) {
-        let mut states = self.entry_states.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entry) = states.get_mut(asset) {
-            *entry = away_picture_transition(*entry, AwayPictureEvent::Evicted).next;
-        }
-    }
-
-    fn on_all_evicted(&self) {
-        let mut states = self.entry_states.lock().unwrap_or_else(PoisonError::into_inner);
-        for entry in states.values_mut() {
-            *entry = away_picture_transition(*entry, AwayPictureEvent::Evicted).next;
-        }
     }
 }
 
@@ -844,7 +757,7 @@ fn decode_loop(
             continue;
         }
 
-        let (result, wire_original_size) = decode_delivery(&meta, delivery.result);
+        let (result, wire_original_size) = decode_delivery(meta.max_side, delivery.result);
         if meta.cancel.load(Ordering::Acquire) || stop.load(Ordering::Acquire) {
             continue;
         }
@@ -864,7 +777,7 @@ fn decode_loop(
 }
 
 fn decode_delivery(
-    meta: &PendingDecodeMeta,
+    max_side: u32,
     delivery: ConversationPictureResult,
 ) -> (Result<ImageWorkerPayload, ImageLoadFailure>, Option<[u32; 2]>) {
     match delivery {
@@ -877,13 +790,11 @@ fn decode_delivery(
             let Some(wire_orig) = valid_picture_dims(original_size[0], original_size[1]) else {
                 return (Err(ImageLoadFailure::DecodeError), None);
             };
-            // Stamped size rule: when the document carries a valid stamp, pin `file_size` to
-            // the stamp so the box never jumps when bytes arrive. When unstamped `(0, 0)`,
-            // adopt the validated wire `original_size`.
-            let file_size = meta.stamped_dims.unwrap_or(wire_orig);
-            match decode_preview(&bytes, meta.max_side) {
+            match decode_preview(&bytes, max_side) {
                 Ok(mut preview) => {
-                    preview.file_size = file_size;
+                    // The validated wire `original_size`. `accept_outcome` replaces it with
+                    // the box size of the content state on the UI thread.
+                    preview.file_size = wire_orig;
                     // Over the wire there is no cheap header probe: both `ProbeHeader` and
                     // `Decode` fetch and decode the preview once and hand it straight to the
                     // cache so size and texture are served by a single transfer.

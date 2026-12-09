@@ -76,18 +76,18 @@ fn remote_doc_embed_map_extracts_and_validates_stamps() {
     assert_eq!(map1.embeds.get(&AssetRef::new("second.png")), Some(&(12, 1, None)));
     assert_eq!(map1.embeds.get(&AssetRef::new("bad_stamp.png")), Some(&(12, 2, None)));
 
-    let states = map1.initial_entry_states();
+    let states = map1.initial_content_states();
     assert_eq!(
-        states.get(&AssetRef::new("first.png")).map(|s| s.stamp),
-        Some(AwayPictureKnownStamp::Dims([800, 600]))
+        states.get(&AssetRef::new("first.png")).copied(),
+        Some(AwayPictureContent::new(Some([800, 600])))
     );
     assert_eq!(
-        states.get(&AssetRef::new("second.png")).map(|s| s.stamp),
-        Some(AwayPictureKnownStamp::None)
+        states.get(&AssetRef::new("second.png")).copied(),
+        Some(AwayPictureContent::new(None))
     );
     assert_eq!(
-        states.get(&AssetRef::new("bad_stamp.png")).map(|s| s.stamp),
-        Some(AwayPictureKnownStamp::None)
+        states.get(&AssetRef::new("bad_stamp.png")).copied(),
+        Some(AwayPictureContent::new(None))
     );
 }
 
@@ -95,7 +95,6 @@ fn insert_test_job(
     worker: &DecodeWorker,
     correlation_id: u64,
     asset: &str,
-    stamped_dims: Option<[u32; 2]>,
     cancelled: bool,
     outcome_tx: &Sender<TaggedOutcome>,
     wake: &RepaintHook,
@@ -106,7 +105,6 @@ fn insert_test_job(
             stream_epoch: 7,
             generation: 1,
             asset: AssetRef::new(asset),
-            stamped_dims,
             max_side: 1_600,
             cancel: Arc::new(AtomicBool::new(cancelled)),
             outcome_tx: outcome_tx.clone(),
@@ -147,40 +145,31 @@ fn away_remote_image_backend_decodes_cancels_and_respects_size_rule() {
     let wake_flag = Arc::clone(&woken);
     let wake: RepaintHook = Arc::new(move || wake_flag.store(true, Ordering::Release));
 
-    insert_test_job(
-        &worker,
-        1,
-        "stamped.png",
-        Some([2_000, 1_000]),
-        false,
-        &outcome_tx,
-        &wake,
-    );
-    insert_test_job(&worker, 2, "cancelled.png", Some([400, 200]), true, &outcome_tx, &wake);
-    insert_test_job(&worker, 3, "unstamped.png", None, false, &outcome_tx, &wake);
+    insert_test_job(&worker, 1, "first.png", false, &outcome_tx, &wake);
+    insert_test_job(&worker, 2, "cancelled.png", true, &outcome_tx, &wake);
+    insert_test_job(&worker, 3, "second.png", false, &outcome_tx, &wake);
 
     send_test_png(&delivery_tx, 102, 2, [400, 200], png.clone());
     send_test_png(&delivery_tx, 101, 1, [1_999, 999], png.clone());
     send_test_png(&delivery_tx, 103, 3, [1_200, 600], png);
 
-    let first = outcome_rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("stamped outcome");
+    let first = outcome_rx.recv_timeout(Duration::from_secs(5)).expect("first outcome");
     assert_eq!(first.correlation_id, 1);
-    assert_eq!(first.outcome.asset, AssetRef::new("stamped.png"));
+    assert_eq!(first.outcome.asset, AssetRef::new("first.png"));
+    // The decode thread reports the validated wire size. `accept_outcome` sets the box size
+    // from the content state of the entry on the UI thread.
+    assert_eq!(first.wire_original_size, Some([1_999, 999]));
     match first.outcome.result {
         Ok(ImageWorkerPayload::Decoded { preview, .. }) => {
-            assert_eq!(preview.file_size, [2_000, 1_000], "stamped size must never jump");
+            assert_eq!(preview.file_size, [1_999, 999]);
             assert_eq!(preview.size, [400, 200]);
         }
         other => panic!("expected Decoded, got {other:?}"),
     }
 
-    let second = outcome_rx
-        .recv_timeout(Duration::from_secs(5))
-        .expect("unstamped outcome");
+    let second = outcome_rx.recv_timeout(Duration::from_secs(5)).expect("second outcome");
     assert_eq!(second.correlation_id, 3);
-    assert_eq!(second.outcome.asset, AssetRef::new("unstamped.png"));
+    assert_eq!(second.outcome.asset, AssetRef::new("second.png"));
     match second.outcome.result {
         Ok(ImageWorkerPayload::Decoded { preview, .. }) => {
             assert_eq!(preview.file_size, [1_200, 600]);
@@ -337,8 +326,8 @@ fn stamped_transient_failure_keeps_placeholder_retries_on_reconnect_and_invalida
     assert!(cache.has_uploaded_texture(&asset));
     assert_eq!(cache.known_size(&asset), Some([800, 400]));
 
-    // Stamp changes on home file overwrite -> invalidate_asset drops old texture and updates stamp.
-    cache.invalidate_asset(&asset, Some([1_000, 500]));
+    // Stamp changes on home file overwrite -> refetch_asset drops old texture and updates stamp.
+    cache.refetch_asset(&asset, [1_000, 500]);
     assert!(!cache.has_uploaded_texture(&asset));
     assert_eq!(cache.known_size(&asset), Some([1_000, 500]));
 

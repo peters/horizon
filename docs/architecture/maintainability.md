@@ -633,7 +633,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   hashing. `virtual_list.rs` owns prefix-sum offsets, visible-range binary
   search, scroll-stability compensation, and follow-the-tail state. `inline.rs`,
   `code.rs`, `table.rs`, `blocks.rs`, `tool_run.rs`, `question.rs`, and
-  `embed.rs`, `image_budget.rs`, and `image_cache/` (`mod.rs`, `schedule.rs`)
+  `embed.rs`, `image_budget.rs`, and `image_cache/` (`mod.rs`, `entry.rs`, `schedule.rs`)
   render styled spans (`https`-only link
   filtering), syntax-colored unwrapped code blocks, horizontally scrollable
   tables, person bubbles, lists, quotes, tool runs, question cards, decoded

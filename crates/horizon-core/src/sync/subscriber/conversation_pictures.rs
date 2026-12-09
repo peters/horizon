@@ -545,8 +545,8 @@ impl SyncSubscriber {
 
 pub mod entry_state;
 pub use self::entry_state::{
-    AwayPictureEntryState, AwayPictureEvent, AwayPictureFailureKind, AwayPictureKnownStamp, AwayPictureTextureAction,
-    AwayPictureTransferState, AwayPictureTransition, AwayPictureWireAction, transition as away_picture_transition,
+    AwayPictureBoxSource, AwayPictureContent, AwayPictureContentAction, AwayPictureContentEvent,
+    AwayPictureContentTransition, transition as away_picture_content_transition,
 };
 
 #[cfg(test)]

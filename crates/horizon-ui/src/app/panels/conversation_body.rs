@@ -22,7 +22,7 @@ use horizon_core::conversation_assets::{
     ConversationAssetRoots, ConversationImageWorker, panel_conversation_asset_roots,
 };
 use horizon_core::sync::{
-    AwayPictureEntryState, ConversationPictureClientHandle, RemoteConversationStatus, SyncSubscriber,
+    AwayPictureContent, ConversationPictureClientHandle, RemoteConversationStatus, SyncSubscriber,
 };
 use horizon_core::{
     ConversationWorker, Panel, PanelAgentState, PanelId, PanelView, RepaintHook, active_permission, active_question,
@@ -69,7 +69,7 @@ struct RemotePanelBinding {
     stream_epoch: u64,
     last_session_epoch: u64,
     doc_map: Arc<Mutex<RemoteDocEmbedMap>>,
-    entry_states: Arc<Mutex<HashMap<AssetRef, AwayPictureEntryState>>>,
+    content_states: Arc<Mutex<HashMap<AssetRef, AwayPictureContent>>>,
 }
 
 impl RemotePanelBinding {
@@ -144,7 +144,7 @@ impl PanelConversationImageCache {
         let client = sub.conversation_picture_client();
         let last_session_epoch = client.session_epoch();
         let initial_map = RemoteDocEmbedMap::from_document(stream_epoch, doc);
-        let entry_states = Arc::new(Mutex::new(initial_map.initial_entry_states()));
+        let content_states = Arc::new(Mutex::new(initial_map.initial_content_states()));
         let doc_map = Arc::new(Mutex::new(initial_map));
         let backend = RemoteConversationImageBackend::new(
             client.clone(),
@@ -152,7 +152,7 @@ impl PanelConversationImageCache {
             remote_panel_id.to_owned(),
             stream_epoch,
             Arc::clone(&doc_map),
-            Arc::clone(&entry_states),
+            Arc::clone(&content_states),
             Arc::clone(repaint_hook),
         );
         Self {
@@ -164,7 +164,7 @@ impl PanelConversationImageCache {
                 stream_epoch,
                 last_session_epoch,
                 doc_map,
-                entry_states,
+                content_states,
             }),
             #[cfg(test)]
             worker_repaint_requests: Arc::new(AtomicU64::new(0)),
@@ -200,7 +200,7 @@ impl PanelConversationImageCache {
         reconcile_remote_doc_update(
             &mut self.cache,
             &binding.doc_map,
-            &binding.entry_states,
+            &binding.content_states,
             stream_epoch,
             doc,
         );
