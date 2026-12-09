@@ -441,3 +441,29 @@ validation and limits for `ConversationPictureRequest` (field `96`),
   size and format fields.
 - **Not guaranteed.** Protocol validation does not verify that encoded bytes
   decode cleanly; the receiver validates and decodes bytes on a worker thread.
+
+## Repository clone (`repo-clone-v1`)
+
+`crates/horizon-sync-protocol/src/repo_clone.rs` defines wire validation and
+bounds for `RepoSearchRequest` (field `100`), `RepoSearchReply` (field `101`),
+`RepoCloneProbeRequest` (field `102`), `RepoCloneProbeReply` (field `103`),
+`RepoCloneStart` (field `104`), `RepoCloneEvent` (field `105`), and
+`RepoCloneCancel` (field `106`) under protocol version `2` capability
+`repo-clone-v1`.
+
+- **Bounded inputs and outputs.** Validation requires `validate_sync_id` for
+  `node_id` (and non-empty `workspace_id` on `Done`), non-zero `request_id`,
+  queries up to `MAX_REPO_SEARCH_QUERY_BYTES` (`256`) with no control
+  characters, up to `MAX_REPO_SEARCH_RESULTS` (`50`) rows with validated
+  `owner/repo` (`100`/`100` bytes) and `200`-character sanitized descriptions,
+  raw `source` up to `MAX_REPO_SOURCE_INPUT_BYTES` (`512`) with no control
+  characters, canonical `host` up to `MAX_REPO_HOST_LEN` (`253`), absolute
+  paths up to `MAX_PATH_BYTES` (`1_024`), sanitized non-empty `workspace_name`
+  up to `MAX_LABEL_CHARS` (`128`), `percent <= 100`, and untrusted display
+  `error_detail` up to `MAX_REPO_CLONE_ERROR_DETAIL_CHARS` (`200`) characters
+  only when `state` is `Failed` and `error` is `Other`.
+- **Strict enums and old-peer safety.** Receive validation refuses `Unspecified`
+  and unknown status, outcome, state, error, and refusal values and forbids
+  fields that do not match the active variant. An older peer that does not know
+  fields `100` to `106` decodes `WireCodecError::EmptyEnvelope`. See
+  `docs/review/trust-boundaries/sync-repo-clone.md`.

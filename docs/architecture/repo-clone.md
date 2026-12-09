@@ -151,3 +151,12 @@ engine and the flow model for `WorkspaceFolder` and `NewWorkspace` pickers:
 - `OpenWorkspace` opens the cloned or existing folder as a workspace at once,
   records it in recent folders, and remembers its parent folder as the clone
   root for the run.
+
+## Remote clones through Device Sync
+
+A home node can run this clone engine on request of an away device with the
+Full access role over Device Sync capability `repo-clone-v1`. The home uses its
+own `gh` and `git` programs and credentials, continues the clone if the away
+device disconnects, and creates the workspace on the home when the clone ends.
+Read `docs/review/trust-boundaries/sync-repo-clone.md` for the wire contract
+and trust boundary.

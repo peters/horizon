@@ -28,6 +28,7 @@ mod pairing_code;
 mod panel_file;
 mod panel_upload;
 mod prompt_detail;
+mod repo_clone;
 mod sanitize;
 mod state;
 
@@ -61,6 +62,7 @@ pub use self::pb::{
     sync_envelope::Payload as EnvelopePayload, *,
 };
 pub use self::prompt_detail::*;
+pub use self::repo_clone::*;
 pub use self::sanitize::*;
 pub use self::state::*;
 
@@ -95,6 +97,8 @@ pub const CAPABILITY_PANEL_RESTART_V1: &str = "panel-restart-v1";
 pub const CAPABILITY_PANEL_FILE_TRANSFER_V1: &str = "panel-file-transfer-v1";
 pub const CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1: &str = "panel-file-upload-window-v1";
 pub const CAPABILITY_PANEL_FILE_FETCH_V1: &str = "panel-file-fetch-v1";
+/// A home node searches GitHub repositories via its own `gh` and clones them on request of a Full access away device.
+pub const CAPABILITY_REPO_CLONE_V1: &str = "repo-clone-v1";
 pub const PING_INTERVAL_MS: u64 = 10_000;
 pub const SILENCE_TIMEOUT_MS: u64 = 25_000;
 pub const HELLO_TIMEOUT_MS: u64 = 5_000;
