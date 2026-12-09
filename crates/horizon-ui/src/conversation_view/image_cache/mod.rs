@@ -12,7 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use egui::{ColorImage, Context, TextureHandle, TextureOptions, Ui};
 use horizon_conversation::{AssetRef, BlockId, Embed, EmbedKind};
@@ -47,6 +47,21 @@ pub const MAX_IN_FLIGHT_DECODES: usize = 8;
 
 /// Maximum number of cached image metadata/failure entries retained per panel.
 pub const MAX_CACHED_IMAGE_ENTRIES: usize = 512;
+
+/// Initial backoff before a visible missing image is re-probed on a later frame
+/// when the document revision has not changed.
+pub const MISSING_REPROBE_BASE_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Upper bound on exponential backoff for re-probing a visible missing image.
+pub const MISSING_REPROBE_MAX_INTERVAL: Duration = Duration::from_secs(30);
+
+/// Compute the bounded backoff interval before re-probing a missing image.
+pub(super) fn missing_reprobe_interval(retry_count: u8) -> Duration {
+    let shift = u32::from(retry_count.min(4));
+    MISSING_REPROBE_BASE_INTERVAL
+        .saturating_mul(1_u32 << shift)
+        .min(MISSING_REPROBE_MAX_INTERVAL)
+}
 
 /// Pluggable off-UI-thread probe and decode backend used by [`ConversationImageCache`].
 pub trait ImageDecodeBackend {
@@ -117,11 +132,24 @@ struct UploadedTexture {
 
 enum EntryJobState {
     Idle,
-    PendingHeader { cancel: Arc<AtomicBool> },
-    Decoding { cancel: Arc<AtomicBool>, is_shrink: bool },
-    ReadyToUpload { preview: PreviewPicture },
+    PendingHeader {
+        cancel: Arc<AtomicBool>,
+        missing_retries: u8,
+    },
+    Decoding {
+        cancel: Arc<AtomicBool>,
+        is_shrink: bool,
+    },
+    ReadyToUpload {
+        preview: PreviewPicture,
+    },
     WaitingForBudget,
-    Failed(ImageLoadFailure),
+    Failed {
+        failure: ImageLoadFailure,
+        failed_at: Instant,
+        failed_at_revision: u64,
+        missing_retries: u8,
+    },
 }
 
 struct ImageEntry {
@@ -194,6 +222,7 @@ pub struct ConversationImageCache {
     uploads_this_frame: usize,
     decode_requests_this_frame: usize,
     frame_counter: u64,
+    doc_revision: u64,
     generation: u64,
     stats: ImageCacheStats,
 }
@@ -310,6 +339,7 @@ impl ConversationImageCache {
             uploads_this_frame: 0,
             decode_requests_this_frame: 0,
             frame_counter: 0,
+            doc_revision: 0,
             generation: 1,
             stats: ImageCacheStats::default(),
         }
@@ -360,7 +390,7 @@ impl ConversationImageCache {
             if entry.uploaded.take().is_some() {
                 self.stats.evictions = self.stats.evictions.saturating_add(1);
             }
-            if !matches!(entry.job, EntryJobState::Failed(_)) {
+            if !matches!(entry.job, EntryJobState::Failed { .. }) {
                 entry.job = EntryJobState::Idle;
             }
         }
@@ -451,7 +481,7 @@ impl ConversationImageCache {
     #[must_use]
     pub fn failure(&self, asset: &AssetRef) -> Option<ImageLoadFailure> {
         self.entries.get(asset).and_then(|e| match e.job {
-            EntryJobState::Failed(f) => Some(f),
+            EntryJobState::Failed { failure, .. } => Some(failure),
             _ => None,
         })
     }
@@ -520,13 +550,23 @@ impl ConversationImageCache {
                     }
                 }
                 Err(failure) => {
+                    let missing_retries = match entry.job {
+                        EntryJobState::PendingHeader { missing_retries, .. }
+                        | EntryJobState::Failed { missing_retries, .. } => missing_retries,
+                        _ => 0,
+                    };
                     if let Some(old) = entry.uploaded.take() {
                         self.texture_bytes_used = self.texture_bytes_used.saturating_sub(old.texture_bytes);
                         self.uploaded_texture_count = self.uploaded_texture_count.saturating_sub(1);
                         self.stats.texture_bytes_used = self.texture_bytes_used;
                         freed_budget = true;
                     }
-                    entry.job = EntryJobState::Failed(failure);
+                    entry.job = EntryJobState::Failed {
+                        failure,
+                        failed_at: (self.clock)(),
+                        failed_at_revision: self.doc_revision,
+                        missing_retries,
+                    };
                 }
             }
         }
@@ -538,7 +578,7 @@ impl ConversationImageCache {
     fn cancel_all_in_flight(&mut self) {
         for entry in self.entries.values() {
             match &entry.job {
-                EntryJobState::PendingHeader { cancel } | EntryJobState::Decoding { cancel, .. } => {
+                EntryJobState::PendingHeader { cancel, .. } | EntryJobState::Decoding { cancel, .. } => {
                     cancel.store(true, Ordering::Release);
                     self.stats.cancellations = self.stats.cancellations.saturating_add(1);
                 }
@@ -635,7 +675,12 @@ impl ConversationImageCache {
         let texture_bytes = w.saturating_mul(h).saturating_mul(4);
         if w == 0 || h == 0 || preview.rgba.len() != texture_bytes {
             if let Some(entry) = self.entries.get_mut(asset) {
-                entry.job = EntryJobState::Failed(ImageLoadFailure::DecodeError);
+                entry.job = EntryJobState::Failed {
+                    failure: ImageLoadFailure::DecodeError,
+                    failed_at: (self.clock)(),
+                    failed_at_revision: self.doc_revision,
+                    missing_retries: 0,
+                };
             }
             return false;
         }
@@ -704,8 +749,12 @@ impl ConversationImageCache {
                 byte_len: None,
             };
         };
-        if let EntryJobState::Failed(failure) = entry.job {
-            return ImageEmbedPaintState::Failed(failure);
+        match entry.job {
+            EntryJobState::Failed { failure, .. } => return ImageEmbedPaintState::Failed(failure),
+            EntryJobState::PendingHeader { missing_retries, .. } if missing_retries > 0 => {
+                return ImageEmbedPaintState::Failed(ImageLoadFailure::Missing);
+            }
+            _ => {}
         }
         if let Some(uploaded) = &entry.uploaded {
             return ImageEmbedPaintState::Ready {
@@ -740,6 +789,10 @@ impl EmbedPainter for ConversationImageCache {
         self.visible_this_frame.clear();
         self.visible_order.clear();
         self.poll_worker();
+    }
+
+    fn set_document_revision(&mut self, revision: u64) {
+        self.doc_revision = revision;
     }
 
     fn paint_embed(

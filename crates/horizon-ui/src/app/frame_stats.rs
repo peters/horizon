@@ -15,11 +15,13 @@ const IDLE_REFRESH_MARGIN: Duration = Duration::from_millis(100);
 const MAX_FRAME_TIMESTAMPS: usize = 1024;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(super) struct FrameStatsSnapshot {
-    pub(super) fps: f32,
-    pub(super) frame_time_ms: f32,
-    pub(super) slowest_frame_time_ms: f32,
-    pub(super) sample_count: usize,
+pub(in crate::app) struct FrameStatsSnapshot {
+    pub(in crate::app) fps: f32,
+    pub(in crate::app) frame_time_ms: f32,
+    pub(in crate::app) slowest_frame_time_ms: f32,
+    pub(in crate::app) sample_count: usize,
+    /// Actual frames painted in the trailing 1 s window, including reactive and idle wakes.
+    pub(in crate::app) paints_per_sec: usize,
 }
 
 /// Measures render throughput, not how often Horizon happens to wake up.
@@ -28,10 +30,13 @@ pub(super) struct FrameStatsSnapshot {
 /// off to 100, 250, 500 and 1,000 ms while idle. The gap before such a timer
 /// frame is time spent waiting, so only frames whose previous pass asked for an
 /// immediate repaint (input, animation, streaming output, panning) extend the
-/// measured run; any other frame ends it.
+/// measured run; any other frame ends it. Actual paints in the trailing 1 s
+/// window are tracked separately in `all_frame_starts` so callers can report
+/// real paint rate without confusing it with continuous render pace.
 #[derive(Clone, Debug, Default)]
 pub(super) struct FrameStats {
     run_frame_starts: VecDeque<Instant>,
+    all_frame_starts: VecDeque<Instant>,
     run_open: bool,
     last_frame_at: Option<Instant>,
     previous_frame_at: Option<Instant>,
@@ -47,6 +52,15 @@ impl FrameStats {
             self.run_open = false;
         }
         self.previous_frame_at = self.last_frame_at.replace(now);
+        self.all_frame_starts.push_back(now);
+        while self.all_frame_starts.len() > MAX_FRAME_TIMESTAMPS
+            || self
+                .all_frame_starts
+                .front()
+                .is_some_and(|first| now.saturating_duration_since(*first) >= MEASUREMENT_WINDOW)
+        {
+            self.all_frame_starts.pop_front();
+        }
         self.last_frame_continuous = false;
         if continuous {
             self.mark_continuous();
@@ -98,17 +112,24 @@ impl FrameStats {
     }
 
     pub(super) fn snapshot(&self) -> FrameStatsSnapshot {
+        let paints_per_sec = self.all_frame_starts.len();
         let (Some(first), Some(last), Some(last_frame_at)) = (
             self.run_frame_starts.front(),
             self.run_frame_starts.back(),
             self.last_frame_at,
         ) else {
-            return FrameStatsSnapshot::default();
+            return FrameStatsSnapshot {
+                paints_per_sec,
+                ..FrameStatsSnapshot::default()
+            };
         };
         let sample_count = self.run_frame_starts.len() - 1;
         let span = last.saturating_duration_since(*first);
         if sample_count == 0 || span.is_zero() || last_frame_at.saturating_duration_since(*last) > IDLE_HOLD {
-            return FrameStatsSnapshot::default();
+            return FrameStatsSnapshot {
+                paints_per_sec,
+                ..FrameStatsSnapshot::default()
+            };
         }
 
         let slowest_frame_time = self
@@ -126,6 +147,7 @@ impl FrameStats {
             frame_time_ms,
             slowest_frame_time_ms: slowest_frame_time.as_secs_f32() * 1000.0,
             sample_count,
+            paints_per_sec,
         }
     }
 }
@@ -134,7 +156,7 @@ impl FrameStats {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{FrameStats, FrameStatsSnapshot, IDLE_HOLD, MAX_FRAME_TIMESTAMPS};
+    use super::{FrameStats, IDLE_HOLD, MAX_FRAME_TIMESTAMPS};
 
     /// egui's predicted frame time, subtracted from every delayed repaint.
     const EGUI_PREDICTED_DT: Duration = Duration::from_micros(16_667);
@@ -232,11 +254,10 @@ mod tests {
         for poll_ms in [100, 100, 250, 250, 500, 500, 1_000] {
             now += Duration::from_millis(poll_ms).saturating_sub(EGUI_PREDICTED_DT);
             frame_stats.record_frame(now, false);
-            assert_eq!(
-                frame_stats.snapshot(),
-                FrameStatsSnapshot::default(),
-                "{poll_ms} ms poll"
-            );
+            let snapshot = frame_stats.snapshot();
+            assert_eq!(snapshot.sample_count, 0, "{poll_ms} ms poll");
+            assert_eq!(snapshot.fps, 0.0, "{poll_ms} ms poll");
+            assert!(snapshot.paints_per_sec >= 1, "{poll_ms} ms poll");
             assert_eq!(frame_stats.idle_refresh_after(now), None);
         }
     }
@@ -250,7 +271,11 @@ mod tests {
 
         let poll = last + Duration::from_millis(100);
         frame_stats.record_frame(poll, false);
-        assert_eq!(frame_stats.snapshot(), measured);
+        let held = frame_stats.snapshot();
+        assert_eq!(held.sample_count, measured.sample_count);
+        assert_eq!(held.fps, measured.fps);
+        assert_eq!(held.frame_time_ms, measured.frame_time_ms);
+        assert_eq!(held.slowest_frame_time_ms, measured.slowest_frame_time_ms);
 
         let refresh = frame_stats
             .idle_refresh_after(poll)
@@ -260,8 +285,34 @@ mod tests {
         assert!(refreshed_at.saturating_duration_since(last) > IDLE_HOLD);
 
         frame_stats.record_frame(refreshed_at, false);
-        assert_eq!(frame_stats.snapshot(), FrameStatsSnapshot::default());
+        let idle = frame_stats.snapshot();
+        assert_eq!(idle.sample_count, 0);
+        assert_eq!(idle.fps, 0.0);
+        assert_eq!(idle.paints_per_sec, 2);
         assert_eq!(frame_stats.idle_refresh_after(refreshed_at), None);
+    }
+
+    #[test]
+    fn frame_stats_track_real_paints_per_sec_separately_from_render_pace() {
+        let mut frame_stats = FrameStats::default();
+        let start = Instant::now();
+        frame_stats.record_frame(start, false);
+        frame_stats.record_frame(start + Duration::from_millis(25), true);
+
+        let burst = frame_stats.snapshot();
+        assert_eq!(burst.sample_count, 1);
+        assert!((burst.fps - 40.0).abs() < 0.1);
+        assert_eq!(burst.paints_per_sec, 2);
+
+        // Steady 1 Hz idle polling reports 1 paint/s and 0 continuous samples.
+        let mut now = start + Duration::from_secs(2);
+        for _ in 0..4 {
+            frame_stats.record_frame(now, false);
+            now += Duration::from_secs(1);
+        }
+        let idle = frame_stats.snapshot();
+        assert_eq!(idle.sample_count, 0);
+        assert_eq!(idle.paints_per_sec, 1);
     }
 
     #[test]

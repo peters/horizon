@@ -21,6 +21,8 @@ mod virtual_list;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
+mod details_tests;
+#[cfg(test)]
 mod hit_test_tests;
 #[cfg(test)]
 mod image_cache_fixed_point_tests;
@@ -109,6 +111,11 @@ pub struct ConversationViewOutput {
 pub trait EmbedPainter {
     /// Called once at the start of each conversation frame before visible blocks render.
     fn begin_frame(&mut self, _ctx: &egui::Context) {}
+
+    /// Notify the embed painter of the current document revision so transient
+    /// missing-file failures can be re-probed off the UI thread when the
+    /// document advances.
+    fn set_document_revision(&mut self, _revision: u64) {}
 
     /// Paint `embed` inside `ui` with at most `max_width` logical points.
     fn paint_embed(
@@ -356,6 +363,7 @@ impl ConversationView {
         let scroll_override = self.virtual_list.take_scroll_override(viewport_height, content_pad_y);
 
         embed_painter.begin_frame(ui.ctx());
+        embed_painter.set_document_revision(doc.revision);
         let scroll_out = ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(scroll_rect)

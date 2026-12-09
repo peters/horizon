@@ -28,7 +28,7 @@ use super::super::HorizonApp;
 use crate::conversation_composer::{self, ComposerProps, ComposerWidgetState};
 use crate::conversation_view::image_cache::ConversationImageCache;
 use crate::conversation_view::{ConversationAction, ConversationView, ConversationViewOptions};
-use crate::terminal_widget::{TerminalKeyboardContext, TerminalView, open_terminal_target};
+use crate::terminal_widget::{ConversationTerminalSync, TerminalKeyboardContext, TerminalView, open_terminal_target};
 
 /// Default reserved height for the composer on its very first layout frame.
 const INITIAL_COMPOSER_HEIGHT: f32 = 96.0;
@@ -369,6 +369,7 @@ pub(super) fn show_conversation_body(
         || composer_output.focus_released
         || clicked_composer
         || (is_focused && interactive && agent_state.is_live() && composer_wanted_focus);
+    let composer_has_panel_focus = is_focused && (composer_output.has_focus || composer_claims_focus);
     let terminal_active = is_focused && !composer_claims_focus && permission_prompt.is_none();
     let terminal_interactive = interactive && terminal_active;
     TerminalView::new(panel, None, terminal_scrollbar_bottom_clearance)
@@ -376,14 +377,16 @@ pub(super) fn show_conversation_body(
         .sync_for_conversation_view(
             ui,
             body_rect.size(),
-            terminal_active,
-            terminal_interactive,
-            preserve_copy,
+            ConversationTerminalSync {
+                is_active_panel: terminal_active,
+                composer_has_panel_focus,
+                interactive: terminal_interactive,
+                preserve_copy_for_selection: preserve_copy,
+            },
             keyboard,
         );
 
-    if is_focused && (composer_output.has_focus || composer_claims_focus) {
-        panel.set_focused(true);
+    if composer_has_panel_focus {
         let target_id = egui::Id::unique(("native_image_paste_target", ui.ctx().viewport_id()));
         ui.ctx()
             .data_mut(|data| data.insert_temp(target_id, (panel.id, composer_kbd_id)));

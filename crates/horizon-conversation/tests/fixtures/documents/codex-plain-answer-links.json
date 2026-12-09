@@ -1,0 +1,335 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 8,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply with markdown only (no tools): a sentence with bold, italics, inline_code, and https://example.com/tides; a 2-item bullet list; a 2-item numbered list; a 2-column markdown table of 2 tide-pool animals; and a fenced python code block with a 4-line function.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 13,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide pool",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " is ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "shallow",
+                "style": 2,
+                "link": null
+              },
+              {
+                "text": " at low tide, and ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "water_depth",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " tracks its depth (",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide guide",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": " (",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "https://example.com/tides",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": ")).",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Look for barnacles on exposed rocks.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Watch for hermit crabs under ledges.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Check when the tide will be lowest.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Observe animals from a stable spot.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Animal",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Where to look",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "Sea anemone",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Rocky crevices",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Hermit crab",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Shallow pools",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "def count_animals(sightings):\n    \"\"\"Return the total number of animals observed.\"\"\"\n    total = sum(sightings.values())\n    return total",
+              "tokens": [
+                {
+                  "range": {
+                    "start": 0,
+                    "end": 4
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 4,
+                    "end": 17
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 17,
+                    "end": 18
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 18,
+                    "end": 27
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 27,
+                    "end": 29
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 30,
+                    "end": 84
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 85,
+                    "end": 95
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 95,
+                    "end": 96
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 96,
+                    "end": 97
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 97,
+                    "end": 100
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 100,
+                    "end": 101
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 101,
+                    "end": 110
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 110,
+                    "end": 111
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 111,
+                    "end": 117
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 117,
+                    "end": 120
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 121,
+                    "end": 137
+                  },
+                  "class": "Keyword"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1
+}

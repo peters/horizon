@@ -5,13 +5,13 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use horizon_conversation::AssetRef;
-use horizon_core::conversation_assets::ImageLoadPhase;
+use horizon_core::conversation_assets::{ImageLoadFailure, ImageLoadPhase};
 
 use super::super::image_budget::{
     MAX_DECODE_REQUESTS_PER_FRAME, MAX_REDECODES_PER_IMAGE_PER_WINDOW, PlannedImageTarget, VisibleImageDemand,
     plan_visible_targets, should_redecode_for_target,
 };
-use super::{ConversationImageCache, EntryJobState, ImageEntry, MAX_IN_FLIGHT_DECODES};
+use super::{ConversationImageCache, EntryJobState, ImageEntry, MAX_IN_FLIGHT_DECODES, missing_reprobe_interval};
 
 impl ConversationImageCache {
     /// Upload ready decoded textures for visible assets after the full visible set
@@ -49,7 +49,7 @@ impl ConversationImageCache {
                 continue;
             }
             match &entry.job {
-                EntryJobState::PendingHeader { cancel } | EntryJobState::Decoding { cancel, .. } => {
+                EntryJobState::PendingHeader { cancel, .. } | EntryJobState::Decoding { cancel, .. } => {
                     cancel.store(true, Ordering::Release);
                     self.stats.cancellations = self.stats.cancellations.saturating_add(1);
                     entry.job = EntryJobState::Idle;
@@ -60,7 +60,7 @@ impl ConversationImageCache {
                 EntryJobState::ReadyToUpload { .. } | EntryJobState::WaitingForBudget => {
                     entry.job = EntryJobState::Idle;
                 }
-                EntryJobState::Idle | EntryJobState::Failed(_) => {}
+                EntryJobState::Idle | EntryJobState::Failed { .. } => {}
             }
         }
         for key in to_remove {
@@ -70,6 +70,8 @@ impl ConversationImageCache {
 
     pub(super) fn ensure_visible_entries_and_probes(&mut self, in_flight: &mut usize) {
         let frame = self.frame_counter;
+        let now = (self.clock)();
+        let doc_revision = self.doc_revision;
         let order = self.visible_order.clone();
         for asset in order {
             let Some(req) = self.visible_this_frame.get(&asset).copied() else {
@@ -93,10 +95,15 @@ impl ConversationImageCache {
                         ImageLoadPhase::ProbeHeader,
                     )
                 {
-                    entry.job = EntryJobState::PendingHeader { cancel };
+                    entry.job = EntryJobState::PendingHeader {
+                        cancel,
+                        missing_retries: 0,
+                    };
                     self.stats.header_probes = self.stats.header_probes.saturating_add(1);
                     self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
                     *in_flight = in_flight.saturating_add(1);
+                } else {
+                    self.maybe_reprobe_missing_entry(&asset, now, doc_revision, in_flight);
                 }
                 continue;
             }
@@ -137,7 +144,10 @@ impl ConversationImageCache {
                             known_size: None,
                             byte_len: None,
                             uploaded: None,
-                            job: EntryJobState::PendingHeader { cancel },
+                            job: EntryJobState::PendingHeader {
+                                cancel,
+                                missing_retries: 0,
+                            },
                             last_used_frame: frame,
                             recent_decodes: [None; MAX_REDECODES_PER_IMAGE_PER_WINDOW as usize],
                         },
@@ -145,6 +155,51 @@ impl ConversationImageCache {
                 }
             }
         }
+    }
+
+    fn maybe_reprobe_missing_entry(
+        &mut self,
+        asset: &AssetRef,
+        now: Instant,
+        doc_revision: u64,
+        in_flight: &mut usize,
+    ) {
+        if *in_flight >= MAX_IN_FLIGHT_DECODES || self.decode_requests_this_frame >= MAX_DECODE_REQUESTS_PER_FRAME {
+            return;
+        }
+        let Some(entry) = self.entries.get_mut(asset) else {
+            return;
+        };
+        let EntryJobState::Failed {
+            failure: ImageLoadFailure::Missing,
+            failed_at,
+            failed_at_revision,
+            missing_retries,
+        } = entry.job
+        else {
+            return;
+        };
+        let revision_advanced = doc_revision != failed_at_revision;
+        let backoff_elapsed = now.saturating_duration_since(failed_at) >= missing_reprobe_interval(missing_retries);
+        if !(revision_advanced || backoff_elapsed) || !entry.can_start_decode(now) {
+            return;
+        }
+        let Some(cancel) = self.backend.submit(
+            self.generation,
+            asset.clone(),
+            self.roots.clone(),
+            ImageLoadPhase::ProbeHeader,
+        ) else {
+            return;
+        };
+        entry.record_decode_started(now);
+        entry.job = EntryJobState::PendingHeader {
+            cancel,
+            missing_retries: missing_retries.saturating_add(1),
+        };
+        self.stats.header_probes = self.stats.header_probes.saturating_add(1);
+        self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
+        *in_flight = in_flight.saturating_add(1);
     }
 
     pub(super) fn schedule_visible_decodes(&mut self, in_flight: &mut usize) {
@@ -157,7 +212,7 @@ impl ConversationImageCache {
             let Some(entry) = self.entries.get(asset) else {
                 continue;
             };
-            if matches!(entry.job, EntryJobState::Failed(_)) {
+            if matches!(entry.job, EntryJobState::Failed { .. }) {
                 continue;
             }
             if let Some(intrinsic_size) = entry.known_size {
