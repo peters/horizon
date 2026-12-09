@@ -14,7 +14,9 @@ use horizon_conversation::reader::{
     RawBlock, RawBlockContent, RawDocument, RawParagraph, RawQuestionForm, RawQuestionOption, RawQuestionReview,
     RawQuestionState, RawQuestionTab, RawReviewAnswer, RawStatus, ReaderLimits, TerminalLines, read,
 };
-use horizon_conversation::{AgentKind, BlockBody, BlockId, DocumentLimits, InlineStyle, Node, changed_blocks};
+use horizon_conversation::{
+    AgentKind, BlockBody, BlockId, ConversationDocument, DocumentLimits, InlineStyle, Node, TokenClass, changed_blocks,
+};
 use proptest::prelude::*;
 use serde::Deserialize;
 
@@ -1192,5 +1194,154 @@ fn document_build_handles_two_row_and_person_sent_markers_and_excludes_quotes_an
     assert_eq!(
         granted_owned,
         vec!["~/work/out/first.png".to_owned(), "~/work/out/second.gpkg".to_owned()]
+    );
+}
+
+fn load_real_claude_fixture(file: &str) -> ConversationDocument {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("terminal")
+        .join(file);
+    let raw_text = fs::read_to_string(&path).unwrap_or_else(|err| panic!("failed to read {file}: {err}"));
+    let unescaped = raw_text.replace("\\x1b", "\x1b").replace("\\x20", " ");
+    let raw_lines: Vec<&str> = unescaped.split('\n').collect();
+    let input = TerminalLines::from_raw_lines(0, raw_lines);
+    let doc = build(AgentKind::Claude, &input, None);
+    assert_eq!(doc.validate(), Ok(()), "fixture {file} must validate");
+    doc
+}
+
+#[test]
+fn real_claude_start_screen_has_no_conversation_form() {
+    let doc = load_real_claude_fixture("c25-claude-start-screen.txt");
+    assert!(!doc.has_conversation_form);
+    assert!(doc.blocks.is_empty());
+    assert!(doc.permission_prompt.is_none());
+}
+
+#[test]
+fn real_claude_unlabeled_code_block_preserves_terminal_sgr_colors() {
+    let doc = load_real_claude_fixture("c26-claude-plain-answer.txt");
+    assert!(doc.has_conversation_form);
+    let mut found_code = false;
+    for block in &doc.blocks {
+        if let BlockBody::Agent(nodes) = &block.body {
+            for node in nodes {
+                if let Node::Code { language, text, tokens } = node
+                    && text.contains("pools = {")
+                {
+                    found_code = true;
+                    assert_eq!(language.as_deref(), None, "Claude strips fence language names");
+                    assert!(
+                        !tokens.is_empty(),
+                        "unlabeled code block with ANSI colors must preserve SGR tokens"
+                    );
+                    assert!(
+                        tokens.iter().any(|t| t.class == TokenClass::Keyword),
+                        "expected Keyword token from ANSI blue `for`/`in`: {tokens:?}"
+                    );
+                    assert!(
+                        tokens.iter().any(|t| t.class == TokenClass::String),
+                        "expected String token from ANSI red strings: {tokens:?}"
+                    );
+                    assert!(
+                        tokens.iter().any(|t| t.class == TokenClass::Function),
+                        "expected Function token from ANSI cyan `print`: {tokens:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(found_code, "expected Python code block in c26-claude-plain-answer.txt");
+}
+
+#[test]
+fn real_claude_scrollback_redraw_does_not_duplicate_table_rows_or_code_tail() {
+    let doc = load_real_claude_fixture("c29-claude-scrollback-redraw.txt");
+    assert!(doc.has_conversation_form);
+
+    for block in &doc.blocks {
+        if let BlockBody::Agent(nodes) = &block.body {
+            for node in nodes {
+                if let Node::Table { head, rows } = node {
+                    let head_text: String = head
+                        .iter()
+                        .flat_map(|cell| cell.iter().map(|i| i.text.as_str()))
+                        .collect();
+                    if head_text.contains("Organism") {
+                        assert!(
+                            rows.len() <= 3,
+                            "table must not merge superseded scrollback redraw rows: got {} rows: {rows:?}",
+                            rows.len()
+                        );
+                        for row in rows {
+                            let row_text: String = row
+                                .iter()
+                                .flat_map(|cell| cell.iter().map(|i| i.text.as_str()))
+                                .collect();
+                            assert!(
+                                !row_text.contains("Organism"),
+                                "table header must not be duplicated inside body rows: {rows:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn negative_two_complete_tables_and_repeated_code_lines_inside_block_are_preserved() {
+    let screen = "\
+❯ Show two tables and repeated code lines.
+
+● Here are two separate tables:
+
+  ┌───────┬───────┐
+  │ Name  │ Value │
+  ├───────┼───────┤
+  │ Alpha │ 1     │
+  └───────┴───────┘
+
+  ┌───────┬───────┐
+  │ Name  │ Value │
+  ├───────┼───────┤
+  │ Alpha │ 1     │
+  │ Beta  │ 2     │
+  └───────┴───────┘
+
+  \x1b[36mprint\x1b[39m(\x1b[31m\"ping\"\x1b[39m)
+  \x1b[36mprint\x1b[39m(\x1b[31m\"ping\"\x1b[39m)
+
+  \x1b[36mprint\x1b[39m(\x1b[31m\"ping\"\x1b[39m)
+";
+    let input = TerminalLines::from_raw_lines(0, screen.split('\n').collect::<Vec<_>>());
+    let doc = build(AgentKind::Claude, &input, None);
+    assert_eq!(doc.validate(), Ok(()));
+
+    let agent_nodes = doc
+        .blocks
+        .iter()
+        .find_map(|b| match &b.body {
+            BlockBody::Agent(nodes) => Some(nodes),
+            _ => None,
+        })
+        .expect("agent block");
+    let tables: Vec<_> = agent_nodes.iter().filter(|n| matches!(n, Node::Table { .. })).collect();
+    assert_eq!(tables.len(), 2, "two complete boxed tables must both be preserved");
+
+    let code_text = agent_nodes
+        .iter()
+        .find_map(|n| match n {
+            Node::Code { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .expect("code block");
+    assert_eq!(
+        code_text.lines().count(),
+        2,
+        "identical lines inside the same code block must stay; standalone duplicate after blank line is dropped"
     );
 }

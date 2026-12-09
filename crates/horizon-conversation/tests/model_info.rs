@@ -73,6 +73,41 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         origin: FixtureOrigin::RealRecording,
         expected: None, // Body excerpt only; no banner or footer.
     },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "c25-claude-start-screen.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)), // Banner: `Haiku 5.5 · Claude Ultra`.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "c26-claude-plain-answer.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)), // Banner: `Haiku 5.5 · Claude Ultra`.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "c27-claude-perm-bash-open.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)), // Banner: `Haiku 5.5 · Claude Ultra`.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "c28-claude-perm-edit-open.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)), // Banner: `Haiku 5.5 · Claude Ultra`.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "c29-claude-scrollback-redraw.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)), // Banner: `Haiku 5.5 · Claude Ultra`.
+    },
     // Claude question recordings (no banner, question footer only).
     FixtureCase {
         dir: FixtureDir::Terminal,

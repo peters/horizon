@@ -59,6 +59,57 @@ pub(crate) fn is_table_rule(line: &str) -> bool {
     char_count >= 3 && has_rule && (has_junction || groups >= 2)
 }
 
+fn is_table_top_border(line: &str) -> bool {
+    is_table_rule(line)
+        && line.chars().any(is_junction_glyph)
+        && trim_spaces(line)
+            .chars()
+            .next()
+            .is_some_and(|ch| matches!(ch, '┌' | '╭'))
+}
+
+fn is_table_bottom_border(line: &str) -> bool {
+    is_table_rule(line)
+        && line.chars().any(is_junction_glyph)
+        && trim_spaces(line)
+            .chars()
+            .next()
+            .is_some_and(|ch| matches!(ch, '└' | '╰'))
+}
+
+struct PendingTable {
+    lo: usize,
+    hi: usize,
+    outer_bordered: bool,
+    has_top: bool,
+    has_bottom: bool,
+    rows: Vec<Option<Vec<RawParagraph>>>,
+}
+
+fn data_rows_texts(rows: &[Option<Vec<RawParagraph>>]) -> Vec<Vec<&str>> {
+    rows.iter()
+        .filter_map(|row| {
+            row.as_ref()
+                .map(|cells| cells.iter().map(|c| trim_spaces(&c.text)).collect::<Vec<_>>())
+        })
+        .collect()
+}
+
+fn is_superseded_redraw_table(prev: &PendingTable, next: &PendingTable, lines: &[String]) -> bool {
+    if !prev.outer_bordered || prev.has_bottom || !next.outer_bordered || !next.has_top {
+        return false;
+    }
+    if next.lo <= prev.hi {
+        return false;
+    }
+    if lines[(prev.hi + 1)..next.lo].iter().any(|l| !l.trim().is_empty()) {
+        return false;
+    }
+    let prev_rows = data_rows_texts(&prev.rows);
+    let next_rows = data_rows_texts(&next.rows);
+    !prev_rows.is_empty() && prev_rows.len() <= next_rows.len() && next_rows.starts_with(&prev_rows)
+}
+
 /// Normalize single-column frames and tables in `lines[..end]`.
 ///
 /// Table rows become `| cell | cell |` and rule rows become [`TABLE_RULE`].
@@ -108,44 +159,20 @@ pub(crate) fn mark_tables_and_frames(
         top = close + 1;
     }
 
-    let mut in_table = HashSet::new();
+    let (in_table, pending_tables) = collect_pending_tables(&lines, terminal_lines, end);
     let mut linked = HashMap::new();
-    for rule in 0..end {
-        if in_table.contains(&rule) || !is_table_rule(&lines[rule]) {
-            continue;
-        }
-        let boxed = lines[rule].chars().any(is_junction_glyph);
-        let outer_bordered = boxed
-            && trim_spaces(&lines[rule])
-                .chars()
-                .next()
-                .is_some_and(|ch| matches!(ch, '┌' | '├' | '└' | '╞'));
-        let starts = if boxed {
-            Vec::new()
-        } else {
-            rule_group_starts(&lines[rule])
-        };
-
-        let mut lo = rule;
-        let mut hi = rule;
-        while lo > 0 && !in_table.contains(&(lo - 1)) && is_table_row(&lines[lo - 1], boxed, outer_bordered, &starts) {
-            lo -= 1;
-        }
-        while hi + 1 < end && is_table_row(&lines[hi + 1], boxed, outer_bordered, &starts) {
-            hi += 1;
-        }
-
-        for idx in lo..=hi {
-            in_table.insert(idx);
-        }
-        let mut rows: Vec<Option<Vec<RawParagraph>>> = (lo..=hi)
-            .map(|i| table_cells(&lines[i], &terminal_lines[i], if boxed { None } else { Some(&starts) }))
-            .collect();
-        if boxed {
-            merge_wrapped_rows(&mut rows);
-        }
+    for idx in 0..pending_tables.len() {
+        let superseded = idx + 1 < pending_tables.len()
+            && is_superseded_redraw_table(&pending_tables[idx], &pending_tables[idx + 1], &lines);
+        let table = &pending_tables[idx];
         let target = out.get_or_insert_with(|| lines.clone());
-        emit_table_rows(&lines, lo..=hi, rows, target, &mut linked);
+        if superseded {
+            for line in &mut target[table.lo..=table.hi] {
+                line.clear();
+            }
+        } else {
+            emit_table_rows(&lines, table.lo..=table.hi, table.rows.clone(), target, &mut linked);
+        }
     }
 
     let mut final_lines = out.unwrap_or(lines);
@@ -159,6 +186,68 @@ pub(crate) fn mark_tables_and_frames(
         linked,
         in_table,
     }
+}
+
+fn collect_pending_tables(
+    lines: &[String],
+    terminal_lines: &[TerminalLine],
+    end: usize,
+) -> (HashSet<usize>, Vec<PendingTable>) {
+    let mut in_table = HashSet::new();
+    let mut pending_tables: Vec<PendingTable> = Vec::new();
+    for rule in 0..end {
+        if in_table.contains(&rule) || !is_table_rule(&lines[rule]) {
+            continue;
+        }
+        let boxed = lines[rule].chars().any(is_junction_glyph);
+        let outer_bordered = boxed
+            && trim_spaces(&lines[rule])
+                .chars()
+                .next()
+                .is_some_and(|ch| matches!(ch, '┌' | '├' | '└' | '╞' | '╭' | '╰'));
+        let starts = if boxed {
+            Vec::new()
+        } else {
+            rule_group_starts(&lines[rule])
+        };
+
+        let mut lo = rule;
+        let mut hi = rule;
+        while lo > 0
+            && !in_table.contains(&(lo - 1))
+            && (!outer_bordered || !is_table_top_border(&lines[lo]))
+            && is_table_row(&lines[lo - 1], boxed, outer_bordered, &starts)
+            && (!outer_bordered || !is_table_bottom_border(&lines[lo - 1]))
+        {
+            lo -= 1;
+        }
+        while hi + 1 < end
+            && (!outer_bordered || !is_table_bottom_border(&lines[hi]))
+            && is_table_row(&lines[hi + 1], boxed, outer_bordered, &starts)
+            && (!outer_bordered || !is_table_top_border(&lines[hi + 1]))
+        {
+            hi += 1;
+        }
+
+        for idx in lo..=hi {
+            in_table.insert(idx);
+        }
+        let mut rows: Vec<Option<Vec<RawParagraph>>> = (lo..=hi)
+            .map(|i| table_cells(&lines[i], &terminal_lines[i], if boxed { None } else { Some(&starts) }))
+            .collect();
+        if boxed {
+            merge_wrapped_rows(&mut rows);
+        }
+        pending_tables.push(PendingTable {
+            lo,
+            hi,
+            outer_bordered,
+            has_top: outer_bordered && is_table_top_border(&lines[lo]),
+            has_bottom: outer_bordered && is_table_bottom_border(&lines[hi]),
+            rows,
+        });
+    }
+    (in_table, pending_tables)
 }
 
 fn emit_table_rows(

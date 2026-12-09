@@ -26,6 +26,8 @@ enum FixtureDir {
 enum FixtureOrigin {
     /// Real recorded screen from an agent (with synthetic/redacted demo text).
     RealRecording,
+    /// Real recorded fresh agent start screen with zero turns (no conversation form).
+    RealStartScreen,
     /// Hand-crafted synthetic unit fixture.
     SyntheticUnitFixture,
     /// Plain shell output (not an agent screen).
@@ -98,6 +100,50 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         origin: FixtureOrigin::RealRecording,
         forbidden_chrome: &[],
         expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "c25-claude-start-screen.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealStartScreen,
+        forbidden_chrome: &[
+            "Claude Code v2.1.340",
+            "auto mode on (shift+tab to cycle)",
+            "You've used 79% of your weekly limit",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "c26-claude-plain-answer.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &["Claude Code v2.1.340", "auto mode on (shift+tab to cycle)"],
+        expected_status: Some("Brewed for 2s · done 10:32 PM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "c27-claude-perm-bash-open.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &["Claude Code v2.1.340", "Tab to amend", "Esc to cancel"],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "c28-claude-perm-edit-open.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &["Claude Code v2.1.340", "Tab to amend", "Esc to cancel"],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "c29-claude-scrollback-redraw.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &["Claude Code v2.1.340", "manual mode on · ? for shortcuts"],
+        expected_status: Some("Churned for 3s · done 10:37 PM"),
     },
     // Claude question recordings (question key legends and box chrome stay out of prose blocks).
     FixtureCase {
@@ -931,7 +977,10 @@ fn every_fixture_has_a_table_row_and_real_recordings_keep_chrome_out_of_blocks()
     }
 
     for case in ALL_FIXTURES {
-        if case.origin != FixtureOrigin::RealRecording {
+        if !matches!(
+            case.origin,
+            FixtureOrigin::RealRecording | FixtureOrigin::RealStartScreen
+        ) {
             continue;
         }
         let input = load_fixture(case.dir, case.file);
@@ -943,11 +992,19 @@ fn every_fixture_has_a_table_row_and_real_recordings_keep_chrome_out_of_blocks()
             case.dir,
             case.file
         );
-        assert!(
-            doc.has_conversation_form,
-            "real recording {} ({:?}) must retain conversation form",
-            case.file, case.kind
-        );
+        if case.origin == FixtureOrigin::RealStartScreen {
+            assert!(
+                !doc.has_conversation_form,
+                "real start screen {} ({:?}) must have no conversation form",
+                case.file, case.kind
+            );
+        } else {
+            assert!(
+                doc.has_conversation_form,
+                "real recording {} ({:?}) must retain conversation form",
+                case.file, case.kind
+            );
+        }
         assert_eq!(
             doc.status.as_ref().map(|s| s.text.as_str()),
             case.expected_status,

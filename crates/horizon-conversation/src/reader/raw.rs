@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::{InlineStyle, PermissionPrompt};
+use crate::{CodeToken, DocumentLimits, InlineStyle, PermissionPrompt, TokenClass};
 
 use super::input::{
     CellAttributes, ReaderLimits, StyleRun, TerminalColor, TerminalLine, clamp_utf8, find_line_runs, opt_arc_eq,
@@ -111,6 +111,7 @@ pub struct RawParagraph {
     pub text: String,
     prose_color: Option<TerminalColor>,
     spans: Vec<ParagraphSpan>,
+    code_tokens: Vec<CodeToken>,
 }
 
 impl RawParagraph {
@@ -122,6 +123,7 @@ impl RawParagraph {
             text: bounded,
             prose_color: None,
             spans: Vec::new(),
+            code_tokens: Vec::new(),
         }
     }
 
@@ -162,12 +164,14 @@ impl RawParagraph {
             text: full_text,
             prose_color: initial_prose,
             spans: Vec::new(),
+            code_tokens: Vec::new(),
         };
 
         let Some(line) = terminal_line else {
             return para;
         };
-        if text.is_empty() || !styled || (!is_prose && !line.has_links()) {
+        let is_code = text.starts_with(CODE_MARK);
+        if text.is_empty() || !styled || (!is_prose && !is_code && !line.has_links()) {
             return para;
         }
         let content = text.strip_prefix(CODE_MARK).unwrap_or(text);
@@ -175,6 +179,22 @@ impl RawParagraph {
             return para;
         };
         let match_end = match_start + content.len();
+        let prefix = para.text.len().saturating_sub(content.len());
+        if is_code {
+            for run in runs {
+                let s = run.start.max(match_start) - match_start + prefix;
+                let e = run.end.min(match_end) - match_start + prefix;
+                if s < e
+                    && e <= para.text.len()
+                    && let Some(class) = sgr_to_token_class(run.fg, run.attributes)
+                {
+                    para.add_code_token(s, e, class);
+                }
+            }
+            if !line.has_links() {
+                return para;
+            }
+        }
         let (_, item_body) = list_item(text);
         let content_start = text.len().saturating_sub(item_body.len());
         let base = reference.or_else(|| {
@@ -187,7 +207,6 @@ impl RawParagraph {
             ))
         });
         para.prose_color = base;
-        let prefix = para.text.len().saturating_sub(content.len());
         for run in runs {
             let mut style = InlineStyle::NONE;
             if run.attributes.contains(CellAttributes::BOLD) {
@@ -273,6 +292,12 @@ impl RawParagraph {
         self.prose_color
     }
 
+    /// Return SGR-derived syntax tokens recorded for a code-marked paragraph.
+    #[must_use]
+    pub(crate) fn code_tokens(&self) -> &[CodeToken] {
+        &self.code_tokens
+    }
+
     /// Append another paragraph onto this one with `separator` between them.
     pub(crate) fn append(&mut self, other: Self, separator: &str) {
         if self.text.len() + separator.len() >= ReaderLimits::MAX_TEXT_BYTES {
@@ -290,6 +315,36 @@ impl RawParagraph {
             if e <= max_end {
                 self.add_span(s..e, span.style, span.link_uri);
             }
+        }
+        for tok in other.code_tokens {
+            let s = start + tok.range.start as usize;
+            let e = start + tok.range.end as usize;
+            if e <= max_end {
+                self.add_code_token(s, e, tok.class);
+            }
+        }
+    }
+
+    fn add_code_token(&mut self, start: usize, end: usize, class: TokenClass) {
+        if start >= end
+            || end > self.text.len()
+            || !self.text.is_char_boundary(start)
+            || !self.text.is_char_boundary(end)
+        {
+            return;
+        }
+        let (Ok(s), Ok(e)) = (u32::try_from(start), u32::try_from(end)) else {
+            return;
+        };
+        if let Some(last) = self.code_tokens.last_mut()
+            && last.class == class
+            && last.range.end == s
+        {
+            last.range.end = e;
+        } else if self.code_tokens.len() < DocumentLimits::MAX_CODE_TOKENS
+            && self.code_tokens.last().is_none_or(|last| last.range.end <= s)
+        {
+            self.code_tokens.push(CodeToken { range: s..e, class });
         }
     }
 
@@ -571,4 +626,46 @@ pub struct RawQuestionForm {
     pub is_multi_select: bool,
     pub cursor_number: usize,
     pub review: Option<RawQuestionReview>,
+}
+
+fn sgr_to_token_class(fg: TerminalColor, attributes: CellAttributes) -> Option<TokenClass> {
+    if attributes.contains(CellAttributes::DIM) {
+        return Some(TokenClass::Comment);
+    }
+    let by_color = match fg {
+        TerminalColor::Ansi(1 | 2 | 9 | 10) => Some(TokenClass::String),
+        TerminalColor::Ansi(3 | 11) => Some(TokenClass::Number),
+        TerminalColor::Ansi(4 | 5 | 12 | 13) => Some(TokenClass::Keyword),
+        TerminalColor::Ansi(6 | 14) => Some(TokenClass::Function),
+        TerminalColor::Ansi(8 | 240..=250) => Some(TokenClass::Comment),
+        TerminalColor::DefaultForeground | TerminalColor::DefaultBackground | TerminalColor::Ansi(_) => None,
+        TerminalColor::Rgb(r, g, b) => {
+            let max = r.max(g).max(b);
+            let min = r.min(g).min(b);
+            if max.saturating_sub(min) < 28 {
+                (max < 175).then_some(TokenClass::Comment)
+            } else if r >= g && r >= b {
+                if g > 150 && b < 120 {
+                    Some(TokenClass::Number)
+                } else {
+                    Some(TokenClass::String)
+                }
+            } else if g >= r && g >= b {
+                if b > 140 && r < 140 {
+                    Some(TokenClass::Function)
+                } else {
+                    Some(TokenClass::String)
+                }
+            } else if g > 150 && r < 140 {
+                Some(TokenClass::Function)
+            } else {
+                Some(TokenClass::Keyword)
+            }
+        }
+    };
+    by_color.or_else(|| {
+        attributes
+            .contains(CellAttributes::ITALIC)
+            .then_some(TokenClass::Comment)
+    })
 }

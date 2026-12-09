@@ -1341,5 +1341,62 @@
       "0022 C4",
       "0025 C13"
     ]
+  },
+  {
+    "file": "c25-claude-start-screen.txt",
+    "expected": "c25-claude-start-screen.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-06"
+    ]
+  },
+  {
+    "file": "c26-claude-plain-answer.txt",
+    "expected": "c26-claude-plain-answer.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-11"
+    ]
+  },
+  {
+    "file": "c27-claude-perm-bash-open.txt",
+    "expected": "c27-claude-perm-bash-open.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-30"
+    ]
+  },
+  {
+    "file": "c28-claude-perm-edit-open.txt",
+    "expected": "c28-claude-perm-edit-open.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-30"
+    ]
+  },
+  {
+    "file": "c29-claude-scrollback-redraw.txt",
+    "expected": "c29-claude-scrollback-redraw.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-11"
+    ]
   }
 ]

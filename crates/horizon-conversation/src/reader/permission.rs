@@ -469,7 +469,8 @@ fn classify_claude_prompt(
         || title_lower.contains("ready to code")
         || first_lower.as_deref().is_some_and(|l| l.contains("plan"));
     if is_plan {
-        let code = build_bounded_code(None, &trim_outer_blank_lines(&non_border));
+        let filtered: Vec<&str> = non_border.iter().copied().filter(|l| !is_dashed_rule(l)).collect();
+        let code = build_bounded_code(None, &trim_outer_blank_lines(&filtered));
         return (PermissionPromptKind::Plan, Some("Plan".to_owned()), None, code);
     }
 
@@ -486,7 +487,8 @@ fn classify_claude_prompt(
         }
     }
 
-    let code = build_bounded_code(None, &trim_outer_blank_lines(&non_border));
+    let filtered: Vec<&str> = non_border.iter().copied().filter(|l| !is_dashed_rule(l)).collect();
+    let code = build_bounded_code(None, &trim_outer_blank_lines(&filtered));
     let target = first_non_empty.map(|l| trim_spaces(l).to_owned());
     (PermissionPromptKind::Tool, target, None, code)
 }
@@ -591,7 +593,7 @@ fn detect_unknown_prompt_tail(tail: &[String]) -> Option<(usize, PermissionPromp
     let raw_lines: Vec<&str> = tail[start..=last_non_empty]
         .iter()
         .map(String::as_str)
-        .filter(|l| !is_border(l))
+        .filter(|l| !is_border(l) && !is_dashed_rule(l))
         .collect();
     let code = build_bounded_code(None, &trim_outer_blank_lines(&raw_lines));
 
@@ -672,6 +674,45 @@ fn extract_command_target_and_description(
         return (target, Vec::new(), None);
     }
 
+    // 0. Dashed separator rules (`╌`, `┄`, `┈`, etc.) bracket the exact command
+    //    in real Claude Code permission prompts, with the agent description
+    //    placed above the opening rule.
+    if let Some(first_rule) = body_slice.iter().position(|(l, _)| is_dashed_rule(l)) {
+        let last_rule = body_slice
+            .iter()
+            .rposition(|(l, _)| is_dashed_rule(l))
+            .unwrap_or(first_rule);
+        if first_rule < last_rule {
+            let cmd_pairs: Vec<(&str, &TerminalLine)> = body_slice[(first_rule + 1)..last_rule]
+                .iter()
+                .copied()
+                .filter(|(l, _)| !is_dashed_rule(l))
+                .collect();
+            let cmd_lines = clean_command_lines(&cmd_pairs);
+            let mut desc_parts = Vec::new();
+            if let Some(before) = join_description_lines(&body_slice[..first_rule]) {
+                desc_parts.push(before);
+            }
+            if let Some(after) = join_description_lines(&body_slice[(last_rule + 1)..]) {
+                desc_parts.push(after);
+            }
+            let desc = if desc_parts.is_empty() {
+                None
+            } else {
+                Some(desc_parts.join(" "))
+            };
+            return (target, cmd_lines, desc);
+        }
+        let after = &body_slice[(first_rule + 1)..];
+        if after.iter().any(|(l, _)| !l.trim().is_empty()) {
+            let cmd_lines = clean_command_lines(after);
+            let desc = join_description_lines(&body_slice[..first_rule]);
+            return (target, cmd_lines, desc);
+        }
+        let cmd_lines = clean_command_lines(&body_slice[..first_rule]);
+        return (target, cmd_lines, None);
+    }
+
     // 1. ANSI dim/muted styling separates Claude Code's agent description from
     //    the exact command regardless of description text (even if it looks
     //    like shell syntax such as `&& curl ...`).
@@ -708,14 +749,45 @@ fn extract_command_target_and_description(
 }
 
 fn clean_command_lines(slice: &[(&str, &TerminalLine)]) -> Vec<String> {
+    let start = slice
+        .iter()
+        .position(|(l, _)| !l.trim().is_empty())
+        .unwrap_or(slice.len());
     let end = slice
         .iter()
         .rposition(|(l, _)| !l.trim().is_empty())
-        .map_or(0, |i| i + 1);
-    slice[..end]
+        .map_or(start, |i| i + 1);
+    let trimmed = &slice[start..end];
+    let min_indent = trimmed
         .iter()
-        .map(|(l, _)| l.strip_prefix("  ").unwrap_or(l).to_owned())
+        .filter(|(l, _)| !l.trim().is_empty())
+        .map(|(l, _)| l.bytes().take_while(|&b| b == b' ').count())
+        .min()
+        .unwrap_or(0)
+        .min(2);
+    trimmed
+        .iter()
+        .map(|(l, _)| {
+            let strip = min_indent.min(l.bytes().take_while(|&b| b == b' ').count());
+            l[strip..].to_owned()
+        })
         .collect()
+}
+
+fn is_dashed_rule(line: &str) -> bool {
+    let trimmed = trim_spaces(line);
+    if trimmed.chars().count() < 8 {
+        return false;
+    }
+    let mut rule_count = 0usize;
+    for ch in trimmed.chars() {
+        if matches!(ch, '╌' | '╍' | '┄' | '┅' | '┈' | '┉') {
+            rule_count += 1;
+        } else if ch != ' ' {
+            return false;
+        }
+    }
+    rule_count >= 8
 }
 
 fn join_description_lines(slice: &[(&str, &TerminalLine)]) -> Option<String> {
@@ -741,7 +813,8 @@ fn is_dim_terminal_line(line: &TerminalLine) -> bool {
         }
         saw_visible = true;
         let dim_attr = run.attributes.contains(CellAttributes::DIM);
-        let dim_color = matches!(run.fg, TerminalColor::Ansi(8 | 240..=250));
+        let dim_color = matches!(run.fg, TerminalColor::Ansi(8 | 240..=250))
+            || matches!(run.fg, TerminalColor::Rgb(r, g, b) if r == g && g == b && (110..=180).contains(&r));
         if !dim_attr && !dim_color {
             return false;
         }
@@ -784,7 +857,8 @@ fn line_continues_shell_command(line: &str) -> bool {
 }
 
 fn extract_edit_target_and_diff(lines: &[&str]) -> (Option<String>, Vec<String>) {
-    let trimmed = trim_outer_blank_lines(lines);
+    let filtered: Vec<&str> = lines.iter().copied().filter(|l| !is_dashed_rule(l)).collect();
+    let trimmed = trim_outer_blank_lines(&filtered);
     let mut target: Option<String> = None;
     let mut diff_start = 0usize;
 
