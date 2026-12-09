@@ -85,6 +85,33 @@ fn background_tasks_keep_panel_in_background_attention() {
     assert_eq!(board.state("panel").rank(), Attention::Working.rank());
     board.note_look("panel", 30);
     assert_eq!(board.state("panel"), Attention::Background);
+
+    let mut teammate_ledger = TurnLedger::default();
+    let start: HookEvent = serde_json::from_value(serde_json::json!({
+        "session_id": "session",
+        "prompt_id": "p",
+        "hook_event_name": "UserPromptSubmit"
+    }))
+    .expect("start event");
+    let stop: HookEvent = serde_json::from_value(serde_json::json!({
+        "session_id": "session",
+        "prompt_id": "p",
+        "hook_event_name": "Stop",
+        "background_tasks": [{
+            "id": "tjak17tad",
+            "type": "teammate",
+            "status": "running",
+            "description": "Wait for orders"
+        }]
+    }))
+    .expect("stop event");
+    teammate_ledger.apply(&start, 10);
+    board.observe_ledger("teammate-panel", &teammate_ledger, 10);
+    teammate_ledger.apply(&stop, 20);
+    board.observe_ledger("teammate-panel", &teammate_ledger, 20);
+    assert_eq!(board.state("teammate-panel"), Attention::Done);
+    board.note_look("teammate-panel", 30);
+    assert_eq!(board.state("teammate-panel"), Attention::Idle);
 }
 
 #[test]

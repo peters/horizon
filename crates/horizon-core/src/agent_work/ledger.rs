@@ -1,4 +1,4 @@
-use serde::de::{Deserializer, IgnoredAny};
+use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
 
 use super::TurnState;
@@ -19,7 +19,8 @@ pub struct HookEvent {
     pub tool_name: Option<String>,
     #[serde(default, deserialize_with = "optional")]
     pub tool_use_id: Option<String>,
-    /// The background work that the agent still runs when its turn ends. An
+    /// The background work that the agent still runs when its turn ends. The
+    /// count leaves out idle teammate agents and tasks that are not running; an
     /// adapter that cannot count it sends nothing.
     #[serde(default, deserialize_with = "background_count")]
     pub background_tasks: Option<u32>,
@@ -51,19 +52,27 @@ fn optional_pull_request<'de, D: Deserializer<'de>>(deserializer: D) -> Result<O
 }
 
 /// The background work of a stopped turn: a count, or a list of tasks whose
-/// length is the count.
+/// running, non-teammate entries are counted.
 fn background_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Reported {
-        Count(u32),
-        Tasks(Vec<IgnoredAny>),
-    }
     let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(Reported::deserialize(value).ok().map(|reported| match reported {
-        Reported::Count(count) => count,
-        Reported::Tasks(tasks) => u32::try_from(tasks.len()).unwrap_or(u32::MAX),
-    }))
+    let count = match value {
+        serde_json::Value::Number(number) => number.as_u64().and_then(|n| u32::try_from(n).ok()),
+        serde_json::Value::Array(tasks) => {
+            let active = tasks.iter().filter(|entry| counts_as_background_task(entry)).count();
+            Some(u32::try_from(active).unwrap_or(u32::MAX))
+        }
+        _ => None,
+    };
+    Ok(count)
+}
+
+fn counts_as_background_task(entry: &serde_json::Value) -> bool {
+    let Some(map) = entry.as_object() else {
+        return true;
+    };
+    let kind = map.get("type").and_then(serde_json::Value::as_str);
+    let status = map.get("status").and_then(serde_json::Value::as_str);
+    kind != Some("teammate") && matches!(status, None | Some("running"))
 }
 
 /// Why an open turn waits in [`TurnState::Blocked`].
@@ -104,7 +113,8 @@ pub struct TurnLedger {
     pub deliberate_exit: bool,
     pub generation: u64,
     /// The background work that the agent reported when its turn ended, so a
-    /// panel whose agent still works in the background stays marked.
+    /// panel whose agent still works in the background stays marked. The count
+    /// leaves out idle teammate agents and tasks that are not running.
     #[serde(default)]
     pub background_tasks: u32,
     /// Why the turn is currently in [`TurnState::Blocked`], when reported by a
@@ -499,6 +509,56 @@ mod tests {
         .expect("list of tasks");
         assert_eq!(parsed.background_tasks, Some(2));
         assert_eq!(parsed.tool_name, None);
+    }
+
+    #[test]
+    fn background_count_excludes_idle_teammates_and_non_running_tasks() {
+        let stop_with = |tasks: serde_json::Value| -> HookEvent {
+            serde_json::from_value(serde_json::json!({
+                "session_id": "session",
+                "prompt_id": "p",
+                "hook_event_name": "Stop",
+                "background_tasks": tasks
+            }))
+            .expect("stop event")
+        };
+
+        let shell = stop_with(serde_json::json!([{
+            "id": "bsm0pxqsj",
+            "type": "shell",
+            "status": "running",
+            "description": "Sleep 40 seconds then echo done",
+            "command": "sleep 40; echo done"
+        }]));
+        assert_eq!(shell.background_tasks, Some(1));
+
+        let teammate = stop_with(serde_json::json!([{
+            "id": "tjak17tad",
+            "type": "teammate",
+            "status": "running",
+            "description": "Wait for orders"
+        }]));
+        assert_eq!(teammate.background_tasks, Some(0));
+
+        let mut ledger = TurnLedger::default();
+        ledger.apply(&event("UserPromptSubmit", Some("p")), 1);
+        ledger.apply(&teammate, 2);
+        assert_eq!(ledger.state, TurnState::Finished);
+        assert_eq!(ledger.background_tasks, 0);
+
+        let mixed = stop_with(serde_json::json!([
+            {"id": "t1", "type": "teammate", "status": "running", "description": "Wait"},
+            {"id": "s1", "type": "shell", "status": "running", "command": "sleep 10"},
+            {"id": "s2", "type": "shell", "status": "completed", "command": "echo ok"},
+            {"id": "a1", "type": "agent", "status": "running"}
+        ]));
+        assert_eq!(mixed.background_tasks, Some(2));
+
+        let non_object_and_malformed = stop_with(serde_json::json!([
+            "bare-task",
+            {"id": "bad", "type": 123, "status": {"unexpected": true}}
+        ]));
+        assert_eq!(non_object_and_malformed.background_tasks, Some(2));
     }
 
     #[test]

@@ -110,12 +110,29 @@ panel.
    Result: The `Claude` panel row shows **Background** with a static muted green
    ring and center dot. `Alpha` shows the muted green ring and `1`.
 
-2. Send `UserPromptSubmit` and then `StopFailure` on the `Claude` panel while
+2. In the `Claude` panel, ask Claude to start a named agent with the Agent tool:
+
+   ```text
+   Start a named agent called helper with the Agent tool. Give it the prompt: "Reply with the word ready, then wait for further messages."
+   ```
+
+   Result: Claude starts the teammate, which answers and waits idle.
+
+3. Click `Beta` while the turn runs.
+
+   Result: When the turn ends, the `Claude` panel row shows **Done**, not
+   **Background**.
+
+4. Click the `Claude` panel row in the sidebar.
+
+   Result: The `Claude` panel row changes to **Idle**, not **Background**.
+
+5. Send `UserPromptSubmit` and then `StopFailure` on the `Claude` panel while
    `Beta` holds focus.
 
    Result: The `Claude` panel row shows **Needs you**.
 
-3. Click the `Claude` panel row in the sidebar.
+6. Click the `Claude` panel row in the sidebar.
 
    Result: Focus moves to the `Claude` panel, and **Needs you** clears because a
    failed turn has no open question.
@@ -280,8 +297,9 @@ panel.
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
   preserves open questions across focus changes.
-- 6.2 shows `Background` when background tasks remain, and clears failed
-  `Needs you` states when the operator looks at the panel.
+- 6.2 shows `Background` when background tasks remain, and shows `Done` or
+  `Idle` when only an idle teammate remains. It clears failed `Needs you` states
+  when the operator looks at the panel.
 - 6.3 derives `Working`, `Needs you`, and `Done` from `Codex` state titles
   without label jitter.
 - 6.4 jumps to `Needs you` before `Done`, cycles across panels that wait, and

@@ -106,7 +106,10 @@ untrusted input.
   sanitized Git branch names (`MAX_BRANCH_CHARS` is `96`, no control characters
   or spaces, never detached `HEAD`), positive pull-request numbers
   (`1..=999_999_999`), `cwd`, and transcript path, never user prompts, model
-  replies, or tool arguments. `SessionFactsCache` on `AttentionWorker` also
+  replies, or tool arguments. For a `background_tasks` list, Horizon reads only
+  `type` and `status` and stores only the count. The count includes only
+  entries whose `type` is not `teammate` and whose `status` is absent or
+  `running`. `SessionFactsCache` on `AttentionWorker` also
   reads an in-memory `AgentBrief` (`goal`, `now`, `result`) from the `.jsonl`
   transcript of a Claude Code, Codex, or Pi session and never writes that brief
   to `WorkStore` or any new file on disk. The head read for `goal` stops at 64
