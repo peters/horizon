@@ -834,6 +834,88 @@ fn sliding_window_2000_lines_matches_full_build() {
 }
 
 #[test]
+fn claude_streaming_repaint_matches_full_build_and_preserves_block_ids() {
+    let mut prefix: Vec<String> = Vec::new();
+    for i in 1..=6 {
+        prefix.push(format!("❯ Check tide-pool station {i}."));
+        prefix.push(format!("● Station {i} telemetry is nominal."));
+        prefix.push(String::new());
+    }
+    prefix.push("❯ Explain the harbor retry schedule.".to_owned());
+
+    // Step 1: agent streams two bullets, two paragraphs, and a partial third paragraph.
+    let mut step1 = prefix.clone();
+    step1.extend([
+        "● - First bullet about coastal sensors.".to_owned(),
+        "  - Second bullet about calibration checks.".to_owned(),
+        String::new(),
+        "  First paragraph describing the rolling buffer.".to_owned(),
+        String::new(),
+        "  Second paragraph describing the retry interval.".to_owned(),
+        String::new(),
+        "  Third paragraph cut in the middle when Ink".to_owned(),
+        "────────────────────────────────────────────────────────────".to_owned(),
+        "❯ ".to_owned(),
+        "────────────────────────────────────────────────────────────".to_owned(),
+    ]);
+
+    // Step 2: Ink repaints the active agent message in scrollback with the complete
+    // third paragraph directly after the partial copy.
+    let mut step2 = prefix.clone();
+    step2.extend([
+        "● - First bullet about coastal sensors.".to_owned(),
+        "  - Second bullet about calibration checks.".to_owned(),
+        String::new(),
+        "  First paragraph describing the rolling buffer.".to_owned(),
+        String::new(),
+        "  Second paragraph describing the retry interval.".to_owned(),
+        String::new(),
+        "  Third paragraph cut in the middle when Ink".to_owned(),
+        "● - First bullet about coastal sensors.".to_owned(),
+        "  - Second bullet about calibration checks.".to_owned(),
+        String::new(),
+        "  First paragraph describing the rolling buffer.".to_owned(),
+        String::new(),
+        "  Second paragraph describing the retry interval.".to_owned(),
+        String::new(),
+        "  Third paragraph cut in the middle when Ink repaints the viewport cleanly.".to_owned(),
+        "────────────────────────────────────────────────────────────".to_owned(),
+        "❯ ".to_owned(),
+        "────────────────────────────────────────────────────────────".to_owned(),
+    ]);
+
+    // Step 3: force a full-build fallback by introducing a long line that shifts max_line_width,
+    // and assert earlier turn BlockIds remain identical across incremental hit and fallback.
+    let mut step3 = step2.clone();
+    step3.insert(step3.len() - 3, format!("  {}", "w".repeat(140)));
+
+    let mut inc = IncrementalDocumentBuilder::new(AgentKind::Claude);
+    let mut prev_full: Option<ConversationDocument> = None;
+    let mut stable_prefix_ids: Option<Vec<_>> = None;
+
+    for (idx, frame) in [&step1, &step2, &step3].iter().enumerate() {
+        let refs: Vec<&str> = frame.iter().map(String::as_str).collect();
+        let input = TerminalLines::from_raw_lines(0, refs);
+        let full = build(AgentKind::Claude, &input, prev_full.as_ref());
+        let inc_doc = inc.build(&input).clone();
+        assert_eq!(
+            inc_doc, full,
+            "streaming repaint step {idx} must match full build bit-for-bit"
+        );
+        let first_ten_ids: Vec<_> = inc_doc.blocks.iter().take(10).map(|b| b.id).collect();
+        if let Some(expected_ids) = &stable_prefix_ids {
+            assert_eq!(
+                &first_ten_ids, expected_ids,
+                "earlier BlockIds must stay stable across incremental/full build at step {idx}"
+            );
+        } else {
+            stable_prefix_ids = Some(first_ten_ids);
+        }
+        prev_full = Some(full);
+    }
+}
+
+#[test]
 #[ignore = "manual 100-step latency profiling variant of sliding_window_2000_lines_matches_full_build"]
 fn bench_streaming_2000_lines_p50_p95() {
     let (block_count, inc_hits, mut full_us, mut inc_us) = run_sliding_window_2000_lines(100);

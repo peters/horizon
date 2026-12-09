@@ -33,6 +33,7 @@ pub struct VirtualListState {
     pending_scroll_offset: Option<f32>,
     pending_scroll_to_bottom: bool,
     applied_scroll_to_bottom_this_frame: bool,
+    user_scrolled_up_this_frame: bool,
     offsets_dirty: bool,
 }
 
@@ -51,6 +52,7 @@ impl Default for VirtualListState {
             pending_scroll_offset: None,
             pending_scroll_to_bottom: false,
             applied_scroll_to_bottom_this_frame: false,
+            user_scrolled_up_this_frame: false,
             offsets_dirty: false,
         }
     }
@@ -88,6 +90,16 @@ impl VirtualListState {
         self.follow_tail = true;
         self.pending_scroll_to_bottom = true;
         self.pending_scroll_offset = None;
+        self.user_scrolled_up_this_frame = false;
+    }
+
+    /// Release follow-the-tail immediately when the person scrolls upward
+    /// (wheel notch or smooth touchpad delta), even on a frame where live
+    /// streaming output also arrives.
+    pub fn on_user_scroll_up(&mut self) {
+        self.follow_tail = false;
+        self.pending_scroll_to_bottom = false;
+        self.user_scrolled_up_this_frame = true;
     }
 
     /// Explicitly set the vertical scroll offset (used by tests or programmatic jumps).
@@ -138,14 +150,14 @@ impl VirtualListState {
 
         let prev_total = self.total_height;
         let prev_len = self.slots.len();
-        let anchor_before_resize = if geometry_changed && !self.follow_tail && !self.slots.is_empty() {
+        let anchor_before_sync = if !self.follow_tail && !self.slots.is_empty() {
             let idx = self
                 .slots
                 .partition_point(|slot| slot.y_start + slot.height <= self.scroll_offset_y)
                 .min(self.slots.len() - 1);
             let slot = self.slots[idx];
-            let within = (self.scroll_offset_y - slot.y_start).clamp(0.0, slot.height);
-            Some((slot.id, within))
+            let within = self.scroll_offset_y - slot.y_start;
+            Some((slot.id, slot.y_start, within))
         } else {
             None
         };
@@ -157,13 +169,33 @@ impl VirtualListState {
         self.recompute_offsets(metrics.block_gap);
 
         let grew = self.slots.len() > prev_len || self.total_height > prev_total + 0.5 || tail_changed;
-        if self.follow_tail && (grew || geometry_changed) {
+        if self.follow_tail && (grew || geometry_changed || hide_changed) {
             self.pending_scroll_to_bottom = true;
-        } else if let Some((anchor_id, within)) = anchor_before_resize
-            && let Some(slot) = self.slots.iter().find(|slot| slot.id == anchor_id)
-        {
-            self.pending_scroll_offset = Some((slot.y_start + within.min(slot.height)).max(0.0));
+        } else if let Some((anchor_id, old_y_start, raw_within)) = anchor_before_sync {
+            if let Some(slot) = self.find_slot(anchor_id) {
+                if (slot.y_start - old_y_start).abs() > 0.5 || geometry_changed {
+                    let within = if geometry_changed {
+                        raw_within.clamp(0.0, slot.height)
+                    } else {
+                        raw_within
+                    };
+                    let target = (slot.y_start + within).max(0.0);
+                    self.scroll_offset_y = target;
+                    self.pending_scroll_offset = Some(target);
+                }
+            } else if !self.slots.is_empty() {
+                // Anchored block was evicted from the top of the sliding parse window.
+                self.scroll_offset_y = 0.0;
+                self.pending_scroll_offset = Some(0.0);
+            }
         }
+    }
+
+    fn find_slot(&self, block_id: BlockId) -> Option<BlockSlot> {
+        if let Ok(idx) = self.slots.binary_search_by_key(&block_id, |slot| slot.id) {
+            return Some(self.slots[idx]);
+        }
+        self.slots.iter().copied().find(|slot| slot.id == block_id)
     }
 
     fn rebuild_slots(
@@ -327,23 +359,37 @@ impl VirtualListState {
     ) {
         let max_scroll = (self.total_height + content_pad_y - viewport_height).max(0.0);
         let actual_max_scroll = (actual_content_height - viewport_height).max(0.0);
+        let effective_max_scroll = max_scroll.min(actual_max_scroll);
         let prev_scroll = self.scroll_offset_y;
+        let user_scrolled_up = std::mem::take(&mut self.user_scrolled_up_this_frame);
+        let clamped_at_bottom = actual_scroll_y + 1.0 >= effective_max_scroll;
+        let moved_up = actual_scroll_y + 0.5 < prev_scroll && !clamped_at_bottom;
+        let moved_down = actual_scroll_y > prev_scroll + 0.5;
 
         if self.applied_scroll_to_bottom_this_frame {
             self.applied_scroll_to_bottom_this_frame = false;
-            self.follow_tail = true;
-            if actual_max_scroll > 1.0 && actual_scroll_y + 1.0 < actual_max_scroll {
-                self.pending_scroll_to_bottom = true;
+            if user_scrolled_up {
+                self.follow_tail = false;
+                self.pending_scroll_to_bottom = false;
+            } else {
+                self.follow_tail = true;
+                let target_max = max_scroll.max(actual_max_scroll);
+                if target_max > 1.0 && actual_scroll_y + 1.0 < target_max {
+                    self.pending_scroll_to_bottom = true;
+                }
             }
             self.scroll_offset_y = actual_scroll_y;
             return;
         }
 
-        if max_scroll <= 1.0 || actual_scroll_y + tail_threshold >= max_scroll {
+        if max_scroll <= 1.0 {
             self.follow_tail = true;
-        } else if actual_scroll_y + 1.0 < prev_scroll
-            || (actual_scroll_y + tail_threshold < max_scroll && !self.pending_scroll_to_bottom)
-        {
+        } else if user_scrolled_up || moved_up {
+            self.follow_tail = false;
+            self.pending_scroll_to_bottom = false;
+        } else if actual_scroll_y + tail_threshold >= effective_max_scroll && (self.follow_tail || moved_down) {
+            self.follow_tail = true;
+        } else if actual_scroll_y + tail_threshold < effective_max_scroll && !self.pending_scroll_to_bottom {
             self.follow_tail = false;
         }
 
@@ -354,7 +400,9 @@ impl VirtualListState {
         self.scroll_offset_y = actual_scroll_y;
 
         if !self.follow_tail && above_height_delta.abs() > 0.5 {
-            self.pending_scroll_offset = Some((actual_scroll_y + above_height_delta).max(0.0));
+            let compensated = (actual_scroll_y + above_height_delta).max(0.0);
+            self.scroll_offset_y = compensated;
+            self.pending_scroll_offset = Some(compensated);
         }
     }
 
