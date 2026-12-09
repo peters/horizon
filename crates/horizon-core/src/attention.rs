@@ -10,8 +10,37 @@
 
 use std::collections::BTreeMap;
 
-use crate::PanelId;
 use crate::agent_work::{BlockedCause, TitleClaim, TitleState, TurnLedger, TurnState};
+use crate::{PanelAgentState, PanelId};
+
+/// How long a hooked panel must remain settled at `WaitingForInput` with no
+/// active working indicator before terminal-state reconciliation clears a
+/// stale `Working` or `Blocked` state when no active terminal state was
+/// observed yet (covering the brief window right after a hook fires).
+pub const TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS: i64 = 1_500;
+
+/// Narrow terminal-derived observation passed into
+/// [`AttentionBoard::reconcile_terminal_state`] to clear a stale hooked
+/// `Working` or `Blocked` state when the agent returned to its idle input
+/// prompt without emitting a closing lifecycle hook.
+///
+/// Trust boundary: terminal text is untrusted, agent-controlled output.
+/// Reconciliation may only clear an open hooked `Working` or `Blocked` state
+/// toward `Idle`. It never raises attention, never escalates `Working` to
+/// `NeedsYou`, never mutates the on-disk `WorkStore` ledger, and never marks
+/// `Finished` (`Done`) or `Failed` work as approved or seen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TerminalStateObservation {
+    /// State derived by the conversation reader from a parsed
+    /// `ConversationDocument`.
+    pub panel_state: PanelAgentState,
+    /// Whether the conversation reader has settled on the latest terminal
+    /// generation (no rebuild in flight).
+    pub settled: bool,
+    /// Whether the terminal's bottom rows still show an active working
+    /// indicator (`AgentStatus::Working`).
+    pub terminal_working: bool,
+}
 
 /// The state of one agent panel, ordered by the weight that a workspace row
 /// compares its panels by.
@@ -183,6 +212,9 @@ struct Panel {
     working: bool,
     seen_at_millis: i64,
     marked_unread: bool,
+    reconciled_idle_at: Option<(u64, i64, TurnState)>,
+    terminal_saw_active: bool,
+    terminal_idle_since_millis: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -213,6 +245,9 @@ impl Panel {
             working: false,
             seen_at_millis: now_millis,
             marked_unread: false,
+            reconciled_idle_at: None,
+            terminal_saw_active: false,
+            terminal_idle_since_millis: None,
         }
     }
 
@@ -260,6 +295,9 @@ impl Panel {
         self.ended_at_millis = None;
         self.background_tasks = 0;
         self.blocked_cause = None;
+        self.reconciled_idle_at = None;
+        self.terminal_saw_active = false;
+        self.terminal_idle_since_millis = None;
     }
 
     fn apply_outcome(&mut self, outcome: LedgerOutcome) {
@@ -305,12 +343,27 @@ impl AttentionBoard {
             return false;
         }
         let relaunched = !first && (ledger.session_id != held.session_id || ledger.generation != held.generation);
+        if !first
+            && !relaunched
+            && held.reconciled_idle_at == Some((ledger.generation, ledger.updated_at_millis, ledger.state))
+        {
+            return false;
+        }
         if first || relaunched || ledger.updated_at_millis >= held.observed_at_millis {
+            let ledger_advanced = first
+                || relaunched
+                || ledger.updated_at_millis > held.observed_at_millis
+                || ledger.prompt_id != held.prompt_id
+                || ledger.state != held.state;
             if relaunched || (first && (!held.title.claim.answers() || ledger.heard_an_event())) {
                 held.seen_at_millis = ledger.updated_at_millis;
                 held.marked_unread = false;
                 held.state_since_millis = ledger.updated_at_millis;
                 held.reset_turn();
+            } else if ledger_advanced {
+                held.reconciled_idle_at = None;
+                held.terminal_saw_active = false;
+                held.terminal_idle_since_millis = None;
             }
             held.session_id.clone_from(&ledger.session_id);
             held.generation = ledger.generation;
@@ -394,6 +447,76 @@ impl AttentionBoard {
             }
         }
         self.state(panel) != before
+    }
+
+    /// Reconciles an open hooked `Working` or `Blocked` state toward `Idle`
+    /// using the conversation reader's derived terminal state when the agent
+    /// returned to its idle input prompt without emitting a closing hook.
+    ///
+    /// Never raises attention, never escalates `Working` to `NeedsYou`, never
+    /// mutates the on-disk `WorkStore` ledger, and never clears `Finished`
+    /// (`Done`), `Background`, or `Failed` states.
+    pub fn reconcile_terminal_state(
+        &mut self,
+        panel: &str,
+        observation: TerminalStateObservation,
+        now_millis: i64,
+    ) -> bool {
+        let Some(held) = self.panels.get_mut(panel) else {
+            return false;
+        };
+        if !held.hooked || !matches!(held.state, TurnState::Working | TurnState::Blocked) {
+            held.terminal_saw_active = false;
+            held.terminal_idle_since_millis = None;
+            return false;
+        }
+        if observation.terminal_working
+            || matches!(
+                observation.panel_state,
+                PanelAgentState::Working | PanelAgentState::QuestionOpen(_) | PanelAgentState::PermissionOpen(_)
+            )
+        {
+            held.terminal_saw_active = true;
+            held.terminal_idle_since_millis = None;
+            return false;
+        }
+        if observation.panel_state != PanelAgentState::WaitingForInput || !observation.settled {
+            held.terminal_idle_since_millis = None;
+            return false;
+        }
+        let ready_to_clear = if held.terminal_saw_active {
+            true
+        } else {
+            let idle_since = *held.terminal_idle_since_millis.get_or_insert(now_millis);
+            let idle_elapsed = now_millis.saturating_sub(idle_since) >= TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS;
+            let after_ledger =
+                now_millis.saturating_sub(held.observed_at_millis) >= TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS;
+            idle_elapsed && after_ledger
+        };
+        if !ready_to_clear {
+            return false;
+        }
+        let before = held.attention();
+        held.reconciled_idle_at = Some((held.generation, held.observed_at_millis, held.state));
+        held.state = TurnState::Interrupted;
+        held.blocked_cause = None;
+        held.background_tasks = 0;
+        held.state_since_millis = now_millis;
+        held.ended_at_millis = Some(now_millis);
+        held.seen_at_millis = held.seen_at_millis.max(now_millis);
+        held.terminal_saw_active = false;
+        held.terminal_idle_since_millis = None;
+        held.attention() != before
+    }
+
+    /// Whether any hooked panel has a pending terminal-idle settle window.
+    #[must_use]
+    pub fn has_pending_terminal_reconcile(&self) -> bool {
+        self.panels.values().any(|held| {
+            held.hooked
+                && matches!(held.state, TurnState::Working | TurnState::Blocked)
+                && held.terminal_idle_since_millis.is_some()
+        })
     }
 
     /// Records the working indicator of a panel whose launch has no active

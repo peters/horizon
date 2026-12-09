@@ -1,6 +1,10 @@
-use super::{Attention, AttentionBoard, AttentionTarget, Waiting, next_attention_target};
-use crate::PanelId;
+use super::{
+    Attention, AttentionBoard, AttentionTarget, TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS, TerminalStateObservation,
+    Waiting, next_attention_target,
+};
 use crate::agent_work::{BlockedCause, HookEvent, TITLE_SETTLE_MILLIS, TitleState, TurnLedger, TurnState};
+use crate::{PanelAgentState, PanelId};
+use horizon_conversation::QuestionCardForm;
 
 fn ledger(state: TurnState, updated_at_millis: i64) -> TurnLedger {
     let mut ledger = TurnLedger::default();
@@ -348,4 +352,216 @@ fn needs_you_cause_and_since_millis_track_hooks_title_claims_and_screen_fallback
     assert_eq!(board.since_millis("pi"), 500);
     board.observe_working("pi", false, false, 750);
     assert_eq!((board.state("pi"), board.since_millis("pi")), (Attention::Done, 750));
+}
+
+fn idle_observation() -> TerminalStateObservation {
+    TerminalStateObservation {
+        panel_state: PanelAgentState::WaitingForInput,
+        settled: true,
+        terminal_working: false,
+    }
+}
+
+#[test]
+fn post_tool_use_failure_interrupt_clears_focused_panel_attention_for_question_and_bash() {
+    let mut board = AttentionBoard::default();
+    let mut claude = TurnLedger::default();
+    let hook = |prompt: &str, name: &str, tool: Option<&str>, id: Option<&str>, interrupt: Option<bool>| HookEvent {
+        session_id: "s1".into(),
+        prompt_id: Some(prompt.into()),
+        hook_event_name: name.into(),
+        tool_name: tool.map(Into::into),
+        tool_use_id: id.map(Into::into),
+        is_interrupt: interrupt,
+        ..HookEvent::default()
+    };
+
+    // Case 1: AskUserQuestion cancelled with Esc.
+    claude.apply(&hook("p1", "UserPromptSubmit", None, None, None), 100);
+    board.observe_ledger("claude", &claude, 100);
+    board.note_focused("claude", 100);
+    assert_eq!(board.state("claude"), Attention::Working);
+
+    claude.apply(
+        &hook("p1", "PreToolUse", Some("AskUserQuestion"), Some("q1"), None),
+        200,
+    );
+    board.observe_ledger("claude", &claude, 200);
+    board.note_focused("claude", 200);
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+
+    claude.apply(
+        &hook(
+            "p1",
+            "PostToolUseFailure",
+            Some("AskUserQuestion"),
+            Some("q1"),
+            Some(true),
+        ),
+        300,
+    );
+    board.observe_ledger("claude", &claude, 300);
+    board.note_focused("claude", 300);
+    assert_eq!(board.state("claude"), Attention::Idle);
+    assert_eq!(board.needs_you_cause("claude"), None);
+
+    // Case 2: Running Bash tool stopped with Esc.
+    claude.apply(&hook("p2", "UserPromptSubmit", None, None, None), 400);
+    claude.apply(&hook("p2", "PreToolUse", Some("Bash"), Some("b1"), None), 410);
+    board.observe_ledger("claude", &claude, 410);
+    board.note_focused("claude", 410);
+    assert_eq!(board.state("claude"), Attention::Working);
+
+    claude.apply(
+        &hook("p2", "PostToolUseFailure", Some("Bash"), Some("b1"), Some(true)),
+        500,
+    );
+    board.observe_ledger("claude", &claude, 500);
+    board.note_focused("claude", 500);
+    assert_eq!(board.state("claude"), Attention::Idle);
+}
+
+#[test]
+fn terminal_reconciliation_clears_stale_blocked_and_working_without_hooks_and_accepts_new_question() {
+    let mut board = AttentionBoard::default();
+    let mut claude = TurnLedger::default();
+    let hook = |prompt: &str, name: &str, tool: Option<&str>, id: Option<&str>| HookEvent {
+        session_id: "s1".into(),
+        prompt_id: Some(prompt.into()),
+        hook_event_name: name.into(),
+        tool_name: tool.map(Into::into),
+        tool_use_id: id.map(Into::into),
+        ..HookEvent::default()
+    };
+
+    // Case 1 without hook: PreToolUse(AskUserQuestion) -> QuestionOpen -> Esc -> WaitingForInput.
+    claude.apply(&hook("p1", "UserPromptSubmit", None, None), 100);
+    claude.apply(&hook("p1", "PreToolUse", Some("AskUserQuestion"), Some("q1")), 200);
+    board.observe_ledger("claude", &claude, 200);
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+
+    // While question is on screen, reconciliation keeps NeedsYou.
+    assert!(!board.reconcile_terminal_state(
+        "claude",
+        TerminalStateObservation {
+            panel_state: PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
+            settled: true,
+            terminal_working: false,
+        },
+        250,
+    ));
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+
+    // Esc closes question and returns to idle prompt -> clears to Idle immediately.
+    assert!(board.reconcile_terminal_state("claude", idle_observation(), 300));
+    assert_eq!(board.state("claude"), Attention::Idle);
+    assert_eq!(board.needs_you_cause("claude"), None);
+
+    // Polling the unchanged on-disk ledger does not re-raise stale NeedsYou.
+    assert!(!board.observe_ledger("claude", &claude, 800));
+    assert_eq!(board.state("claude"), Attention::Idle);
+
+    // A new question after the cancelled one raises NeedsYou again.
+    claude.apply(&hook("p2", "UserPromptSubmit", None, None), 900);
+    board.observe_ledger("claude", &claude, 900);
+    assert_eq!(board.state("claude"), Attention::Working);
+    claude.apply(&hook("p2", "PreToolUse", Some("AskUserQuestion"), Some("q2")), 950);
+    board.observe_ledger("claude", &claude, 950);
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+    assert_eq!(board.needs_you_cause("claude"), Some(BlockedCause::Question));
+
+    // Case 2 without hook: Working -> terminal shows Working -> Esc -> WaitingForInput.
+    claude.apply(&hook("p3", "UserPromptSubmit", None, None), 1_000);
+    board.observe_ledger("claude", &claude, 1_000);
+    assert_eq!(board.state("claude"), Attention::Working);
+    assert!(!board.reconcile_terminal_state(
+        "claude",
+        TerminalStateObservation {
+            panel_state: PanelAgentState::Working,
+            settled: true,
+            terminal_working: true,
+        },
+        1_100,
+    ));
+    assert_eq!(board.state("claude"), Attention::Working);
+    assert!(board.reconcile_terminal_state("claude", idle_observation(), 1_200));
+    assert_eq!(board.state("claude"), Attention::Idle);
+    assert!(!board.observe_ledger("claude", &claude, 1_700));
+    assert_eq!(board.state("claude"), Attention::Idle);
+}
+
+#[test]
+fn terminal_reconciliation_never_false_idles_active_work_or_raises_or_approves_done() {
+    let mut board = AttentionBoard::default();
+    board.observe_ledger("claude", &ledger(TurnState::Working, 1_000), 1_000);
+    assert_eq!(board.state("claude"), Attention::Working);
+
+    // Unsettled conversation document does not clear Working.
+    assert!(!board.reconcile_terminal_state(
+        "claude",
+        TerminalStateObservation {
+            panel_state: PanelAgentState::WaitingForInput,
+            settled: false,
+            terminal_working: false,
+        },
+        1_050,
+    ));
+    assert_eq!(board.state("claude"), Attention::Working);
+
+    // Terminal working indicator still active does not clear Working.
+    assert!(!board.reconcile_terminal_state(
+        "claude",
+        TerminalStateObservation {
+            panel_state: PanelAgentState::WaitingForInput,
+            settled: true,
+            terminal_working: true,
+        },
+        1_100,
+    ));
+    assert_eq!(board.state("claude"), Attention::Working);
+
+    // Fresh hook with no prior active terminal frame waits out the settle window.
+    let mut fresh = AttentionBoard::default();
+    fresh.observe_ledger("claude", &ledger(TurnState::Working, 2_000), 2_000);
+    assert!(!fresh.reconcile_terminal_state("claude", idle_observation(), 2_200));
+    assert!(fresh.has_pending_terminal_reconcile());
+    assert_eq!(fresh.state("claude"), Attention::Working);
+    assert!(!fresh.reconcile_terminal_state(
+        "claude",
+        idle_observation(),
+        2_200 + TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS - 1,
+    ));
+    assert_eq!(fresh.state("claude"), Attention::Working);
+    assert!(fresh.reconcile_terminal_state(
+        "claude",
+        idle_observation(),
+        2_200 + TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS,
+    ));
+    assert_eq!(fresh.state("claude"), Attention::Idle);
+
+    // Trust boundary: reconciliation never clears Done, Background, or Failed, and never raises Idle.
+    let mut done_board = AttentionBoard::default();
+    done_board.observe_ledger("claude", &ledger(TurnState::Working, 100), 100);
+    done_board.observe_ledger("claude", &ledger(TurnState::Finished, 200), 200);
+    assert_eq!(done_board.state("claude"), Attention::Done);
+    assert!(!done_board.reconcile_terminal_state("claude", idle_observation(), 5_000));
+    assert_eq!(done_board.state("claude"), Attention::Done);
+
+    done_board.observe_ledger("claude", &ledger(TurnState::Failed, 6_000), 6_000);
+    assert_eq!(done_board.state("claude"), Attention::NeedsYou);
+    assert!(!done_board.reconcile_terminal_state("claude", idle_observation(), 10_000));
+    assert_eq!(done_board.state("claude"), Attention::NeedsYou);
+
+    done_board.note_look("claude", 10_100);
+    assert_eq!(done_board.state("claude"), Attention::Idle);
+    assert!(!done_board.reconcile_terminal_state(
+        "claude",
+        TerminalStateObservation {
+            panel_state: PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
+            settled: true,
+            terminal_working: false,
+        },
+        10_200,
+    ));
+    assert_eq!(done_board.state("claude"), Attention::Idle);
 }

@@ -62,7 +62,10 @@ pub use agents::{
 };
 pub use alacritty_terminal::index::Side as TerminalSide;
 pub use alacritty_terminal::selection::SelectionType;
-pub use attention::{Attention, AttentionBoard, AttentionTarget, Waiting, current_unix_millis, next_attention_target};
+pub use attention::{
+    Attention, AttentionBoard, AttentionTarget, TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS, TerminalStateObservation,
+    Waiting, current_unix_millis, next_attention_target,
+};
 pub use board::{
     Board, BoardProcessOutput, ForcedBrowserShutdownStatus, MAX_PENDING_RECENT_FOLDER_EVENTS, OrphanedRemoteHold,
     RecentFolderEvent, ShutdownProgress, WorkspaceAlignment, WorkspaceDockSide, WorkspaceLayout, WorkspaceTidy,

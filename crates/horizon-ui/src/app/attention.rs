@@ -13,11 +13,14 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use horizon_core::agent_work::{
-    AgentBrief, PromptDetail, ReconciledPanelSession, TITLE_SETTLE_MILLIS, ThreadGitFacts, TurnLedger,
+    AgentBrief, PromptDetail, ReconciledPanelSession, TITLE_SETTLE_MILLIS, ThreadGitFacts, TurnLedger, TurnState,
     WatchedAgentPanel, WatchedPanelGitTarget, title_reports_state, title_state, watched_panel_git_targets,
 };
 use horizon_core::thread_list::ExternalClaudeSession;
-use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, PanelKind, SidebarView, current_unix_millis};
+use horizon_core::{
+    Attention, AttentionBoard, AttentionTarget, PanelId, PanelKind, SidebarView, TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS,
+    TerminalStateObservation, current_unix_millis, derive_agent_state,
+};
 
 use crate::theme;
 
@@ -361,6 +364,18 @@ impl HorizonApp {
             self.note_changed_panels(indicator_moves, ctx);
         }
 
+        let (reconciled, reconciled_moves) = self.reconcile_terminal_attention(now_millis);
+        if reconciled {
+            self.attention.count_change();
+            ctx.request_repaint();
+            self.note_changed_panels(reconciled_moves, ctx);
+        }
+        if self.attention.states.has_pending_terminal_reconcile() {
+            ctx.request_repaint_after(Duration::from_millis(
+                TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS.cast_unsigned(),
+            ));
+        }
+
         let panel_count_changed = self.board.panels.len() != self.attention.last_panel_count;
         let prune_due = self
             .attention
@@ -624,6 +639,41 @@ impl HorizonApp {
                 .attention
                 .states
                 .observe_working(&panel.local_id, working, is_focused, now_millis)
+            {
+                changed = true;
+                moved.push(panel.local_id.clone());
+            }
+        }
+        (changed, moved)
+    }
+
+    fn reconcile_terminal_attention(&mut self, now_millis: i64) -> (bool, Vec<String>) {
+        let mut changed = false;
+        let mut moved = Vec::new();
+        for panel in &self.board.panels {
+            if !panel.kind.is_agent() || self.sync.is_mirror_panel(panel.id) || panel.child_exited() {
+                continue;
+            }
+            if !self.attention.states.from_ledger(&panel.local_id)
+                || !matches!(
+                    self.attention.states.turn_state(&panel.local_id),
+                    TurnState::Working | TurnState::Blocked
+                )
+            {
+                continue;
+            }
+            let Some(doc) = panel.conversation().current() else {
+                continue;
+            };
+            let observation = TerminalStateObservation {
+                panel_state: derive_agent_state(Some(&doc), true, panel.conversation().is_alternate_screen()),
+                settled: panel.conversation_is_settled(),
+                terminal_working: panel.agent_status() == horizon_core::AgentStatus::Working,
+            };
+            if self
+                .attention
+                .states
+                .reconcile_terminal_state(&panel.local_id, observation, now_millis)
             {
                 changed = true;
                 moved.push(panel.local_id.clone());

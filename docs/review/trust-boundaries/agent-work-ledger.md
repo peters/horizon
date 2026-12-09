@@ -98,6 +98,29 @@ untrusted input.
   bytes), matches only a braille spinner frame at the start of the title or the
   two `Action Required` prefixes, requires `TITLE_SETTLE_MILLIS` (`400` ms) of
   plain title before it closes an open turn, and stores no request text on disk.
+- **`PostToolUseFailure` closes an interrupted tool call without erasing other
+  questions.** Claude Code reports failed and interrupted tool calls through
+  `PostToolUseFailure` (`crates/horizon-ui/src/plugin_install/work_hooks.rs`).
+  `TurnLedger` removes the matching `tool_use_id` from `open_tool_uses` and
+  `pending_questions`. When `is_interrupt` is `true`, `TurnLedger` vetoes
+  automatic resume and closes the turn as `TurnState::Interrupted` only when no
+  other unresolved question remains; otherwise it keeps `TurnState::Blocked`.
+  When `is_interrupt` is `false` or absent, the turn stays open in
+  `TurnState::Working`. The separate `Interrupt` event keeps its suspend-race
+  rule: an `Interrupt` with a non-empty `pending_questions` list stays in
+  `TurnState::Blocked`.
+- **Terminal-state reconciliation clears only stale active badges.** Terminal
+  text is agent-controlled output. `AttentionBoard::reconcile_terminal_state`
+  (`crates/horizon-core/src/attention.rs`) accepts only a typed
+  `TerminalStateObservation` derived from a parsed `ConversationDocument` and
+  the terminal working indicator. It may only clear a hooked
+  `TurnState::Working` or `TurnState::Blocked` state toward `Attention::Idle`
+  when the conversation reader settles on `PanelAgentState::WaitingForInput`
+  with no working indicator (immediately after an observed active screen, or
+  after `TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS`, `1500` ms, when no active
+  screen was observed yet). It never raises attention, never escalates
+  `Working` to `NeedsYou`, never marks `Done`, `Background`, or `Failed` work
+  as approved or seen, and never mutates the on-disk `WorkStore` ledger.
 
 ## Horizon guarantees
 
@@ -362,3 +385,8 @@ untrusted input.
   still reads its own configuration files and code from the repository, such as
   `.rsp`, `conftest.py`, `pytest.ini`, or `Cargo.toml`. The `prompt_harmless`
   flag does not cover repository contents.
+- **Terminal-state reconciliation does not change restart evidence.** When an
+  agent returns to its idle prompt with no closing hook, terminal-state
+  reconciliation clears only the in-memory `AttentionBoard` badge toward
+  `Idle`. The on-disk `WorkStore` ledger keeps the last hook record so untrusted
+  terminal text cannot alter restart or suspend decisions.

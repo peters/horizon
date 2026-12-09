@@ -153,6 +153,20 @@ panel.
    Result: Focus moves to the `Claude` panel, and **Needs you** clears because a
    failed turn has no open question.
 
+7. Keep focus on the `Claude` panel in `Alpha`. Send `UserPromptSubmit` and
+   `PreToolUse` with tool name `AskUserQuestion` and a tool ID. Then send
+   `PostToolUseFailure` with the same tool ID and `is_interrupt` set to `true`.
+
+   Result: The `Claude` panel row and title bar show **Needs you**, and then
+   clear to **Idle** when `PostToolUseFailure` arrives.
+
+8. Keep focus on the `Claude` panel in `Alpha`. Send `UserPromptSubmit` and
+   `PreToolUse` with tool name `Bash` and a tool ID. Then send
+   `PostToolUseFailure` with the same tool ID and `is_interrupt` set to `true`.
+
+   Result: The `Claude` panel row and title bar show **Working**, and then clear
+   to **Idle** when `PostToolUseFailure` arrives.
+
 ### 6.3 A3 — Terminal title states on a Codex panel
 
 1. Click `Beta`, and make the stand-in `Codex` panel write a plain ready title
@@ -315,7 +329,8 @@ panel.
   preserves open questions across focus changes.
 - 6.2 shows `Background` when background tasks remain, and shows `Done` or
   `Idle` when only a teammate remains (idle or working, see the note in 6.2). It clears failed `Needs you` states
-  when the operator looks at the panel.
+  when the operator looks at the panel, and clears `Needs you` and `Working`
+  when `PostToolUseFailure` arrives with `is_interrupt` set to `true`.
 - 6.3 derives `Working`, `Needs you`, and `Done` from `Codex` state titles
   without label jitter.
 - 6.4 jumps to `Needs you` before `Done`, cycles across panels that wait, and

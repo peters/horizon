@@ -19,6 +19,10 @@ pub struct HookEvent {
     pub tool_name: Option<String>,
     #[serde(default, deserialize_with = "optional")]
     pub tool_use_id: Option<String>,
+    /// Whether a `PostToolUseFailure` event was caused by a user interrupt
+    /// (for example pressing `Esc` on an active tool or question).
+    #[serde(default, deserialize_with = "optional")]
+    pub is_interrupt: Option<bool>,
     /// The background work that the agent still runs when its turn ends. The
     /// count leaves out every teammate agent and tasks that are not running; an
     /// adapter that cannot count it sends nothing.
@@ -305,7 +309,8 @@ impl TurnLedger {
                     });
                 }
             }
-            "PreToolUse" | "PostToolUse" | "PermissionRequest" | "Elicitation" | "ElicitationResult"
+            "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionRequest" | "Elicitation"
+            | "ElicitationResult"
                 if self.state == TurnState::Finished =>
             {
                 // Another Stop hook may have continued the turn. Late events
@@ -331,6 +336,7 @@ impl TurnLedger {
                 return;
             }
             "PostToolUse" | "ElicitationResult" => self.finish_tool_use(event),
+            "PostToolUseFailure" => self.fail_tool_use(event),
             _ => return,
         }
         self.apply_git_metadata(event);
@@ -381,6 +387,18 @@ impl TurnLedger {
             self.open_tool_uses.retain(|(open, _)| open != id);
         }
         self.resolve_blocker(event.tool_use_id.as_deref());
+    }
+
+    fn fail_tool_use(&mut self, event: &HookEvent) {
+        self.finish_tool_use(event);
+        if event.is_interrupt == Some(true) {
+            self.stop_review = StopReview::Vetoed;
+            self.close_turn(if self.pending_questions.is_empty() {
+                TurnState::Interrupted
+            } else {
+                TurnState::Blocked
+            });
+        }
     }
 
     fn block_on_permission(&mut self, event: &HookEvent) {
@@ -985,5 +1003,153 @@ mod tests {
         post2.tool_use_id = Some("tu-2".into());
         ledger.apply(&post2, 5);
         assert_eq!(ledger.blocked_tool_use_id(), None);
+    }
+
+    #[test]
+    fn post_tool_use_failure_interrupt_clears_cancelled_question_and_stopped_bash() {
+        // Case 1: AskUserQuestion cancelled with Esc emits PostToolUseFailure with is_interrupt: true.
+        let mut ledger = TurnLedger::default();
+        ledger.apply(&event("UserPromptSubmit", Some("p1")), 10);
+        let pre_ask: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p1",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "ask-1"
+        }))
+        .expect("pre ask");
+        ledger.apply(&pre_ask, 20);
+        assert_eq!(
+            (ledger.state, ledger.blocked_cause()),
+            (TurnState::Blocked, Some(BlockedCause::Question))
+        );
+
+        let fail_ask: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p1",
+            "hook_event_name": "PostToolUseFailure",
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "ask-1",
+            "is_interrupt": true
+        }))
+        .expect("fail ask");
+        ledger.apply(&fail_ask, 30);
+        assert_eq!((ledger.state, ledger.blocked_cause()), (TurnState::Interrupted, None));
+        assert_eq!(ledger.stop_review, StopReview::Vetoed);
+        assert!(ledger.pending_questions.is_empty());
+
+        // A new question after the cancelled one enters Blocked again.
+        ledger.apply(&event("UserPromptSubmit", Some("p2")), 40);
+        assert_eq!(ledger.state, TurnState::Working);
+        let pre_ask_2: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p2",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "ask-2"
+        }))
+        .expect("pre ask 2");
+        ledger.apply(&pre_ask_2, 50);
+        assert_eq!(
+            (ledger.state, ledger.blocked_cause()),
+            (TurnState::Blocked, Some(BlockedCause::Question))
+        );
+
+        // Case 2: Running Bash tool stopped with Esc emits PostToolUseFailure with is_interrupt: true.
+        let mut bash_ledger = TurnLedger::default();
+        bash_ledger.apply(&event("UserPromptSubmit", Some("p3")), 100);
+        let pre_bash: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p3",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "bash-1"
+        }))
+        .expect("pre bash");
+        bash_ledger.apply(&pre_bash, 110);
+        assert_eq!(bash_ledger.state, TurnState::Working);
+
+        let fail_bash: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p3",
+            "hook_event_name": "PostToolUseFailure",
+            "tool_name": "Bash",
+            "tool_use_id": "bash-1",
+            "is_interrupt": true
+        }))
+        .expect("fail bash");
+        bash_ledger.apply(&fail_bash, 120);
+        assert_eq!(bash_ledger.state, TurnState::Interrupted);
+        assert_eq!(bash_ledger.stop_review, StopReview::Vetoed);
+    }
+
+    #[test]
+    fn post_tool_use_failure_without_interrupt_keeps_turn_working_and_preserves_other_questions() {
+        // Normal tool error (is_interrupt: false) keeps the turn Working so the agent can recover.
+        let mut ledger = TurnLedger::default();
+        ledger.apply(&event("UserPromptSubmit", Some("p1")), 10);
+        let pre_bash: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p1",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "bash-1"
+        }))
+        .expect("pre bash");
+        ledger.apply(&pre_bash, 20);
+        let perm: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p1",
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash"
+        }))
+        .expect("perm");
+        ledger.apply(&perm, 25);
+        assert_eq!(ledger.state, TurnState::Blocked);
+
+        let non_interrupt_fail: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p1",
+            "hook_event_name": "PostToolUseFailure",
+            "tool_name": "Bash",
+            "tool_use_id": "bash-1",
+            "is_interrupt": false
+        }))
+        .expect("non-interrupt fail");
+        ledger.apply(&non_interrupt_fail, 30);
+        assert_eq!(
+            (ledger.state, ledger.blocked_cause()),
+            (TurnState::Working, None),
+            "normal tool failure resolves its blocker and leaves the turn open"
+        );
+        assert!(!ledger.turn_closed);
+
+        // Interrupting one tool while another question is still open keeps Blocked.
+        let mut parallel = TurnLedger::default();
+        parallel.apply(&event("UserPromptSubmit", Some("p2")), 100);
+        let pre_q: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p2",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "q-open"
+        }))
+        .expect("pre q");
+        parallel.apply(&pre_q, 110);
+        let fail_other: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p2",
+            "hook_event_name": "PostToolUseFailure",
+            "tool_name": "Bash",
+            "tool_use_id": "b-other",
+            "is_interrupt": true
+        }))
+        .expect("fail other");
+        parallel.apply(&fail_other, 120);
+        assert_eq!(
+            (parallel.state, parallel.blocked_cause()),
+            (TurnState::Blocked, Some(BlockedCause::Question)),
+            "another unresolved question must not be erased"
+        );
     }
 }
