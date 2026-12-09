@@ -8,12 +8,14 @@ use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::full_row_band_bg;
 use crate::reader::common::{
     ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, hide_model_command_echoes, is_border,
-    is_empty_prompt_line, is_hint_line, parse_status, parse_tool_call, skip_leading_banner, trim_right, trim_spaces,
-    update_fence,
+    is_empty_prompt_line, is_hint_line, parse_tool_call, skip_leading_banner, trim_right, trim_spaces, update_fence,
 };
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::layout::tables::clamp_pipe_table_columns;
 use crate::reader::layout::{AnswerLine, LayoutColors, TABLE_RULE, collapsed_tool, mark_layout};
+use crate::reader::live_status::{
+    claude_live_status_index, has_claude_interrupt_footer, parse_claude_completed_status, parse_claude_live_status,
+};
 use crate::reader::permission::{
     extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus,
 };
@@ -112,7 +114,9 @@ pub(crate) fn read_with_stability(input: &TerminalLines) -> (RawDocument, Reader
     if body_end == 0 && trailing_question.is_none() && trailing_permission.is_none() {
         return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
-
+    let claude_tail_busy = trailing_question.is_none()
+        && trailing_permission.is_none()
+        && has_claude_interrupt_footer(&plain_slice, terminal_slice, body_end);
     for line in plain_slice.iter_mut().take(body_end) {
         if let Some(rest) = line.strip_prefix("● ").or_else(|| line.strip_prefix("⏺ "))
             && is_background_notice(rest)
@@ -144,6 +148,7 @@ pub(crate) fn read_with_stability(input: &TerminalLines) -> (RawDocument, Reader
             )
         },
     );
+    apply_claude_tail_busy(&mut body_out.doc, claude_tail_busy);
     let perm_start = trailing_permission.as_ref().map(|(start, _)| *start);
     if let Some((_, prompt)) = trailing_permission {
         let recognized = prompt.kind != PermissionPromptKind::Unknown;
@@ -259,6 +264,7 @@ struct ClaudeParserState {
     active: Option<ActiveBlock>,
     active_start_line: u64,
     latest_status: Option<RawStatus>,
+    latest_status_idx: Option<usize>,
     saw_marker: bool,
     skip_compacted_saved_path: bool,
     pending_redraw_seam: bool,
@@ -267,6 +273,7 @@ struct ClaudeParserState {
 struct ClaudeBodyCtx<'a> {
     plain_slice: &'a [String],
     body_end: usize,
+    live_status_idx: Option<usize>,
     prepass: &'a ClaudeHistoryPrepass,
     colors: &'a LayoutColors,
 }
@@ -279,6 +286,7 @@ impl ClaudeParserState {
             active: None,
             active_start_line: window_base,
             latest_status: None,
+            latest_status_idx: None,
             saw_marker: false,
             skip_compacted_saved_path: false,
             pending_redraw_seam: false,
@@ -407,10 +415,12 @@ impl ClaudeParserState {
                 symbol,
                 text: bounded_text,
             });
+            self.latest_status_idx = Some(idx);
             return;
         }
         self.flush();
         self.latest_status = None;
+        self.latest_status_idx = None;
         self.active_start_line = line_no;
         let line_for_para = if on_answer.is_none() { Some(terminal_line) } else { None };
         match marker {
@@ -599,14 +609,21 @@ impl ClaudeParserState {
             self.skip_compacted_saved_path = true;
             return;
         }
-        let detected = detect_marker(plain, !in_fence).filter(|marker| {
+        let allow_completed_status = !in_fence;
+        let allow_live_status = !in_fence
+            && (ctx.live_status_idx == Some(idx)
+                || !matches!(self.active, Some(ActiveBlock::Prose { is_person: false, .. })));
+        let detected = detect_marker_at(plain, !in_fence, allow_completed_status, allow_live_status).filter(|marker| {
             !matches!(marker, ClaudeMarker::Person(_))
                 || !is_prompt_option_line_in_list(ctx.plain_slice, idx, ctx.body_end, &['❯'])
         });
         if self.active.is_none() && is_hint_line(plain, detected.is_some()) {
             return;
         }
-        if self.latest_status.is_some() && plain.starts_with(' ') {
+        if self.latest_status.is_some()
+            && plain.starts_with(' ')
+            && self.latest_status_idx.is_some_and(|s_idx| idx <= s_idx + 2)
+        {
             return;
         }
         let marker = detected.or_else(|| {
@@ -684,9 +701,11 @@ fn parse_claude_body(
                 after.starts_with(['▸', '▾']) || after.chars().next().is_some_and(|c| c.is_ascii_digit() && c != '1')
             })
     });
+    let live_status_idx = claude_live_status_index(plain_slice, body_start, body_end);
     let ctx = ClaudeBodyCtx {
         plain_slice,
         body_end,
+        live_status_idx,
         prepass,
         colors,
     };
@@ -724,7 +743,10 @@ fn parse_claude_body(
         });
     }
 
-    let latest_status = state.latest_status.clone();
+    let latest_status = state.latest_status.clone().filter(|status| {
+        crate::reader::live_status::is_completed_summary_text(&status.text)
+            || state.latest_status_idx == live_status_idx
+    });
     let (blocks, pre_dedup_turn_keys, post_dedup_turn_keys) = state.finish_blocks_and_keys(on_answer.is_none());
     let doc = if blocks.is_empty() && latest_status.is_none() {
         RawDocument::no_conversation_form()
@@ -749,6 +771,16 @@ fn parse_claude_body(
 
 #[must_use]
 pub(crate) fn detect_marker(plain: &str, allow_result: bool) -> Option<ClaudeMarker> {
+    detect_marker_at(plain, allow_result, true, true)
+}
+
+#[must_use]
+fn detect_marker_at(
+    plain: &str,
+    allow_result: bool,
+    allow_completed_status: bool,
+    allow_live_status: bool,
+) -> Option<ClaudeMarker> {
     if let Some(rest) = plain.strip_prefix("❯ ").or_else(|| plain.strip_prefix("❯\u{00A0}")) {
         let body = trim_spaces(rest);
         return if body.is_empty() {
@@ -774,7 +806,19 @@ pub(crate) fn detect_marker(plain: &str, allow_result: bool) -> Option<ClaudeMar
             prefix_len: cut.cut,
         });
     }
-    parse_status(plain).map(|(symbol, text)| ClaudeMarker::Status { symbol, text })
+    if allow_completed_status && let Some(status) = parse_claude_completed_status(plain) {
+        return Some(ClaudeMarker::Status {
+            symbol: status.symbol,
+            text: status.text,
+        });
+    }
+    if allow_live_status && let Some(status) = parse_claude_live_status(plain) {
+        return Some(ClaudeMarker::Status {
+            symbol: status.symbol,
+            text: status.text,
+        });
+    }
+    None
 }
 
 fn hide_model_echoes_and_track(plain_slice: &mut [String], body_end: usize) -> (Vec<bool>, Option<usize>) {
@@ -903,6 +947,15 @@ fn strip_trailing_footer_after_border(lines: &[String], tail: usize) -> usize {
         }
     }
     tail
+}
+
+fn apply_claude_tail_busy(doc: &mut RawDocument, claude_tail_busy: bool) {
+    if claude_tail_busy && doc.has_conversation_form && doc.status.is_none() {
+        doc.status = Some(RawStatus {
+            symbol: "✽".to_owned(),
+            text: "Working…".to_owned(),
+        });
+    }
 }
 
 #[cfg(test)]

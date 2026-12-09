@@ -161,7 +161,17 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   the cursor row cannot be determined with certainty, no option is highlighted
   and `Enter` is not offered or forwarded. A multi-select tab stays on a
   read-only card with **Open terminal view**, because Enter toggles the option
-  under the cursor there instead of moving to the next tab. `OpenCode` and Kilo Code drop
+  under the cursor there instead of moving to the next tab. All readers derive
+  active working state only by position and positive structure in each program's
+  live region directly above or below the input box (`live_status.rs`), never by
+  matching status text mid-body. When Claude Code or Codex streams prose with no
+  spinner row and no completed turn marker, question, or permission prompt, a
+  footer segment equal to `esc to interrupt` below the input box (or below the
+  last tail border) sets the active working status (`Working…`) unless the
+  footer also shows `? for shortcuts`. Wrapped drafts inside the input box, idle
+  answers that quote spinner glyphs or `esc to interrupt` in prose, quotes, tool
+  results, or code blocks, and lines that start with conversation or prompt
+  markers stay idle and keep their text verbatim. `OpenCode` and Kilo Code drop
   `▣` turn footers and `+ Thought` lines outside fenced code blocks when
   indented at most 5 spaces.
 - **Shared chrome.** All families skip startup banners at the top and remove

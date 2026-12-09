@@ -1387,5 +1387,8 @@
     }
   ],
   "hasConversationForm": true,
-  "status": null
+  "status": {
+    "symbol": "✽",
+    "text": "Working…"
+  }
 }
