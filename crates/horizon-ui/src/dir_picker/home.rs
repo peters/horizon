@@ -347,7 +347,7 @@ impl HomeBrowseState {
         match resolve_home_submit_path(query, None, self.known_home.as_deref()) {
             HomeSubmitPath::Path(path) => HomePickerOutcome::Selected(Some(PathBuf::from(path))),
             HomeSubmitPath::DefaultFolder => HomePickerOutcome::Selected(None),
-            HomeSubmitPath::UnexpandedTilde => HomePickerOutcome::None,
+            HomeSubmitPath::UnexpandedTilde | HomeSubmitPath::NotAbsolute => HomePickerOutcome::None,
         }
     }
 
