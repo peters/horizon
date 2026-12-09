@@ -9,7 +9,8 @@ use super::common::{is_border, trim_spaces};
 use super::input::{
     CellAttributes, StyleRun, TerminalColor, TerminalLine, find_line_runs, inspect_line_runs, is_zero_width,
 };
-use super::raw::{RawDocument, RawParagraph, list_item};
+use super::raw::{RawParagraph, list_item};
+use super::stability::LayoutStability;
 
 /// Marker prepended to each line of a detected code block.
 pub const CODE_MARK: char = '\u{2063}';
@@ -48,18 +49,43 @@ impl LayoutColors {
 /// Run the two-pass layout normalization shared by all agent formats:
 /// frames and tables first, then prose color inference and code-block marking
 /// when any line carries ANSI styling.
-pub(crate) fn mark_layout<F>(plain: Vec<String>, terminal_lines: &[TerminalLine], end: usize, parse: F) -> RawDocument
+///
+/// Also returns [`LayoutStability`] describing the whole-window invariants
+/// observed during layout normalization.
+pub(crate) fn mark_layout<F, T>(
+    plain: Vec<String>,
+    terminal_lines: &[TerminalLine],
+    end: usize,
+    window_base: u64,
+    parse: F,
+) -> (T, LayoutStability)
 where
-    F: Fn(&[String], &LayoutColors, Option<&mut dyn FnMut(AnswerLine)>) -> RawDocument,
+    F: Fn(&[String], &LayoutColors, Option<&mut dyn FnMut(AnswerLine)>) -> T,
 {
     let normalized = tables::mark_tables_and_frames(plain, terminal_lines, end);
+    let unstable_from_line = normalized
+        .unstable_from_idx
+        .map(|idx| window_base.saturating_add(idx as u64));
+    let has_table_at_start = normalized.has_table_at_start;
+    let (max_line_width, max_line_width_idx) = compute_max_line_width(&normalized.lines, end);
+    let max_line_width_line = max_line_width_idx.map(|idx| window_base.saturating_add(idx as u64));
+
     let has_ansi = terminal_lines.iter().take(end).any(TerminalLine::has_ansi);
     if !has_ansi {
         let colors = LayoutColors {
             linked_tables: normalized.linked,
             ..LayoutColors::default()
         };
-        return parse(&normalized.lines, &colors, None);
+        let doc = parse(&normalized.lines, &colors, None);
+        let stability = LayoutStability {
+            has_ansi: false,
+            max_line_width,
+            max_line_width_line,
+            unstable_from_line,
+            has_table_at_start,
+            ..LayoutStability::default()
+        };
+        return (doc, stability);
     }
 
     let mut answers = Vec::new();
@@ -71,12 +97,49 @@ where
         .into_iter()
         .filter(|a| !normalized.in_table.contains(&a.index))
         .collect();
-    let provisional = provisional_prose_color(&body, terminal_lines);
-    let (marked_lines, in_code) = mark_code(normalized.lines, terminal_lines, end, &normalized.in_table, provisional);
+    let has_styled_answer_lines = !body.is_empty();
+    let prov = provisional_prose_color_info(&body, terminal_lines);
+    let (marked_lines, in_code, min_soft_wrap_threshold) = mark_code(
+        normalized.lines,
+        terminal_lines,
+        end,
+        &normalized.in_table,
+        prov.color,
+        max_line_width,
+    );
     let prose_lines: Vec<AnswerLine> = body.into_iter().filter(|a| !in_code.contains(&a.index)).collect();
-    let mut colors = resolve_prose_colors(&prose_lines, terminal_lines);
+    let (mut colors, prose_info) = resolve_prose_colors_info(&prose_lines, terminal_lines);
     colors.linked_tables = normalized.linked;
-    parse(&marked_lines, &colors, None)
+    let doc = parse(&marked_lines, &colors, None);
+    let stability = LayoutStability {
+        has_ansi: true,
+        has_styled_answer_lines,
+        provisional_prose_color: Some(prov.color),
+        provisional_locked: prov.locked,
+        all_provisional_default_fg: prov.all_default_fg,
+        prose_color: colors.prose,
+        prose_color_locked: prose_info.locked,
+        all_prose_default_fg: prose_info.all_default_fg,
+        max_line_width,
+        max_line_width_line,
+        min_soft_wrap_threshold,
+        unstable_from_line,
+        has_table_at_start,
+    };
+    (doc, stability)
+}
+
+fn compute_max_line_width(lines: &[String], end: usize) -> (usize, Option<usize>) {
+    let mut best_w = 0usize;
+    let mut best_idx = None;
+    for (i, line) in lines.iter().enumerate().take(end) {
+        let w = if is_border(line) { 0 } else { line.chars().count() };
+        if w > 0 && w >= best_w {
+            best_w = w;
+            best_idx = Some(i);
+        }
+    }
+    (best_w, best_idx)
 }
 
 fn is_not_code_head(ch: char) -> bool {
@@ -134,12 +197,10 @@ fn mark_code(
     end: usize,
     skip: &HashSet<usize>,
     prose_color: TerminalColor,
-) -> (Vec<String>, HashSet<usize>) {
+    width: usize,
+) -> (Vec<String>, HashSet<usize>, Option<usize>) {
     let mut in_code = HashSet::new();
-    let width = (0..end)
-        .map(|i| if is_border(&out[i]) { 0 } else { out[i].chars().count() })
-        .max()
-        .unwrap_or(0);
+    let mut min_soft_wrap_threshold: Option<usize> = None;
 
     let mut run: Vec<CodeRunItem> = Vec::new();
     let mut after_codex_hook_indent: Option<usize> = None;
@@ -203,7 +264,13 @@ fn mark_code(
         let previous = if i > 0 { out[i - 1].as_str() } else { "" };
         let is_hard = previous.is_empty() || run.last().is_some_and(|item| item.idx + 1 == i) || {
             let first_word = body.chars().take_while(|&c| c != ' ').count();
-            previous.chars().count() + 1 + first_word <= width
+            let needed = previous.chars().count() + 1 + first_word;
+            if needed <= width {
+                true
+            } else {
+                min_soft_wrap_threshold = Some(min_soft_wrap_threshold.map_or(needed, |cur| cur.min(needed)));
+                false
+            }
         };
         if !is_hard {
             close_run(&mut run, &mut out, &mut in_code);
@@ -228,10 +295,16 @@ fn mark_code(
         }
     }
     close_run(&mut run, &mut out, &mut in_code);
-    (out, in_code)
+    (out, in_code, min_soft_wrap_threshold)
 }
 
-fn provisional_prose_color(body: &[AnswerLine], terminal_lines: &[TerminalLine]) -> TerminalColor {
+struct ProvisionalColorInfo {
+    color: TerminalColor,
+    locked: bool,
+    all_default_fg: bool,
+}
+
+fn provisional_prose_color_info(body: &[AnswerLine], terminal_lines: &[TerminalLine]) -> ProvisionalColorInfo {
     let mut counts: HashMap<TerminalColor, usize> = HashMap::new();
     let mut taken = 0usize;
     for answer in body.iter().filter(|a| !a.quoted) {
@@ -244,17 +317,31 @@ fn provisional_prose_color(body: &[AnswerLine], terminal_lines: &[TerminalLine])
             }
         }
     }
-    preferred_prose_color(&counts).unwrap_or(TerminalColor::DefaultForeground)
+    let has_default = counts.contains_key(&TerminalColor::DefaultForeground);
+    let color = preferred_prose_color(&counts).unwrap_or(TerminalColor::DefaultForeground);
+    ProvisionalColorInfo {
+        color,
+        locked: has_default || taken >= 40,
+        all_default_fg: counts.is_empty() || (has_default && counts.len() == 1),
+    }
 }
 
-fn resolve_prose_colors(body: &[AnswerLine], terminal_lines: &[TerminalLine]) -> LayoutColors {
+struct ProseColorLockInfo {
+    locked: bool,
+    all_default_fg: bool,
+}
+
+fn resolve_prose_colors_info(
+    body: &[AnswerLine],
+    terminal_lines: &[TerminalLine],
+) -> (LayoutColors, ProseColorLockInfo) {
     let plain: Vec<&AnswerLine> = body.iter().filter(|a| !a.quoted).collect();
     let quoted: Vec<&AnswerLine> = body.iter().filter(|a| a.quoted).collect();
     let mut quote_colors: HashMap<usize, TerminalColor> = HashMap::new();
     let mut group: Vec<&AnswerLine> = Vec::new();
 
     let flush_quote = |group: &mut Vec<&AnswerLine>, map: &mut HashMap<usize, TerminalColor>| {
-        if let Some(color) = prose_color(group, terminal_lines) {
+        if let Some(color) = prose_color(group, terminal_lines).0 {
             for line in group.iter() {
                 map.insert(line.index, color);
             }
@@ -272,22 +359,38 @@ fn resolve_prose_colors(body: &[AnswerLine], terminal_lines: &[TerminalLine]) ->
     }
     flush_quote(&mut group, &mut quote_colors);
 
-    LayoutColors {
-        prose: prose_color(&plain, terminal_lines).or_else(|| prose_color(&quoted, terminal_lines)),
-        quotes: quote_colors,
-        linked_tables: HashMap::new(),
-    }
+    let (plain_color, plain_lock) = prose_color(&plain, terminal_lines);
+    let prose = plain_color.or_else(|| prose_color(&quoted, terminal_lines).0);
+    (
+        LayoutColors {
+            prose,
+            quotes: quote_colors,
+            linked_tables: HashMap::new(),
+        },
+        plain_lock,
+    )
 }
 
-fn prose_color(answers: &[&AnswerLine], terminal_lines: &[TerminalLine]) -> Option<TerminalColor> {
+fn prose_color(
+    answers: &[&AnswerLine],
+    terminal_lines: &[TerminalLine],
+) -> (Option<TerminalColor>, ProseColorLockInfo) {
     let mut long_colors: Vec<TerminalColor> = Vec::new();
+    let mut long_seen = 0usize;
     for answer in answers.iter().filter(|a| a.text.chars().count() >= 40).take(40) {
+        long_seen += 1;
         let Some(color) = preferred_prose_color(&word_starts(answer, &terminal_lines[answer.index], false, None))
         else {
             continue;
         };
         if color == TerminalColor::DefaultForeground {
-            return Some(color);
+            return (
+                Some(color),
+                ProseColorLockInfo {
+                    locked: true,
+                    all_default_fg: long_colors.is_empty(),
+                },
+            );
         }
         long_colors.push(color);
     }
@@ -304,7 +407,13 @@ fn prose_color(answers: &[&AnswerLine], terminal_lines: &[TerminalLine]) -> Opti
             }
         }
         if let Some((color, _)) = best {
-            return Some(color);
+            return (
+                Some(color),
+                ProseColorLockInfo {
+                    locked: long_seen >= 40,
+                    all_default_fg: false,
+                },
+            );
         }
     }
 
@@ -314,7 +423,16 @@ fn prose_color(answers: &[&AnswerLine], terminal_lines: &[TerminalLine]) -> Opti
             *counts.entry(color).or_insert(0) += count;
         }
     }
-    preferred_prose_color(&counts)
+    let short_color = preferred_prose_color(&counts);
+    let all_default_fg =
+        counts.is_empty() || (counts.len() == 1 && counts.contains_key(&TerminalColor::DefaultForeground));
+    (
+        short_color,
+        ProseColorLockInfo {
+            locked: false,
+            all_default_fg,
+        },
+    )
 }
 
 fn word_starts(

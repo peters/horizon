@@ -95,6 +95,11 @@ impl CellAttributes {
     pub const fn intersects(self, other: Self) -> bool {
         (self.0 & other.0) != 0
     }
+
+    #[must_use]
+    pub(crate) const fn bits(self) -> u8 {
+        self.0
+    }
 }
 
 impl BitOr for CellAttributes {
