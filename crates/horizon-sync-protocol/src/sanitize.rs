@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 use crate::agent_model::{is_valid_agent_effort, is_valid_agent_model_id, sanitize_agent_model_catalogs};
-use crate::board_action_rules::{sanitize_board_action, sanitize_machines};
+use crate::board_action_rules::{clamp_machine_timestamp_ms, current_unix_ms, sanitize_board_action, sanitize_machines};
 use crate::brief::sanitize_brief_field;
 use crate::browser::{
     sanitize_browser_action, sanitize_browser_frame, sanitize_browser_frame_ack, sanitize_browser_panel_meta,
@@ -440,14 +440,16 @@ fn sanitize_catalog(workspaces: &mut [WorkspaceSummary], panels: &mut [PanelSumm
         ws.layout = WorkspaceLayoutPreset::try_from(ws.layout).map_or(0, |v| v as i32);
     }
     let (mut seen_panels, mut per_ws) = (HashSet::with_capacity(panels.len()), HashMap::new());
+    let now_ms = current_unix_ms();
     panels
         .iter_mut()
-        .try_for_each(|p| sanitize_panel_summary(p, owner, &mut seen_panels, &mut per_ws))
+        .try_for_each(|p| sanitize_panel_summary(p, owner, now_ms, &mut seen_panels, &mut per_ws))
 }
 
 fn sanitize_panel_summary(
     p: &mut PanelSummary,
     owner: Option<&str>,
+    now_ms: u64,
     seen: &mut HashSet<(String, String)>,
     per_ws: &mut HashMap<(String, String), usize>,
 ) -> VResult {
@@ -505,6 +507,7 @@ fn sanitize_panel_summary(
     if p.agent_model.is_empty() || !is_valid_agent_effort(&p.agent_effort) {
         p.agent_effort.clear();
     }
+    p.last_activity_at_ms = clamp_machine_timestamp_ms(p.last_activity_at_ms, now_ms);
     clamp_coords(&mut [&mut p.position_x, &mut p.position_y, &mut p.width, &mut p.height])
 }
 

@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 use horizon_core::sync::{
     SyncAttention, SyncBoardAction, SyncBoardActionKind, SyncClosePanelAction, SyncCreatePanelAction, SyncDeviceRole,
     SyncFitPanelAction, SyncInputOutcome, SyncMachineSessionSummary, SyncMachineSummary, SyncNodeCatalog,
-    SyncOpenMachinePanelAction, SyncPanelKind, SyncPublisher, SyncPublisherConfig, SyncSubscriber, SyncSubscriberAuth,
-    SyncSubscriberConfig, SyncWorkspaceSummary,
+    SyncOpenMachinePanelAction, SyncPanelKind, SyncPanelRegistration, SyncPublisher, SyncPublisherConfig,
+    SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
 };
 use horizon_hub::{HubConfig, start_hub, unix_now_ms};
 use horizon_sync_protocol::ClientInputPayload;
@@ -199,6 +199,54 @@ fn expired_queued_board_action_is_dropped_and_reported_expired() {
             .any(|r| r.input_seq == expired_seq && r.outcome == Some(SyncInputOutcome::Expired))
     });
     assert!(publisher.take_board_actions().is_empty());
+    shutdown_cluster(publisher, sub_full, sub_view);
+}
+
+#[test]
+fn publisher_republishes_panel_last_activity_when_changed_and_clamps_future_values() {
+    let tmp = TempDir::new().expect("tmp");
+    let (_hub, publisher, sub_full, sub_view) = start_sync_cluster(&tmp);
+    let now = unix_now_ms();
+    let first_activity = now.saturating_sub(300_000);
+    let second_activity = now.saturating_sub(60_000);
+
+    let make_catalog = |active_at_ms, other_at_ms| {
+        let mut workspace = SyncWorkspaceSummary::default();
+        (workspace.workspace_id, workspace.name) = ("ws-1".into(), "Work".into());
+        let panel = |panel_id: &str, last_activity_at_ms| {
+            let mut reg = SyncPanelRegistration::new(panel_id, "ws-1", panel_id, SyncPanelKind::Shell, None);
+            reg.summary.last_activity_at_ms = last_activity_at_ms;
+            reg
+        };
+        SyncNodeCatalog {
+            workspaces: vec![workspace],
+            panels: vec![panel("p-active", active_at_ms), panel("p-other", other_at_ms)],
+            machines: Vec::new(),
+            pending_restart: None,
+        }
+    };
+    let times = |sub: &SyncSubscriber| {
+        sub.board_summary().map(|board| {
+            let time_of = |panel_id: &str| {
+                board
+                    .panels
+                    .iter()
+                    .find(|p| p.panel_id == panel_id)
+                    .map_or(u64::MAX, |p| p.last_activity_at_ms)
+            };
+            (time_of("p-active"), time_of("p-other"))
+        })
+    };
+
+    // A time further in the future than the allowed skew publishes as unknown.
+    publisher.set_catalog(make_catalog(first_activity, now.saturating_add(3_600_000)));
+    wait_until(Duration::from_secs(4), || times(&sub_full) == Some((first_activity, 0)));
+    wait_until(Duration::from_secs(4), || times(&sub_view) == Some((first_activity, 0)));
+
+    // A change of only the activity time reaches each subscriber.
+    publisher.set_catalog(make_catalog(second_activity, 0));
+    wait_until(Duration::from_secs(4), || times(&sub_full) == Some((second_activity, 0)));
+    wait_until(Duration::from_secs(4), || times(&sub_view) == Some((second_activity, 0)));
     shutdown_cluster(publisher, sub_full, sub_view);
 }
 

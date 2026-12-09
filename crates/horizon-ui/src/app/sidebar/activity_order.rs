@@ -146,7 +146,13 @@ impl HorizonApp {
                     continue;
                 }
                 let row = self.sidebar_row(workspace.id);
-                let folder_ts = folder_activity.get(&workspace.id).copied().unwrap_or(0);
+                // The folder of a mirror workspace is a path on its home. The transcripts of this
+                // device do not belong to it, even when the same path exists here.
+                let folder_ts = if self.sync.is_mirror_workspace(workspace.id) {
+                    0
+                } else {
+                    folder_activity.get(&workspace.id).copied().unwrap_or(0)
+                };
                 // The row cache refreshes about once a second, but the cache key reads the panels
                 // of the board. Read the same panels here, or a rebuild can store a time that is
                 // older than its key and stay wrong until the next minute.
@@ -154,7 +160,11 @@ impl HorizonApp {
                     .panels
                     .iter()
                     .filter_map(|panel_id| self.board.panel(*panel_id))
-                    .map(|panel| panel_last_activity_millis(panel, 0))
+                    .map(|panel| {
+                        self.sync
+                            .mirror_last_activity_millis(panel.id)
+                            .unwrap_or_else(|| panel_last_activity_millis(panel, 0))
+                    })
                     .max()
                     .unwrap_or(0);
                 let last_activity_millis = row.last_activity_millis.max(folder_ts).max(live_panel_ts);

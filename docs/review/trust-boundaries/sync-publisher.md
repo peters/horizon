@@ -211,7 +211,11 @@ input.
   timestamps in the catalog republish signature without per-second republish
   floods, and never publishes SSH hosts, ports, users, or key paths. `build_panel_summaries` clears any invalid or
   self-owned `owner_panel_id` and resets `owner_updated_at_ms` to `0`, and
-  republishes the catalog whenever `owner_panel_id` changes. The publisher
+  republishes the catalog whenever `owner_panel_id` changes. It clamps a
+  `last_activity_at_ms` value beyond `MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS` to
+  `0` and keeps the value, which the home rounds up to a full minute, in the
+  republish signature, so a panel that writes continuously causes one
+  publication each minute. The publisher
   worker itself never spawns panels or runs shell commands outside existing
   registered PTYs.
 - **Panel file requests run off the UI thread with strict path, owner, content, size, and descriptor checks.**

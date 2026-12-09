@@ -12,7 +12,10 @@ use horizon_core::conversation_assets::PanelConversationAssetSource;
 use horizon_core::sync::{
     SyncMachineSummary, SyncNodeCatalog, SyncPanelRegistration, SyncWorkspaceSummary, validate_sync_id,
 };
-use horizon_core::{Board, Config, Panel, PanelId, PanelKind, WORKSPACE_COLORS, Workspace, WorkspaceId, browser_actor};
+use horizon_core::{
+    Board, Config, Panel, PanelId, PanelKind, WORKSPACE_COLORS, Workspace, WorkspaceId, browser_actor,
+    published_panel_activity_ms, workspace_panel_activity_millis,
+};
 
 use crate::app::HorizonApp;
 
@@ -284,6 +287,7 @@ impl HorizonApp {
                 let (att, since_ms) = self.panel_attention_and_since(p);
                 let cause = self.attention.board().needs_you_cause(&p.local_id);
                 (std::mem::discriminant(&att), since_ms, cause).hash(&mut h);
+                published_panel_activity_ms(workspace_panel_activity_millis(p, since_ms)).hash(&mut h);
                 self.attention
                     .git_facts(&p.local_id)
                     .and_then(|facts| facts.model_in_use.as_ref())
@@ -612,6 +616,7 @@ fn build_sync_panel_registration(
     }
     reg.summary.attention = Config::to_sync_attention(exited, att) as i32;
     reg.summary.attention_updated_at_ms = att_ms;
+    reg.summary.last_activity_at_ms = published_panel_activity_ms(workspace_panel_activity_millis(p, since_ms));
     if !exited && att == horizon_core::Attention::NeedsYou && p.terminal().is_some() {
         reg.active_prompt = Some(Config::sync_active_prompt_for_attention(&p.local_id, att_ms, cause));
         if let Some(detail) = inputs.prompt_detail {

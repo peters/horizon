@@ -1,3 +1,4 @@
+mod activity_order;
 mod away_screens;
 mod board_mode;
 mod brief;
