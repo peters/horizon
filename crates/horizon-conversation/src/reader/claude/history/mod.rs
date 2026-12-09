@@ -9,6 +9,7 @@
 
 pub(super) mod banners;
 pub(super) mod dedup;
+mod local_command_wrap;
 pub(super) mod local_commands;
 pub(super) mod notices;
 pub(super) mod position;
@@ -22,7 +23,7 @@ pub(crate) use banners::{
 };
 pub(crate) use dedup::{ClaudeTurn, dedup_claude_redraw_turns};
 pub(crate) use local_commands::{
-    ProvedLocalCommandResultKind, is_proved_claude_person_prompt_line, prove_claude_local_command_pair,
+    ProvedLocalCommandResultKind, is_proved_claude_person_prompt_line, prove_claude_local_command_pair_for_result,
     prove_claude_orphaned_model_result,
 };
 pub(crate) use notices::{claude_banner_preamble_end_after, is_proved_compacted_saved_path_line};

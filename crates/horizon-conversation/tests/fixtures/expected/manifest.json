@@ -1897,5 +1897,96 @@
       "CONV-27",
       "CONV-44"
     ]
+  },
+  {
+    "file": "claude-resize-r6-conv-62.txt",
+    "expected": "claude-resize-r6-conv-62.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-r6-conv-120.txt",
+    "expected": "claude-resize-r6-conv-120.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-r18-conv-62.txt",
+    "expected": "claude-resize-r18-conv-62.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-r18-conv-120.txt",
+    "expected": "claude-resize-r18-conv-120.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-r18-term-62.txt",
+    "expected": "claude-resize-r18-term-62.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-r18-term-120.txt",
+    "expected": "claude-resize-r18-term-120.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-r18-term-62-orphan-wrap.txt",
+    "expected": "claude-resize-r18-term-62-orphan-wrap.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
   }
 ]

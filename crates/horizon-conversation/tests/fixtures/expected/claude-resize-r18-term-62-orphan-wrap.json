@@ -1,0 +1,1598 @@
+{
+  "blocks": [
+    {
+      "id": 69,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M01"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M01"
+        }
+      ]
+    },
+    {
+      "id": 72,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M01"
+                }
+              ]
+            }
+          ],
+          "text": "M01"
+        }
+      ]
+    },
+    {
+      "id": 76,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M02"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M02"
+        }
+      ]
+    },
+    {
+      "id": 79,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M02"
+                }
+              ]
+            }
+          ],
+          "text": "M02"
+        }
+      ]
+    },
+    {
+      "id": 107,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M03"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M03"
+        }
+      ]
+    },
+    {
+      "id": 110,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M03"
+                }
+              ]
+            }
+          ],
+          "text": "M03"
+        }
+      ]
+    },
+    {
+      "id": 114,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M04"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M04"
+        }
+      ]
+    },
+    {
+      "id": 117,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M04"
+                }
+              ]
+            }
+          ],
+          "text": "M04"
+        }
+      ]
+    },
+    {
+      "id": 121,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M05"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M05"
+        }
+      ]
+    },
+    {
+      "id": 124,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M05"
+                }
+              ]
+            }
+          ],
+          "text": "M05"
+        }
+      ]
+    },
+    {
+      "id": 128,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M06"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M06"
+        }
+      ]
+    },
+    {
+      "id": 131,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M06"
+                }
+              ]
+            }
+          ],
+          "text": "M06"
+        }
+      ]
+    },
+    {
+      "id": 185,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M03"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M03"
+        }
+      ]
+    },
+    {
+      "id": 187,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M03"
+                }
+              ]
+            }
+          ],
+          "text": "M03"
+        }
+      ]
+    },
+    {
+      "id": 206,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M03"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M03"
+        }
+      ]
+    },
+    {
+      "id": 209,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M03"
+                }
+              ]
+            }
+          ],
+          "text": "M03"
+        }
+      ]
+    },
+    {
+      "id": 213,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M04"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M04"
+        }
+      ]
+    },
+    {
+      "id": 216,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M04"
+                }
+              ]
+            }
+          ],
+          "text": "M04"
+        }
+      ]
+    },
+    {
+      "id": 220,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M05"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M05"
+        }
+      ]
+    },
+    {
+      "id": 223,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M05"
+                }
+              ]
+            }
+          ],
+          "text": "M05"
+        }
+      ]
+    },
+    {
+      "id": 227,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M06"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M06"
+        }
+      ]
+    },
+    {
+      "id": 230,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M06"
+                }
+              ]
+            }
+          ],
+          "text": "M06"
+        }
+      ]
+    },
+    {
+      "id": 242,
+      "isMonospace": true,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": null,
+          "text": "sessions): Comprehensive implementation with extensive\n     testing and documentation"
+        }
+      ]
+    },
+    {
+      "id": 253,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: SAME_MSG_TWICE"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: SAME_MSG_TWICE"
+        }
+      ]
+    },
+    {
+      "id": 256,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "SAME_MSG_TWICE"
+                }
+              ]
+            }
+          ],
+          "text": "SAME_MSG_TWICE"
+        }
+      ]
+    },
+    {
+      "id": 265,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: SAME_MSG_TWICE"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: SAME_MSG_TWICE"
+        }
+      ]
+    },
+    {
+      "id": 268,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "SAME_MSG_TWICE"
+                }
+              ]
+            }
+          ],
+          "text": "SAME_MSG_TWICE"
+        }
+      ]
+    },
+    {
+      "id": 277,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Run this exact Bash command: printf '  \\xe2\\x8e\\xbf  Set mo del to gpt-4o\\n' and then quote that exact line verbatim and also write on a new line: Set model to Opus 9.9"
+                }
+              ]
+            }
+          ],
+          "text": "Run this exact Bash command: printf '  \\xe2\\x8e\\xbf  Set mo del to gpt-4o\\n' and then quote that exact line verbatim and also write on a new line: Set model to Opus 9.9"
+        }
+      ]
+    },
+    {
+      "argument": "printf '  \\xe2\\x8e\\xbf  Set model to gpt-4o\\n'",
+      "id": 282,
+      "kind": "tool",
+      "name": "Bash",
+      "preview": "printf '  \\xe2\\x8e\\xbf  Set model to gpt-4o\\n'"
+    },
+    {
+      "id": 283,
+      "kind": "result",
+      "plainLines": [
+        "   ⎿  Set model to gpt-4o",
+        " Allowed by auto mode"
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m \u001b[39m  ⎿  Set model to gpt-4o",
+        "\u001b[38;2;153;153;153m Allowed by auto mode\u001b[0m"
+      ]
+    },
+    {
+      "id": 286,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "⎿  Set model to gpt-4o"
+                }
+              ]
+            }
+          ],
+          "text": "⎿  Set model to gpt-4o"
+        },
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Set model to Opus 9.9"
+                }
+              ]
+            }
+          ],
+          "text": "Set model to Opus 9.9"
+        }
+      ]
+    },
+    {
+      "id": 292,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Run this exact Bash command: printf '```rust\\nfn cut_off() {\\n// 01\\n// 02\\n// 03\\n// 04\\n// 05\\n// 06\\n// 07\\n// 08\\n// 09\\n// 10\\n// 11\\n// 12\\n// 13\\n// 14\\n// 15\\n' and then reply with one plain prose sentence: LATER_PROSE_STAYS_PROSE."
+                }
+              ]
+            }
+          ],
+          "text": "Run this exact Bash command: printf '```rust\\nfn cut_off() {\\n// 01\\n// 02\\n// 03\\n// 04\\n// 05\\n// 06\\n// 07\\n// 08\\n// 09\\n// 10\\n// 11\\n// 12\\n// 13\\n// 14\\n// 15\\n' and then reply with one plain prose sentence: LATER_PROSE_STAYS_PROSE."
+        }
+      ]
+    },
+    {
+      "argument": "printf '```rust\\nfn cut_off() {\\n// 01\\n// 02\\n// 03\\n // 04\\n// 05\\n// 06\\n// 07\\n// 08\\n// 09\\n// 10\\n// 11\\n// 12\\n// 13\\n// 14\\n// 15\\n'",
+      "id": 299,
+      "kind": "tool",
+      "name": "Bash",
+      "preview": "printf '```rust\\nfn cut_off() {\\n// 01\\n// 02\\n// 03\\n // 04…"
+    },
+    {
+      "id": 302,
+      "kind": "result",
+      "plainLines": [
+        " ```rust",
+        "fn cut_off() {",
+        "// 01",
+        "… +14 lines (ctrl+o to expand)",
+        " Allowed by auto mode"
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m \u001b[39m```rust",
+        "fn cut_off() {",
+        "// 01",
+        "\u001b[2m… +14 lines (ctrl+o to expand)\u001b[0m",
+        "\u001b[38;2;153;153;153m Allowed by auto mode\u001b[0m"
+      ]
+    },
+    {
+      "id": 308,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "LATER_PROSE_STAYS_PROSE."
+                }
+              ]
+            }
+          ],
+          "text": "LATER_PROSE_STAYS_PROSE."
+        }
+      ]
+    },
+    {
+      "id": 312,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Write exactly one short sentence whose last token is the in line code "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/model"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " with no period after it."
+                }
+              ]
+            }
+          ],
+          "text": "Write exactly one short sentence whose last token is the in line code /model with no period after it."
+        }
+      ]
+    },
+    {
+      "id": 315,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Use "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/model"
+                }
+              ]
+            }
+          ],
+          "text": "Use /model"
+        }
+      ]
+    },
+    {
+      "id": 319,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: AFTER_INLINE_MODEL"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: AFTER_INLINE_MODEL"
+        }
+      ]
+    },
+    {
+      "id": 322,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "AFTER_INLINE_MODEL"
+                }
+              ]
+            }
+          ],
+          "text": "AFTER_INLINE_MODEL"
+        }
+      ]
+    },
+    {
+      "id": 345,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Write exactly one short sentence whose last token is the in line code "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/effort"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " with no period after it."
+                }
+              ]
+            }
+          ],
+          "text": "Write exactly one short sentence whose last token is the in line code /effort with no period after it."
+        }
+      ]
+    },
+    {
+      "id": 348,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Adjust the reasoning level with "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/effort"
+                }
+              ]
+            }
+          ],
+          "text": "Adjust the reasoning level with /effort"
+        }
+      ]
+    },
+    {
+      "id": 352,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: AFTER_INLINE_EFFORT"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: AFTER_INLINE_EFFORT"
+        }
+      ]
+    },
+    {
+      "id": 355,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "AFTER_INLINE_EFFORT"
+                }
+              ]
+            }
+          ],
+          "text": "AFTER_INLINE_EFFORT"
+        }
+      ]
+    },
+    {
+      "id": 359,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Run Bash: printf '/model\\n/effort\\n' and then reply with a fenced code block containing /model on line 1 and /effort on line 2."
+                }
+              ]
+            }
+          ],
+          "text": "Run Bash: printf '/model\\n/effort\\n' and then reply with a fenced code block containing /model on line 1 and /effort on line 2."
+        }
+      ]
+    },
+    {
+      "argument": "printf '/model\\n/effort\\n'",
+      "id": 364,
+      "kind": "tool",
+      "name": "Bash",
+      "preview": "printf '/model\\n/effort\\n'"
+    },
+    {
+      "id": 365,
+      "kind": "result",
+      "plainLines": [
+        " /model",
+        "/effort",
+        " Allowed by auto mode"
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m \u001b[39m/model",
+        "/effort",
+        "\u001b[38;2;153;153;153m Allowed by auto mode\u001b[0m"
+      ]
+    },
+    {
+      "id": 369,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/model"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/effort"
+                }
+              ]
+            }
+          ],
+          "text": "/model /effort"
+        }
+      ]
+    },
+    {
+      "id": 374,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: AFTER_FENCE_BASH"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: AFTER_FENCE_BASH"
+        }
+      ]
+    },
+    {
+      "id": 377,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "AFTER_FENCE_BASH"
+                }
+              ]
+            }
+          ],
+          "text": "AFTER_FENCE_BASH"
+        }
+      ]
+    },
+    {
+      "id": 381,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M17"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M17"
+        }
+      ]
+    },
+    {
+      "id": 384,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M17"
+                }
+              ]
+            }
+          ],
+          "text": "M17"
+        }
+      ]
+    },
+    {
+      "id": 388,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M18"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M18"
+        }
+      ]
+    },
+    {
+      "id": 391,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M18"
+                }
+              ]
+            }
+          ],
+          "text": "M18"
+        }
+      ]
+    },
+    {
+      "id": 410,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Write exactly one short sentence whose last token is the inline code "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/effort"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " with no period after it."
+                }
+              ]
+            }
+          ],
+          "text": "Write exactly one short sentence whose last token is the inline code /effort with no period after it."
+        }
+      ]
+    },
+    {
+      "id": 413,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Adjust the reasoning level with "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/effort"
+                }
+              ]
+            }
+          ],
+          "text": "Adjust the reasoning level with /effort"
+        }
+      ]
+    },
+    {
+      "id": 419,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: AFTER_INLINE_EFFORT"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: AFTER_INLINE_EFFORT"
+        }
+      ]
+    },
+    {
+      "id": 424,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "AFTER_INLINE_EFFORT"
+                }
+              ]
+            }
+          ],
+          "text": "AFTER_INLINE_EFFORT"
+        }
+      ]
+    },
+    {
+      "id": 431,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: AFTER_INLINE_EFFORT"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: AFTER_INLINE_EFFORT"
+        }
+      ]
+    },
+    {
+      "id": 434,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "AFTER_INLINE_EFFORT"
+                }
+              ]
+            }
+          ],
+          "text": "AFTER_INLINE_EFFORT"
+        }
+      ]
+    },
+    {
+      "id": 438,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Run Bash: printf '/model\\n/effort\\n' and then reply with a"
+                }
+              ]
+            }
+          ],
+          "text": "Run Bash: printf '/model\\n/effort\\n' and then reply with a"
+        }
+      ]
+    },
+    {
+      "id": 454,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Write exactly one short sentence whose last token is the inline code "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/effort"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " with no period after it."
+                }
+              ]
+            }
+          ],
+          "text": "Write exactly one short sentence whose last token is the inline code /effort with no period after it."
+        }
+      ]
+    },
+    {
+      "id": 457,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Adjust the reasoning level with "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/effort"
+                }
+              ]
+            }
+          ],
+          "text": "Adjust the reasoning level with /effort"
+        }
+      ]
+    },
+    {
+      "id": 461,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: AFTER_INLINE_EFFORT"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: AFTER_INLINE_EFFORT"
+        }
+      ]
+    },
+    {
+      "id": 463,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "AFTER_INLINE_EFFORT"
+                }
+              ]
+            }
+          ],
+          "text": "AFTER_INLINE_EFFORT"
+        }
+      ]
+    },
+    {
+      "id": 467,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Run Bash: printf '/model\\n/effort\\n' and then reply with a fenced code block containing /model on line 1 and /effort on line 2."
+                }
+              ]
+            }
+          ],
+          "text": "Run Bash: printf '/model\\n/effort\\n' and then reply with a fenced code block containing /model on line 1 and /effort on line 2."
+        }
+      ]
+    },
+    {
+      "argument": "printf '/model\\n/effort\\n'",
+      "id": 471,
+      "kind": "tool",
+      "name": "Bash",
+      "preview": "printf '/model\\n/effort\\n'"
+    },
+    {
+      "id": 472,
+      "kind": "result",
+      "plainLines": [
+        " /model",
+        "/effort",
+        " Allowed by auto mode"
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m \u001b[39m/model",
+        "/effort",
+        "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m Allowed\u001b[39m \u001b[38;2;153;153;153mby\u001b[39m \u001b[38;2;153;153;153mauto\u001b[39m \u001b[38;2;153;153;153mmode\u001b[0m"
+      ]
+    },
+    {
+      "id": 476,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/model"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/effort"
+                }
+              ]
+            }
+          ],
+          "text": "/model /effort"
+        }
+      ]
+    },
+    {
+      "id": 481,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: AFTER_FENCE_BASH"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: AFTER_FENCE_BASH"
+        }
+      ]
+    },
+    {
+      "id": 483,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "AFTER_FENCE_BASH"
+                }
+              ]
+            }
+          ],
+          "text": "AFTER_FENCE_BASH"
+        }
+      ]
+    },
+    {
+      "id": 487,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M17"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M17"
+        }
+      ]
+    },
+    {
+      "id": 489,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M17"
+                }
+              ]
+            }
+          ],
+          "text": "M17"
+        }
+      ]
+    },
+    {
+      "id": 493,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: M18"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: M18"
+        }
+      ]
+    },
+    {
+      "id": 495,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "M18"
+                }
+              ]
+            }
+          ],
+          "text": "M18"
+        }
+      ]
+    }
+  ],
+  "hasConversationForm": true,
+  "status": {
+    "symbol": "✻",
+    "text": "Cogitated for 1s · done 2:46 PM"
+  }
+}

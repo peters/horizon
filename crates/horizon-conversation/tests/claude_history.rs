@@ -3120,3 +3120,360 @@ fn truncated_and_unbalanced_regions_do_not_bleed_into_next_turn() {
         );
     }
 }
+
+/// Wrap an ANSI-styled line into physical rows of `width` display columns
+/// (preserving active SGR prefix across row breaks), matching terminal reflow.
+fn wrap_ansi_line_at_width(raw: &str, width: usize) -> Vec<String> {
+    assert!(width > 0);
+    let mut rows = Vec::new();
+    let mut cur = String::new();
+    let mut col = 0usize;
+    let mut active_sgr = String::new();
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == 0x1B && i + 1 < bytes.len() && bytes[i + 1] == b'[' {
+            let start = i;
+            i += 2;
+            while i < bytes.len() && !(0x40..=0x7E).contains(&bytes[i]) {
+                i += 1;
+            }
+            if i < bytes.len() {
+                i += 1;
+            }
+            let seq = &raw[start..i];
+            cur.push_str(seq);
+            if seq == "\x1b[0m" || seq == "\x1b[m" {
+                active_sgr.clear();
+            } else if seq == "\x1b[39m" {
+                // Keep non-fg SGR simple: clear active SGR when fg resets on default bg.
+                if !active_sgr.contains("48;") {
+                    active_sgr.clear();
+                }
+            } else {
+                active_sgr.push_str(seq);
+            }
+            continue;
+        }
+        let ch = raw[i..].chars().next().expect("valid utf-8");
+        i += ch.len_utf8();
+        if col == width {
+            rows.push(cur);
+            cur = String::new();
+            cur.clone_from(&active_sgr);
+            col = 0;
+        }
+        cur.push(ch);
+        col += 1;
+    }
+    if !cur.is_empty() || rows.is_empty() {
+        rows.push(cur);
+    }
+    rows
+}
+
+fn padded_prompt_echo_rows(cmd: &str, panel_width: usize) -> Vec<String> {
+    // Claude Code pads the prompt band to 120 cols and wraps to panel_width.
+    let prefix = format!("❯ {cmd}");
+    let total = 120usize.max(panel_width);
+    let pad = total.saturating_sub(prefix.chars().count());
+    let full = format!(
+        "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m{cmd}\x1b[39m{}\x1b[0m",
+        " ".repeat(pad)
+    );
+    wrap_ansi_line_at_width(&full, panel_width)
+}
+
+const WRAP_MATRIX_WIDTHS: &[usize] = &[40, 61, 62, 80, 100, 120, 200];
+const WRAP_BANNER_0: &str = "\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[0m";
+const WRAP_BANNER_1: &str = "\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mOpus 5.5 with medium effort · Claude Ultra\x1b[0m";
+const WRAP_BANNER_2: &str = "\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m/home/demo/tide-pool\x1b[0m";
+const WRAP_TURN_1: &[&str] = &[
+    "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mFirst real prompt\x1b[39m",
+    "\x1b[38;2;255;255;255m●\x1b[39m First answer.",
+    "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:00 AM\x1b[0m",
+];
+const WRAP_TURN_2: &[&str] = &[
+    "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mSecond real prompt\x1b[39m",
+    "\x1b[38;2;255;255;255m●\x1b[39m Second answer.",
+    "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:01 AM\x1b[0m",
+];
+
+struct LocalCommandWrapCase<'a> {
+    name: &'a str,
+    cmd: &'a str,
+    styled_result: &'a str,
+    plain_result_len: usize,
+    expected_chip: Option<(&'a str, Option<&'a str>)>,
+}
+
+const LOCAL_COMMAND_WRAP_CASES: &[LocalCommandWrapCase<'static>] = &[
+    LocalCommandWrapCase {
+        name: "model_saved_default",
+        cmd: "/model",
+        styled_result: "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mSonnet 5.5\x1b[39m and saved as your default for new sessions",
+        plain_result_len: 71,
+        expected_chip: Some(("Sonnet 5.5", None)),
+    },
+    LocalCommandWrapCase {
+        name: "model_session_only",
+        cmd: "/model",
+        styled_result: "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mHaiku 5.5\x1b[39m for this session only",
+        plain_result_len: 49,
+        expected_chip: Some(("Haiku 5.5", None)),
+    },
+    LocalCommandWrapCase {
+        name: "model_kept",
+        cmd: "/model",
+        styled_result: "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mKept model as \x1b[38;2;177;185;249mSonnet 5.5\x1b[39m",
+        plain_result_len: 29,
+        expected_chip: Some(("Sonnet 5.5", None)),
+    },
+    LocalCommandWrapCase {
+        name: "effort_low",
+        cmd: "/effort low",
+        styled_result: "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet effort level to low (saved as your default for new sessions): Quick, straightforward implementation with minimal overhead",
+        plain_result_len: 130,
+        expected_chip: Some(("Opus 5.5", Some("low"))),
+    },
+    LocalCommandWrapCase {
+        name: "effort_medium",
+        cmd: "/effort medium",
+        styled_result: "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet effort level to medium (saved as your default for new sessions): Balanced approach with standard implementation and testing",
+        plain_result_len: 132,
+        expected_chip: Some(("Opus 5.5", Some("medium"))),
+    },
+    LocalCommandWrapCase {
+        name: "effort_high",
+        cmd: "/effort high",
+        styled_result: "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet effort level to high (saved as your default for new sessions): Comprehensive implementation with extensive testing and documentation",
+        plain_result_len: 141,
+        expected_chip: Some(("Opus 5.5", Some("high"))),
+    },
+    LocalCommandWrapCase {
+        name: "effort_cancelled",
+        cmd: "/effort",
+        styled_result: "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mCancelled",
+        plain_result_len: 14,
+        expected_chip: Some(("Opus 5.5", None)),
+    },
+    LocalCommandWrapCase {
+        name: "config_dismissed",
+        cmd: "/config",
+        styled_result: "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mConfig dialog dismissed",
+        plain_result_len: 28,
+        expected_chip: Some(("Opus 5.5", Some("medium"))),
+    },
+    LocalCommandWrapCase {
+        name: "status_dismissed",
+        cmd: "/status",
+        styled_result: "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSettings dialog dismissed",
+        plain_result_len: 30,
+        expected_chip: Some(("Opus 5.5", Some("medium"))),
+    },
+];
+
+#[test]
+fn wrapped_local_commands_at_every_width_and_break_position() {
+    for case in LOCAL_COMMAND_WRAP_CASES {
+        let mut break_widths: Vec<usize> = WRAP_MATRIX_WIDTHS.to_vec();
+        for break_col in 10..case.plain_result_len {
+            if !break_widths.contains(&break_col) {
+                break_widths.push(break_col);
+            }
+        }
+        for &width in &break_widths {
+            if case.plain_result_len.div_ceil(width) > 7 {
+                continue;
+            }
+            let mut lines: Vec<String> = vec![
+                WRAP_BANNER_0.to_owned(),
+                WRAP_BANNER_1.to_owned(),
+                WRAP_BANNER_2.to_owned(),
+                String::new(),
+            ];
+            lines.extend(WRAP_TURN_1.iter().map(|s| (*s).to_owned()));
+            lines.push(String::new());
+            lines.extend(padded_prompt_echo_rows(case.cmd, width));
+            lines.extend(wrap_ansi_line_at_width(case.styled_result, width));
+            lines.push(String::new());
+            lines.extend(WRAP_TURN_2.iter().map(|s| (*s).to_owned()));
+
+            let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+            let (input, doc) = build_claude(&refs);
+            let prompts = person_prompts(&doc);
+            assert_eq!(
+                prompts,
+                vec!["First real prompt", "Second real prompt"],
+                "[{} @ width={width}] wrapped local command leaked into person turns: {prompts:?}",
+                case.name
+            );
+            let all_text = collect_all_doc_text(&doc);
+            assert!(
+                !all_text.contains("sessions")
+                    && !all_text.contains("Set model to")
+                    && !all_text.contains("Kept model as")
+                    && !all_text.contains("Set effort level")
+                    && !all_text.contains("dialog dismissed")
+                    && !all_text.contains("Cancelled"),
+                "[{} @ width={width}] wrapped result tail leaked into document: {all_text:?}",
+                case.name
+            );
+            let expected_model = case.expected_chip.map(|(m, e)| ModelInfo {
+                model: m.to_owned(),
+                effort: e.map(str::to_owned),
+            });
+            assert_eq!(
+                extract_model_info(AgentKind::Claude, &input),
+                expected_model,
+                "[{} @ width={width}] model chip disagreed with hidden wrapped pair",
+                case.name
+            );
+        }
+    }
+}
+
+#[test]
+fn wrapped_banner_repaints_notices_and_negative_guard_at_every_width() {
+    const HOOK: &str = "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39m";
+    let update_notice = "  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with \x1b[38;2;177;185;249m/model\x1b[39m.";
+    let hidden_notice = "  \x1b[38;2;153;153;153m1 more notice hidden (ctrl+o to expand)\x1b[0m";
+    let auto_notice = "\x1b[38;2;153;153;153m∷\x1b[39m \x1b[3m\x1b[38;2;153;153;153mAuto mode lets Claude handle permission prompts automatically — Claude checks each tool call for risky actions\x1b[0m";
+
+    for &width in WRAP_MATRIX_WIDTHS {
+        let mut lines: Vec<String> = vec![
+            WRAP_BANNER_0.to_owned(),
+            WRAP_BANNER_1.to_owned(),
+            WRAP_BANNER_2.to_owned(),
+            String::new(),
+        ];
+        lines.extend(WRAP_TURN_1.iter().map(|s| (*s).to_owned()));
+        lines.push(String::new());
+        lines.extend(wrap_ansi_line_at_width(WRAP_BANNER_0, width));
+        lines.extend(wrap_ansi_line_at_width(WRAP_BANNER_1, width));
+        lines.extend(wrap_ansi_line_at_width(WRAP_BANNER_2, width));
+        lines.push(String::new());
+        lines.extend(wrap_ansi_line_at_width(update_notice, width));
+        lines.extend(wrap_ansi_line_at_width(hidden_notice, width));
+        lines.push(String::new());
+        lines.extend(wrap_ansi_line_at_width(auto_notice, width));
+        lines.push(String::new());
+        lines.extend(WRAP_TURN_2.iter().map(|s| (*s).to_owned()));
+
+        let refs: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let (_, doc) = build_claude(&refs);
+        assert_eq!(
+            person_prompts(&doc),
+            vec!["First real prompt", "Second real prompt"],
+            "[banner_repaint @ width={width}] person prompts mismatch"
+        );
+        let all_text = collect_all_doc_text(&doc);
+        assert!(
+            !all_text.contains("Claude Ultra")
+                && !all_text.contains("Fable 5.2")
+                && !all_text.contains("more notice hidden")
+                && !all_text.contains("Auto mode lets Claude")
+                && !all_text.contains("risky actions"),
+            "[banner_repaint @ width={width}] wrapped banner or notice chrome leaked: {all_text:?}"
+        );
+    }
+
+    let mut neg_lines: Vec<String> = vec![
+        WRAP_BANNER_0.to_owned(),
+        WRAP_BANNER_1.to_owned(),
+        WRAP_BANNER_2.to_owned(),
+        String::new(),
+    ];
+    neg_lines.extend(WRAP_TURN_1.iter().map(|s| (*s).to_owned()));
+    neg_lines.push(String::new());
+    neg_lines.extend(padded_prompt_echo_rows("/model", 61));
+    neg_lines.push(format!("{HOOK}Set model to \x1b[38;2;177;185;249mSonnet 5.5\x1b[39m"));
+    neg_lines.push("Unrelated text that must never be swallowed.".to_owned());
+    neg_lines.extend(WRAP_TURN_2.iter().map(|s| (*s).to_owned()));
+    let neg_refs: Vec<&str> = neg_lines.iter().map(String::as_str).collect();
+    let (_, neg_doc) = build_claude(&neg_refs);
+    assert_eq!(
+        person_prompts(&neg_doc),
+        vec!["First real prompt", "Second real prompt"],
+        "real person prompts must stay intact and /model must not leak"
+    );
+    let neg_text = collect_all_doc_text(&neg_doc);
+    assert!(
+        neg_text.contains("Unrelated text that must never be swallowed."),
+        "unproved col-0 text after a complete result row must never be swallowed: {neg_text:?}"
+    );
+}
+
+#[test]
+fn differential_real_narrow_and_wide_resize_recordings_never_worse_than_main() {
+    // Pinned origin/main person turn counts measured directly on origin/main
+    // against these exact sanitized real Claude Code 2.1.340 recordings.
+    const CASES: &[(&str, usize, bool)] = &[
+        ("claude-resize-r6-conv-62.txt", 8, true),
+        ("claude-resize-r6-conv-120.txt", 13, false),
+        ("claude-resize-r18-conv-62.txt", 34, true),
+        ("claude-resize-r18-conv-120.txt", 34, false),
+        ("claude-resize-r18-term-62.txt", 38, true),
+        ("claude-resize-r18-term-120.txt", 38, false),
+        ("claude-resize-r18-term-62-orphan-wrap.txt", 38, true),
+    ];
+
+    // Real prompts sent during the 6-turn and 18-turn resize test sessions.
+    let is_real_session_prompt = |text: &str| -> bool {
+        let t = text.trim();
+        t.starts_with("Reply with only: M0")
+            || t.starts_with("Reply with only: M1")
+            || t == "Reply with only: SAME_MSG_TWICE"
+            || t == "Reply with only: AFTER_INLINE_MODEL"
+            || t == "Reply with only: AFTER_INLINE_EFFORT"
+            || t == "Reply with only: AFTER_FENCE_BASH"
+            || t.starts_with("Run this exact Bash command: printf")
+            || t.starts_with("Write exactly one short sentence whose last token is the in")
+            || t.starts_with("Run Bash: printf '/model\\n/effort\\n'")
+            // Narrow-reflow prompt fragment recorded verbatim in the 18-turn session:
+            || t.contains("LATER_PROSE_STA")
+    };
+
+    for &(fixture, main_person_count, is_narrow) in CASES {
+        let (input, doc) = load_claude_fixture(fixture);
+        let prompts = person_prompts(&doc);
+        assert!(
+            prompts.len() <= main_person_count,
+            "[{fixture}] person turn count {} exceeded origin/main baseline {main_person_count}: {prompts:?}",
+            prompts.len()
+        );
+        for prompt in &prompts {
+            assert!(
+                !prompt.contains("\nw sessions")
+                    && !prompt.contains("\nsessions")
+                    && !prompt.contains("\nnew sessions")
+                    && prompt.trim() != "/model"
+                    && prompt.trim() != "/effort",
+                "[{fixture}] leaked wrapped local command bubble or suffix: {prompt:?}"
+            );
+            if is_narrow {
+                assert!(
+                    is_real_session_prompt(prompt),
+                    "[{fixture}] narrow recording emitted non-prompt person turn: {prompt:?}"
+                );
+            } else {
+                // On 120-col resize reflow, Claude merged `❯ /model   ⎿ Kept model as Sonnet 5.5`
+                // onto a single line (also emitted by origin/main). No other non-prompt turn may appear.
+                let is_main_merged_reflow_row =
+                    prompt.starts_with("/model") && prompt.contains("Kept model as Sonnet 5.5");
+                assert!(
+                    is_real_session_prompt(prompt) || is_main_merged_reflow_row,
+                    "[{fixture}] wide recording emitted unexpected non-prompt person turn: {prompt:?}"
+                );
+            }
+        }
+        assert_eq!(
+            extract_model_info(AgentKind::Claude, &input),
+            Some(ModelInfo {
+                model: "Haiku 5.5".to_owned(),
+                effort: None,
+            }),
+            "[{fixture}] model chip must remain Haiku 5.5"
+        );
+    }
+}

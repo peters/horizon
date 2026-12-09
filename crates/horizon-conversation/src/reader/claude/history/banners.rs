@@ -615,6 +615,8 @@ fn clear_plain_banner_run(
     body_end: usize,
     is_leading_preamble: bool,
 ) -> usize {
+    let mut prev_was_styled_logo = is_styled_logo_row(&plain_slice[idx], &terminal_slice[idx]);
+    let mut prev_was_banner_row_2 = is_proved_claude_banner_row_2(&plain_slice[idx], &terminal_slice[idx]);
     plain_slice[idx].clear();
     idx += 1;
     while idx < body_end {
@@ -623,6 +625,22 @@ fn clear_plain_banner_run(
         if next.is_empty() || starts_with_col0_claude_marker(next_plain) || leading_spaces(next_plain) > 1 {
             break;
         }
+        let is_logo = is_styled_logo_row(next_plain, &terminal_slice[idx]);
+        let is_row_2 = is_proved_claude_banner_row_2(next_plain, &terminal_slice[idx]);
+        let is_wrapped_muted_banner_tail = prev_was_styled_logo
+            && terminal_slice[idx].has_ansi()
+            && all_visible_runs_match(
+                &terminal_slice[idx],
+                leading_spaces(next_plain),
+                next_plain.len(),
+                |run| {
+                    is_muted_fg(run.fg, run.attributes)
+                        && run.bg == TerminalColor::DefaultBackground
+                        && run.attributes.is_empty()
+                },
+            )
+            && ((idx + 1 < body_end && is_styled_logo_row(&plain_slice[idx + 1], &terminal_slice[idx + 1]))
+                || (prev_was_banner_row_2 && !next.contains(' ')));
         if is_proved_claude_banner_header(
             next_plain,
             &terminal_slice[idx],
@@ -630,8 +648,11 @@ fn clear_plain_banner_run(
             is_leading_preamble,
         ) || is_banner_line(next)
             || next.to_lowercase().starts_with("tip:")
+            || is_wrapped_muted_banner_tail
         {
             plain_slice[idx].clear();
+            prev_was_styled_logo = is_logo;
+            prev_was_banner_row_2 = is_row_2;
             idx += 1;
         } else {
             break;

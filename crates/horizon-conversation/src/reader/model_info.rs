@@ -68,7 +68,8 @@ use serde::{Deserialize, Serialize};
 use crate::model::{AgentKind, is_deceptive_display_char};
 use crate::reader::claude::history::{
     ClaudeLinePosition, ClaudeLinePositions, ProvedLocalCommandResultKind, claude_banner_preamble_end_after,
-    is_proved_claude_person_prompt_line, prove_claude_local_command_pair, prove_claude_orphaned_model_result,
+    is_proved_claude_person_prompt_line, prove_claude_local_command_pair_for_result,
+    prove_claude_orphaned_model_result,
 };
 use crate::reader::common::{
     is_banner_line, is_border, parse_status, parse_tool_call, trim_right, trim_spaces, update_fence,
@@ -528,17 +529,17 @@ fn parse_proved_claude_confirmation(
     claude_positions: Option<&ClaudeLinePositions>,
 ) -> Option<ConfirmationEvidence> {
     let positions = claude_positions?;
-    if idx > 0
-        && let Some(pair) = prove_claude_local_command_pair(plain, windowed, positions, idx - 1, plain.len(), any_ansi)
+    if let Some(pair) =
+        prove_claude_local_command_pair_for_result(plain, windowed, positions, idx, plain.len(), any_ansi)
         && matches!(
             pair.result_kind,
             ProvedLocalCommandResultKind::Model | ProvedLocalCommandResultKind::Effort
         )
     {
-        return parse_claude_confirmation(pair.result_body);
+        return parse_claude_confirmation(&pair.result_body);
     }
-    if any_ansi && let Some(body) = prove_claude_orphaned_model_result(plain, windowed, positions, idx) {
-        return parse_claude_confirmation(body);
+    if any_ansi && let Some(orphan) = prove_claude_orphaned_model_result(plain, windowed, positions, idx, plain.len()) {
+        return parse_claude_confirmation(&orphan.result_body);
     }
     None
 }

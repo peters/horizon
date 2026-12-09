@@ -259,6 +259,34 @@ const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
         "claude-resize-orphan-echo-seam.json",
         "Strips the partial logo banner seam and collapses the proved bare /model orphan echo at the resize multi-turn replay seam so all 16 prompts appear once without doubled turns",
     ),
+    (
+        "claude-resize-r6-conv-62.json",
+        "Hides wrapped 61-col /model, /effort, /config, and /status pairs (including wrapped prompt bands and col-0 soft-wrapped result tails) with fewer person turns than main",
+    ),
+    (
+        "claude-resize-r6-conv-120.json",
+        "Hides /effort cancelled and confirmed paired local command echoes across 120-col resize snapshot with zero leaked /effort bubbles",
+    ),
+    (
+        "claude-resize-r18-conv-62.json",
+        "Hides all wrapped 61-col /model and /effort pairs across 18-turn narrow resize snapshot with strictly fewer person turns than main and zero fake /model bubbles",
+    ),
+    (
+        "claude-resize-r18-conv-120.json",
+        "Hides paired /effort and /model echoes across 18-turn 120-col resize snapshot with strictly fewer person turns than main",
+    ),
+    (
+        "claude-resize-r18-term-62.json",
+        "Hides all wrapped 61-col /model and /effort pairs across 18-turn narrow terminal-view resize snapshot with strictly fewer person turns than main",
+    ),
+    (
+        "claude-resize-r18-term-120.json",
+        "Hides paired /effort and /model echoes across 18-turn 120-col terminal-view resize snapshot with strictly fewer person turns than main",
+    ),
+    (
+        "claude-resize-r18-term-62-orphan-wrap.json",
+        "Hides wrapped 61-col /model and /effort pairs and strips wrapped continuation lines of orphaned model confirmations so nothing appends to real prompts",
+    ),
 ];
 
 /// Standard FIPS 180-4 SHA-256 digest formatted as lowercase hex, used to compare

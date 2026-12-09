@@ -123,23 +123,23 @@
 //!   indented by 2 spaces.
 //! - Paired local command echoes are ordinary flow and never mark a redraw seam.
 
+use std::borrow::Cow;
+
 use crate::reader::common::{LocalCommandEcho, classify_local_command_echo, parse_status, trim_spaces};
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine};
 
-use super::position::ClaudeLinePositions;
-use super::{
-    all_visible_runs_match, is_claude_accent_fg, is_muted_fg, leading_spaces, run_at_byte,
-    starts_with_col0_claude_marker,
+use super::local_command_wrap::{
+    MAX_WRAPPED_PROMPT_BAND_ROWS, WrappedResultCtx, collect_wrapped_result_body, find_result_row_after_echo,
+    is_dismissed_or_cancelled_sentence,
 };
+use super::position::ClaudeLinePositions;
+use super::{all_visible_runs_match, is_claude_accent_fg, is_muted_fg, run_at_byte};
 
 /// Exact recorded Claude Code result-hook prefix: 2 spaces, `⎿`, space, NBSP.
 pub(super) const CLAUDE_LOCAL_HOOK_PREFIX: &str = "  ⎿ \u{00A0}";
 
 /// Recorded Claude Code model and effort result prefixes on `⎿` rows.
 const CLAUDE_MODEL_RESULT_PREFIXES: &[&str] = &["Set model to ", "Kept model as ", "Set effort level to "];
-
-/// Column indent of wrapped continuation lines under a `"  ⎿ \u{00A0}"` result row.
-const RESULT_CONTINUATION_INDENT: usize = 5;
 
 /// Classification of the result row directly below a proved Claude Code local
 /// command echo.
@@ -160,17 +160,31 @@ pub(crate) enum ProvedLocalCommandResultKind {
 /// Returned by [`prove_claude_local_command_pair`] and consumed by both
 /// [`hide_proved_claude_local_command_echoes`] (transcript visibility) and
 /// [`crate::reader::model_info::extract_model_info`] (model chip updates).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ProvedClaudeLocalCommandPair<'a> {
+    /// Row index of the proved `  ⎿ ` result row.
+    pub result_row: usize,
     /// Exclusive end row after the result row and any wrapped continuation lines.
     pub end_row: usize,
-    /// Result row body text after the hook prefix.
-    pub result_body: &'a str,
+    /// Logical result body text after the hook prefix, with any proved
+    /// wrapped continuation rows joined.
+    pub result_body: Cow<'a, str>,
     /// Classification of the result row (model change, effort change, or other).
     pub result_kind: ProvedLocalCommandResultKind,
     /// Whether the `is_inside_claude_agent_turn` scan reached `body_end`
     /// without seeing a `✻` status or next conversation marker.
     pub turn_boundary_undecided: bool,
+}
+
+/// A proved unpaired (orphaned) Claude Code model or effort result row at
+/// `TurnBoundary`, together with any proved wrapped continuation rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProvedClaudeOrphanResult<'a> {
+    /// Exclusive end row after the result row and any wrapped continuation lines.
+    pub end_row: usize,
+    /// Logical result body text after the hook prefix, with any proved
+    /// wrapped continuation rows joined.
+    pub result_body: Cow<'a, str>,
 }
 
 /// Return `true` when `plain` + `terminal_line` match a recorded Claude Code
@@ -252,7 +266,8 @@ fn is_proved_paired_local_command_result(plain: &str, terminal_line: &TerminalLi
 }
 
 /// Prove a Claude Code local command echo at `echo_row` paired with its
-/// immediate result row at `echo_row + 1`.
+/// immediate result row (skipping any wrapped blank prompt-band rows) and any
+/// proved wrapped result continuation rows at `TurnBoundary`.
 ///
 /// Single shared predicate for both transcript hiding
 /// ([`hide_proved_claude_local_command_echoes`]) and model-chip updates
@@ -266,25 +281,31 @@ pub(crate) fn prove_claude_local_command_pair<'a>(
     body_end: usize,
     require_ansi: bool,
 ) -> Option<ProvedClaudeLocalCommandPair<'a>> {
-    let result_row = echo_row + 1;
-    if result_row >= body_end || !positions.is_turn_boundary(echo_row) || !positions.is_turn_boundary(result_row) {
+    if echo_row >= body_end || !positions.is_turn_boundary(echo_row) {
         return None;
     }
     let echo_plain = &plain_slice[echo_row];
     let echo_term = &terminal_slice[echo_row];
+    if require_ansi {
+        is_proved_claude_local_command_echo(echo_plain, echo_term)?;
+    } else if echo_plain.starts_with(' ') || classify_local_command_echo(echo_plain).is_none() {
+        return None;
+    }
+
+    let result_row =
+        find_result_row_after_echo(plain_slice, terminal_slice, positions, echo_row, body_end, require_ansi);
+    if result_row >= body_end || !positions.is_turn_boundary(result_row) {
+        return None;
+    }
     let result_plain = &plain_slice[result_row];
     let result_term = &terminal_slice[result_row];
 
-    let result_body = if require_ansi {
-        is_proved_claude_local_command_echo(echo_plain, echo_term)?;
+    let first_body = if require_ansi {
         if !is_proved_paired_local_command_result(result_plain, result_term) {
             return None;
         }
         result_plain.strip_prefix(CLAUDE_LOCAL_HOOK_PREFIX)?
     } else {
-        if echo_plain.starts_with(' ') || classify_local_command_echo(echo_plain).is_none() {
-            return None;
-        }
         let body = trim_spaces(result_plain.strip_prefix("  ⎿ ")?);
         if body.is_empty() {
             return None;
@@ -292,30 +313,74 @@ pub(crate) fn prove_claude_local_command_pair<'a>(
         body
     };
 
-    let mut end_row = result_row + 1;
-    while end_row < body_end
-        && positions.is_turn_boundary(end_row)
-        && is_result_continuation_line(&plain_slice[end_row])
-    {
-        end_row += 1;
-    }
+    let wrap_ctx = WrappedResultCtx {
+        plain_slice,
+        terminal_slice,
+        positions,
+        body_end,
+        require_ansi,
+    };
+    let (end_row, result_body) = collect_wrapped_result_body(&wrap_ctx, Some(echo_row), result_row, first_body);
 
     let (inside_agent_turn, turn_boundary_undecided) = check_inside_claude_agent_turn(plain_slice, end_row, body_end);
     if inside_agent_turn {
         return None;
     }
 
+    let result_kind = classify_claude_local_command_result_kind(&result_body);
     Some(ProvedClaudeLocalCommandPair {
+        result_row,
         end_row,
         result_body,
-        result_kind: classify_claude_local_command_result_kind(result_body),
+        result_kind,
         turn_boundary_undecided,
     })
 }
 
+/// Find the proved local command echo row paired with `result_row` (stepping
+/// back across any wrapped blank prompt-band rows) using
+/// [`prove_claude_local_command_pair`].
+#[must_use]
+pub(crate) fn prove_claude_local_command_pair_for_result<'a>(
+    plain_slice: &'a [String],
+    terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
+    result_row: usize,
+    body_end: usize,
+    require_ansi: bool,
+) -> Option<ProvedClaudeLocalCommandPair<'a>> {
+    if result_row == 0 || result_row >= body_end || !positions.is_turn_boundary(result_row) {
+        return None;
+    }
+    let min_echo = if require_ansi {
+        result_row.saturating_sub(1 + MAX_WRAPPED_PROMPT_BAND_ROWS)
+    } else {
+        result_row.saturating_sub(2)
+    };
+    let mut echo_row = result_row - 1;
+    loop {
+        if !trim_spaces(&plain_slice[echo_row]).is_empty() {
+            let pair = prove_claude_local_command_pair(
+                plain_slice,
+                terminal_slice,
+                positions,
+                echo_row,
+                body_end,
+                require_ansi,
+            )?;
+            return (pair.result_row == result_row).then_some(pair);
+        }
+        if echo_row == min_echo {
+            return None;
+        }
+        echo_row -= 1;
+    }
+}
+
 /// Prove an unpaired (orphaned) Claude Code model or effort result row at
 /// `row` (for example after the echo scrolled off the top of the parse window
-/// or was dropped at an Ink redraw seam).
+/// or was dropped at an Ink redraw seam), together with any proved wrapped
+/// continuation rows.
 ///
 /// Single shared predicate for both [`strip_orphaned_local_command_results`]
 /// and [`crate::reader::model_info::extract_model_info`].
@@ -325,8 +390,9 @@ pub(crate) fn prove_claude_orphaned_model_result<'a>(
     terminal_slice: &[TerminalLine],
     positions: &ClaudeLinePositions,
     row: usize,
-) -> Option<&'a str> {
-    if !positions.is_turn_boundary(row) {
+    body_end: usize,
+) -> Option<ProvedClaudeOrphanResult<'a>> {
+    if row >= body_end || !positions.is_turn_boundary(row) {
         return None;
     }
     let plain = plain_slice.get(row)?;
@@ -334,7 +400,16 @@ pub(crate) fn prove_claude_orphaned_model_result<'a>(
     if !is_proved_orphaned_model_result(plain, term) {
         return None;
     }
-    plain.strip_prefix(CLAUDE_LOCAL_HOOK_PREFIX)
+    let first_body = plain.strip_prefix(CLAUDE_LOCAL_HOOK_PREFIX)?;
+    let wrap_ctx = WrappedResultCtx {
+        plain_slice,
+        terminal_slice,
+        positions,
+        body_end,
+        require_ansi: true,
+    };
+    let (end_row, result_body) = collect_wrapped_result_body(&wrap_ctx, None, row, first_body);
+    Some(ProvedClaudeOrphanResult { end_row, result_body })
 }
 
 /// Check whether lines at `candidate_end..body_end` show a turn-completion
@@ -411,20 +486,24 @@ pub(crate) fn hide_proved_claude_local_command_echoes(
             && let Some(cmd_kind) = is_proved_claude_local_command_echo(&plain_slice[row], &terminal_slice[row])
         {
             if matches!(cmd_kind, LocalCommandEcho::BareOverlay) {
-                if row + 1 >= body_end {
+                let after_band =
+                    find_result_row_after_echo(plain_slice, terminal_slice, positions, row, body_end, true);
+                if after_band >= body_end {
                     pending_start = Some(pending_start.map_or(row, |cur| cur.min(row)));
                 }
                 row += 1;
                 continue;
             }
 
-            let end_row = row + 1;
+            let end_row = find_result_row_after_echo(plain_slice, terminal_slice, positions, row, body_end, true);
             let (inside_agent_turn, undecided) = check_inside_claude_agent_turn(plain_slice, end_row, body_end);
             if end_row >= body_end || undecided {
                 pending_start = Some(pending_start.map_or(row, |cur| cur.min(row)));
             }
             if !inside_agent_turn {
-                plain_slice[row].clear();
+                for line in &mut plain_slice[row..end_row] {
+                    line.clear();
+                }
             }
         }
         row += 1;
@@ -462,17 +541,25 @@ pub(crate) fn strip_orphaned_local_command_results(
 ) -> (Vec<usize>, Option<usize>) {
     let mut cleared_seams = Vec::new();
     let mut pending_orphan_start: Option<usize> = None;
-    for idx in start..body_end {
+    let mut idx = start;
+    while idx < body_end {
         if !positions.is_turn_boundary(idx) {
+            idx += 1;
             continue;
         }
-        let is_model_orphan = prove_claude_orphaned_model_result(plain_slice, terminal_slice, positions, idx).is_some();
-        let is_dismissed_orphan = !is_model_orphan
-            && is_proved_orphaned_dismissed_or_cancelled_result(&plain_slice[idx], &terminal_slice[idx]);
-        if !is_model_orphan && !is_dismissed_orphan {
+        let (is_dismissed_orphan, end_row) = if let Some(orphan) =
+            prove_claude_orphaned_model_result(plain_slice, terminal_slice, positions, idx, body_end)
+        {
+            (false, orphan.end_row)
+        } else if let Some(dismissed_end) =
+            prove_claude_orphaned_dismissed_or_cancelled_result(plain_slice, terminal_slice, positions, idx, body_end)
+        {
+            (true, dismissed_end)
+        } else {
+            idx += 1;
             continue;
-        }
-        let next_non_empty = ((idx + 1)..body_end).find(|&j| !trim_spaces(&terminal_slice[j].text).is_empty());
+        };
+        let next_non_empty = (end_row..body_end).find(|&j| !trim_spaces(&terminal_slice[j].text).is_empty());
         if next_non_empty.is_none() {
             pending_orphan_start = Some(pending_orphan_start.map_or(idx, |cur| cur.min(idx)));
         }
@@ -481,22 +568,18 @@ pub(crate) fn strip_orphaned_local_command_results(
             is_proved_claude_person_prompt_line(raw_plain, &terminal_slice[j])
         });
         if is_dismissed_orphan && !followed_by_person_prompt {
+            idx += 1;
             continue;
         }
-        plain_slice[idx].clear();
+        for line in &mut plain_slice[idx..end_row] {
+            line.clear();
+        }
         if first_non_empty_before_echo_hide.is_some_and(|first| first < idx) && followed_by_person_prompt {
             cleared_seams.push(idx);
         }
+        idx = end_row;
     }
     (cleared_seams, pending_orphan_start)
-}
-
-fn is_result_continuation_line(plain: &str) -> bool {
-    let trimmed = trim_spaces(plain);
-    !trimmed.is_empty()
-        && leading_spaces(plain) >= RESULT_CONTINUATION_INDENT
-        && !starts_with_col0_claude_marker(plain)
-        && !trimmed.starts_with('⎿')
 }
 
 pub(super) fn has_proved_muted_hook_glyph(terminal_line: &TerminalLine) -> bool {
@@ -559,26 +642,40 @@ fn is_proved_orphaned_model_result(plain: &str, terminal_line: &TerminalLine) ->
 }
 
 /// Positively match an orphaned `<Name> dialog dismissed` or `Cancelled` hook
-/// row emitted by Claude Code local overlays (`/config`, `/status`, `/effort`).
-fn is_proved_orphaned_dismissed_or_cancelled_result(plain: &str, terminal_line: &TerminalLine) -> bool {
+/// row (including any proved wrapped continuation rows) emitted by Claude Code
+/// local overlays (`/config`, `/status`, `/effort`).
+fn prove_claude_orphaned_dismissed_or_cancelled_result(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
+    row: usize,
+    body_end: usize,
+) -> Option<usize> {
+    let plain = plain_slice.get(row)?;
+    let terminal_line = terminal_slice.get(row)?;
     if !terminal_line.has_ansi() {
-        return false;
+        return None;
     }
-    let Some(body) = plain.strip_prefix(CLAUDE_LOCAL_HOOK_PREFIX) else {
-        return false;
-    };
-    let trimmed = trim_spaces(body);
-    if trimmed != "Cancelled" && !trimmed.to_lowercase().ends_with("dialog dismissed") {
-        return false;
+    let body = plain.strip_prefix(CLAUDE_LOCAL_HOOK_PREFIX)?;
+    if trim_spaces(body).is_empty() || !has_proved_muted_hook_glyph(terminal_line) {
+        return None;
     }
-    if !has_proved_muted_hook_glyph(terminal_line) {
-        return false;
-    }
-    all_visible_runs_match(terminal_line, CLAUDE_LOCAL_HOOK_PREFIX.len(), plain.len(), |run| {
+    if !all_visible_runs_match(terminal_line, CLAUDE_LOCAL_HOOK_PREFIX.len(), plain.len(), |run| {
         run.fg == TerminalColor::DefaultForeground
             && run.bg == TerminalColor::DefaultBackground
             && run.attributes.is_empty()
-    })
+    }) {
+        return None;
+    }
+    let wrap_ctx = WrappedResultCtx {
+        plain_slice,
+        terminal_slice,
+        positions,
+        body_end,
+        require_ansi: true,
+    };
+    let (end_row, joined) = collect_wrapped_result_body(&wrap_ctx, None, row, body);
+    is_dismissed_or_cancelled_sentence(&joined).then_some(end_row)
 }
 
 #[cfg(test)]

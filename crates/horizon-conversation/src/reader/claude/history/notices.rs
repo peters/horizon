@@ -203,10 +203,13 @@ pub(super) fn try_strip_standalone_start_notices(
     ) {
         return StandaloneNoticeOutcome::None;
     }
-    if !is_ansi_proved_start_notice_entry(plain_slice, terminal_slice, idx, body_end) {
+    let is_leading_start =
+        pos == ClaudeLinePosition::LeadingPreamble && (0..idx).all(|j| trim_spaces(&plain_slice[j]).is_empty());
+    if !is_ansi_proved_start_notice_entry(plain_slice, terminal_slice, idx, body_end, is_leading_start) {
         return StandaloneNoticeOutcome::None;
     }
-    let notice_end = scan_known_banner_notices_end(plain_slice, terminal_slice, positions, idx, body_end);
+    let notice_end =
+        scan_known_banner_notices_end(plain_slice, terminal_slice, positions, idx, body_end, is_leading_start);
     if notice_end <= idx {
         return StandaloneNoticeOutcome::None;
     }
@@ -231,8 +234,10 @@ fn scan_known_banner_notices_end(
     positions: &ClaudeLinePositions,
     mut idx: usize,
     body_end: usize,
+    allow_leading_col0_update_tail: bool,
 ) -> usize {
     let mut last_matched = idx;
+    let mut is_first = true;
     while idx < body_end {
         if !positions.is_boundary_or_preamble(idx) {
             break;
@@ -246,9 +251,20 @@ fn scan_known_banner_notices_end(
         if is_notice_section_stop(plain, &terminal_slice[idx]) {
             break;
         }
-        let Some(next_idx) = match_known_notice(plain_slice, terminal_slice, idx, body_end) else {
+        let allow_col0_tail = is_first && allow_leading_col0_update_tail;
+        let next_idx = if allow_col0_tail {
+            match_known_notice(plain_slice, terminal_slice, idx, body_end).or_else(|| {
+                (!starts_with_list_or_box(trimmed) && leading_spaces(plain) <= 2)
+                    .then(|| match_proved_wrapped_update_notice(plain_slice, terminal_slice, idx, body_end, true))
+                    .flatten()
+            })
+        } else {
+            match_known_notice(plain_slice, terminal_slice, idx, body_end)
+        };
+        let Some(next_idx) = next_idx else {
             break;
         };
+        is_first = false;
         idx = next_idx;
         last_matched = idx;
     }
@@ -293,28 +309,28 @@ fn is_ansi_proved_start_notice_entry(
     terminal_slice: &[TerminalLine],
     idx: usize,
     body_end: usize,
+    allow_leading_col0_update_tail: bool,
 ) -> bool {
     let plain = &plain_slice[idx];
     let terminal_line = &terminal_slice[idx];
-    if !terminal_line.has_ansi() {
-        return false;
-    }
-    if is_proved_mcp_warning_notice(plain, terminal_line)
-        || is_proved_auto_mode_notice_start(plain, terminal_line)
-        || is_proved_hidden_notice_count_line(plain, terminal_line)
+    let trimmed = trim_spaces(plain);
+    let indent_ok = if allow_leading_col0_update_tail {
+        leading_spaces(plain) <= 2
+    } else {
+        leading_spaces(plain) == 2
+    };
+    if indent_ok
+        && !starts_with_list_or_box(trimmed)
+        && match_proved_wrapped_update_notice(plain_slice, terminal_slice, idx, body_end, true).is_some()
     {
         return true;
     }
-    let trimmed = trim_spaces(plain);
-    if leading_spaces(plain) == 2 && !starts_with_list_or_box(trimmed) {
-        let followed_by_hidden = ((idx + 1)..body_end.min(idx + 3)).any(|j| {
-            terminal_slice[j].has_ansi() && is_proved_hidden_notice_count_line(&plain_slice[j], &terminal_slice[j])
-        });
-        if followed_by_hidden || is_proved_indented_update_notice_ansi(plain, terminal_line) {
-            return true;
-        }
+    if !terminal_line.has_ansi() {
+        return false;
     }
-    false
+    is_proved_mcp_warning_notice(plain, terminal_line)
+        || is_proved_auto_mode_notice_start(plain, terminal_line)
+        || is_proved_hidden_notice_count_line(plain, terminal_line)
 }
 
 fn is_notice_section_stop(plain: &str, terminal_line: &TerminalLine) -> bool {
@@ -350,18 +366,17 @@ fn match_known_notice(
     if is_proved_mcp_warning_notice(plain, &terminal_slice[idx]) {
         return Some(idx + 1);
     }
-    // `<N> more notice(s) hidden (ctrl+o to expand)`
-    if is_proved_hidden_notice_count_line(plain, &terminal_slice[idx]) {
-        return Some(idx + 1);
+    // `<N> more notice(s) hidden (ctrl+o to expand)` (single or wrapped at narrow width).
+    if let Some(next_idx) = match_proved_hidden_notice_count_span(plain_slice, terminal_slice, idx, body_end) {
+        return Some(next_idx);
     }
-    // Indented notice line immediately above `<N> more notice(s) hidden`
-    // or matching a recorded banner notice suffix.
-    if leading_spaces(plain) == 2 && !starts_with_list_or_box(trimmed) {
-        let followed_by_hidden = ((idx + 1)..body_end.min(idx + 3))
-            .any(|j| is_proved_hidden_notice_count_line(&plain_slice[j], &terminal_slice[j]));
-        if followed_by_hidden || is_proved_indented_update_notice(plain, &terminal_slice[idx]) {
-            return Some(idx + 1);
-        }
+    // Indented notice line (single or wrapped) immediately above
+    // `<N> more notice(s) hidden` or matching a recorded banner notice suffix.
+    if leading_spaces(plain) == 2
+        && !starts_with_list_or_box(trimmed)
+        && let Some(next_idx) = match_proved_wrapped_update_notice(plain_slice, terminal_slice, idx, body_end, false)
+    {
+        return Some(next_idx);
     }
     None
 }
@@ -483,11 +498,123 @@ fn is_proved_auto_mode_notice_start(plain: &str, terminal_line: &TerminalLine) -
     })
 }
 
+fn match_proved_hidden_notice_count_span(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    idx: usize,
+    body_end: usize,
+) -> Option<usize> {
+    if is_proved_hidden_notice_count_line(&plain_slice[idx], &terminal_slice[idx]) {
+        return Some(idx + 1);
+    }
+    if idx + 1 >= body_end || leading_spaces(&plain_slice[idx]) != 2 {
+        return None;
+    }
+    let next_plain = &plain_slice[idx + 1];
+    let next_indent = leading_spaces(next_plain);
+    if next_indent > 2 || trim_spaces(next_plain).is_empty() || starts_with_col0_claude_marker(next_plain) {
+        return None;
+    }
+    let first_muted = all_visible_runs_match(&terminal_slice[idx], 2, plain_slice[idx].len(), |run| {
+        is_muted_fg(run.fg, run.attributes) && run.bg == TerminalColor::DefaultBackground
+    });
+    let second_muted = all_visible_runs_match(&terminal_slice[idx + 1], next_indent, next_plain.len(), |run| {
+        is_muted_fg(run.fg, run.attributes) && run.bg == TerminalColor::DefaultBackground
+    });
+    if !first_muted || !second_muted {
+        return None;
+    }
+    let first = &plain_slice[idx][2..];
+    let second = &next_plain[next_indent..];
+    let direct = format!("{first}{second}");
+    let spaced = format!("{first} {second}");
+    (is_hidden_notice_count_line(trim_spaces(&direct)) || is_hidden_notice_count_line(trim_spaces(&spaced)))
+        .then_some(idx + 2)
+}
+
+fn match_proved_wrapped_update_notice(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    idx: usize,
+    body_end: usize,
+    require_ansi: bool,
+) -> Option<usize> {
+    if require_ansi {
+        if is_proved_indented_update_notice_ansi(&plain_slice[idx], &terminal_slice[idx]) {
+            return Some(idx + 1);
+        }
+    } else if is_proved_indented_update_notice(&plain_slice[idx], &terminal_slice[idx]) {
+        return Some(idx + 1);
+    }
+
+    let max_span = body_end.min(idx + 6);
+    let mut joined = String::new();
+    let mut saw_accent_run = false;
+
+    for row in idx..max_span {
+        let plain = &plain_slice[row];
+        let term = &terminal_slice[row];
+        let indent = leading_spaces(plain);
+        let trimmed = trim_spaces(plain);
+        if trimmed.is_empty()
+            || indent > 2
+            || starts_with_col0_claude_marker(plain)
+            || is_notice_section_stop(plain, term)
+        {
+            break;
+        }
+        if row > idx && match_proved_hidden_notice_count_span(plain_slice, terminal_slice, row, body_end).is_some() {
+            if !require_ansi || term.has_ansi() {
+                return Some(row);
+            }
+            break;
+        }
+        if term.has_ansi() {
+            let styled_ok = all_visible_runs_match(term, indent, plain.len(), |run| {
+                if run.bg != TerminalColor::DefaultBackground || !run.attributes.is_empty() {
+                    return false;
+                }
+                if is_claude_accent_fg(run.fg) {
+                    return true;
+                }
+                run.fg == TerminalColor::DefaultForeground || is_muted_fg(run.fg, run.attributes)
+            });
+            if !styled_ok {
+                break;
+            }
+            if term.runs.iter().any(|run| is_claude_accent_fg(run.fg)) {
+                saw_accent_run = true;
+            }
+        }
+
+        if row == idx {
+            joined.push_str(&plain[indent..]);
+        } else if indent == 2 {
+            if !joined.ends_with(' ') {
+                joined.push(' ');
+            }
+            joined.push_str(&plain[2..]);
+        } else {
+            joined.push_str(plain);
+        }
+
+        let lower = trim_spaces(&joined).to_lowercase();
+        if lower.ends_with("switch with /model.") && (!require_ansi || saw_accent_run) {
+            return Some(row + 1);
+        }
+        if !require_ansi && (lower.contains("of your weekly limit") || lower.contains("· run /mcp")) {
+            return Some(row + 1);
+        }
+    }
+    None
+}
+
 fn is_proved_auto_mode_notice_cont(plain: &str, terminal_line: &TerminalLine) -> bool {
-    if leading_spaces(plain) != 2 || starts_with_col0_claude_marker(plain) {
+    let indent = leading_spaces(plain);
+    if indent > 2 || trim_spaces(plain).is_empty() || starts_with_col0_claude_marker(plain) {
         return false;
     }
-    all_visible_runs_match(terminal_line, 2, plain.len(), |run| {
+    all_visible_runs_match(terminal_line, indent, plain.len(), |run| {
         run.attributes.contains(CellAttributes::ITALIC) && is_muted_fg(run.fg, run.attributes)
     })
 }
