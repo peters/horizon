@@ -20,7 +20,7 @@ pub(crate) use banners::{
     CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, preprocess_claude_history,
 };
 pub(crate) use dedup::{ClaudeTurn, dedup_claude_redraw_turns};
-pub(crate) use notices::{is_banner_notice_line, is_proved_compacted_saved_path_line};
+pub(crate) use notices::{claude_banner_notices_end, is_proved_compacted_saved_path_line};
 
 pub(super) fn starts_with_col0_claude_marker(plain: &str) -> bool {
     plain.starts_with("❯ ")

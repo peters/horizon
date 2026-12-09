@@ -685,3 +685,393 @@ fn long_input_over_max_parsed_lines_preserves_windowed_cell_and_line_indexing() 
     assert_eq!(perm.kind, PermissionPromptKind::Command);
     assert_eq!(perm, baseline_perm);
 }
+
+fn load_raw_fixture_lines(file: &str) -> Vec<String> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("terminal")
+        .join(file);
+    let raw = fs::read_to_string(&path).unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()));
+    raw.lines().map(|l| l.replace("\\x1b", "\x1b")).collect()
+}
+
+fn find_last_clear_line_idx(lines: &[String]) -> usize {
+    lines
+        .iter()
+        .rposition(|l| l.contains("/clear"))
+        .expect("claude-after-clear.txt must contain /clear")
+}
+
+fn find_redrawn_banner_start_idx(lines: &[String]) -> usize {
+    let clear_idx = find_last_clear_line_idx(lines);
+    let mut idx = clear_idx;
+    while idx > 0 {
+        idx -= 1;
+        if lines[idx].contains("Claude") && lines[idx].contains("v2.1.340") {
+            // Walk back to the first of consecutive redrawn banners.
+            let mut first = idx;
+            while first >= 3 && lines[first - 3].contains("Claude") && lines[first - 3].contains("v2.1.340") {
+                first -= 3;
+            }
+            return first;
+        }
+    }
+    panic!("claude-after-clear.txt must contain redrawn banner before /clear");
+}
+
+#[test]
+fn clear_after_redrawn_banner_with_unknown_privacy_notice_removes_old_history_and_keeps_model() {
+    let base = load_raw_fixture_lines("claude-after-clear.txt");
+    let clear_idx = find_last_clear_line_idx(&base);
+
+    let variants: &[(&str, &[&str])] = &[
+        (
+            "indent2_blue_url",
+            &[
+                "  As we enter the new year, take a moment to review your privacy settings in Claude.",
+                "  You can update them anytime. \x1b[38;2;177;185;249mhttps://claude.ai/settings/data-privacy-controls\x1b[39m",
+                "",
+            ],
+        ),
+        (
+            "indent2_osc8_url",
+            &[
+                "  As we enter the new year, take a moment to review your privacy settings in Claude.",
+                "  You can update them anytime.",
+                "  \x1b]8;;https://claude.ai/settings/data-privacy-controls\x1b\\https://claude.ai/settings/data-privacy-controls\x1b]8;;\x1b\\",
+                "",
+            ],
+        ),
+        (
+            "left_bar_glyph",
+            &[
+                "  │ As we enter the new year, take a moment to review your privacy settings in Claude.",
+                "  │ You can update them anytime. https://claude.ai/settings/data-privacy-controls",
+                "",
+            ],
+        ),
+        (
+            "col0_left_bar_glyph",
+            &[
+                "│ As we enter the new year, take a moment to review your privacy settings in Claude.",
+                "│ You can update them anytime. https://claude.ai/settings/data-privacy-controls",
+                "",
+            ],
+        ),
+    ];
+
+    for (name, notice_lines) in variants {
+        let mut lines = base.clone();
+        lines.splice(clear_idx..clear_idx, notice_lines.iter().map(|s| (*s).to_owned()));
+        let input = TerminalLines::from_raw_lines(0, &lines);
+        let doc = build(AgentKind::Claude, &input, None);
+        assert_eq!(doc.validate(), Ok(()), "{name}: document must validate");
+        assert_eq!(
+            dividers(&doc),
+            vec!["Conversation cleared"],
+            "{name}: expected Conversation cleared divider"
+        );
+        assert_eq!(
+            doc.blocks.len(),
+            1,
+            "{name}: old turns and notice chrome must be removed, got blocks: {:?}",
+            doc.blocks
+        );
+        assert_eq!(
+            extract_model_info(AgentKind::Claude, &input),
+            Some(ModelInfo {
+                model: "Haiku 5.5".to_owned(),
+                effort: None,
+            }),
+            "{name}: redrawn banner model must be kept"
+        );
+    }
+}
+
+#[test]
+fn clear_after_unclosed_fence_in_old_session_removes_old_history_and_restarts_fence() {
+    let base = load_raw_fixture_lines("claude-after-clear.txt");
+    let banner_idx = find_redrawn_banner_start_idx(&base);
+
+    let variants: &[(&str, &[&str])] = &[
+        (
+            "unclosed_backtick_in_answer",
+            &[
+                "❯ Show a Rust snippet",
+                "● Here is the start of the snippet:",
+                "  ```rust",
+                "  fn tide_level() -> u32 { 42 }",
+                "",
+            ],
+        ),
+        (
+            "unclosed_backtick_in_tool_result",
+            &[
+                "❯ Check file",
+                "● Bash(head -n 5 notes.md)",
+                "  ⎿  # Notes",
+                "     ```markdown",
+                "     # Unclosed excerpt from tool output",
+                "",
+            ],
+        ),
+        (
+            "unclosed_tilde_in_answer",
+            &[
+                "❯ Show a tilde snippet",
+                "● Here is a tilde-fenced snippet:",
+                "  ~~~toml",
+                "  zone = \"intertidal\"",
+                "",
+            ],
+        ),
+    ];
+
+    for (name, old_turn_lines) in variants {
+        let mut lines = base.clone();
+        lines.splice(banner_idx..banner_idx, old_turn_lines.iter().map(|s| (*s).to_owned()));
+        // Also append a new turn after `/clear` to verify fence state restarts.
+        let after_clear = find_last_clear_line_idx(&lines) + 1;
+        lines.splice(
+            after_clear..after_clear,
+            [
+                String::new(),
+                "❯ Fresh prompt after clear".to_owned(),
+                "● Fresh answer after clear.".to_owned(),
+                String::new(),
+            ],
+        );
+        let input = TerminalLines::from_raw_lines(0, &lines);
+        let doc = build(AgentKind::Claude, &input, None);
+        assert_eq!(doc.validate(), Ok(()), "{name}: document must validate");
+        assert_eq!(
+            dividers(&doc),
+            vec!["Conversation cleared"],
+            "{name}: expected Conversation cleared divider"
+        );
+        assert_eq!(
+            person_prompts(&doc),
+            vec!["Fresh prompt after clear"],
+            "{name}: only post-clear prompt should remain"
+        );
+        assert_eq!(
+            agent_texts(&doc),
+            vec!["Fresh answer after clear."],
+            "{name}: only post-clear answer should remain"
+        );
+    }
+}
+
+#[test]
+fn clear_after_unclosed_fence_and_unknown_privacy_notice_removes_old_history_and_keeps_model() {
+    let base = load_raw_fixture_lines("claude-after-clear.txt");
+    let banner_idx = find_redrawn_banner_start_idx(&base);
+    let mut lines = base;
+    lines.splice(
+        banner_idx..banner_idx,
+        [
+            "❯ Earlier question with unclosed code".to_owned(),
+            "● Here is a truncated snippet:".to_owned(),
+            "  ```rust".to_owned(),
+            "  fn old_session() -> bool { true }".to_owned(),
+            String::new(),
+        ],
+    );
+    let clear_idx = find_last_clear_line_idx(&lines);
+    lines.splice(
+        clear_idx..clear_idx,
+        [
+            "  │ As we enter the new year, take a moment to review your privacy settings in Claude.".to_owned(),
+            "  │ You can update them anytime. https://claude.ai/settings/data-privacy-controls".to_owned(),
+            String::new(),
+        ],
+    );
+    let after_clear = find_last_clear_line_idx(&lines) + 1;
+    lines.splice(
+        after_clear..after_clear,
+        [
+            String::new(),
+            "❯ New session prompt".to_owned(),
+            "● New session answer.".to_owned(),
+            String::new(),
+        ],
+    );
+    let input = TerminalLines::from_raw_lines(0, &lines);
+    let doc = build(AgentKind::Claude, &input, None);
+    assert_eq!(doc.validate(), Ok(()));
+    assert_eq!(dividers(&doc), vec!["Conversation cleared"]);
+    assert_eq!(person_prompts(&doc), vec!["New session prompt"]);
+    assert_eq!(agent_texts(&doc), vec!["New session answer."]);
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &input),
+        Some(ModelInfo {
+            model: "Haiku 5.5".to_owned(),
+            effort: None,
+        })
+    );
+}
+
+#[test]
+fn compact_after_redrawn_banner_with_unknown_notice_and_unclosed_fence_emits_divider() {
+    let base = load_raw_fixture_lines("claude-after-compact.txt");
+    let compacted_idx = base
+        .iter()
+        .rposition(|l| l.contains("Conversation") && l.contains("compacted"))
+        .expect("claude-after-compact.txt must contain Conversation compacted");
+    let banner_idx = (0..compacted_idx)
+        .rev()
+        .find(|&i| base[i].contains("Claude") && base[i].contains("v2.1.340"))
+        .expect("claude-after-compact.txt must contain redrawn banner before compacted divider");
+    let mut lines = base;
+    lines.splice(
+        compacted_idx..compacted_idx,
+        [
+            "  As we enter the new year, take a moment to review your privacy settings in Claude.".to_owned(),
+            "  You can update them anytime. https://claude.ai/settings/data-privacy-controls".to_owned(),
+            String::new(),
+        ],
+    );
+    lines.splice(
+        banner_idx..banner_idx,
+        [
+            "❯ Earlier turn with open fence".to_owned(),
+            "● Truncated code:".to_owned(),
+            "  ```rust".to_owned(),
+            "  let tide = 1;".to_owned(),
+            String::new(),
+        ],
+    );
+    let input = TerminalLines::from_raw_lines(0, &lines);
+    let doc = build(AgentKind::Claude, &input, None);
+    assert_eq!(doc.validate(), Ok(()));
+    assert_eq!(dividers(&doc), vec!["Conversation compacted"]);
+    let answers = agent_texts(&doc);
+    assert!(
+        !answers.iter().any(|a| a.contains("review your privacy settings")),
+        "start-screen privacy notice before compacted divider must be stripped"
+    );
+}
+
+#[test]
+fn negative_fenced_banner_notices_and_clear_quoted_in_answer_are_kept() {
+    // Both an indented unstyled fenced banner and a column-0/1 styled fenced
+    // banner followed by a closing fence must stay content with zero dividers.
+    let (_, doc) = build_claude(&[
+        "❯ Earlier question",
+        "● Earlier answer stays visible.",
+        "✻ Worked for 1s · done 1:10 AM",
+        "❯ Show fenced examples of the banner and /clear",
+        "● Unstyled fenced example:",
+        "  ```",
+        "   ▐▛███▛█   Claude Code v2.1.340",
+        "  ▝▜██████▀  Haiku 5.5 · Claude Ultra",
+        "   ▝▝   ▝▝   ~/tide-pool",
+        "",
+        "  ❯ /clear",
+        "  ```",
+        "",
+        "  Styled column-0 fenced example:",
+        "  ```",
+        "\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[39m",
+        "\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku 5.5 · Claude Ultra\x1b[39m",
+        "\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m~/tide-pool\x1b[39m",
+        "",
+        "  As we enter the new year, take a moment to review your privacy settings in Claude.",
+        "",
+        "  \x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/clear\x1b[39m",
+        "  ```",
+        "  End of fenced examples.",
+    ]);
+    assert!(
+        dividers(&doc).is_empty(),
+        "fenced banner + /clear inside an answer must not emit a divider"
+    );
+    assert_eq!(
+        person_prompts(&doc),
+        vec!["Earlier question", "Show fenced examples of the banner and /clear"]
+    );
+    let answers = agent_texts(&doc);
+    assert_eq!(answers.len(), 2);
+    assert_eq!(answers[0], "Earlier answer stays visible.");
+    assert!(answers[1].contains("Claude Code v2.1.340"));
+    assert!(answers[1].contains("❯ /clear"));
+    assert!(answers[1].contains("End of fenced examples."));
+
+    // Even if a closed fence holds both a column-0/1 styled 3-row banner and a
+    // column-0 styled `❯ /clear`, the closing fence proves it is quoted: old
+    // turns stay and zero `Conversation cleared` dividers are emitted.
+    let (_, col0_doc) = build_claude(&[
+        "❯ Earlier question",
+        "● Earlier answer stays visible.",
+        "❯ Show raw column-0 fenced quote",
+        "● Raw example:",
+        "  ```",
+        "\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[39m",
+        "\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku 5.5 · Claude Ultra\x1b[39m",
+        "\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m~/tide-pool\x1b[39m",
+        "",
+        "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/clear\x1b[39m",
+        "  ```",
+    ]);
+    assert!(dividers(&col0_doc).is_empty());
+    assert!(person_prompts(&col0_doc).iter().any(|p| p == "Earlier question"));
+    assert!(
+        agent_texts(&col0_doc)
+            .iter()
+            .any(|a| a.contains("Claude Code v2.1.340"))
+    );
+}
+
+#[test]
+fn negative_clear_after_real_turn_or_oversized_notice_block_keeps_old_turns() {
+    // 1. Real redrawn banner followed by a real conversation turn and only then `/clear`.
+    let (turn_input, turn_doc) = build_claude(&[
+        "❯ Old question",
+        "● Old answer",
+        "\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[39m",
+        "\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku 5.5 · Claude Ultra\x1b[39m",
+        "\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m~/tide-pool\x1b[39m",
+        "",
+        "❯ Real turn after banner",
+        "● Real answer after banner",
+        "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/clear\x1b[39m",
+    ]);
+    assert!(dividers(&turn_doc).is_empty());
+    assert_eq!(
+        person_prompts(&turn_doc),
+        vec!["Old question", "Real turn after banner", "/clear"]
+    );
+    assert_eq!(extract_model_info(AgentKind::Claude, &turn_input), None);
+
+    // 2. Real redrawn banner followed by more generic notice-like lines than the bound (9 > 8).
+    let (oversized_input, oversized_doc) = build_claude(&[
+        "❯ Old question",
+        "● Old answer",
+        "\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[39m",
+        "\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku 5.5 · Claude Ultra\x1b[39m",
+        "\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m~/tide-pool\x1b[39m",
+        "",
+        "  Notice line 1",
+        "  Notice line 2",
+        "  Notice line 3",
+        "  Notice line 4",
+        "  Notice line 5",
+        "  Notice line 6",
+        "  Notice line 7",
+        "  Notice line 8",
+        "  Notice line 9",
+        "",
+        "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/clear\x1b[39m",
+    ]);
+    assert!(
+        dividers(&oversized_doc).is_empty(),
+        "oversized generic notice block (> 8 lines) must not clear history"
+    );
+    assert_eq!(person_prompts(&oversized_doc), vec!["Old question", "/clear"]);
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &oversized_input),
+        None,
+        "oversized generic notice block must not keep redrawn banner model across /clear"
+    );
+}
