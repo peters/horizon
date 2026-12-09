@@ -238,7 +238,6 @@ fn is_prompt_key_hint_line(line: &str) -> bool {
         || lower.contains("ctrl-g to edit")
         || lower.contains("press enter to confirm")
         || lower.contains("tab to amend")
-        || lower.contains("shift+tab to ")
         || (lower.contains("to navigate") && lower.contains("cancel"))
 }
 
@@ -276,8 +275,7 @@ fn permission_tail_start(kind: AgentKind, lines: &[String], last_idx: usize) -> 
 
 fn parse_claude_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPrompt)> {
     let last_idx = tail.iter().rposition(|l| !l.trim().is_empty() && !is_border(l))?;
-    let (footer_start, footer_text) = trailing_contiguous_footer(tail, last_idx, &['❯']);
-    let last_lower = footer_text.to_lowercase();
+    let last_lower = trim_spaces(&tail[last_idx]).to_lowercase();
 
     let is_close_overlay_footer = last_lower.contains("esc to close");
     let is_picker_overlay_footer = last_lower.contains("esc to cancel")
@@ -295,13 +293,12 @@ fn parse_claude_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPromp
         return None;
     }
 
-    let border_idx = tail[..footer_start].iter().rposition(|l| is_border(l));
+    let border_idx = tail[..last_idx].iter().rposition(|l| is_border(l));
     if is_close_overlay_footer && border_idx.is_none() {
         return None;
     }
     let content_start_search = border_idx.map_or(0, |b| b + 1);
-    let title_idx =
-        (content_start_search..footer_start).find(|&i| !tail[i].trim().is_empty() && !is_border(&tail[i]))?;
+    let title_idx = (content_start_search..last_idx).find(|&i| !tail[i].trim().is_empty() && !is_border(&tail[i]))?;
     let raw_title = trim_spaces(&tail[title_idx]);
     let title_lower = raw_title.to_lowercase();
 
@@ -389,22 +386,7 @@ fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Optio
             !t.is_empty() && !is_border(l) && t.ends_with('?')
         })
         .or_else(|| header_lines.iter().rposition(|l| !l.trim().is_empty() && !is_border(l)))?;
-    let mut title_start = title_idx;
-    let title_min = title_idx.saturating_sub(3);
-    while title_start > title_min {
-        let prev = &header_lines[title_start - 1];
-        let prev_t = trim_spaces(prev);
-        if prev_t.is_empty() || is_border(prev) || is_dashed_rule(prev) {
-            break;
-        }
-        title_start -= 1;
-    }
-    let title_joined: String = header_lines[title_start..=title_idx]
-        .iter()
-        .map(|l| trim_spaces(l))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let title_text = title_joined.as_str();
+    let title_text = trim_spaces(&header_lines[title_idx]);
     let title_lower = title_text.to_lowercase();
 
     let is_known_heading = title_lower.contains("do you want to")
@@ -431,9 +413,9 @@ fn parse_claude_permission(tail: &[String], term_tail: &[TerminalLine]) -> Optio
         return None;
     }
 
-    let start = find_prompt_block_start(header_lines, title_start);
-    let body_before_title = &header_lines[start..title_start];
-    let term_before_title = &term_tail[start..title_start];
+    let start = find_prompt_block_start(header_lines, title_idx);
+    let body_before_title = &header_lines[start..title_idx];
+    let term_before_title = &term_tail[start..title_idx];
 
     let (kind, target, description, fields, code) =
         classify_claude_prompt(title_text, body_before_title, term_before_title, &options);
@@ -578,8 +560,7 @@ fn has_claude_plan_options(options: &[NumberedOption]) -> bool {
 
 fn parse_codex_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPrompt)> {
     let last_idx = tail.iter().rposition(|l| !l.trim().is_empty() && !is_border(l))?;
-    let (footer_start, footer_text) = trailing_contiguous_footer(tail, last_idx, &['›', '❯']);
-    let last_trimmed = footer_text.as_str();
+    let last_trimmed = trim_spaces(&tail[last_idx]);
     if ["• ", "● ", "› ", "❯ ", "└", "⎿"]
         .iter()
         .any(|p| last_trimmed.starts_with(p))
@@ -603,15 +584,15 @@ fn parse_codex_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPrompt
         return None;
     }
 
-    let options = collect_numbered_options(&tail[..footer_start], &['›', '❯']);
+    let options = collect_numbered_options(&tail[..last_idx], &['›', '❯']);
     if options.len() < 2 || options.iter().filter(|o| o.cursor).count() != 1 {
         return None;
     }
 
     let last_opt_idx = options.last()?.line_idx;
-    if tail[last_opt_idx + 1..footer_start]
+    if tail[last_opt_idx + 1..last_idx]
         .iter()
-        .any(|l| !trim_spaces(l).is_empty() && !is_border(l) && !l.starts_with("  "))
+        .any(|l| !trim_spaces(l).is_empty() && !is_border(l))
     {
         return None;
     }
@@ -667,14 +648,10 @@ fn parse_codex_permission(tail: &[String]) -> Option<(usize, PermissionPrompt)> 
     let last_opt_idx = options[options.len() - 1].line_idx;
 
     let footer_slice = &tail[(last_opt_idx + 1)..];
-    let footer_joined: String = footer_slice
-        .iter()
-        .map(|l| trim_spaces(l))
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
-    let has_codex_footer = footer_joined.contains("press enter to confirm") || footer_joined.contains("esc to cancel");
+    let has_codex_footer = footer_slice.iter().any(|l| {
+        let lower = l.to_lowercase();
+        lower.contains("press enter to confirm") || lower.contains("esc to cancel")
+    });
 
     let header_lines = &tail[..first_opt_idx];
     let title_idx = header_lines.iter().position(|l| {
@@ -688,32 +665,9 @@ fn parse_codex_permission(tail: &[String]) -> Option<(usize, PermissionPrompt)> 
         return None;
     }
 
-    let mut title_end = title_idx + 1;
-    let title_limit = header_lines.len().min(title_idx + 4);
-    while title_end < title_limit {
-        let next = trim_spaces(&header_lines[title_end]);
-        let next_lower = next.to_lowercase();
-        if next.is_empty()
-            || is_border(&header_lines[title_end])
-            || next.starts_with("$ ")
-            || next_lower.starts_with("environment:")
-            || next_lower.starts_with("reason:")
-        {
-            break;
-        }
-        title_end += 1;
-        if next.ends_with('?') {
-            break;
-        }
-    }
-    let title_joined: String = header_lines[title_idx..title_end]
-        .iter()
-        .map(|l| trim_spaces(l))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let title_text = title_joined.as_str();
+    let title_text = trim_spaces(&header_lines[title_idx]);
     let title_lower = title_text.to_lowercase();
-    let detail_lines: Vec<&str> = header_lines[title_end..]
+    let detail_lines: Vec<&str> = header_lines[(title_idx + 1)..]
         .iter()
         .map(String::as_str)
         .filter(|l| !is_border(l))
@@ -847,27 +801,8 @@ fn find_unknown_prompt_start(tail: &[String], anchor: usize) -> usize {
         .map_or(limit, |rel| start + rel)
 }
 
-fn trailing_contiguous_footer(tail: &[String], last_idx: usize, cursors: &[char]) -> (usize, String) {
-    let min_start = last_idx.saturating_sub(2);
-    let mut start = last_idx;
-    while start > min_start {
-        let prev = &tail[start - 1];
-        if prev.trim().is_empty() || is_border(prev) || parse_numbered_option(prev, cursors).is_some() {
-            break;
-        }
-        start -= 1;
-    }
-    let joined = tail[start..=last_idx]
-        .iter()
-        .map(|l| trim_spaces(l))
-        .collect::<Vec<_>>()
-        .join(" ");
-    (start, joined)
-}
-
 fn collect_numbered_options(tail: &[String], cursors: &[char]) -> Vec<NumberedOption> {
-    let mut found: Vec<NumberedOption> = Vec::new();
-    let mut last_line_idx: Option<usize> = None;
+    let mut found = Vec::new();
     for (idx, line) in tail.iter().enumerate() {
         if let Some(opt) = parse_numbered_option(line, cursors) {
             if opt.number == found.len() + 1 && opt.number <= DocumentLimits::MAX_PERMISSION_OPTIONS {
@@ -877,7 +812,6 @@ fn collect_numbered_options(tail: &[String], cursors: &[char]) -> Vec<NumberedOp
                     cursor: opt.cursor,
                     label: opt.label,
                 });
-                last_line_idx = Some(idx);
             } else if opt.number == 1 {
                 found.clear();
                 found.push(NumberedOption {
@@ -886,20 +820,6 @@ fn collect_numbered_options(tail: &[String], cursors: &[char]) -> Vec<NumberedOp
                     cursor: opt.cursor,
                     label: opt.label,
                 });
-                last_line_idx = Some(idx);
-            }
-        } else if last_line_idx == Some(idx.saturating_sub(1))
-            && line.starts_with("  ")
-            && !is_border(line)
-            && !is_prompt_key_hint_line(line)
-            && let Some(last) = found.last_mut()
-        {
-            let cont = trim_spaces(line);
-            if !cont.is_empty() && last.label.len() + 1 < ReaderLimits::MAX_TEXT_BYTES {
-                last.label.push(' ');
-                let rem = ReaderLimits::MAX_TEXT_BYTES.saturating_sub(last.label.len());
-                last.label.push_str(clamp_utf8(cont, rem));
-                last_line_idx = Some(idx);
             }
         }
     }

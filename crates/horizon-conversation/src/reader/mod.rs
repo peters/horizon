@@ -24,9 +24,10 @@ pub use raw::{
 /// Read terminal lines for `kind` into a [`RawDocument`].
 #[must_use]
 pub fn read(kind: AgentKind, input: &TerminalLines) -> RawDocument {
+    let logical = input.join_soft_wrapped();
     match kind {
-        AgentKind::Claude => claude::read(input),
-        AgentKind::Codex | AgentKind::Agy | AgentKind::Grok => line_format::read(kind, input),
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => boxed::read(kind, input),
+        AgentKind::Claude => claude::read(&logical),
+        AgentKind::Codex | AgentKind::Agy | AgentKind::Grok => line_format::read(kind, &logical),
+        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => boxed::read(kind, &logical),
     }
 }

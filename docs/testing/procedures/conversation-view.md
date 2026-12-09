@@ -136,10 +136,10 @@ that names the design.
   both runs pass. Recorded fixtures match through real 200 by 50, 120 by 40,
   80 by 40, 60 by 40, and 40 by 40 terminals, soft-wrapped rows join into
   logical lines with `base_line` and block IDs stable across 5,000 lines,
-  TUI-wrapped continuation rows for Codex and Claude Code (start-screen tips
-  and notices, tool rows, collapsed tool summaries, status lines, footers,
-  permission cards, overlays, and dividers) stay intact at 40, 60, 80, and
-  120 columns without leaking pre-marker code blocks or prose, partial
+  soft-wrapped rows (`TerminalLine::is_wrapped`) and Codex `  │ ` command rail
+  rows keep banners, notices, tools, diffs, footers, permission cards,
+  overlays, and question cards intact at 40, 60, 80, and 120 columns while
+  matching every manifest fixture identically at recorded width, partial
   wrapped-line eviction and the
   full scroll-tracker transition table (row growth with less, equal, or more
   history than the growth; row shrink with the cursor at the top, middle, or

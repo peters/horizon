@@ -125,11 +125,12 @@ enum ConfirmationEvidence {
 /// window automatically yields `None`.
 #[must_use]
 pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<ModelInfo> {
-    if input.lines.is_empty() {
+    let logical = input.join_soft_wrapped();
+    if logical.lines.is_empty() {
         return None;
     }
-    let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
-    let windowed = &input.lines[slice_start..];
+    let slice_start = logical.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
+    let windowed = &logical.lines[slice_start..];
     let plain: Vec<String> = windowed.iter().map(|line| trim_right(&line.text)).collect();
 
     let footer_start = footer_window_start(kind, &plain);
@@ -200,7 +201,7 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
         }
 
         if idx >= footer_start
-            && let Some(info) = parse_live_footer_line(kind, line, raw_line, windowed, &plain, idx)
+            && let Some(info) = parse_live_footer_line(kind, line, raw_line, &plain, idx)
         {
             current_model = Some(info.model);
             current_effort = info.effort;
@@ -475,13 +476,12 @@ fn parse_live_footer_line(
     kind: AgentKind,
     line: &str,
     terminal_line: &TerminalLine,
-    terminal_slice: &[TerminalLine],
     plain: &[String],
     idx: usize,
 ) -> Option<ModelInfo> {
     match kind {
         AgentKind::Claude => None,
-        AgentKind::Codex => parse_codex_status_line(line, terminal_line, terminal_slice, plain, idx),
+        AgentKind::Codex => parse_codex_status_line(line, terminal_line, plain, idx),
         AgentKind::Agy => parse_agy_status_line(line),
         AgentKind::OpenCode => parse_boxed_footer_line(line, "Build", &["OpenCode Zen", "OpenCode"]),
         AgentKind::KiloCode => parse_boxed_footer_line(line, "Code", &["Kilo Gateway", "Kilo"]),
@@ -550,7 +550,6 @@ fn parse_parenthesized_effort_model(text: &str) -> Option<ModelInfo> {
 fn parse_codex_status_line(
     line: &str,
     terminal_line: &TerminalLine,
-    terminal_slice: &[TerminalLine],
     plain: &[String],
     idx: usize,
 ) -> Option<ModelInfo> {
@@ -561,31 +560,14 @@ fn parse_codex_status_line(
     //   `  GPT-6.2-Sol default · /home/demo/tide-pool`
     //   `  GPT-6-Luna medium · /home/demo/tide-pool · Reply with markdown...`
     let t = trim_spaces(line);
-    if starts_with_prompt_or_reply_marker(t) || t.starts_with('✔') {
+    if starts_with_prompt_or_reply_marker(t) || t.starts_with('✔') || !t.contains(" · ") {
         return None;
     }
-    let wrapped_second =
-        if !t.contains(" · ") && t.ends_with('·') && idx + 1 < plain.len() && plain[idx + 1].starts_with("  ") {
-            Some((trim_spaces(t.trim_end_matches('·')), trim_spaces(&plain[idx + 1])))
-        } else {
-            None
-        };
-    let (first, second, second_term, extra_has_context) = if let Some((f, next_line)) = wrapped_second {
-        let mut next_segs = next_line.split(" · ").map(trim_spaces);
-        let s = next_segs.next()?;
-        let extra = next_segs.any(|seg| seg.to_lowercase().contains("context"));
-        (f, s, &terminal_slice[idx + 1], extra)
-    } else {
-        if !t.contains(" · ") {
-            return None;
-        }
-        let mut segments = t.split(" · ").map(trim_spaces);
-        let f = segments.next()?;
-        let s = segments.next()?;
-        let extra = segments.any(|seg| seg.to_lowercase().contains("context"));
-        (f, s, terminal_line, extra)
-    };
-    let has_context = second.to_lowercase().contains("context") || extra_has_context;
+    let mut segments = t.split(" · ").map(trim_spaces);
+    let first = segments.next()?;
+    let second = segments.next()?;
+    let has_context =
+        second.to_lowercase().contains("context") || segments.any(|s| s.to_lowercase().contains("context"));
     let has_path = second.starts_with('/') || second.starts_with("~/");
     if !has_context && !has_path {
         return None;
@@ -595,12 +577,11 @@ fn parse_codex_status_line(
         let has_turn_below = plain[idx + 1..]
             .iter()
             .any(|l| starts_with_prompt_or_reply_marker(trim_spaces(l)));
-        let distinct_colors = if std::ptr::eq(terminal_line, second_term) {
-            codex_status_segments_have_distinct_colors(terminal_line, first, second)
-        } else {
-            codex_wrapped_segments_have_distinct_colors(terminal_line, first, second_term, second)
-        };
-        if !line.starts_with("  ") || !separated_above || has_turn_below || !distinct_colors {
+        if !line.starts_with("  ")
+            || !separated_above
+            || has_turn_below
+            || !codex_status_segments_have_distinct_colors(terminal_line, first, second)
+        {
             return None;
         }
     }
@@ -644,30 +625,6 @@ fn parse_codex_status_line(
         .map(|w| sanitize_bounded(&w.to_ascii_lowercase(), MAX_EFFORT_BYTES));
     let model = sanitize_bounded(&model_raw, MAX_MODEL_NAME_BYTES);
     (!model.is_empty()).then_some(ModelInfo { model, effort })
-}
-
-fn codex_wrapped_segments_have_distinct_colors(
-    first_line: &TerminalLine,
-    first: &str,
-    second_line: &TerminalLine,
-    second: &str,
-) -> bool {
-    if !first_line.has_ansi() || !second_line.has_ansi() {
-        return false;
-    }
-    let Some(first_start) = first_line.text.find(first) else {
-        return false;
-    };
-    let Some(second_start) = second_line.text.find(second) else {
-        return false;
-    };
-    let Some(first_fg) = uniform_explicit_fg(first_line, first_start, first_start + first.len()) else {
-        return false;
-    };
-    let Some(second_fg) = uniform_explicit_fg(second_line, second_start, second_start + second.len()) else {
-        return false;
-    };
-    first_fg != second_fg
 }
 
 fn codex_status_segments_have_distinct_colors(line: &TerminalLine, first: &str, second: &str) -> bool {

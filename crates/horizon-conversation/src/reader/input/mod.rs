@@ -1,5 +1,6 @@
 //! Bounded terminal line input, SGR/OSC 8 parsing, and cell encoding.
 
+use std::borrow::Cow;
 use std::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
 use std::sync::Arc;
 
@@ -161,6 +162,8 @@ pub struct TerminalLine {
     has_ansi: bool,
     /// Whether any style run on this line carries an OSC 8 link target.
     has_links: bool,
+    /// Whether this terminal grid row soft-wraps onto the next row (`WRAPLINE`).
+    wrapped: bool,
 }
 
 impl TerminalLine {
@@ -187,6 +190,7 @@ impl TerminalLine {
                 raw: clamped.to_owned(),
                 has_ansi: false,
                 has_links: false,
+                wrapped: false,
             };
         }
         let parsed = parse_sgr_runs(clamped, None);
@@ -196,6 +200,7 @@ impl TerminalLine {
             raw: clamped.to_owned(),
             has_ansi: true,
             has_links: parsed.has_links,
+            wrapped: false,
         }
     }
 
@@ -214,6 +219,7 @@ impl TerminalLine {
             raw: clamped_raw,
             has_ansi,
             has_links: parsed.has_links,
+            wrapped: false,
         }
     }
 
@@ -235,7 +241,21 @@ impl TerminalLine {
             raw: clamped_raw,
             has_ansi,
             has_links,
+            wrapped: false,
         }
+    }
+
+    /// Return `true` when this terminal grid row soft-wraps onto the next row (`WRAPLINE`).
+    #[must_use]
+    pub const fn is_wrapped(&self) -> bool {
+        self.wrapped
+    }
+
+    /// Mark whether this terminal grid row soft-wraps onto the next row (`WRAPLINE`).
+    #[must_use]
+    pub const fn with_wrapped(mut self, wrapped: bool) -> Self {
+        self.wrapped = wrapped;
+        self
     }
 
     /// Borrow the raw escape-bearing representation of this line.
@@ -267,6 +287,7 @@ impl TerminalLine {
                 raw: String::new(),
                 has_ansi: false,
                 has_links: false,
+                wrapped: false,
             };
         }
         let byte_end = byte_end_for_cols(&self.text, max_cols);
@@ -307,6 +328,7 @@ impl TerminalLine {
             raw,
             has_ansi,
             has_links,
+            wrapped: false,
         }
     }
 }
@@ -412,6 +434,108 @@ impl TerminalLines {
             base_line,
             lines: parsed,
         }
+    }
+
+    /// Join consecutive rows whose terminal grid soft-wrap flag (`WRAPLINE`) is
+    /// set into single logical lines, preserving exact style runs and OSC 8 links.
+    ///
+    /// Returns [`Cow::Borrowed`] with zero allocations when no row is wrapped.
+    #[must_use]
+    pub fn join_soft_wrapped(&self) -> Cow<'_, Self> {
+        if !self.lines.iter().any(TerminalLine::is_wrapped) {
+            return Cow::Borrowed(self);
+        }
+
+        let mut joined = Vec::with_capacity(self.lines.len());
+        let mut idx = 0;
+        while idx < self.lines.len() {
+            if !self.lines[idx].is_wrapped() || idx + 1 == self.lines.len() {
+                let mut single = self.lines[idx].clone();
+                single.wrapped = false;
+                joined.push(single);
+                idx += 1;
+                continue;
+            }
+            let mut end = idx + 1;
+            while end < self.lines.len() && self.lines[end - 1].is_wrapped() {
+                end += 1;
+            }
+            joined.push(join_wrapped_group(&self.lines[idx..end]));
+            idx = end;
+        }
+        Cow::Owned(Self {
+            base_line: self.base_line,
+            lines: joined,
+        })
+    }
+}
+
+fn join_wrapped_group(group: &[TerminalLine]) -> TerminalLine {
+    let total_len: usize = group
+        .iter()
+        .map(|row| row.text.len())
+        .sum::<usize>()
+        .min(ReaderLimits::MAX_LINE_BYTES);
+    let mut text = String::with_capacity(total_len);
+    let mut runs: Vec<StyleRun> = Vec::new();
+    let mut has_ansi = false;
+    let mut has_links = false;
+
+    for row in group {
+        has_ansi |= row.has_ansi;
+        let remaining = ReaderLimits::MAX_LINE_BYTES.saturating_sub(text.len());
+        if remaining == 0 {
+            break;
+        }
+        let piece = clamp_utf8(&row.text, remaining);
+        let offset = text.len();
+        text.push_str(piece);
+        for run in &row.runs {
+            let start = run.start.min(piece.len());
+            let end = run.end.min(piece.len());
+            if start >= end {
+                continue;
+            }
+            let abs_start = offset + start;
+            let abs_end = offset + end;
+            if run.link_uri.is_some() {
+                has_links = true;
+            }
+            if let Some(last) = runs.last_mut()
+                && last.end == abs_start
+                && last.fg == run.fg
+                && last.bg == run.bg
+                && last.attributes == run.attributes
+                && last.link_uri == run.link_uri
+            {
+                last.end = abs_end;
+            } else if runs.len() < ReaderLimits::MAX_RUNS_PER_LINE {
+                runs.push(StyleRun {
+                    start: abs_start,
+                    end: abs_end,
+                    fg: run.fg,
+                    bg: run.bg,
+                    attributes: run.attributes,
+                    link_uri: run.link_uri.clone(),
+                });
+            }
+        }
+    }
+
+    let raw = if has_ansi {
+        let encoded = encode_runs(&text, &runs);
+        clamp_utf8(&encoded, ReaderLimits::MAX_LINE_BYTES).to_owned()
+    } else {
+        text.clone()
+    };
+    has_ansi |= raw.as_bytes().contains(&0x1B);
+    TerminalLine {
+        text,
+        runs,
+        raw,
+        has_ansi,
+        has_links,
+        wrapped: false,
     }
 }
 

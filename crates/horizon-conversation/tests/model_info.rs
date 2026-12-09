@@ -681,6 +681,13 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Terminal,
+        file: "claude-picture-bash-session.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
         file: "c23-codex-inline.txt",
         kind: AgentKind::Codex,
         origin: FixtureOrigin::RealRecording,

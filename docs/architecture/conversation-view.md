@@ -104,16 +104,18 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   (`DIM` or `Ansi(8)`) and alone. The line must sit between blank lines or
   window edges and have at most 2 spaces at the start. Codex tool headers
   (`• Explored`, `• Ran`, `• Running`, `• Edited`) parse into tool rows when
-  followed by a `└` result hook (directly or after contiguous wrapped command
-  continuation rows) or when the tool verb alone is styled bold; unbolded prose
-  and all-bold sentences stay as agent prose, and `└` result hooks with their
-  indented continuation lines are not marked as code blocks. When a narrow
-  terminal wraps a Codex `Tip:` banner line, a Codex `• Ran` command (`  │ `
-  rail or indented continuation before a blank line), a Codex footer hint
-  block, or a Codex permission title or option label, the reader keeps those
-  contiguous continuation rows inside the same banner, tool, footer, or
-  permission rule instead of leaking them into pre-marker code blocks or agent
-  prose.
+  followed by a `└` result hook (directly or after contiguous `  │ ` rail rows
+  of a `Ran` or `Running` command) or when the tool verb alone is styled bold;
+  unbolded prose and all-bold sentences stay as agent prose, and `└` result
+  hooks with their indented continuation lines are not marked as code blocks.
+  Soft-wrapped terminal rows (`TerminalLine::is_wrapped`, matching `WRAPLINE`)
+  join into single logical lines in `TerminalLines::join_soft_wrapped` before
+  `reader::read` and `extract_model_info` parse them, so wrapped banners,
+  notices, footers, tool summaries, question cards, and permission prompts stay
+  intact without indentation-only continuation rules. For Codex `Ran` and
+  `Running` tools, explicit `  │ ` rail continuation rows at column 2 before
+  any blank line stay attached to the command header; `Edited`, `Added`, and
+  `Deleted` diff rows and bare indented output stay visible as content.
   When Codex streams an answer without a spinner above the composer, a live
   footer line containing `esc to interrupt` in the trimmed tail sets the active
   working status so the composer shows the Stop button (`\x1b`).
@@ -124,8 +126,7 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   leading banner before the next conversation marker), it drops proved banner
   notice lines (`⚠ ... · run /...` at column 0 with warning color, muted
   `<N> more notice(s) hidden (ctrl+o to expand)`, indented banner notices, and
-  column-0 muted italic `∷ Auto mode ...` blocks), including their contiguous
-  wrapped continuation rows at narrow widths, and never turns a
+  column-0 muted italic `∷ Auto mode ...` blocks) and never turns a
   digit-leading notice count into a tool call. When column-0 `❯ /clear`
   immediately follows a redrawn Claude Code banner, the reader drops earlier
   turns from the Conversation view (the Terminal view keeps the full

@@ -537,13 +537,16 @@ fn parse_webfetch_fields(slice: &[(&str, &TerminalLine)]) -> Option<Vec<Permissi
                 label: clamp_utf8(label, DocumentLimits::MAX_ASSET_REF_BYTES).to_owned(),
                 value: clamp_utf8(value, DocumentLimits::MAX_TEXT_BYTES).to_owned(),
             });
-        } else {
-            let last = fields.last_mut()?;
+        } else if leading_spaces >= 2
+            && let Some(last) = fields.last_mut()
+        {
             if !last.value.is_empty() && last.value.len() + 1 < DocumentLimits::MAX_TEXT_BYTES {
                 last.value.push(' ');
             }
             let remaining = DocumentLimits::MAX_TEXT_BYTES.saturating_sub(last.value.len());
             last.value.push_str(clamp_utf8(t, remaining));
+        } else {
+            return None;
         }
     }
     let has_url = fields.iter().any(|f| f.label == "url" && !f.value.is_empty());

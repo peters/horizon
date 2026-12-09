@@ -928,6 +928,14 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         forbidden_chrome: &["Fable 5.2", "more notice hidden", "Enter to confirm · Esc to cancel"],
         expected_status: None,
     },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-picture-bash-session.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &["Fable 5.2", "auto mode on"],
+        expected_status: Some("Worked for 3s · done 5:39 AM"),
+    },
     // --- Agy: real recordings ---
     FixtureCase {
         dir: FixtureDir::Terminal,

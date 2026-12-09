@@ -1748,5 +1748,17 @@
     "checks": [
       "CONV-30"
     ]
+  },
+  {
+    "file": "claude-picture-bash-session.txt",
+    "expected": "claude-picture-bash-session.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27"
+    ]
   }
 ]

@@ -269,23 +269,8 @@ where
     while cur < first_marker {
         let raw_trimmed = trim_spaces(&lines[cur]);
         let trimmed = raw_trimmed.strip_prefix(CODE_MARK).map_or(raw_trimmed, trim_spaces);
-        if trimmed.is_empty() || is_banner_line(trimmed) {
+        if trimmed.is_empty() || is_banner_line(trimmed) || trimmed.to_lowercase().starts_with("tip:") {
             cur += 1;
-        } else if trimmed.to_lowercase().starts_with("tip:") {
-            cur += 1;
-            while cur < first_marker {
-                let next = &lines[cur];
-                let next_raw = trim_spaces(next);
-                let next_trimmed = next_raw.strip_prefix(CODE_MARK).map_or(next_raw, trim_spaces);
-                if next_trimmed.is_empty()
-                    || !next.starts_with("  ")
-                    || next_trimmed.starts_with('╭')
-                    || next_trimmed.starts_with('┌')
-                {
-                    break;
-                }
-                cur += 1;
-            }
         } else if (trimmed.starts_with('╭') || trimmed.starts_with('┌'))
             && let Some(close) = find_box_close(lines, cur + 1, first_marker)
         {
@@ -344,26 +329,9 @@ pub(crate) fn strip_embedded_banners(lines: &mut [String], body_end: usize) {
                 if next.is_empty() || starts_with_conversation_marker(next) {
                     break;
                 }
-                if is_banner_line(next) {
+                if is_banner_line(next) || next.to_lowercase().starts_with("tip:") {
                     lines[idx].clear();
                     idx += 1;
-                } else if next.to_lowercase().starts_with("tip:") {
-                    lines[idx].clear();
-                    idx += 1;
-                    while idx < body_end {
-                        let cont = &lines[idx];
-                        let cont_trimmed = trim_spaces(cont);
-                        if cont_trimmed.is_empty()
-                            || !cont.starts_with("  ")
-                            || starts_with_conversation_marker(cont_trimmed)
-                            || cont_trimmed.starts_with('╭')
-                            || cont_trimmed.starts_with('┌')
-                        {
-                            break;
-                        }
-                        lines[idx].clear();
-                        idx += 1;
-                    }
                 } else {
                     break;
                 }

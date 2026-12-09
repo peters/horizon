@@ -2,7 +2,6 @@
 
 mod blank_marker;
 pub(crate) mod history;
-mod notices;
 mod question;
 
 use crate::model::{AgentKind, PermissionPromptKind};
@@ -13,7 +12,7 @@ use crate::reader::common::{
 };
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::layout::tables::clamp_pipe_table_columns;
-use crate::reader::layout::{AnswerLine, CODE_MARK, LayoutColors, TABLE_RULE, collapsed_tool, mark_layout};
+use crate::reader::layout::{AnswerLine, LayoutColors, TABLE_RULE, collapsed_tool, mark_layout};
 use crate::reader::permission::{
     extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus,
 };
@@ -23,8 +22,7 @@ pub(crate) use blank_marker::is_known_tool_name;
 use blank_marker::{detect_blank_marker, find_blank_marker_index};
 use history::{
     CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeTurn,
-    dedup_claude_redraw_turns, is_proved_compacted_saved_path_cont, is_proved_compacted_saved_path_line,
-    preprocess_claude_history,
+    dedup_claude_redraw_turns, is_proved_compacted_saved_path_line, preprocess_claude_history,
 };
 use question::extract_trailing_question;
 
@@ -174,8 +172,6 @@ struct ClaudeParserState {
     latest_status: Option<RawStatus>,
     saw_marker: bool,
     skip_compacted_saved_path: bool,
-    skip_compacted_saved_path_cont: bool,
-    skip_until_idx: usize,
     pending_redraw_seam: bool,
 }
 
@@ -196,8 +192,6 @@ impl ClaudeParserState {
             latest_status: None,
             saw_marker: false,
             skip_compacted_saved_path: false,
-            skip_compacted_saved_path_cont: false,
-            skip_until_idx: 0,
             pending_redraw_seam: false,
         }
     }
@@ -403,39 +397,21 @@ impl ClaudeParserState {
         line_no: u64,
         plain: &str,
         terminal_line: &TerminalLine,
-        ctx: &ClaudeBodyCtx<'_>,
+        colors: &LayoutColors,
         on_answer: &mut Option<&mut dyn FnMut(AnswerLine)>,
     ) {
-        let colors = ctx.colors;
-        let in_active_prose_para = matches!(self.active, Some(ActiveBlock::Prose { new_para: false, .. }));
         if !self.active.as_ref().is_some_and(ActiveBlock::is_result)
-            && !self.active.as_ref().is_some_and(ActiveBlock::is_in_fence)
+            && let Some((name, arg)) = collapsed_tool(plain)
         {
-            if let Some((name, arg)) = collapsed_tool(plain) {
-                self.flush();
-                self.saw_marker = true;
-                self.active_start_line = line_no;
-                self.active = Some(ActiveBlock::Tool {
-                    name,
-                    arg,
-                    closed: true,
-                });
-                return;
-            }
-            if !in_active_prose_para
-                && let Some((name, arg, end)) = wrapped_collapsed_tool(ctx.plain_slice, idx, ctx.body_end)
-            {
-                self.flush();
-                self.saw_marker = true;
-                self.active_start_line = line_no;
-                self.active = Some(ActiveBlock::Tool {
-                    name,
-                    arg,
-                    closed: true,
-                });
-                self.skip_until_idx = end;
-                return;
-            }
+            self.flush();
+            self.saw_marker = true;
+            self.active_start_line = line_no;
+            self.active = Some(ActiveBlock::Tool {
+                name,
+                arg,
+                closed: true,
+            });
+            return;
         }
 
         if self.saw_marker
@@ -497,25 +473,11 @@ impl ClaudeParserState {
         on_answer: &mut Option<&mut dyn FnMut(AnswerLine)>,
     ) {
         let plain = &ctx.plain_slice[idx];
-        if idx < self.skip_until_idx {
-            return;
-        }
         if self.skip_compacted_saved_path {
-            if is_proved_compacted_saved_path_line(plain, terminal_line) {
-                self.skip_compacted_saved_path = false;
-                self.skip_compacted_saved_path_cont = true;
-                return;
-            }
-            if is_proved_compacted_saved_path_cont(plain, terminal_line) {
-                return;
-            }
             self.skip_compacted_saved_path = false;
-        }
-        if self.skip_compacted_saved_path_cont {
-            if is_proved_compacted_saved_path_cont(plain, terminal_line) {
+            if is_proved_compacted_saved_path_line(plain, terminal_line) {
                 return;
             }
-            self.skip_compacted_saved_path_cont = false;
         }
         if plain.is_empty() {
             if let Some(block) = self.active.as_mut() {
@@ -553,7 +515,7 @@ impl ClaudeParserState {
         if let Some(marker) = marker {
             self.apply_marker(marker, idx, line_no, terminal_line, ctx, on_answer);
         } else {
-            self.apply_non_marker(idx, line_no, plain, terminal_line, ctx, on_answer);
+            self.apply_non_marker(idx, line_no, plain, terminal_line, ctx.colors, on_answer);
         }
     }
 }
@@ -764,45 +726,8 @@ fn input_box_start(lines: &[String]) -> Option<usize> {
     None
 }
 
-fn wrapped_collapsed_tool(plain_slice: &[String], idx: usize, body_end: usize) -> Option<(String, String, usize)> {
-    const COLLAPSED_VERBS: &[&str] = &[
-        "Read", "Listed", "Searched", "Edited", "Wrote", "Ran", "Fetched", "Found", "Explored", "Checked", "Created",
-        "Deleted", "Updated", "Patched", "Analyzed", "Viewed", "Waited",
-    ];
-    fn strip_mark(s: &str) -> &str {
-        let t = trim_spaces(s);
-        t.strip_prefix(CODE_MARK).map_or(t, trim_spaces)
-    }
-    let first = &plain_slice[idx];
-    if !first.starts_with("  ") || first.starts_with("   ") {
-        return None;
-    }
-    let first_body = strip_mark(first);
-    let head = first_body.split_whitespace().next()?;
-    if !COLLAPSED_VERBS.contains(&head) {
-        return None;
-    }
-    let mut joined = first_body.to_owned();
-    let limit = body_end.min(idx + 3);
-    for (end, next) in plain_slice.iter().enumerate().take(limit).skip(idx + 1) {
-        if !next.starts_with("  ") || next.starts_with("   ") {
-            break;
-        }
-        let part = strip_mark(next);
-        if part.is_empty() || history::is_hidden_notice_count_line(part) {
-            break;
-        }
-        joined.push(' ');
-        joined.push_str(part);
-        if let Some((name, arg)) = collapsed_tool(&joined) {
-            return Some((name, arg, end + 1));
-        }
-    }
-    None
-}
-
 fn strip_trailing_footer_after_border(lines: &[String], tail: usize) -> usize {
-    let lower = tail.saturating_sub(8);
+    let lower = tail.saturating_sub(4);
     let mut border_idx = None;
     for scan in (lower..tail).rev() {
         if is_border(&lines[scan]) {
