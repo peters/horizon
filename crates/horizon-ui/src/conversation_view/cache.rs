@@ -527,7 +527,7 @@ pub fn content_hash_bytes() -> u64 {
     CONTENT_HASH_BYTES.with(std::cell::Cell::get)
 }
 
-/// Compute a fast, deterministic 64-bit FNV-1a hash of an [`Inline`] slice.
+/// Compute a fast, deterministic 64-bit hash of an [`Inline`] slice.
 #[must_use]
 pub fn hash_inline_slice(tag: u8, inlines: &[Inline]) -> u64 {
     let mut h = Fnv64::new();
@@ -536,7 +536,7 @@ pub fn hash_inline_slice(tag: u8, inlines: &[Inline]) -> u64 {
     h.finish_content()
 }
 
-/// Compute a fast, deterministic 64-bit FNV-1a hash of a code block's text and tokens.
+/// Compute a fast, deterministic 64-bit hash of a code block's text and tokens.
 #[must_use]
 pub fn hash_code_content(text: &str, tokens: &[CodeToken]) -> u64 {
     let mut h = Fnv64::new();
@@ -549,7 +549,7 @@ pub fn hash_code_content(text: &str, tokens: &[CodeToken]) -> u64 {
     h.finish_content()
 }
 
-/// Compute a fast, deterministic 64-bit FNV-1a hash of a tagged string.
+/// Compute a fast, deterministic 64-bit hash of a tagged string.
 #[must_use]
 pub fn hash_tagged_str(tag: u8, value: &str) -> u64 {
     let mut h = Fnv64::new();
@@ -558,7 +558,7 @@ pub fn hash_tagged_str(tag: u8, value: &str) -> u64 {
     h.finish_content()
 }
 
-/// Compute a fast, deterministic 64-bit FNV-1a hash of a tagged `u64`.
+/// Compute a fast, deterministic 64-bit hash of a tagged `u64`.
 #[must_use]
 pub fn hash_tagged_u64(tag: u8, value: u64) -> u64 {
     let mut h = Fnv64::new();
@@ -567,7 +567,7 @@ pub fn hash_tagged_u64(tag: u8, value: u64) -> u64 {
     h.finish_content()
 }
 
-/// Compute a fast, deterministic 64-bit FNV-1a hash of a [`BlockBody`].
+/// Compute a fast, deterministic 64-bit hash of a [`BlockBody`].
 #[must_use]
 pub fn hash_block_body(body: &BlockBody) -> u64 {
     let mut hasher = Fnv64::new();

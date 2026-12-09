@@ -282,30 +282,6 @@ pub fn clamp_zoom(zoom: f32) -> f32 {
     }
 }
 
-/// Quantize a zoom factor to a deterministic integer key (0.01 precision).
-#[allow(dead_code)]
-#[must_use]
-pub fn quantize_zoom_key(zoom: f32) -> u32 {
-    let clamped = clamp_zoom(zoom);
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    {
-        (clamped * 100.0).round() as u32
-    }
-}
-
-/// Quantize a wrap width in logical points to whole points for cache keys.
-#[allow(dead_code)]
-#[must_use]
-pub fn quantize_width_key(width: f32) -> u32 {
-    if !width.is_finite() || width <= 0.0 {
-        return 0;
-    }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    {
-        width.round().min(f32::from(u16::MAX)) as u32
-    }
-}
-
 #[must_use]
 pub fn scale_u8(base: f32, zoom: f32) -> u8 {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
