@@ -415,12 +415,17 @@ panel.
   `Idle` when only a teammate remains (idle or working, see the note in 6.2). It clears failed `Needs you` states
   when the operator looks at the panel, clears `Needs you` and `Working`
   when `PostToolUseFailure` arrives with `is_interrupt` set to `true`. With no
-  hook after `Esc`, it clears `Needs you` and `Working` only after the reader
-  saw that prompt or working line open and then the idle prompt (steps 9 and
-  12), shows `Done` when a later `Stop` arrives (step 14), and
-  keeps `Elicitation`, unrecognised prompts, never-seen prompts, quiet-screen
-  `Working` turns, and recorded `background_tasks` counts under terminal-state
-  reconciliation.
+  hook after `Esc`, it clears `Needs you` only after the reader saw that
+  question or permission prompt open and then the settled idle prompt with an
+  idle title (step 9). It clears `Working` only after the interrupt marker of
+  the program shows for the current turn and the title stops spinning, with
+  the panel focused and with `Beta` active (step 12). It keeps `Working` for
+  the full streamed prose answer while the prompt shows with no working line
+  (step 13), and for a turn with no interrupt marker (step 14). It shows
+  `Done` when a later `Stop` arrives (step 15). It keeps `Elicitation`,
+  unrecognised prompts, and prompts that the reader did not see open in
+  `Needs you` (steps 10 and 11), and keeps recorded `background_tasks` counts
+  under terminal-state reconciliation.
 - 6.3 derives `Working`, `Needs you`, and `Done` from `Codex` state titles
   without label jitter.
 - 6.4 jumps to `Needs you` before `Done`, cycles across panels that wait, and
