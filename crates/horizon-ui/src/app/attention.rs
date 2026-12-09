@@ -13,11 +13,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use horizon_core::agent_work::{
-    AgentBrief, PromptDetail, ReconciledPanelSession, TITLE_SETTLE_MILLIS, ThreadGitFacts, TurnLedger,
+    AgentBrief, PanelGitFacts, PromptDetail, ReconciledPanelSession, TITLE_SETTLE_MILLIS, TurnLedger,
     WatchedAgentPanel, WatchedPanelGitTarget, title_reports_state, title_state, watched_panel_git_targets,
 };
-use horizon_core::thread_list::ExternalClaudeSession;
-use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, PanelKind, SidebarView, current_unix_millis};
+use horizon_core::{Attention, AttentionBoard, AttentionTarget, PanelId, PanelKind, current_unix_millis};
 
 use crate::theme;
 
@@ -53,11 +52,9 @@ pub(in crate::app) struct AttentionState {
     generation: u64,
     watched_panels: Vec<WatchedAgentPanel>,
     git_targets: Vec<WatchedPanelGitTarget>,
-    git_facts: HashMap<String, ThreadGitFacts>,
+    git_facts: HashMap<String, PanelGitFacts>,
     briefs: HashMap<String, AgentBrief>,
     prompt_details: HashMap<String, PromptDetail>,
-    external_claude_sessions: Vec<ExternalClaudeSession>,
-    watch_external: bool,
     pending_restarts: HashSet<PanelId>,
     rebound_restarts: HashSet<PanelId>,
     indicator_checked_at: Option<Instant>,
@@ -93,8 +90,6 @@ impl AttentionState {
         self.git_facts.clear();
         self.briefs.clear();
         self.prompt_details.clear();
-        self.external_claude_sessions.clear();
-        self.watch_external = false;
         self.pending_restarts.clear();
         self.rebound_restarts.clear();
         self.indicator_checked_at = None;
@@ -177,7 +172,7 @@ impl AttentionState {
     }
 
     /// Cached worker-resolved Git branch and pull request for `panel`.
-    pub(in crate::app) fn git_facts(&self, panel: &str) -> Option<&ThreadGitFacts> {
+    pub(in crate::app) fn git_facts(&self, panel: &str) -> Option<&PanelGitFacts> {
         self.git_facts.get(panel)
     }
 
@@ -207,17 +202,6 @@ impl AttentionState {
         } else {
             self.prompt_details.insert(panel.to_owned(), detail);
         }
-    }
-
-    /// Cached live Claude Code sessions running outside Horizon.
-    pub(in crate::app) fn external_claude_sessions(&self) -> &[ExternalClaudeSession] {
-        &self.external_claude_sessions
-    }
-
-    #[cfg(test)]
-    pub(in crate::app) fn set_external_claude_sessions_for_test(&mut self, sessions: Vec<ExternalClaudeSession>) {
-        self.external_claude_sessions = sessions;
-        self.count_change();
     }
 
     #[cfg(test)]
@@ -388,16 +372,11 @@ impl HorizonApp {
     fn sync_attention_worker_targets(&mut self, ctx: &egui::Context) {
         let panels = self.board.watched_agent_panels();
         let git_targets = watched_panel_git_targets(&self.board);
-        let watch_external = self.sidebar_visible && self.template_config.features.sidebar_view == SidebarView::Threads;
-        if panels == self.attention.watched_panels
-            && git_targets == self.attention.git_targets
-            && watch_external == self.attention.watch_external
-        {
+        if panels == self.attention.watched_panels && git_targets == self.attention.git_targets {
             return;
         }
         self.attention.watched_panels.clone_from(&panels);
         self.attention.git_targets.clone_from(&git_targets);
-        self.attention.watch_external = watch_external;
         let mut cleared = false;
         if git_targets.is_empty()
             && (!self.attention.git_facts.is_empty()
@@ -409,10 +388,6 @@ impl HorizonApp {
             self.attention.prompt_details.clear();
             cleared = true;
         }
-        if !watch_external && !self.attention.external_claude_sessions.is_empty() {
-            self.attention.external_claude_sessions.clear();
-            cleared = true;
-        }
         if cleared {
             self.attention.count_change();
             ctx.request_repaint();
@@ -420,14 +395,8 @@ impl HorizonApp {
         let Some(worker) = &self.attention.worker else {
             return;
         };
-        let has_targets = !panels.is_empty() || !git_targets.is_empty() || watch_external;
-        if worker.watch(
-            self.attention.generation,
-            panels,
-            git_targets,
-            watch_external,
-            ctx.clone(),
-        ) {
+        let has_targets = !panels.is_empty() || !git_targets.is_empty();
+        if worker.watch(self.attention.generation, panels, git_targets, ctx.clone()) {
             self.attention.in_flight = has_targets;
         }
     }
@@ -460,7 +429,6 @@ impl HorizonApp {
                             result.entries,
                             result.sessions,
                             result.foreign_claude_sessions,
-                            result.external_claude_sessions,
                             result.git_facts,
                             result.briefs,
                             result.prompt_details,
@@ -476,16 +444,7 @@ impl HorizonApp {
                 }
             }
         }
-        if let Some((
-            read,
-            sessions,
-            foreign_claude_sessions,
-            external_claude_sessions,
-            git_facts,
-            briefs,
-            prompt_details,
-        )) = latest
-        {
+        if let Some((read, sessions, foreign_claude_sessions, git_facts, briefs, prompt_details)) = latest {
             if self
                 .board
                 .apply_polled_agent_sessions(&sessions, &foreign_claude_sessions)
@@ -504,12 +463,8 @@ impl HorizonApp {
             if prompt_details_changed {
                 self.attention.prompt_details = prompt_details;
             }
-            let external_changed = self.attention.external_claude_sessions != external_claude_sessions;
-            if external_changed {
-                self.attention.external_claude_sessions = external_claude_sessions;
-            }
             let attention_changed = self.apply_attention_values(read, ctx);
-            if (facts_changed || external_changed) && !attention_changed {
+            if facts_changed && !attention_changed {
                 self.attention.count_change();
                 ctx.request_repaint();
             } else if (briefs_changed || prompt_details_changed) && !attention_changed {

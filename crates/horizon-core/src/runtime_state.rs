@@ -90,8 +90,6 @@ pub struct RuntimeState {
     pub detached_workspaces: Vec<DetachedWorkspaceState>,
     pub workspaces: Vec<WorkspaceState>,
     pub cloud_groups: cloud_groups::CloudGroupsState,
-    #[serde(default, skip_serializing_if = "crate::thread_list::ThreadMarks::is_empty")]
-    pub thread_marks: crate::thread_list::ThreadMarks,
     /// Browser config injected by the app before restore. Core-only board
     /// snapshots store a default placeholder because a [`Board`] does not
     /// own the config that created it.
@@ -129,7 +127,6 @@ impl RuntimeState {
             detached_workspaces: Vec::new(),
             workspaces,
             cloud_groups: cloud_groups::CloudGroupsState::default(),
-            thread_marks: crate::thread_list::ThreadMarks::default(),
             browser: config.browser.clone(),
         }
     }
@@ -388,7 +385,6 @@ impl RuntimeState {
             detached_workspaces,
             workspaces,
             cloud_groups: board.cloud_groups.clone(),
-            thread_marks: board.thread_marks.pruned_for_panels(&board.panels),
             // Save-path placeholder: the app refreshes this field with the
             // current config before any restore uses it.
             browser: crate::browser::BrowserConfig::default(),
@@ -468,7 +464,6 @@ impl Default for RuntimeState {
             detached_workspaces: Vec::new(),
             workspaces: Vec::new(),
             cloud_groups: cloud_groups::CloudGroupsState::default(),
-            thread_marks: crate::thread_list::ThreadMarks::default(),
             browser: crate::browser::BrowserConfig::default(),
         }
     }

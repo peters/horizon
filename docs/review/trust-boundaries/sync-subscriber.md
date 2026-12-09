@@ -552,7 +552,7 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   live mirror panels on the same `node_id` and never link across nodes or to
   local panels. The link tool of the panel head focuses and reveals only live linked
   mirrors and performs no work when no ownership link exists. The cached
-  attention state displays in the **Threads** sidebar (`SYNC-41`), sidebar
+  attention state displays in the Workspaces sidebar (`SYNC-41`), sidebar
   badges, and panel titlebar/border overlays (`SYNC-42`), filtered by
   `BoardViewMode` so mirrors on hidden boards do not leak across views; detached
   mirror windows also reap closed mirror

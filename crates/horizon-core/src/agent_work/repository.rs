@@ -29,10 +29,10 @@ pub struct RawSessionGitFacts {
     pub model_in_use: Option<AgentModelInUse>,
 }
 
-/// Sanitized Git branch and pull-request label (`PR #<n>`) for a thread row,
+/// Sanitized Git branch and pull-request label (`PR #<n>`) for an agent panel,
 /// and the model of the agent's last request when its transcript names one.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ThreadGitFacts {
+pub struct PanelGitFacts {
     pub branch: Option<String>,
     pub pull_request: Option<String>,
     pub model_in_use: Option<AgentModelInUse>,
@@ -137,11 +137,11 @@ pub fn read_folder_branch(cwd: &Path) -> Option<String> {
 /// metadata. Live folder Git HEAD wins for the branch, and a recorded pull
 /// request is suppressed when its recorded branch disagrees with the active branch.
 #[must_use]
-pub fn resolve_thread_git_facts(
+pub fn resolve_panel_git_facts(
     folder_branch: Option<&str>,
     ledger: &RawSessionGitFacts,
     session: &RawSessionGitFacts,
-) -> ThreadGitFacts {
+) -> PanelGitFacts {
     let branch = folder_branch
         .and_then(clean_branch_name)
         .or_else(|| ledger.branch.as_deref().and_then(clean_branch_name))
@@ -164,7 +164,7 @@ pub fn resolve_thread_git_facts(
         .and_then(accept_pr)
         .or_else(|| session.pull_request.as_ref().and_then(accept_pr))
         .and_then(format_pull_request);
-    ThreadGitFacts {
+    PanelGitFacts {
         branch,
         pull_request,
         model_in_use: session.model_in_use.clone(),
@@ -705,7 +705,7 @@ mod tests {
     }
 
     #[test]
-    fn resolve_thread_git_facts_sanitizes_inputs_and_drops_stale_branch_prs() {
+    fn resolve_panel_git_facts_sanitizes_inputs_and_drops_stale_branch_prs() {
         assert_eq!(clean_branch_name("refs/heads/feat/pr-row"), Some("feat/pr-row".into()));
         assert_eq!(clean_branch_name("HEAD"), None);
         assert_eq!(clean_branch_name("bad\nbranch"), None);
@@ -743,7 +743,7 @@ mod tests {
             ("feat/new", Some("PR #199")),
             ("main", None),
         ] {
-            let resolved = resolve_thread_git_facts(Some(active), &ledger, &session);
+            let resolved = resolve_panel_git_facts(Some(active), &ledger, &session);
             assert_eq!(
                 (resolved.branch.as_deref(), resolved.pull_request.as_deref()),
                 (Some(active), expected_pr)

@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/folder_id.rs,crates/horizon-core/src/session_pickup.rs,crates/horizon-core/src/session_pickup/**,crates/horizon-core/src/thread_list.rs,crates/horizon-core/src/thread_list/**,crates/horizon-core/src/runtime_state/agent_sessions.rs,crates/horizon-core/src/runtime_state/agent_sessions/codex.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-ui/src/app/session_pickup.rs,crates/horizon-ui/src/app/session_pickup/**,crates/horizon-ui/src/app/sidebar/threads.rs,crates/horizon-ui/src/app/sidebar/threads/**,crates/horizon-ui/src/app/welcome.rs,crates/horizon-ui/src/app/welcome/pickup.rs"
+applyTo: "crates/horizon-core/src/folder_id.rs,crates/horizon-core/src/session_pickup.rs,crates/horizon-core/src/session_pickup/**,crates/horizon-core/src/runtime_state/agent_sessions.rs,crates/horizon-core/src/runtime_state/agent_sessions/codex.rs,crates/horizon-core/src/runtime_state/claude_live_sessions.rs,crates/horizon-ui/src/app/session_pickup.rs,crates/horizon-ui/src/app/session_pickup/**,crates/horizon-ui/src/app/welcome.rs,crates/horizon-ui/src/app/welcome/pickup.rs"
 ---
 
 # Agent session pickup boundary
@@ -7,9 +7,8 @@ applyTo: "crates/horizon-core/src/folder_id.rs,crates/horizon-core/src/session_p
 Read `docs/session-recovery.md` for how an agent panel binds to one session ID.
 
 This boundary covers the **Recent agent sessions** window of the toolbar Menu,
-the **Pick up where you left off** section of the first start page, the
-**NOT OPEN** rows of the sidebar **Threads** view, and the rows that
-`crates/horizon-core/src/session_pickup.rs` builds from local agent session
+the **Pick up where you left off** section of the first start page, and the rows
+that `crates/horizon-core/src/session_pickup.rs` builds from local agent session
 stores.
 
 ## What is untrusted
@@ -76,11 +75,6 @@ inputs cover:
      incremental `Read::take` scans (`MAX_JSONL_SCAN_BYTES` is `16_777_216`
      bytes per poll, `MAX_JSONL_LINE_BYTES` is `65_536` bytes per line), cached
      by file modification stamps and byte offsets.
-   - `ThreadMarks` in `crates/horizon-core/src/thread_list/marks.rs` stores at
-     most `MAX_THREAD_MARKS` (`256`) pinned and resolved entries in
-     `RuntimeState`, validates agent kinds and 1–128-byte graphic session or
-     alphanumeric panel IDs on decode, skips unknown entries, and prunes closed
-     unbound panel keys on save and restore.
    - Non-interactive sidechain and child transcripts (`!session.interactive`)
      and sessions with a pending deletion (`saved_session_deletion_pending`)
      are excluded in `load_sessions_of_home`.

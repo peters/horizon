@@ -151,23 +151,15 @@ Remote Hosts overlay adds and removes machines and that the sidebar
 
 2. Click **Place active workspace here**.
 
-   Result: The active workspace row in the sidebar shows `gpu-box`.
+   Result: The active workspace row in the sidebar shows `gpu-box`, and the pinned **MACHINES** section stays at the bottom of the sidebar.
 
-3. Click **Threads** in the sidebar view switch.
-
-   Result: The pinned **MACHINES** section stays at the bottom of the sidebar.
-
-4. Click the **MACHINES** header row to fold the section.
+3. Click the **MACHINES** header row to fold the section.
 
    Result: The section folds to the header row and hides `gpu-box`.
 
-5. Click the **MACHINES** header row again.
+4. Click the **MACHINES** header row again.
 
    Result: The section opens and shows `gpu-box`.
-
-6. Click **Workspaces** in the sidebar view switch.
-
-   Result: The sidebar shows workspaces above the pinned **MACHINES** section.
 
 ### 6.5 REMOVE — Remove `gpu-box` live through `machine` MCP
 
@@ -194,7 +186,7 @@ Remote Hosts overlay adds and removes machines and that the sidebar
 - 6.3 adds `dev-box` through **Pin to Machines** with live watched `tmux`
   session `dev_1` and removes it through **Remove from Machines**.
 - 6.4 shows all five menu actions, places the active workspace on `gpu-box`,
-  keeps **MACHINES** pinned in **Threads** view, and folds and opens the
+  keeps **MACHINES** pinned at the bottom of the sidebar, and folds and opens the
   section from its header row.
 - 6.5 removes `gpu-box` live from both the sidebar and `<home>/machines.json`.
 

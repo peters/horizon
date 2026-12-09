@@ -90,7 +90,7 @@ pub(in crate::app) struct WorkspaceOrderState {
 }
 
 impl WorkspaceOrderState {
-    pub(super) fn groups(&self) -> &[WorkspaceActivityBucket] {
+    pub(in crate::app) fn groups(&self) -> &[WorkspaceActivityBucket] {
         &self.cache.groups
     }
 
@@ -132,11 +132,7 @@ impl HorizonApp {
             let folder_activity = if key.order == SidebarWorkspaceOrder::ByLastActivity {
                 let workspace_folders =
                     workspace_folders_from_board(&self.board, self.session_pickup.resolved_workspaces());
-                folder_activity_by_workspace(
-                    self.session_pickup.list(),
-                    self.attention.external_claude_sessions(),
-                    &workspace_folders,
-                )
+                folder_activity_by_workspace(self.session_pickup.list(), &workspace_folders)
             } else {
                 HashMap::new()
             };
