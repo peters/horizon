@@ -10,8 +10,8 @@ use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine};
 use crate::reader::layout::collapsed_tool;
 
 use super::{
-    all_visible_runs_match, is_block_drawing_char, is_muted_fg, leading_spaces, marker_opens_prose, run_at_byte,
-    starts_with_col0_claude_marker, starts_with_list_or_box,
+    all_visible_runs_match, is_block_drawing_char, is_claude_accent_fg, is_muted_fg, leading_spaces,
+    marker_opens_prose, run_at_byte, starts_with_col0_claude_marker, starts_with_list_or_box,
 };
 
 /// Label emitted for a `/clear` session boundary divider.
@@ -851,30 +851,19 @@ fn strip_orphaned_local_command_results(
     cleared_seams
 }
 
-/// Return `true` when `color` is a non-muted chromatic accent foreground color
-/// (recorded on Claude Code local command values as `RGB(177, 185, 249)`).
-/// Rejects `DefaultForeground`, muted greys (e.g. `RGB(153, 153, 153)`), and
-/// near-achromatic greys/white/black.
-fn is_claude_accent_fg(color: TerminalColor) -> bool {
-    match color {
-        TerminalColor::Rgb(r, g, b) => {
-            let max = r.max(g).max(b);
-            let min = r.min(g).min(b);
-            max.saturating_sub(min) >= 20
-        }
-        TerminalColor::DefaultForeground | TerminalColor::DefaultBackground | TerminalColor::Ansi(_) => false,
-    }
-}
-
 /// Positively match the full recorded Claude Code style signature for a local
-/// command model/effort confirmation row:
+/// command model/effort confirmation row across color depths (truecolor,
+/// 256-color, and 16-color):
 /// - `terminal_line.has_ansi()` is true (plain recordings never match)
 /// - exact `"  ⎿ \u{00A0}"` prefix (2 leading spaces, `⎿`, space, NBSP)
-/// - `⎿` at byte 2 has muted foreground (`RGB(153,153,153)`), default bg, no bold/italic
+/// - `⎿` at byte 2 has muted foreground (`RGB(153,153,153)`, `Ansi(246)` /
+///   `240..=250`, or `Ansi(8)` / `DIM`), default bg, no bold/italic
 /// - prefix (`Set model to `, `Kept model as `, `Set effort level to `) has every
 ///   visible run in `DefaultForeground`, default bg, empty attributes
 /// - value immediately after prefix starts with a chromatic non-muted accent
-///   foreground (`RGB(177,185,249)`), default bg, empty attributes
+///   foreground (`RGB(177,185,249)`, non-grey 256-color cube index such as
+///   `Ansi(153)`, or chromatic 16-color index `1..=6 | 9..=14`), default bg,
+///   empty attributes
 /// - all remaining visible runs use either `DefaultForeground` or accent
 ///   foreground, default bg, and empty attributes.
 fn is_proved_local_command_result(plain: &str, terminal_line: &TerminalLine) -> bool {

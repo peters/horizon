@@ -1526,3 +1526,298 @@ fn negative_person_sending_same_message_twice_with_model_change_or_seam_between_
         "plain unstyled recording must not strip local command echoes or delete repeated turns"
     );
 }
+
+struct ColorDepthModelCase {
+    label: &'static str,
+    person_hi: &'static str,
+    person_next: &'static str,
+    bare_model_echo: &'static str,
+    arg_model_echo: &'static str,
+    set_model_result: &'static str,
+    kept_model_result: &'static str,
+    effort_result: &'static str,
+}
+
+const COLOR_DEPTH_MODEL_CASES: &[ColorDepthModelCase] = &[
+    ColorDepthModelCase {
+        label: "truecolor (RGB 55/153/177,185,249)",
+        person_hi: "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255mhi\x1b[39m",
+        person_next: "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255mnext\x1b[39m",
+        bare_model_echo: "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m",
+        arg_model_echo: "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model haiku\x1b[39m",
+        set_model_result: "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mHaiku 5.5\x1b[39m",
+        kept_model_result: "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mKept model as \x1b[38;2;177;185;249mHaiku 5.5\x1b[39m",
+        effort_result: "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet effort level to \x1b[38;2;177;185;249mhigh\x1b[39m",
+    },
+    ColorDepthModelCase {
+        // Exact palette recorded in tests/fixtures/terminal/c20-claude-layout.txt:
+        // prompt band 48;5;237, muted text 38;5;246, accent 38;5;153.
+        label: "256-color (c20 palette: bg=237, muted=246, accent=153)",
+        person_hi: "\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231mhi\x1b[39m\x1b[49m",
+        person_next: "\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231mnext\x1b[39m\x1b[49m",
+        bare_model_echo: "\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231m/model\x1b[39m\x1b[49m",
+        arg_model_echo: "\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231m/model haiku\x1b[39m\x1b[49m",
+        set_model_result: "\x1b[38;5;246m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;5;153mHaiku 5.5\x1b[39m",
+        kept_model_result: "\x1b[38;5;246m  ⎿ \u{00A0}\x1b[39mKept model as \x1b[38;5;153mHaiku 5.5\x1b[39m",
+        effort_result: "\x1b[38;5;246m  ⎿ \u{00A0}\x1b[39mSet effort level to \x1b[38;5;153mhigh\x1b[39m",
+    },
+    ColorDepthModelCase {
+        // 16-color palette: prompt band bg=100 (Ansi 8), muted fg=90 (Ansi 8),
+        // chromatic accent fg=94 (bright blue, Ansi 12) / fg=36 (cyan, Ansi 6).
+        label: "16-color (bg=100, muted=90, accent=94/36)",
+        person_hi: "\x1b[90;100m❯ \x1b[39mhi\x1b[49m",
+        person_next: "\x1b[90;100m❯ \x1b[39mnext\x1b[49m",
+        bare_model_echo: "\x1b[90;100m❯ \x1b[39m/model\x1b[49m",
+        arg_model_echo: "\x1b[90;100m❯ \x1b[39m/model haiku\x1b[49m",
+        set_model_result: "\x1b[90m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[94mHaiku 5.5\x1b[39m",
+        kept_model_result: "\x1b[90m  ⎿ \u{00A0}\x1b[39mKept model as \x1b[36mHaiku 5.5\x1b[39m",
+        effort_result: "\x1b[90m  ⎿ \u{00A0}\x1b[39mSet effort level to \x1b[94mhigh\x1b[39m",
+    },
+];
+
+#[test]
+fn local_command_model_switch_hides_echo_and_result_across_color_depths() {
+    for case in COLOR_DEPTH_MODEL_CASES {
+        // 1. Bare `/model` + `Set model to <accent>Haiku 5.5`
+        let (_, doc_bare) = build_claude(&[
+            case.person_hi,
+            "● hello",
+            case.bare_model_echo,
+            case.set_model_result,
+            case.person_next,
+            "● done",
+        ]);
+        assert_eq!(
+            person_prompts(&doc_bare),
+            vec!["hi", "next"],
+            "{}: bare /model echo must be hidden, not shown as a fake person turn",
+            case.label
+        );
+        assert!(
+            agent_texts(&doc_bare).iter().all(|text| !text.contains("Set model to")),
+            "{}: Set model to result row must be hidden, got {:?}",
+            case.label,
+            agent_texts(&doc_bare)
+        );
+
+        // 2. `/model haiku` + `Set model to <accent>Haiku 5.5`
+        let (_, doc_arg) = build_claude(&[
+            case.person_hi,
+            "● hello",
+            case.arg_model_echo,
+            case.set_model_result,
+            case.person_next,
+            "● done",
+        ]);
+        assert_eq!(
+            person_prompts(&doc_arg),
+            vec!["hi", "next"],
+            "{}: arg /model",
+            case.label
+        );
+        assert!(
+            agent_texts(&doc_arg).iter().all(|text| !text.contains("Set model to")),
+            "{}: arg /model result row must be hidden, got {:?}",
+            case.label,
+            agent_texts(&doc_arg)
+        );
+
+        // 3. Bare `/model` + `Kept model as <accent>Haiku 5.5` and `Set effort level to <accent>high`
+        let (_, doc_other) = build_claude(&[
+            case.person_hi,
+            "● hello",
+            case.bare_model_echo,
+            case.kept_model_result,
+            case.bare_model_echo,
+            case.effort_result,
+            case.person_next,
+            "● done",
+        ]);
+        assert_eq!(
+            person_prompts(&doc_other),
+            vec!["hi", "next"],
+            "{}: Kept model / Set effort echoes must be hidden",
+            case.label
+        );
+        assert!(
+            agent_texts(&doc_other)
+                .iter()
+                .all(|text| !text.contains("Kept model as") && !text.contains("Set effort level to")),
+            "{}: Kept model / Set effort result rows must be hidden, got {:?}",
+            case.label,
+            agent_texts(&doc_other)
+        );
+    }
+}
+
+#[test]
+fn negative_non_accent_colors_rejected_for_local_command_result_across_color_depths() {
+    let prompt_256 = "\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231m/model\x1b[39m\x1b[49m";
+    let hook_256 = "\x1b[38;5;246m  ⎿ \u{00A0}\x1b[39mSet model to ";
+
+    let mut rejected_sgrs: Vec<(String, String)> = vec![
+        ("DefaultForeground".to_string(), "\x1b[39m".to_string()),
+        (
+            "truecolor muted RGB(153,153,153)".to_string(),
+            "\x1b[38;2;153;153;153m".to_string(),
+        ),
+        (
+            "truecolor near-grey RGB(180,185,180)".to_string(),
+            "\x1b[38;2;180;185;180m".to_string(),
+        ),
+        ("16-color black (30 / Ansi 0)".to_string(), "\x1b[30m".to_string()),
+        ("16-color white (37 / Ansi 7)".to_string(), "\x1b[37m".to_string()),
+        ("16-color muted grey (90 / Ansi 8)".to_string(), "\x1b[90m".to_string()),
+        (
+            "16-color bright white (97 / Ansi 15)".to_string(),
+            "\x1b[97m".to_string(),
+        ),
+        (
+            "DIM + 256-color accent (2;38;5;153)".to_string(),
+            "\x1b[2;38;5;153m".to_string(),
+        ),
+    ];
+    // Every grey cube entry: 16, 59, 102, 145, 188, 231.
+    for grey_cube in [16u8, 59, 102, 145, 188, 231] {
+        rejected_sgrs.push((
+            format!("256-color grey cube {grey_cube}"),
+            format!("\x1b[38;5;{grey_cube}m"),
+        ));
+    }
+    // Every greyscale ramp entry: 232..=255 (including recorded muted 246 and rule 244).
+    for grey_ramp in 232u8..=255 {
+        rejected_sgrs.push((
+            format!("256-color greyscale ramp {grey_ramp}"),
+            format!("\x1b[38;5;{grey_ramp}m"),
+        ));
+    }
+
+    for (label, sgr) in &rejected_sgrs {
+        let result_row = format!("{hook_256}{sgr}Haiku 5.5\x1b[0m");
+        let (_, doc) = build_claude(&[
+            "\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231mhi\x1b[39m\x1b[49m",
+            "● hello",
+            prompt_256,
+            &result_row,
+            "\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231mnext\x1b[39m\x1b[49m",
+            "● done",
+        ]);
+        assert_eq!(
+            person_prompts(&doc),
+            vec!["hi", "/model", "next"],
+            "{label}: non-accent value color must be rejected so bare /model is NOT stripped"
+        );
+    }
+}
+
+struct DepthNegativeCase {
+    label: &'static str,
+    person_prompt: &'static str,
+    muted_tool_row: &'static str,
+    forged_accent_tool_row: &'static str,
+    orphaned_proved_result: &'static str,
+}
+
+const DEPTH_NEGATIVE_CASES: &[DepthNegativeCase] = &[
+    DepthNegativeCase {
+        label: "truecolor",
+        person_prompt: "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255mrun script\x1b[39m",
+        muted_tool_row: "\x1b[38;2;153;153;153m  ⎿ \u{00A0}Set model to Haiku 5.5\x1b[39m",
+        forged_accent_tool_row: "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mHaiku 5.5\x1b[39m",
+        orphaned_proved_result: "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mHaiku 5.5\x1b[39m",
+    },
+    DepthNegativeCase {
+        label: "256-color",
+        person_prompt: "\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231mrun script\x1b[39m\x1b[49m",
+        muted_tool_row: "\x1b[38;5;246m  ⎿ \u{00A0}Set model to Haiku 5.5\x1b[39m",
+        forged_accent_tool_row: "\x1b[38;5;246m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;5;153mHaiku 5.5\x1b[39m",
+        orphaned_proved_result: "\x1b[38;5;246m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;5;153mHaiku 5.5\x1b[39m",
+    },
+    DepthNegativeCase {
+        label: "16-color",
+        person_prompt: "\x1b[90;100m❯ \x1b[39mrun script\x1b[49m",
+        muted_tool_row: "\x1b[90m  ⎿ \u{00A0}Set model to Haiku 5.5\x1b[39m",
+        forged_accent_tool_row: "\x1b[90m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[94mHaiku 5.5\x1b[39m",
+        orphaned_proved_result: "\x1b[90m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[94mHaiku 5.5\x1b[39m",
+    },
+];
+
+#[test]
+fn negative_tool_output_and_forged_accent_per_color_depth_and_plain() {
+    for case in DEPTH_NEGATIVE_CASES {
+        for (variant, tool_row) in [
+            ("muted grey tool output", case.muted_tool_row),
+            ("forged accent under tool header", case.forged_accent_tool_row),
+        ] {
+            let (_, doc) = build_claude(&[
+                case.person_prompt,
+                "● Bash(./set-model.sh)",
+                tool_row,
+                "● Done.",
+                "✻ Worked for 1s · done 1:10 AM",
+                case.person_prompt,
+                "● Bash(./set-model.sh)",
+                tool_row,
+                "● Done.",
+                "✻ Worked for 1s · done 1:10 AM",
+            ]);
+            assert_eq!(
+                person_prompts(&doc),
+                vec!["run script", "run script"],
+                "{} / {variant}: must keep both repeated person turns",
+                case.label
+            );
+            let matching_previews = doc
+                .blocks
+                .iter()
+                .filter_map(|b| match &b.body {
+                    BlockBody::ToolRun(calls) => Some(calls),
+                    _ => None,
+                })
+                .flatten()
+                .flat_map(|c| c.preview.iter())
+                .filter(|line| line.contains("Set model to Haiku 5.5"))
+                .count();
+            assert_eq!(
+                matching_previews, 2,
+                "{} / {variant}: tool output must stay visible in both turns",
+                case.label
+            );
+        }
+
+        // Even an orphaned proved result of that depth between two repeated turns
+        // (setting a redraw seam) must never delete a person turn on its own.
+        let (_, doc_seam) = build_claude(&[
+            case.person_prompt,
+            "● Done.",
+            "✻ Worked for 1s · done 1:10 AM",
+            case.orphaned_proved_result,
+            case.person_prompt,
+            "● Done.",
+            "✻ Worked for 1s · done 1:10 AM",
+        ]);
+        assert_eq!(
+            person_prompts(&doc_seam),
+            vec!["run script", "run script"],
+            "{}: redraw seam alone must never delete a person turn",
+            case.label
+        );
+    }
+
+    // Plain (unstyled) recording: neither tool output nor bare `/model` + result is stripped.
+    let (_, doc_plain) = build_claude(&[
+        "❯ run script",
+        "● Bash(./set-model.sh)",
+        "  ⎿ \u{00A0}Set model to Haiku 5.5",
+        "● Done.",
+        "❯ /model",
+        "  ⎿ \u{00A0}Set model to Haiku 5.5",
+        "❯ run script",
+        "● Done.",
+    ]);
+    assert_eq!(
+        person_prompts(&doc_plain),
+        vec!["run script", "/model", "run script"],
+        "plain unstyled recording must never fire local command stripping or turn deletion"
+    );
+}
