@@ -27,6 +27,8 @@ const MAX_PENDING_CHECKS: usize = 8;
 pub(crate) enum PastedTextKind {
     TerminalEventPaste,
     PrimarySelection,
+    /// Native paste text exists on Linux only; tests use it on every platform.
+    #[cfg(any(target_os = "linux", test))]
     NativeText,
 }
 

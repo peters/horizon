@@ -284,6 +284,7 @@ impl HorizonApp {
     /// Writes pasted text into `panel_id` using the exact semantics of `kind`.
     pub(in crate::app) fn paste_text_with_kind(&mut self, panel_id: PanelId, kind: PastedTextKind, text: &str) -> bool {
         match kind {
+            #[cfg(any(target_os = "linux", test))]
             PastedTextKind::NativeText => self.paste_native_text_into_terminal(panel_id, text, false),
             PastedTextKind::PrimarySelection => {
                 if self.sync.is_mirror_input_blocked(panel_id) {
