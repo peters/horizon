@@ -13,16 +13,17 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves that the `repo-clone-v1` wire contract accepts only
-valid messages. Later changes add the hub relay, the home clone service, the
-away client and the picker. Each of them adds its tasks to this procedure.
+valid messages and that the hub relays them with its limits. Later changes add
+the home clone service, the away client, and the picker. Each of them adds its
+tasks to this procedure.
 
 ## 2. Applicability
 
-- Candidate: any build that changes the `repo-clone-v1` wire types or their
-  validation.
+- Candidate: any build that changes the `repo-clone-v1` wire types, their
+  validation, or the hub relay.
 - Platforms: Linux and macOS, automated checks only.
-- This procedure does not test: a clone on a home. No peer declares
-  `repo-clone-v1` at this time.
+- This procedure does not test: a clone on a home. No home service or away
+  client runs `repo-clone-v1` at this time.
 
 ## 3. Safety
 
@@ -64,9 +65,24 @@ devices or files outside the build directory.
    Result: The test passes. The wire limits are not smaller than the limits
    of the clone engine.
 
+### 6.2 REPO-CLONE-02: Hub relay checks
+
+1. Run the hub relay unit and integration tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-hub repo_clone
+   ```
+
+   Result: All 10 tests pass. They prove capability declaration, relay ID
+   rewrite, direction and role checks, capability and offline home refusals,
+   search and probe replacement and timeouts, per-device rate limits,
+   per-device and per-home clone limits, progress drop with terminal delivery
+   under backpressure, away disconnect, owner-only cancel, device revoke, home
+   disconnect, and zero SQLite writes.
+
 ## 7. Pass criteria
 
-- `REPO-CLONE-01` passes with zero warnings.
+- `REPO-CLONE-01` and `REPO-CLONE-02` pass with zero warnings.
 
 ## 8. Cleanup
 

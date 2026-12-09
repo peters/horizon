@@ -788,6 +788,7 @@ mod tests {
             device_key_frames: HashMap::new(),
             panel_files: PanelFileRelayState::default(),
             folder_lists: FolderListRelayState::default(),
+            repo_clones: crate::repo_clone::RepoCloneRelayState::default(),
             network_share: NetworkShareState::default(),
             conversations: ConversationRelayState::default(),
         };

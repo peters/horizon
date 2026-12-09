@@ -23,7 +23,7 @@ in `docs/architecture/repo-clone.md` and the sync contract row is in
   `RepoCloneProbeReply`, and `RepoCloneEvent`), including `error_detail`, which
   is untrusted display text only.
 
-## What this lane implements (wire validation)
+## What this lane implements (wire validation and hub relay)
 
 - **Capability and envelope bounds.** `CAPABILITY_REPO_CLONE_V1`
   (`"repo-clone-v1"`) declares support for `RepoSearchRequest` (field `100`),
@@ -58,23 +58,64 @@ in `docs/architecture/repo-clone.md` and the sync contract row is in
   `state` is `Failed` and `error` is `Other`, requires `destination_state` only
   when `refusal` is `Destination`, and forbids unused fields for each state.
 
-## What later lanes implement (hub, home, and away)
+## What later lanes implement (home and away)
 
-- **Full access role only.** The hub relays `repo-clone-v1` requests only for a
-  connected away device with `DeviceRole::Full` and refuses
-  `DeviceRole::ViewAndApprove` devices and node sessions.
 - **No shell execution and rebuilt URLs.** The home parses `source` with
   `horizon_core::repo_clone::parse_clone_source` and passes rebuilt targets as
   separate arguments to `git` or `gh`, never to a shell.
 - **Destination safety.** The home checks every destination with
   `horizon_core::repo_clone::check_destination` and removes a partial folder
   only when that clone job created it.
-- **Concurrency and disconnect behavior.** The hub allows at most one active
-  clone per away device, and the home allows at most two clones at one time. A
-  clone continues on the home if the away device disconnects, and the home
-  creates the workspace when the clone ends.
+- **Home concurrency and completion.** The home runs at most two clones at one
+  time, continues a clone if the away device disconnects, and creates the
+  workspace when the clone ends.
 - **No credentials on the wire.** The home uses its own `gh` and `git`
   credentials; no token or password crosses the wire.
+
+## Hub relay (`crates/horizon-hub/src/repo_clone/mod.rs`, `outbound.rs`)
+
+- **Capability and direction.** The hub declares `CAPABILITY_REPO_CLONE_V1`
+  (`"repo-clone-v1"`) in `Welcome.capabilities`. `RepoSearchRequest`,
+  `RepoCloneProbeRequest`, `RepoCloneStart`, and `RepoCloneCancel` come only
+  from an away device session; `RepoSearchReply`, `RepoCloneProbeReply`, and
+  `RepoCloneEvent` come only from the home node that owns `node_id`. Wrong
+  direction or a foreign `node_id` closes the session with fatal
+  `policy_violation`.
+- **Full access role and capability gating.** Only an away device with
+  `DeviceRole::Full` can send repository clone requests. Another role receives
+  a typed `ROLE_DENIED` reply or `REFUSED` (`ROLE_DENIED`) event and nothing
+  reaches the home. If either the away device or the target home node lacks
+  `repo-clone-v1`, or if the target home is unknown or offline, the away device
+  receives `UNAVAILABLE` and nothing reaches the home.
+- **Relay ID isolation.** The hub replaces each away `request_id` with a unique
+  hub relay ID toward the home and restores the original `request_id` toward
+  the away device. `RepoCloneCancel` forwards only for a running clone owned by
+  that `device_id` with a matching `node_id` and `request_id`.
+- **Search and probe bounds.** Each device can hold at most one in-flight
+  search and one in-flight probe at a time. A newer search or probe replaces
+  the older in-flight request of the same kind, and the older request gets no
+  reply. Unanswered searches time out after `10` s
+  (`DEFAULT_REPO_SEARCH_TIMEOUT_MS`) and unanswered probes time out after `5` s
+  (`DEFAULT_REPO_CLONE_PROBE_TIMEOUT_MS`) with `UNAVAILABLE`. Per-device
+  requests share a rate window across sessions (`30` requests per `10` s by
+  default, `UNAVAILABLE` above the limit, capped at `MAX_REGISTERED_DEVICES`
+  buckets).
+- **Clone concurrency, backpressure, disconnect, revoke, and RAM-only state.**
+  The hub allows at most `1` running clone per `device_id` and `2` running
+  clones per `node_id`, refusing excess starts with `REFUSED` (`BUSY`). Clone
+  events go only to the session that started the clone. `PROGRESS` events drop
+  when the session control queue or progress buffer is full, while terminal
+  events (`DONE`, `FAILED`, `CANCELLED`, `REFUSED`) supersede queued progress
+  and stay queued for delivery. If the away device disconnects, the clone entry
+  stays active so per-device and per-home limits remain true, later events for
+  that session are dropped, and the terminal event from the home frees the
+  entry. If the away device is revoked (connected or already disconnected), the
+  hub removes the entries and sends `RepoCloneCancel` to the home (deferring if
+  the home control queue is full). If the home node disconnects, open searches
+  and probes receive `UNAVAILABLE`, and connected away sessions with running
+  clones receive `REFUSED` (`UNAVAILABLE`), because the clone may still run on
+  the home. The hub keeps all relay state in bounded RAM maps and writes zero
+  SQLite transactions.
 
 ## What the guarantees do not cover
 

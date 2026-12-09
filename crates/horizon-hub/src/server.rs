@@ -34,6 +34,10 @@ use crate::panel_file::{
     PanelFileRelayState, on_device_revoked, on_node_disconnect as on_panel_file_node_disconnect,
     sweep_expired_panel_files,
 };
+use crate::repo_clone::{
+    RepoCloneRelayState, on_device_revoked as on_repo_clone_device_revoked,
+    on_node_disconnect as on_repo_clone_node_disconnect, sweep_expired_repo_clones,
+};
 use crate::session::{SessionSlot, ensure_cursor, run_socket};
 use crate::store::{PanelHead, sql_i64};
 use crate::{HubConfig, HubDeviceStatus, HubStore, IssuedPairingCode, MAX_CONCURRENT_SESSIONS, Result, unix_now_ms};
@@ -65,6 +69,7 @@ pub(crate) struct HubState {
     pub(crate) folder_lists: FolderListRelayState,
     pub(crate) network_share: NetworkShareState,
     pub(crate) conversations: ConversationRelayState,
+    pub(crate) repo_clones: RepoCloneRelayState,
 }
 
 pub(crate) struct SharedHub {
@@ -405,6 +410,7 @@ pub fn start_hub(config: &HubConfig) -> Result<HubHandle> {
         folder_lists: FolderListRelayState::default(),
         network_share: NetworkShareState::default(),
         conversations: ConversationRelayState::default(),
+        repo_clones: RepoCloneRelayState::default(),
     }));
     let mut worker_joins = Vec::with_capacity(2);
     let (tick_hub, tick_stop, tick_cv, interval) = (
@@ -620,6 +626,7 @@ pub(crate) fn revoke_device_locked(
     let revoked = st.store.revoke_device(device_id, now_ms)?;
     if revoked {
         disconnect_device_slots(st, |id| id == device_id);
+        on_repo_clone_device_revoked(st, device_id);
         shared.refresh_online_devices(st);
         broadcast_board_summary(st);
     }
@@ -655,12 +662,14 @@ fn disconnect_device_slots(st: &mut HubState, mut is_target: impl FnMut(&str) ->
         on_folder_list_device_revoked(st, &dev_id);
         on_network_share_device_revoked(st, &dev_id);
         on_conversation_device_revoked(st, &dev_id);
+        on_repo_clone_device_revoked(st, &dev_id);
     }
     // The session cleanup later skips these nodes, because they are no longer active.
     for nid in node_ids {
         on_panel_file_node_disconnect(st, &nid);
         on_folder_list_node_disconnect(st, &nid);
         on_conversation_node_disconnect(st, &nid);
+        on_repo_clone_node_disconnect(st, &nid);
     }
 }
 
@@ -682,6 +691,9 @@ pub(crate) fn flush_and_distribute(st: &mut HubState, now_ms: u64) -> Result {
         && !revoked.is_empty()
     {
         disconnect_device_slots(st, |id| revoked.contains(id));
+        for dev_id in &revoked {
+            on_repo_clone_device_revoked(st, dev_id);
+        }
     }
     let (logs, screens, ret) = (
         std::mem::take(&mut st.staged_logs),
@@ -714,6 +726,7 @@ pub(crate) fn flush_and_distribute(st: &mut HubState, now_ms: u64) -> Result {
     let now = Instant::now();
     sweep_expired_panel_files(st, now);
     sweep_expired_folder_lists(st, now);
+    sweep_expired_repo_clones(st, now);
     sweep_expired_network_streams(st, now);
     sweep_expired_picture_relays(st, now);
     flush_all_pending_conversation_control(st);

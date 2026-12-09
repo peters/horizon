@@ -21,6 +21,7 @@ mod network_share;
 mod panel_file;
 mod probe;
 mod queue;
+mod repo_clone;
 mod self_revoke;
 mod server;
 mod session;
@@ -65,6 +66,12 @@ pub const DEFAULT_PANEL_FILE_MAX_REQUESTS_PER_WINDOW: usize = 20;
 pub const DEFAULT_FOLDER_LIST_TIMEOUT_MS: u64 = 5_000;
 pub const DEFAULT_FOLDER_LIST_RATE_WINDOW_MS: u64 = 60_000;
 pub const DEFAULT_FOLDER_LIST_MAX_REQUESTS_PER_WINDOW: usize = 30;
+pub const DEFAULT_REPO_SEARCH_TIMEOUT_MS: u64 = 10_000;
+pub const DEFAULT_REPO_CLONE_PROBE_TIMEOUT_MS: u64 = 5_000;
+pub const DEFAULT_REPO_CLONE_RATE_WINDOW_MS: u64 = 10_000;
+pub const DEFAULT_REPO_CLONE_MAX_REQUESTS_PER_WINDOW: usize = 30;
+pub const MAX_REPO_CLONES_PER_DEVICE: usize = 1;
+pub const MAX_REPO_CLONES_PER_NODE: usize = 2;
 
 pub const PAIRING_CODE_HEADER: &str = "X-Horizon-Pairing-Code";
 pub const DEVICE_ID_HEADER: &str = "X-Horizon-Device-Id";
@@ -112,6 +119,10 @@ pub struct HubConfig {
     pub folder_list_timeout: Duration,
     pub folder_list_rate_window: Duration,
     pub folder_list_max_requests_per_window: usize,
+    pub repo_search_timeout: Duration,
+    pub repo_clone_probe_timeout: Duration,
+    pub repo_clone_rate_window: Duration,
+    pub repo_clone_max_requests_per_window: usize,
     #[cfg(any(test, feature = "test-support"))]
     pub welcome_capabilities_override: Option<Vec<String>>,
 }
@@ -135,6 +146,10 @@ impl HubConfig {
             folder_list_timeout: Duration::from_millis(DEFAULT_FOLDER_LIST_TIMEOUT_MS),
             folder_list_rate_window: Duration::from_millis(DEFAULT_FOLDER_LIST_RATE_WINDOW_MS),
             folder_list_max_requests_per_window: DEFAULT_FOLDER_LIST_MAX_REQUESTS_PER_WINDOW,
+            repo_search_timeout: Duration::from_millis(DEFAULT_REPO_SEARCH_TIMEOUT_MS),
+            repo_clone_probe_timeout: Duration::from_millis(DEFAULT_REPO_CLONE_PROBE_TIMEOUT_MS),
+            repo_clone_rate_window: Duration::from_millis(DEFAULT_REPO_CLONE_RATE_WINDOW_MS),
+            repo_clone_max_requests_per_window: DEFAULT_REPO_CLONE_MAX_REQUESTS_PER_WINDOW,
             #[cfg(any(test, feature = "test-support"))]
             welcome_capabilities_override: None,
         }
@@ -182,6 +197,10 @@ impl HubConfig {
             || self.folder_list_timeout.is_zero()
             || self.folder_list_rate_window.is_zero()
             || self.folder_list_max_requests_per_window == 0
+            || self.repo_search_timeout.is_zero()
+            || self.repo_clone_probe_timeout.is_zero()
+            || self.repo_clone_rate_window.is_zero()
+            || self.repo_clone_max_requests_per_window == 0
         {
             return Err(HubError::Config("hub intervals must be non-zero".into()));
         }
