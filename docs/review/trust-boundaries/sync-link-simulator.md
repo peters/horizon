@@ -70,7 +70,8 @@ untrusted until validated.
   never add any capability to reach other hosts. Proxy measurements use bounded
   fixed-size atomic counters and histograms (`~2.7 KiB` per active simulation,
   zero per-frame heap allocation) updated only on proxy threads and snapshotted
-  only on MCP `status`, `reset`, or `stop`.
+  only on MCP `status`, `reset`, or `stop`. Inactive MCP outcomes (including
+  `stop`) always clear `blackout_in_progress`.
 - **Netem scripts validate inputs and arm an automatic clear.**
   `scripts/netsim-shape.sh` validates the interface name against
   `^[a-zA-Z0-9._:-]{1,15}$`, requires a positive integer for

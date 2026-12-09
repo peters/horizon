@@ -94,19 +94,33 @@ This procedure proves that a person on an away desktop can turn on a simulated n
 
 ### 5.6 SIMLINK-06: Scripted profile and schedule matrix with measurements
 
-1. Run a script that calls `sync_simulated_link` against the connected away window for a matrix of profiles and scenarios:
-   - Start `weak-cell` with `duration_secs: 120`, send synthetic terminal output on the home, call `status`, and read `measurements.up` and `measurements.down`.
-   - Call `reset`, send a second synthetic burst, and call `status` again.
-   - Start a 3-step `schedule` (`clean` for `20` s, `weak-cell` for `20` s, and a `custom` set with `delay_ms: 220`, `jitter_ms: 30`, `loss_percent: 2.0` for `20` s) and call `status` during step 1 and after the transition to step 2.
-   - Start a standalone `custom` set (`delay_ms: 250`, `jitter_ms: 40`, `loss_percent: 2.5`, `down_kbit: 400`, `up_kbit: 200`, `blackout_every_secs: 15`, `blackout_for_secs: 2`, `duration_secs: 120`) and inspect the toolbar badge and **Settings -> Developer**.
-   - Call `stop` and read the final `measurements` object.
+1. Call `sync_simulated_link` with `operation: "start"`, `profile: "weak-cell"`, and `duration_secs: 120`, then send synthetic terminal output on the home.
 
-   Result:
-   - `status` on `weak-cell` returns non-zero `bytes_forwarded`, `frames_forwarded`, `frames_delayed`, `delay_p50_ms`, `delay_p95_ms`, `delay_max_ms`, and `first_frame_after_reconnect_ms`.
-   - `reset` zeroes all counters while keeping `active: true`, and the second burst increments the counters from zero.
-   - During the schedule, `status` reports `schedule.step`, `schedule.total_steps: 3`, and `schedule.step_remaining_secs`, and the toolbar badge shows the active step (`(1/3)`, then `(2/3)`).
-   - During the custom run, the toolbar badge shows `Simulated: custom ...`, and **Settings -> Developer** shows the active custom summary and an enabled **Stop** button.
-   - `stop` returns `ok: true`, `active: false`, and the final `measurements` snapshot, and the toolbar badge disappears.
+   Result: The away device reconnects through the `weak-cell` proxy and receives the synthetic terminal output.
+
+2. Call `sync_simulated_link` with `{"operation": "status"}` and read `measurements.up` and `measurements.down`.
+
+   Result: The reply has non-zero `bytes_forwarded`, `frames_forwarded`, `frames_delayed`, `delay_p50_ms`, `delay_p95_ms`, `delay_max_ms`, and `first_frame_after_reconnect_ms`.
+
+3. Call `sync_simulated_link` with `{"operation": "reset"}`, send a second synthetic burst, and call `status` again.
+
+   Result: `reset` zeroes all counters while `active` stays `true`, and the second burst increments the counters from zero.
+
+4. Start a 3-step `schedule` (`clean` 20 s, `weak-cell` 20 s, and `custom` with `delay_ms: 220`, `jitter_ms: 30`, `loss_percent: 2.0` for 20 s).
+
+   Result: `status` reports `schedule.step: 1`, `schedule.total_steps: 3`, and `schedule.step_remaining_secs`, and the toolbar badge shows `(1/3)`.
+
+5. Wait for step 2 and call `status`.
+
+   Result: `status` reports `schedule.step: 2` with `profile: "weak-cell"`, and the toolbar badge shows `(2/3)`.
+
+6. Start a `custom` set (`delay_ms: 250`, `jitter_ms: 40`, `loss_percent: 2.5`, `down_kbit: 400`, `up_kbit: 200`, `blackout_every_secs: 15`, `blackout_for_secs: 2`, `duration_secs: 120`).
+
+   Result: The toolbar badge shows `Simulated: custom ...`, and **Settings -> Developer** shows the active custom summary with an enabled **Stop** button.
+
+7. Call `sync_simulated_link` with `{"operation": "stop"}`.
+
+   Result: The reply returns `ok: true`, `active: false`, `measurements.blackout_in_progress: false`, and final counters, and the toolbar badge disappears.
 
 ## 6. Pass criteria
 
