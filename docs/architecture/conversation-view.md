@@ -157,6 +157,10 @@ the full document in each frame and has no block model.
 - A panel that is not in view does no reader pass for the desktop.
 - The text column is at most 720 points wide and is in the center of the
   panel.
+- Ordered lists widen their marker column to fit multi-digit numbers (`10.`,
+  `100.`) with a fixed clear gap after the period while 1-digit lists keep the
+  default indent. Colored OSC 8 hyperlinks stay proportional prose links
+  instead of inline code boxes, and surrounding punctuation stays unlinked.
 - A code block without a fence language omits the left language label and keeps
   only the **Copy** control in its header. Every horizontally scrollable code
   block or permission command box shows a visible horizontal scrollbar and a
@@ -213,6 +217,10 @@ The conversation view has a text field below the conversation.
 - While the agent works, the send button is a stop button. It sends the
   interrupt key of the agent.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
+- While the composer of a focused agent panel has focus and the Horizon window
+  is focused, Horizon reports the panel terminal as focused once on focus
+  entry and emits zero repeated `ESC[O` / `ESC[I` focus bytes across frames.
+  Window or panel blur emits `ESC[O` once.
 - A prompt that waits for permission shows as a card above the field, with the
   full command or diff (with control and bidi characters escaped), any agent
   description outside the command block in prose style (including descriptions
@@ -305,7 +313,10 @@ text.
    an image in Markdown.
 2. The block reserves its space from the size before the content is there.
 3. A surface gets the content only when the block is in view, through the
-   panel file path.
+   panel file path. A visible `Missing` image is re-checked off the UI thread
+   when the document revision advances or after a bounded exponential backoff
+   (2 s to 30 s) on active frames, without per-frame stats and without idle
+   repaints. A `Refused` path is never re-checked unless panel roots change.
 4. A surface has one small drawer for each kind. An unknown kind shows the
    fallback: the file name and an **Open** control.
 

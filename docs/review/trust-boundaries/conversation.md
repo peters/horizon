@@ -241,10 +241,14 @@ untrusted input.
   caps GPU uploads (`MAX_TEXTURE_UPLOADS_PER_FRAME = 2`), clamps targets to the
   active GPU/egui `max_texture_side`, remembers failures without re-probing
   every frame inside a bounded entry table (`MAX_CACHED_IMAGE_ENTRIES = 512`)
-  without evicting visible failure entries, and evicts only off-screen
-  least-recently-used textures (never a texture drawn in the current or previous
-  frame) to stay within both `DEFAULT_IMAGE_TEXTURE_BUDGET_BYTES` (64 MiB) and
-  `MAX_UPLOADED_TEXTURES` (128). When the visible set exceeds the byte budget,
+  without evicting visible failure entries (re-probing only visible `Missing`
+  entries off the UI thread when `doc.revision` advances or after bounded
+  exponential backoff from `2 s` to `30 s` on active frames, subject to the
+  sliding per-image rate limit and never requesting idle repaints; `Refused`
+  entries are never re-probed unless panel roots change), and evicts only
+  off-screen least-recently-used textures (never a texture drawn in the current
+  or previous frame) to stay within both `DEFAULT_IMAGE_TEXTURE_BUDGET_BYTES`
+  (64 MiB) and `MAX_UPLOADED_TEXTURES` (128). When the visible set exceeds the byte budget,
   `plan_visible_targets` scales all visible targets down by one discrete common
   factor (`BUDGET_SCALE_STEPS` on `TARGET_SIDE_STEPS` with
   `REDECODE_HYSTERESIS_RATIO = 1.35`) to reach a fixed point; any request that

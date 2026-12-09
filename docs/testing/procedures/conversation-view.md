@@ -294,8 +294,11 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 ### 6.5 Images and embeds
 
 - **CV-40** Ask the agent to make a PNG in the project and to name its path.
-  Result: the image shows in the conversation at the correct aspect ratio, and
-  the text below it did not jump when the image arrived.
+  Also verify a picture that is missing on the first check and created on a
+  later step. Result: the image shows in the conversation at the correct aspect
+  ratio, the text below it does not jump when the image arrives, and a newly
+  created picture replaces `Image unavailable` after the document updates or
+  after the bounded re-check interval without blocking the UI thread.
 - **CV-41** Scroll a conversation with 30 images. Result: no frame above the
   frame budget in the trace, and the texture memory stays below the budget.
 - **CV-42** Ask the agent to name a file of a kind without a drawer. Result: a
