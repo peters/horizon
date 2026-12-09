@@ -546,3 +546,36 @@ messages in RAM only with zero SQLite writes.
     `MAX_CONVERSATION_OUTBOUND_PANELS_PER_SESSION` (`128`), with unsubscribed
     reject fallbacks capped to half so subscribed and catalog-pruned panels
     always fit.
+
+## Conversation pictures relay (`conversation-pictures-v1`)
+
+`crates/horizon-hub/src/conversation/pictures.rs` relays
+`ConversationPictureRequest` (field `96`), `ConversationPictureChunk`
+(field `97`), and `ConversationPictureCancel` (field `98`) in RAM only with
+zero SQLite writes.
+
+- **Access control, direction, and capability isolation.** Both
+  `DeviceRole::Full` and `DeviceRole::ViewAndApprove` authenticated away
+  devices that declare `conversation-v1`, `conversation-epoch-v1`, and
+  `conversation-pictures-v1` may request pictures for panels to which that
+  session currently holds an active conversation subscription. Wrong-direction
+  frames close the session with fatal `policy_violation`. The hub never
+  forwards picture frames to a home node that lacks `conversation-pictures-v1`
+  and answers the away device with `ConversationPictureOutcome::NotAllowed`.
+- **Per-device in-flight, request-rate, and byte-rate limits.** The hub
+  tracks per authenticated `device_id`: at most
+  `CONVERSATION_PICTURE_MAX_IN_FLIGHT_PER_DEVICE` (`4`) active requests, at
+  most `CONVERSATION_PICTURE_MAX_REQUESTS_PER_WINDOW` (`32`) requests per
+  `10` s, and at most `CONVERSATION_PICTURE_MAX_BYTES_PER_SEC_PER_DEVICE`
+  (`4 MiB/s`) relayed to that device. Overflow returns a terminal
+  `ConversationPictureChunk` with `outcome = Busy` without forwarding to the
+  home.
+- **Request ID rewriting and cleanup on leave.** The hub rewrites each away
+  `request_id` to a unique `relay_request_id` and sets `subscriber_id` to the
+  away `conn_id`, mapping chunks back to the away `request_id` and clearing
+  `subscriber_id`. When an away device cancels a request, unsubscribes,
+  disconnects, or is revoked, the hub drops its active relays and sends
+  `ConversationPictureCancel` to the home node. On home node disconnect or
+  takeover, in-flight relays finish with `NotFound`.
+- **Not guaranteed.** The hub does not decode image bytes or cache completed
+  pictures.

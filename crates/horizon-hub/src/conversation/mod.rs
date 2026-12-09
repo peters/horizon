@@ -1,4 +1,10 @@
 mod outbound;
+mod pictures;
+
+pub(crate) use self::pictures::{
+    ConversationPictureRelayState, handle_conversation_picture_cancel, handle_conversation_picture_chunk,
+    handle_conversation_picture_request,
+};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::Ordering;
@@ -33,6 +39,7 @@ pub(crate) struct ConversationRelayState {
     rate_windows: HashMap<String, VecDeque<Instant>>,
     pending_unsubscribes: VecDeque<(String, String, u64)>,
     pending_unsub_set: HashSet<(String, String, u64)>,
+    pub(crate) pictures: ConversationPictureRelayState,
     #[cfg(any(test, feature = "test-support"))]
     received_frames: usize,
     #[cfg(any(test, feature = "test-support"))]
@@ -141,6 +148,10 @@ pub(crate) struct ConversationSlotState {
 impl ConversationSlotState {
     pub(crate) fn has_outbound(&self) -> bool {
         self.outbound.has_outbound()
+    }
+
+    pub(crate) fn has_subscription(&self, key: &PanelKey) -> bool {
+        self.subscriptions.contains_key(key)
     }
 
     pub(crate) fn has_pending_resyncs(&self) -> bool {
@@ -474,6 +485,7 @@ pub(crate) fn handle_conversation_unsubscribe(
     };
     if removed {
         st.conversations.record_unsubscribe(&dev_id, 1);
+        pictures::on_panel_unsubscribed_pictures(st, cid, &unsub.node_id, &unsub.panel_id);
         send_or_defer_unsubscribe(st, unsub.node_id, unsub.panel_id, cid);
     }
     true
@@ -694,6 +706,7 @@ pub(crate) fn sync_node_conversation_subscriptions(st: &mut HubState, node_id: &
 }
 
 pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
+    pictures::on_node_disconnect_pictures(st, node_id);
     st.conversations.clear_deferred_unsubscribes_for_node(node_id);
     for slot in st.sessions.values_mut() {
         if slot.node_id.is_some() {
@@ -715,6 +728,7 @@ pub(crate) fn on_node_disconnect(st: &mut HubState, node_id: &str) {
 }
 
 pub(crate) fn on_client_disconnect(st: &mut HubState, cid: u64, device_id: &str, subs: Vec<PanelKey>) {
+    pictures::on_client_disconnect_pictures(st, cid);
     st.conversations.record_unsubscribe(device_id, subs.len());
     for (node_id, panel_id) in subs {
         send_or_defer_unsubscribe(st, node_id, panel_id, cid);
@@ -722,6 +736,7 @@ pub(crate) fn on_client_disconnect(st: &mut HubState, cid: u64, device_id: &str,
 }
 
 pub(crate) fn on_device_revoked(st: &mut HubState, dev_id: &str) {
+    pictures::on_device_revoked_pictures(st, dev_id);
     st.conversations.remove_device(dev_id);
     let mut revoked_subs: Vec<(u64, Vec<PanelKey>)> = Vec::new();
     for (&cid, slot) in &mut st.sessions {
