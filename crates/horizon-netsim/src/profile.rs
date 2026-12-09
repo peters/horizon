@@ -8,7 +8,233 @@ use std::fmt::{self, Write as _};
 use std::str::FromStr;
 use std::time::Duration;
 
+use thiserror::Error;
+
 use crate::NetSimError;
+
+/// Maximum allowed custom one-way delay in milliseconds (5 seconds).
+pub const MAX_CUSTOM_DELAY_MS: u64 = 5_000;
+/// Maximum allowed custom symmetric jitter bound in milliseconds (2 seconds).
+pub const MAX_CUSTOM_JITTER_MS: u64 = 2_000;
+/// Maximum allowed custom packet loss percentage (50%).
+pub const MAX_CUSTOM_LOSS_PERCENT: f64 = 50.0;
+/// Minimum allowed custom direction rate limit in kbit/s.
+pub const MIN_CUSTOM_RATE_KBIT: u64 = 10;
+/// Maximum allowed custom direction rate limit in kbit/s (1 Gbit/s).
+pub const MAX_CUSTOM_RATE_KBIT: u64 = 1_000_000;
+/// Minimum allowed interval between periodic blackouts in seconds.
+pub const MIN_BLACKOUT_EVERY_SECS: u64 = 5;
+/// Maximum allowed interval between periodic blackouts in seconds (1 hour).
+pub const MAX_BLACKOUT_EVERY_SECS: u64 = 3_600;
+/// Minimum allowed periodic blackout duration in seconds.
+pub const MIN_BLACKOUT_FOR_SECS: u64 = 1;
+/// Maximum allowed periodic blackout duration in seconds (5 minutes).
+pub const MAX_BLACKOUT_FOR_SECS: u64 = 300;
+
+/// Typed validation error for [`CustomLinkParams`].
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum CustomParamError {
+    /// One-way delay exceeded [`MAX_CUSTOM_DELAY_MS`].
+    #[error("delay_ms {0} is out of bounds; allowed range is 0..={MAX_CUSTOM_DELAY_MS}")]
+    DelayOutOfBounds(u64),
+    /// Jitter bound exceeded [`MAX_CUSTOM_JITTER_MS`].
+    #[error("jitter_ms {0} is out of bounds; allowed range is 0..={MAX_CUSTOM_JITTER_MS}")]
+    JitterOutOfBounds(u64),
+    /// Loss percentage was NaN, infinite, negative, or above [`MAX_CUSTOM_LOSS_PERCENT`].
+    #[error("loss_percent {0} is out of bounds; allowed range is 0.0..={MAX_CUSTOM_LOSS_PERCENT}")]
+    LossOutOfBounds(f64),
+    /// Downstream rate limit was outside [`MIN_CUSTOM_RATE_KBIT`]..=[`MAX_CUSTOM_RATE_KBIT`].
+    #[error("down_kbit {0} is out of bounds; allowed range is {MIN_CUSTOM_RATE_KBIT}..={MAX_CUSTOM_RATE_KBIT}")]
+    DownKbitOutOfBounds(u64),
+    /// Upstream rate limit was outside [`MIN_CUSTOM_RATE_KBIT`]..=[`MAX_CUSTOM_RATE_KBIT`].
+    #[error("up_kbit {0} is out of bounds; allowed range is {MIN_CUSTOM_RATE_KBIT}..={MAX_CUSTOM_RATE_KBIT}")]
+    UpKbitOutOfBounds(u64),
+    /// Only one of `blackout_every_secs` and `blackout_for_secs` was set.
+    #[error("blackout_every_secs and blackout_for_secs must be provided together")]
+    BlackoutPairIncomplete,
+    /// Periodic blackout interval was outside [`MIN_BLACKOUT_EVERY_SECS`]..=[`MAX_BLACKOUT_EVERY_SECS`].
+    #[error(
+        "blackout_every_secs {0} is out of bounds; allowed range is {MIN_BLACKOUT_EVERY_SECS}..={MAX_BLACKOUT_EVERY_SECS}"
+    )]
+    BlackoutEveryOutOfBounds(u64),
+    /// Periodic blackout duration was outside [`MIN_BLACKOUT_FOR_SECS`]..=[`MAX_BLACKOUT_FOR_SECS`].
+    #[error(
+        "blackout_for_secs {0} is out of bounds; allowed range is {MIN_BLACKOUT_FOR_SECS}..={MAX_BLACKOUT_FOR_SECS}"
+    )]
+    BlackoutForOutOfBounds(u64),
+}
+
+impl CustomParamError {
+    /// Stable machine-readable error code shared across CLI, UI, and MCP.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::DelayOutOfBounds(_) => "delay_out_of_bounds",
+            Self::JitterOutOfBounds(_) => "jitter_out_of_bounds",
+            Self::LossOutOfBounds(_) => "loss_out_of_bounds",
+            Self::DownKbitOutOfBounds(_) => "down_kbit_out_of_bounds",
+            Self::UpKbitOutOfBounds(_) => "up_kbit_out_of_bounds",
+            Self::BlackoutPairIncomplete => "invalid_blackout",
+            Self::BlackoutEveryOutOfBounds(_) => "blackout_every_out_of_bounds",
+            Self::BlackoutForOutOfBounds(_) => "blackout_for_out_of_bounds",
+        }
+    }
+}
+
+/// Validated custom network impairment parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CustomLinkParams {
+    /// Base one-way propagation delay in milliseconds.
+    pub delay_ms: u64,
+    /// Symmetric one-way jitter bound in milliseconds (`+-jitter_ms`).
+    pub jitter_ms: u64,
+    /// Packet loss probability in permille (tenths of a percent, `0..=500`).
+    pub loss_permille: u16,
+    /// Optional downstream (target -> client) rate limit in kbit/s.
+    pub rate_down_kbit: Option<u64>,
+    /// Optional upstream (client -> target) rate limit in kbit/s.
+    pub rate_up_kbit: Option<u64>,
+    /// Optional periodic full-link blackout schedule.
+    pub gap: Option<GapSchedule>,
+}
+
+impl CustomLinkParams {
+    /// Validates and constructs custom impairment parameters.
+    ///
+    /// # Errors
+    /// Returns [`CustomParamError`] if any field is outside its allowed range.
+    pub fn validated(
+        delay_ms: u64,
+        jitter_ms: u64,
+        loss_percent: f64,
+        down_kbit: Option<u64>,
+        up_kbit: Option<u64>,
+        blackout_every_secs: Option<u64>,
+        blackout_for_secs: Option<u64>,
+    ) -> Result<Self, CustomParamError> {
+        if delay_ms > MAX_CUSTOM_DELAY_MS {
+            return Err(CustomParamError::DelayOutOfBounds(delay_ms));
+        }
+        if jitter_ms > MAX_CUSTOM_JITTER_MS {
+            return Err(CustomParamError::JitterOutOfBounds(jitter_ms));
+        }
+        if !loss_percent.is_finite() || !(0.0..=MAX_CUSTOM_LOSS_PERCENT).contains(&loss_percent) {
+            return Err(CustomParamError::LossOutOfBounds(loss_percent));
+        }
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let loss_permille = (loss_percent * 10.0).round().clamp(0.0, 500.0) as u16;
+        if let Some(down) = down_kbit
+            && !(MIN_CUSTOM_RATE_KBIT..=MAX_CUSTOM_RATE_KBIT).contains(&down)
+        {
+            return Err(CustomParamError::DownKbitOutOfBounds(down));
+        }
+        if let Some(up) = up_kbit
+            && !(MIN_CUSTOM_RATE_KBIT..=MAX_CUSTOM_RATE_KBIT).contains(&up)
+        {
+            return Err(CustomParamError::UpKbitOutOfBounds(up));
+        }
+        let gap = match (blackout_every_secs, blackout_for_secs) {
+            (None, None) => None,
+            (Some(_), None) | (None, Some(_)) => return Err(CustomParamError::BlackoutPairIncomplete),
+            (Some(every), Some(dur)) => {
+                if !(MIN_BLACKOUT_EVERY_SECS..=MAX_BLACKOUT_EVERY_SECS).contains(&every) {
+                    return Err(CustomParamError::BlackoutEveryOutOfBounds(every));
+                }
+                if !(MIN_BLACKOUT_FOR_SECS..=MAX_BLACKOUT_FOR_SECS).contains(&dur) {
+                    return Err(CustomParamError::BlackoutForOutOfBounds(dur));
+                }
+                Some(GapSchedule::new(every.saturating_mul(1_000), dur.saturating_mul(1_000)))
+            }
+        };
+        Ok(Self {
+            delay_ms,
+            jitter_ms,
+            loss_permille,
+            rate_down_kbit: down_kbit,
+            rate_up_kbit: up_kbit,
+            gap,
+        })
+    }
+
+    /// Converts these custom parameters into a [`NetworkProfile`] for [`crate::DirectionShaper`].
+    #[must_use]
+    pub const fn as_network_profile(self) -> NetworkProfile {
+        NetworkProfile {
+            name: ProfileName::Clean,
+            delay_ms: self.delay_ms,
+            jitter_ms: self.jitter_ms,
+            loss_permille: self.loss_permille,
+            rate_down_kbit: self.rate_down_kbit,
+            rate_up_kbit: self.rate_up_kbit,
+            gap: self.gap,
+        }
+    }
+
+    /// Loss percentage derived from `loss_permille`.
+    #[must_use]
+    pub fn loss_percent(self) -> f64 {
+        f64::from(self.loss_permille) / 10.0
+    }
+
+    /// Formats a short one-line numeric summary of these parameters.
+    #[must_use]
+    pub fn one_line_summary(self) -> String {
+        self.as_network_profile().one_line_summary()
+    }
+}
+
+/// Either a canonical named profile or a validated custom parameter set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkSpec {
+    /// One of the canonical named profiles.
+    Profile(ProfileName),
+    /// An explicit validated custom parameter set.
+    Custom(CustomLinkParams),
+}
+
+impl LinkSpec {
+    /// Short display label: the canonical profile name, or `"custom"`.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Profile(name) => name.as_str(),
+            Self::Custom(_) => "custom",
+        }
+    }
+
+    /// Returns the canonical profile name if this spec is a named profile.
+    #[must_use]
+    pub const fn profile_name(self) -> Option<ProfileName> {
+        match self {
+            Self::Profile(name) => Some(name),
+            Self::Custom(_) => None,
+        }
+    }
+
+    /// Returns the custom parameters if this spec is custom.
+    #[must_use]
+    pub const fn custom_params(self) -> Option<CustomLinkParams> {
+        match self {
+            Self::Profile(_) => None,
+            Self::Custom(params) => Some(params),
+        }
+    }
+
+    /// Converts this spec into a [`NetworkProfile`] for the shaper and proxy.
+    #[must_use]
+    pub const fn as_network_profile(self) -> NetworkProfile {
+        match self {
+            Self::Profile(name) => name.profile(),
+            Self::Custom(params) => params.as_network_profile(),
+        }
+    }
+
+    /// Formats a short one-line numeric summary derived from the active parameters.
+    #[must_use]
+    pub fn one_line_summary(self) -> String {
+        self.as_network_profile().one_line_summary()
+    }
+}
 
 /// Traffic direction relative to the away device (client) and home/hub (target).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -669,6 +895,97 @@ mod tests {
                 block.contains(&expected_dur),
                 "{} missing {expected_dur}",
                 p.name.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn custom_link_params_validation_enforces_all_bounds() {
+        let min_valid = CustomLinkParams::validated(
+            0,
+            0,
+            0.0,
+            Some(MIN_CUSTOM_RATE_KBIT),
+            Some(MIN_CUSTOM_RATE_KBIT),
+            Some(MIN_BLACKOUT_EVERY_SECS),
+            Some(MIN_BLACKOUT_FOR_SECS),
+        )
+        .expect("min boundaries valid");
+        assert_eq!(min_valid.loss_permille, 0);
+        assert_eq!(min_valid.gap, Some(GapSchedule::new(5_000, 1_000)));
+        assert_eq!(LinkSpec::Custom(min_valid).label(), "custom");
+
+        let max_valid = CustomLinkParams::validated(
+            MAX_CUSTOM_DELAY_MS,
+            MAX_CUSTOM_JITTER_MS,
+            MAX_CUSTOM_LOSS_PERCENT,
+            Some(MAX_CUSTOM_RATE_KBIT),
+            Some(MAX_CUSTOM_RATE_KBIT),
+            Some(MAX_BLACKOUT_EVERY_SECS),
+            Some(MAX_BLACKOUT_FOR_SECS),
+        )
+        .expect("max boundaries valid");
+        assert_eq!(max_valid.loss_permille, 500);
+        assert_eq!(max_valid.gap, Some(GapSchedule::new(3_600_000, 300_000)));
+
+        let frac = CustomLinkParams::validated(120, 25, 2.5, Some(500), None, None, None).expect("frac");
+        assert_eq!(frac.loss_permille, 25);
+        assert_eq!(
+            frac.one_line_summary(),
+            "120 ms +- 25 ms each way, 2.5% loss, 500 kbit/s down"
+        );
+
+        let invalid_cases = [
+            (
+                (MAX_CUSTOM_DELAY_MS + 1, 0, 0.0, None, None, None, None),
+                "delay_out_of_bounds",
+            ),
+            (
+                (0, MAX_CUSTOM_JITTER_MS + 1, 0.0, None, None, None, None),
+                "jitter_out_of_bounds",
+            ),
+            ((0, 0, -0.1, None, None, None, None), "loss_out_of_bounds"),
+            ((0, 0, 50.1, None, None, None, None), "loss_out_of_bounds"),
+            ((0, 0, f64::NAN, None, None, None, None), "loss_out_of_bounds"),
+            ((0, 0, f64::INFINITY, None, None, None, None), "loss_out_of_bounds"),
+            (
+                (0, 0, 0.0, Some(MIN_CUSTOM_RATE_KBIT - 1), None, None, None),
+                "down_kbit_out_of_bounds",
+            ),
+            (
+                (0, 0, 0.0, Some(MAX_CUSTOM_RATE_KBIT + 1), None, None, None),
+                "down_kbit_out_of_bounds",
+            ),
+            (
+                (0, 0, 0.0, None, Some(MIN_CUSTOM_RATE_KBIT - 1), None, None),
+                "up_kbit_out_of_bounds",
+            ),
+            (
+                (0, 0, 0.0, None, Some(MAX_CUSTOM_RATE_KBIT + 1), None, None),
+                "up_kbit_out_of_bounds",
+            ),
+            ((0, 0, 0.0, None, None, Some(30), None), "invalid_blackout"),
+            ((0, 0, 0.0, None, None, None, Some(5)), "invalid_blackout"),
+            (
+                (0, 0, 0.0, None, None, Some(MIN_BLACKOUT_EVERY_SECS - 1), Some(2)),
+                "blackout_every_out_of_bounds",
+            ),
+            (
+                (0, 0, 0.0, None, None, Some(MAX_BLACKOUT_EVERY_SECS + 1), Some(2)),
+                "blackout_every_out_of_bounds",
+            ),
+            ((0, 0, 0.0, None, None, Some(30), Some(0)), "blackout_for_out_of_bounds"),
+            (
+                (0, 0, 0.0, None, None, Some(30), Some(MAX_BLACKOUT_FOR_SECS + 1)),
+                "blackout_for_out_of_bounds",
+            ),
+        ];
+        for ((d, j, l, dn, up, be, bf), expected_code) in invalid_cases {
+            assert_eq!(
+                CustomLinkParams::validated(d, j, l, dn, up, be, bf)
+                    .expect_err(expected_code)
+                    .code(),
+                expected_code
             );
         }
     }

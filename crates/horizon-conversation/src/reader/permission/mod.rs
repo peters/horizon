@@ -136,8 +136,12 @@ pub(crate) fn is_prompt_option_line_in_list(lines: &[String], idx: usize, body_e
 /// Strip embedded (historical/answered) prompt option lists and key-hint
 /// footers from `plain_slice[..body_end]` so answered prompts left in
 /// scrollback never become user bubbles or agent prose.
-pub(crate) fn strip_embedded_prompt_menus(plain_slice: &mut [String], body_end: usize) {
+///
+/// Returns the earliest `menu_start` index of any prompt menu near the tail
+/// that was NOT stripped only because no later content had appeared yet.
+pub(crate) fn strip_embedded_prompt_menus(plain_slice: &mut [String], body_end: usize) -> Option<usize> {
     const ALL_CURSORS: &[char] = &['❯', '›', '>'];
+    let mut unstripped_tail_menu: Option<usize> = None;
     let mut idx = 0usize;
     while idx < body_end {
         let Some(first) = parse_numbered_option(&plain_slice[idx], ALL_CURSORS) else {
@@ -203,9 +207,14 @@ pub(crate) fn strip_embedded_prompt_menus(plain_slice: &mut [String], body_end: 
             }
             idx = menu_end + 1;
         } else {
+            if !has_later_content {
+                let menu_start = find_embedded_prompt_heading_start(plain_slice, idx);
+                unstripped_tail_menu = Some(unstripped_tail_menu.map_or(menu_start, |cur| cur.min(menu_start)));
+            }
             idx += 1;
         }
     }
+    unstripped_tail_menu
 }
 
 fn find_embedded_prompt_heading_start(plain_slice: &[String], first_option_idx: usize) -> usize {
@@ -239,6 +248,22 @@ fn is_prompt_key_hint_line(line: &str) -> bool {
         || lower.contains("press enter to confirm")
         || lower.contains("tab to amend")
         || (lower.contains("to navigate") && lower.contains("cancel"))
+}
+
+/// Earliest line index in `lines[..body_end]` that a future trailing
+/// permission prompt or agent overlay (including Rewind, up to
+/// [`TAIL_SCAN_LIMIT`] = 80 lines plus preceding blank/border lines) could
+/// consume when more lines are appended after `body_end`.
+#[must_use]
+pub(crate) fn permission_tail_lookback_start(kind: AgentKind, lines: &[String], body_end: usize) -> usize {
+    if body_end == 0 {
+        return 0;
+    }
+    let mut start = permission_tail_start(kind, lines, body_end - 1);
+    while start > 0 && (lines[start - 1].is_empty() || is_border(&lines[start - 1])) {
+        start -= 1;
+    }
+    start
 }
 
 fn permission_tail_start(kind: AgentKind, lines: &[String], last_idx: usize) -> usize {

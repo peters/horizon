@@ -85,6 +85,12 @@ rows are in `docs/architecture/sync-contract.md`.
   `check_destination` on a worker thread again, refuses non-free/non-empty
   destinations with `DESTINATION` and the mapped state, and removes a partial
   folder only when that `CloneJob` created it.
+- **A running clone is not a checkout.** `git` writes the origin of a
+  repository early in a clone, so the folder of a running clone looks like a
+  complete checkout. While a clone runs, a probe of its destination answers
+  `OCCUPIED`. The home compares the destination resolved against the disk, so
+  a symlink or another letter case on macOS names the same folder. The away
+  device must not open a workspace in that folder before the clone ends.
 - **Concurrency, rate limits, workspace creation, cancel, and shutdown.** The
   home allows at most 2 active clones (`MAX_ACTIVE_CLONES = 2`) and refuses a
   third clone or a second clone to the same destination with `BUSY`. A
@@ -182,6 +188,21 @@ rows are in `docs/architecture/sync-contract.md`.
   replies resolve to `Invalid` without a panic, `error_detail` is sanitized to
   one line of at most `200` characters, zero bytes are written to
   `SyncSubscriberCache`, and no path from the home touches the local filesystem.
+
+## Picker (`crates/horizon-ui/src/dir_picker/{home,home_clone,clone_step,clone_step_driver}.rs`)
+
+- **Untrusted display text only.** Every repository name, description,
+  destination path, status, and `error_detail` from the home is treated as
+  untrusted plain text, sanitized and bounded to at most 200 characters on a
+  single line (`error_detail` is shown only for `RepoCloneErrorKind::Other`),
+  and never parsed as a command or used to touch the local filesystem.
+- **No local path expansion.** `~` abbreviation and expansion in the home
+  picker and remote clone step use only the `known_home` path reported by the
+  home node, never the local `$HOME` environment variable.
+- **Non-blocking UI loop and non-cancelling close.** The frame loop only polls
+  handles (`try_recv`, `try_next`) with repaint wakes. Closing the picker or
+  dropping the controller detaches without sending `RepoCloneCancel`; only
+  explicit `Escape` or **Cancel** during a clone sends a cancel request.
 
 ## What the guarantees do not cover
 

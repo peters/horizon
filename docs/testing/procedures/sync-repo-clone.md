@@ -21,9 +21,9 @@ its tasks to this procedure.
 ## 2. Applicability
 
 - Candidate: any build that changes the `repo-clone-v1` wire types, their
-  validation, the hub relay, or the home repository clone service.
+  validation, the hub relay, the home repository clone service, the away
+  client, or the home workspace picker clone flow.
 - Platforms: Linux and macOS, automated checks only.
-- This procedure does not test: the away client or the picker UI.
 
 ## 3. Safety
 
@@ -88,10 +88,11 @@ devices or files outside the build directory.
    cargo nextest run --locked -p horizon-core -- sync_repo_clone_mapping_covers_gh_and_destination sync_repo_clone_search_ sync_repo_clone_probe_
    ```
 
-   Result: All four tests pass. They prove `gh` status and error mapping,
+   Result: All five tests pass. They prove `gh` status and error mapping,
    `LOADING` then `OK` with 5-minute refresh, local ranking with the 50-row
-   cap and `local_path`, and destination suggestion and every
-   `DestinationState`.
+   cap and `local_path`, destination suggestion and every
+   `DestinationState`, and that the folder of a running clone gives
+   `OCCUPIED`, also through a symlink.
 
 ### 6.4 REPO-CLONE-04: Home repository clone execution checks
 
@@ -170,11 +171,40 @@ devices or files outside the build directory.
    suggestion from the home never replaces a destination that the person
    edited.
 
+### 6.8 REPO-CLONE-08: Home workspace picker clone checks
+
+1. Run the home picker clone UI tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-ui -- dir_picker::tests::home_clone
+   ```
+
+   Result: All tests pass. They prove the home **GITHUB** section status lines,
+   `Loading` retry without a busy loop, existing home checkout open without
+   cloning, pasted URL without `gh`, probe states and debounced destination
+   edits, start, progress, `Done` with and without workspace ID, `Failed` and
+   each refusal, cancel and non-cancelling picker close, disconnect and
+   reconnect `needs_probe` recovery, the repeated probe while the clone still
+   runs at the home, a new search after a short disconnect, and not-available
+   gating.
+
+   ```bash
+   cargo nextest run --locked -p horizon-ui -- a_finished_home_clone_selects_the_workspace_that_the_home_made
+   ```
+
+   Result: The test passes. It proves that **Open existing folder** selects
+   the workspace that the home made for the clone and makes no second
+   workspace.
+
+2. Follow tasks `NWP-17`, `NWP-18`, and `NWP-19` in
+   [new-workspace-picker.md](new-workspace-picker.md) for interactive desktop
+   checks.
+
+   Result: All three tasks produce their expected results.
+
 ## 7. Pass criteria
 
-- `REPO-CLONE-01`, `REPO-CLONE-02`, `REPO-CLONE-03`, `REPO-CLONE-04`,
-  `REPO-CLONE-05`, `REPO-CLONE-06`, and `REPO-CLONE-07` pass with zero
-  warnings.
+- `REPO-CLONE-01` through `REPO-CLONE-08` pass with zero warnings.
 
 ## 8. Cleanup
 

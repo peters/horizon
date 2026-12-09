@@ -4,9 +4,12 @@
 //! Runs on a worker thread with no UI or I/O:
 //! `TerminalLines -> reader::read -> Horizon Markdown -> typed Blocks`.
 
+mod incremental;
 mod prose;
 mod question;
 mod table;
+
+pub use incremental::IncrementalDocumentBuilder;
 
 use std::collections::HashSet;
 
@@ -17,7 +20,7 @@ use crate::model::{
     Node, PermissionPrompt, StatusLine, ToolCall,
 };
 use crate::reader::layout::CODE_MARK;
-use crate::reader::{RawBlockContent, RawDocument, TerminalLines, read};
+use crate::reader::{RawBlockContent, RawDocument, ReaderStability, TerminalLines, read, read_with_stability};
 
 /// Read `input` for `kind`, format structured Markdown, and build a validated
 /// [`ConversationDocument`].
@@ -30,6 +33,16 @@ use crate::reader::{RawBlockContent, RawDocument, TerminalLines, read};
 pub fn build(kind: AgentKind, input: &TerminalLines, previous: Option<&ConversationDocument>) -> ConversationDocument {
     let raw = read(kind, input);
     build_from_raw_with_kind(kind, &raw, previous)
+}
+
+#[must_use]
+pub(crate) fn build_with_stability(
+    kind: AgentKind,
+    input: &TerminalLines,
+    previous: Option<&ConversationDocument>,
+) -> (ConversationDocument, ReaderStability) {
+    let (raw, stability) = read_with_stability(kind, input);
+    (build_from_raw_with_kind(kind, &raw, previous), stability)
 }
 
 /// Convert a reader [`RawDocument`] into a validated [`ConversationDocument`].

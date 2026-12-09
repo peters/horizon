@@ -2,7 +2,7 @@
 //! removal, `/clear` and `/compact` session dividers, and local command echo /
 //! orphaned result cleanup.
 
-use crate::reader::common::{is_banner_line, parse_status, trim_spaces, update_fence};
+use crate::reader::common::{classify_local_command_echo, is_banner_line, parse_status, trim_spaces, update_fence};
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine};
 use crate::reader::layout::collapsed_tool;
 
@@ -40,6 +40,33 @@ pub(crate) struct ClaudeHistoryPrepass {
     /// result should become a divider (only when no `∷ Conversation compacted`
     /// notice already appeared in the window).
     pub fallback_compact_divider_idx: Option<usize>,
+    /// Line index where an unclosed code fence opened during banner scanning
+    /// (if a fence remained open through `body_end`).
+    pub open_fence_start: Option<usize>,
+    /// Earliest line index of a stripped banner whose notice tail reached
+    /// `body_end` (with only blank lines after it), so a future `/clear` or
+    /// `∷ Conversation compacted` line could pair with it.
+    pub trailing_banner_start: Option<usize>,
+    /// Earliest `❯ /compact` line near `body_end` that could still pair with a
+    /// `⎿ Compacted...` line appended after `body_end`.
+    pub pending_compact_echo_start: Option<usize>,
+    /// Earliest proved local command echo line near `body_end` whose result
+    /// pairing, wrapped continuation, or `is_inside_claude_agent_turn` boundary
+    /// check could still be decided by lines appended after `body_end`.
+    pub pending_local_command_start: Option<usize>,
+    /// Earliest candidate orphaned local command result row (model/effort or
+    /// dismissed/cancelled hook remnant) followed only by blank lines through
+    /// `body_end`, so a future proved `❯` prompt could trigger stripping or
+    /// redraw-seam marking.
+    pub pending_orphan_result_start: Option<usize>,
+    /// Earliest mid-body standalone ANSI start-screen notice block followed
+    /// only by blank lines through `body_end`, so a future proved `❯` prompt
+    /// could trigger stripping and redraw-seam marking.
+    pub pending_start_notice_start: Option<usize>,
+    /// Whether the first non-empty line of the body slice is a local slash
+    /// command echo (meaning a tail splice at this line could miss an active
+    /// `in_tool_call` state from before the slice).
+    pub starts_with_local_command_echo: bool,
 }
 
 impl ClaudeHistoryPrepass {
@@ -68,8 +95,13 @@ pub(crate) fn preprocess_claude_history(
     terminal_slice: &[TerminalLine],
     body_end: usize,
 ) -> ClaudeHistoryPrepass {
-    let (banner_notice_end, mut redrawn_banner_starts) =
-        strip_claude_banners_and_notices(plain_slice, terminal_slice, body_end);
+    let BannerStripResult {
+        banner_notice_end,
+        mut redrawn_banner_starts,
+        open_fence_start,
+        trailing_banner_start,
+        pending_start_notice_start,
+    } = strip_claude_banners_and_notices(plain_slice, terminal_slice, body_end);
 
     // Locate the latest standalone `❯ /clear` at column 0 immediately preceded
     // by a stripped Claude Code startup banner (only blank lines between them).
@@ -88,21 +120,24 @@ pub(crate) fn preprocess_claude_history(
     let compacted_divider_indices =
         find_compacted_dividers_after_banner(plain_slice, terminal_slice, start, body_end, &banner_notice_end);
     let has_compacted_notice = !compacted_divider_indices.is_empty();
-    let fallback_compact_divider_idx =
+    let (fallback_compact_divider_idx, pending_compact_echo_start) =
         strip_compact_echoes(plain_slice, terminal_slice, start, body_end, has_compacted_notice);
 
     // Record the first non-empty body line before paired echo hiding so that
     // an ANSI-proved result row cut at the very top of the parse window is not
     // misclassified as a mid-body Ink redraw orphan.
     let first_non_empty_before_echo_hide = (start..body_end).find(|&j| !trim_spaces(&plain_slice[j]).is_empty());
+    let starts_with_local_command_echo =
+        first_non_empty_before_echo_hide.is_some_and(|j| classify_local_command_echo(&plain_slice[j]).is_some());
 
     // Hide paired local command echoes + their immediate result rows first
     // using the full recorded Claude ANSI style signature. Paired echoes are
     // ordinary conversation flow and never mark a redraw seam; plain (unstyled)
     // recordings are left untouched.
-    hide_proved_claude_local_command_echoes(plain_slice, terminal_slice, start, body_end);
+    let pending_local_command_start =
+        hide_proved_claude_local_command_echoes(plain_slice, terminal_slice, start, body_end);
 
-    let orphaned_local_command_results = strip_orphaned_local_command_results(
+    let (orphaned_local_command_results, pending_orphan_result_start) = strip_orphaned_local_command_results(
         plain_slice,
         terminal_slice,
         start,
@@ -116,17 +151,35 @@ pub(crate) fn preprocess_claude_history(
         redrawn_banner_starts,
         orphaned_local_command_results,
         fallback_compact_divider_idx,
+        open_fence_start,
+        trailing_banner_start,
+        pending_compact_echo_start,
+        pending_local_command_start,
+        pending_orphan_result_start,
+        pending_start_notice_start,
+        starts_with_local_command_echo,
     }
+}
+
+struct BannerStripResult {
+    banner_notice_end: Vec<bool>,
+    redrawn_banner_starts: Vec<usize>,
+    open_fence_start: Option<usize>,
+    trailing_banner_start: Option<usize>,
+    pending_start_notice_start: Option<usize>,
 }
 
 fn strip_claude_banners_and_notices(
     plain_slice: &mut [String],
     terminal_slice: &[TerminalLine],
     body_end: usize,
-) -> (Vec<bool>, Vec<usize>) {
+) -> BannerStripResult {
     let mut banner_notice_end = vec![false; body_end];
     let mut redrawn_banner_starts = Vec::new();
     let mut in_fence: Option<(char, usize)> = None;
+    let mut open_fence_start: Option<usize> = None;
+    let mut last_banner_span: Option<(usize, usize)> = None;
+    let mut pending_start_notice_start: Option<usize> = None;
     let mut in_prose = false;
     let mut saw_conversation_marker = false;
     let mut idx = 0usize;
@@ -136,6 +189,9 @@ fn strip_claude_banners_and_notices(
         let trimmed = trim_spaces(plain);
         let fence_before = in_fence;
         update_fence(&mut in_fence, trimmed);
+        if in_fence != fence_before {
+            open_fence_start = if in_fence.is_some() { Some(idx) } else { None };
+        }
         if in_fence != fence_before || in_fence.is_some() || trimmed.is_empty() {
             idx += 1;
             continue;
@@ -158,6 +214,7 @@ fn strip_claude_banners_and_notices(
             && (plain.starts_with('╭') || plain.starts_with('┌'))
             && let Some(close) = find_claude_banner_box_close(plain_slice, idx, body_end)
         {
+            let banner_start = idx;
             if saw_conversation_marker && terminal_slice[idx].has_ansi() {
                 redrawn_banner_starts.push(idx);
             }
@@ -169,19 +226,24 @@ fn strip_claude_banners_and_notices(
             let mark = idx.saturating_sub(1);
             if mark < body_end {
                 banner_notice_end[mark] = true;
+                last_banner_span = Some((banner_start, mark));
             }
             continue;
         }
 
-        if let Some(notice_end) =
-            try_strip_standalone_start_notices(plain_slice, terminal_slice, idx, body_end, saw_conversation_marker)
-        {
-            if saw_conversation_marker {
-                redrawn_banner_starts.push(idx);
+        match try_strip_standalone_start_notices(plain_slice, terminal_slice, idx, body_end, saw_conversation_marker) {
+            StandaloneNoticeOutcome::Stripped(notice_end) => {
+                if saw_conversation_marker {
+                    redrawn_banner_starts.push(idx);
+                }
+                in_prose = false;
+                idx = notice_end;
+                continue;
             }
-            in_prose = false;
-            idx = notice_end;
-            continue;
+            StandaloneNoticeOutcome::PendingAtTail => {
+                pending_start_notice_start = Some(pending_start_notice_start.map_or(idx, |cur| cur.min(idx)));
+            }
+            StandaloneNoticeOutcome::None => {}
         }
 
         if !is_proved_claude_banner_header(
@@ -196,11 +258,12 @@ fn strip_claude_banners_and_notices(
 
         // Clear the contiguous banner block (including consecutive redrawn
         // banners such as after `/clear`).
+        let banner_start = idx;
         if saw_conversation_marker && terminal_slice[idx].has_ansi() {
             redrawn_banner_starts.push(idx);
         }
         in_prose = false;
-        idx = clear_contiguous_banner_block(plain_slice, terminal_slice, idx, body_end, !saw_conversation_marker);
+        idx = clear_plain_banner_run(plain_slice, terminal_slice, idx, body_end, !saw_conversation_marker);
 
         // Clear proved start-screen notice chrome immediately following the
         // banner, before the first conversation marker.
@@ -208,42 +271,25 @@ fn strip_claude_banners_and_notices(
         let mark = idx.saturating_sub(1);
         if mark < body_end {
             banner_notice_end[mark] = true;
+            last_banner_span = Some((banner_start, mark));
         }
     }
 
-    (banner_notice_end, redrawn_banner_starts)
+    let trailing_banner_start = last_banner_span.and_then(|(start_idx, mark)| {
+        let only_blanks_after = ((mark + 1)..body_end).all(|j| trim_spaces(&plain_slice[j]).is_empty());
+        only_blanks_after.then_some(start_idx)
+    });
+
+    BannerStripResult {
+        banner_notice_end,
+        redrawn_banner_starts,
+        open_fence_start,
+        trailing_banner_start,
+        pending_start_notice_start,
+    }
 }
 
-/// Strip an ANSI-proved start-screen notice block without a preceding 3-line
-/// logo banner (when the logo scrolled off the top of a long session before
-/// the first marker, or when an Ink resize/overlay redraw cuts in at the
-/// notices right before a column-0 `❯ ` prompt).
-fn try_strip_standalone_start_notices(
-    plain_slice: &mut [String],
-    terminal_slice: &[TerminalLine],
-    idx: usize,
-    body_end: usize,
-    saw_conversation_marker: bool,
-) -> Option<usize> {
-    if !is_ansi_proved_start_notice_entry(plain_slice, terminal_slice, idx, body_end) {
-        return None;
-    }
-    let notice_end = scan_banner_notices_end(plain_slice, terminal_slice, idx, body_end);
-    if notice_end <= idx {
-        return None;
-    }
-    if saw_conversation_marker
-        && !next_non_empty_is_proved_person_prompt(plain_slice, terminal_slice, notice_end, body_end)
-    {
-        return None;
-    }
-    for line in &mut plain_slice[idx..notice_end] {
-        line.clear();
-    }
-    Some(notice_end)
-}
-
-fn clear_contiguous_banner_block(
+fn clear_plain_banner_run(
     plain_slice: &mut [String],
     terminal_slice: &[TerminalLine],
     mut idx: usize,
@@ -275,6 +321,45 @@ fn clear_contiguous_banner_block(
     idx
 }
 
+enum StandaloneNoticeOutcome {
+    None,
+    PendingAtTail,
+    Stripped(usize),
+}
+
+/// Strip an ANSI-proved start-screen notice block without a preceding 3-line
+/// logo banner (when the logo scrolled off the top of a long session before
+/// the first marker, or when an Ink resize/overlay redraw cuts in at the
+/// notices right before a column-0 `❯ ` prompt).
+fn try_strip_standalone_start_notices(
+    plain_slice: &mut [String],
+    terminal_slice: &[TerminalLine],
+    idx: usize,
+    body_end: usize,
+    saw_conversation_marker: bool,
+) -> StandaloneNoticeOutcome {
+    if !is_ansi_proved_start_notice_entry(plain_slice, terminal_slice, idx, body_end) {
+        return StandaloneNoticeOutcome::None;
+    }
+    let notice_end = scan_banner_notices_end(plain_slice, terminal_slice, idx, body_end);
+    if notice_end <= idx {
+        return StandaloneNoticeOutcome::None;
+    }
+    if saw_conversation_marker {
+        let next_non_empty = (notice_end..body_end).find(|&j| !trim_spaces(&plain_slice[j]).is_empty());
+        let Some(next_idx) = next_non_empty else {
+            return StandaloneNoticeOutcome::PendingAtTail;
+        };
+        if !is_proved_claude_person_prompt_line(&plain_slice[next_idx], &terminal_slice[next_idx]) {
+            return StandaloneNoticeOutcome::None;
+        }
+    }
+    for line in &mut plain_slice[idx..notice_end] {
+        line.clear();
+    }
+    StandaloneNoticeOutcome::Stripped(notice_end)
+}
+
 fn is_ansi_proved_start_notice_entry(
     plain_slice: &[String],
     terminal_slice: &[TerminalLine],
@@ -302,18 +387,6 @@ fn is_ansi_proved_start_notice_entry(
         }
     }
     false
-}
-
-fn next_non_empty_is_proved_person_prompt(
-    plain_slice: &[String],
-    terminal_slice: &[TerminalLine],
-    start: usize,
-    body_end: usize,
-) -> bool {
-    let Some(next_idx) = (start..body_end).find(|&j| !trim_spaces(&plain_slice[j]).is_empty()) else {
-        return false;
-    };
-    is_proved_claude_person_prompt_line(&plain_slice[next_idx], &terminal_slice[next_idx])
 }
 
 /// Return `true` when `plain` + `terminal_line` match Claude Code's proved
@@ -664,8 +737,9 @@ fn strip_compact_echoes(
     start: usize,
     body_end: usize,
     has_compacted_notice: bool,
-) -> Option<usize> {
+) -> (Option<usize>, Option<usize>) {
     let mut fallback_idx = None;
+    let mut pending_compact_echo_start: Option<usize> = None;
     let mut in_fence: Option<(char, usize)> = None;
     let mut idx = start;
     while idx < body_end {
@@ -689,6 +763,9 @@ fn strip_compact_echoes(
         }
         let next_non_empty = ((idx + 1)..body_end.min(idx + 3)).find(|&j| !trim_spaces(&plain_slice[j]).is_empty());
         let Some(res_idx) = next_non_empty else {
+            if idx + 3 > body_end {
+                pending_compact_echo_start = Some(pending_compact_echo_start.map_or(idx, |cur| cur.min(idx)));
+            }
             idx += 1;
             continue;
         };
@@ -705,9 +782,12 @@ fn strip_compact_echoes(
             plain_slice[scan].clear();
             scan += 1;
         }
+        if scan >= body_end {
+            pending_compact_echo_start = Some(pending_compact_echo_start.map_or(idx, |cur| cur.min(idx)));
+        }
         idx = scan;
     }
-    fallback_idx
+    (fallback_idx, pending_compact_echo_start)
 }
 
 fn is_proved_compact_hook_line(plain: &str, terminal_line: &TerminalLine) -> bool {

@@ -180,6 +180,15 @@ select **Create workspace**. Leave the field empty to use the default folder.
 If the home cannot use the path, Horizon shows the reason and uses the default
 folder. Add a **Shell** panel to the workspace to work in that folder.
 
+When the hub and the home support `repo-clone-v1`, **New workspace on home**
+also lets a **Full access** device clone a GitHub repository directly onto the
+home. The **GITHUB** section lists repositories seen by `gh` on the home (and
+opens an existing home checkout without cloning); pasting a Git URL or
+`owner/repo` works even when `gh` is missing or signed out on the home. Clones
+run on the home with the home's own Git credentials, continue if the picker
+closes or the away device disconnects, and open the new workspace on the home
+when done.
+
 On the home board, **Ctrl+Shift+A** arranges the panels in each attached
 workspace and puts the workspace frames in one row with an even gap. This
 requires **Full access**. The home publishes the positions to its devices.

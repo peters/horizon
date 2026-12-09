@@ -6,7 +6,7 @@
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
 use horizon_core::recent_folders::PickerRow;
-use horizon_core::repo_clone::flow::{GitHubRepoRow, PastedCloneRow};
+use horizon_core::repo_clone::flow::{GitHubRepoRow, HomeGitHubRepoRow, PastedCloneRow};
 
 use super::github::WorkspaceRow;
 use crate::theme;
@@ -61,6 +61,7 @@ pub(super) fn render_workspace_row(
     match row {
         WorkspaceRow::Local(local) => render_picker_row(ui, width, row_index, local, is_selected),
         WorkspaceRow::GitHub(repo) => render_github_row(ui, width, row_index, repo, is_selected),
+        WorkspaceRow::HomeGitHub(repo) => render_home_github_row(ui, width, row_index, repo, is_selected),
         WorkspaceRow::PastedClone(pasted) => render_pasted_clone_row(ui, width, row_index, pasted, is_selected),
     }
 }
@@ -258,19 +259,75 @@ fn render_folder_row(
 }
 
 fn render_github_row(ui: &mut egui::Ui, width: f32, row_index: usize, repo: &GitHubRepoRow, is_selected: bool) -> bool {
+    let flags = format_github_flags(repo.is_private, repo.archived, repo.fork);
+    render_github_row_parts(
+        ui,
+        width,
+        row_index,
+        &repo.owner_repo,
+        repo.description.as_deref(),
+        false,
+        &flags,
+        is_selected,
+    )
+}
+
+fn render_home_github_row(
+    ui: &mut egui::Ui,
+    width: f32,
+    row_index: usize,
+    repo: &HomeGitHubRepoRow,
+    is_selected: bool,
+) -> bool {
+    let flags = format_github_flags(repo.is_private, false, repo.fork);
+    let (secondary, secondary_is_path) = match repo.local_display_path.as_deref() {
+        Some(path) => (Some(path), true),
+        None => (repo.description.as_deref(), false),
+    };
+    render_github_row_parts(
+        ui,
+        width,
+        row_index,
+        &repo.owner_repo,
+        secondary,
+        secondary_is_path,
+        &flags,
+        is_selected,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shared GitHub row renderer takes preformatted fields without extra allocations"
+)]
+fn render_github_row_parts(
+    ui: &mut egui::Ui,
+    width: f32,
+    row_index: usize,
+    owner_repo: &str,
+    secondary: Option<&str>,
+    secondary_is_path: bool,
+    flags: &str,
+    is_selected: bool,
+) -> bool {
     let (row_rect, clicked) = allocate_interactive_row(ui, width, row_index, is_selected);
     let center_y = row_rect.center().y;
     let icon_rect = Rect::from_center_size(
         Pos2::new(row_rect.min.x + ICON_LEFT_PAD + ICON_SIZE * 0.5, center_y),
         Vec2::splat(ICON_SIZE),
     );
-    let icon_color = if is_selected { theme::FG() } else { theme::FG_SOFT() };
+    let icon_color = if is_selected {
+        theme::FG()
+    } else if secondary_is_path {
+        theme::ACCENT()
+    } else {
+        theme::FG_SOFT()
+    };
     paint_github_repo_icon(&ui.painter_at(row_rect), icon_rect, icon_color);
 
-    let flags = format_github_flags(repo);
     let meta_color = if is_selected { theme::FG_SOFT() } else { theme::FG_DIM() };
     let meta_galley = (!flags.is_empty())
-        .then(|| single_line_galley(ui, &flags, FontId::proportional(11.0), meta_color, width * 0.32));
+        .then(|| single_line_galley(ui, flags, FontId::proportional(11.0), meta_color, width * 0.32));
     let right_edge = match &meta_galley {
         Some(galley) => (row_rect.max.x - RIGHT_PAD - galley.size().x).max(row_rect.min.x + NAME_LEFT_PAD),
         None => row_rect.max.x - RIGHT_PAD,
@@ -278,18 +335,12 @@ fn render_github_row(ui: &mut egui::Ui, width: f32, row_index: usize, repo: &Git
 
     let name_color = theme::FG();
     let available = (right_edge - (row_rect.min.x + NAME_LEFT_PAD) - COLUMN_GAP).max(40.0);
-    let max_name_width = if repo.description.is_some() {
+    let max_name_width = if secondary.is_some() {
         (available * 0.46).clamp(80.0, 240.0)
     } else {
         available
     };
-    let name_galley = single_line_galley(
-        ui,
-        &repo.owner_repo,
-        FontId::proportional(13.0),
-        name_color,
-        max_name_width,
-    );
+    let name_galley = single_line_galley(ui, owner_repo, FontId::proportional(13.0), name_color, max_name_width);
     let name_x = row_rect.min.x + NAME_LEFT_PAD;
     let desc_x = name_x + name_galley.size().x + COLUMN_GAP;
     let desc_right_gap = if meta_galley.is_some() { COLUMN_GAP } else { 0.0 };
@@ -298,17 +349,16 @@ fn render_github_row(ui: &mut egui::Ui, width: f32, row_index: usize, repo: &Git
     let painter = ui.painter_at(row_rect);
     paint_galley_vcenter(&painter, name_x, center_y, name_galley, name_color);
     if available_desc_width > 16.0
-        && let Some(description) = repo.description.as_deref()
-        && !description.is_empty()
+        && let Some(text) = secondary
+        && !text.is_empty()
     {
         let desc_color = if is_selected { theme::FG_SOFT() } else { theme::FG_DIM() };
-        let desc_galley = single_line_galley(
-            ui,
-            description,
-            FontId::proportional(11.5),
-            desc_color,
-            available_desc_width,
-        );
+        let font = if secondary_is_path {
+            FontId::monospace(11.5)
+        } else {
+            FontId::proportional(11.5)
+        };
+        let desc_galley = single_line_galley(ui, text, font, desc_color, available_desc_width);
         paint_galley_vcenter(&painter, desc_x, center_y, desc_galley, desc_color);
     }
     if let Some(galley) = meta_galley {
@@ -365,15 +415,15 @@ fn render_pasted_clone_row(
     clicked
 }
 
-fn format_github_flags(repo: &GitHubRepoRow) -> String {
+fn format_github_flags(is_private: bool, archived: bool, fork: bool) -> String {
     let mut parts = Vec::with_capacity(3);
-    if repo.is_private {
+    if is_private {
         parts.push("private");
     }
-    if repo.archived {
+    if archived {
         parts.push("archived");
     }
-    if repo.fork {
+    if fork {
         parts.push("fork");
     }
     parts.join(" · ")

@@ -131,8 +131,15 @@ impl GridSnapshot {
         let has_screen = !self.screen_rows.is_empty();
         let hist_len = self.history_rows.len();
         for (idx, row) in self.history_rows.iter().enumerate() {
-            let shared_links = acc.convert_links(&row.links);
             let wrapped = row.wrapped && (has_screen || idx + 1 < hist_len);
+            if !acc.in_logical_line && !wrapped && row.links.is_empty() {
+                let line = row
+                    .cached_line
+                    .get_or_init(|| convert_standalone_row(&row.text, &row.runs));
+                acc.lines.push(line.clone());
+                continue;
+            }
+            let shared_links = acc.convert_links(&row.links);
             acc.push_row(&row.text, &row.runs, &shared_links, wrapped);
         }
 
@@ -268,6 +275,51 @@ impl LogicalLineAccumulator {
         }
         self.lines
     }
+}
+
+fn convert_standalone_row(text: &str, row_runs: &[SnapshotRun]) -> TerminalLine {
+    if row_runs.is_empty() {
+        return TerminalLine::from_cells(&[]);
+    }
+    let mut cell_buf = Vec::with_capacity(row_runs.len());
+    let mut line_cells = 0usize;
+    let mut line_bytes = 0usize;
+    for run in row_runs {
+        if line_cells >= CONVERSATION_MAX_CELLS_PER_LINE || line_bytes >= ReaderLimits::MAX_LINE_BYTES {
+            break;
+        }
+        let Some(raw_piece) = text.get(run.start as usize..run.end as usize) else {
+            continue;
+        };
+        let avail_cells = CONVERSATION_MAX_CELLS_PER_LINE - line_cells;
+        let run_cells = usize::from(run.cells);
+        let (cell_piece, used_cells) = if run_cells <= avail_cells {
+            (raw_piece, run_cells)
+        } else {
+            (slice_run_to_cells(raw_piece, run_cells, avail_cells), avail_cells)
+        };
+        let avail_bytes = ReaderLimits::MAX_LINE_BYTES - line_bytes;
+        let piece = clamp_utf8_prefix(cell_piece, avail_bytes);
+        if piece.is_empty() {
+            break;
+        }
+        let (fg, fg_dim) = map_cell_color(run.fg, true);
+        let (bg, _bg_dim) = map_cell_color(run.bg, false);
+        let mut attributes = map_cell_attributes(run.flags);
+        if fg_dim {
+            attributes.insert(CellAttributes::DIM);
+        }
+        line_cells += used_cells;
+        line_bytes += piece.len();
+        cell_buf.push(TerminalCell {
+            text: piece.to_owned(),
+            fg,
+            bg,
+            attributes,
+            link_uri: None,
+        });
+    }
+    TerminalLine::from_cells(&cell_buf)
 }
 
 /// Snapshot the trailing window of `terminal` under a single bounded lock,

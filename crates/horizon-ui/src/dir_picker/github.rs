@@ -12,8 +12,8 @@ use egui::Context;
 use horizon_core::dir_search::{self, Checkout};
 use horizon_core::recent_folders::{PickerRow, PickerSection, RecentFolderSnapshot, is_workspace_path_query};
 use horizon_core::repo_clone::flow::{
-    GitHubRepoRow, GitHubSectionStatus, PastedCloneRow, clone_root_from_destination, github_section_rows,
-    github_section_status, pasted_clone_row, suggested_clone_root,
+    GitHubRepoRow, GitHubSectionStatus, HomeGitHubRepoRow, PastedCloneRow, clone_root_from_destination,
+    github_section_rows, github_section_status, pasted_clone_row, suggested_clone_root,
 };
 use horizon_core::repo_clone::{GhClient, GhListResult, GhRepo, GhStatus};
 
@@ -21,11 +21,12 @@ const GITHUB_CACHE_TTL: Duration = Duration::from_mins(5);
 const LIST_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const SECTION_GITHUB: &str = "GITHUB";
 
-/// One selectable row in the "New workspace" picker across all three sources.
+/// One selectable row in the "New workspace" picker across all sources.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum WorkspaceRow {
     Local(PickerRow),
     GitHub(GitHubRepoRow),
+    HomeGitHub(HomeGitHubRepoRow),
     PastedClone(PastedCloneRow),
 }
 

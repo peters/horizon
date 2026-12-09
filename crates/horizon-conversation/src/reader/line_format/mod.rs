@@ -17,6 +17,7 @@ use crate::reader::permission::{
     extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus,
 };
 use crate::reader::raw::{RawDocument, RawStatus};
+use crate::reader::stability::ReaderStability;
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
 
@@ -34,11 +35,12 @@ struct LineBullet {
     has_rail: bool,
 }
 
-/// Parse a Codex, Agy, or Grok terminal snapshot into a [`RawDocument`].
+/// Parse a Codex, Agy, or Grok terminal snapshot into a [`RawDocument`]
+/// together with its [`ReaderStability`] metadata.
 #[must_use]
-pub(crate) fn read(kind: AgentKind, input: &TerminalLines) -> RawDocument {
+pub(crate) fn read_with_stability(kind: AgentKind, input: &TerminalLines) -> (RawDocument, ReaderStability) {
     if input.lines.is_empty() {
-        return RawDocument::no_conversation_form();
+        return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
     let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
     let window_base = input.base_line.saturating_add(slice_start as u64);
@@ -57,59 +59,102 @@ pub(crate) fn read(kind: AgentKind, input: &TerminalLines) -> RawDocument {
         drop_agent_tail(terminal_slice, &plain_slice, kind)
     };
     if body_end == 0 && trailing_permission.is_none() {
-        return RawDocument::no_conversation_form();
+        return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
 
     let codex_tail_busy = kind == AgentKind::Codex
         && trailing_permission.is_none()
         && has_codex_interrupt_footer(&plain_slice[body_end..]);
 
-    if kind == AgentKind::Agy {
-        strip_agy_dismiss_tips(&mut plain_slice, body_end);
-    }
-    hide_model_command_echoes(&mut plain_slice, body_end);
-    strip_embedded_banners(&mut plain_slice, body_end);
-    strip_embedded_prompt_menus(&mut plain_slice, body_end);
+    let agy_trailing_rail_start = if kind == AgentKind::Agy {
+        strip_agy_dismiss_tips(&mut plain_slice, body_end)
+    } else {
+        None
+    };
+    let pending_model_echo = hide_model_command_echoes(&mut plain_slice, body_end);
+    let banner_open_fence = strip_embedded_banners(&mut plain_slice, body_end);
+    let unstripped_menu_start = strip_embedded_prompt_menus(&mut plain_slice, body_end);
 
-    let mut doc = mark_layout(plain_slice, terminal_slice, body_end, |lines, colors, on_answer| {
-        parse_line_format(terminal_slice, lines, body_end, window_base, kind, colors, on_answer)
-    });
-    if codex_tail_busy && doc.has_conversation_form && doc.status.is_none() {
-        doc.status = Some(RawStatus {
+    let (mut body_out, layout) = mark_layout(
+        plain_slice,
+        terminal_slice,
+        body_end,
+        window_base,
+        |lines, colors, on_answer| {
+            parse_line_format(terminal_slice, lines, body_end, window_base, kind, colors, on_answer)
+        },
+    );
+    if codex_tail_busy && body_out.doc.has_conversation_form && body_out.doc.status.is_none() {
+        body_out.doc.status = Some(RawStatus {
             symbol: "•".to_owned(),
             text: "Working…".to_owned(),
         });
     }
+    let perm_start = trailing_permission.as_ref().map(|(s, _)| *s);
     if let Some((_, prompt)) = trailing_permission {
         let recognized = prompt.kind != PermissionPromptKind::Unknown;
-        if recognized || doc.has_conversation_form {
+        if recognized || body_out.doc.has_conversation_form {
             if recognized {
-                doc.has_conversation_form = true;
+                body_out.doc.has_conversation_form = true;
             }
-            doc.permission_prompt = Some(prompt);
+            body_out.doc.permission_prompt = Some(prompt);
         }
     }
-    doc
+
+    let mut stability = ReaderStability {
+        stable_before_line: Some(window_base.saturating_add(body_end.saturating_sub(26) as u64)),
+        layout,
+        invalidates_prefix: body_out.has_early_option_lookback,
+        has_open_fence: banner_open_fence.is_some() || body_out.has_open_fence,
+        sidebar_col: None,
+        pi_user_band_bg: None,
+        turn_keys: Vec::new(),
+        pre_dedup_turn_keys: Vec::new(),
+    };
+    for idx in [
+        agy_trailing_rail_start,
+        pending_model_echo,
+        banner_open_fence,
+        unstripped_menu_start,
+        perm_start,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        stability.clamp_stable_before(window_base.saturating_add(idx as u64));
+    }
+    if let Some(line) = body_out.last_active_start_line {
+        stability.clamp_stable_before(line);
+    }
+    if let Some(line) = stability.layout.unstable_from_line {
+        stability.clamp_stable_before(line);
+    }
+    (body_out.doc, stability)
 }
 
-fn strip_agy_dismiss_tips(plain_slice: &mut [String], body_end: usize) {
+fn strip_agy_dismiss_tips(plain_slice: &mut [String], body_end: usize) -> Option<usize> {
+    let mut trailing_rail_start = None;
     let mut row = 0;
     while row < body_end {
         let run = plain_slice[row..body_end]
             .iter()
             .take_while(|line| is_heavy_rail(line))
             .count();
-        if run > 0
-            && plain_slice[row..row + run]
+        if run > 0 {
+            if plain_slice[row..row + run]
                 .iter()
                 .any(|line| line.ends_with("esc to dismiss"))
-        {
-            for line in &mut plain_slice[row..row + run] {
-                line.clear();
+            {
+                for line in &mut plain_slice[row..row + run] {
+                    line.clear();
+                }
+            } else if row + run >= body_end {
+                trailing_rail_start = Some(row);
             }
         }
         row += run.max(1);
     }
+    trailing_rail_start
 }
 
 struct LineFormatState<'a, 'b> {
@@ -305,6 +350,13 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
     }
 }
 
+struct LineFormatBodyOutput {
+    doc: RawDocument,
+    last_active_start_line: Option<u64>,
+    has_open_fence: bool,
+    has_early_option_lookback: bool,
+}
+
 fn parse_line_format(
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
@@ -313,7 +365,7 @@ fn parse_line_format(
     kind: AgentKind,
     colors: &LayoutColors,
     on_answer: Option<&mut dyn FnMut(AnswerLine)>,
-) -> RawDocument {
+) -> LineFormatBodyOutput {
     let search_start = body_end.saturating_sub(MARKER_SEARCH_WINDOW);
     let has_marker = (search_start..body_end).any(|idx| {
         parse_line_person(
@@ -337,7 +389,12 @@ fn parse_line_format(
             || (kind == AgentKind::Codex && parse_agent_status(&plain_slice[idx]).is_some())
     });
     if !has_marker {
-        return RawDocument::no_conversation_form();
+        return LineFormatBodyOutput {
+            doc: RawDocument::no_conversation_form(),
+            last_active_start_line: None,
+            has_open_fence: false,
+            has_early_option_lookback: false,
+        };
     }
 
     let body_start = skip_leading_banner(plain_slice, body_end, |p| match kind {
@@ -358,11 +415,28 @@ fn parse_line_format(
         }
     });
 
+    let has_early_option_lookback = (body_start..body_end.min(6)).any(|i| {
+        plain_slice[i]
+            .trim_start_matches(' ')
+            .strip_prefix(['❯', '›', '>'])
+            .is_some_and(|rest| {
+                let after = trim_spaces(rest);
+                after.starts_with(['▸', '▾']) || after.chars().next().is_some_and(|c| c.is_ascii_digit() && c != '1')
+            })
+    });
+
     let mut state = LineFormatState::new(kind, window_base, colors, on_answer);
     for idx in body_start..body_end {
         state.process_line(terminal_slice, plain_slice, body_end, idx);
     }
-    state.builder.finish()
+    let has_open_fence = state.builder.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
+    let last_active_start_line = state.builder.active_start_line();
+    LineFormatBodyOutput {
+        doc: state.builder.finish(),
+        last_active_start_line,
+        has_open_fence,
+        has_early_option_lookback,
+    }
 }
 
 fn is_line_format_chrome(
