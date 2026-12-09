@@ -4,6 +4,7 @@ mod composer_key_rules;
 mod composer_replay;
 mod composer_replay_tabs;
 mod composer_table;
+mod stop_recovery;
 mod transitions;
 mod worker;
 mod wrap_and_scroll;

@@ -11,13 +11,18 @@
 //! fallthrough arms.
 
 use horizon_conversation::{
-    AgentKind, AgentState, AssetRef, BRACKETED_PASTE_END, BRACKETED_PASTE_START, BlockBody, ComposerAction,
-    ComposerError, ConversationDocument, DocumentLimits, ForwardedKey, PermissionPrompt, PermissionPromptForm,
-    PermissionPromptKind, Question, QuestionCardForm, StatusLine, TerminalWritePlan, model_command_for_agent,
-    plan_submit_bytes,
+    AgentInputField, AgentKind, AgentState, AssetRef, BRACKETED_PASTE_END, BRACKETED_PASTE_START, BlockBody,
+    ComposerAction, ComposerError, ConversationDocument, DocumentLimits, ForwardedKey, PermissionPrompt,
+    PermissionPromptForm, PermissionPromptKind, Question, QuestionCardForm, StatusLine, TerminalWritePlan,
+    model_command_for_agent, plan_submit_bytes,
 };
 
 pub use super::composer_keys::{ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite, plan_composer_key_rule};
+pub use super::stop_recovery::{
+    MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS, STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP,
+    STOP_RESTORE_OBSERVE_WINDOW, StopPromptRecovery, StopRecoveryStep, check_input_field_for_composer_send,
+    clear_bytes_for_lines, clear_presses_for_lines, field_text_is_sent_prefix, field_text_matches_sent,
+};
 pub use super::write_machine::{
     CheckedWriteSequence, CheckedWriteStep, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite,
     ExpectedPanelStates, StepAdvanceOutcome, validate_delayed_submit_write, validate_step,
@@ -502,6 +507,34 @@ pub fn plan_panel_submit(
     state: PanelAgentState,
     bracketed_paste_enabled: bool,
 ) -> Result<TerminalWritePlan, ComposerError> {
+    plan_panel_submit_with_input_field(
+        text,
+        attachments,
+        state,
+        bracketed_paste_enabled,
+        &AgentInputField::Unavailable,
+        false,
+    )
+}
+
+/// Plan the exact terminal writes for a composer prompt submission, enforcing
+/// the shared non-empty terminal input-field guard via
+/// [`check_input_field_for_composer_send`].
+///
+/// # Errors
+///
+/// Returns [`ComposerError::StopClearInProgress`] or
+/// [`ComposerError::TerminalInputNotEmpty`] when the agent's terminal input
+/// field is non-empty or being cleared, or any state/validation error from
+/// [`plan_panel_submit`].
+pub fn plan_panel_submit_with_input_field(
+    text: &str,
+    attachments: &[AssetRef],
+    state: PanelAgentState,
+    bracketed_paste_enabled: bool,
+    input_field: &AgentInputField,
+    clearing_stopped_prompt: bool,
+) -> Result<TerminalWritePlan, ComposerError> {
     let prefix_digit = match state {
         PanelAgentState::Exited => return Err(ComposerError::AgentExited),
         PanelAgentState::Working => return Err(ComposerError::AgentBusy),
@@ -525,6 +558,8 @@ pub fn plan_panel_submit(
         PanelAgentState::OverlayOpen => return Err(ComposerError::OverlayRequiresTerminal),
     };
 
+    check_input_field_for_composer_send(state, input_field, clearing_stopped_prompt)?;
+
     let mut plan = plan_submit_bytes(text, attachments)?;
     if !bracketed_paste_enabled {
         plan.initial = strip_bracketed_paste(&plan.initial);
@@ -540,7 +575,10 @@ pub fn plan_panel_submit(
     Ok(plan)
 }
 
-fn strip_bracketed_paste(bytes: &[u8]) -> Vec<u8> {
+/// Strip outer bracketed-paste delimiters (`ESC[200~` .. `ESC[201~`) if
+/// present, returning the raw payload bytes.
+#[must_use]
+pub fn strip_bracketed_paste(bytes: &[u8]) -> Vec<u8> {
     let inner = bytes
         .strip_prefix(BRACKETED_PASTE_START)
         .and_then(|rest| rest.strip_suffix(BRACKETED_PASTE_END))
@@ -748,13 +786,42 @@ pub fn plan_composer_action_with_prompt(
     active_prompt: Option<&PermissionPrompt>,
     bracketed_paste_enabled: bool,
 ) -> ComposerWriteOutcome {
+    plan_composer_action_with_context(
+        action,
+        kind,
+        state,
+        active_prompt,
+        bracketed_paste_enabled,
+        &AgentInputField::Unavailable,
+        false,
+    )
+}
+
+/// Total decision function with the active [`PermissionPrompt`], the reader's
+/// live [`AgentInputField`], and whether a Stop restored-prompt clear is in
+/// progress.
+#[must_use]
+pub fn plan_composer_action_with_context(
+    action: &ComposerAction,
+    kind: AgentKind,
+    state: PanelAgentState,
+    active_prompt: Option<&PermissionPrompt>,
+    bracketed_paste_enabled: bool,
+    input_field: &AgentInputField,
+    clearing_stopped_prompt: bool,
+) -> ComposerWriteOutcome {
     match action {
-        ComposerAction::Submit { text, attachments } => {
-            match plan_panel_submit(text, attachments, state, bracketed_paste_enabled) {
-                Ok(plan) => ComposerWriteOutcome::Write(plan),
-                Err(err) => ComposerWriteOutcome::Refused(err),
-            }
-        }
+        ComposerAction::Submit { text, attachments } => match plan_panel_submit_with_input_field(
+            text,
+            attachments,
+            state,
+            bracketed_paste_enabled,
+            input_field,
+            clearing_stopped_prompt,
+        ) {
+            Ok(plan) => ComposerWriteOutcome::Write(plan),
+            Err(err) => ComposerWriteOutcome::Refused(err),
+        },
         ComposerAction::Interrupt => {
             let bytes = interrupt_bytes_for_agent(kind, state);
             if bytes.is_empty() {
@@ -873,11 +940,32 @@ pub const fn validate_remote_raw_bytes(
     state: PanelAgentState,
     kind: RemoteTerminalInputKind,
 ) -> Result<(), ComposerError> {
+    validate_remote_raw_bytes_with_input_field(state, kind, &AgentInputField::Unavailable, false)
+}
+
+/// Validate whether an away device may deliver `kind` to a home agent panel in
+/// `state`, enforcing the shared non-empty terminal input-field guard via
+/// [`check_input_field_for_composer_send`].
+///
+/// # Errors
+///
+/// Returns the matching [`ComposerError`] when `kind` is
+/// [`RemoteTerminalInputKind::ComposerSubmit`] and a permission prompt or
+/// overlay is open, a Stop clear pass is running, or the agent's terminal
+/// input field already contains text.
+pub const fn validate_remote_raw_bytes_with_input_field(
+    state: PanelAgentState,
+    kind: RemoteTerminalInputKind,
+    input_field: &AgentInputField,
+    clearing_stopped_prompt: bool,
+) -> Result<(), ComposerError> {
     match kind {
         RemoteTerminalInputKind::DirectTerminalInput => Ok(()),
         RemoteTerminalInputKind::ComposerSubmit => match state {
-            PanelAgentState::WaitingForInput
-            | PanelAgentState::Working
+            PanelAgentState::WaitingForInput => {
+                check_input_field_for_composer_send(state, input_field, clearing_stopped_prompt)
+            }
+            PanelAgentState::Working
             | PanelAgentState::QuestionOpen(_)
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => Ok(()),
