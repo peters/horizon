@@ -196,9 +196,10 @@ fn sync_repo_clone_search_loading_then_ok_ranking_cap_local_path_and_refresh_age
     assert!(reply.truncated);
     assert_eq!(reply.rows[0].name_with_owner, "acme/parking-web");
     assert!(reply.rows[0].is_private);
+    // The temp folder is behind a symlink on macOS, so both sides are made canonical.
     assert_eq!(
-        reply.rows[0].local_path,
-        fs::canonicalize(&checkout_dir).expect("canon").to_string_lossy()
+        fs::canonicalize(&reply.rows[0].local_path).expect("canon local path"),
+        fs::canonicalize(&checkout_dir).expect("canon")
     );
 
     // Filtered query ranks matching row first without truncation.
