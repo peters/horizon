@@ -1,10 +1,7 @@
-use super::{
-    Attention, AttentionBoard, AttentionTarget, TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS, TerminalStateObservation,
-    Waiting, next_attention_target,
-};
-use crate::agent_work::{BlockedCause, HookEvent, TITLE_SETTLE_MILLIS, TitleState, TurnLedger, TurnState};
+use super::{Attention, AttentionBoard, AttentionTarget, TerminalStateObservation, Waiting, next_attention_target};
+use crate::agent_work::{BlockedCause, BlockedKind, HookEvent, TITLE_SETTLE_MILLIS, TitleState, TurnLedger, TurnState};
 use crate::{PanelAgentState, PanelId};
-use horizon_conversation::QuestionCardForm;
+use horizon_conversation::{PermissionPromptForm, QuestionCardForm};
 
 fn ledger(state: TurnState, updated_at_millis: i64) -> TurnLedger {
     let mut ledger = TurnLedger::default();
@@ -520,24 +517,13 @@ fn terminal_reconciliation_never_false_idles_active_work_or_raises_or_approves_d
     ));
     assert_eq!(board.state("claude"), Attention::Working);
 
-    // Fresh hook with no prior active terminal frame waits out the settle window.
+    // Fresh hook with no prior active terminal frame NEVER clears Working by a timer.
     let mut fresh = AttentionBoard::default();
     fresh.observe_ledger("claude", &ledger(TurnState::Working, 2_000), 2_000);
     assert!(!fresh.reconcile_terminal_state("claude", idle_observation(), 2_200));
-    assert!(fresh.has_pending_terminal_reconcile());
     assert_eq!(fresh.state("claude"), Attention::Working);
-    assert!(!fresh.reconcile_terminal_state(
-        "claude",
-        idle_observation(),
-        2_200 + TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS - 1,
-    ));
+    assert!(!fresh.reconcile_terminal_state("claude", idle_observation(), 2_000 + 600_000));
     assert_eq!(fresh.state("claude"), Attention::Working);
-    assert!(fresh.reconcile_terminal_state(
-        "claude",
-        idle_observation(),
-        2_200 + TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS,
-    ));
-    assert_eq!(fresh.state("claude"), Attention::Idle);
 
     // Trust boundary: reconciliation never clears Done, Background, or Failed, and never raises Idle.
     let mut done_board = AttentionBoard::default();
@@ -564,4 +550,231 @@ fn terminal_reconciliation_never_false_idles_active_work_or_raises_or_approves_d
         10_200,
     ));
     assert_eq!(done_board.state("claude"), Attention::Idle);
+}
+
+#[test]
+fn elicitation_and_unrecognised_prompts_stay_needs_you_forever_under_fallback() {
+    let hook = |prompt: &str, name: &str, id: Option<&str>| HookEvent {
+        session_id: "s1".into(),
+        prompt_id: Some(prompt.into()),
+        hook_event_name: name.into(),
+        tool_use_id: id.map(Into::into),
+        ..HookEvent::default()
+    };
+
+    // MCP Elicitation: reader has no parser and reports WaitingForInput.
+    let mut board = AttentionBoard::default();
+    let mut claude = TurnLedger::default();
+    claude.apply(&hook("p1", "UserPromptSubmit", None), 100);
+    claude.apply(&hook("p1", "Elicitation", Some("elic-1")), 200);
+    assert_eq!(claude.blocked_kind(), Some(BlockedKind::Elicitation));
+    board.observe_ledger("claude", &claude, 200);
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+
+    // Even after a long idle period or spurious screen states, Elicitation never clears.
+    for t in [300, 2_000, 60_000, 3_600_000] {
+        assert!(!board.reconcile_terminal_state("claude", idle_observation(), t));
+        assert_eq!(board.state("claude"), Attention::NeedsYou);
+    }
+    assert!(!board.reconcile_terminal_state(
+        "claude",
+        TerminalStateObservation {
+            panel_state: PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
+            settled: true,
+            terminal_working: false,
+        },
+        3_600_100,
+    ));
+    assert!(!board.reconcile_terminal_state("claude", idle_observation(), 3_600_200));
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+
+    // Unrecognised prompt (blocked_kind: None) stays NeedsYou forever.
+    let mut unknown_board = AttentionBoard::default();
+    let unknown_blocked = ledger(TurnState::Blocked, 100);
+    assert_eq!(unknown_blocked.blocked_kind(), None);
+    unknown_board.observe_ledger("claude", &unknown_blocked, 100);
+    assert_eq!(unknown_board.state("claude"), Attention::NeedsYou);
+    assert!(!unknown_board.reconcile_terminal_state(
+        "claude",
+        TerminalStateObservation {
+            panel_state: PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
+            settled: true,
+            terminal_working: false,
+        },
+        200,
+    ));
+    assert!(!unknown_board.reconcile_terminal_state("claude", idle_observation(), 3_600_000));
+    assert_eq!(unknown_board.state("claude"), Attention::NeedsYou);
+
+    // PermissionRequest with an unrecognised permission prompt form (PermissionPromptForm::Unknown) stays NeedsYou.
+    let mut perm_board = AttentionBoard::default();
+    let mut perm_ledger = TurnLedger::default();
+    perm_ledger.apply(&hook("p1", "UserPromptSubmit", None), 100);
+    perm_ledger.apply(&hook("p1", "PermissionRequest", Some("perm-1")), 200);
+    perm_board.observe_ledger("claude", &perm_ledger, 200);
+    assert!(!perm_board.reconcile_terminal_state(
+        "claude",
+        TerminalStateObservation {
+            panel_state: PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown),
+            settled: true,
+            terminal_working: false,
+        },
+        250,
+    ));
+    assert!(!perm_board.reconcile_terminal_state("claude", idle_observation(), 3_600_000));
+    assert_eq!(perm_board.state("claude"), Attention::NeedsYou);
+}
+
+#[test]
+fn question_and_permission_require_matching_observed_screen_and_new_question_raises_at_once() {
+    let hook = |prompt: &str, name: &str, tool: Option<&str>, id: Option<&str>| HookEvent {
+        session_id: "s1".into(),
+        prompt_id: Some(prompt.into()),
+        hook_event_name: name.into(),
+        tool_name: tool.map(Into::into),
+        tool_use_id: id.map(Into::into),
+        ..HookEvent::default()
+    };
+
+    // Question never seen does not clear, even after long idle or seeing Working / PermissionOpen.
+    let mut board = AttentionBoard::default();
+    let mut claude = TurnLedger::default();
+    claude.apply(&hook("p1", "UserPromptSubmit", None, None), 100);
+    claude.apply(&hook("p1", "PreToolUse", Some("AskUserQuestion"), Some("q1")), 200);
+    board.observe_ledger("claude", &claude, 200);
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+    assert!(!board.reconcile_terminal_state(
+        "claude",
+        TerminalStateObservation {
+            panel_state: PanelAgentState::Working,
+            settled: true,
+            terminal_working: true,
+        },
+        250,
+    ));
+    assert!(!board.reconcile_terminal_state(
+        "claude",
+        TerminalStateObservation {
+            panel_state: PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed {
+                option_count: 2,
+                has_default: false,
+            }),
+            settled: true,
+            terminal_working: false,
+        },
+        300,
+    ));
+    assert!(!board.reconcile_terminal_state("claude", idle_observation(), 3_600_000));
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+
+    // Once QuestionOpen is observed and then gone, it clears to Idle.
+    assert!(!board.reconcile_terminal_state(
+        "claude",
+        TerminalStateObservation {
+            panel_state: PanelAgentState::QuestionOpen(QuestionCardForm::Fallback),
+            settled: true,
+            terminal_working: false,
+        },
+        3_600_100,
+    ));
+    assert!(board.reconcile_terminal_state("claude", idle_observation(), 3_600_200));
+    assert_eq!(board.state("claude"), Attention::Idle);
+
+    // A new question after a cleared one raises NeedsYou again at once, and requires seeing QuestionOpen again.
+    claude.apply(
+        &hook("p1", "PreToolUse", Some("AskUserQuestion"), Some("q2")),
+        3_600_300,
+    );
+    assert!(board.observe_ledger("claude", &claude, 3_600_300));
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+    assert!(!board.reconcile_terminal_state("claude", idle_observation(), 3_600_500));
+    assert_eq!(board.state("claude"), Attention::NeedsYou);
+
+    // Parsed PermissionRequest clears only after PermissionOpen(Parsed) is seen then gone.
+    let mut perm_board = AttentionBoard::default();
+    let mut perm_ledger = TurnLedger::default();
+    perm_ledger.apply(&hook("p2", "UserPromptSubmit", None, None), 100);
+    perm_ledger.apply(&hook("p2", "PermissionRequest", Some("Bash"), Some("perm-1")), 200);
+    perm_board.observe_ledger("claude", &perm_ledger, 200);
+    assert!(!perm_board.reconcile_terminal_state("claude", idle_observation(), 60_000));
+    assert_eq!(perm_board.state("claude"), Attention::NeedsYou);
+    assert!(!perm_board.reconcile_terminal_state(
+        "claude",
+        TerminalStateObservation {
+            panel_state: PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed {
+                option_count: 3,
+                has_default: false,
+            }),
+            settled: true,
+            terminal_working: false,
+        },
+        60_100,
+    ));
+    assert!(perm_board.reconcile_terminal_state("claude", idle_observation(), 60_200));
+    assert_eq!(perm_board.state("claude"), Attention::Idle);
+}
+
+#[test]
+fn working_with_quiet_screen_or_alternate_layout_never_false_idles() {
+    let cases = [
+        ("long tool with no working line", PanelAgentState::WaitingForInput, 0),
+        ("background task with quiet screen", PanelAgentState::WaitingForInput, 2),
+        ("sub-agent with no working line", PanelAgentState::WaitingForInput, 0),
+        ("hidden spinner in a narrow panel", PanelAgentState::WaitingForInput, 0),
+        ("alternate screen layout", PanelAgentState::AlternateScreen, 0),
+        ("agent overlay layout", PanelAgentState::OverlayOpen, 0),
+    ];
+    for (label, panel_state, bg) in cases {
+        let mut board = AttentionBoard::default();
+        let mut active = ledger(TurnState::Working, 1_000);
+        active.background_tasks = bg;
+        board.observe_ledger("claude", &active, 1_000);
+        assert_eq!(board.state("claude"), Attention::Working, "{label}");
+        assert!(
+            !board.reconcile_terminal_state(
+                "claude",
+                TerminalStateObservation {
+                    panel_state,
+                    settled: true,
+                    terminal_working: false,
+                },
+                3_600_000,
+            ),
+            "{label}"
+        );
+        assert_eq!(board.state("claude"), Attention::Working, "{label}");
+    }
+}
+
+#[test]
+fn reconciliation_preserves_background_task_count_and_shows_background() {
+    let mut board = AttentionBoard::default();
+    let mut active = ledger(TurnState::Working, 1_000);
+    active.background_tasks = 2;
+    board.observe_ledger("claude", &active, 1_000);
+    assert_eq!(board.state("claude"), Attention::Working);
+
+    // Reader positively observes Working, then the turn settles back to WaitingForInput.
+    assert!(!board.reconcile_terminal_state(
+        "claude",
+        TerminalStateObservation {
+            panel_state: PanelAgentState::Working,
+            settled: true,
+            terminal_working: true,
+        },
+        1_100,
+    ));
+    assert!(board.reconcile_terminal_state("claude", idle_observation(), 1_200));
+    assert_eq!(board.state("claude"), Attention::Background);
+    assert_eq!(board.turn_state("claude"), TurnState::Interrupted);
+
+    // Unchanged ledger poll does not re-raise Working and keeps Background.
+    assert!(!board.observe_ledger("claude", &active, 1_700));
+    assert_eq!(board.state("claude"), Attention::Background);
+
+    // When a subsequent Stop reports background_tasks == 0, it transitions cleanly.
+    let mut finished = ledger(TurnState::Finished, 2_000);
+    finished.background_tasks = 0;
+    assert!(board.observe_ledger("claude", &finished, 2_000));
+    assert_eq!(board.state("claude"), Attention::Done);
 }

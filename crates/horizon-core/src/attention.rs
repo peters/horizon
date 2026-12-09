@@ -10,14 +10,34 @@
 
 use std::collections::BTreeMap;
 
-use crate::agent_work::{BlockedCause, TitleClaim, TitleState, TurnLedger, TurnState};
+use horizon_conversation::PermissionPromptForm;
+
+use crate::agent_work::{BlockedCause, BlockedKind, TitleClaim, TitleState, TurnLedger, TurnState};
 use crate::{PanelAgentState, PanelId};
 
-/// How long a hooked panel must remain settled at `WaitingForInput` with no
-/// active working indicator before terminal-state reconciliation clears a
-/// stale `Working` or `Blocked` state when no active terminal state was
-/// observed yet (covering the brief window right after a hook fires).
-pub const TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS: i64 = 1_500;
+/// Which open prompt screen the conversation reader must positively observe
+/// before terminal-state reconciliation may clear a hooked [`TurnState::Blocked`]
+/// wait.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ObservedBlockerScreen {
+    Question,
+    Permission,
+}
+
+/// Maps a recorded [`BlockedKind`] to the screen state the conversation reader
+/// must positively observe before the fallback may clear [`TurnState::Blocked`].
+///
+/// Explicit match with no wildcard arm so any future [`BlockedKind`] fails to
+/// compile until its screen-recognition rule is decided. Any kind without a
+/// positive screen parser (such as [`BlockedKind::Elicitation`]) returns `None`
+/// and is never cleared by the fallback.
+const fn clearable_blocker_screen(kind: BlockedKind) -> Option<ObservedBlockerScreen> {
+    match kind {
+        BlockedKind::PermissionRequest => Some(ObservedBlockerScreen::Permission),
+        BlockedKind::QuestionTool => Some(ObservedBlockerScreen::Question),
+        BlockedKind::Elicitation => None,
+    }
+}
 
 /// Narrow terminal-derived observation passed into
 /// [`AttentionBoard::reconcile_terminal_state`] to clear a stale hooked
@@ -25,10 +45,16 @@ pub const TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS: i64 = 1_500;
 /// prompt without emitting a closing lifecycle hook.
 ///
 /// Trust boundary: terminal text is untrusted, agent-controlled output.
-/// Reconciliation may only clear an open hooked `Working` or `Blocked` state
-/// toward `Idle`. It never raises attention, never escalates `Working` to
-/// `NeedsYou`, never mutates the on-disk `WorkStore` ledger, and never marks
-/// `Finished` (`Done`) or `Failed` work as approved or seen.
+/// Reconciliation never clears by a timer. It clears `Blocked` only when the
+/// recorded [`BlockedKind`] is positively recognised by the conversation reader,
+/// that exact open screen (`QuestionOpen` or `PermissionOpen`) was observed
+/// after the blocking hook, and the screen has now settled back at
+/// `WaitingForInput` with no working indicator. It clears `Working` only after
+/// `PanelAgentState::Working` was positively observed for the turn and has now
+/// settled back at `WaitingForInput` with no working indicator. It preserves
+/// `background_tasks`, never raises attention, never escalates `Working` to
+/// `NeedsYou`, never mutates the on-disk `WorkStore` ledger, and never clears
+/// `Finished` (`Done`), `Background`, or `Failed` states.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TerminalStateObservation {
     /// State derived by the conversation reader from a parsed
@@ -208,13 +234,15 @@ struct Panel {
     ended_at_millis: Option<i64>,
     background_tasks: u32,
     blocked_cause: Option<BlockedCause>,
+    blocked_kind: Option<BlockedKind>,
     title: TitleSource,
     working: bool,
     seen_at_millis: i64,
     marked_unread: bool,
     reconciled_idle_at: Option<(u64, i64, TurnState)>,
-    terminal_saw_active: bool,
-    terminal_idle_since_millis: Option<i64>,
+    saw_working_screen: bool,
+    saw_question_screen: bool,
+    saw_permission_screen: bool,
 }
 
 #[derive(Clone)]
@@ -226,6 +254,7 @@ struct LedgerOutcome {
     ended_at_millis: Option<i64>,
     background_tasks: u32,
     blocked_cause: Option<BlockedCause>,
+    blocked_kind: Option<BlockedKind>,
 }
 
 impl Panel {
@@ -241,13 +270,15 @@ impl Panel {
             ended_at_millis: None,
             background_tasks: 0,
             blocked_cause: None,
+            blocked_kind: None,
             title: TitleSource::default(),
             working: false,
             seen_at_millis: now_millis,
             marked_unread: false,
             reconciled_idle_at: None,
-            terminal_saw_active: false,
-            terminal_idle_since_millis: None,
+            saw_working_screen: false,
+            saw_question_screen: false,
+            saw_permission_screen: false,
         }
     }
 
@@ -269,7 +300,7 @@ impl Panel {
             TurnState::Blocked => Attention::NeedsYou,
             TurnState::Failed if self.unseen() => Attention::NeedsYou,
             TurnState::Working => Attention::Working,
-            TurnState::Finished if self.background_tasks > 0 => Attention::Background,
+            TurnState::Finished | TurnState::Interrupted if self.background_tasks > 0 => Attention::Background,
             TurnState::Finished | TurnState::Interrupted if self.unseen() => Attention::Done,
             _ => Attention::Idle,
         };
@@ -289,23 +320,29 @@ impl Panel {
         Attention::Idle
     }
 
+    fn clear_terminal_observations(&mut self) {
+        self.saw_working_screen = false;
+        self.saw_question_screen = false;
+        self.saw_permission_screen = false;
+    }
+
     fn reset_turn(&mut self) {
         self.prompt_id = None;
         self.state = TurnState::Unknown;
         self.ended_at_millis = None;
         self.background_tasks = 0;
         self.blocked_cause = None;
+        self.blocked_kind = None;
         self.reconciled_idle_at = None;
-        self.terminal_saw_active = false;
-        self.terminal_idle_since_millis = None;
+        self.clear_terminal_observations();
     }
 
     fn apply_outcome(&mut self, outcome: LedgerOutcome) {
         if outcome.state == TurnState::Working {
             self.marked_unread = false;
         }
-        let bg_changed =
-            outcome.state == TurnState::Finished && (outcome.background_tasks > 0) != (self.background_tasks > 0);
+        let bg_changed = matches!(outcome.state, TurnState::Finished | TurnState::Interrupted)
+            && (outcome.background_tasks > 0) != (self.background_tasks > 0);
         let changed = outcome.state != self.state
             || outcome.prompt_id != self.prompt_id
             || bg_changed
@@ -325,6 +362,9 @@ impl Panel {
         self.background_tasks = outcome.background_tasks;
         self.blocked_cause = (outcome.state == TurnState::Blocked)
             .then_some(outcome.blocked_cause)
+            .flatten();
+        self.blocked_kind = (outcome.state == TurnState::Blocked)
+            .then_some(outcome.blocked_kind)
             .flatten();
     }
 }
@@ -350,11 +390,13 @@ impl AttentionBoard {
             return false;
         }
         if first || relaunched || ledger.updated_at_millis >= held.observed_at_millis {
+            let next_blocked_kind = ledger.blocked_kind();
             let ledger_advanced = first
                 || relaunched
                 || ledger.updated_at_millis > held.observed_at_millis
                 || ledger.prompt_id != held.prompt_id
-                || ledger.state != held.state;
+                || ledger.state != held.state
+                || next_blocked_kind != held.blocked_kind;
             if relaunched || (first && (!held.title.claim.answers() || ledger.heard_an_event())) {
                 held.seen_at_millis = ledger.updated_at_millis;
                 held.marked_unread = false;
@@ -362,8 +404,7 @@ impl AttentionBoard {
                 held.reset_turn();
             } else if ledger_advanced {
                 held.reconciled_idle_at = None;
-                held.terminal_saw_active = false;
-                held.terminal_idle_since_millis = None;
+                held.clear_terminal_observations();
             }
             held.session_id.clone_from(&ledger.session_id);
             held.generation = ledger.generation;
@@ -450,12 +491,20 @@ impl AttentionBoard {
     }
 
     /// Reconciles an open hooked `Working` or `Blocked` state toward `Idle`
-    /// using the conversation reader's derived terminal state when the agent
-    /// returned to its idle input prompt without emitting a closing hook.
+    /// (or `Background` when `background_tasks > 0`) using the conversation
+    /// reader's derived terminal state when the agent returned to its idle
+    /// input prompt without emitting a closing hook.
     ///
-    /// Never raises attention, never escalates `Working` to `NeedsYou`, never
-    /// mutates the on-disk `WorkStore` ledger, and never clears `Finished`
-    /// (`Done`), `Background`, or `Failed` states.
+    /// Never clears by a timer. `Blocked` clears only when `blocked_kind` maps
+    /// via [`clearable_blocker_screen`] to a screen the reader positively
+    /// recognises, that exact screen was observed after the blocking hook, and
+    /// the reader is now settled at `WaitingForInput` with no working
+    /// indicator. `Working` clears only after `PanelAgentState::Working` was
+    /// positively observed for this turn and the reader is now settled at
+    /// `WaitingForInput` with no working indicator. Preserves
+    /// `background_tasks`, never raises attention, never escalates `Working` to
+    /// `NeedsYou`, never mutates the on-disk `WorkStore` ledger, and never
+    /// clears `Finished` (`Done`), `Background`, or `Failed` states.
     pub fn reconcile_terminal_state(
         &mut self,
         panel: &str,
@@ -465,58 +514,75 @@ impl AttentionBoard {
         let Some(held) = self.panels.get_mut(panel) else {
             return false;
         };
-        if !held.hooked || !matches!(held.state, TurnState::Working | TurnState::Blocked) {
-            held.terminal_saw_active = false;
-            held.terminal_idle_since_millis = None;
+        if !held.hooked {
+            held.clear_terminal_observations();
             return false;
         }
-        if observation.terminal_working
-            || matches!(
-                observation.panel_state,
-                PanelAgentState::Working | PanelAgentState::QuestionOpen(_) | PanelAgentState::PermissionOpen(_)
-            )
-        {
-            held.terminal_saw_active = true;
-            held.terminal_idle_since_millis = None;
-            return false;
-        }
-        if observation.panel_state != PanelAgentState::WaitingForInput || !observation.settled {
-            held.terminal_idle_since_millis = None;
-            return false;
-        }
-        let ready_to_clear = if held.terminal_saw_active {
-            true
-        } else {
-            let idle_since = *held.terminal_idle_since_millis.get_or_insert(now_millis);
-            let idle_elapsed = now_millis.saturating_sub(idle_since) >= TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS;
-            let after_ledger =
-                now_millis.saturating_sub(held.observed_at_millis) >= TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS;
-            idle_elapsed && after_ledger
-        };
-        if !ready_to_clear {
-            return false;
+        match held.state {
+            TurnState::Blocked => {
+                let Some(required) = held.blocked_kind.and_then(clearable_blocker_screen) else {
+                    return false;
+                };
+                match observation.panel_state {
+                    PanelAgentState::QuestionOpen(_) => {
+                        held.saw_question_screen = true;
+                        return false;
+                    }
+                    PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed { .. }) => {
+                        held.saw_permission_screen = true;
+                        return false;
+                    }
+                    PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown) => {
+                        return false;
+                    }
+                    PanelAgentState::WaitingForInput if observation.settled && !observation.terminal_working => {
+                        let saw_matching = match required {
+                            ObservedBlockerScreen::Question => held.saw_question_screen,
+                            ObservedBlockerScreen::Permission => held.saw_permission_screen,
+                        };
+                        if !saw_matching {
+                            return false;
+                        }
+                    }
+                    PanelAgentState::WaitingForInput
+                    | PanelAgentState::Working
+                    | PanelAgentState::OverlayOpen
+                    | PanelAgentState::Exited
+                    | PanelAgentState::AlternateScreen => return false,
+                }
+            }
+            TurnState::Working => match observation.panel_state {
+                PanelAgentState::Working => {
+                    held.saw_working_screen = true;
+                    return false;
+                }
+                PanelAgentState::WaitingForInput if observation.settled && !observation.terminal_working => {
+                    if !held.saw_working_screen {
+                        return false;
+                    }
+                }
+                PanelAgentState::WaitingForInput
+                | PanelAgentState::QuestionOpen(_)
+                | PanelAgentState::PermissionOpen(_)
+                | PanelAgentState::OverlayOpen
+                | PanelAgentState::Exited
+                | PanelAgentState::AlternateScreen => return false,
+            },
+            TurnState::Unknown | TurnState::Finished | TurnState::Interrupted | TurnState::Failed => {
+                held.clear_terminal_observations();
+                return false;
+            }
         }
         let before = held.attention();
         held.reconciled_idle_at = Some((held.generation, held.observed_at_millis, held.state));
         held.state = TurnState::Interrupted;
         held.blocked_cause = None;
-        held.background_tasks = 0;
+        held.blocked_kind = None;
         held.state_since_millis = now_millis;
         held.ended_at_millis = Some(now_millis);
         held.seen_at_millis = held.seen_at_millis.max(now_millis);
-        held.terminal_saw_active = false;
-        held.terminal_idle_since_millis = None;
+        held.clear_terminal_observations();
         held.attention() != before
-    }
-
-    /// Whether any hooked panel has a pending terminal-idle settle window.
-    #[must_use]
-    pub fn has_pending_terminal_reconcile(&self) -> bool {
-        self.panels.values().any(|held| {
-            held.hooked
-                && matches!(held.state, TurnState::Working | TurnState::Blocked)
-                && held.terminal_idle_since_millis.is_some()
-        })
     }
 
     /// Records the working indicator of a panel whose launch has no active
@@ -665,6 +731,7 @@ fn ledger_outcome(ledger: &TurnLedger) -> LedgerOutcome {
         ended_at_millis,
         background_tasks: ledger.background_tasks,
         blocked_cause: ledger.blocked_cause(),
+        blocked_kind: ledger.blocked_kind(),
     }
 }
 

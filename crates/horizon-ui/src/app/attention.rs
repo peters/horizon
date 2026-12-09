@@ -18,8 +18,8 @@ use horizon_core::agent_work::{
 };
 use horizon_core::thread_list::ExternalClaudeSession;
 use horizon_core::{
-    Attention, AttentionBoard, AttentionTarget, PanelId, PanelKind, SidebarView, TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS,
-    TerminalStateObservation, current_unix_millis, derive_agent_state,
+    Attention, AttentionBoard, AttentionTarget, PanelId, PanelKind, SidebarView, TerminalStateObservation,
+    current_unix_millis, derive_agent_state,
 };
 
 use crate::theme;
@@ -369,11 +369,6 @@ impl HorizonApp {
             self.attention.count_change();
             ctx.request_repaint();
             self.note_changed_panels(reconciled_moves, ctx);
-        }
-        if self.attention.states.has_pending_terminal_reconcile() {
-            ctx.request_repaint_after(Duration::from_millis(
-                TERMINAL_IDLE_RECONCILE_SETTLE_MILLIS.cast_unsigned(),
-            ));
         }
 
         let panel_count_changed = self.board.panels.len() != self.attention.last_panel_count;

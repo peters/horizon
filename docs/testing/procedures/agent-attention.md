@@ -167,6 +167,14 @@ panel.
    Result: The `Claude` panel row and title bar show **Working**, and then clear
    to **Idle** when `PostToolUseFailure` arrives.
 
+   NOTE: When no closing hook arrives, terminal-state reconciliation clears
+   **Needs you** only for a recorded question tool or permission request after
+   the reader saw that exact prompt open and then saw the settled idle prompt.
+   It never clears by a timer. An `Elicitation` form, an unrecognised prompt, a
+   prompt that the reader did not see open, or a **Working** turn with a quiet
+   screen stays in its hooked state. Reconciliation keeps any recorded
+   `background_tasks` count so a turn with background work shows **Background**.
+
 ### 6.3 A3 — Terminal title states on a Codex panel
 
 1. Click `Beta`, and make the stand-in `Codex` panel write a plain ready title
@@ -329,8 +337,11 @@ panel.
   preserves open questions across focus changes.
 - 6.2 shows `Background` when background tasks remain, and shows `Done` or
   `Idle` when only a teammate remains (idle or working, see the note in 6.2). It clears failed `Needs you` states
-  when the operator looks at the panel, and clears `Needs you` and `Working`
-  when `PostToolUseFailure` arrives with `is_interrupt` set to `true`.
+  when the operator looks at the panel, clears `Needs you` and `Working`
+  when `PostToolUseFailure` arrives with `is_interrupt` set to `true`, and
+  keeps `Elicitation`, unrecognised prompts, never-seen prompts, quiet-screen
+  `Working` turns, and recorded `background_tasks` counts under terminal-state
+  reconciliation.
 - 6.3 derives `Working`, `Needs you`, and `Done` from `Codex` state titles
   without label jitter.
 - 6.4 jumps to `Needs you` before `Done`, cycles across panels that wait, and

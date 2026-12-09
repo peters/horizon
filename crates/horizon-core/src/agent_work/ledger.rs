@@ -105,6 +105,24 @@ impl BlockedCause {
     }
 }
 
+/// The lifecycle hook source of an open [`TurnState::Blocked`] wait.
+///
+/// Terminal-state reconciliation checks this enum explicitly with no wildcard
+/// arm so only prompt kinds with a positive screen parser in the conversation
+/// reader can ever be cleared by the fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockedKind {
+    /// A tool permission prompt (`PermissionRequest` hook).
+    PermissionRequest,
+    /// An interactive question tool (`PreToolUse` for `AskUserQuestion` or
+    /// `request_user_input`).
+    QuestionTool,
+    /// An MCP elicitation form (`Elicitation` hook), which the conversation
+    /// reader does not parse.
+    Elicitation,
+}
+
 /// A matching Stop closes only its own prompt. Missing identifiers never
 /// establish an unfinished turn, even if the terminal shows a spinner.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -130,6 +148,10 @@ pub struct TurnLedger {
     /// permission or question lifecycle event.
     #[serde(default)]
     pub blocked_cause: Option<BlockedCause>,
+    /// Lifecycle source of the current [`TurnState::Blocked`] wait, when known
+    /// and unambiguous across all pending blockers.
+    #[serde(default)]
+    pub blocked_kind: Option<BlockedKind>,
     /// Sanitized Git branch last reported by a hook event in this session.
     #[serde(default)]
     pub branch: Option<String>,
@@ -142,6 +164,8 @@ pub struct TurnLedger {
     pub(super) pending_questions: Vec<String>,
     #[serde(default)]
     pub(super) pending_causes: Vec<(String, BlockedCause)>,
+    #[serde(default)]
+    pub(super) pending_kinds: Vec<(String, BlockedKind)>,
     pub(super) turn_closed: bool,
     /// The tool calls that `PreToolUse` announced in this turn and that have no
     /// `PostToolUse` yet, as `(tool_use_id, tool_name)`. Claude Code sends
@@ -205,6 +229,24 @@ impl TurnLedger {
         }
     }
 
+    /// Lifecycle source of the current [`TurnState::Blocked`] wait, or `None`
+    /// when not blocked, unknown, or when multiple blocker kinds are open at
+    /// once.
+    #[must_use]
+    pub fn blocked_kind(&self) -> Option<BlockedKind> {
+        if self.state != TurnState::Blocked {
+            return None;
+        }
+        if self.pending_kinds.is_empty() {
+            return self.blocked_kind;
+        }
+        let first = self.pending_kinds[0].1;
+        self.pending_kinds
+            .iter()
+            .all(|(_, kind)| *kind == first)
+            .then_some(first)
+    }
+
     /// The single blocked tool call ID when this turn waits in
     /// [`TurnState::Blocked`] on one identified tool call.
     #[must_use]
@@ -248,7 +290,9 @@ impl TurnLedger {
             self.state = TurnState::Unknown;
             self.state_changed_at_millis = 0;
             self.blocked_cause = None;
+            self.blocked_kind = None;
             self.pending_causes.clear();
+            self.pending_kinds.clear();
             return;
         }
         let prev = (self.generation, self.state, self.background_tasks > 0);
@@ -265,23 +309,7 @@ impl TurnLedger {
                 let session_id = std::mem::take(&mut self.session_id);
                 self.reset_for_session(&session_id);
             }
-            "UserPromptSubmit" => {
-                self.prompt_id = event.prompt_id.clone().filter(|id| !id.is_empty());
-                self.state = if self.prompt_id.is_some() {
-                    TurnState::Working
-                } else {
-                    TurnState::Unknown
-                };
-                self.pending_questions.clear();
-                self.pending_causes.clear();
-                self.open_tool_uses.clear();
-                self.blocked_cause = None;
-                self.ended_at_millis = None;
-                self.deliberate_exit = false;
-                self.turn_closed = false;
-                self.stop_review = StopReview::Clear;
-                self.background_tasks = 0;
-            }
+            "UserPromptSubmit" => self.begin_prompt(event.prompt_id.as_deref()),
             "SessionEnd" => {
                 self.ended_at_millis = Some(now_millis);
                 self.deliberate_exit |= event.reason.as_deref() != Some("other");
@@ -321,7 +349,11 @@ impl TurnLedger {
             }
             _ if self.turn_closed => return,
             "PermissionRequest" => self.block_on_permission(event),
-            "Elicitation" => self.block_on(event.tool_use_id.as_deref(), BlockedCause::Question),
+            "Elicitation" => self.block_on(
+                event.tool_use_id.as_deref(),
+                BlockedCause::Question,
+                BlockedKind::Elicitation,
+            ),
             "PreToolUse"
                 if matches!(
                     event.tool_name.as_deref(),
@@ -329,7 +361,11 @@ impl TurnLedger {
                 ) =>
             {
                 self.remember_tool_use(event);
-                self.block_on(event.tool_use_id.as_deref(), BlockedCause::Question);
+                self.block_on(
+                    event.tool_use_id.as_deref(),
+                    BlockedCause::Question,
+                    BlockedKind::QuestionTool,
+                );
             }
             "PreToolUse" => {
                 self.remember_tool_use(event);
@@ -341,6 +377,26 @@ impl TurnLedger {
         }
         self.apply_git_metadata(event);
         self.record_timestamp(prev, is_new_prompt, now_millis);
+    }
+
+    fn begin_prompt(&mut self, prompt_id: Option<&str>) {
+        self.prompt_id = prompt_id.filter(|id| !id.is_empty()).map(str::to_owned);
+        self.state = if self.prompt_id.is_some() {
+            TurnState::Working
+        } else {
+            TurnState::Unknown
+        };
+        self.pending_questions.clear();
+        self.pending_causes.clear();
+        self.pending_kinds.clear();
+        self.open_tool_uses.clear();
+        self.blocked_cause = None;
+        self.blocked_kind = None;
+        self.ended_at_millis = None;
+        self.deliberate_exit = false;
+        self.turn_closed = false;
+        self.stop_review = StopReview::Clear;
+        self.background_tasks = 0;
     }
 
     fn apply_git_metadata(&mut self, event: &HookEvent) {
@@ -403,7 +459,7 @@ impl TurnLedger {
 
     fn block_on_permission(&mut self, event: &HookEvent) {
         let id = self.permission_target(event);
-        self.block_on(id.as_deref(), BlockedCause::Permission);
+        self.block_on(id.as_deref(), BlockedCause::Permission, BlockedKind::PermissionRequest);
     }
 
     /// The tool call that a `PermissionRequest` asks about: its own
@@ -428,11 +484,14 @@ impl TurnLedger {
         let was_blocked = !self.pending_questions.is_empty();
         self.pending_questions.retain(|pending| pending != id);
         self.pending_causes.retain(|(pending, _)| pending != id);
+        self.pending_kinds.retain(|(pending, _)| pending != id);
         if was_blocked && self.pending_questions.is_empty() && self.state == TurnState::Blocked {
             self.state = TurnState::Working;
             self.blocked_cause = None;
+            self.blocked_kind = None;
         } else if self.state == TurnState::Blocked {
             self.blocked_cause = self.pending_causes.first().map(|(_, cause)| *cause);
+            self.blocked_kind = self.unambiguous_pending_kind();
         }
     }
 
@@ -454,8 +513,10 @@ impl TurnLedger {
         self.prompt_id = None;
         self.pending_questions.clear();
         self.pending_causes.clear();
+        self.pending_kinds.clear();
         self.open_tool_uses.clear();
         self.blocked_cause = None;
+        self.blocked_kind = None;
         self.branch = None;
         self.pull_request = None;
         self.pull_request_branch = None;
@@ -473,11 +534,21 @@ impl TurnLedger {
         self.state = state;
         if state != TurnState::Blocked {
             self.pending_causes.clear();
+            self.pending_kinds.clear();
             self.blocked_cause = None;
+            self.blocked_kind = None;
         }
     }
 
-    fn block_on(&mut self, id: Option<&str>, cause: BlockedCause) {
+    fn unambiguous_pending_kind(&self) -> Option<BlockedKind> {
+        let first = self.pending_kinds.first()?.1;
+        self.pending_kinds
+            .iter()
+            .all(|(_, kind)| *kind == first)
+            .then_some(first)
+    }
+
+    fn block_on(&mut self, id: Option<&str>, cause: BlockedCause, kind: BlockedKind) {
         // An uncorrelated request remains blocked for the rest of the turn.
         let id = id.unwrap_or("").to_string();
         if !self.pending_questions.contains(&id) {
@@ -489,10 +560,18 @@ impl TurnLedger {
                 *existing = cause;
             }
         } else {
-            self.pending_causes.push((id, cause));
+            self.pending_causes.push((id.clone(), cause));
+        }
+        if let Some((_, existing)) = self.pending_kinds.iter_mut().find(|(pending, _)| pending == &id) {
+            if matches!(*existing, BlockedKind::PermissionRequest) {
+                *existing = kind;
+            }
+        } else {
+            self.pending_kinds.push((id, kind));
         }
         self.state = TurnState::Blocked;
         self.blocked_cause = self.pending_causes.first().map(|(_, c)| *c).or(Some(cause));
+        self.blocked_kind = self.unambiguous_pending_kind();
     }
 }
 
@@ -912,23 +991,35 @@ mod tests {
 
         ledger.apply(&with_id("PermissionRequest", "perm-1"), 2);
         assert_eq!(
-            (ledger.state, ledger.blocked_cause()),
-            (TurnState::Blocked, Some(BlockedCause::Permission))
+            (ledger.state, ledger.blocked_cause(), ledger.blocked_kind()),
+            (
+                TurnState::Blocked,
+                Some(BlockedCause::Permission),
+                Some(BlockedKind::PermissionRequest),
+            )
         );
         assert_eq!(BlockedCause::Permission.word(), "Permission");
 
         ledger.apply(&with_id("Elicitation", "ask-1"), 3);
         assert_eq!(ledger.blocked_cause(), Some(BlockedCause::Permission));
+        assert_eq!(ledger.blocked_kind(), None);
 
         ledger.apply(&with_id("PostToolUse", "perm-1"), 4);
         assert_eq!(
-            (ledger.state, ledger.blocked_cause()),
-            (TurnState::Blocked, Some(BlockedCause::Question))
+            (ledger.state, ledger.blocked_cause(), ledger.blocked_kind()),
+            (
+                TurnState::Blocked,
+                Some(BlockedCause::Question),
+                Some(BlockedKind::Elicitation),
+            )
         );
         assert_eq!(BlockedCause::Question.word(), "Question");
 
         ledger.apply(&with_id("ElicitationResult", "ask-1"), 5);
-        assert_eq!((ledger.state, ledger.blocked_cause()), (TurnState::Working, None));
+        assert_eq!(
+            (ledger.state, ledger.blocked_cause(), ledger.blocked_kind()),
+            (TurnState::Working, None, None)
+        );
 
         for (index, tool_name) in ["AskUserQuestion", "request_user_input"].into_iter().enumerate() {
             let at = 6 + i64::try_from(index).expect("index") * 2;
@@ -936,8 +1027,10 @@ mod tests {
             ask_tool.tool_name = Some(tool_name.into());
             ledger.apply(&ask_tool, at);
             assert_eq!(ledger.blocked_cause(), Some(BlockedCause::Question), "{tool_name}");
+            assert_eq!(ledger.blocked_kind(), Some(BlockedKind::QuestionTool), "{tool_name}");
             ledger.apply(&with_id("PostToolUse", &format!("id-{tool_name}")), at + 1);
             assert_eq!(ledger.blocked_cause(), None);
+            assert_eq!(ledger.blocked_kind(), None);
         }
 
         ledger.apply(&event("StopFailure", Some("p")), 12);
