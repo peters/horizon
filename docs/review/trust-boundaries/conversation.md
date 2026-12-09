@@ -368,30 +368,42 @@ until validated.
   permission-card answers emit only the fixed bytes permitted by that state and
   card form.
 - **Permission prompt display and unknown-prompt safety net.** Terminal text
-  inside a permission prompt (command, agent description, diff, path, title,
-  option labels) is untrusted input. `PermissionPrompt` enforces fixed limits
-  (`MAX_TEXT_BYTES`, `MAX_PERMISSION_CODE_LINES`, `MAX_PERMISSION_OPTIONS`,
-  `MAX_PERMISSION_KEY_BYTES`, `MAX_PERMISSION_SEND_BYTES`) and never silently
-  elides the middle of a command or diff: when content exceeds a limit,
-  `truncated` is set to `true` and the UI displays a truncation warning with an
-  **Open terminal view** button. The command code block shows only the exact
-  command with all line breaks intact; outer column-0 dashed separator rules
-  (`╌`, `┄`, `┈`) bracketing a command or diff are dropped while interior lines
-  stay verbatim, and any agent-supplied description (whether above the opening
-  dashed rule or in `DIM`/`Ansi(8 | 240..=250)` style below the command) is
-  separated into `PermissionPrompt::description` and rendered outside the code
-  block in proportional prose style labelled as `Agent description:` so a
-  command-like description can never read as part of the command. Before
-  painting any permission prompt text, `escape_untrusted_display_text` renders
-  C0, DEL, C1, bidi override/isolate, and invisible format characters as visible
-  escapes (`\xNN` or `\u{NNNN}`) so hidden characters cannot disguise a command
-  or path. Option lists and key hints of a prompt or question never become a
-  user turn or agent prose while open or in scrollback after an answer. Interactive
-  agent overlays and pickers (such as `/model`, expanded `More models`, and `/status`)
-  map to `PermissionPromptKind::AgentOverlay` (`PanelAgentState::OverlayOpen`), which
-  trims the overlay lines out of the conversation body, refuses free text, digits,
-  Enter, slash popup, model control, and away composer submits, allows `Esc` and
-  `Ctrl+C` (empty draft), and offers **Open terminal view** on a neutral card.
+  inside a permission prompt (command, agent description, diff, structured
+  fields, plan Markdown, path, title, option labels) is untrusted input.
+  `PermissionPrompt` enforces fixed limits (`MAX_TEXT_BYTES`,
+  `MAX_PERMISSION_CODE_LINES`, `MAX_PERMISSION_FIELDS`,
+  `MAX_PERMISSION_OPTIONS`, `MAX_PERMISSION_KEY_BYTES`,
+  `MAX_PERMISSION_SEND_BYTES`) and never silently elides the middle of a
+  command or diff: when content exceeds a limit, `truncated` is set to `true`
+  and the UI displays a truncation warning with an **Open terminal view**
+  button. The command code block shows only the exact command with all line
+  breaks intact; outer column-0 dashed separator rules (`╌`, `┄`, `┈`)
+  bracketing a command, diff, tool payload, or plan are dropped while interior
+  lines stay verbatim, right-aligned header key hints separated by at least 4
+  spaces are stripped from prompt header lines only (never from commands or
+  field values), structured `key: value` tool fields (such as `url` and
+  `prompt` on WebFetch) render as escaped fields outside a code box, and plan
+  approval bodies (`PermissionPromptKind::Plan`) pass through
+  `escape_untrusted_display_text` and `horizon_conversation::markdown::to_nodes`
+  before rendering as wrapped Markdown prose. Any agent-supplied description
+  (whether above the opening dashed rule or in `DIM`/`Ansi(8 | 240..=250)`
+  style below the command) is separated into `PermissionPrompt::description`
+  and rendered outside the code block in proportional prose style labelled as
+  `Agent description:` so a command-like description can never read as part of
+  the command. Before painting any permission prompt text,
+  `escape_untrusted_display_text` renders C0, DEL, C1, bidi override/isolate,
+  and invisible format characters as visible escapes (`\xNN` or `\u{NNNN}`) so
+  hidden characters cannot disguise a command, field, plan, or path. Option
+  lists and key hints of a prompt or question never become a user turn or agent
+  prose while open or in scrollback after an answer. Unmodeled multi-question
+  `Ask <tabs> Submit` forms map to `QuestionCardForm::Fallback` with zero
+  header leak and offer **Open terminal view**. Interactive agent overlays and
+  pickers (such as `/model`, expanded `More models`, and `/status`) map to
+  `PermissionPromptKind::AgentOverlay` (`PanelAgentState::OverlayOpen`), which
+  trims the overlay lines out of the conversation body, refuses free text,
+  digits, Enter, slash popup, model control, and away composer submits, allows
+  `Esc` (even with draft text, keeping the draft) and `Ctrl+C` (empty draft),
+  and offers **Open terminal view** on a neutral card.
   State-blocking composer refusals clear automatically when the panel leaves that
   state. Any other prompt-like screen whose exact form is not recognized maps to
   `PermissionPromptKind::Unknown`
