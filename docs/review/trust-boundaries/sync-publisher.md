@@ -656,7 +656,9 @@ home workstation off the UI thread.
   side), and PNG or JPEG re-encoding to at most
   `CONVERSATION_PICTURE_MAX_BYTES` (`1_572_864` bytes) run on one lazily
   started worker thread (`horizon-sync-convo-pic`). Original file dimensions
-  (`1..=16_384` per side, `<= 64M` pixels) are returned in the chunks.
+  (`1..=16_384` per side, `<= 64M` pixels) are returned in the chunks and also
+  stamped onto `Embed.width` and `Embed.height` in published documents once
+  probed.
 - **Bounded cache, fairness, and cancellation.** A bounded LRU RAM cache
   (`CONVERSATION_PICTURE_CACHE_MAX_ENTRIES = 32`,
   `CONVERSATION_PICTURE_CACHE_MAX_BYTES = 16 MiB`) keyed by content identity

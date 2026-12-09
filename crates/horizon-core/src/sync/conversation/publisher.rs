@@ -17,6 +17,7 @@ use horizon_sync_protocol::{
 };
 
 use self::deferred::DeferredSubscribes;
+use self::pictures::stamp_and_probe_document_embeds;
 #[cfg(test)]
 pub(crate) use self::test_support::SyntheticPanelState;
 use super::pictures::ConversationPictureService;
@@ -444,7 +445,7 @@ impl ConversationPublisher {
         if self.panels.is_empty() && !self.pictures.has_pending_work() {
             return (Vec::new(), None);
         }
-        let mut picture_out = self.poll_picture_results(now);
+        let mut picture_out = self.poll_picture_results(panels, Some(wake), now);
         if self.panels.is_empty() {
             return (picture_out, None);
         }
@@ -477,6 +478,7 @@ impl ConversationPublisher {
                 state,
                 reg,
                 self.worker.as_ref(),
+                &mut self.pictures,
                 wake,
                 now,
                 &mut fallbacks_out,
@@ -504,6 +506,7 @@ fn step_panel(
     state: &mut PanelConversationState,
     reg: &SyncPanelRegistration,
     worker: Option<&ConversationWorker>,
+    pictures: &mut ConversationPictureService,
     wake: &RepaintHook,
     now: Instant,
     fallbacks_out: &mut Vec<EnvelopePayload>,
@@ -552,6 +555,13 @@ fn step_panel(
     }
 
     state.poll_worker_results();
+    if let Some(doc) = state.current_doc.as_mut()
+        && stamp_and_probe_document_embeds(pictures, pid, reg, doc, Some(wake))
+        && let Some(last) = state.history.back_mut()
+        && last.revision == doc.revision
+    {
+        *last = Arc::clone(doc);
+    }
     submit_panel_build_if_due(state, term, worker, wake, now, next_wake);
 
     if state.alternate_screen {

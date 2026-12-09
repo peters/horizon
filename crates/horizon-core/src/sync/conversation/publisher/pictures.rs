@@ -1,8 +1,10 @@
-//! `conversation-pictures-v1` picture request handling for [`super::ConversationPublisher`].
+//! `conversation-pictures-v1` document dimension stamping and picture request handling
+//! for [`super::ConversationPublisher`].
 
+use std::sync::Arc;
 use std::time::Instant;
 
-use horizon_conversation::EmbedKind;
+use horizon_conversation::{BlockBody, ConversationDocument, EmbedKind, Node};
 use horizon_sync_protocol::{
     ConversationPictureCancel, ConversationPictureOutcome, ConversationPictureRequest, EnvelopePayload,
     conversation_picture_error_chunk, find_block_embed_by_index,
@@ -11,6 +13,139 @@ use horizon_sync_protocol::{
 use super::ConversationPublisher;
 use crate::panel::conversation::RepaintHook;
 use crate::sync::SyncPanelRegistration;
+use crate::sync::conversation::pictures::ConversationPictureService;
+
+/// Stamp already-probed original pixel dimensions onto image embeds in `doc`, and queue
+/// non-blocking header probes for any remaining unprobed image embeds.
+///
+/// Returns `true` if at least one embed's `(width, height)` changed in `doc`.
+pub(super) fn stamp_and_probe_document_embeds(
+    pictures: &mut ConversationPictureService,
+    panel_id: &str,
+    reg: &SyncPanelRegistration,
+    doc: &mut Arc<ConversationDocument>,
+    wake: Option<&RepaintHook>,
+) -> bool {
+    let mut missing_probes = Vec::new();
+    let mut updates = Vec::new();
+
+    for (block_idx, block) in doc.blocks.iter().enumerate() {
+        if let BlockBody::Person(nodes) | BlockBody::Agent(nodes) = &block.body {
+            let mut embed_idx = 0usize;
+            collect_embed_updates(
+                pictures,
+                panel_id,
+                nodes,
+                block_idx,
+                &mut embed_idx,
+                &mut updates,
+                &mut missing_probes,
+            );
+        }
+    }
+
+    if !missing_probes.is_empty() {
+        let roots = reg.conversation_assets.roots_for_document(doc);
+        for asset in missing_probes {
+            pictures.ensure_dimension_probe(panel_id, &asset, roots.clone(), wake.cloned());
+        }
+    }
+
+    if updates.is_empty() {
+        return false;
+    }
+
+    let doc_mut = Arc::make_mut(doc);
+    for (block_idx, target_embed_idx, dims) in updates {
+        if let Some(block) = doc_mut.blocks.get_mut(block_idx)
+            && let BlockBody::Person(nodes) | BlockBody::Agent(nodes) = &mut block.body
+        {
+            let mut current = 0usize;
+            let _ = apply_embed_dims(nodes, target_embed_idx, dims, &mut current);
+        }
+    }
+    true
+}
+
+fn collect_embed_updates(
+    pictures: &ConversationPictureService,
+    panel_id: &str,
+    nodes: &[Node],
+    block_idx: usize,
+    embed_idx: &mut usize,
+    updates: &mut Vec<(usize, usize, [u32; 2])>,
+    missing_probes: &mut Vec<horizon_conversation::AssetRef>,
+) {
+    for node in nodes {
+        match node {
+            Node::Embed(embed) => {
+                let idx = *embed_idx;
+                *embed_idx = embed_idx.saturating_add(1);
+                if embed.kind == EmbedKind::Image && (embed.width == 0 || embed.height == 0) {
+                    if let Some(dims) = pictures.cached_dimensions(panel_id, &embed.asset) {
+                        updates.push((block_idx, idx, dims));
+                    } else if !missing_probes.contains(&embed.asset) {
+                        missing_probes.push(embed.asset.clone());
+                    }
+                }
+            }
+            Node::Quote(children) => {
+                collect_embed_updates(
+                    pictures,
+                    panel_id,
+                    children,
+                    block_idx,
+                    embed_idx,
+                    updates,
+                    missing_probes,
+                );
+            }
+            Node::List { items, .. } => {
+                for item in items {
+                    collect_embed_updates(
+                        pictures,
+                        panel_id,
+                        &item.nodes,
+                        block_idx,
+                        embed_idx,
+                        updates,
+                        missing_probes,
+                    );
+                }
+            }
+            Node::Paragraph(_) | Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } => {}
+        }
+    }
+}
+
+fn apply_embed_dims(nodes: &mut [Node], target: usize, dims: [u32; 2], current: &mut usize) -> bool {
+    for node in nodes {
+        match node {
+            Node::Embed(embed) => {
+                if *current == target {
+                    embed.width = dims[0];
+                    embed.height = dims[1];
+                    return true;
+                }
+                *current = current.saturating_add(1);
+            }
+            Node::Quote(children) => {
+                if apply_embed_dims(children, target, dims, current) {
+                    return true;
+                }
+            }
+            Node::List { items, .. } => {
+                for item in items {
+                    if apply_embed_dims(&mut item.nodes, target, dims, current) {
+                        return true;
+                    }
+                }
+            }
+            Node::Paragraph(_) | Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } => {}
+        }
+    }
+    false
+}
 
 impl ConversationPublisher {
     /// Handle an inbound `ConversationPictureRequest` for a subscribed panel.
@@ -89,9 +224,30 @@ impl ConversationPublisher {
         }
     }
 
-    /// Poll completed picture encode jobs.
-    pub(super) fn poll_picture_results(&mut self, now: Instant) -> Vec<EnvelopePayload> {
-        self.pictures.poll(now)
+    /// Poll completed picture encode/probe jobs and stamp newly probed dimensions into active documents.
+    pub(super) fn poll_picture_results(
+        &mut self,
+        panels: &[&SyncPanelRegistration],
+        wake: Option<&RepaintHook>,
+        now: Instant,
+    ) -> Vec<EnvelopePayload> {
+        let (payloads, probed_panels) = self.pictures.poll(now);
+        for pid in probed_panels {
+            let Some(reg) = panels.iter().find(|p| p.summary.panel_id == pid) else {
+                continue;
+            };
+            let Some(state) = self.panels.get_mut(&pid) else {
+                continue;
+            };
+            let Some(mut doc) = state.current_doc.clone() else {
+                continue;
+            };
+            if stamp_and_probe_document_embeds(&mut self.pictures, &pid, reg, &mut doc, wake) {
+                Arc::make_mut(&mut doc).revision = doc.revision.saturating_add(1);
+                state.record_document(doc);
+            }
+        }
+        payloads
     }
 }
 
@@ -105,8 +261,8 @@ mod tests {
 
     use horizon_conversation::{AgentKind, AssetRef, Block, BlockBody, BlockId, ConversationDocument, Embed, Node};
     use horizon_sync_protocol::{
-        CONVERSATION_PICTURE_MAX_SIDE, ConversationPictureOutcome, ConversationPictureRequest, EnvelopePayload,
-        PanelKind as SyncPanelKind,
+        CONVERSATION_PICTURE_MAX_SIDE, ConversationPictureFormat, ConversationPictureOutcome,
+        ConversationPictureRequest, EnvelopePayload, PanelKind as SyncPanelKind,
     };
     use image::{DynamicImage, ImageFormat, Rgba, RgbaImage};
     use tempfile::TempDir;
@@ -119,6 +275,70 @@ mod tests {
     use crate::picture::MAX_PICTURE_SIDE;
     use crate::sync::conversation::publisher::{PanelConversationState, SubscriberSendState};
     use crate::{Panel, PanelContent, PanelId, PanelKind, Terminal, WorkspaceId};
+
+    #[test]
+    fn home_publisher_stamps_original_dimensions_into_conversation_document() {
+        let dir = TempDir::new().expect("dir");
+        fs::write(dir.path().join("chart.png"), make_png(640, 360)).expect("write");
+
+        let mut reg = SyncPanelRegistration::new("p1", "w1", "Agent", SyncPanelKind::Claude, None);
+        reg.conversation_assets = PanelConversationAssetSource::local(Some(dir.path().to_path_buf()), Vec::new());
+
+        let mut doc = Arc::new(ConversationDocument {
+            has_conversation_form: true,
+            blocks: vec![Block {
+                id: BlockId::new(10),
+                body: BlockBody::Agent(vec![Node::Embed(Embed {
+                    kind: EmbedKind::Image,
+                    asset: AssetRef::new("chart.png"),
+                    width: 0,
+                    height: 0,
+                    fallback: "chart.png".into(),
+                })]),
+            }],
+            status: None,
+            revision: 1,
+            agent_sent_files: Vec::new(),
+            permission_prompt: None,
+        });
+
+        let mut pictures = ConversationPictureService::default();
+        // First pass queues probe, returns false because dimensions are not cached yet.
+        assert!(!stamp_and_probe_document_embeds(
+            &mut pictures,
+            "p1",
+            &reg,
+            &mut doc,
+            None
+        ));
+
+        // Poll until probe finishes.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let (_, probed) = pictures.poll(Instant::now());
+            if probed.iter().any(|p| p == "p1") {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            pictures.cached_dimensions("p1", &AssetRef::new("chart.png")),
+            Some([640, 360])
+        );
+
+        // Second pass stamps dimensions synchronously.
+        assert!(stamp_and_probe_document_embeds(
+            &mut pictures,
+            "p1",
+            &reg,
+            &mut doc,
+            None
+        ));
+        let embed = find_block_embed_by_index(&doc.blocks[0], 0).expect("embed");
+        assert_eq!((embed.width, embed.height), (640, 360));
+        let _ = (ConversationPictureFormat::Png, ConversationPictureRequest::default());
+        pictures.reset();
+    }
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum PictureVerdict {
@@ -261,7 +481,7 @@ mod tests {
             let mut found = None;
             while Instant::now() < deadline {
                 if let Some(EnvelopePayload::ConversationPictureChunk(chunk)) = publisher
-                    .poll_picture_results(Instant::now())
+                    .poll_picture_results(&[&reg], None, Instant::now())
                     .into_iter()
                     .find(|p| matches!(p, EnvelopePayload::ConversationPictureChunk(_)))
                 {

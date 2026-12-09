@@ -1,15 +1,17 @@
 //! Off-UI-thread home picture service for `conversation-pictures-v1`.
 //!
-//! Owns one lazily started worker thread (`horizon-sync-convo-pic`) that
-//! resolves, decodes, downscales, and re-encodes requested picture embeds using the
-//! exact same resolver and limits as the desktop conversation view.
+//! Owns one lazily started worker thread (`horizon-sync-convo-pic`) that:
+//! - probes original pixel dimensions for image embeds so published documents carry
+//!   `embed.width` and `embed.height` before bytes are requested, and
+//! - resolves, decodes, downscales, and re-encodes requested picture embeds using the
+//!   exact same resolver and limits as the desktop conversation view.
 //!
 //! Enforces per-subscriber in-flight limits, per-subscriber byte-rate fairness, and
 //! immediate cancellation when an away device cancels, unsubscribes, or disconnects.
 
 mod encode;
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -24,11 +26,15 @@ use horizon_sync_protocol::{
 };
 
 use self::encode::{EncodedConversationPicture, PictureEncodeCache, resolve_and_encode_picture};
-use crate::conversation_assets::ConversationAssetRoots;
+use crate::conversation_assets::{ConversationAssetRoots, open_resolved_asset};
 use crate::panel::conversation::RepaintHook;
+use crate::picture::probe_dimensions_from_opened_file;
 
 /// Maximum queued jobs on the home picture worker before refusing with `Busy`.
 const MAX_PICTURE_WORKER_QUEUE: usize = 64;
+
+/// Maximum cached `(panel_id, asset) -> [w, h]` probed dimensions retained in RAM.
+const MAX_PROBED_DIMENSIONS_CACHE: usize = 512;
 
 /// Maximum queued outbound picture chunks buffered per subscriber before refusing new requests.
 const MAX_OUTBOUND_CHUNKS_PER_SUBSCRIBER: usize = 32;
@@ -45,8 +51,16 @@ struct EncodeJob {
     wake: Option<RepaintHook>,
 }
 
+struct ProbeJob {
+    panel_id: String,
+    asset: AssetRef,
+    roots: ConversationAssetRoots,
+    wake: Option<RepaintHook>,
+}
+
 enum WorkerJob {
     Encode(EncodeJob),
+    Probe(ProbeJob),
 }
 
 enum WorkerResult {
@@ -56,6 +70,11 @@ enum WorkerResult {
         request_id: u64,
         subscriber_id: u64,
         result: Result<EncodedConversationPicture, ConversationPictureOutcome>,
+    },
+    Probed {
+        panel_id: String,
+        asset: AssetRef,
+        dims: Option<[u32; 2]>,
     },
 }
 
@@ -130,6 +149,22 @@ fn picture_worker_loop(shared: &Arc<WorkerShared>) {
                     wake();
                 }
             }
+            WorkerJob::Probe(probe) => {
+                if shared.stop.load(Ordering::Acquire) {
+                    continue;
+                }
+                let dims = open_resolved_asset(&probe.asset, &probe.roots)
+                    .ok()
+                    .and_then(|opened| probe_dimensions_from_opened_file(opened.file, probe.roots.max_bytes).ok());
+                let _ = shared.reply_tx.send(WorkerResult::Probed {
+                    panel_id: probe.panel_id,
+                    asset: probe.asset,
+                    dims,
+                });
+                if let Some(wake) = probe.wake {
+                    wake();
+                }
+            }
         }
     }
 }
@@ -174,6 +209,9 @@ pub(crate) struct ConversationPictureService {
     byte_windows: HashMap<u64, ByteRateWindow>,
     outbound_chunks: VecDeque<ConversationPictureChunk>,
     outbound_per_sub: HashMap<u64, usize>,
+    probed_dims: HashMap<(String, AssetRef), Option<[u32; 2]>>,
+    probed_order: VecDeque<(String, AssetRef)>,
+    pending_probes: HashSet<(String, AssetRef)>,
 }
 
 impl Drop for ConversationPictureService {
@@ -195,6 +233,46 @@ impl ConversationPictureService {
             (shared, reply_rx)
         });
         shared
+    }
+
+    /// Return cached original `[width, height]` if already probed for `(panel_id, asset)`.
+    #[must_use]
+    pub(crate) fn cached_dimensions(&self, panel_id: &str, asset: &AssetRef) -> Option<[u32; 2]> {
+        self.probed_dims
+            .get(&(panel_id.to_owned(), asset.clone()))
+            .copied()
+            .flatten()
+    }
+
+    /// Queue a non-blocking header probe for `(panel_id, asset)` if not already cached or pending.
+    pub(crate) fn ensure_dimension_probe(
+        &mut self,
+        panel_id: &str,
+        asset: &AssetRef,
+        roots: ConversationAssetRoots,
+        wake: Option<RepaintHook>,
+    ) {
+        let key = (panel_id.to_owned(), asset.clone());
+        if self.probed_dims.contains_key(&key) || self.pending_probes.contains(&key) {
+            return;
+        }
+        let shared = Arc::clone(self.ensure_worker());
+        let mut q = shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        if q.shutdown || q.jobs.len() >= MAX_PICTURE_WORKER_QUEUE {
+            return;
+        }
+        shared.ensure_started(&mut q);
+        if q.shutdown {
+            return;
+        }
+        q.jobs.push_back(WorkerJob::Probe(ProbeJob {
+            panel_id: panel_id.to_owned(),
+            asset: asset.clone(),
+            roots,
+            wake,
+        }));
+        self.pending_probes.insert(key);
+        shared.changed.notify_one();
     }
 
     /// Submit a picture request for off-UI-thread resolution, decode, downscale, and chunking.
@@ -312,10 +390,14 @@ impl ConversationPictureService {
             }
         }
         self.drop_outbound_matching(|c| c.panel_id == panel_id);
+        self.probed_dims.retain(|(pid, _), _| pid != panel_id);
+        self.probed_order.retain(|(pid, _)| pid != panel_id);
+        self.pending_probes.retain(|(pid, _)| pid != panel_id);
     }
 
-    /// Poll completed worker jobs and return ready outbound picture payloads.
-    pub(crate) fn poll(&mut self, now: Instant) -> Vec<EnvelopePayload> {
+    /// Poll completed worker jobs, returning `(ready_payloads, newly_probed_panels)`.
+    pub(crate) fn poll(&mut self, now: Instant) -> (Vec<EnvelopePayload>, Vec<String>) {
+        let mut probed_panels = Vec::new();
         let results: Vec<WorkerResult> = if let Some((_, rx)) = &self.worker {
             let mut drained = Vec::new();
             while let Ok(item) = rx.try_recv() {
@@ -399,6 +481,14 @@ impl ConversationPictureService {
                         }
                     }
                 }
+                WorkerResult::Probed { panel_id, asset, dims } => {
+                    let key = (panel_id.clone(), asset);
+                    self.pending_probes.remove(&key);
+                    self.record_probed_dims(key, dims);
+                    if dims.is_some() && !probed_panels.contains(&panel_id) {
+                        probed_panels.push(panel_id);
+                    }
+                }
             }
         }
 
@@ -407,11 +497,11 @@ impl ConversationPictureService {
             self.dec_outbound(chunk.subscriber_id);
             payloads.push(EnvelopePayload::ConversationPictureChunk(chunk));
         }
-        payloads
+        (payloads, probed_panels)
     }
 
     pub(crate) fn has_pending_work(&self) -> bool {
-        !self.in_flight.is_empty() || !self.outbound_chunks.is_empty()
+        !self.in_flight.is_empty() || !self.outbound_chunks.is_empty() || !self.pending_probes.is_empty()
     }
 
     pub(crate) fn reset(&mut self) {
@@ -423,6 +513,9 @@ impl ConversationPictureService {
         self.byte_windows.clear();
         self.outbound_chunks.clear();
         self.outbound_per_sub.clear();
+        self.probed_dims.clear();
+        self.probed_order.clear();
+        self.pending_probes.clear();
         if let Some((shared, _)) = self.worker.take() {
             shared.stop.store(true, Ordering::Release);
             let mut q = shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
@@ -430,6 +523,21 @@ impl ConversationPictureService {
             q.jobs.clear();
             shared.changed.notify_all();
         }
+    }
+
+    fn record_probed_dims(&mut self, key: (String, AssetRef), dims: Option<[u32; 2]>) {
+        if let Some(slot) = self.probed_dims.get_mut(&key) {
+            *slot = dims;
+            return;
+        }
+        while self.probed_dims.len() >= MAX_PROBED_DIMENSIONS_CACHE {
+            let Some(oldest) = self.probed_order.pop_front() else {
+                break;
+            };
+            self.probed_dims.remove(&oldest);
+        }
+        self.probed_dims.insert(key.clone(), dims);
+        self.probed_order.push_back(key);
     }
 
     fn push_outbound(&mut self, chunk: ConversationPictureChunk) {
@@ -532,7 +640,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut received = 0usize;
         while received < 4 && Instant::now() < deadline {
-            let payloads = svc.poll(Instant::now());
+            let (payloads, _) = svc.poll(Instant::now());
             for p in payloads {
                 if let EnvelopePayload::ConversationPictureChunk(chunk) = p {
                     assert_ne!(chunk.request_id, 1, "cancelled request must not emit chunks");
