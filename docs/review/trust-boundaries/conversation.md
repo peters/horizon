@@ -96,21 +96,28 @@ workstation. The receiver examines the block again.
   the fragment's rows is dropped; blank-line separated tables and repeated code
   lines are never dropped. In Claude Code, footer hint lines drop
   only when no block is active, not inside an active answer, quote, or code
-  block. Claude Code start-screen and redrawn-banner notices (`⚠ ... · run /...`,
-  `<N> more notice(s) hidden (ctrl+o to expand)`, indented banner notices, and
-  `∷ Auto mode ...` blocks) drop only when they immediately follow a Claude
-  Code startup banner before the next conversation marker; equal text inside an
-  agent reply or code block stays intact. A `/clear` boundary drops earlier
-  turns from the Conversation view only when standalone `❯ /clear` immediately
-  follows a Claude Code startup banner (emitting a bounded `BlockBody::Divider`
-  capped at `DocumentLimits::MAX_STATUS_BYTES` while the Terminal view keeps
-  raw scrollback); `∷ Conversation compacted` emits a bounded
-  `Conversation compacted` divider and hides the `/compact` + `⎿ Compacted`
-  echo. Ink viewport redraw deduplication drops an earlier turn frame only when
-  every block of the earlier frame is preserved in order in the later frame and
-  a proved redraw signal holds (cut-off incomplete turn, shared completion
-  status, or tool-only multi-turn replay), never deleting genuine repeated user
-  turns with agent replies. In Codex, an agent cannot hide arbitrary answer text with a dim style
+  block. Claude Code startup/redrawn banners (column 0 or 1 with styled
+  block-drawing logo cells, or column-0 boxed/leading banners) and their
+  immediately following notices (`⚠ ... · run /...` at column 0 with warning
+  color, muted `<N> more notice(s) hidden (ctrl+o to expand)`, indented banner
+  notices, and column-0 muted italic `∷ Auto mode ...` blocks) drop only when
+  they appear outside fenced code and outside active prose; equal text quoted
+  on unfenced continuation lines inside an agent reply or code block stays
+  intact. A `/clear` boundary drops earlier turns from the Conversation view
+  only when standalone column-0 `❯ /clear` immediately follows a proved Claude
+  Code startup banner (emitting a bounded `BlockBody::Divider` capped at
+  `DocumentLimits::MAX_STATUS_BYTES` while the Terminal view keeps raw
+  scrollback). A `Conversation compacted` divider fires only on column-0
+  `∷ Conversation compacted` with muted `∷` and muted italic body cells
+  immediately after a redrawn banner while no prose block is active (skipping
+  only an immediately following muted `Earlier messages are saved in ...` line),
+  and `/compact` + `⎿ Compacted` echoes drop only at column 0 outside code
+  fences with muted/dim cells. Ink viewport redraw deduplication drops an
+  earlier turn frame only when every block of the earlier frame is preserved in
+  order in the later frame and a proved redraw signal holds (an incomplete turn
+  with no completion status, a shared completion status, or a tool-only
+  multi-turn replay after a redraw seam), never deleting genuine repeated user
+  turns. In Codex, an agent cannot hide arbitrary answer text with a dim style
   alone. A dropped Codex dim line must have `DIM` or `Ansi(8)` on every visible
   character and match `Worked for <duration> • <clock>` (or `·`). It must also
   sit outside fenced code and quotes, stand alone between blank lines or window

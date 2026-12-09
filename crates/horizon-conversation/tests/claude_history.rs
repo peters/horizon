@@ -418,31 +418,172 @@ fn negative_genuine_repeated_user_turns_are_kept() {
 }
 
 #[test]
-fn negative_notice_and_divider_text_inside_agent_answer_is_kept() {
+fn negative_unfenced_compacted_notice_and_saved_path_in_answer_are_kept() {
+    // Unfenced 2-space continuation lines quoting the compact notice and its
+    // saved-path line (both plain and with muted/italic SGR styling) must stay
+    // inside one unbroken agent answer with zero dividers.
     let (_, doc) = build_claude(&[
-        "❯ Quote the notices",
+        "❯ What does Claude print after /compact?",
+        "● After compacting, Claude prints these two lines:",
+        "  ∷ Conversation compacted (ctrl+o to see the summary)",
+        "  Earlier messages are saved in ~/.claude/projects/-home-demo-tide-pool/session.jsonl",
+        "  \x1b[38;2;153;153;153m∷\x1b[39m \x1b[3m\x1b[38;2;153;153;153mConversation compacted (ctrl+o to see the summary)\x1b[0m",
+        "  \x1b[38;2;153;153;153mEarlier messages are saved in ~/.claude/projects/-home-demo-tide-pool/session2.jsonl\x1b[39m",
+        "  Then your next turn continues below.",
+    ]);
+    assert!(
+        dividers(&doc).is_empty(),
+        "quoted compact notice in an active answer must not emit a divider"
+    );
+    let answers = agent_texts(&doc);
+    assert_eq!(
+        answers.len(),
+        1,
+        "agent answer quoting compact notice must stay one unbroken block, got {answers:?}"
+    );
+    assert!(answers[0].contains("Conversation compacted (ctrl+o to see the summary)"));
+    assert!(answers[0].contains("Earlier messages are saved in ~/.claude/projects/-home-demo-tide-pool/session.jsonl"));
+    assert!(answers[0].contains("session2.jsonl"));
+    assert!(answers[0].contains("Then your next turn continues below."));
+}
+
+#[test]
+fn negative_unfenced_banner_notices_and_clear_quoted_in_answer_are_kept() {
+    // Unfenced agent answer quoting the 3-line banner, a boxed banner, all
+    // start-screen notices (including singular and plural hidden-notice counts),
+    // and `/clear` must stay intact without emitting a divider or dropping prior turns.
+    let (_, doc) = build_claude(&[
+        "❯ Earlier question",
+        "● Earlier answer stays visible.",
+        "✻ Worked for 1s · done 1:10 AM",
+        "❯ Quote the banner, notices, and /clear",
         "● Here are the literal lines:",
+        "   ▐▛███▛█   Claude Code v2.1.340",
+        "  ▝▜██████▀  Haiku 5.5 · Claude Ultra",
+        "   ▝▝   ▝▝   ~/tide-pool",
+        "  Claude Code v2.1.340",
+        "  Welcome to Claude Code!",
+        "  Tip: use /help for commands",
+        "  ╭──────────────────────────────────────────╮",
+        "  │ ✻ Welcome to Claude Code!                │",
+        "  ╰──────────────────────────────────────────╯",
         "  Fable 5.2 is here for your longest and toughest coding tasks. Switch with /model.",
         "  1 more notice hidden (ctrl+o to expand)",
+        "  2 more notices hidden (ctrl+o to expand)",
         "  ⚠ 5 MCP servers need authentication · run /mcp",
         "  ∷ Auto mode lets Claude handle permission prompts automatically.",
+        "",
+        "  ❯ /clear",
+        "  End of quote.",
+    ]);
+    assert!(
+        dividers(&doc).is_empty(),
+        "quoted banner + /clear inside an answer must not emit a divider"
+    );
+    assert_eq!(
+        person_prompts(&doc),
+        vec!["Earlier question", "Quote the banner, notices, and /clear"]
+    );
+    let answers = agent_texts(&doc);
+    assert_eq!(answers.len(), 2, "expected prior answer + one unbroken quote answer");
+    assert_eq!(answers[0], "Earlier answer stays visible.");
+    for expected in [
+        "Claude Code v2.1.340",
+        "Haiku 5.5",
+        "Welcome to Claude Code!",
+        "Tip: use /help for commands",
+        "Fable 5.2 is here",
+        "1 more notice hidden (ctrl+o to expand)",
+        "2 more notices hidden (ctrl+o to expand)",
+        "5 MCP servers need authentication",
+        "Auto mode lets Claude",
+        "❯ /clear",
+        "End of quote.",
+    ] {
+        assert!(
+            answers[1].contains(expected),
+            "quoted line {expected:?} was dropped from answer: {:?}",
+            answers[1]
+        );
+    }
+    for block in &doc.blocks {
+        if let BlockBody::ToolRun(calls) = &block.body {
+            panic!("quoted notices must not become tool calls: {calls:?}");
+        }
+    }
+}
+
+#[test]
+fn negative_quoted_compact_echo_unfenced_and_fenced_is_kept() {
+    // Unfenced continuation lines quoting `/compact` + `⎿ Compacted` and a
+    // fenced code block containing column-0 styled `/compact` + `⎿ Compacted`
+    // must both be kept with zero dividers.
+    let (_, doc) = build_claude(&[
+        "❯ Show what /compact echoes",
+        "● Unfenced quote:",
+        "  ❯ /compact",
+        "    ⎿ Compacted (ctrl+o to see full summary)",
+        "",
+        "  Fenced example:",
         "  ```",
-        "  ∷ Conversation compacted (ctrl+o to see the summary)",
+        "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/compact\x1b[39m",
+        "  \x1b[38;2;153;153;153m⎿\x1b[39m \x1b[2mCompacted (ctrl+o to see full summary)\x1b[0m",
         "  ```",
     ]);
     assert!(dividers(&doc).is_empty());
-    let answers = agent_texts(&doc).join("\n");
-    assert!(answers.contains("Fable 5.2 is here"));
-    assert!(answers.contains("1 more notice hidden (ctrl+o to expand)"));
-    assert!(answers.contains("5 MCP servers need authentication"));
-    assert!(answers.contains("Auto mode lets Claude"));
-    assert!(answers.contains("Conversation compacted"));
+    let answers = agent_texts(&doc);
+    assert_eq!(answers.len(), 1, "answer quoting /compact must stay one block");
+    assert!(answers[0].contains("/compact"));
+    assert!(answers[0].contains("Compacted (ctrl+o to see full summary)"));
+}
+
+#[test]
+fn negative_genuine_repeated_tool_only_turns_and_completed_prefix_turn_are_kept() {
+    // Two identical tool-only turns repeated twice in a row with no redraw seam
+    // between them must all stay.
+    let (_, doc_tool_pair) = build_claude(&[
+        "❯ run check A",
+        "● Bash(check_a)",
+        "  ⎿ ok A",
+        "❯ run check B",
+        "● Bash(check_b)",
+        "  ⎿ ok B",
+        "❯ run check A",
+        "● Bash(check_a)",
+        "  ⎿ ok A",
+        "❯ run check B",
+        "● Bash(check_b)",
+        "  ⎿ ok B",
+    ]);
+    assert_eq!(
+        person_prompts(&doc_tool_pair),
+        vec!["run check A", "run check B", "run check A", "run check B"]
+    );
+
+    // A completed tool-only turn with its own distinct completion status
+    // followed by a second turn with the same prompt that also writes an agent
+    // reply must keep both turns.
+    let (_, doc_completed) = build_claude(&[
+        "❯ run tests",
+        "● Bash(cargo test)",
+        "  ⎿ failed",
+        "✻ Worked for 2s · done 1:10 AM",
+        "❯ run tests",
+        "● Bash(cargo test)",
+        "  ⎿ failed",
+        "● Fixed the failure.",
+        "✻ Worked for 3s · done 1:11 AM",
+    ]);
+    assert_eq!(person_prompts(&doc_completed), vec!["run tests", "run tests"]);
+    assert_eq!(agent_texts(&doc_completed), vec!["Fixed the failure."]);
 }
 
 #[test]
 fn negative_clear_and_compact_without_proved_signal_are_kept() {
     // `/clear` without a preceding Claude Code startup banner does not clear
     // history, and still invalidates a stale earlier banner model.
+    // Unstyled column-0 `∷ Conversation compacted` without a redrawn banner also
+    // does not emit a divider.
     let (input, doc) = build_claude(&[
         " ▐▛███▛█   Claude Code v2.1.340",
         "▝▜██████▀  Haiku 5.5 · Claude Ultra",
@@ -450,11 +591,18 @@ fn negative_clear_and_compact_without_proved_signal_are_kept() {
         "",
         "❯ First question",
         "● First answer",
+        "∷ Conversation compacted (ctrl+o to see the summary)",
         "❯ /clear",
         "❯ /compact",
     ]);
     assert!(dividers(&doc).is_empty());
     assert_eq!(person_prompts(&doc), vec!["First question", "/clear", "/compact"]);
+    assert!(
+        agent_texts(&doc)
+            .join("\n")
+            .contains("Conversation compacted (ctrl+o to see the summary)"),
+        "unstyled compact notice without redrawn banner must be kept"
+    );
     assert_eq!(
         extract_model_info(AgentKind::Claude, &input),
         None,

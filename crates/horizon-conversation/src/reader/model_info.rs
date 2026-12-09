@@ -157,11 +157,13 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
         }
 
         if in_claude_banner_preamble {
-            if is_banner_line(trimmed) || is_banner_notice_line(line) {
+            if is_banner_line(trimmed) || is_banner_notice_line(line, &input.lines[idx]) {
                 continue;
             }
             in_claude_banner_preamble = false;
-            if extract_user_slash_command(trimmed).is_some_and(|cmd| cmd.eq_ignore_ascii_case("/clear")) {
+            if !line.starts_with(' ')
+                && extract_user_slash_command(trimmed).is_some_and(|cmd| cmd.eq_ignore_ascii_case("/clear"))
+            {
                 continue;
             }
         }

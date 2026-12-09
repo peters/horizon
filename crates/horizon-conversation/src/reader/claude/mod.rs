@@ -7,8 +7,8 @@ mod question;
 use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::common::{
     ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, hide_model_command_echoes, is_border,
-    is_empty_prompt_line, is_hint_line, parse_status, parse_tool_call, skip_leading_banner, strip_embedded_banners,
-    trim_right, trim_spaces, update_fence,
+    is_empty_prompt_line, is_hint_line, parse_status, parse_tool_call, skip_leading_banner, trim_right, trim_spaces,
+    update_fence,
 };
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::layout::tables::clamp_pipe_table_columns;
@@ -22,7 +22,7 @@ pub(crate) use blank_marker::is_known_tool_name;
 use blank_marker::{detect_blank_marker, find_blank_marker_index};
 use history::{
     CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeTurn,
-    dedup_claude_redraw_turns, is_compacted_notice_line, is_compacted_saved_path_line, preprocess_claude_history,
+    dedup_claude_redraw_turns, is_proved_compacted_saved_path_line, preprocess_claude_history,
 };
 use question::extract_trailing_question;
 
@@ -110,9 +110,8 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
             line.clear();
         }
     }
-    let prepass = preprocess_claude_history(&mut plain_slice, body_end);
-    hide_model_command_echoes(&mut plain_slice, body_end);
-    strip_embedded_banners(&mut plain_slice, body_end);
+    let prepass = preprocess_claude_history(&mut plain_slice, terminal_slice, body_end);
+    let model_echo_cleared = hide_model_echoes_and_track(&mut plain_slice, body_end);
     strip_embedded_prompt_menus(&mut plain_slice, body_end);
 
     for i in 1..body_end.max(1) {
@@ -147,6 +146,7 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
             body_end,
             window_base,
             &prepass,
+            &model_echo_cleared,
             trailing_question.as_ref(),
             colors,
             on_answer,
@@ -172,11 +172,13 @@ struct ClaudeParserState {
     latest_status: Option<RawStatus>,
     saw_marker: bool,
     skip_compacted_saved_path: bool,
+    pending_redraw_seam: bool,
 }
 
 struct ClaudeBodyCtx<'a> {
     plain_slice: &'a [String],
     body_end: usize,
+    prepass: &'a ClaudeHistoryPrepass,
     colors: &'a LayoutColors,
 }
 
@@ -190,6 +192,7 @@ impl ClaudeParserState {
             latest_status: None,
             saw_marker: false,
             skip_compacted_saved_path: false,
+            pending_redraw_seam: false,
         }
     }
 
@@ -209,11 +212,13 @@ impl ClaudeParserState {
                 last.is_boundary || (last.status.is_some() && matches!(block.content, RawBlockContent::Agent { .. }))
             });
         if starts_new_turn {
+            let had_redraw_seam_before = std::mem::take(&mut self.pending_redraw_seam);
             self.turns.push(ClaudeTurn {
                 blocks: vec![block],
                 status: None,
                 starts_with_person: is_person,
                 is_boundary,
+                had_redraw_seam_before,
             });
         } else if let Some(last) = self.turns.last_mut() {
             last.blocks.push(block);
@@ -470,7 +475,7 @@ impl ClaudeParserState {
         let plain = &ctx.plain_slice[idx];
         if self.skip_compacted_saved_path {
             self.skip_compacted_saved_path = false;
-            if is_compacted_saved_path_line(plain) {
+            if is_proved_compacted_saved_path_line(plain, terminal_line) {
                 return;
             }
         }
@@ -483,8 +488,9 @@ impl ClaudeParserState {
         if is_border(plain) || is_empty_prompt_line(plain) {
             return;
         }
+        let in_prose = matches!(self.active, Some(ActiveBlock::Prose { .. }));
         let in_fence = self.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
-        if !in_fence && is_compacted_notice_line(plain) {
+        if !in_prose && !in_fence && ctx.prepass.is_compacted_divider(idx) {
             self.push_divider(line_no, CONVERSATION_COMPACTED_LABEL);
             self.skip_compacted_saved_path = true;
             return;
@@ -521,19 +527,19 @@ fn parse_claude_body(
     body_end: usize,
     window_base: u64,
     prepass: &ClaudeHistoryPrepass,
+    model_echo_cleared: &[bool],
     trailing_question: Option<&(usize, RawQuestionState)>,
     colors: &LayoutColors,
     mut on_answer: Option<&mut dyn FnMut(AnswerLine)>,
 ) -> RawDocument {
     let search_start = body_end.saturating_sub(MARKER_SEARCH_WINDOW);
     let found_marker = prepass.clear_divider_idx.is_some()
+        || !prepass.compacted_divider_indices.is_empty()
         || prepass.fallback_compact_divider_idx.is_some()
         || trailing_question.is_some()
         || (search_start..body_end).any(|i| {
             let line = &plain_slice[i];
-            !line.is_empty()
-                && !is_input_box_line(line)
-                && (detect_marker(line, true).is_some() || is_compacted_notice_line(line))
+            !line.is_empty() && !is_input_box_line(line) && detect_marker(line, true).is_some()
         });
     if !found_marker {
         return RawDocument::no_conversation_form();
@@ -542,14 +548,15 @@ fn parse_claude_body(
     let body_start = if let Some(clear_idx) = prepass.clear_divider_idx {
         (clear_idx + 1).min(body_end)
     } else {
-        skip_leading_banner(plain_slice, body_end, |line| {
-            detect_marker(line, false).is_some() || is_compacted_notice_line(line)
-        })
+        let first_compacted = prepass.compacted_divider_indices.first().copied();
+        let leading = skip_leading_banner(plain_slice, body_end, |line| detect_marker(line, false).is_some());
+        first_compacted.map_or(leading, |idx| leading.min(idx))
     };
     let blank_marker_idx = find_blank_marker_index(plain_slice, body_start, body_end);
     let ctx = ClaudeBodyCtx {
         plain_slice,
         body_end,
+        prepass,
         colors,
     };
     let mut state = ClaudeParserState::new(window_base);
@@ -559,6 +566,13 @@ fn parse_claude_body(
 
     for (idx, terminal_line) in terminal_slice.iter().enumerate().take(body_end).skip(body_start) {
         let line_no = window_base.saturating_add(idx as u64);
+        if model_echo_cleared[idx] {
+            state.pending_redraw_seam = true;
+        }
+        if prepass.is_redrawn_banner_start(idx) {
+            state.flush();
+            state.latest_status = None;
+        }
         if prepass.fallback_compact_divider_idx == Some(idx) {
             state.push_divider(line_no, CONVERSATION_COMPACTED_LABEL);
             continue;
@@ -619,6 +633,16 @@ pub(crate) fn detect_marker(plain: &str, allow_result: bool) -> Option<ClaudeMar
         });
     }
     parse_status(plain).map(|(symbol, text)| ClaudeMarker::Status { symbol, text })
+}
+
+fn hide_model_echoes_and_track(plain_slice: &mut [String], body_end: usize) -> Vec<bool> {
+    let non_empty_before: Vec<bool> = plain_slice.iter().take(body_end).map(|l| !l.is_empty()).collect();
+    hide_model_command_echoes(plain_slice, body_end);
+    non_empty_before
+        .into_iter()
+        .enumerate()
+        .map(|(i, was_non_empty)| was_non_empty && plain_slice[i].is_empty())
+        .collect()
 }
 
 fn is_input_box_line(plain: &str) -> bool {

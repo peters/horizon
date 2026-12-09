@@ -105,29 +105,37 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   window edges and have at most 2 spaces at the start.
 - **Claude Code and boxed-format body.** Claude Code drops borders, empty
   prompts, `●` or `⏺` background notices, and footer hint lines when no block
-  is active. Immediately after a Claude Code startup or redrawn banner (before
-  the next conversation marker), it drops banner notice lines (`⚠ ... · run /...`,
+  is active. Immediately after a proved Claude Code startup or redrawn banner
+  (column 0 or 1 with styled block-drawing logo cells, or column-0 boxed or
+  leading banner before the next conversation marker), it drops proved banner
+  notice lines (`⚠ ... · run /...` at column 0 with warning color, muted
   `<N> more notice(s) hidden (ctrl+o to expand)`, indented banner notices, and
-  `∷ Auto mode ...` blocks) and never turns a digit-leading notice count into a
-  tool call. When `/clear` immediately follows a redrawn Claude Code banner,
-  the reader drops earlier turns from the Conversation view (the Terminal view
-  keeps the full scrollback), emits a quiet `Conversation cleared` divider
+  column-0 muted italic `∷ Auto mode ...` blocks) and never turns a
+  digit-leading notice count into a tool call. When column-0 `❯ /clear`
+  immediately follows a redrawn Claude Code banner, the reader drops earlier
+  turns from the Conversation view (the Terminal view keeps the full
+  scrollback), emits a quiet `Conversation cleared` divider
   (`BlockBody::Divider`), and keeps the model name from that redrawn banner.
-  When `∷ Conversation compacted` appears, the reader emits a quiet
-  `Conversation compacted` divider and hides the `/compact` + `⎿ Compacted`
-  echo. Across full-screen Ink redraws (such as `/model` or question overlays),
-  the reader collapses superseded multi-turn or incomplete single-turn redraw
-  replays only when every earlier block is preserved in the later frame and a
-  proved redraw signal holds, while keeping genuine repeated user turns. It
-  parses both multi-question tab bars with check boxes and single-question
-  `Ask · <topic>` headers (including `Type something else`) into typed question
-  cards without leaking the topic into the person bubble. When Claude Code shows
-  its multi-question `Ask <tabs> Submit` tab bar above a form with a
-  `←/→ to switch` footer, the reader keeps the tab bar out of the person bubble
-  and shows a read-only fallback card with **Open terminal view** until
-  recordings prove every tab-advance and submit byte sequence. `OpenCode` and
-  Kilo Code drop `▣` turn footers and `+ Thought` lines outside fenced code
-  blocks when indented at most 5 spaces.
+  When `∷ Conversation compacted` appears at column 0 with muted `∷` and muted
+  italic body cells immediately after a redrawn banner while no prose block is
+  active, the reader emits a quiet `Conversation compacted` divider, skips the
+  muted `Earlier messages are saved in ...` line below it, and hides proved
+  column-0 `/compact` + muted `⎿ Compacted` echoes outside code fences. Across
+  full-screen Ink redraws (such as `/model` or question overlays), the reader
+  collapses superseded multi-turn or incomplete single-turn redraw replays only
+  when every earlier block is preserved in the later frame and a proved redraw
+  signal holds (an incomplete turn with no completion status, a shared
+  completion status, or a tool-only multi-turn replay after a redraw seam),
+  while keeping genuine repeated user turns. It parses both multi-question tab
+  bars with check boxes and single-question `Ask · <topic>` headers (including
+  `Type something else`) into typed question cards without leaking the topic
+  into the person bubble. When Claude Code shows its multi-question
+  `Ask <tabs> Submit` tab bar above a form with a `←/→ to switch` footer, the
+  reader keeps the tab bar out of the person bubble and shows a read-only
+  fallback card with **Open terminal view** until recordings prove every
+  tab-advance and submit byte sequence. `OpenCode` and Kilo Code drop `▣` turn
+  footers and `+ Thought` lines outside fenced code blocks when indented at most
+  5 spaces.
 - **Shared chrome.** All families skip startup banners at the top and remove
   embedded boxed banners outside fenced code blocks, model/effort and dismissed
   overlay command echoes with their `⎿` result lines, and embedded prompt menus.
