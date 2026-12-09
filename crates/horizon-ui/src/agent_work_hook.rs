@@ -7,6 +7,7 @@ use horizon_core::PanelKind;
 use horizon_core::agent_work::{
     HookInput, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_RESTORED_SESSION_ENV, WORK_ROOT_ENV, WorkStore,
 };
+use horizon_core::host_role::{HOST_ROLE_ENV, HostRole};
 use horizon_core::restart_drain::{NoticeStore, RESTART_CONTEXT};
 
 mod agy;
@@ -95,6 +96,8 @@ struct HookContext {
     owner: String,
     kind: PanelKind,
     restored_session: Option<String>,
+    /// The role of the Horizon that started the panel.
+    host_role: HostRole,
 }
 
 impl HookContext {
@@ -120,6 +123,7 @@ impl HookContext {
             owner: std::env::var(WORK_OWNER_ENV).ok()?,
             kind,
             restored_session,
+            host_role: HostRole::from_env_value(std::env::var(HOST_ROLE_ENV).ok().as_deref()),
         })
     }
 
@@ -156,11 +160,11 @@ impl HookContext {
             Applied::Subagent => return Ok(None),
         };
         let resume = self.resume_context(&input, now).map_err(|error| self.fail(error))?;
-        let session_context = match (resume, self.restart_context(&input)) {
-            (Some(brief), Some(restart)) => Some(format!("{brief}\n\n{restart}")),
-            (Some(context), None) | (None, Some(context)) => Some(context),
-            (None, None) => None,
-        };
+        let parts: Vec<String> = [resume, self.restart_context(&input), self.host_context(&input)]
+            .into_iter()
+            .flatten()
+            .collect();
+        let session_context = (!parts.is_empty()).then(|| parts.join("\n\n"));
         Ok(session_context
             .map(|context| HookOutput {
                 event: "SessionStart".to_owned(),
@@ -187,6 +191,16 @@ impl HookContext {
             .claim_restart_context(&self.panel, &self.owner)
             .ok()?
             .then(|| RESTART_CONTEXT.to_owned())
+    }
+
+    /// Tells each new Claude Code or Codex session of a headless home where it
+    /// runs. Each `SessionStart` gives it, because a cleared or compacted
+    /// session lost the earlier text. It reads no store and changes no evidence.
+    fn host_context(&self, input: &HookInput) -> Option<String> {
+        if !matches!(self.kind, PanelKind::Claude | PanelKind::Codex) || input.event.hook_event_name != "SessionStart" {
+            return None;
+        }
+        self.host_role.session_context().map(str::to_owned)
     }
 
     /// Gives the pending restart notice of the home to each agent session one
@@ -326,6 +340,7 @@ mod tests {
             owner: "owner".into(),
             kind: PanelKind::Claude,
             restored_session: None,
+            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -365,6 +380,7 @@ mod tests {
                 owner: "owner".into(),
                 kind: PanelKind::Claude,
                 restored_session: None,
+                host_role: HostRole::Desktop,
             }
         };
         assert!(wrong_owner.process(wrong_session.as_slice(), 3).is_err());
@@ -384,6 +400,7 @@ mod tests {
             owner: "owner".into(),
             kind: PanelKind::Claude,
             restored_session: None,
+            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -455,6 +472,7 @@ mod tests {
             owner: "old".into(),
             kind: PanelKind::Claude,
             restored_session: None,
+            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -538,6 +556,7 @@ mod tests {
             owner: "owner".into(),
             kind: PanelKind::Claude,
             restored_session: None,
+            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -606,6 +625,7 @@ mod tests {
             owner: "owner".into(),
             kind: PanelKind::Pi,
             restored_session: None,
+            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -670,6 +690,7 @@ mod tests {
             owner: "owner".into(),
             kind: PanelKind::Codex,
             restored_session: None,
+            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -733,6 +754,7 @@ mod tests {
             owner: "owner".into(),
             kind: PanelKind::Agy,
             restored_session: None,
+            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -800,6 +822,7 @@ mod tests {
             owner: "owner-1".into(),
             kind: PanelKind::Claude,
             restored_session: Some("s1".into()),
+            host_role: HostRole::Desktop,
         };
         restored
             .store
@@ -853,6 +876,7 @@ mod tests {
             owner: "owner-2".into(),
             kind: PanelKind::Claude,
             restored_session: None,
+            host_role: HostRole::Desktop,
         };
         not_restored
             .store
@@ -873,6 +897,7 @@ mod tests {
             owner: "owner-pi".into(),
             kind: PanelKind::Pi,
             restored_session: Some("s-pi".into()),
+            host_role: HostRole::Desktop,
         };
         pi.store
             .register_owner("panel-pi", PanelKind::Pi, "owner-pi", Some("s-pi"), temp.path())
@@ -897,6 +922,7 @@ mod tests {
             owner: "old".into(),
             kind: PanelKind::Claude,
             restored_session: None,
+            host_role: HostRole::Desktop,
         };
         store
             .register_owner("panel", PanelKind::Claude, "old", Some("session"), temp.path())
@@ -949,6 +975,7 @@ mod tests {
             owner: "new".into(),
             kind: PanelKind::Claude,
             restored_session: Some("session".into()),
+            host_role: HostRole::Desktop,
         };
         let output = restored
             .process(event("SessionStart", "resume").as_slice(), 20)
@@ -979,6 +1006,7 @@ mod tests {
             owner: "owner".into(),
             kind: PanelKind::Codex,
             restored_session: Some("019a-thread".into()),
+            host_role: HostRole::Desktop,
         };
         context
             .store
@@ -1019,5 +1047,51 @@ mod tests {
             None,
             "one time per launch"
         );
+    }
+
+    #[test]
+    fn each_session_start_of_a_home_tells_claude_and_codex_where_they_run() {
+        let temp = tempfile::tempdir().expect("fixture");
+        let transcript = temp.path().join("s1.jsonl");
+        std::fs::write(&transcript, "{}\n").expect("transcript");
+        let start = |source: &str| {
+            serde_json::to_vec(&serde_json::json!({"session_id":"s1","hook_event_name":"SessionStart","source":source,"cwd":temp.path(),"transcript_path":transcript}))
+                .expect("event")
+        };
+        let prompt = serde_json::to_vec(&serde_json::json!({"session_id":"s1","prompt_id":"p1","hook_event_name":"UserPromptSubmit","cwd":temp.path(),"transcript_path":transcript}))
+            .expect("event");
+        let context = |kind: PanelKind, panel: &str, host_role: HostRole| {
+            let context = HookContext {
+                root: temp.path().to_path_buf(),
+                store: WorkStore::new(temp.path()),
+                panel: panel.into(),
+                owner: "owner".into(),
+                kind,
+                restored_session: None,
+                host_role,
+            };
+            context
+                .store
+                .register_owner(panel, kind, "owner", Some("s1"), temp.path())
+                .expect("register");
+            context
+        };
+
+        for (kind, panel) in [(PanelKind::Claude, "claude"), (PanelKind::Codex, "codex")] {
+            let home = context(kind, panel, HostRole::Home);
+            for (now, source) in [(10, "startup"), (11, "compact")] {
+                let output = home
+                    .process(start(source).as_slice(), now)
+                    .expect("hook")
+                    .expect("context");
+                assert_eq!(output.event, "SessionStart");
+                assert_eq!(output.context, horizon_core::host_role::HOME_SESSION_CONTEXT);
+            }
+            assert_eq!(home.process(prompt.as_slice(), 12).expect("prompt"), None);
+        }
+        let desktop = context(PanelKind::Claude, "desktop", HostRole::Desktop);
+        assert_eq!(desktop.process(start("startup").as_slice(), 10).expect("hook"), None);
+        let pi = context(PanelKind::Pi, "pi", HostRole::Home);
+        assert_eq!(pi.process(start("startup").as_slice(), 10).expect("hook"), None);
     }
 }

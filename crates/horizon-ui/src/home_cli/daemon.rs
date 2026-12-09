@@ -102,6 +102,9 @@ fn start_and_drive_home_daemon(
         restart_seed_panels: wake.as_ref().map(|wake| wake.panels.clone()).unwrap_or_default(),
         ..HeadlessHomeOptions::default()
     };
+    // The bootstrap can start restored panels, and each panel reads the role
+    // when Horizon builds its environment.
+    horizon_core::host_role::mark_process_as_home();
     let mut runner = HeadlessHomeRunner::bootstrap(config, config_path, session_store, runner_options)
         .map_err(|error| error.to_string())?;
 

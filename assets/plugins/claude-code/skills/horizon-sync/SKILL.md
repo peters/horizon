@@ -172,6 +172,31 @@ horizon home join --home <host>[:<port>] --code <code> [--name <device-name>]
   keep them. The code is single-use and stops after 10 minutes.
 - After the pairing, start Horizon on the away device to see the home board.
 
+## Know where an agent runs
+
+Horizon sets `HORIZON_HOST_ROLE` for each agent, **Shell** and **Command**
+panel that runs on the computer of that Horizon:
+
+| Value | Meaning |
+|---|---|
+| `home` | A headless home (`horizon home`) started the panel. The person uses Horizon on another device and does not sit at this computer. |
+| `desktop` | The desktop app started the panel. The person sits at this computer. A desktop app that is also a home gives `desktop`. |
+| empty or not set | The panel runs on another computer (SSH or a machine), or Horizon did not start the program. |
+
+In a headless home, a new Claude Code or Codex session also gets this fact as
+context when the session starts. Use it as follows:
+
+- Commands, files and paths of the session are on the home. A **Shell** panel
+  of the same Horizon runs on the home too.
+- When the person must type a secret or run an interactive command, tell them
+  to open a **Shell** panel. Do not tell them to use a terminal on their own
+  device for a file that is on the home.
+- A `localhost` address of the home does not open on the device of the person.
+  Open it in a browser panel, or give the tailnet name of the home.
+
+A program that started before this function shows no value until its panel
+starts again.
+
 ## Open a workspace on the home
 
 On a **Full access** away device, show the home board and select `+` in the
