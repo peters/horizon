@@ -13,7 +13,10 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::NetSimError;
-use crate::model::{Clock, DirectionShaper, SystemClock, ns_to_duration};
+use crate::model::{
+    ChunkDecision, Clock, DirectionShaper, LinkMeasurements, LinkMetrics, LinkMetricsGuard, LinkStateSnapshot,
+    ns_to_duration,
+};
 use crate::profile::{Direction, GapSchedule, NetworkProfile};
 
 /// Default loopback listen address for the CLI binary.
@@ -47,6 +50,8 @@ pub struct ProxyConfig {
     pub max_connections: usize,
     /// When `true`, accept at most one TCP connection and close the listener immediately.
     pub single_connection: bool,
+    /// Optional shared metrics collector so counters persist across reconnects and schedule steps.
+    pub metrics: Option<Arc<LinkMetrics>>,
 }
 
 impl ProxyConfig {
@@ -61,7 +66,15 @@ impl ProxyConfig {
             gap: profile.gap,
             max_connections: DEFAULT_MAX_CONNECTIONS,
             single_connection: false,
+            metrics: None,
         }
+    }
+
+    /// Attaches a shared [`LinkMetrics`] collector to this proxy.
+    #[must_use]
+    pub fn with_metrics(mut self, metrics: Arc<LinkMetrics>) -> Self {
+        self.metrics = Some(metrics);
+        self
     }
 
     /// Restricts the listener to accept exactly one connection and then close.
@@ -94,20 +107,44 @@ impl ProxyConfig {
     }
 }
 
-/// Cumulative counters reported by [`LinkProxy::stats`].
+/// Cumulative traffic counters reported by [`LinkProxy::stats`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LinkStats {
     /// Total accepted TCP connections.
+    ///
+    /// - Basis: traffic.
+    /// - Unit: accepted proxied TCP connections.
+    /// - When recorded: at TCP accept time, after upstream connect succeeds.
     pub connections: u64,
     /// Bytes forwarded from client to target.
+    ///
+    /// - Basis: traffic.
+    /// - Unit: payload bytes.
+    /// - When recorded: at delivery time, after destination `write_all` + `flush` succeed.
     pub bytes_up: u64,
     /// Bytes forwarded from target to client.
+    ///
+    /// - Basis: traffic.
+    /// - Unit: payload bytes.
+    /// - When recorded: at delivery time, after destination `write_all` + `flush` succeed.
     pub bytes_down: u64,
     /// Simulated RTO stalls in the client -> target direction.
+    ///
+    /// - Basis: traffic.
+    /// - Unit: stalled chunks delivered.
+    /// - When recorded: at delivery time, after destination `write_all` + `flush` succeed.
     pub stalls_up: u64,
     /// Simulated RTO stalls in the target -> client direction.
+    ///
+    /// - Basis: traffic.
+    /// - Unit: stalled chunks delivered.
+    /// - When recorded: at delivery time, after destination `write_all` + `flush` succeed.
     pub stalls_down: u64,
-    /// Periodic gap windows encountered by traffic.
+    /// Periodic gap windows encountered by delivered traffic on this proxy.
+    ///
+    /// - Basis: traffic.
+    /// - Unit: per-shaper gap entries delivered.
+    /// - When recorded: at delivery time, after destination `write_all` + `flush` succeed.
     pub gaps: u64,
 }
 
@@ -153,7 +190,7 @@ struct ProxyCtrl {
     gap: Option<GapSchedule>,
     max_connections: usize,
     single_connection: bool,
-    clock: SystemClock,
+    clock: Arc<dyn Clock>,
     stalls_enabled: AtomicBool,
     stop: AtomicBool,
     listener_closed: AtomicBool,
@@ -165,20 +202,29 @@ struct ProxyCtrl {
     stalls_up: AtomicU64,
     stalls_down: AtomicU64,
     gaps: AtomicU64,
+    scheduled_chunks: AtomicU64,
+    metrics: LinkMetricsGuard,
     wake_mu: Mutex<WakeState>,
     wake_cv: Condvar,
     sockets: Mutex<HashMap<u64, (TcpStream, TcpStream)>>,
 }
 
 impl ProxyCtrl {
-    fn new(config: &ProxyConfig) -> Self {
-        Self {
+    fn new(config: &ProxyConfig) -> Result<Self, NetSimError> {
+        let collector = config.metrics.clone().unwrap_or_else(|| Arc::new(LinkMetrics::new()));
+        let metrics = collector.attach(LinkStateSnapshot {
+            gap: config.gap,
+            manual_blackout: false,
+            awaiting_first_frame: false,
+        })?;
+        let clock = metrics.clock();
+        Ok(Self {
             profile: config.profile,
             seed: config.seed,
             gap: config.gap,
             max_connections: config.max_connections.max(1),
             single_connection: config.single_connection,
-            clock: SystemClock::new(),
+            clock,
             stalls_enabled: AtomicBool::new(true),
             stop: AtomicBool::new(false),
             listener_closed: AtomicBool::new(false),
@@ -190,13 +236,15 @@ impl ProxyCtrl {
             stalls_up: AtomicU64::new(0),
             stalls_down: AtomicU64::new(0),
             gaps: AtomicU64::new(0),
+            scheduled_chunks: AtomicU64::new(0),
+            metrics,
             wake_mu: Mutex::new(WakeState {
                 stop: false,
                 blackout: false,
             }),
             wake_cv: Condvar::new(),
             sockets: Mutex::new(HashMap::new()),
-        }
+        })
     }
 
     fn stats(&self) -> LinkStats {
@@ -235,13 +283,17 @@ impl ProxyCtrl {
                 return !self.is_closed();
             }
             let remaining = ns_to_duration(target_ns - now);
+            let wait_for = match self.clock.max_wait_slice() {
+                Some(cap) => remaining.min(cap),
+                None => remaining,
+            };
             let guard = self.wake_mu.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if guard.stop || guard.blackout {
                 return false;
             }
             let (guard, _) = self
                 .wake_cv
-                .wait_timeout(guard, remaining)
+                .wait_timeout(guard, wait_for)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if guard.stop || guard.blackout {
                 return false;
@@ -262,7 +314,8 @@ impl LinkProxy {
     /// Binds the local listener and starts forwarding connections to `config.target_addr`.
     ///
     /// # Errors
-    /// Returns [`NetSimError`] if the target cannot be resolved or the listener cannot bind.
+    /// Returns [`NetSimError`] if the target cannot be resolved, the listener cannot bind,
+    /// or `config.metrics` already has an active attached owner.
     pub fn start(config: ProxyConfig) -> Result<Self, NetSimError> {
         let target_addr = config
             .target_addr
@@ -282,7 +335,7 @@ impl LinkProxy {
             source,
         })?;
         let addr = listener.local_addr().map_err(NetSimError::LocalAddr)?;
-        let ctrl = Arc::new(ProxyCtrl::new(&config));
+        let ctrl = Arc::new(ProxyCtrl::new(&config)?);
         let bg = Arc::clone(&ctrl);
 
         std::thread::Builder::new()
@@ -308,9 +361,31 @@ impl LinkProxy {
         self.ctrl.stats()
     }
 
+    /// Returns a snapshot of detailed per-direction measurements and delay percentiles.
+    #[must_use]
+    pub fn measurements(&self) -> LinkMeasurements {
+        self.ctrl.metrics.snapshot()
+    }
+
+    /// Returns a shared handle to this proxy's metrics collector.
+    #[must_use]
+    pub fn metrics(&self) -> Arc<LinkMetrics> {
+        self.ctrl.metrics.collector()
+    }
+
+    /// Returns the number of chunks read and enqueued for scheduled delivery (for deterministic test synchronization).
+    #[must_use]
+    pub fn scheduled_chunks(&self) -> u64 {
+        self.ctrl.scheduled_chunks.load(Ordering::Acquire)
+    }
+
     /// Enables or disables a manual full blackout (severs active sockets and refuses new ones).
     pub fn set_blackout(&self, down: bool) {
+        if self.ctrl.stop.load(Ordering::Acquire) {
+            return;
+        }
         self.ctrl.blackout.store(down, Ordering::Release);
+        self.ctrl.metrics.set_manual_blackout(down);
         {
             let mut guard = self
                 .ctrl
@@ -341,6 +416,7 @@ impl LinkProxy {
         if already_stopped {
             return;
         }
+        self.ctrl.metrics.detach();
         {
             let mut guard = self
                 .ctrl
@@ -422,6 +498,7 @@ fn handle_accepted(client: TcpStream, target_addr: SocketAddr, ctrl: &Arc<ProxyC
 
     let conn_id = ctrl.next_conn_id.fetch_add(1, Ordering::Relaxed);
     ctrl.connections.fetch_add(1, Ordering::Relaxed);
+    ctrl.metrics.record_connection();
     {
         let mut guard = ctrl.sockets.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         guard.insert(conn_id, (client, upstream));
@@ -467,7 +544,7 @@ fn spawn_direction(
     conn: Arc<ConnState>,
     ctrl: Arc<ProxyCtrl>,
 ) {
-    let (q_tx, q_rx) = sync_channel::<(u64, Vec<u8>)>(MAX_QUEUED_CHUNKS);
+    let (q_tx, q_rx) = sync_channel::<(ChunkDecision, Vec<u8>)>(MAX_QUEUED_CHUNKS);
     let read_end = Arc::new(Mutex::new(ReadEnd::Abort));
     let w_ctrl = Arc::clone(&ctrl);
     let w_conn = Arc::clone(&conn);
@@ -477,8 +554,8 @@ fn spawn_direction(
         .name(format!("horizon-netsim-{}-w", direction.as_str()))
         .spawn(move || {
             let mut clean = true;
-            while let Ok((depart_ns, bytes)) = q_rx.recv() {
-                if !w_ctrl.wait_until_ns(depart_ns) || tx.write_all(&bytes).is_err() || tx.flush().is_err() {
+            while let Ok((decision, bytes)) = q_rx.recv() {
+                if !w_ctrl.wait_until_ns(decision.depart_ns) || tx.write_all(&bytes).is_err() || tx.flush().is_err() {
                     clean = false;
                     break;
                 }
@@ -487,6 +564,16 @@ fn spawn_direction(
                     Direction::Up => w_ctrl.bytes_up.fetch_add(len, Ordering::Relaxed),
                     Direction::Down => w_ctrl.bytes_down.fetch_add(len, Ordering::Relaxed),
                 };
+                if decision.stalled {
+                    match direction {
+                        Direction::Up => w_ctrl.stalls_up.fetch_add(1, Ordering::Relaxed),
+                        Direction::Down => w_ctrl.stalls_down.fetch_add(1, Ordering::Relaxed),
+                    };
+                }
+                if decision.entered_new_gap {
+                    w_ctrl.gaps.fetch_add(1, Ordering::Relaxed);
+                }
+                w_ctrl.metrics.record_delivered(direction, len, decision);
             }
             let eof = matches!(
                 *w_end.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
@@ -517,16 +604,8 @@ fn spawn_direction(
                         let arrival_ns = ctrl.clock.now_ns();
                         let stalls_on = ctrl.stalls_enabled.load(Ordering::Relaxed);
                         let decision = shaper.schedule_chunk(arrival_ns, n as u64, stalls_on);
-                        if decision.stalled {
-                            match direction {
-                                Direction::Up => ctrl.stalls_up.fetch_add(1, Ordering::Relaxed),
-                                Direction::Down => ctrl.stalls_down.fetch_add(1, Ordering::Relaxed),
-                            };
-                        }
-                        if decision.entered_new_gap {
-                            ctrl.gaps.fetch_add(1, Ordering::Relaxed);
-                        }
-                        if q_tx.send((decision.depart_ns, buf[..n].to_vec())).is_err() {
+                        ctrl.scheduled_chunks.fetch_add(1, Ordering::Release);
+                        if q_tx.send((decision, buf[..n].to_vec())).is_err() {
                             break;
                         }
                     }

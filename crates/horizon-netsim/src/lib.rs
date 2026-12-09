@@ -12,6 +12,7 @@
 //! - A userspace TCP proxy ([`LinkProxy`]) that requires no root privileges and binds
 //!   to loopback by default.
 
+pub mod metrics;
 pub mod model;
 pub mod profile;
 pub mod proxy;
@@ -20,8 +21,18 @@ use std::io;
 
 use thiserror::Error;
 
-pub use model::{ChunkDecision, Clock, DirectionShaper, ScheduleOutcome, SeededRng, SystemClock, TokenBucket};
-pub use profile::{Direction, GapSchedule, NetworkProfile, ProfileName, format_profile_table};
+pub use metrics::{
+    DelayHistogram, DirectionMeasurement, LinkMeasurements, LinkMetrics, LinkMetricsGuard, LinkStateSnapshot,
+};
+pub use model::{
+    ChunkDecision, Clock, DirectionShaper, GapWindow, ScheduleOutcome, SeededRng, SystemClock, TokenBucket,
+};
+pub use profile::{
+    CustomLinkParams, CustomParamError, Direction, GapSchedule, LinkSpec, MAX_BLACKOUT_EVERY_SECS,
+    MAX_BLACKOUT_FOR_SECS, MAX_CUSTOM_DELAY_MS, MAX_CUSTOM_JITTER_MS, MAX_CUSTOM_LOSS_PERCENT, MAX_CUSTOM_RATE_KBIT,
+    MIN_BLACKOUT_EVERY_SECS, MIN_BLACKOUT_FOR_SECS, MIN_CUSTOM_RATE_KBIT, NetworkProfile, ProfileName,
+    format_profile_table,
+};
 pub use proxy::{DEFAULT_LISTEN_ADDR, DEFAULT_SEED, LinkProxy, LinkStats, ProxyConfig};
 
 /// Typed errors returned by `horizon-netsim` operations.
@@ -59,4 +70,7 @@ pub enum NetSimError {
     /// A required CLI option was missing or invalid.
     #[error("{0}")]
     InvalidArgument(String),
+    /// The shared [`LinkMetrics`] collector already has an active attached link owner.
+    #[error("metrics collector already has an active attached link owner")]
+    MetricsAlreadyAttached,
 }
