@@ -137,3 +137,93 @@ fn sync_mirror_click_targets_follow_snapshots_repaints_and_scrollback_batches() 
     assert_eq!(mirror.hyperlink_at_point(0, 8).as_deref(), Some(other));
     assert!(!mirror.has_hyperlink_at_point(1, 0));
 }
+
+#[test]
+fn sync_output_search_newest_hit_visits_at_most_one_slice_and_one_lock() {
+    let newest = "/home/demo/tide-pool/screens/newest-shot.png";
+    let wrapped = "/home/demo/tide-pool/very-long-folder-name/another-long-folder/final-screenshot.png";
+    let cols = 60u16;
+    let (term, _mirror) = Terminal::spawn_synced_mirror(24, cols, 4_000);
+    let handle = term.sync_handle();
+
+    let mut payload = String::new();
+    for i in 0..3_000 {
+        let _ = std::fmt::Write::write_fmt(&mut payload, format_args!("log line {i:05} filler text\r\n"));
+    }
+    let prefix = "  See ";
+    let split = usize::from(cols) - prefix.len();
+    payload.push_str(prefix);
+    payload.push_str(&wrapped[..split]);
+    payload.push_str("\r\n  ");
+    payload.push_str(&wrapped[split..]);
+    payload.push_str("\r\nnewest: ");
+    payload.push_str(newest);
+    payload.push_str("\r\n");
+    handle.feed_test_bytes(payload.as_bytes());
+
+    let (found_plain, plain_stats) = handle.contains_output_text_with_stats(newest);
+    assert!(found_plain);
+    assert_eq!(plain_stats.lock_acquisitions, 1);
+    assert!(
+        plain_stats.rows_visited <= output_search::OUTPUT_SEARCH_SLICE_ROWS,
+        "newest plain hit visited {} rows, expected <= {}",
+        plain_stats.rows_visited,
+        output_search::OUTPUT_SEARCH_SLICE_ROWS
+    );
+
+    let (found_wrapped, wrapped_stats) = handle.contains_output_text_with_stats(wrapped);
+    assert!(found_wrapped);
+    assert_eq!(wrapped_stats.lock_acquisitions, 1);
+    assert!(
+        wrapped_stats.rows_visited <= output_search::OUTPUT_SEARCH_SLICE_ROWS,
+        "newest wrapped hit visited {} rows, expected <= {}",
+        wrapped_stats.rows_visited,
+        output_search::OUTPUT_SEARCH_SLICE_ROWS
+    );
+}
+
+#[test]
+fn sync_output_search_releases_lock_between_slices_and_handles_slice_boundary_wraps() {
+    let oldest = "/home/demo/tide-pool/screens/oldest-shot.png";
+    let missing = "/home/demo/tide-pool/screens/missing-shot.png";
+    let boundary_wrapped = "/home/demo/tide-pool/slice-boundary-folder-name/another-segment/boundary-shot.png";
+    let cols = 50u16;
+    let (term, _mirror) = Terminal::spawn_synced_mirror(20, cols, 2_000);
+    let handle = term.sync_handle();
+
+    let mut payload = String::new();
+    payload.push_str("oldest: ");
+    payload.push_str(oldest);
+    payload.push_str("\r\n");
+    for i in 0..1_200 {
+        let _ = std::fmt::Write::write_fmt(&mut payload, format_args!("older {i:04}\r\n"));
+    }
+    // Place a hard-wrapped path right at the 256-row slice boundary from the bottom.
+    let prefix = "  See ";
+    let split = usize::from(cols) - prefix.len();
+    payload.push_str(prefix);
+    payload.push_str(&boundary_wrapped[..split]);
+    payload.push_str("\r\n  ");
+    payload.push_str(&boundary_wrapped[split..]);
+    payload.push_str("\r\n");
+    for i in 0..(output_search::OUTPUT_SEARCH_SLICE_ROWS - 1) {
+        let _ = std::fmt::Write::write_fmt(&mut payload, format_args!("newer {i:04}\r\n"));
+    }
+    handle.feed_test_bytes(payload.as_bytes());
+
+    let (found_boundary, _) = handle.contains_output_text_with_stats(boundary_wrapped);
+    assert!(found_boundary, "hard-wrapped path crossing slice boundary must match");
+
+    let (found_oldest, oldest_stats) = handle.contains_output_text_with_stats(oldest);
+    assert!(found_oldest);
+    assert!(
+        oldest_stats.lock_acquisitions >= 5,
+        "expected lock release between slices, got {} acquisitions",
+        oldest_stats.lock_acquisitions
+    );
+
+    let (found_missing, miss_stats) = handle.contains_output_text_with_stats(missing);
+    assert!(!found_missing);
+    assert!(miss_stats.lock_acquisitions >= 5);
+    assert!(miss_stats.rows_visited <= output_search::MAX_OUTPUT_SEARCH_ROWS);
+}

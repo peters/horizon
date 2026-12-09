@@ -1,29 +1,25 @@
 //! The visible-path check for a path that a program broke across rows of its own output.
 //!
-//! [`super::grid_contains_plain_text`] joins only the rows that the terminal soft-wrapped. The text
-//! view of a coding agent wraps a long path itself, so the path is on 2 or more rows with no wrap
-//! mark. This check accepts such a path when the panel shows each of its parts in order, with
-//! nothing between two parts but the row end and the indentation of the next row.
+//! Soft-wrapped rows are joined by [`super::output_search`]. The text view of a coding agent wraps
+//! a long path itself, so the path is on 2 or more rows with no wrap mark. These helpers accept
+//! such a path when a slice shows each of its parts in order, with nothing between two parts but
+//! the row end and the indentation of the next row.
 
-use alacritty_terminal::grid::{Dimensions as _, Grid};
-use alacritty_terminal::index::{Column, Line};
-use alacritty_terminal::term::cell::{Cell, Flags};
-use horizon_sync_protocol::{MAX_SYNC_SCROLLBACK_LINES, MAX_TERMINAL_ROWS};
 use horizon_terminal::wrapped_path::{MAX_WRAP_INDENT, MAX_WRAPPED_PATH_ROWS, ends_complete_path, wrap_was_forced};
 
-use super::{append_plain_row, clamped_cols, is_path_end_boundary, is_path_start_boundary};
+use super::output_search::SliceRow;
+use super::{is_path_end_boundary, is_path_start_boundary};
 
-struct PlainRow {
-    /// The text of the row without the blank columns at its end.
-    text: String,
-    /// The number of blank columns at the end of the row.
-    free_columns: usize,
-    /// The terminal soft-wrapped this row onto the next row.
-    soft_wrapped: bool,
+/// Cheap O(1) pre-filter: whether `lower` could possibly be a program-wrapped continuation of
+/// `upper`.
+pub(super) fn wrapped_path_candidate_follows(upper: &SliceRow, lower: &SliceRow) -> bool {
+    let text = lower.text.trim_start_matches(' ');
+    let indent = lower.text.len() - text.len();
+    (1..=MAX_WRAP_INDENT).contains(&indent) && wrap_was_forced(upper.free_columns, text.chars())
 }
 
-/// Return whether the grid shows `needle` as a whole path token on 2 to [`MAX_WRAPPED_PATH_ROWS`]
-/// rows in sequence.
+/// Return whether `rows[index..]` shows `needle` as a whole path token on 2 to
+/// [`MAX_WRAPPED_PATH_ROWS`] rows in sequence starting at `rows[index]`.
 ///
 /// The first part starts at a path boundary and ends at the end of the text of its row. Each
 /// subsequent part starts after 1 to [`MAX_WRAP_INDENT`] blank columns: a program indents the rows
@@ -34,34 +30,30 @@ struct PlainRow {
 /// with the file name ending of a served type, see [`ends_complete_path`]: a path at the end of a
 /// row and the first word of the next row are not one path. No row of the path, apart from the
 /// last, is soft-wrapped.
-pub(super) fn grid_contains_wrapped_path(grid: &Grid<Cell>, needle: &str) -> bool {
-    let Some(first) = needle.chars().next() else {
-        return false;
-    };
-    let rows = plain_rows(grid);
-    rows.iter().enumerate().any(|(index, row)| {
-        !row.soft_wrapped
-            && row
-                .text
-                .char_indices()
-                .filter(|&(_, character)| character == first)
-                .any(|(start, _)| {
-                    let part = &row.text[start..];
-                    let before = row.text[..start].chars().next_back().or_else(|| {
-                        let above = index.checked_sub(1).map(|above| &rows[above])?;
-                        above.soft_wrapped.then(|| above.text.chars().next_back()).flatten()
-                    });
-                    part.len() < needle.len()
-                        && needle.starts_with(part)
-                        && !ends_complete_path(part)
-                        && before.is_none_or(is_path_start_boundary)
-                        && rest_follows(&rows[index..], &needle[part.len()..])
-                })
-    })
+pub(super) fn wrapped_path_starts_at(rows: &[SliceRow], index: usize, needle: &str, first: char) -> bool {
+    let row = &rows[index];
+    row.text
+        .char_indices()
+        .filter(|&(_, character)| character == first)
+        .any(|(start, _)| {
+            let part = &row.text[start..];
+            let before = row.text[..start].chars().next_back().or_else(|| {
+                let above = index.checked_sub(1).map(|above| &rows[above])?;
+                above
+                    .soft_wrapped
+                    .then(|| above.text.trim_end_matches(' ').chars().next_back())
+                    .flatten()
+            });
+            part.len() < needle.len()
+                && needle.starts_with(part)
+                && !ends_complete_path(part)
+                && before.is_none_or(is_path_start_boundary)
+                && rest_follows(&rows[index..], &needle[part.len()..])
+        })
 }
 
 /// Whether the rows below `rows[0]` show `rest`, the path text after the part on `rows[0]`.
-fn rest_follows(rows: &[PlainRow], mut rest: &str) -> bool {
+fn rest_follows(rows: &[SliceRow], mut rest: &str) -> bool {
     for pair in rows.windows(2).take(MAX_WRAPPED_PATH_ROWS - 1) {
         let (upper, lower) = (&pair[0], &pair[1]);
         let text = lower.text.trim_start_matches(' ');
@@ -79,35 +71,6 @@ fn rest_follows(rows: &[PlainRow], mut rest: &str) -> bool {
         rest = &rest[text.len()..];
     }
     false
-}
-
-fn plain_rows(grid: &Grid<Cell>) -> Vec<PlainRow> {
-    let cols = clamped_cols(grid);
-    if cols == 0 {
-        return Vec::new();
-    }
-    let history = grid.history_size().min(MAX_SYNC_SCROLLBACK_LINES);
-    let screen = grid.screen_lines().min(MAX_TERMINAL_ROWS as usize);
-    (0..history.saturating_add(screen))
-        .map(|offset| {
-            let line = i32::try_from(offset).unwrap_or(i32::MAX) - i32::try_from(history).unwrap_or(i32::MAX);
-            let row = &grid[Line(line)];
-            let mut text = String::new();
-            append_plain_row(row, cols, false, &mut text);
-            let used = (0..cols)
-                .rev()
-                .find(|&column| {
-                    let cell = &row[Column(column)];
-                    cell.c != ' ' || cell.zerowidth().is_some()
-                })
-                .map_or(0, |column| column + 1);
-            PlainRow {
-                text,
-                free_columns: cols - used,
-                soft_wrapped: row[Column(cols - 1)].flags.contains(Flags::WRAPLINE),
-            }
-        })
-        .collect()
 }
 
 #[cfg(test)]

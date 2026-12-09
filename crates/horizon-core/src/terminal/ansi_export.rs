@@ -16,6 +16,7 @@ use horizon_sync_protocol::{
     MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, ScreenSnapshot, osc8,
 };
 
+mod output_search;
 mod row;
 mod wrapped_path;
 
@@ -185,13 +186,28 @@ impl SyncTerminalHandle {
     /// terminals still match. Concealed cells are skipped.
     /// A path that a program wrapped itself, for example the text view of a coding agent, also
     /// matches when the grid shows its parts on 2 to 8 rows in sequence, see `ansi_export/wrapped_path.rs`.
+    ///
+    /// Scans newest-first in bounded slices (`OUTPUT_SEARCH_SLICE_ROWS`), releasing the terminal lock
+    /// between slices, and checks plain and wrapped paths in one pass per slice.
     #[must_use]
     pub fn contains_output_text(&self, needle: &str) -> bool {
         if needle.is_empty() || needle.len() > horizon_sync_protocol::MAX_PANEL_FILE_PATH_BYTES {
             return false;
         }
-        let term = self.term.lock();
-        grid_contains_plain_text(term.grid(), needle) || wrapped_path::grid_contains_wrapped_path(term.grid(), needle)
+        output_search::search_term_for_path(&self.term, needle).0
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contains_output_text_with_stats(&self, needle: &str) -> (bool, output_search::OutputSearchStats) {
+        if needle.is_empty() || needle.len() > horizon_sync_protocol::MAX_PANEL_FILE_PATH_BYTES {
+            return (false, output_search::OutputSearchStats::default());
+        }
+        output_search::search_term_for_path(&self.term, needle)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lock_for_test(&self) -> impl std::ops::Deref<Target = Term<TerminalEventProxy>> + '_ {
+        self.term.lock()
     }
 
     #[cfg(test)]
@@ -285,54 +301,6 @@ fn clamped_cols(grid: &Grid<Cell>) -> usize {
     grid.columns().min(MAX_TERMINAL_COLS as usize)
 }
 
-const MAX_PLAIN_LOGICAL_LINE_BYTES: usize = 64 * 1024;
-
-fn grid_contains_plain_text(grid: &Grid<Cell>, needle: &str) -> bool {
-    let cols = clamped_cols(grid);
-    if cols == 0 {
-        return false;
-    }
-    let hist = grid.history_size().min(MAX_SYNC_SCROLLBACK_LINES);
-    let screen = grid.screen_lines().min(MAX_TERMINAL_ROWS as usize);
-    let mut logical = String::new();
-    // The char just before `logical` when a cut removed the start of a long wrapped line.
-    let mut before_logical: Option<char> = None;
-
-    for offset in 0..hist.saturating_add(screen) {
-        let line_idx = if offset < hist {
-            let dist = hist - offset;
-            Line(-(i32::try_from(dist).unwrap_or(i32::MAX)))
-        } else {
-            Line(i32::try_from(offset - hist).unwrap_or(i32::MAX))
-        };
-        let row = &grid[line_idx];
-        let wrapped = row[Column(cols - 1)].flags.contains(F::WRAPLINE);
-        append_plain_row(row, cols, wrapped, &mut logical);
-        if !wrapped {
-            if contains_path_token(&logical, needle, before_logical, true) {
-                return true;
-            }
-            logical.clear();
-            before_logical = None;
-        } else if logical.len() >= MAX_PLAIN_LOGICAL_LINE_BYTES {
-            if contains_path_token(&logical, needle, before_logical, false) {
-                return true;
-            }
-            // Keep the bytes after the cut that a match touching the line end needs, and carry the
-            // last removed char so a match at the new start still sees its real neighbour.
-            let keep = needle.len().saturating_add(PATH_TOKEN_CONTEXT_BYTES);
-            let drain_to = floor_char_boundary(&logical, logical.len().saturating_sub(keep));
-            if drain_to > 0 {
-                before_logical = logical[..drain_to].chars().next_back();
-                logical.drain(..drain_to);
-            }
-        }
-    }
-    contains_path_token(&logical, needle, before_logical, true)
-}
-
-const PATH_TOKEN_CONTEXT_BYTES: usize = 8;
-
 /// Return whether `needle` occurs in `line` as a whole path token.
 ///
 /// A match must start at the line start, after whitespace, or after a quote, bracket, `=`, `,` or
@@ -372,34 +340,6 @@ fn is_path_end_boundary(after: &str, line_complete: bool) -> bool {
             Some(next) => next.is_whitespace(),
         },
         Some(_) => false,
-    }
-}
-
-fn append_plain_row(row: &Row<Cell>, cols: usize, wrapped: bool, out: &mut String) {
-    let mut end = cols;
-    if !wrapped {
-        while end > 0 {
-            let cell = &row[Column(end - 1)];
-            if cell.c != ' ' || cell.zerowidth().is_some() {
-                break;
-            }
-            end -= 1;
-        }
-    }
-    for col in 0..end {
-        let cell = &row[Column(col)];
-        if cell.flags.intersects(F::WIDE_CHAR_SPACER | F::LEADING_WIDE_CHAR_SPACER) {
-            continue;
-        }
-        let hidden = cell.flags.contains(F::HIDDEN) || cell.c < ' ' || cell.c.is_control();
-        out.push(if hidden { ' ' } else { cell.c });
-        if let Some(extra) = cell.zerowidth() {
-            for &ch in extra.iter().take(MAX_COMBINING_CHARS_PER_CELL) {
-                if !ch.is_control() {
-                    out.push(ch);
-                }
-            }
-        }
     }
 }
 
