@@ -939,7 +939,7 @@ enabled.
 reassemble, and decode conversation picture bytes on an away desktop when
 `features.conversation_view` is enabled and `Welcome.capabilities` includes
 `conversation-v1`, `conversation-epoch-v1`, and `conversation-pictures-v1`
-(`SYNC-146`).
+(`SYNC-147`).
 
 - **Untrusted input.** Every `ConversationPictureChunk` from the hub or home
   (its `request_id`, `(node_id, panel_id)`, `seq`, `last`, `total_bytes`,
@@ -971,18 +971,24 @@ reassemble, and decode conversation picture bytes on an away desktop when
   superseded `correlation_id`, or cancelled job. GPU textures stay within
   `ConversationImageCache` caps (`64 MiB`, `128` textures, `512` entries, `2`
   uploads per frame).
-- **Stamped size rule, transient retry, capability fallback, and cancellation.**
-  A validated stamp reserves the box from `embed.width` and `embed.height` and
-  pins `PreviewPicture::file_size` to that stamp so bytes arriving never jump
-  layout; unstamped `(0, 0)` embeds use the default placeholder height until
-  validated bytes arrive; a changed stamp in a later revision invalidates and
-  re-fetches that asset. Transient errors (`Busy`, disconnect, timeout) keep
-  the reserved box and retry with bounded backoff and immediate reconnect
-  wakeup. When `conversation-pictures-v1` is absent, the away device sends zero
-  picture requests and keeps the tile. Scrolling off-screen, closing a panel,
-  switching to Terminal view, unsubscribing, changing `stream_epoch`, or
-  disconnecting cancels in-flight requests (`ConversationPictureCancel`) and
-  releases GPU textures.
+- **Stamped size rule, entry state machine, transient retry, capability
+  fallback, and cancellation.** A validated stamp reserves the box from
+  `embed.width` and `embed.height` and pins `PreviewPicture::file_size` to that
+  stamp so layout never jumps when bytes arrive; unstamped `(0, 0)` or
+  out-of-bounds embeds use the default placeholder height until validated bytes
+  arrive. `away_picture_transition` (`entry_state.rs`) governs each entry and
+  sends one wire request per content change (or on initial/evicted visibility
+  or transient retry): a first stamp `None -> Dims(D)` keeps an in-flight
+  transfer or an agreeing texture and sends no new request; only
+  `Dims(a) -> Dims(b)` with `a != b` cancels or invalidates the entry and
+  fetches again; when the delivered wire size disagrees with the stamp, the
+  stamp wins for the box and the picture is fetched again once
+  (`mismatch_retried`). Transient errors (`Busy`, disconnect, timeout) keep the
+  reserved box and retry with bounded backoff, on revision advance, and on
+  reconnect. When `conversation-pictures-v1` is absent, the away device sends
+  zero picture requests and keeps the tile. Off-screen movement, panel close,
+  Terminal view switch, unsubscribe, `stream_epoch` change, or disconnect
+  flushes `ConversationPictureCancel` and releases GPU textures.
 - **Not guaranteed.** Within the protocol bounds, the home controls which
   stamped dimensions and decoded pixels it sends for an embed; a hostile home
   can send an unhelpful picture or change stamps across revisions, and the away

@@ -139,9 +139,11 @@ work as specified.
    cargo nextest run --locked -p horizon-ui --bin horizon -- remote_conversation_images
    ```
 
-   Result: All tests pass, including late/duplicate/malformed chunk checks,
-   in-flight and timeout bounds, the subscriber model property test, stamped
-   size and transient retry checks, stamp-change invalidation, and capability
+   Result: All tests pass, including late, duplicate, and malformed chunk
+   checks, in-flight and timeout bounds, the subscriber and entry-state model
+   property tests, the direct entry state table checks, single-request and
+   `None -> Dims(D)` keep checks, stamp/delivered-size mismatch refetch-once
+   checks, transient retry checks, stamp-change invalidation, and capability
    fallback when `conversation-pictures-v1` is absent.
 
 ### 6.5 CONVO-PIC-05: Live picture delivery, overwrite update, and lossy link
@@ -162,14 +164,18 @@ work as specified.
    bytes arrive and then renders both pictures with original dimensions in each
    caption and no layout jump.
 
-4. Overwrite one picture file on the home computer with a picture that has
-   different dimensions, and emit one new line in the agent panel.
+4. Overwrite one picture file on the home with a picture of different
+   dimensions, and emit one new line in the agent panel.
 
-   Result: The home updates the stamp in a new revision, and the away device
-   updates the box and displays the new picture.
+   Result: The home publishes the new stamp in a new revision, and the away
+   device updates the box and shows the new picture.
 
-5. Turn on the simulated link with the `lossy` profile on the away device, and
-   trigger a new picture embed on the home computer.
+5. Turn on the simulated link with the `lossy-mobile` profile on the away
+   device.
+
+   Result: The away device reconnects through the simulated link.
+
+6. Emit a new picture embed on the home.
 
    Result: The away device keeps the reserved box while retries run and shows
    the picture when its bytes arrive.
