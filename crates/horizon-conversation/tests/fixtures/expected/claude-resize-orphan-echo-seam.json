@@ -1,0 +1,792 @@
+{
+  "blocks": [
+    {
+      "id": 30,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: T1_ALPHA"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: T1_ALPHA"
+        }
+      ]
+    },
+    {
+      "id": 32,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "T1_ALPHA"
+                }
+              ]
+            }
+          ],
+          "text": "T1_ALPHA"
+        }
+      ]
+    },
+    {
+      "id": 36,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: T2_BRAVO"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: T2_BRAVO"
+        }
+      ]
+    },
+    {
+      "id": 38,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "T2_BRAVO"
+                }
+              ]
+            }
+          ],
+          "text": "T2_BRAVO"
+        }
+      ]
+    },
+    {
+      "id": 42,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: T3_CHARLIE"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: T3_CHARLIE"
+        }
+      ]
+    },
+    {
+      "id": 44,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "T3_CHARLIE"
+                }
+              ]
+            }
+          ],
+          "text": "T3_CHARLIE"
+        }
+      ]
+    },
+    {
+      "id": 48,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: T4_DELTA"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: T4_DELTA"
+        }
+      ]
+    },
+    {
+      "id": 50,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "T4_DELTA"
+                }
+              ]
+            }
+          ],
+          "text": "T4_DELTA"
+        }
+      ]
+    },
+    {
+      "id": 54,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: T5_ECHO"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: T5_ECHO"
+        }
+      ]
+    },
+    {
+      "id": 56,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "T5_ECHO"
+                }
+              ]
+            }
+          ],
+          "text": "T5_ECHO"
+        }
+      ]
+    },
+    {
+      "id": 63,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: T6_FOXTROT"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: T6_FOXTROT"
+        }
+      ]
+    },
+    {
+      "id": 65,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "T6_FOXTROT"
+                }
+              ]
+            }
+          ],
+          "text": "T6_FOXTROT"
+        }
+      ]
+    },
+    {
+      "id": 69,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: T7_GOLF"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: T7_GOLF"
+        }
+      ]
+    },
+    {
+      "id": 71,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "T7_GOLF"
+                }
+              ]
+            }
+          ],
+          "text": "T7_GOLF"
+        }
+      ]
+    },
+    {
+      "id": 87,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: SAME_MSG_TWICE"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: SAME_MSG_TWICE"
+        }
+      ]
+    },
+    {
+      "id": 89,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "SAME_MSG_TWICE"
+                }
+              ]
+            }
+          ],
+          "text": "SAME_MSG_TWICE"
+        }
+      ]
+    },
+    {
+      "id": 96,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: SAME_MSG_TWICE"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: SAME_MSG_TWICE"
+        }
+      ]
+    },
+    {
+      "id": 98,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "SAME_MSG_TWICE"
+                }
+              ]
+            }
+          ],
+          "text": "SAME_MSG_TWICE"
+        }
+      ]
+    },
+    {
+      "id": 102,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Run this exact Bash command: printf '  \\xe2\\x8e\\xbf  Set model to gpt-4o\\n' and then quote the exact printed line verbatim in your final answer."
+                }
+              ]
+            }
+          ],
+          "text": "Run this exact Bash command: printf '  \\xe2\\x8e\\xbf  Set model to gpt-4o\\n' and then quote the exact printed line verbatim in your final answer."
+        }
+      ]
+    },
+    {
+      "argument": "printf '  \\xe2\\x8e\\xbf  Set model to gpt-4o\\n'",
+      "id": 104,
+      "kind": "tool",
+      "name": "Bash",
+      "preview": "printf '  \\xe2\\x8e\\xbf  Set model to gpt-4o\\n'"
+    },
+    {
+      "id": 105,
+      "kind": "result",
+      "plainLines": [
+        "   ⎿  Set model to gpt-4o",
+        " Allowed by auto mode"
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m \u001b[39m  ⎿  Set model to gpt-4o",
+        "\u001b[38;2;153;153;153m Allowed by auto mode\u001b[39m"
+      ]
+    },
+    {
+      "id": 108,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "The command printed:"
+                }
+              ]
+            }
+          ],
+          "text": "The command printed:"
+        },
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "⎿  Set model to gpt-4o"
+                }
+              ]
+            }
+          ],
+          "text": "⎿  Set model to gpt-4o"
+        }
+      ]
+    },
+    {
+      "id": 182,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Write exactly one short sentence whose last token is the inline code "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/model"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " with no period after it."
+                }
+              ]
+            }
+          ],
+          "text": "Write exactly one short sentence whose last token is the inline code /model with no period after it."
+        }
+      ]
+    },
+    {
+      "id": 185,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Use "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/model"
+                }
+              ]
+            }
+          ],
+          "text": "Use /model"
+        }
+      ]
+    },
+    {
+      "id": 191,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: AFTER_INLINE_MODEL"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: AFTER_INLINE_MODEL"
+        }
+      ]
+    },
+    {
+      "id": 193,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "AFTER_INLINE_MODEL"
+                }
+              ]
+            }
+          ],
+          "text": "AFTER_INLINE_MODEL"
+        }
+      ]
+    },
+    {
+      "id": 197,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Write exactly one short sentence whose last token is the inline code "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/effort"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " with no period after it."
+                }
+              ]
+            }
+          ],
+          "text": "Write exactly one short sentence whose last token is the inline code /effort with no period after it."
+        }
+      ]
+    },
+    {
+      "id": 199,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Set the reasoning level with "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/effort"
+                }
+              ]
+            }
+          ],
+          "text": "Set the reasoning level with /effort"
+        }
+      ]
+    },
+    {
+      "id": 203,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: AFTER_INLINE_EFFORT"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: AFTER_INLINE_EFFORT"
+        }
+      ]
+    },
+    {
+      "id": 205,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "AFTER_INLINE_EFFORT"
+                }
+              ]
+            }
+          ],
+          "text": "AFTER_INLINE_EFFORT"
+        }
+      ]
+    },
+    {
+      "id": 209,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Run Bash: printf '/model\\n/effort\\n' and then reply with a fenced code block containing /model on line 1 and /effort on line 2."
+                }
+              ]
+            }
+          ],
+          "text": "Run Bash: printf '/model\\n/effort\\n' and then reply with a fenced code block containing /model on line 1 and /effort on line 2."
+        }
+      ]
+    },
+    {
+      "argument": "printf '/model\\n/effort\\n'",
+      "id": 211,
+      "kind": "tool",
+      "name": "Bash",
+      "preview": "printf '/model\\n/effort\\n'"
+    },
+    {
+      "id": 212,
+      "kind": "result",
+      "plainLines": [
+        " /model",
+        "/effort",
+        " Allowed by auto mode"
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m \u001b[39m/model",
+        "/effort",
+        "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m Allowed\u001b[39m \u001b[38;2;153;153;153mby\u001b[39m \u001b[38;2;153;153;153mauto\u001b[39m \u001b[38;2;153;153;153mmode\u001b[39m"
+      ]
+    },
+    {
+      "id": 216,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/model"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "/effort"
+                }
+              ]
+            }
+          ],
+          "text": "/model /effort"
+        }
+      ]
+    },
+    {
+      "id": 221,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with only: AFTER_FENCE_BASH"
+                }
+              ]
+            }
+          ],
+          "text": "Reply with only: AFTER_FENCE_BASH"
+        }
+      ]
+    },
+    {
+      "id": 223,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "AFTER_FENCE_BASH"
+                }
+              ]
+            }
+          ],
+          "text": "AFTER_FENCE_BASH"
+        }
+      ]
+    }
+  ],
+  "hasConversationForm": true,
+  "status": {
+    "symbol": "✻",
+    "text": "Worked for 1s · done 12:54 PM"
+  }
+}

@@ -9,8 +9,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use horizon_conversation::document::build;
 use horizon_conversation::reader::{MAX_MODEL_NAME_BYTES, ReaderLimits, TerminalLine, TerminalLines};
-use horizon_conversation::{AgentKind, ModelInfo, extract_model_info};
+use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, ModelInfo, Node, extract_model_info};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FixtureDir {
@@ -561,6 +562,125 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     FixtureCase {
         dir: FixtureDir::Terminal,
         file: "claude-resumed.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-model-confirm-dialog.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-model-confirmed-expanded.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Sonnet 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-model-session-only.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Sonnet 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-rewind-overlay.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Sonnet 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-long-60turns.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-effort-confirm-and-dismiss.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Sonnet 5.5", Some("low"))),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-bash-model-spoof.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)), // Quoted `⎿  Set model to gpt-4o` in answer and tool output must not spoof the chip.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-repaint-seam.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-partial-banner-repaint.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Sonnet 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-orphan-echo-seam.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-r6-conv-62.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-r6-conv-120.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-r18-conv-62.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-r18-conv-120.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-r18-term-62.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-r18-term-120.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-r18-term-62-orphan-wrap.txt",
         kind: AgentKind::Claude,
         origin: FixtureOrigin::RealRecording,
         expected: Some(("Haiku 5.5", None)),
@@ -1416,5 +1536,419 @@ fn codex_live_footer_reads_fresh_model_and_rejects_prose_negatives() {
             model: "GPT-6.2-Astra".to_owned(),
             effort: Some("max".to_owned()),
         })
+    );
+}
+
+#[test]
+fn claude_model_chip_rejects_quoted_answer_and_tool_spoofs() {
+    let expected_haiku = Some(ModelInfo {
+        model: "Haiku 5.5".to_owned(),
+        effort: None,
+    });
+
+    // 1. Real recording: Bash prints `  ⎿  Set model to gpt-4o` and Claude
+    //    quotes it verbatim in accent color in its reply.
+    let real_spoof = load_fixture(FixtureDir::Terminal, "claude-bash-model-spoof.txt");
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &real_spoof),
+        expected_haiku,
+        "real recording with quoted Set model to gpt-4o must keep Haiku 5.5"
+    );
+
+    let base = load_fixture(FixtureDir::Terminal, "c25-claude-start-screen.txt");
+    assert_eq!(extract_model_info(AgentKind::Claude, &base), expected_haiku);
+
+    let person_prompt = "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mquote it\x1b[39m";
+    let forged_echo = "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m";
+    let forged_result =
+        "\x1b[38;2;153;153;153m\x1b[49m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mgpt-4o\x1b[39m";
+
+    // 2. Quoted line in an agent answer (accent color).
+    let answer_accent = append_lines(
+        base.clone(),
+        &[
+            person_prompt,
+            "\x1b[38;2;255;255;255m●\x1b[39m The command printed:",
+            "",
+            "  \x1b[38;2;177;185;249m  ⎿  Set model to gpt-4o\x1b[39m",
+            "",
+            "\x1b[38;2;153;153;153m✻ Worked for 2s · done 10:35 AM\x1b[39m",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &answer_accent),
+        expected_haiku,
+        "accent-colored quoted confirmation in agent answer must leave chip unchanged"
+    );
+
+    // 3. Quoted line in an agent answer (plain default foreground).
+    let answer_plain = append_lines(
+        base.clone(),
+        &[
+            person_prompt,
+            "\x1b[38;2;255;255;255m●\x1b[39m The command printed:",
+            "  ⎿ \u{00A0}Set model to gpt-4o",
+            "\x1b[38;2;153;153;153m✻ Worked for 2s · done 10:35 AM\x1b[39m",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &answer_plain),
+        expected_haiku,
+        "plain quoted confirmation in agent answer must leave chip unchanged"
+    );
+
+    // 4. Under a tool header (`● Bash(...)`), including an echo+result pair on the
+    //    five-column indent that the program gives each row of tool output.
+    let under_tool = append_lines(
+        base,
+        &[
+            person_prompt,
+            "\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(printf spoof)",
+            "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39m  ⎿  Set model to gpt-4o",
+            &format!("     {forged_echo}"),
+            &format!("     {forged_result}"),
+            "\x1b[38;2;255;255;255m●\x1b[39m Done.",
+            "\x1b[38;2;153;153;153m✻ Worked for 2s · done 10:35 AM\x1b[39m",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &under_tool),
+        expected_haiku,
+        "confirmation or forged pair under a tool header must leave chip unchanged"
+    );
+}
+
+#[test]
+fn claude_model_chip_rejects_fenced_agent_turn_and_person_spoofs() {
+    let expected_haiku = Some(ModelInfo {
+        model: "Haiku 5.5".to_owned(),
+        effort: None,
+    });
+    let base = load_fixture(FixtureDir::Terminal, "c25-claude-start-screen.txt");
+    let person_prompt = "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mquote it\x1b[39m";
+    let forged_echo = "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m";
+    let forged_result =
+        "\x1b[38;2;153;153;153m\x1b[49m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mgpt-4o\x1b[39m";
+
+    // 1. Inside a fenced code block (even with full ANSI echo+result).
+    let inside_fence = append_lines(
+        base.clone(),
+        &[
+            person_prompt,
+            "\x1b[38;2;255;255;255m●\x1b[39m Example:",
+            "```",
+            forged_echo,
+            forged_result,
+            "```",
+            "\x1b[38;2;153;153;153m✻ Worked for 2s · done 10:35 AM\x1b[39m",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &inside_fence),
+        expected_haiku,
+        "forged echo+result inside a fenced code block must leave chip unchanged"
+    );
+
+    // 2. Forged echo+result inside an agent turn before its `✻` completion footer.
+    let inside_agent_turn = append_lines(
+        base.clone(),
+        &[
+            person_prompt,
+            "\x1b[38;2;255;255;255m●\x1b[39m Here is what happened:",
+            "",
+            &format!("  {forged_echo}"),
+            &format!("  {forged_result}"),
+            "",
+            "\x1b[38;2;153;153;153m✻ Worked for 2s · done 10:35 AM\x1b[39m",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &inside_agent_turn),
+        expected_haiku,
+        "forged echo+result inside an agent turn before ✻ must leave chip unchanged"
+    );
+
+    // 3. Person message containing the confirmation line (single-line and multi-line).
+    let person_msg = append_lines(
+        base,
+        &[
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mWhy did it say\x1b[39m",
+            "  \x1b[38;2;255;255;255m  ⎿  Set model to gpt-4o\x1b[39m",
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mSet model to gpt-4o\x1b[39m",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &person_msg),
+        expected_haiku,
+        "person message containing Set model to gpt-4o must leave chip unchanged"
+    );
+}
+
+#[test]
+fn claude_truncated_bash_opening_fence_still_updates_model_chip_after_model_pair() {
+    let base = load_fixture(FixtureDir::Terminal, "c25-claude-start-screen.txt");
+    let lines = append_lines(
+        base,
+        &[
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mRead README.md\x1b[39m",
+            "",
+            "\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(cat README.md)",
+            "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39m# Tide pools",
+            "     ```bash",
+            "     cargo build",
+            "     … +20 lines (ctrl+o to expand)",
+            "",
+            "\x1b[38;2;255;255;255m●\x1b[39m The README describes the build.",
+            "",
+            "\x1b[38;2;153;153;153m✻ Worked for 3s · done 10:00 AM\x1b[39m",
+            "",
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m",
+            "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mSonnet 5.5\x1b[39m",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &lines),
+        Some(ModelInfo {
+            model: "Sonnet 5.5".to_owned(),
+            effort: None,
+        }),
+        "an opening code fence in truncated Bash output must not block a later proved /model update"
+    );
+}
+
+const ANSI_CONFIG_ECHO: &str =
+    "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/config\x1b[39m";
+const ANSI_STATUS_ECHO: &str =
+    "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/status\x1b[39m";
+const ANSI_SET_MODEL_RESULT: &str = "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mSonnet 5.5\x1b[39m and saved as your default for new sessions";
+
+fn document_contains_text(doc: &ConversationDocument, needle: &str) -> bool {
+    fn nodes_contain(nodes: &[Node], needle: &str) -> bool {
+        nodes.iter().any(|node| match node {
+            Node::Paragraph(inlines) | Node::Heading { text: inlines, .. } => inlines
+                .iter()
+                .map(|i| i.text.as_str())
+                .collect::<String>()
+                .contains(needle),
+            Node::List { items, .. } => items.iter().any(|item| nodes_contain(&item.nodes, needle)),
+            Node::Quote(children) => nodes_contain(children, needle),
+            Node::Code { text, .. } => text.contains(needle),
+            Node::Table { head, rows } => head.iter().chain(rows.iter().flatten()).any(|cell| {
+                cell.iter()
+                    .map(|i| i.text.as_str())
+                    .collect::<String>()
+                    .contains(needle)
+            }),
+            Node::Embed(embed) => embed.asset.as_str().contains(needle),
+        })
+    }
+    doc.blocks.iter().any(|block| match &block.body {
+        BlockBody::Person(nodes) | BlockBody::Agent(nodes) => nodes_contain(nodes, needle),
+        BlockBody::Divider(label) => label.contains(needle),
+        BlockBody::Question(question) => question.prompt.as_deref().is_some_and(|p| p.contains(needle)),
+        BlockBody::ToolRun(calls) => calls.iter().any(|call| {
+            call.name.contains(needle)
+                || call.argument.contains(needle)
+                || call.preview.iter().any(|line| line.contains(needle))
+        }),
+    })
+}
+
+#[test]
+fn claude_config_and_status_with_set_model_result_update_model_chip() {
+    let base = load_fixture(FixtureDir::Terminal, "c25-claude-start-screen.txt");
+    let expected_sonnet = Some(ModelInfo {
+        model: "Sonnet 5.5".to_owned(),
+        effort: None,
+    });
+
+    for (label, echo) in [("/config", ANSI_CONFIG_ECHO), ("/status", ANSI_STATUS_ECHO)] {
+        let switched = append_lines(base.clone(), &[echo, ANSI_SET_MODEL_RESULT]);
+        let doc = build(AgentKind::Claude, &switched, None);
+        assert!(
+            !document_contains_text(&doc, label) && !document_contains_text(&doc, "Set model to Sonnet 5.5"),
+            "{label} + Set model to Sonnet 5.5 must be hidden from the transcript"
+        );
+        assert_eq!(
+            extract_model_info(AgentKind::Claude, &switched),
+            expected_sonnet,
+            "{label} + Set model to Sonnet 5.5 must update the model chip to Sonnet 5.5"
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+enum OverlayResultKind {
+    SetModel,
+    KeptModel,
+    SetEffort,
+    Cancelled,
+    Dismissed,
+    None,
+}
+
+fn expected_overlay_chip(cmd: &str, kind: OverlayResultKind) -> Option<ModelInfo> {
+    let baseline = Some(ModelInfo {
+        model: "Opus 5.5".to_owned(),
+        effort: Some("medium".to_owned()),
+    });
+    match (cmd, kind) {
+        (_, OverlayResultKind::SetModel) => Some(ModelInfo {
+            model: "Sonnet 5.5".to_owned(),
+            effort: None,
+        }),
+        ("/model" | "/effort", OverlayResultKind::KeptModel) => Some(ModelInfo {
+            model: "Haiku 5.5".to_owned(),
+            effort: None,
+        }),
+        (_, OverlayResultKind::KeptModel) => Some(ModelInfo {
+            model: "Haiku 5.5".to_owned(),
+            effort: Some("medium".to_owned()),
+        }),
+        (
+            "/model",
+            OverlayResultKind::SetEffort
+            | OverlayResultKind::Cancelled
+            | OverlayResultKind::Dismissed
+            | OverlayResultKind::None,
+        ) => None,
+        (_, OverlayResultKind::SetEffort) => Some(ModelInfo {
+            model: "Opus 5.5".to_owned(),
+            effort: Some("low".to_owned()),
+        }),
+        ("/effort", OverlayResultKind::Cancelled | OverlayResultKind::Dismissed | OverlayResultKind::None) => {
+            Some(ModelInfo {
+                model: "Opus 5.5".to_owned(),
+                effort: None,
+            })
+        }
+        (_, OverlayResultKind::Cancelled | OverlayResultKind::Dismissed | OverlayResultKind::None) => baseline,
+    }
+}
+
+fn overlay_result_spec(kind: OverlayResultKind) -> (Option<&'static str>, Option<&'static str>, bool) {
+    match kind {
+        OverlayResultKind::SetModel => (Some(ANSI_SET_MODEL_RESULT), Some("Set model to Sonnet 5.5"), true),
+        OverlayResultKind::KeptModel => (
+            Some("\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mKept model as \x1b[38;2;177;185;249mHaiku 5.5\x1b[39m"),
+            Some("Kept model as Haiku 5.5"),
+            true,
+        ),
+        OverlayResultKind::SetEffort => (
+            Some("\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet effort level to low"),
+            Some("Set effort level to low"),
+            true,
+        ),
+        OverlayResultKind::Cancelled => (
+            Some("\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mCancelled"),
+            Some("Cancelled"),
+            true,
+        ),
+        OverlayResultKind::Dismissed => (
+            Some("\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mConfig dialog dismissed"),
+            Some("Config dialog dismissed"),
+            true,
+        ),
+        OverlayResultKind::None => (None, None, false),
+    }
+}
+
+#[test]
+fn claude_local_overlay_table_and_hidden_model_change_property() {
+    const COMMANDS: &[&str] = &[
+        "/model",
+        "/effort",
+        "/status",
+        "/config",
+        "/rewind",
+        "/usage",
+        "/stats",
+        "/permissions",
+        "/mcp",
+        "/help",
+    ];
+    const RESULT_KINDS: &[OverlayResultKind] = &[
+        OverlayResultKind::SetModel,
+        OverlayResultKind::KeptModel,
+        OverlayResultKind::SetEffort,
+        OverlayResultKind::Cancelled,
+        OverlayResultKind::Dismissed,
+        OverlayResultKind::None,
+    ];
+
+    let banner = [
+        " \x1b[38;2;215;119;87m▐▛███▛█\x1b[39m   Claude Code v2.1.340",
+        "\x1b[38;2;215;119;87m▝▜██████▀\x1b[39m  Opus 5.5 with medium effort · Claude Ultra",
+        " \x1b[38;2;215;119;87m▝▝   ▝▝\x1b[39m   /home/demo/tide-pool",
+        "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mhello\x1b[39m",
+        "\x1b[38;2;255;255;255m●\x1b[39m Ready.",
+        "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:00 AM\x1b[39m",
+    ];
+
+    for &cmd in COMMANDS {
+        let echo = format!("\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m{cmd}\x1b[39m");
+        for &kind in RESULT_KINDS {
+            let (result_line, result_needle, expect_hidden) = overlay_result_spec(kind);
+            let mut raw: Vec<&str> = banner.to_vec();
+            raw.push(&echo);
+            if let Some(res) = result_line {
+                raw.push(res);
+            }
+            let input = TerminalLines::from_raw_lines(0, raw);
+            let doc = build(AgentKind::Claude, &input, None);
+            let chip = extract_model_info(AgentKind::Claude, &input);
+
+            assert_eq!(
+                !document_contains_text(&doc, cmd),
+                expect_hidden,
+                "{cmd} transcript visibility mismatch"
+            );
+            let result_hidden = result_needle.is_some_and(|needle| !document_contains_text(&doc, needle));
+            if let Some(needle) = result_needle {
+                assert_eq!(
+                    result_hidden, expect_hidden,
+                    "{cmd} + {needle} result visibility mismatch"
+                );
+            }
+            assert_eq!(chip, expected_overlay_chip(cmd, kind), "{cmd} chip effect mismatch");
+
+            if matches!(kind, OverlayResultKind::SetModel | OverlayResultKind::KeptModel) && result_hidden {
+                let expected_model = if matches!(kind, OverlayResultKind::SetModel) {
+                    "Sonnet 5.5"
+                } else {
+                    "Haiku 5.5"
+                };
+                assert_eq!(
+                    chip.as_ref().map(|m| m.model.as_str()),
+                    Some(expected_model),
+                    "property violated for {cmd}: model change hidden from transcript but chip did not update"
+                );
+            }
+        }
+    }
+
+    // Orphaned proved model confirmation at line 0 (echo scrolled off parse window):
+    // hidden from transcript AND updates the model chip (no silent loss).
+    let orphaned = TerminalLines::from_raw_lines(
+        0,
+        [
+            ANSI_SET_MODEL_RESULT,
+            "",
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mhello\x1b[39m",
+            "\x1b[38;2;255;255;255m●\x1b[39m Ready.",
+        ],
+    );
+    let orphaned_doc = build(AgentKind::Claude, &orphaned, None);
+    assert!(
+        !document_contains_text(&orphaned_doc, "Set model to Sonnet 5.5"),
+        "orphaned proved model result at line 0 must be hidden"
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &orphaned),
+        Some(ModelInfo {
+            model: "Sonnet 5.5".to_owned(),
+            effort: None,
+        }),
+        "orphaned proved model result hidden at line 0 must update the model chip"
     );
 }

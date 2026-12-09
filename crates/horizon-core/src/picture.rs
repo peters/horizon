@@ -39,6 +39,21 @@ pub enum PictureError {
     Unreadable,
 }
 
+/// Return `Some([width, height])` when untrusted pixel dimensions are non-zero and within
+/// [`MAX_PICTURE_SIDE`] and [`MAX_PICTURE_PIXELS`].
+#[must_use]
+pub const fn valid_picture_dims(width: u32, height: u32) -> Option<[u32; 2]> {
+    if width == 0
+        || height == 0
+        || width > MAX_PICTURE_SIDE
+        || height > MAX_PICTURE_SIDE
+        || (width as u64).saturating_mul(height as u64) > MAX_PICTURE_PIXELS
+    {
+        return None;
+    }
+    Some([width, height])
+}
+
 fn validate_dimensions(width: u32, height: u32) -> Result<[u32; 2], PictureError> {
     if width == 0 || height == 0 {
         return Err(PictureError::Unreadable);

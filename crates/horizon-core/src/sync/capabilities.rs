@@ -61,6 +61,7 @@ pub(crate) fn sub_hello_capabilities(browser_video: bool, conversation_sync: boo
     if conversation_sync {
         caps.push(CAPABILITY_CONVERSATION_V1.into());
         caps.push(CAPABILITY_CONVERSATION_EPOCH_V1.into());
+        caps.push(CAPABILITY_CONVERSATION_PICTURES_V1.into());
     }
     caps
 }

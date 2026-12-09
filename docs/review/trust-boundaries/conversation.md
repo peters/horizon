@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-core/src/sync/conversation/**"
+applyTo: "crates/horizon-conversation/**,crates/horizon-core/src/panel/conversation/**,crates/horizon-sync-protocol/src/conversation/**,crates/horizon-ui/src/conversation_view/**,crates/horizon-core/src/conversation_assets/**,crates/horizon-core/src/picture.rs,crates/horizon-ui/src/app/panels/conversation_body.rs,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/app/panels/conversation_image_tests.rs,crates/horizon-ui/src/app/panel_chrome/view_toggle.rs,crates/horizon-ui/src/conversation_composer/**,crates/horizon-ui/src/app/conversation_composer.rs,crates/horizon-ui/src/app/file_drop.rs,crates/horizon-core/src/sync/conversation/**"
 ---
 
 # Trust boundary of the conversation reader and renderer
@@ -122,7 +122,15 @@ workstation. The receiver examines the block again.
   immediately after a redrawn banner while no prose block is active (skipping
   only an immediately following muted `Earlier messages are saved in ...` line),
   and `/compact` + `⎿ Compacted` echoes drop only at column 0 outside code
-  fences with muted/dim cells. Ink viewport redraw deduplication drops an
+  fences with muted/dim cells. A Claude Code local command echo (`❯ /model`,
+  `❯ /effort`, `❯ /config`, `❯ /status`) and its result row are hidden, and the
+  result changes the model chip, only when the echo is a column-0 row on the
+  prompt band with a known command and the result row has the recorded hook
+  structure. The reader relies on the layout of the program here: Claude Code
+  indents each row of tool output and each continuation row of an answer, so
+  quoted or tool-printed text cannot be at column 0 on the prompt band. The same
+  text on those indents, in a code fence, or in a person message stays visible
+  and does not change the chip. Ink viewport redraw deduplication drops an
   earlier turn frame only when every block of the earlier frame is preserved in
   order in the later frame and a proved redraw signal holds (an incomplete turn
   with no completion status, a shared completion status, or a tool-only
@@ -566,13 +574,18 @@ until validated.
   menu card, and every other form maps to `QuestionCardForm::Fallback`; both
   offer **Open terminal view**. Interactive
   agent overlays and pickers
-  (such as Claude Code `/model`, expanded `More models`, and `/status`, and
-  Codex `/model` `Select Model and Effort` and `Select Reasoning Level`) map to
+  (such as Claude Code `/model`, expanded `More models`, `/status`, and
+  bordered navigation overlays like `Rewind` with `to navigate`,
+  `Enter to continue`, and `Esc to cancel`, and Codex `/model` `Select Model
+  and Effort` and `Select Reasoning Level`) map to
   `PermissionPromptKind::AgentOverlay` (`PanelAgentState::OverlayOpen`), which
   trims the overlay lines out of the conversation body, refuses free text,
   digits, Enter, slash popup, model control, and away composer submits, allows
   `Esc` (even with draft text, keeping the draft) and `Ctrl+C` (empty draft),
-  and offers **Open terminal view** on a neutral card.
+  and offers **Open terminal view** on a neutral card. Bordered navigation
+  overlays require a horizontal rule above the title and a non-question title;
+  unbordered prompts or prompts whose title ends with `?` stay
+  `PermissionPromptKind::Unknown` or map to the typed permission classifier.
   State-blocking composer refusals clear automatically when the panel leaves that
   state. Any other prompt-like screen whose exact form is not recognized maps to
   `PermissionPromptKind::Unknown`
