@@ -113,17 +113,22 @@ pub(crate) enum TemporaryProbeFailure {
 pub(crate) enum PictureState {
     Absent {
         seq: u64,
+        roots_fp: Option<u64>,
+        stream_epoch: u64,
     },
     Probing {
         seq: u64,
         attempts: u8,
         previous_identity: Option<PictureIdentity>,
+        roots_fp: u64,
+        stream_epoch: u64,
     },
     Found {
         seq: u64,
         identity: PictureIdentity,
         dims: [u32; 2],
         roots_fp: u64,
+        stream_epoch: u64,
         recheck_after: Option<Instant>,
         revalidating: Option<RevalidationToken>,
     },
@@ -132,12 +137,14 @@ pub(crate) enum PictureState {
         kind: PermanentProbeFailure,
         identity: Option<PictureIdentity>,
         roots_fp: u64,
+        stream_epoch: u64,
     },
     TemporaryFailure {
         seq: u64,
         kind: TemporaryProbeFailure,
         identity: Option<PictureIdentity>,
         roots_fp: u64,
+        stream_epoch: u64,
         attempts: u8,
         retry_after: Option<Instant>,
     },
@@ -148,7 +155,7 @@ impl PictureState {
     #[must_use]
     pub(crate) const fn seq(&self) -> u64 {
         match self {
-            Self::Absent { seq }
+            Self::Absent { seq, .. }
             | Self::Probing { seq, .. }
             | Self::Found { seq, .. }
             | Self::PermanentFailure { seq, .. }
@@ -163,6 +170,30 @@ impl PictureState {
             Self::Found { identity, .. } => Some(identity),
             Self::PermanentFailure { identity, .. } | Self::TemporaryFailure { identity, .. } => identity.as_ref(),
             Self::Absent { .. } | Self::Probing { .. } => None,
+        }
+    }
+
+    /// Return the current roots fingerprint bound to this state, if known.
+    #[must_use]
+    pub(crate) const fn current_roots_fp(&self) -> Option<u64> {
+        match self {
+            Self::Absent { roots_fp, .. } => *roots_fp,
+            Self::Probing { roots_fp, .. }
+            | Self::Found { roots_fp, .. }
+            | Self::PermanentFailure { roots_fp, .. }
+            | Self::TemporaryFailure { roots_fp, .. } => Some(*roots_fp),
+        }
+    }
+
+    /// Return the stream epoch bound to this state.
+    #[must_use]
+    pub(crate) const fn stream_epoch(&self) -> u64 {
+        match self {
+            Self::Absent { stream_epoch, .. }
+            | Self::Probing { stream_epoch, .. }
+            | Self::Found { stream_epoch, .. }
+            | Self::PermanentFailure { stream_epoch, .. }
+            | Self::TemporaryFailure { stream_epoch, .. } => *stream_epoch,
         }
     }
 
@@ -254,21 +285,18 @@ pub(crate) enum PictureEvent {
         token: JobToken,
         dims: [u32; 2],
         identity: PictureIdentity,
-        roots_fp: u64,
         now: Instant,
     },
     ProbeResultNotAPicture {
         token: JobToken,
         kind: PermanentProbeFailure,
         identity: Option<PictureIdentity>,
-        roots_fp: u64,
         settled: bool,
         now: Instant,
     },
     ProbeResultTooLarge {
         token: JobToken,
         identity: Option<PictureIdentity>,
-        roots_fp: u64,
         settled: bool,
         now: Instant,
     },
@@ -276,26 +304,22 @@ pub(crate) enum PictureEvent {
         token: JobToken,
         kind: TemporaryProbeFailure,
         identity: Option<PictureIdentity>,
-        roots_fp: u64,
         now: Instant,
     },
     ProbeResultNotAllowed {
         token: JobToken,
-        roots_fp: u64,
         now: Instant,
     },
     BytesRequestOk {
         token: JobToken,
         dims: [u32; 2],
         identity: PictureIdentity,
-        roots_fp: u64,
         now: Instant,
     },
     BytesRequestDecodeFailure {
         token: JobToken,
         kind: PermanentProbeFailure,
         identity: PictureIdentity,
-        roots_fp: u64,
         settled: bool,
         now: Instant,
     },
@@ -303,12 +327,10 @@ pub(crate) enum PictureEvent {
         token: JobToken,
         kind: TemporaryProbeFailure,
         identity: Option<PictureIdentity>,
-        roots_fp: u64,
         now: Instant,
     },
     BytesRequestNotAllowed {
         token: JobToken,
-        roots_fp: u64,
         now: Instant,
     },
     RootsChange {

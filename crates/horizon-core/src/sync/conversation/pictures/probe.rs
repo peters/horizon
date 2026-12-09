@@ -78,13 +78,12 @@ impl ProbeOutcome {
     /// Convert a completed probe outcome into the corresponding [`PictureEvent`],
     /// consuming the [`JobToken`] captured when the probe started.
     #[must_use]
-    pub(crate) fn into_event(self, token: JobToken, roots_fp: u64, now: Instant) -> PictureEvent {
+    pub(crate) fn into_event(self, token: JobToken, now: Instant) -> PictureEvent {
         match self {
             Self::Found { dims, file_identity } => PictureEvent::ProbeResultOk {
                 token,
                 dims,
                 identity: file_identity,
-                roots_fp,
                 now,
             },
             Self::Permanent {
@@ -94,7 +93,6 @@ impl ProbeOutcome {
             } => PictureEvent::ProbeResultTooLarge {
                 token,
                 identity: file_identity,
-                roots_fp,
                 settled,
                 now,
             },
@@ -106,14 +104,13 @@ impl ProbeOutcome {
                 token,
                 kind,
                 identity: file_identity,
-                roots_fp,
                 settled,
                 now,
             },
             Self::Temporary {
                 kind: TemporaryProbeFailure::NotAllowedYet,
                 ..
-            } => PictureEvent::ProbeResultNotAllowed { token, roots_fp, now },
+            } => PictureEvent::ProbeResultNotAllowed { token, now },
             Self::Temporary {
                 kind:
                     kind @ (TemporaryProbeFailure::NotFound
@@ -124,7 +121,6 @@ impl ProbeOutcome {
                 token,
                 kind,
                 identity: file_identity,
-                roots_fp,
                 now,
             },
         }
@@ -135,6 +131,12 @@ impl ProbeOutcome {
 struct ProbeCacheEntry {
     state: PictureState,
     last_used: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct PanelPictureContext {
+    roots_fp: Option<u64>,
+    stream_epoch: u64,
 }
 
 /// Compute a compact 64-bit fingerprint of `roots` so catalog or document root changes
@@ -160,6 +162,7 @@ pub(crate) fn roots_fingerprint(roots: &ConversationAssetRoots) -> u64 {
 pub(crate) struct ProbeCache {
     entries: HashMap<(String, AssetRef), ProbeCacheEntry>,
     panel_counts: HashMap<String, usize>,
+    panel_context: HashMap<String, PanelPictureContext>,
     recheck_cursors: HashMap<String, usize>,
     access_seq: u64,
     eviction_floor_seq: u64,
@@ -179,12 +182,105 @@ impl ProbeCache {
         Self {
             entries: HashMap::new(),
             panel_counts: HashMap::new(),
+            panel_context: HashMap::new(),
             recheck_cursors: HashMap::new(),
             access_seq: 0,
             eviction_floor_seq: 0,
             max_per_panel,
             max_total,
         }
+    }
+
+    /// Record the current `roots_fp` for `panel_id` so even `Absent` (evicted) keys reject
+    /// stale policy completions computed against an older revision's roots.
+    pub(crate) fn set_panel_roots_fp(&mut self, panel_id: &str, roots_fp: u64) {
+        self.panel_context.entry(panel_id.to_owned()).or_default().roots_fp = Some(roots_fp);
+    }
+
+    /// Synchronize the active `stream_epoch` for `panel_id`.
+    ///
+    /// Returns `true` when `panel_id` rotated from a different non-zero epoch, in which case
+    /// all resident states for that panel advance their `stream_epoch` and `seq` (dropping
+    /// in-flight `Probing` entries and clearing `revalidating` flags) so any completion from
+    /// the old epoch is structurally rejected by `is_token_current`.
+    pub(crate) fn set_panel_epoch(&mut self, panel_id: &str, stream_epoch: u64) -> bool {
+        let prev = self.panel_context.get(panel_id).copied();
+        if let Some(ctx) = prev
+            && ctx.stream_epoch == stream_epoch
+        {
+            return false;
+        }
+        let rotated = prev.is_some_and(|ctx| ctx.stream_epoch != 0 && ctx.stream_epoch != stream_epoch);
+        self.panel_context.insert(
+            panel_id.to_owned(),
+            PanelPictureContext {
+                roots_fp: if rotated { None } else { prev.and_then(|c| c.roots_fp) },
+                stream_epoch,
+            },
+        );
+        if !rotated {
+            return false;
+        }
+        let mut max_seq = self.eviction_floor_seq;
+        let mut removed_count = 0usize;
+        self.entries.retain(|(pid, _), entry| {
+            if pid != panel_id {
+                return true;
+            }
+            let next_seq = entry.state.seq().saturating_add(1);
+            max_seq = max_seq.max(next_seq);
+            match &mut entry.state {
+                PictureState::Absent { .. } | PictureState::Probing { .. } => {
+                    removed_count = removed_count.saturating_add(1);
+                    false
+                }
+                PictureState::Found {
+                    seq,
+                    stream_epoch: ep,
+                    revalidating,
+                    ..
+                } => {
+                    *seq = next_seq;
+                    *ep = stream_epoch;
+                    *revalidating = None;
+                    true
+                }
+                PictureState::PermanentFailure {
+                    seq, stream_epoch: ep, ..
+                }
+                | PictureState::TemporaryFailure {
+                    seq, stream_epoch: ep, ..
+                } => {
+                    *seq = next_seq;
+                    *ep = stream_epoch;
+                    true
+                }
+            }
+        });
+        if removed_count > 0
+            && let Some(count) = self.panel_counts.get_mut(panel_id)
+        {
+            *count = count.saturating_sub(removed_count);
+            if *count == 0 {
+                self.panel_counts.remove(panel_id);
+            }
+        }
+        self.eviction_floor_seq = max_seq.max(self.eviction_floor_seq.saturating_add(1));
+        true
+    }
+
+    /// Return the currently recorded `roots_fp` for `panel_id`, if set.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn panel_roots_fp(&self, panel_id: &str) -> Option<u64> {
+        self.panel_context.get(panel_id).and_then(|ctx| ctx.roots_fp)
+    }
+
+    /// Return the currently recorded `stream_epoch` for `panel_id` (`0` if unset).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn panel_epoch(&self, panel_id: &str) -> u64 {
+        self.panel_context.get(panel_id).map_or(0, |ctx| ctx.stream_epoch)
     }
 
     fn next_access_seq(&mut self) -> u64 {
@@ -248,6 +344,7 @@ impl ProbeCache {
             return;
         }
         if self.max_per_panel == 0 || self.max_total == 0 {
+            self.eviction_floor_seq = self.eviction_floor_seq.max(state.seq().saturating_add(1));
             return;
         }
         let last_used = self.next_access_seq();
@@ -274,12 +371,12 @@ impl ProbeCache {
     /// Apply one [`PictureEvent`] to `(panel_id, asset)` through [`transition`], storing
     /// the resulting [`PictureState`] under LRU bounds and returning `(next_state, effects)`.
     pub(crate) fn apply(&mut self, key: (String, AssetRef), event: PictureEvent) -> (PictureState, TransitionEffects) {
-        let prev = self.entries.get(&key).map_or(
-            PictureState::Absent {
-                seq: self.eviction_floor_seq,
-            },
-            |entry| entry.state.clone(),
-        );
+        if let PictureEvent::DocumentContainsPicture { roots_fp, .. } | PictureEvent::RootsChange { roots_fp, .. } =
+            &event
+        {
+            self.set_panel_roots_fp(&key.0, *roots_fp);
+        }
+        let prev = self.state(&key.0, &key.1);
         let (next, effects) = transition(prev, event);
         if effects.stale {
             return (next, effects);
@@ -303,10 +400,16 @@ impl ProbeCache {
     }
 
     /// Issue a non-cloneable [`JobToken`] for a bytes encode/read job starting on
-    /// `(panel_id, asset)`.
+    /// `(panel_id, asset)` against `roots_fp` and `stream_epoch`.
     #[must_use]
-    pub(crate) fn start_bytes_job(&self, panel_id: &str, asset: &AssetRef) -> JobToken {
-        start_bytes_job(&self.state(panel_id, asset))
+    pub(crate) fn start_bytes_job(
+        &self,
+        panel_id: &str,
+        asset: &AssetRef,
+        roots_fp: u64,
+        stream_epoch: u64,
+    ) -> JobToken {
+        start_bytes_job(&self.state(panel_id, asset), roots_fp, stream_epoch)
     }
 
     /// Return whether `token` is still current for `(panel_id, asset)`.
@@ -360,9 +463,14 @@ impl ProbeCache {
     /// Read the current state for `(panel_id, asset)` without modifying LRU recency.
     #[must_use]
     pub(crate) fn state(&self, panel_id: &str, asset: &AssetRef) -> PictureState {
-        self.entries.get(&(panel_id.to_owned(), asset.clone())).map_or(
-            PictureState::Absent {
-                seq: self.eviction_floor_seq,
+        self.entries.get(&(panel_id.to_owned(), asset.clone())).map_or_else(
+            || {
+                let ctx = self.panel_context.get(panel_id).copied().unwrap_or_default();
+                PictureState::Absent {
+                    seq: self.eviction_floor_seq,
+                    roots_fp: ctx.roots_fp,
+                    stream_epoch: ctx.stream_epoch,
+                }
             },
             |entry| entry.state.clone(),
         )
@@ -412,18 +520,25 @@ impl ProbeCache {
                 true
             }
         });
-        self.eviction_floor_seq = max_seq;
+        // Unconditionally advance the floor by at least 1 so jobs started while the panel
+        // had zero resident entries (from `Absent`) cannot apply to a reopened panel reusing
+        // the same `panel_id` key.
+        self.eviction_floor_seq = max_seq.max(self.eviction_floor_seq.saturating_add(1));
         self.panel_counts.remove(panel_id);
+        self.panel_context.remove(panel_id);
         self.recheck_cursors.remove(panel_id);
     }
 
     /// Clear all cached probe entries and cursors.
     pub(crate) fn clear(&mut self) {
+        let mut max_seq = self.eviction_floor_seq;
         for entry in self.entries.values() {
-            self.eviction_floor_seq = self.eviction_floor_seq.max(entry.state.seq().saturating_add(1));
+            max_seq = max_seq.max(entry.state.seq().saturating_add(1));
         }
+        self.eviction_floor_seq = max_seq.max(self.eviction_floor_seq.saturating_add(1));
         self.entries.clear();
         self.panel_counts.clear();
+        self.panel_context.clear();
         self.recheck_cursors.clear();
     }
 
@@ -738,10 +853,10 @@ mod tests {
         for idx in 0..14usize {
             let name = format!("pic-{idx}.png");
             let asset = AssetRef::new(&name);
-            let tok = cache.start_bytes_job("p1", &asset);
+            let tok = cache.start_bytes_job("p1", &asset, 1, 0);
             let key = ("p1".to_owned(), asset);
             let side = u32::try_from(idx + 1).expect("fits u32");
-            let _ = cache.apply(key, sample_found(&name, side).into_event(tok, 1, now));
+            let _ = cache.apply(key, sample_found(&name, side).into_event(tok, now));
             assert!(cache.panel_len("p1") <= 8);
             assert!(cache.len() <= 12);
         }
@@ -753,10 +868,10 @@ mod tests {
         // inserting one more entry must evict `pic-7.png` instead of `pic-6.png`.
         assert_eq!(cache.cached_dimensions("p1", &AssetRef::new("pic-6.png")), Some([7, 7]));
         let a14 = AssetRef::new("pic-14.png");
-        let tok14 = cache.start_bytes_job("p1", &a14);
+        let tok14 = cache.start_bytes_job("p1", &a14, 1, 0);
         let _ = cache.apply(
             ("p1".to_owned(), a14),
-            sample_found("pic-14.png", 15).into_event(tok14, 1, now),
+            sample_found("pic-14.png", 15).into_event(tok14, now),
         );
         assert_eq!(
             cache.cached_dimensions("p1", &AssetRef::new("pic-6.png")),
@@ -771,10 +886,10 @@ mod tests {
 
         // Panel isolation: another panel keeps its own entries even when p1 is at its per-panel cap.
         let other = AssetRef::new("other.png");
-        let tok_other = cache.start_bytes_job("p2", &other);
+        let tok_other = cache.start_bytes_job("p2", &other, 1, 0);
         let _ = cache.apply(
             ("p2".to_owned(), other),
-            sample_found("other.png", 42).into_event(tok_other, 1, now),
+            sample_found("other.png", 42).into_event(tok_other, now),
         );
         assert_eq!(cache.panel_len("p1"), 8);
         assert_eq!(cache.panel_len("p2"), 1);
@@ -790,8 +905,8 @@ mod tests {
             for pic_idx in 0..2 {
                 let name = format!("p{panel_idx}-{pic_idx}.png");
                 let asset = AssetRef::new(&name);
-                let tok = small.start_bytes_job(&pid, &asset);
-                let _ = small.apply((pid.clone(), asset), sample_found(&name, 16).into_event(tok, 1, now));
+                let tok = small.start_bytes_job(&pid, &asset, 1, 0);
+                let _ = small.apply((pid.clone(), asset), sample_found(&name, 16).into_event(tok, now));
             }
         }
         assert_eq!(small.len(), 6);
@@ -800,10 +915,10 @@ mod tests {
             Some([16, 16])
         );
         let p3_asset = AssetRef::new("p3-0.png");
-        let tok_p3 = small.start_bytes_job("panel-3", &p3_asset);
+        let tok_p3 = small.start_bytes_job("panel-3", &p3_asset, 1, 0);
         let _ = small.apply(
             ("panel-3".to_owned(), p3_asset),
-            sample_found("p3-0.png", 32).into_event(tok_p3, 1, now),
+            sample_found("p3-0.png", 32).into_event(tok_p3, now),
         );
         assert_eq!(small.len(), 6);
         assert_eq!(
@@ -831,7 +946,6 @@ mod tests {
             token,
             kind: TemporaryProbeFailure::NotFound,
             identity: None,
-            roots_fp: 1,
             now: at,
         };
 

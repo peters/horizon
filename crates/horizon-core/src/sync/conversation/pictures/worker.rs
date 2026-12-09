@@ -22,7 +22,6 @@ pub(super) struct EncodeJob {
     pub(super) subscriber_id: u64,
     pub(super) asset: AssetRef,
     pub(super) roots: ConversationAssetRoots,
-    pub(super) roots_fp: u64,
     pub(super) max_side: u32,
     pub(super) token: JobToken,
     pub(super) cancel: Arc<AtomicBool>,
@@ -33,7 +32,6 @@ pub(super) struct ProbeJob {
     pub(super) panel_id: String,
     pub(super) asset: AssetRef,
     pub(super) roots: ConversationAssetRoots,
-    pub(super) roots_fp: u64,
     pub(super) token: JobToken,
     pub(super) previous_identity: Option<PictureIdentity>,
     pub(super) wake: Option<RepaintHook>,
@@ -52,14 +50,12 @@ pub(super) enum WorkerResult {
         subscriber_id: u64,
         asset: AssetRef,
         roots: ConversationAssetRoots,
-        roots_fp: u64,
         token: JobToken,
         result: Result<(EncodedConversationPicture, PictureIdentity), EncodePictureError>,
     },
     Probed {
         panel_id: String,
         asset: AssetRef,
-        roots_fp: u64,
         token: JobToken,
         outcome: ProbeOutcome,
     },
@@ -132,7 +128,6 @@ fn picture_worker_loop(shared: &Arc<WorkerShared>) {
                     subscriber_id: req.subscriber_id,
                     asset: req.asset,
                     roots: req.roots,
-                    roots_fp: req.roots_fp,
                     token: req.token,
                     result,
                 });
@@ -148,7 +143,6 @@ fn picture_worker_loop(shared: &Arc<WorkerShared>) {
                 let _ = shared.reply_tx.send(WorkerResult::Probed {
                     panel_id: probe.panel_id,
                     asset: probe.asset,
-                    roots_fp: probe.roots_fp,
                     token: probe.token,
                     outcome,
                 });

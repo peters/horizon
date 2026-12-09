@@ -10,9 +10,12 @@
 //! - **Single state map & token guard:** every `(panel_id, AssetRef)` lives in one bounded
 //!   LRU map governed by `state_machine::transition` (`Absent`, `Probing`, `Found`,
 //!   `PermanentFailure`, or `TemporaryFailure`), each carrying a monotonic observation
-//!   sequence number `seq`. Every async job (probe or encode) captures `(identity, seq)` in
-//!   a non-cloneable `JobToken` when it starts; `transition` drops any late or mismatched
-//!   completion with a typed `stale` effect and no state change or revision.
+//!   sequence number `seq`, the current document's `roots_fp`, and the panel's
+//!   `stream_epoch`. Every async job (probe or encode) captures
+//!   `(identity, seq, roots_fp, stream_epoch)` in a non-cloneable `JobToken` when it
+//!   starts; `transition` drops any late or mismatched completion (including a `NotAllowed`
+//!   answer computed against an older revision's roots or an older stream epoch) with a
+//!   typed `stale` effect and no state change or revision.
 //! - **Single writer of dimensions & served-bytes agreement:** only `ProbeResultOk` with a
 //!   current `JobToken` writes `Found` dimensions. `BytesRequestOk` confirms the current
 //!   identity without changing dimensions, or triggers `ReprobeChanged` when it observes a
@@ -328,13 +331,16 @@ impl ConversationPublisher {
         };
         let roots = reg.conversation_assets.roots_for_document(doc);
         let asset = embed.asset.clone();
+        let stream_epoch = state.stream_epoch;
 
+        self.pictures.sync_panel_epoch(&req.panel_id, stream_epoch);
         self.pictures
             .submit_request(
                 req.node_id.clone(),
                 req.panel_id.clone(),
                 req.request_id,
                 req.subscriber_id,
+                req.stream_epoch,
                 asset,
                 roots,
                 req.max_side,
@@ -1822,13 +1828,14 @@ mod tests {
     }
 
     fn evict_panel_probe_cache(publisher: &mut ConversationPublisher, panel_id: &str, now: Instant) {
+        let roots_fp = publisher.pictures.panel_roots_fp_for_test(panel_id).unwrap_or(1);
         for idx in 0..(MAX_PROBED_DIMENSIONS_PER_PANEL + 16) {
             let name = format!("evict-{idx}.png");
             publisher.pictures.record_probe_outcome_for_test(
                 panel_id,
                 AssetRef::new(&name),
                 found_outcome_for_test(&name, [16, 16]),
-                1,
+                roots_fp,
                 now,
             );
         }
@@ -2274,7 +2281,8 @@ mod tests {
                             blocks.push(image_block(block_id, &format!("pic-{pic_id}.png")));
                         }
                         let doc = doc_with_blocks(source_rev, blocks);
-                        state.record_source_document(doc, |doc_mut, prev_doc| {
+                        state.record_source_document(doc, |doc_mut, prev_doc, stream_epoch| {
+                            pictures.sync_panel_epoch("p1", stream_epoch);
                             let _ = stamp_and_probe_document_embeds(
                                 &mut pictures,
                                 "p1",
@@ -2380,6 +2388,20 @@ mod tests {
         }
     }
 
+    fn stamp_panel_source_doc(
+        state: &mut PanelConversationState,
+        pictures: &mut ConversationPictureService,
+        reg: &SyncPanelRegistration,
+        doc: Arc<ConversationDocument>,
+        now: Instant,
+        next_wake: &mut Option<Instant>,
+    ) {
+        state.record_source_document(doc, |d, prev, ep| {
+            pictures.sync_panel_epoch("p1", ep);
+            let _ = stamp_and_probe_document_embeds(pictures, "p1", reg, d, prev, None, now, next_wake);
+        });
+    }
+
     #[cfg(unix)]
     #[test]
     fn document_with_two_thousand_pictures_settles_with_bounded_identity_checks() {
@@ -2456,10 +2478,7 @@ mod tests {
 
         let stats_before = pictures.identity_stat_checks();
         let subs_before = pictures.probe_submissions();
-        state.record_source_document(doc1, |doc, prev_doc| {
-            let _ =
-                stamp_and_probe_document_embeds(&mut pictures, "p1", &reg, doc, prev_doc, None, now, &mut next_wake);
-        });
+        stamp_panel_source_doc(&mut state, &mut pictures, &reg, doc1, now, &mut next_wake);
         let stats_used = pictures.identity_stat_checks() - stats_before;
         assert!(
             stats_used <= u64::try_from(TEST_MAX_IDENTITY_RECHECKS_PER_DOCUMENT).expect("fits u64"),
@@ -2479,10 +2498,14 @@ mod tests {
 
         // Second worker document settles with zero probes and bounded stats.
         let stats_before_2 = pictures.identity_stat_checks();
-        state.record_source_document(doc_with_blocks(2, make_all_blocks()), |doc, prev_doc| {
-            let _ =
-                stamp_and_probe_document_embeds(&mut pictures, "p1", &reg, doc, prev_doc, None, now, &mut next_wake);
-        });
+        stamp_panel_source_doc(
+            &mut state,
+            &mut pictures,
+            &reg,
+            doc_with_blocks(2, make_all_blocks()),
+            now,
+            &mut next_wake,
+        );
         assert_eq!(
             pictures.identity_stat_checks() - stats_before_2,
             u64::try_from(TEST_MAX_IDENTITY_RECHECKS_PER_DOCUMENT).expect("fits u64")
@@ -2981,7 +3004,7 @@ mod tests {
         //    with a scheduled re-check (never `NotAllowedYet`).
         let bytes_tok = publisher
             .pictures
-            .start_bytes_job_for_test("p1", &AssetRef::new("plot.png"));
+            .start_bytes_job_for_test("p1", &AssetRef::new("plot.png"), roots_fp, epoch);
         let (state_after_bytes_io, eff_bytes_io) = publisher.pictures.report_event_for_test(
             "p1",
             AssetRef::new("plot.png"),
@@ -2989,7 +3012,6 @@ mod tests {
                 token: bytes_tok,
                 kind: TemporaryProbeFailure::PartialOrUnreadable,
                 identity: None,
-                roots_fp,
                 now,
             },
         );
@@ -3008,7 +3030,7 @@ mod tests {
         //    recheck (never clearing the visible stamp and never `NotAllowedYet`).
         let probe_tok = publisher
             .pictures
-            .start_bytes_job_for_test("p1", &AssetRef::new("plot.png"));
+            .start_bytes_job_for_test("p1", &AssetRef::new("plot.png"), roots_fp, epoch);
         let (state_after_probe_io, eff_probe_io) = publisher.pictures.report_event_for_test(
             "p1",
             AssetRef::new("plot.png"),
@@ -3016,7 +3038,6 @@ mod tests {
                 token: probe_tok,
                 kind: TemporaryProbeFailure::PartialOrUnreadable,
                 identity: None,
-                roots_fp,
                 now,
             },
         );
@@ -3092,6 +3113,7 @@ mod tests {
         let TestPictureState::Found {
             identity: id_v1,
             roots_fp,
+            stream_epoch,
             ..
         } = publisher.pictures.cached_probe_state("p1", &AssetRef::new("plot.png"))
         else {
@@ -3099,9 +3121,10 @@ mod tests {
         };
 
         // Encode job starts while v1 (800x600) is current and captures its non-Clone token.
-        let encode_token = publisher
-            .pictures
-            .start_bytes_job_for_test("p1", &AssetRef::new("plot.png"));
+        let encode_token =
+            publisher
+                .pictures
+                .start_bytes_job_for_test("p1", &AssetRef::new("plot.png"), roots_fp, stream_epoch);
 
         // While encode is in flight, file on disk is replaced with v2 (1200x400) and a new
         // worker doc arrives, updating the published stamp to 1200x400.
@@ -3131,7 +3154,6 @@ mod tests {
                 token: encode_token,
                 dims: [800, 600],
                 identity: id_v1,
-                roots_fp,
                 now,
             },
         );
@@ -3176,7 +3198,11 @@ mod tests {
 
         // Probe 1 starts from Absent.
         let (state1, eff1) = test_transition(
-            TestPictureState::Absent { seq: 0 },
+            TestPictureState::Absent {
+                seq: 0,
+                roots_fp: None,
+                stream_epoch: 1,
+            },
             TestPictureEvent::DocumentContainsPicture {
                 roots_fp: fp,
                 now,
@@ -3207,7 +3233,6 @@ mod tests {
                 token: probe2_tok,
                 dims: [1200, 400],
                 identity: id_v2.clone(),
-                roots_fp: fp,
                 now,
             },
         );
@@ -3222,7 +3247,6 @@ mod tests {
                 token: probe1_tok,
                 dims: [800, 600],
                 identity: id_v1,
-                roots_fp: fp,
                 now,
             },
         );
@@ -3326,21 +3350,18 @@ mod tests {
                     token,
                     dims,
                     identity: snap.identity.clone().expect("valid has identity"),
-                    roots_fp: snap.roots_fp,
                     now,
                 },
                 DiskContent::Truncated | DiskContent::IoError => TestPictureEvent::ProbeResultIoError {
                     token,
                     kind: TemporaryProbeFailure::PartialOrUnreadable,
                     identity: snap.identity.clone(),
-                    roots_fp: snap.roots_fp,
                     now,
                 },
                 DiskContent::NonImage { settled } => TestPictureEvent::ProbeResultNotAPicture {
                     token,
                     kind: PermanentProbeFailure::NotAnImage,
                     identity: snap.identity.clone(),
-                    roots_fp: snap.roots_fp,
                     settled,
                     now,
                 },
@@ -3348,28 +3369,21 @@ mod tests {
                     token,
                     kind: TemporaryProbeFailure::NotFound,
                     identity: None,
-                    roots_fp: snap.roots_fp,
                     now,
                 },
-                DiskContent::NotAllowed => TestPictureEvent::ProbeResultNotAllowed {
-                    token,
-                    roots_fp: snap.roots_fp,
-                    now,
-                },
+                DiskContent::NotAllowed => TestPictureEvent::ProbeResultNotAllowed { token, now },
             },
             PendingJobKind::Bytes => match snap.content {
                 DiskContent::Valid { dims, .. } => TestPictureEvent::BytesRequestOk {
                     token,
                     dims,
                     identity: snap.identity.clone().expect("valid has identity"),
-                    roots_fp: snap.roots_fp,
                     now,
                 },
                 DiskContent::Truncated => TestPictureEvent::BytesRequestDecodeFailure {
                     token,
                     kind: PermanentProbeFailure::NotAnImage,
                     identity: snap.identity.clone().expect("truncated has identity"),
-                    roots_fp: snap.roots_fp,
                     settled: false,
                     now,
                 },
@@ -3377,7 +3391,6 @@ mod tests {
                     token,
                     kind: PermanentProbeFailure::NotAnImage,
                     identity: snap.identity.clone().expect("non-image has identity"),
-                    roots_fp: snap.roots_fp,
                     settled,
                     now,
                 },
@@ -3385,21 +3398,15 @@ mod tests {
                     token,
                     kind: TemporaryProbeFailure::NotFound,
                     identity: None,
-                    roots_fp: snap.roots_fp,
                     now,
                 },
                 DiskContent::IoError => TestPictureEvent::BytesRequestIoError {
                     token,
                     kind: TemporaryProbeFailure::PartialOrUnreadable,
                     identity: snap.identity.clone(),
-                    roots_fp: snap.roots_fp,
                     now,
                 },
-                DiskContent::NotAllowed => TestPictureEvent::BytesRequestNotAllowed {
-                    token,
-                    roots_fp: snap.roots_fp,
-                    now,
-                },
+                DiskContent::NotAllowed => TestPictureEvent::BytesRequestNotAllowed { token, now },
             },
         }
     }
@@ -3507,7 +3514,11 @@ mod tests {
                 roots_fp: 1,
             };
             let mut dims_by_id: HashMap<TestPictureIdentity, (u64, [u32; 2])> = HashMap::new();
-            let mut state = TestPictureState::Absent { seq: 0 };
+            let mut state = TestPictureState::Absent {
+                seq: 0,
+                roots_fp: None,
+                stream_epoch: 1,
+            };
             let mut in_flight: Vec<PendingJob> = Vec::new();
             let mut last_published_seq = 0_u64;
             let mut last_published_gen = 0_u64;
@@ -3523,7 +3534,10 @@ mod tests {
                 let prev = state.clone();
                 let is_bytes_ok = matches!(event, TestPictureEvent::BytesRequestOk { .. });
                 let expected_stale = event.completion_token().is_some_and(|tok| {
-                    tok.seq() < prev.seq() || tok.identity() != prev.current_identity()
+                    tok.seq() < prev.seq()
+                        || tok.identity() != prev.current_identity()
+                        || tok.stream_epoch() != prev.stream_epoch()
+                        || prev.current_roots_fp().is_some_and(|fp| tok.roots_fp() != fp)
                 });
                 let (next, eff) = test_transition(prev.clone(), event);
 
@@ -3642,7 +3656,7 @@ mod tests {
                         };
                     }
                     ModelOp::StartBytesRequest => {
-                        let token = test_start_bytes_job(&state);
+                        let token = test_start_bytes_job(&state, disk.roots_fp, state.stream_epoch());
                         in_flight.push(PendingJob {
                             kind: PendingJobKind::Bytes,
                             token,
@@ -4118,6 +4132,8 @@ mod tests {
         DisallowRoots { key: usize },
         AllowRoots { key: usize },
         StartBytesRequest { key: usize },
+        StartHistoricalBytesRequest { key: usize, rev_idx: usize },
+        RotateEpoch,
         CompleteJob { idx: usize, open_at_completion: bool },
         DropJob { idx: usize },
         TimerTick { millis: u64 },
@@ -4138,6 +4154,11 @@ mod tests {
             2 => (0usize..200).prop_map(|key| MultiPicOp::DisallowRoots { key }),
             2 => (0usize..200).prop_map(|key| MultiPicOp::AllowRoots { key }),
             2 => (0usize..200).prop_map(|key| MultiPicOp::StartBytesRequest { key }),
+            3 => (0usize..200, 0usize..64).prop_map(|(key, rev_idx)| MultiPicOp::StartHistoricalBytesRequest {
+                key,
+                rev_idx,
+            }),
+            1 => Just(MultiPicOp::RotateEpoch),
             6 => (0usize..256, any::<bool>()).prop_map(|(idx, open_at_completion)| MultiPicOp::CompleteJob {
                 idx,
                 open_at_completion,
@@ -4148,11 +4169,19 @@ mod tests {
         ]
     }
 
+    #[derive(Clone)]
+    struct HistoricalRevisionRoots {
+        stream_epoch: u64,
+        roots_fp: u64,
+        allowed: Vec<bool>,
+    }
+
     struct MultiPendingJob {
         key: usize,
         kind: PendingJobKind,
         token: TestJobToken,
         opened_snapshot: DiskSnapshot,
+        allowed_under_job_roots: bool,
     }
 
     struct MultiPicModel {
@@ -4162,7 +4191,10 @@ mod tests {
         queue_cap: usize,
         queue: Vec<MultiPendingJob>,
         disks: Vec<DiskSnapshot>,
+        allowed: Vec<bool>,
         global_roots_fp: u64,
+        stream_epoch: u64,
+        history: Vec<HistoricalRevisionRoots>,
         disk_gen: u64,
         now: Instant,
         published_dims: Vec<Option<[u32; 2]>>,
@@ -4193,20 +4225,56 @@ mod tests {
                     roots_fp: 1,
                 });
             }
+            let allowed = vec![true; num_pictures];
+            let mut cache = TestProbeCache::with_limits(lru_cap, lru_cap);
+            cache.set_panel_epoch("p1", 1);
+            cache.set_panel_roots_fp("p1", 1);
             Self {
                 num_pictures,
                 assets,
-                cache: TestProbeCache::with_limits(lru_cap, lru_cap),
+                cache,
                 queue_cap,
                 queue: Vec::new(),
                 disks,
+                allowed: allowed.clone(),
                 global_roots_fp: 1,
+                stream_epoch: 1,
+                history: vec![HistoricalRevisionRoots {
+                    stream_epoch: 1,
+                    roots_fp: 1,
+                    allowed,
+                }],
                 disk_gen,
                 now,
                 published_dims: vec![None; num_pictures],
                 published_id: vec![None; num_pictures],
                 positive_witness: vec![false; num_pictures],
                 enrichment_revisions: 0,
+            }
+        }
+
+        fn record_history_snapshot(&mut self) {
+            self.history.push(HistoricalRevisionRoots {
+                stream_epoch: self.stream_epoch,
+                roots_fp: self.global_roots_fp,
+                allowed: self.allowed.clone(),
+            });
+            if self.history.len() > 32 {
+                self.history.remove(0);
+            }
+        }
+
+        fn effective_snapshot(&self, k: usize, roots_fp: u64, allowed: bool) -> DiskSnapshot {
+            if allowed {
+                let mut snap = self.disks[k].clone();
+                snap.roots_fp = roots_fp;
+                snap
+            } else {
+                DiskSnapshot {
+                    identity: self.disks[k].identity.clone(),
+                    content: DiskContent::NotAllowed,
+                    roots_fp,
+                }
             }
         }
 
@@ -4220,11 +4288,14 @@ mod tests {
                 self.cache.defer_retry_without_clearing_stamp(self.key_pair(k), due);
                 return;
             }
+            let allowed = self.allowed[k];
+            let snap = self.effective_snapshot(k, token.roots_fp(), allowed);
             self.queue.push(MultiPendingJob {
                 key: k,
                 kind: PendingJobKind::Probe,
                 token,
-                opened_snapshot: self.disks[k].clone(),
+                opened_snapshot: snap,
+                allowed_under_job_roots: allowed,
             });
         }
 
@@ -4286,6 +4357,12 @@ mod tests {
                         }
                     }
                 }
+                TestPictureState::Probing {
+                    roots_fp: cached_fp, ..
+                } if *cached_fp != cur_fp => TestPictureEvent::RootsChange {
+                    roots_fp: cur_fp,
+                    now: self.now,
+                },
                 _ if in_window => classify_model_doc_event(&state, disk, self.now),
                 _ => TestPictureEvent::DocumentContainsPicture {
                     roots_fp: cur_fp,
@@ -4315,7 +4392,7 @@ mod tests {
                 TestProbeAction::ReprobeChanged { token } => {
                     if *inline_used < TEST_MAX_INLINE_REPROBES_PER_DOCUMENT {
                         *inline_used += 1;
-                        let snap = self.disks[k].clone();
+                        let snap = self.effective_snapshot(k, token.roots_fp(), self.allowed[k]);
                         let probe_ev = job_snapshot_to_event(PendingJobKind::Probe, token, &snap, self.now);
                         let (_, peff) = self.cache.apply(self.key_pair(k), probe_ev);
                         if !peff.stale {
@@ -4393,6 +4470,7 @@ mod tests {
         }
 
         fn run_worker_doc(&mut self) -> Result<(), TestCaseError> {
+            self.cache.set_panel_roots_fp("p1", self.global_roots_fp);
             let total = self.num_pictures;
             let budget = total.min(TEST_MAX_IDENTITY_RECHECKS_PER_DOCUMENT);
             let cursor_start = self.cache.take_and_advance_recheck_cursor("p1", total, budget);
@@ -4401,10 +4479,12 @@ mod tests {
                 let in_window = budget == total || ((k + total - cursor_start) % total) < budget;
                 self.drive_key(k, in_window, &mut inline_used);
             }
+            self.record_history_snapshot();
             self.publish_revision(false)
         }
 
         fn run_scheduled_pass(&mut self) -> Result<(), TestCaseError> {
+            self.cache.set_panel_roots_fp("p1", self.global_roots_fp);
             let mut inline_used = 0usize;
             for k in 0..self.num_pictures {
                 let needs = match self.cache.state("p1", &self.assets[k]) {
@@ -4414,14 +4494,13 @@ mod tests {
                         roots_fp,
                         ..
                     } => recheck_after.is_some() || roots_fp != self.global_roots_fp,
-                    TestPictureState::PermanentFailure {
+                    TestPictureState::Probing { roots_fp, .. }
+                    | TestPictureState::PermanentFailure {
                         identity: Some(_),
                         roots_fp,
                         ..
                     } => roots_fp != self.global_roots_fp,
-                    TestPictureState::Probing { .. } | TestPictureState::PermanentFailure { identity: None, .. } => {
-                        false
-                    }
+                    TestPictureState::PermanentFailure { identity: None, .. } => false,
                 };
                 if needs {
                     self.drive_key(k, false, &mut inline_used);
@@ -4437,35 +4516,51 @@ mod tests {
             let pick = idx % self.queue.len();
             let job = self.queue.remove(pick);
             let snap = if open_at_completion {
-                self.disks[job.key].clone()
+                self.effective_snapshot(job.key, job.token.roots_fp(), job.allowed_under_job_roots)
             } else {
                 job.opened_snapshot
             };
             let ev = job_snapshot_to_event(job.kind, job.token, &snap, self.now);
             let is_bytes_ok = matches!(ev, TestPictureEvent::BytesRequestOk { .. });
             let prev_dims = self.cache.state("p1", &self.assets[job.key]).stamped_dims();
+            let current_roots_and_epoch = ev
+                .completion_token()
+                .is_some_and(|tok| tok.roots_fp() == self.global_roots_fp && tok.stream_epoch() == self.stream_epoch);
             let is_positive_ev = match &ev {
                 TestPictureEvent::ProbeResultOk { dims, identity, .. } => {
-                    self.published_dims[job.key].is_some_and(|d| d != *dims)
-                        || self.published_id[job.key].as_ref().is_some_and(|id| id != identity)
+                    current_roots_and_epoch
+                        && (self.published_dims[job.key].is_some_and(|d| d != *dims)
+                            || self.published_id[job.key].as_ref().is_some_and(|id| id != identity))
                 }
                 TestPictureEvent::ProbeResultNotAPicture { settled: true, .. }
                 | TestPictureEvent::ProbeResultTooLarge { settled: true, .. }
                 | TestPictureEvent::ProbeResultNotAllowed { .. }
-                | TestPictureEvent::BytesRequestDecodeFailure { settled: true, .. } => true,
-                TestPictureEvent::ProbeResultIoError { kind, .. } => matches!(
-                    kind,
-                    TemporaryProbeFailure::NotFound | TemporaryProbeFailure::NotAllowedYet
-                ),
-                TestPictureEvent::BytesRequestNotAllowed { roots_fp, .. } => {
-                    match self.cache.state("p1", &self.assets[job.key]) {
-                        TestPictureState::Found { roots_fp: fp, .. } => *roots_fp != fp,
-                        _ => true,
-                    }
+                | TestPictureEvent::BytesRequestDecodeFailure { settled: true, .. } => current_roots_and_epoch,
+                TestPictureEvent::ProbeResultIoError { kind, .. } => {
+                    current_roots_and_epoch
+                        && matches!(
+                            kind,
+                            TemporaryProbeFailure::NotFound | TemporaryProbeFailure::NotAllowedYet
+                        )
+                }
+                TestPictureEvent::BytesRequestNotAllowed { .. } => {
+                    // Only positive when computed against the current roots and epoch on a non-Found state;
+                    // older-revision or older-epoch NotAllowed must be dropped as stale.
+                    current_roots_and_epoch
+                        && !matches!(
+                            self.cache.state("p1", &self.assets[job.key]),
+                            TestPictureState::Found { .. }
+                        )
                 }
                 _ => false,
             };
             let (_, eff) = self.cache.apply(self.key_pair(job.key), ev);
+            if !current_roots_and_epoch {
+                prop_assert!(
+                    eff.stale,
+                    "completion with non-current roots_fp or stream_epoch must be dropped as stale"
+                );
+            }
             if !eff.stale && is_positive_ev {
                 self.positive_witness[job.key] = true;
             }
@@ -4477,7 +4572,7 @@ mod tests {
                 );
             }
             if let TestProbeAction::ReprobeChanged { token } = eff.action {
-                let snap_now = self.disks[job.key].clone();
+                let snap_now = self.effective_snapshot(job.key, token.roots_fp(), self.allowed[job.key]);
                 let reprobe_ev = job_snapshot_to_event(PendingJobKind::Probe, token, &snap_now, self.now);
                 let is_pos_reprobe = matches!(
                     &reprobe_ev,
@@ -4583,11 +4678,18 @@ mod tests {
                     }
                     MultiPicOp::DisallowRoots { key } => {
                         let k = key % m.num_pictures;
-                        m.disks[k].content = DiskContent::NotAllowed;
+                        m.global_roots_fp = m.global_roots_fp.saturating_add(1);
+                        m.allowed[k] = false;
+                        for d in &mut m.disks {
+                            d.roots_fp = m.global_roots_fp;
+                        }
+                        m.record_history_snapshot();
+                        m.run_scheduled_pass()?;
                     }
                     MultiPicOp::AllowRoots { key } => {
                         let k = key % m.num_pictures;
                         m.global_roots_fp = m.global_roots_fp.saturating_add(1);
+                        m.allowed[k] = true;
                         for d in &mut m.disks {
                             d.roots_fp = m.global_roots_fp;
                         }
@@ -4603,16 +4705,44 @@ mod tests {
                             },
                             roots_fp: m.global_roots_fp,
                         };
+                        m.record_history_snapshot();
+                        m.run_scheduled_pass()?;
                     }
                     MultiPicOp::StartBytesRequest { key } => {
                         let k = key % m.num_pictures;
-                        let token = m.cache.start_bytes_job("p1", &m.assets[k]);
+                        let token = m
+                            .cache
+                            .start_bytes_job("p1", &m.assets[k], m.global_roots_fp, m.stream_epoch);
+                        let allowed = m.allowed[k];
+                        let snap = m.effective_snapshot(k, m.global_roots_fp, allowed);
                         m.queue.push(MultiPendingJob {
                             key: k,
                             kind: PendingJobKind::Bytes,
                             token,
-                            opened_snapshot: m.disks[k].clone(),
+                            opened_snapshot: snap,
+                            allowed_under_job_roots: allowed,
                         });
+                    }
+                    MultiPicOp::StartHistoricalBytesRequest { key, rev_idx } => {
+                        let k = key % m.num_pictures;
+                        let hist = &m.history[rev_idx % m.history.len()];
+                        let hist_fp = hist.roots_fp;
+                        let hist_epoch = hist.stream_epoch;
+                        let hist_allowed = hist.allowed[k];
+                        let token = m.cache.start_bytes_job("p1", &m.assets[k], hist_fp, hist_epoch);
+                        let snap = m.effective_snapshot(k, hist_fp, hist_allowed);
+                        m.queue.push(MultiPendingJob {
+                            key: k,
+                            kind: PendingJobKind::Bytes,
+                            token,
+                            opened_snapshot: snap,
+                            allowed_under_job_roots: hist_allowed,
+                        });
+                    }
+                    MultiPicOp::RotateEpoch => {
+                        m.stream_epoch = m.stream_epoch.saturating_add(1);
+                        m.cache.set_panel_epoch("p1", m.stream_epoch);
+                        m.run_worker_doc()?;
                     }
                     MultiPicOp::CompleteJob {
                         idx,
@@ -4709,5 +4839,278 @@ mod tests {
             );
             prop_assert_eq!(&m2.published_dims, &expected_dims);
         }
+    }
+
+    /// Exact review round 8 case: revision 1 references a file outside the panel cwd that
+    /// is not yet in `agent_sent_files` (disallowed under rev 1's roots). Revision 2 adds
+    /// the file to `agent_sent_files` and probes `Found(640x360)`. An away device still on
+    /// revision 1 requests that embed; the bytes server returns `NotAllowed` against rev 1's
+    /// roots. The state machine must drop the stale policy result with zero revision and
+    /// keep `Found(640x360)` untouched.
+    #[cfg(unix)]
+    #[test]
+    fn older_revision_not_allowed_does_not_clear_current_stamp() {
+        let work_dir = TempDir::new().expect("work_dir");
+        let outside_dir = TempDir::new().expect("outside_dir");
+        let chart_path = outside_dir.path().join("chart.png");
+        fs::write(&chart_path, make_png(640, 360)).expect("write outside chart");
+        bump_mtime(&chart_path, 1);
+        let chart_ref = chart_path.display().to_string();
+
+        let term = make_live_term(work_dir.path());
+        let reg = make_reg(work_dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+
+        // Revision 1: file is outside panel cwd and NOT in agent_sent_files.
+        let doc1 = doc_with_blocks(1, vec![image_block(10, &chart_ref)]);
+        push_worker_doc(&mut publisher, 1, doc1);
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx), 1);
+        let epoch = rx.stream_epoch();
+        let rev1 = rx.last_revision();
+
+        wait_for_wakes(&wakes, 1);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out1_after_probe, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        let _ = apply_for_subscriber(&out1_after_probe, 7, &mut rx);
+        assert!(matches!(
+            publisher.pictures.cached_probe_state("p1", &AssetRef::new(&chart_ref)),
+            TestPictureState::TemporaryFailure {
+                kind: TemporaryProbeFailure::NotAllowedYet,
+                ..
+            }
+        ));
+
+        // Revision 2: agent sends chart.png -> enters agent_sent_files -> probe stamps 640x360.
+        let mut doc2 = doc_with_blocks(2, vec![image_block(10, &chart_ref), text_block(20, "sent")]);
+        Arc::make_mut(&mut doc2)
+            .agent_sent_files
+            .push(AssetRef::new(&chart_ref));
+        push_worker_doc(&mut publisher, 2, doc2);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(apply_for_subscriber(&out2, 7, &mut rx) >= 1);
+
+        wait_for_wakes(&wakes, 2);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2_stamped, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(apply_for_subscriber(&out2_stamped, 7, &mut rx) >= 1);
+        let rev2_stamped = rx.last_revision();
+        let doc_stamped = rx.document().expect("stamped doc");
+        let embed_before = find_block_embed_by_index(&doc_stamped.blocks[0], 0).expect("embed");
+        assert_eq!((embed_before.width, embed_before.height), (640, 360));
+
+        // Away device still on revision 1 requests the embed against revision 1's older roots.
+        let req = ConversationPictureRequest {
+            node_id: TEST_NODE_ID.to_owned(),
+            panel_id: "p1".to_owned(),
+            request_id: 99,
+            stream_epoch: epoch,
+            revision: rev1,
+            block_id: 10,
+            embed_index: 0,
+            max_side: CONVERSATION_PICTURE_MAX_SIDE,
+            subscriber_id: 7,
+        };
+        assert!(
+            publisher
+                .handle_picture_request(TEST_NODE_ID, &req, &[&reg], Some(Arc::clone(&wake_hook)))
+                .is_none(),
+            "historical revision request should queue on worker"
+        );
+
+        wait_for_wakes(&wakes, 3);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out3, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+
+        // The away device receives NotAllowed for its rev 1 request...
+        let chunk = out3
+            .iter()
+            .find_map(|p| match p {
+                EnvelopePayload::ConversationPictureChunk(c) if c.request_id == 99 => Some(c),
+                _ => None,
+            })
+            .expect("expected NotAllowed chunk for rev 1 request");
+        assert_eq!(chunk.outcome, ConversationPictureOutcome::NotAllowed as i32);
+
+        // ...but ZERO document revision is published and the current 640x360 stamp stays intact.
+        assert_eq!(
+            apply_for_subscriber(&out3, 7, &mut rx),
+            0,
+            "older-revision NotAllowed must not publish a 0x0 revision"
+        );
+        assert_eq!(rx.last_revision(), rev2_stamped);
+        let doc_after = rx.document().expect("doc after");
+        let embed_after = find_block_embed_by_index(&doc_after.blocks[0], 0).expect("embed after");
+        assert_eq!((embed_after.width, embed_after.height), (640, 360));
+        assert!(matches!(
+            publisher.pictures.cached_probe_state("p1", &AssetRef::new(&chart_ref)),
+            TestPictureState::Found { dims: [640, 360], .. }
+        ));
+
+        publisher.reset();
+    }
+
+    /// A picture request addressed to an older stream epoch is rejected with `NotFound`
+    /// without touching state, and a late completion captured under the older epoch is
+    /// dropped as stale by `transition()` with zero state change and zero revision.
+    #[cfg(unix)]
+    #[test]
+    fn old_stream_epoch_request_and_late_completion_do_not_clear_stamp() {
+        let dir = TempDir::new().expect("dir");
+        let chart_path = dir.path().join("chart.png");
+        fs::write(&chart_path, make_png(640, 360)).expect("write chart");
+        bump_mtime(&chart_path, 1);
+
+        let term = make_live_term(dir.path());
+        let reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+        push_worker_doc(
+            &mut publisher,
+            1,
+            doc_with_blocks(5, vec![image_block(10, "chart.png")]),
+        );
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx), 1);
+        let epoch1 = rx.stream_epoch();
+
+        wait_for_wakes(&wakes, 1);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out2, 7, &mut rx), 1);
+        let rev_e1 = rx.last_revision();
+
+        let TestPictureState::Found { roots_fp, .. } =
+            publisher.pictures.cached_probe_state("p1", &AssetRef::new("chart.png"))
+        else {
+            panic!("expected Found(640x360) in epoch 1");
+        };
+        let old_epoch_bytes_tok =
+            publisher
+                .pictures
+                .start_bytes_job_for_test("p1", &AssetRef::new("chart.png"), roots_fp, epoch1);
+        let old_epoch_probe_tok =
+            publisher
+                .pictures
+                .start_bytes_job_for_test("p1", &AssetRef::new("chart.png"), roots_fp, epoch1);
+
+        // Source revision drops from 5 to 1 -> rotates stream_epoch to epoch2.
+        push_worker_doc(
+            &mut publisher,
+            2,
+            doc_with_blocks(1, vec![image_block(10, "chart.png")]),
+        );
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_e2, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out_e2, 7, &mut rx), 1);
+        let epoch2 = rx.stream_epoch();
+        let rev_e2 = rx.last_revision();
+        assert_ne!(epoch2, epoch1);
+
+        // 1. Direct request for old stream_epoch returns NotFound immediately.
+        let old_req = ConversationPictureRequest {
+            node_id: TEST_NODE_ID.to_owned(),
+            panel_id: "p1".to_owned(),
+            request_id: 77,
+            stream_epoch: epoch1,
+            revision: rev_e1,
+            block_id: 10,
+            embed_index: 0,
+            max_side: CONVERSATION_PICTURE_MAX_SIDE,
+            subscriber_id: 7,
+        };
+        let Some(EnvelopePayload::ConversationPictureChunk(err_chunk)) =
+            publisher.handle_picture_request(TEST_NODE_ID, &old_req, &[&reg], None)
+        else {
+            panic!("expected immediate NotFound chunk for old stream_epoch");
+        };
+        assert_eq!(err_chunk.outcome, ConversationPictureOutcome::NotFound as i32);
+
+        // 2. Late completions from epoch1 are dropped as stale with no state change.
+        let state_before = publisher.pictures.cached_probe_state("p1", &AssetRef::new("chart.png"));
+        for event in [
+            TestPictureEvent::BytesRequestNotAllowed {
+                token: old_epoch_bytes_tok,
+                now,
+            },
+            TestPictureEvent::ProbeResultNotAllowed {
+                token: old_epoch_probe_tok,
+                now,
+            },
+        ] {
+            let (after, eff) = publisher
+                .pictures
+                .report_event_for_test("p1", AssetRef::new("chart.png"), event);
+            assert!(eff.stale);
+            assert!(!eff.publish_revision);
+            assert_eq!(after, state_before);
+        }
+
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_after, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out_after, 7, &mut rx), 0);
+        assert_eq!(rx.stream_epoch(), epoch2);
+        assert_eq!(rx.last_revision(), rev_e2);
+        let doc_after = rx.document().expect("doc");
+        let embed_after = find_block_embed_by_index(&doc_after.blocks[0], 0).expect("embed");
+        assert_eq!((embed_after.width, embed_after.height), (640, 360));
+
+        publisher.reset();
+    }
+
+    /// Closing a panel (even with zero resident probe entries) unconditionally advances
+    /// `eviction_floor_seq`, so a late completion from the closed panel is dropped as stale
+    /// if a new panel opens reusing the same `panel_id` key.
+    #[test]
+    fn closed_and_reopened_panel_same_key_drops_late_completion_from_closed_panel() {
+        let now = Instant::now();
+        let asset = AssetRef::new("chart.png");
+        let mut cache = TestProbeCache::default();
+        cache.set_panel_epoch("p1", 10);
+        cache.set_panel_roots_fp("p1", 100);
+
+        // Start a job while panel "p1" has zero resident entries (from Absent).
+        let stale_tok = cache.start_bytes_job("p1", &asset, 100, 10);
+
+        // Close panel "p1" and reopen a brand-new panel reusing the same "p1" key.
+        cache.remove_panel("p1");
+        cache.set_panel_epoch("p1", 10);
+        cache.set_panel_roots_fp("p1", 100);
+
+        let state_before = cache.state("p1", &asset);
+        let (state_after, eff) = cache.apply(
+            ("p1".to_owned(), asset),
+            TestPictureEvent::BytesRequestNotAllowed { token: stale_tok, now },
+        );
+        assert!(
+            eff.stale,
+            "late completion from closed panel must be dropped even when same panel_id and epoch repeat"
+        );
+        assert!(!eff.publish_revision);
+        assert_eq!(state_after, state_before);
     }
 }

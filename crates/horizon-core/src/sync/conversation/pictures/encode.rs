@@ -57,29 +57,26 @@ impl EncodeFailureCause {
     /// Convert this bytes-server failure into the corresponding [`PictureEvent`], or `None`
     /// if the request was cancelled before completion.
     #[must_use]
-    pub(crate) fn into_event(self, token: JobToken, roots_fp: u64, now: std::time::Instant) -> Option<PictureEvent> {
+    pub(crate) fn into_event(self, token: JobToken, now: std::time::Instant) -> Option<PictureEvent> {
         match self {
             Self::Cancelled => None,
             Self::NotFound => Some(PictureEvent::BytesRequestIoError {
                 token,
                 kind: TemporaryProbeFailure::NotFound,
                 identity: None,
-                roots_fp,
                 now,
             }),
-            Self::NotAllowed => Some(PictureEvent::BytesRequestNotAllowed { token, roots_fp, now }),
+            Self::NotAllowed => Some(PictureEvent::BytesRequestNotAllowed { token, now }),
             Self::IoError { identity } => Some(PictureEvent::BytesRequestIoError {
                 token,
                 kind: TemporaryProbeFailure::PartialOrUnreadable,
                 identity,
-                roots_fp,
                 now,
             }),
             Self::Unsettled { identity } => Some(PictureEvent::BytesRequestIoError {
                 token,
                 kind: TemporaryProbeFailure::Unsettled,
                 identity: Some(identity),
-                roots_fp,
                 now,
             }),
             Self::DecodeFailure {
@@ -90,7 +87,6 @@ impl EncodeFailureCause {
                 token,
                 kind,
                 identity,
-                roots_fp,
                 settled,
                 now,
             }),

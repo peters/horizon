@@ -13,6 +13,7 @@ pub(super) struct FoundCtx {
     pub(super) identity: PictureIdentity,
     pub(super) dims: [u32; 2],
     pub(super) roots_fp: u64,
+    pub(super) stream_epoch: u64,
     pub(super) recheck_after: Option<Instant>,
     pub(super) revalidating: Option<RevalidationToken>,
 }
@@ -23,6 +24,7 @@ fn keep_found_with_recheck(
     identity: PictureIdentity,
     dims: [u32; 2],
     roots_fp: u64,
+    stream_epoch: u64,
     revalidating: Option<RevalidationToken>,
     delay: Duration,
     now: Instant,
@@ -33,6 +35,7 @@ fn keep_found_with_recheck(
         identity,
         dims,
         roots_fp,
+        stream_epoch,
         Some(due),
         revalidating,
         false,
@@ -54,6 +57,7 @@ impl FoundCtx {
             self.identity,
             self.dims,
             self.roots_fp,
+            self.stream_epoch,
             revalidating,
             delay,
             now,
@@ -66,6 +70,7 @@ impl FoundCtx {
             self.identity,
             self.dims,
             self.roots_fp,
+            self.stream_epoch,
             self.recheck_after,
             self.revalidating,
             false,
@@ -77,15 +82,17 @@ impl FoundCtx {
     fn reprobe(self, cur_fp: u64) -> (PictureState, TransitionEffects) {
         let next_seq = self.seq.saturating_add(1);
         let tok_id = Some(self.identity.clone());
+        let epoch = self.stream_epoch;
         make_found(
             next_seq,
             self.identity,
             self.dims,
             cur_fp,
+            epoch,
             None,
             Some(RevalidationToken::new(next_seq)),
             false,
-            reprobe_changed_for(next_seq, tok_id),
+            reprobe_changed_for(next_seq, tok_id, cur_fp, epoch),
             false,
         )
     }
@@ -102,15 +109,18 @@ fn transition_found_doc(ctx: FoundCtx, cur_fp: u64, now: Instant) -> (PictureSta
         return if now >= due {
             let next_seq = ctx.seq.saturating_add(1);
             let tok_id = Some(ctx.identity.clone());
+            let fp = ctx.roots_fp;
+            let epoch = ctx.stream_epoch;
             make_found(
                 next_seq,
                 ctx.identity,
                 ctx.dims,
-                ctx.roots_fp,
+                fp,
+                epoch,
                 None,
                 Some(RevalidationToken::new(next_seq)),
                 false,
-                reprobe_changed_for(next_seq, tok_id),
+                reprobe_changed_for(next_seq, tok_id, fp, epoch),
                 true,
             )
         } else {
@@ -119,6 +129,7 @@ fn transition_found_doc(ctx: FoundCtx, cur_fp: u64, now: Instant) -> (PictureSta
                 ctx.identity,
                 ctx.dims,
                 ctx.roots_fp,
+                ctx.stream_epoch,
                 Some(due),
                 None,
                 false,
@@ -140,13 +151,24 @@ fn found_settled_or_recheck(
 ) -> (PictureState, TransitionEffects) {
     let next_seq = ctx.seq.saturating_add(1);
     if settled {
-        make_permanent_or_unsettled(next_seq, perm_kind, perm_id, cur_fp, true, 1, now, true)
+        make_permanent_or_unsettled(
+            next_seq,
+            perm_kind,
+            perm_id,
+            cur_fp,
+            ctx.stream_epoch,
+            true,
+            1,
+            now,
+            true,
+        )
     } else {
         keep_found_with_recheck(
             next_seq,
             ctx.identity,
             ctx.dims,
             ctx.roots_fp,
+            ctx.stream_epoch,
             None,
             PICTURE_WRITE_SETTLE_WINDOW,
             now,
@@ -171,6 +193,7 @@ fn found_probe_ok(
         new_id,
         new_dims,
         cur_fp,
+        ctx.stream_epoch,
         None,
         None,
         changed,
@@ -187,6 +210,7 @@ fn found_bytes_ok(ctx: FoundCtx, served_id: &PictureIdentity, cur_fp: u64) -> (P
             ctx.identity,
             ctx.dims,
             ctx.roots_fp,
+            ctx.stream_epoch,
             ctx.recheck_after,
             ctx.revalidating,
             false,
@@ -209,7 +233,17 @@ fn found_bytes_decode_failure(
 ) -> (PictureState, TransitionEffects) {
     let next_seq = ctx.seq.saturating_add(1);
     if req_id == ctx.identity && settled {
-        make_permanent_or_unsettled(next_seq, kind, Some(req_id), cur_fp, true, 1, now, true)
+        make_permanent_or_unsettled(
+            next_seq,
+            kind,
+            Some(req_id),
+            cur_fp,
+            ctx.stream_epoch,
+            true,
+            1,
+            now,
+            true,
+        )
     } else {
         let (out_seq, out_reval) = if req_id == ctx.identity {
             (ctx.seq, ctx.revalidating)
@@ -220,22 +254,13 @@ fn found_bytes_decode_failure(
     }
 }
 
-fn found_bytes_not_allowed(ctx: FoundCtx, req_fp: u64, now: Instant) -> (PictureState, TransitionEffects) {
-    if req_fp == ctx.roots_fp {
-        let seq = ctx.seq;
-        let reval = ctx.revalidating;
-        ctx.keep_recheck(seq, PICTURE_WRITE_SETTLE_WINDOW, reval, now)
-    } else {
-        make_temporary(
-            ctx.seq.saturating_add(1),
-            TemporaryProbeFailure::NotAllowedYet,
-            None,
-            req_fp,
-            1,
-            now,
-            true,
-        )
-    }
+fn found_bytes_not_allowed(ctx: FoundCtx, now: Instant) -> (PictureState, TransitionEffects) {
+    // `is_token_current` already verified `token.roots_fp() == ctx.roots_fp` and
+    // `token.stream_epoch() == ctx.stream_epoch`. Keep the stamp and schedule a
+    // single-writer probe re-check under the current roots instead of clearing directly.
+    let seq = ctx.seq;
+    let reval = ctx.revalidating;
+    ctx.keep_recheck(seq, PICTURE_WRITE_SETTLE_WINDOW, reval, now)
 }
 
 fn found_probe_io_error(
@@ -247,7 +272,7 @@ fn found_probe_io_error(
     let next_seq = ctx.seq.saturating_add(1);
     match kind {
         TemporaryProbeFailure::NotFound | TemporaryProbeFailure::NotAllowedYet => {
-            make_temporary(next_seq, kind, None, roots_fp, 1, now, true)
+            make_temporary(next_seq, kind, None, roots_fp, ctx.stream_epoch, 1, now, true)
         }
         TemporaryProbeFailure::Unsettled => ctx.keep_recheck(next_seq, PICTURE_WRITE_SETTLE_WINDOW, None, now),
         TemporaryProbeFailure::PartialOrUnreadable => {
@@ -269,28 +294,32 @@ fn found_bytes_io_error(
     ctx.keep_recheck(out_seq, PICTURE_WRITE_SETTLE_WINDOW, out_reval, now)
 }
 
+fn found_recheck_same(ctx: FoundCtx) -> (PictureState, TransitionEffects) {
+    let action = ctx
+        .recheck_after
+        .map_or(ProbeAction::None, ProbeAction::ScheduleRetryAt);
+    make_found(
+        ctx.seq,
+        ctx.identity,
+        ctx.dims,
+        ctx.roots_fp,
+        ctx.stream_epoch,
+        ctx.recheck_after,
+        ctx.revalidating,
+        false,
+        action,
+        true,
+    )
+}
+
 pub(super) fn transition_found(ctx: FoundCtx, event: PictureEvent) -> (PictureState, TransitionEffects) {
     let next_seq = ctx.seq.saturating_add(1);
+    let epoch = ctx.stream_epoch;
     match event {
         PictureEvent::DocumentContainsPicture {
             roots_fp: cur_fp, now, ..
         } => transition_found_doc(ctx, cur_fp, now),
-        PictureEvent::IdentityRecheckSame { .. } => {
-            let action = ctx
-                .recheck_after
-                .map_or(ProbeAction::None, ProbeAction::ScheduleRetryAt);
-            make_found(
-                ctx.seq,
-                ctx.identity,
-                ctx.dims,
-                ctx.roots_fp,
-                ctx.recheck_after,
-                ctx.revalidating,
-                false,
-                action,
-                true,
-            )
-        }
+        PictureEvent::IdentityRecheckSame { .. } => found_recheck_same(ctx),
         PictureEvent::IdentityRecheckChanged {
             roots_fp: cur_fp,
             now,
@@ -302,55 +331,62 @@ pub(super) fn transition_found(ctx: FoundCtx, event: PictureEvent) -> (PictureSt
                 ctx.keep_recheck(next_seq, PICTURE_WRITE_SETTLE_WINDOW, None, now)
             }
         }
-        PictureEvent::IdentityRecheckMissing { roots_fp: cur_fp, now } => {
-            make_temporary(next_seq, TemporaryProbeFailure::NotFound, None, cur_fp, 1, now, true)
-        }
+        PictureEvent::IdentityRecheckMissing { roots_fp: cur_fp, now } => make_temporary(
+            next_seq,
+            TemporaryProbeFailure::NotFound,
+            None,
+            cur_fp,
+            epoch,
+            1,
+            now,
+            true,
+        ),
         PictureEvent::ProbeResultOk {
-            dims,
-            identity,
-            roots_fp,
-            ..
-        } => found_probe_ok(&ctx, dims, identity, roots_fp),
-        PictureEvent::BytesRequestOk { identity, roots_fp, .. } => found_bytes_ok(ctx, &identity, roots_fp),
+            token, dims, identity, ..
+        } => found_probe_ok(&ctx, dims, identity, token.roots_fp()),
+        PictureEvent::BytesRequestOk { token, identity, .. } => found_bytes_ok(ctx, &identity, token.roots_fp()),
         PictureEvent::ProbeResultNotAPicture {
+            token,
             kind,
             identity,
-            roots_fp,
             settled,
             now,
-            ..
-        } => found_settled_or_recheck(ctx, kind, identity, roots_fp, settled, now),
+        } => found_settled_or_recheck(ctx, kind, identity, token.roots_fp(), settled, now),
         PictureEvent::ProbeResultTooLarge {
+            token,
             identity,
-            roots_fp,
             settled,
             now,
-            ..
-        } => found_settled_or_recheck(ctx, PermanentProbeFailure::TooLarge, identity, roots_fp, settled, now),
-        PictureEvent::ProbeResultIoError {
-            kind, roots_fp, now, ..
-        } => found_probe_io_error(ctx, kind, roots_fp, now),
-        PictureEvent::ProbeResultNotAllowed {
-            roots_fp: cur_fp, now, ..
-        } => make_temporary(
+        } => found_settled_or_recheck(
+            ctx,
+            PermanentProbeFailure::TooLarge,
+            identity,
+            token.roots_fp(),
+            settled,
+            now,
+        ),
+        PictureEvent::ProbeResultIoError { token, kind, now, .. } => {
+            found_probe_io_error(ctx, kind, token.roots_fp(), now)
+        }
+        PictureEvent::ProbeResultNotAllowed { token, now } => make_temporary(
             next_seq,
             TemporaryProbeFailure::NotAllowedYet,
             None,
-            cur_fp,
+            token.roots_fp(),
+            epoch,
             1,
             now,
             true,
         ),
         PictureEvent::BytesRequestDecodeFailure {
+            token,
             kind,
             identity,
-            roots_fp,
             settled,
             now,
-            ..
-        } => found_bytes_decode_failure(ctx, kind, identity, roots_fp, settled, now),
+        } => found_bytes_decode_failure(ctx, kind, identity, token.roots_fp(), settled, now),
         PictureEvent::BytesRequestIoError { identity, now, .. } => found_bytes_io_error(ctx, identity.as_ref(), now),
-        PictureEvent::BytesRequestNotAllowed { roots_fp, now, .. } => found_bytes_not_allowed(ctx, roots_fp, now),
+        PictureEvent::BytesRequestNotAllowed { now, .. } => found_bytes_not_allowed(ctx, now),
         PictureEvent::RootsChange { roots_fp: cur_fp, .. } => {
             if cur_fp == ctx.roots_fp {
                 ctx.keep_same(false)
@@ -358,8 +394,21 @@ pub(super) fn transition_found(ctx: FoundCtx, event: PictureEvent) -> (PictureSt
                 ctx.reprobe(cur_fp)
             }
         }
-        PictureEvent::Eviction | PictureEvent::PanelClose => {
-            (PictureState::Absent { seq: next_seq }, TransitionEffects::default())
-        }
+        PictureEvent::Eviction => (
+            PictureState::Absent {
+                seq: next_seq,
+                roots_fp: Some(ctx.roots_fp),
+                stream_epoch: epoch,
+            },
+            TransitionEffects::default(),
+        ),
+        PictureEvent::PanelClose => (
+            PictureState::Absent {
+                seq: next_seq,
+                roots_fp: None,
+                stream_epoch: 0,
+            },
+            TransitionEffects::default(),
+        ),
     }
 }

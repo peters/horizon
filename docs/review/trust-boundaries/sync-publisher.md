@@ -675,25 +675,32 @@ workstation off the UI thread.
     previous_identity)`, `Found(seq, identity, dims, roots_fp, recheck_after,
     revalidating)`, `PermanentFailure(seq, kind, identity, roots_fp)`, and
     `TemporaryFailure(seq, kind, identity, roots_fp, attempts, retry_after)`.
-    Every state carries a monotonic observation sequence number `seq` bumped
-    whenever a newer identity, probe start, roots change, eviction, or panel
-    close is observed. Every asynchronous or deferred job (probe or bytes
-    encode) captures `(current_identity, seq)` in a non-cloneable `JobToken`
-    handed out by the start effect (`QueueProbe`, `ReprobeChanged`, or
-    `start_bytes_job`); every completion event (`ProbeResult*`, `BytesRequest*`)
-    requires ownership of a `JobToken` and cannot be constructed without one.
-    `transition()` drops any completion whose `token.seq() < state.seq()` or
-    whose `token.identity() != state.current_identity()` with
-    `TransitionEffects::stale()`, unchanged state, and zero revision; any
-    caller-side disk `stat` check is an optimization only, never the guard.
-    Under the stale-while-revalidating invariant, a published stamp for
-    identity `X` is removed or replaced only by positive knowledge: (a) a newer
-    identity was observed for that key (`stat` shows different size or mtime, or
-    the file is gone), (b) a completed probe or settled bytes decode failure of
-    the current identity reports different dimensions or a permanent failure, or
-    (c) a positive policy result reports the picture is no longer allowed by the
-    roots. Revalidation is a flag (`revalidating: Option<RevalidationToken>`) on
-    `Found`, and `Probing` exists only for a key with no stamp. Starting,
+    Every state carries a monotonic observation sequence number `seq` (bumped
+    whenever a newer identity, probe start, roots change, epoch rotation,
+    eviction, or panel close is observed), the current document's `roots_fp`,
+    and the panel's `stream_epoch`. Every asynchronous or deferred job (probe or
+    bytes encode) captures `(current_identity, seq, roots_fp, stream_epoch)` in
+    a non-cloneable `JobToken` handed out by the start effect (`QueueProbe`,
+    `ReprobeChanged`, or `start_bytes_job`); every completion event
+    (`ProbeResult*`, `BytesRequest*`) requires ownership of a `JobToken` and
+    cannot be constructed without one. `transition()` drops any completion whose
+    `token.seq() < state.seq()`, whose `token.identity() !=
+    state.current_identity()`, whose `token.stream_epoch() !=
+    state.stream_epoch()`, or whose `token.roots_fp()` does not match
+    `state.current_roots_fp()` with `TransitionEffects::stale()`, unchanged
+    state, and zero revision; any caller-side disk `stat` check is an
+    optimization only, never the guard. Under the stale-while-revalidating
+    invariant, a published stamp for identity `X` is removed or replaced only by
+    positive knowledge: (a) a newer identity was observed for that key (`stat`
+    shows different size or mtime, or the file is gone), (b) a completed probe
+    or settled bytes decode failure of the current identity reports different
+    dimensions or a permanent failure, or (c) a positive policy result computed
+    against the current roots fingerprint of the current published document and
+    current `stream_epoch` reports the picture is no longer allowed by the
+    roots. A `NotAllowed` answer computed against an older revision's roots or
+    an older `stream_epoch` is dropped as stale. Revalidation is a flag
+    (`revalidating: Option<RevalidationToken>`) on `Found`, and `Probing` exists
+    only for a key with no stamp. Starting,
     queueing, deferring past the inline budget, hitting a full worker queue,
     backing off, evicting entries, a `RootsChange` in itself, or a timer tick
     never clears or downgrades a visible stamp; when the LRU evicts a `Found`

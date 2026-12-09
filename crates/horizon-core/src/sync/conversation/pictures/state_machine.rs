@@ -39,38 +39,64 @@
 //!   (at most `DIMENSION_PROBE_RETRY_MAX_INTERVAL` = `16 s`) plus at most `2` probe
 //!   completions (1 stale in-flight + 1 fresh), with no other external event.
 //! - **(f) Ordering invariant (token guard):** every [`PictureState`] carries a monotonic
-//!   observation sequence number `seq` bumped whenever a newer identity, probe start,
-//!   roots change, eviction, or panel close is observed. Every asynchronous or deferred
-//!   job (probe or bytes encode) captures `(current_identity, seq)` in a non-cloneable
-//!   [`JobToken`] handed out by the start effect (`QueueProbe`, `ReprobeChanged`, or
-//!   `start_bytes_job`). Every completion event (`ProbeResult*`, `BytesRequest*`) requires
-//!   ownership of a `JobToken` and cannot be constructed without one. `transition()` drops
-//!   any completion whose `token.seq() < state.seq()` or whose `token.identity() !=
-//!   state.current_identity()` with `TransitionEffects::stale()`, zero state change, and
-//!   zero revision. Any caller-side disk `stat` check is an optimization only, never the
-//!   correctness guard.
+//!   observation sequence number `seq` (bumped whenever a newer identity, probe start,
+//!   roots change, epoch rotation, eviction, or panel close is observed), the current
+//!   document's roots fingerprint `roots_fp`, and the panel's `stream_epoch`. Every
+//!   asynchronous or deferred job (probe or bytes encode) captures
+//!   `(current_identity, seq, roots_fp, stream_epoch)` in a non-cloneable [`JobToken`]
+//!   handed out by the start effect (`QueueProbe`, `ReprobeChanged`, or `start_bytes_job`).
+//!   Every completion event (`ProbeResult*`, `BytesRequest*`) requires ownership of a
+//!   `JobToken` and cannot be constructed without one. `transition()` drops any completion
+//!   whose `token.seq() < state.seq()`, whose `token.identity() != state.current_identity()`,
+//!   whose `token.stream_epoch() != state.stream_epoch()`, or whose `token.roots_fp()` does
+//!   not match `state.current_roots_fp()` with `TransitionEffects::stale()`, zero state
+//!   change, and zero revision. Any caller-side disk `stat` check is an optimization only,
+//!   never the correctness guard.
 //!
 //! - **(g) Stale while revalidating:** a published stamp for identity `X` is removed or
 //!   replaced ONLY by positive knowledge: (1) a newer identity was observed for that key
 //!   (`stat` shows different size or mtime, or the file is gone), (2) a completed probe
 //!   (or settled bytes decode failure) of the current identity reports different dimensions
-//!   or a permanent failure, or (3) a positive policy result reports the picture is no
-//!   longer allowed by the roots. Starting, queueing, deferring, failing to queue (full
-//!   worker queue), backing off, evicting entries, a `RootsChange` in itself, or a timer
-//!   tick never clears or downgrades a visible stamp. Revalidation is a flag
+//!   or a permanent failure, or (3) a positive policy result computed against the CURRENT
+//!   roots fingerprint of the CURRENT published document and CURRENT `stream_epoch` reports
+//!   the picture is no longer allowed by the roots. A `NotAllowed` answer computed against
+//!   an older document revision's roots or an older `stream_epoch` is dropped as stale.
+//!   Starting, queueing, deferring, failing to queue (full worker queue), backing off,
+//!   evicting entries, a `RootsChange` in itself, or a timer tick never clears or
+//!   downgrades a visible stamp. Revalidation is a flag
 //!   (`revalidating: Option<RevalidationToken>`) on [`PictureState::Found`], not a
 //!   separate state; [`PictureState::Probing`] exists only for a key that has no stamp.
 //!   If the LRU evicts a `Found` entry of a picture still present in the previous published
 //!   document, [`StampResolution::KeepPrevious`] carries the stamp forward until positive
 //!   knowledge replaces or clears it.
 //!
+//! # Staleness Audit Table
+//!
+//! Every input that reaches [`transition`] or gates a picture job, checked for whether it
+//! could be computed against state that is no longer current:
+//!
+//! | Field / input | Compared with | Where | Test name |
+//! |---|---|---|---|
+//! | `token.identity()` (`PictureIdentity`) | `state.current_identity()` | `is_token_current` in `state_machine.rs` | `transition_table_covers_every_state_and_event_cell`, `late_probe_result_after_newer_stamp_is_dropped_by_state_machine` |
+//! | `token.seq()` (`u64`) | `state.seq()` (`token.seq() >= state.seq()`) | `is_token_current` in `state_machine.rs` | `transition_table_covers_every_state_and_event_cell`, `late_encode_result_after_newer_stamp_is_dropped_by_state_machine` |
+//! | `token.roots_fp()` (`u64`) | `state.current_roots_fp()` (`Some(cur_fp)` on resident states and `ProbeCache` panel context on `Absent`) | `is_token_current` in `state_machine.rs`; `ProbeCache::panel_context` in `probe.rs` | `older_revision_not_allowed_does_not_clear_current_stamp`, `stale_while_revalidating_property_over_multi_picture_documents` |
+//! | `req.revision` (historical document revision) | Looked up in `current_doc` or `history`; its `roots_for_document(doc)` fingerprint enters `JobToken.roots_fp`, so older-revision results with different roots are dropped as stale while still serving bytes for that revision | `handle_picture_request` in `publisher/pictures.rs`; `is_token_current` in `state_machine.rs` | `older_revision_not_allowed_does_not_clear_current_stamp`, `stale_while_revalidating_property_over_multi_picture_documents` |
+//! | `token.stream_epoch()` / `req.stream_epoch` (`u64`) | `state.stream_epoch` at request ingress and `PictureState::stream_epoch()` in `is_token_current`; rotated by `ProbeCache::set_panel_epoch` on terminal reset or source reset | `handle_picture_request` in `publisher/pictures.rs`; `sync_panel_epoch` in `pictures/mod.rs`; `is_token_current` in `state_machine.rs` | `old_stream_epoch_request_and_late_completion_do_not_clear_stamp`, `stale_while_revalidating_property_over_multi_picture_documents` |
+//! | Panel identity (`panel_id` closed and reopened with same key) | `remove_panel` unconditionally bumps `eviction_floor_seq`, clears `panel_context`, and cancels in-flight requests; reopened panel gets a fresh `stream_epoch` | `ProbeCache::remove_panel` in `probe.rs`; `ConversationPictureService::cancel_panel` in `pictures/mod.rs`; `is_token_current` in `state_machine.rs` | `closed_and_reopened_panel_same_key_drops_late_completion_from_closed_panel` |
+//! | Settle window clock (`is_within_settle_window`, `now: Instant`) | `now: Instant` is captured synchronously on `horizon-sync-pub` at `transition()` time (monotonic, compared with `recheck_after`/`retry_after`); `settled` compares file `mtime` against `SystemTime::now()` + post-read `metadata()` match | `is_within_settle_window` in `types.rs`; `probe_asset_dimensions_at` in `probe.rs`; `resolve_and_encode_picture` in `encode.rs` | `probe_cache_retry_cap_and_backoff_hold_with_stepped_clock`, `truncated_mid_rewrite_bytes_failure_recovers_stamp_without_roots_change` |
+//! | Cache eviction floor (`eviction_floor_seq`) | Used as `Absent { seq }` for absent keys; bumped on every `Eviction`, `PanelClose`, `remove_panel` (even with 0 resident entries), `clear`, and `set_panel_epoch` | `ProbeCache` in `probe.rs`; `is_token_current` in `state_machine.rs` | `lru_eviction_of_found_picture_carries_forward_stamp_across_enrichments_and_worker_docs`, `closed_and_reopened_panel_same_key_drops_late_completion_from_closed_panel` |
+//! | Synchronous event `roots_fp` (`DocumentContainsPicture`, `IdentityRecheckChanged`, `IdentityRecheckMissing`, `RootsChange`) | Computed synchronously from `current_doc` on `horizon-sync-pub` and compared with `state.roots_fp` | `sync_document_embeds` / `classify_document_event` in `pictures/mod.rs`; `transition()` in `state_machine.rs` | `roots_change_with_twenty_unchanged_pictures_loses_zero_dimensions_and_emits_zero_enrichment_revisions` |
+//! | Completion event payload (`dims`, `identity`, `settled`) | Read from the same opened file handle verified against disk before returning; `token` gate runs first and `ProbeResultOk` is the sole writer of `Found` dims | `probe_asset_dimensions_at` in `probe.rs`; `resolve_and_encode_picture` in `encode.rs`; `transition_found` in `found.rs` | `served_bytes_newer_identity_emits_new_revision_ahead_of_picture_chunks`, `stale_in_flight_probe_is_discarded_and_reprobed_on_overwrite` |
+//!
 //! # Complete Transition Table
 //!
 //! Columns: `(Next state | Publish revision | Retry / next trigger)`.
 //! Every completion event (`ProbeResult*` and `BytesRequest*`) is **guarded by token**:
-//! if `token.seq() < state.seq()` or `token.identity() != state.current_identity()`,
-//! `transition()` drops it with `TransitionEffects::stale()`, unchanged state, and no
-//! revision. The cells below show the behavior when the token is current.
+//! if `token.seq() < state.seq()`, `token.identity() != state.current_identity()`,
+//! `token.stream_epoch() != state.stream_epoch()`, or `state.current_roots_fp()` is
+//! `Some(fp)` with `token.roots_fp() != fp`, `transition()` drops it with
+//! `TransitionEffects::stale()`, unchanged state, and no revision. The cells below show
+//! the behavior when the token is current.
 //!
 //! | State \ Event | `DocumentContainsPicture` | `IdentityRecheckSame` | `IdentityRecheckChanged` | `IdentityRecheckMissing` |
 //! |---|---|---|---|---|
@@ -88,19 +114,21 @@
 //! | `PermanentFailure(s)` | `Found(s+1, id, d, rv=None)` / yes / stat + roots | `!settled & id.is_some()` -> `Temp(s+1, Unsettled)` / no / `250ms`; else `Perm(s+1, k, id)` / no / stat (if `Some`) | `!settled` -> `Temp(s+1, Unsettled)` / no / `250ms`; else `Perm(s+1, TooLarge, id)` / no / stat + roots | `Temp(s+1, k, id, 1)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` |
 //! | `TemporaryFailure(s)` | `Found(s+1, id, d, rv=None)` / yes / stat + roots | `!settled & id.is_some()` -> `Temp(s+1, Unsettled)` / no / `250ms..16s`; else `Perm(s+1, k, id)` / no / stat (if `Some`) | `!settled` -> `Temp(s+1, Unsettled)` / no / `250ms..16s`; else `Perm(s+1, TooLarge, id)` / no / stat + roots | `Temp(s+1, k, id, next_a)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` |
 //!
-//! | State \ Event | `BytesRequestOk(tok, id, d)` (guarded by token) | `BytesRequestDecodeFailure(tok, k, X, settled)` (guarded by token) | `BytesRequestIoError(tok, k, id)` (guarded by token) | `BytesRequestNotAllowed(tok, req_fp)` (guarded by token) | `RootsChange(cur_fp)` | `Eviction` | `PanelClose` |
+//! | State \ Event | `BytesRequestOk(tok, id, d)` (guarded by token) | `BytesRequestDecodeFailure(tok, k, X, settled)` (guarded by token) | `BytesRequestIoError(tok, k, id)` (guarded by token) | `BytesRequestNotAllowed(tok)` (guarded by token) | `RootsChange(cur_fp)` | `Eviction` | `PanelClose` |
 //! |---|---|---|---|---|---|---|---|
 //! | `Absent(s)` | `Probing(s+1, 0)` / no / `ReprobeChanged(tok)` | `!settled` -> `Temp(s+1, Unsettled, X)` / no / `250ms`; settled -> `Perm(s+1, k, Some(X))` / no / stat + roots | `Temp(s+1, k, id, 1)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` | `Absent(s)` / no / next doc | `Absent(s+1)` / no / next doc | `Absent(s+1)` / no / none |
 //! | `Probing(s)` | `Probing(s+1, 0)` / no / `ReprobeChanged(tok)` | `!settled` -> `Temp(s+1, Unsettled, X)` / no / `250ms..16s`; settled -> `Perm(s+1, k, Some(X))` / no / stat + roots | `Temp(s+1, k, id, a+1)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` | `Probing(s+1, 0)` / no / `QueueProbe(tok)` | `Absent(s+1)` / no / next doc | `Absent(s+1)` / no / none |
-//! | `Found(s, F, d0, fp, rc, rv)` | `id == F` -> confirm `Found(s, F, d0, fp, rc, rv)` (touch LRU) / no / none; `id != F` -> `Found(s+1, F, d0, cur_fp, None, Some)` / no / `ReprobeChanged(tok)` | `X != F` or `!settled` -> keep `Found(s', F, d0, fp, now+250ms, rv')` / no / timer `250ms`; `X == F` & `settled` -> `Perm(s+1, k, Some(X))` / yes (`0x0`) / stat + roots | keep `Found(s', F, d0, fp, now+250ms, rv')` / no / timer `250ms` | `req_fp == fp` -> keep `Found(s, F, d0, fp, now+250ms, rv)` / no / timer `250ms`; `req_fp != fp` -> `Temp(s+1, NotAllowedYet)` / yes (`0x0`) / `RootsChange` | `cur_fp == fp` -> keep `s`; `cur_fp != fp` -> `Found(s+1, ..., cur_fp, None, Some)` + `ReprobeChanged(tok)` / no / probe | `Absent(s+1)` / no / carry-forward keeps stamp | `Absent(s+1)` / no / none |
+//! | `Found(s, F, d0, fp, rc, rv)` | `id == F` -> confirm `Found(s, F, d0, fp, rc, rv)` (touch LRU) / no / none; `id != F` -> `Found(s+1, F, d0, cur_fp, None, Some)` / no / `ReprobeChanged(tok)` | `X != F` or `!settled` -> keep `Found(s', F, d0, fp, now+250ms, rv')` / no / timer `250ms`; `X == F` & `settled` -> `Perm(s+1, k, Some(X))` / yes (`0x0`) / stat + roots | keep `Found(s', F, d0, fp, now+250ms, rv')` / no / timer `250ms` | keep `Found(s, F, d0, fp, now+250ms, rv)` / no / timer `250ms` (mismatched `tok.roots_fp` dropped as stale) | `cur_fp == fp` -> keep `s`; `cur_fp != fp` -> `Found(s+1, ..., cur_fp, None, Some)` + `ReprobeChanged(tok)` / no / probe | `Absent(s+1)` / no / carry-forward keeps stamp | `Absent(s+1)` / no / none |
 //! | `PermanentFailure(s, k, id, fp)` | `Perm(s+1, k, id, cur_fp)` / no / `ReprobeChanged(tok)` | `!settled` -> `Temp(s+1, Unsettled, X)` / no / `250ms`; settled -> `Perm(s+1, k, Some(X))` / no / stat + roots | `Temp(s+1, k, id, 1)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` | `id.is_some()` & `cur_fp != fp` -> `Perm(s+1)` + `ReprobeChanged(tok)`; else keep `s` / no / probe or terminal | `Absent(s+1)` / no / next doc | `Absent(s+1)` / no / none |
 //! | `TemporaryFailure(s, k, id, fp, a, ra)` | `Probing(s+1, 0)` / no / `ReprobeChanged(tok)` | `!settled` -> `Temp(s+1, Unsettled, X)` / no / `250ms..16s`; settled -> `Perm(s+1, k, Some(X))` / no / stat + roots | `Temp(s+1, k, id, next_a)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` | `cur_fp == fp` -> keep `s`; `cur_fp != fp` -> `Probing(s+1, 0)` + `QueueProbe(tok)` / no / probe | `Absent(s+1)` / no / next doc | `Absent(s+1)` / no / none |
 
 mod found;
+mod non_found;
 
 use std::time::Instant;
 
 use self::found::{FoundCtx, transition_found};
+use self::non_found::{NonFoundState, TempCtx, transition_non_found};
 
 pub(crate) use super::types::{
     DIMENSION_PROBE_RETRY_BASE_INTERVAL, MAX_DIMENSION_PROBE_ATTEMPTS, MAX_IDENTITY_RECHECKS_PER_DOCUMENT,
@@ -134,20 +162,27 @@ impl RevalidationToken {
 /// Non-cloneable token handed out by [`self`] when an asynchronous or deferred job
 /// (probe or bytes encode/read) starts.
 ///
-/// Captures the `(identity, seq)` of the picture state at job start. Every completion
+/// Captures `(identity, seq, roots_fp, stream_epoch)` at job start. Every completion
 /// variant of [`PictureEvent`] requires ownership of a `JobToken`, making it structurally
 /// impossible for any caller to construct a completion event without first obtaining a
-/// token from the state machine.
+/// token from the state machine or to forge a different `roots_fp` or `stream_epoch`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct JobToken {
     identity: Option<PictureIdentity>,
     seq: u64,
+    roots_fp: u64,
+    stream_epoch: u64,
 }
 
 impl JobToken {
     #[must_use]
-    const fn new(identity: Option<PictureIdentity>, seq: u64) -> Self {
-        Self { identity, seq }
+    const fn new(identity: Option<PictureIdentity>, seq: u64, roots_fp: u64, stream_epoch: u64) -> Self {
+        Self {
+            identity,
+            seq,
+            roots_fp,
+            stream_epoch,
+        }
     }
 
     #[must_use]
@@ -159,13 +194,23 @@ impl JobToken {
     pub(crate) const fn identity(&self) -> Option<&PictureIdentity> {
         self.identity.as_ref()
     }
+
+    #[must_use]
+    pub(crate) const fn roots_fp(&self) -> u64 {
+        self.roots_fp
+    }
+
+    #[must_use]
+    pub(crate) const fn stream_epoch(&self) -> u64 {
+        self.stream_epoch
+    }
 }
 
-/// Issue a non-cloneable [`JobToken`] capturing `(current_identity, seq)` when an
-/// asynchronous bytes encode/read job starts.
+/// Issue a non-cloneable [`JobToken`] capturing `(current_identity, seq, roots_fp, stream_epoch)`
+/// when an asynchronous bytes encode/read job starts.
 #[must_use]
-pub(crate) fn start_bytes_job(state: &PictureState) -> JobToken {
-    JobToken::new(state.current_identity().cloned(), state.seq())
+pub(crate) fn start_bytes_job(state: &PictureState, roots_fp: u64, stream_epoch: u64) -> JobToken {
+    JobToken::new(state.current_identity().cloned(), state.seq(), roots_fp, stream_epoch)
 }
 
 /// Defer a `ReprobeChanged` inline-budget overflow onto the async worker queue.
@@ -180,13 +225,17 @@ pub(crate) fn defer_reprobe_to_async(state: &PictureState, inline_token: JobToke
         return (state.clone(), inline_token);
     }
     let next_seq = state.seq().saturating_add(1);
+    let roots_fp = inline_token.roots_fp();
+    let stream_epoch = state.stream_epoch();
     (
         PictureState::Probing {
             seq: next_seq,
             attempts: 0,
             previous_identity: None,
+            roots_fp,
+            stream_epoch,
         },
-        JobToken::new(None, next_seq),
+        JobToken::new(None, next_seq, roots_fp, stream_epoch),
     )
 }
 
@@ -204,27 +253,37 @@ pub(crate) fn defer_retry_without_clearing_stamp(state: &PictureState, retry_at:
             identity,
             dims,
             roots_fp,
+            stream_epoch,
             ..
         } => PictureState::Found {
             seq: next_seq,
             identity: identity.clone(),
             dims: *dims,
             roots_fp: *roots_fp,
+            stream_epoch: *stream_epoch,
             recheck_after: Some(retry_at),
             revalidating: None,
         },
         PictureState::Absent { .. }
         | PictureState::Probing { .. }
         | PictureState::PermanentFailure { .. }
-        | PictureState::TemporaryFailure { .. } => PictureState::Absent { seq: next_seq },
+        | PictureState::TemporaryFailure { .. } => PictureState::Absent {
+            seq: next_seq,
+            roots_fp: state.current_roots_fp(),
+            stream_epoch: state.stream_epoch(),
+        },
     }
 }
 
-/// Return whether `token` is still current for `state` (`token.seq() >= state.seq()`
-/// and `token.identity() == state.current_identity()`).
+/// Return whether `token` is still current for `state` (`token.seq() >= state.seq()`,
+/// `token.identity() == state.current_identity()`, `token.stream_epoch() == state.stream_epoch()`,
+/// and `token.roots_fp()` matches `state.current_roots_fp()` when known).
 #[must_use]
 pub(crate) fn is_token_current(state: &PictureState, token: &JobToken) -> bool {
-    token.seq() >= state.seq() && token.identity() == state.current_identity()
+    token.seq() >= state.seq()
+        && token.identity() == state.current_identity()
+        && token.stream_epoch() == state.stream_epoch()
+        && state.current_roots_fp().is_none_or(|cur_fp| token.roots_fp() == cur_fp)
 }
 
 fn temporary_retry_after(kind: TemporaryProbeFailure, attempts: u8, now: Instant) -> Option<Instant> {
@@ -238,11 +297,13 @@ fn temporary_retry_after(kind: TemporaryProbeFailure, attempts: u8, now: Instant
     }
 }
 
-fn make_temporary(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn make_temporary(
     seq: u64,
     kind: TemporaryProbeFailure,
     identity: Option<PictureIdentity>,
     roots_fp: u64,
+    stream_epoch: u64,
     attempts: u8,
     now: Instant,
     publish_revision: bool,
@@ -255,6 +316,7 @@ fn make_temporary(
             kind,
             identity,
             roots_fp,
+            stream_epoch,
             attempts,
             retry_after,
         },
@@ -268,11 +330,12 @@ fn make_temporary(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn make_permanent_or_unsettled(
+pub(super) fn make_permanent_or_unsettled(
     seq: u64,
     kind: PermanentProbeFailure,
     identity: Option<PictureIdentity>,
     roots_fp: u64,
+    stream_epoch: u64,
     settled: bool,
     attempts: u8,
     now: Instant,
@@ -284,6 +347,7 @@ fn make_permanent_or_unsettled(
             TemporaryProbeFailure::Unsettled,
             identity,
             roots_fp,
+            stream_epoch,
             attempts.max(1),
             now,
             false,
@@ -295,6 +359,7 @@ fn make_permanent_or_unsettled(
             kind,
             identity,
             roots_fp,
+            stream_epoch,
         },
         TransitionEffects {
             publish_revision: publish_on_perm,
@@ -306,11 +371,12 @@ fn make_permanent_or_unsettled(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn make_found(
+pub(super) fn make_found(
     seq: u64,
     identity: PictureIdentity,
     dims: [u32; 2],
     roots_fp: u64,
+    stream_epoch: u64,
     recheck_after: Option<Instant>,
     revalidating: Option<RevalidationToken>,
     publish_revision: bool,
@@ -323,6 +389,7 @@ fn make_found(
             identity,
             dims,
             roots_fp,
+            stream_epoch,
             recheck_after,
             revalidating,
         },
@@ -335,10 +402,12 @@ fn make_found(
     )
 }
 
-fn make_probing(
+pub(super) fn make_probing(
     seq: u64,
     attempts: u8,
     previous_identity: Option<PictureIdentity>,
+    roots_fp: u64,
+    stream_epoch: u64,
     action: ProbeAction,
 ) -> (PictureState, TransitionEffects) {
     (
@@ -346,6 +415,8 @@ fn make_probing(
             seq,
             attempts,
             previous_identity,
+            roots_fp,
+            stream_epoch,
         },
         TransitionEffects {
             publish_revision: false,
@@ -356,25 +427,36 @@ fn make_probing(
     )
 }
 
-fn queue_probe_for(seq: u64, previous_identity: Option<PictureIdentity>) -> ProbeAction {
+pub(super) fn queue_probe_for(
+    seq: u64,
+    previous_identity: Option<PictureIdentity>,
+    roots_fp: u64,
+    stream_epoch: u64,
+) -> ProbeAction {
     ProbeAction::QueueProbe {
-        token: JobToken::new(None, seq),
+        token: JobToken::new(None, seq, roots_fp, stream_epoch),
         previous_identity,
     }
 }
 
-fn reprobe_changed_for(seq: u64, identity: Option<PictureIdentity>) -> ProbeAction {
+pub(super) fn reprobe_changed_for(
+    seq: u64,
+    identity: Option<PictureIdentity>,
+    roots_fp: u64,
+    stream_epoch: u64,
+) -> ProbeAction {
     ProbeAction::ReprobeChanged {
-        token: JobToken::new(identity, seq),
+        token: JobToken::new(identity, seq, roots_fp, stream_epoch),
     }
 }
 
 /// Single pure state transition function `(state, event) -> (next_state, effects)`.
 ///
 /// Exhaustive over every `(PictureState, PictureEvent)` pair with zero wildcard arms.
-/// Drops any completion event whose [`JobToken`] is stale (`token.seq() < state.seq()` or
-/// `token.identity() != state.current_identity()`) with [`TransitionEffects::stale`] and
-/// no state change or revision.
+/// Drops any completion event whose [`JobToken`] is stale (`token.seq() < state.seq()`,
+/// `token.identity() != state.current_identity()`, `token.stream_epoch() !=
+/// state.stream_epoch()`, or `token.roots_fp()` does not match `state.current_roots_fp()`)
+/// with [`TransitionEffects::stale`] and no state change or revision.
 #[must_use]
 pub(crate) fn transition(state: PictureState, event: PictureEvent) -> (PictureState, TransitionEffects) {
     if let Some(token) = event.completion_token()
@@ -388,6 +470,7 @@ pub(crate) fn transition(state: PictureState, event: PictureEvent) -> (PictureSt
             identity,
             dims,
             roots_fp,
+            stream_epoch,
             recheck_after,
             revalidating,
         } => transition_found(
@@ -396,21 +479,37 @@ pub(crate) fn transition(state: PictureState, event: PictureEvent) -> (PictureSt
                 identity,
                 dims,
                 roots_fp,
+                stream_epoch,
                 recheck_after,
                 revalidating,
             },
             event,
         ),
-        PictureState::Absent { seq } => transition_non_found(NonFoundState::Absent { seq }, event),
+        PictureState::Absent {
+            seq,
+            roots_fp,
+            stream_epoch,
+        } => transition_non_found(
+            NonFoundState::Absent {
+                seq,
+                roots_fp,
+                stream_epoch,
+            },
+            event,
+        ),
         PictureState::Probing {
             seq,
             attempts,
             previous_identity,
+            roots_fp,
+            stream_epoch,
         } => transition_non_found(
             NonFoundState::Probing {
                 seq,
                 attempts,
                 previous_identity,
+                roots_fp,
+                stream_epoch,
             },
             event,
         ),
@@ -419,12 +518,14 @@ pub(crate) fn transition(state: PictureState, event: PictureEvent) -> (PictureSt
             kind,
             identity,
             roots_fp,
+            stream_epoch,
         } => transition_non_found(
             NonFoundState::Permanent {
                 seq,
                 kind,
                 identity,
                 roots_fp,
+                stream_epoch,
             },
             event,
         ),
@@ -433,6 +534,7 @@ pub(crate) fn transition(state: PictureState, event: PictureEvent) -> (PictureSt
             kind,
             identity,
             roots_fp,
+            stream_epoch,
             attempts,
             retry_after,
         } => transition_non_found(
@@ -441,370 +543,12 @@ pub(crate) fn transition(state: PictureState, event: PictureEvent) -> (PictureSt
                 kind,
                 identity,
                 roots_fp,
+                stream_epoch,
                 attempts,
                 retry_after,
             }),
             event,
         ),
-    }
-}
-
-enum NonFoundState {
-    Absent {
-        seq: u64,
-    },
-    Probing {
-        seq: u64,
-        attempts: u8,
-        previous_identity: Option<PictureIdentity>,
-    },
-    Permanent {
-        seq: u64,
-        kind: PermanentProbeFailure,
-        identity: Option<PictureIdentity>,
-        roots_fp: u64,
-    },
-    Temporary(TempCtx),
-}
-
-impl NonFoundState {
-    const fn seq(&self) -> u64 {
-        match self {
-            Self::Absent { seq } | Self::Probing { seq, .. } | Self::Permanent { seq, .. } => *seq,
-            Self::Temporary(ctx) => ctx.seq,
-        }
-    }
-
-    const fn attempts(&self) -> u8 {
-        match self {
-            Self::Absent { .. } | Self::Permanent { .. } => 0,
-            Self::Probing { attempts, .. } => *attempts,
-            Self::Temporary(ctx) => ctx.attempts,
-        }
-    }
-
-    const fn previous_identity(&self) -> Option<&PictureIdentity> {
-        match self {
-            Self::Absent { .. } | Self::Permanent { .. } => None,
-            Self::Probing { previous_identity, .. } => previous_identity.as_ref(),
-            Self::Temporary(ctx) => ctx.identity.as_ref(),
-        }
-    }
-}
-
-fn next_io_attempts(attempts: u8, prev: Option<&PictureIdentity>, cur: Option<&PictureIdentity>) -> u8 {
-    if cur.is_some() && cur != prev {
-        1
-    } else {
-        attempts.saturating_add(1)
-    }
-}
-
-fn keep_permanent(
-    seq: u64,
-    kind: PermanentProbeFailure,
-    identity: Option<PictureIdentity>,
-    roots_fp: u64,
-    action: ProbeAction,
-) -> (PictureState, TransitionEffects) {
-    (
-        PictureState::PermanentFailure {
-            seq,
-            kind,
-            identity,
-            roots_fp,
-        },
-        TransitionEffects {
-            publish_revision: false,
-            action,
-            touch_lru: false,
-            stale: false,
-        },
-    )
-}
-
-fn non_found_doc(
-    state: NonFoundState,
-    next_seq: u64,
-    cur_fp: u64,
-    now: Instant,
-    in_recheck_window: bool,
-) -> (PictureState, TransitionEffects) {
-    match state {
-        NonFoundState::Absent { .. } => make_probing(next_seq, 0, None, queue_probe_for(next_seq, None)),
-        NonFoundState::Probing {
-            seq,
-            attempts,
-            previous_identity,
-        } => make_probing(seq, attempts, previous_identity, ProbeAction::None),
-        NonFoundState::Permanent {
-            seq,
-            kind,
-            identity,
-            roots_fp,
-        } => {
-            if identity.is_some() && cur_fp != roots_fp {
-                let tok_id = identity.clone();
-                keep_permanent(next_seq, kind, identity, cur_fp, reprobe_changed_for(next_seq, tok_id))
-            } else {
-                keep_permanent(seq, kind, identity, roots_fp, ProbeAction::None)
-            }
-        }
-        NonFoundState::Temporary(ctx) => transition_temporary_doc(ctx, cur_fp, now, in_recheck_window),
-    }
-}
-
-fn non_found_recheck_same(state: NonFoundState) -> (PictureState, TransitionEffects) {
-    match state {
-        NonFoundState::Absent { seq } => (PictureState::Absent { seq }, TransitionEffects::default()),
-        NonFoundState::Probing {
-            seq,
-            attempts,
-            previous_identity,
-        } => make_probing(seq, attempts, previous_identity, ProbeAction::None),
-        NonFoundState::Permanent {
-            seq,
-            kind,
-            identity,
-            roots_fp,
-        } => keep_permanent(seq, kind, identity, roots_fp, ProbeAction::None),
-        NonFoundState::Temporary(ctx) => {
-            let action = ctx.retry_after.map_or(ProbeAction::None, ProbeAction::ScheduleRetryAt);
-            keep_temporary(ctx, action)
-        }
-    }
-}
-
-fn non_found_recheck_changed(
-    state: NonFoundState,
-    next_seq: u64,
-    cur_fp: u64,
-    now: Instant,
-    settled: bool,
-) -> (PictureState, TransitionEffects) {
-    match state {
-        NonFoundState::Absent { .. } | NonFoundState::Probing { .. } => {
-            make_probing(next_seq, 0, None, reprobe_changed_for(next_seq, None))
-        }
-        NonFoundState::Permanent { kind, identity, .. } => {
-            if settled {
-                let tok_id = identity.clone();
-                keep_permanent(next_seq, kind, identity, cur_fp, reprobe_changed_for(next_seq, tok_id))
-            } else {
-                make_temporary(next_seq, TemporaryProbeFailure::Unsettled, None, cur_fp, 1, now, false)
-            }
-        }
-        NonFoundState::Temporary(_) => {
-            if settled {
-                make_probing(next_seq, 0, None, reprobe_changed_for(next_seq, None))
-            } else {
-                make_temporary(next_seq, TemporaryProbeFailure::Unsettled, None, cur_fp, 1, now, false)
-            }
-        }
-    }
-}
-
-fn non_found_roots_change(state: NonFoundState, next_seq: u64, cur_fp: u64) -> (PictureState, TransitionEffects) {
-    match state {
-        NonFoundState::Absent { seq } => (PictureState::Absent { seq }, TransitionEffects::default()),
-        NonFoundState::Probing { .. } => make_probing(next_seq, 0, None, queue_probe_for(next_seq, None)),
-        NonFoundState::Permanent {
-            seq,
-            kind,
-            identity,
-            roots_fp,
-        } => {
-            if identity.is_some() && cur_fp != roots_fp {
-                let tok_id = identity.clone();
-                keep_permanent(next_seq, kind, identity, cur_fp, reprobe_changed_for(next_seq, tok_id))
-            } else {
-                keep_permanent(seq, kind, identity, roots_fp, ProbeAction::None)
-            }
-        }
-        NonFoundState::Temporary(ctx) => {
-            if cur_fp == ctx.roots_fp {
-                let action = ctx.retry_after.map_or(ProbeAction::None, ProbeAction::ScheduleRetryAt);
-                keep_temporary(ctx, action)
-            } else {
-                let prev = ctx.identity.clone();
-                make_probing(next_seq, 0, ctx.identity, queue_probe_for(next_seq, prev))
-            }
-        }
-    }
-}
-
-fn non_found_bytes_ok(state: NonFoundState, next_seq: u64, cur_fp: u64) -> (PictureState, TransitionEffects) {
-    match state {
-        NonFoundState::Absent { .. } | NonFoundState::Probing { .. } | NonFoundState::Temporary(_) => {
-            make_probing(next_seq, 0, None, reprobe_changed_for(next_seq, None))
-        }
-        NonFoundState::Permanent { kind, identity, .. } => {
-            let tok_id = identity.clone();
-            keep_permanent(next_seq, kind, identity, cur_fp, reprobe_changed_for(next_seq, tok_id))
-        }
-    }
-}
-
-fn transition_non_found(state: NonFoundState, event: PictureEvent) -> (PictureState, TransitionEffects) {
-    let next_seq = state.seq().saturating_add(1);
-    let next_a = state.attempts().saturating_add(1);
-    match event {
-        PictureEvent::ProbeResultOk {
-            dims,
-            identity,
-            roots_fp,
-            ..
-        } => make_found(
-            next_seq,
-            identity,
-            dims,
-            roots_fp,
-            None,
-            None,
-            true,
-            ProbeAction::None,
-            false,
-        ),
-        PictureEvent::ProbeResultNotAPicture {
-            kind,
-            identity,
-            roots_fp,
-            settled,
-            now,
-            ..
-        } => make_permanent_or_unsettled(next_seq, kind, identity, roots_fp, settled, next_a, now, false),
-        PictureEvent::ProbeResultTooLarge {
-            identity,
-            roots_fp,
-            settled,
-            now,
-            ..
-        } => make_permanent_or_unsettled(
-            next_seq,
-            PermanentProbeFailure::TooLarge,
-            identity,
-            roots_fp,
-            settled,
-            next_a,
-            now,
-            false,
-        ),
-        PictureEvent::ProbeResultIoError {
-            kind,
-            identity,
-            roots_fp,
-            now,
-            ..
-        }
-        | PictureEvent::BytesRequestIoError {
-            kind,
-            identity,
-            roots_fp,
-            now,
-            ..
-        } => {
-            let a = next_io_attempts(state.attempts(), state.previous_identity(), identity.as_ref());
-            make_temporary(next_seq, kind, identity, roots_fp, a, now, false)
-        }
-        PictureEvent::ProbeResultNotAllowed { roots_fp, now, .. }
-        | PictureEvent::BytesRequestNotAllowed { roots_fp, now, .. } => make_temporary(
-            next_seq,
-            TemporaryProbeFailure::NotAllowedYet,
-            None,
-            roots_fp,
-            next_a,
-            now,
-            false,
-        ),
-        PictureEvent::BytesRequestDecodeFailure {
-            kind,
-            identity,
-            roots_fp,
-            settled,
-            now,
-            ..
-        } => make_permanent_or_unsettled(next_seq, kind, Some(identity), roots_fp, settled, next_a, now, false),
-        PictureEvent::IdentityRecheckMissing { roots_fp, now } => {
-            make_temporary(next_seq, TemporaryProbeFailure::NotFound, None, roots_fp, 1, now, false)
-        }
-        PictureEvent::Eviction | PictureEvent::PanelClose => {
-            (PictureState::Absent { seq: next_seq }, TransitionEffects::default())
-        }
-        PictureEvent::DocumentContainsPicture {
-            roots_fp: cur_fp,
-            now,
-            in_recheck_window,
-        } => non_found_doc(state, next_seq, cur_fp, now, in_recheck_window),
-        PictureEvent::IdentityRecheckSame { .. } => non_found_recheck_same(state),
-        PictureEvent::IdentityRecheckChanged {
-            roots_fp: cur_fp,
-            now,
-            settled,
-        } => non_found_recheck_changed(state, next_seq, cur_fp, now, settled),
-        PictureEvent::BytesRequestOk { roots_fp: cur_fp, .. } => non_found_bytes_ok(state, next_seq, cur_fp),
-        PictureEvent::RootsChange { roots_fp: cur_fp, .. } => non_found_roots_change(state, next_seq, cur_fp),
-    }
-}
-
-struct TempCtx {
-    seq: u64,
-    kind: TemporaryProbeFailure,
-    identity: Option<PictureIdentity>,
-    roots_fp: u64,
-    attempts: u8,
-    retry_after: Option<Instant>,
-}
-
-fn keep_temporary(ctx: TempCtx, action: ProbeAction) -> (PictureState, TransitionEffects) {
-    (
-        PictureState::TemporaryFailure {
-            seq: ctx.seq,
-            kind: ctx.kind,
-            identity: ctx.identity,
-            roots_fp: ctx.roots_fp,
-            attempts: ctx.attempts,
-            retry_after: ctx.retry_after,
-        },
-        TransitionEffects {
-            publish_revision: false,
-            action,
-            touch_lru: false,
-            stale: false,
-        },
-    )
-}
-
-fn transition_temporary_doc(
-    ctx: TempCtx,
-    cur_fp: u64,
-    now: Instant,
-    in_recheck_window: bool,
-) -> (PictureState, TransitionEffects) {
-    let next_seq = ctx.seq.saturating_add(1);
-    if cur_fp != ctx.roots_fp {
-        let prev = ctx.identity.clone();
-        return make_probing(next_seq, 0, ctx.identity, queue_probe_for(next_seq, prev));
-    }
-    match ctx.kind {
-        TemporaryProbeFailure::NotAllowedYet => keep_temporary(ctx, ProbeAction::None),
-        TemporaryProbeFailure::NotFound => match ctx.retry_after {
-            Some(due) if now >= due => make_probing(next_seq, ctx.attempts, None, queue_probe_for(next_seq, None)),
-            Some(due) => keep_temporary(ctx, ProbeAction::ScheduleRetryAt(due)),
-            None if in_recheck_window => make_probing(
-                next_seq,
-                MAX_DIMENSION_PROBE_ATTEMPTS.saturating_sub(1),
-                None,
-                queue_probe_for(next_seq, None),
-            ),
-            None => keep_temporary(ctx, ProbeAction::None),
-        },
-        TemporaryProbeFailure::PartialOrUnreadable | TemporaryProbeFailure::Unsettled => match ctx.retry_after {
-            Some(due) if now < due => keep_temporary(ctx, ProbeAction::ScheduleRetryAt(due)),
-            _ => {
-                let prev = ctx.identity.clone();
-                make_probing(next_seq, ctx.attempts, ctx.identity, queue_probe_for(next_seq, prev))
-            }
-        },
     }
 }
 
@@ -823,15 +567,26 @@ mod tests {
         }
     }
 
+    const TEST_EPOCH: u64 = 7;
+
     fn sample_states(id_a: &PictureIdentity, fp1: u64, now: Instant) -> Vec<(&'static str, PictureState)> {
         vec![
-            ("Absent", PictureState::Absent { seq: 10 }),
+            (
+                "Absent",
+                PictureState::Absent {
+                    seq: 10,
+                    roots_fp: Some(fp1),
+                    stream_epoch: TEST_EPOCH,
+                },
+            ),
             (
                 "Probing",
                 PictureState::Probing {
                     seq: 10,
                     attempts: 1,
                     previous_identity: Some(id_a.clone()),
+                    roots_fp: fp1,
+                    stream_epoch: TEST_EPOCH,
                 },
             ),
             (
@@ -841,6 +596,7 @@ mod tests {
                     identity: id_a.clone(),
                     dims: [800, 600],
                     roots_fp: fp1,
+                    stream_epoch: TEST_EPOCH,
                     recheck_after: None,
                     revalidating: None,
                 },
@@ -852,6 +608,7 @@ mod tests {
                     kind: PermanentProbeFailure::NotAnImage,
                     identity: Some(id_a.clone()),
                     roots_fp: fp1,
+                    stream_epoch: TEST_EPOCH,
                 },
             ),
             (
@@ -861,6 +618,7 @@ mod tests {
                     kind: TemporaryProbeFailure::PartialOrUnreadable,
                     identity: Some(id_a.clone()),
                     roots_fp: fp1,
+                    stream_epoch: TEST_EPOCH,
                     attempts: 1,
                     retry_after: Some(now + Duration::from_secs(1)),
                 },
@@ -875,7 +633,7 @@ mod tests {
         fp2: u64,
         now: Instant,
     ) -> Vec<(&'static str, PictureEvent)> {
-        let tok = || start_bytes_job(state);
+        let tok = || start_bytes_job(state, fp1, TEST_EPOCH);
         vec![
             (
                 "BytesRequestOk",
@@ -883,7 +641,6 @@ mod tests {
                     token: tok(),
                     dims: [1024, 768],
                     identity: id_b.clone(),
-                    roots_fp: fp1,
                     now,
                 },
             ),
@@ -893,7 +650,6 @@ mod tests {
                     token: tok(),
                     kind: PermanentProbeFailure::NotAnImage,
                     identity: id_b.clone(),
-                    roots_fp: fp1,
                     settled: true,
                     now,
                 },
@@ -904,17 +660,12 @@ mod tests {
                     token: tok(),
                     kind: TemporaryProbeFailure::PartialOrUnreadable,
                     identity: Some(id_b.clone()),
-                    roots_fp: fp1,
                     now,
                 },
             ),
             (
                 "BytesRequestNotAllowed(same_fp)",
-                PictureEvent::BytesRequestNotAllowed {
-                    token: tok(),
-                    roots_fp: fp1,
-                    now,
-                },
+                PictureEvent::BytesRequestNotAllowed { token: tok(), now },
             ),
             ("RootsChange(new_fp)", PictureEvent::RootsChange { roots_fp: fp2, now }),
             ("Eviction", PictureEvent::Eviction),
@@ -929,7 +680,7 @@ mod tests {
         fp2: u64,
         now: Instant,
     ) -> Vec<(&'static str, PictureEvent)> {
-        let tok = || start_bytes_job(state);
+        let tok = || start_bytes_job(state, fp1, TEST_EPOCH);
         let mut events = vec![
             (
                 "DocumentContainsPicture",
@@ -958,7 +709,6 @@ mod tests {
                     token: tok(),
                     dims: [1024, 768],
                     identity: id_b.clone(),
-                    roots_fp: fp1,
                     now,
                 },
             ),
@@ -968,7 +718,6 @@ mod tests {
                     token: tok(),
                     kind: PermanentProbeFailure::NotAnImage,
                     identity: Some(id_b.clone()),
-                    roots_fp: fp1,
                     settled: true,
                     now,
                 },
@@ -978,7 +727,6 @@ mod tests {
                 PictureEvent::ProbeResultTooLarge {
                     token: tok(),
                     identity: Some(id_b.clone()),
-                    roots_fp: fp1,
                     settled: true,
                     now,
                 },
@@ -989,17 +737,12 @@ mod tests {
                     token: tok(),
                     kind: TemporaryProbeFailure::PartialOrUnreadable,
                     identity: Some(id_b.clone()),
-                    roots_fp: fp1,
                     now,
                 },
             ),
             (
                 "ProbeResultNotAllowed",
-                PictureEvent::ProbeResultNotAllowed {
-                    token: tok(),
-                    roots_fp: fp1,
-                    now,
-                },
+                PictureEvent::ProbeResultNotAllowed { token: tok(), now },
             ),
         ];
         events.extend(sample_bytes_and_lifecycle_events(state, id_b, fp1, fp2, now));
@@ -1176,8 +919,13 @@ mod tests {
                 assert!(!eff.publish_revision);
                 assert!(matches!(eff.action, ProbeAction::QueueProbe { .. }));
             }
-            ("Absent", "IdentityRecheckSame" | "RootsChange(new_fp)") => {
-                assert_eq!(*next, PictureState::Absent { seq: 10 });
+            ("Absent", "IdentityRecheckSame") => {
+                assert!(matches!(next, PictureState::Absent { seq: 10, .. }));
+                assert!(!eff.publish_revision);
+                assert_eq!(eff.action, ProbeAction::None);
+            }
+            ("Absent", "RootsChange(new_fp)") => {
+                assert!(matches!(next, PictureState::Absent { seq: 10, .. }));
                 assert!(!eff.publish_revision);
                 assert_eq!(eff.action, ProbeAction::None);
             }
@@ -1222,33 +970,66 @@ mod tests {
         fp1: u64,
         now: Instant,
     ) {
-        let lower_seq_tok = JobToken::new(Some(id_a.clone()), 9);
+        let lower_seq_tok = JobToken::new(Some(id_a.clone()), 9, fp1, TEST_EPOCH);
         let (unchanged_seq, eff_stale_seq) = transition(
             found_a.clone(),
             PictureEvent::BytesRequestOk {
                 token: lower_seq_tok,
                 dims: [320, 200],
                 identity: id_b.clone(),
-                roots_fp: fp1,
                 now,
             },
         );
         assert_eq!(&unchanged_seq, found_a);
         assert_eq!(eff_stale_seq, TransitionEffects::stale());
 
-        let wrong_id_tok = JobToken::new(Some(id_b.clone()), 10);
+        let wrong_id_tok = JobToken::new(Some(id_b.clone()), 10, fp1, TEST_EPOCH);
         let (unchanged_id, eff_stale_id) = transition(
             found_a.clone(),
             PictureEvent::ProbeResultOk {
                 token: wrong_id_tok,
                 dims: [320, 200],
                 identity: id_b.clone(),
-                roots_fp: fp1,
                 now,
             },
         );
         assert_eq!(&unchanged_id, found_a);
         assert_eq!(eff_stale_id, TransitionEffects::stale());
+
+        // Rule (f)/(g)(3): older-revision roots_fp in BytesRequestNotAllowed or ProbeResultNotAllowed is stale.
+        let old_roots_tok = start_bytes_job(found_a, fp1.wrapping_add(99), TEST_EPOCH);
+        let (unchanged_roots, eff_stale_roots) = transition(
+            found_a.clone(),
+            PictureEvent::BytesRequestNotAllowed {
+                token: old_roots_tok,
+                now,
+            },
+        );
+        assert_eq!(&unchanged_roots, found_a);
+        assert_eq!(eff_stale_roots, TransitionEffects::stale());
+
+        let old_roots_probe_tok = start_bytes_job(found_a, fp1.wrapping_add(99), TEST_EPOCH);
+        let (unchanged_probe_roots, eff_stale_probe_roots) = transition(
+            found_a.clone(),
+            PictureEvent::ProbeResultNotAllowed {
+                token: old_roots_probe_tok,
+                now,
+            },
+        );
+        assert_eq!(&unchanged_probe_roots, found_a);
+        assert_eq!(eff_stale_probe_roots, TransitionEffects::stale());
+
+        // Rule (f): older stream_epoch in completion token is stale.
+        let old_epoch_tok = start_bytes_job(found_a, fp1, TEST_EPOCH - 1);
+        let (unchanged_epoch, eff_stale_epoch) = transition(
+            found_a.clone(),
+            PictureEvent::ProbeResultNotAllowed {
+                token: old_epoch_tok,
+                now,
+            },
+        );
+        assert_eq!(&unchanged_epoch, found_a);
+        assert_eq!(eff_stale_epoch, TransitionEffects::stale());
     }
 
     fn assert_rule_c_d_and_f_edges(id_a: &PictureIdentity, id_b: &PictureIdentity, fp1: u64, now: Instant) {
@@ -1257,6 +1038,7 @@ mod tests {
             identity: id_a.clone(),
             dims: [800, 600],
             roots_fp: fp1,
+            stream_epoch: TEST_EPOCH,
             recheck_after: None,
             revalidating: None,
         };
@@ -1264,10 +1046,9 @@ mod tests {
         let (confirmed, eff_confirm) = transition(
             found_a.clone(),
             PictureEvent::BytesRequestOk {
-                token: start_bytes_job(&found_a),
+                token: start_bytes_job(&found_a, fp1, TEST_EPOCH),
                 dims: [999, 999],
                 identity: id_a.clone(),
-                roots_fp: fp1,
                 now,
             },
         );
@@ -1281,10 +1062,9 @@ mod tests {
         let (perm_same, eff_same) = transition(
             found_a.clone(),
             PictureEvent::BytesRequestDecodeFailure {
-                token: start_bytes_job(&found_a),
+                token: start_bytes_job(&found_a, fp1, TEST_EPOCH),
                 kind: PermanentProbeFailure::NotAnImage,
                 identity: id_a.clone(),
-                roots_fp: fp1,
                 settled: true,
                 now,
             },
@@ -1296,6 +1076,7 @@ mod tests {
                 kind: PermanentProbeFailure::NotAnImage,
                 identity: Some(id_a.clone()),
                 roots_fp: fp1,
+                stream_epoch: TEST_EPOCH,
             }
         );
         assert!(eff_same.publish_revision);
@@ -1304,10 +1085,9 @@ mod tests {
         let (unsettled_found, eff_unsettled) = transition(
             found_a.clone(),
             PictureEvent::BytesRequestDecodeFailure {
-                token: start_bytes_job(&found_a),
+                token: start_bytes_job(&found_a, fp1, TEST_EPOCH),
                 kind: PermanentProbeFailure::NotAnImage,
                 identity: id_a.clone(),
-                roots_fp: fp1,
                 settled: false,
                 now,
             },
@@ -1327,14 +1107,17 @@ mod tests {
             ProbeAction::ScheduleRetryAt(now + PICTURE_WRITE_SETTLE_WINDOW)
         );
 
-        let absent = PictureState::Absent { seq: 10 };
+        let absent = PictureState::Absent {
+            seq: 10,
+            roots_fp: Some(fp1),
+            stream_epoch: TEST_EPOCH,
+        };
         let (unsettled_absent, eff_unsettled_absent) = transition(
             absent.clone(),
             PictureEvent::ProbeResultNotAPicture {
-                token: start_bytes_job(&absent),
+                token: start_bytes_job(&absent, fp1, TEST_EPOCH),
                 kind: PermanentProbeFailure::NotAnImage,
                 identity: Some(id_b.clone()),
-                roots_fp: fp1,
                 settled: false,
                 now,
             },
@@ -1396,10 +1179,9 @@ mod tests {
         let (missing_next, missing_eff) = transition(
             found_a.clone(),
             PictureEvent::ProbeResultIoError {
-                token: start_bytes_job(found_a),
+                token: start_bytes_job(found_a, fp1, TEST_EPOCH),
                 kind: TemporaryProbeFailure::NotFound,
                 identity: None,
-                roots_fp: fp1,
                 now,
             },
         );
@@ -1467,8 +1249,27 @@ mod tests {
                 }
 
                 match e_name {
-                    "Eviction" | "PanelClose" => {
-                        assert_eq!(next, PictureState::Absent { seq: 11 });
+                    "Eviction" => {
+                        assert!(matches!(
+                            next,
+                            PictureState::Absent {
+                                seq: 11,
+                                roots_fp: Some(fp),
+                                stream_epoch: TEST_EPOCH,
+                            } if fp == fp1
+                        ));
+                        assert!(!eff.publish_revision);
+                        assert_eq!(eff.action, ProbeAction::None);
+                    }
+                    "PanelClose" => {
+                        assert_eq!(
+                            next,
+                            PictureState::Absent {
+                                seq: 11,
+                                roots_fp: None,
+                                stream_epoch: 0,
+                            }
+                        );
                         assert!(!eff.publish_revision);
                         assert_eq!(eff.action, ProbeAction::None);
                     }
@@ -1480,6 +1281,7 @@ mod tests {
                                 identity: id_b.clone(),
                                 dims: [1024, 768],
                                 roots_fp: fp1,
+                                stream_epoch: TEST_EPOCH,
                                 recheck_after: None,
                                 revalidating: None,
                             }

@@ -200,7 +200,7 @@ impl PanelConversationState {
     pub(super) fn record_source_document(
         &mut self,
         mut doc: Arc<ConversationDocument>,
-        prepare: impl FnOnce(&mut Arc<ConversationDocument>, Option<&ConversationDocument>),
+        prepare: impl FnOnce(&mut Arc<ConversationDocument>, Option<&ConversationDocument>, u64),
     ) {
         let source_revision = doc.revision;
         if let Some(prev_source) = self.last_source_revision {
@@ -215,7 +215,8 @@ impl PanelConversationState {
         let prev_doc = (self.published_revision > 0)
             .then_some(self.current_doc.as_deref())
             .flatten();
-        prepare(&mut doc, prev_doc);
+        let stream_epoch = self.stream_epoch;
+        prepare(&mut doc, prev_doc, stream_epoch);
         self.last_source_revision = Some(source_revision);
         self.commit_published_document(doc, source_revision);
     }
@@ -243,7 +244,8 @@ impl PanelConversationState {
         while let Ok(outcome) = self.reply_rx.try_recv() {
             if outcome.request_seq >= self.last_applied_seq {
                 self.last_applied_seq = outcome.request_seq;
-                self.record_source_document(outcome.document, |doc, prev_doc| {
+                self.record_source_document(outcome.document, |doc, prev_doc, stream_epoch| {
+                    pictures.sync_panel_epoch(pid, stream_epoch);
                     let _ =
                         stamp_and_probe_document_embeds(pictures, pid, reg, doc, prev_doc, Some(wake), now, next_wake);
                 });
@@ -410,10 +412,9 @@ impl ConversationPublisher {
         let term_id = term.output_wake.instance_id();
         if !self.panels.contains_key(&sub.panel_id) {
             let wid = self.alloc_worker_id();
-            self.panels.insert(
-                sub.panel_id.clone(),
-                PanelConversationState::new(wid, agent_kind, term_id),
-            );
+            let panel_state = PanelConversationState::new(wid, agent_kind, term_id);
+            self.pictures.sync_panel_epoch(&sub.panel_id, panel_state.stream_epoch);
+            self.panels.insert(sub.panel_id.clone(), panel_state);
             self.panel_order.push_back(sub.panel_id.clone());
         }
         if !is_existing {
@@ -616,6 +617,7 @@ fn step_panel(
     let term_id = term.output_wake.instance_id();
     if state.term_id != term_id || state.agent_kind != agent_kind {
         state.reset_terminal(term_id, agent_kind, worker);
+        pictures.sync_panel_epoch(pid, state.stream_epoch);
     }
 
     state.poll_worker_results(pictures, pid, reg, wake, now, next_wake);
@@ -637,6 +639,7 @@ fn step_panel(
     let Some(doc) = state.current_doc.clone() else {
         return;
     };
+    pictures.sync_panel_epoch(pid, state.stream_epoch);
     if schedule_document_embed_probes(pictures, pid, reg, &doc, Some(wake), now, next_wake) {
         state.record_enrichment(|doc_mut| apply_probe_results_to_document(pictures, pid, doc_mut));
     }

@@ -147,6 +147,14 @@ impl ConversationPictureService {
         identity_matches_disk(identity)
     }
 
+    /// Synchronize the active `stream_epoch` for `panel_id`, cancelling in-flight bytes
+    /// requests and advancing cached state tokens whenever the panel rotates to a new epoch.
+    pub(crate) fn sync_panel_epoch(&mut self, panel_id: &str, stream_epoch: u64) {
+        if self.probe_cache.set_panel_epoch(panel_id, stream_epoch) {
+            self.cancel_panel_requests(panel_id);
+        }
+    }
+
     /// Return whether `(panel_id, asset)` needs a scheduled probe or deferred re-check
     /// on a publisher step tick.
     #[must_use]
@@ -158,12 +166,15 @@ impl ConversationPictureService {
                 roots_fp: cached_fp,
                 ..
             } => recheck_after.is_some() || cached_fp != roots_fp,
-            PictureState::PermanentFailure {
+            PictureState::Probing {
+                roots_fp: cached_fp, ..
+            }
+            | PictureState::PermanentFailure {
                 identity: Some(_),
                 roots_fp: cached_fp,
                 ..
             } => cached_fp != roots_fp,
-            PictureState::Probing { .. } | PictureState::PermanentFailure { identity: None, .. } => false,
+            PictureState::PermanentFailure { identity: None, .. } => false,
         }
     }
 
@@ -210,6 +221,11 @@ impl ConversationPictureService {
     }
 
     #[cfg(test)]
+    pub(crate) fn panel_roots_fp_for_test(&self, panel_id: &str) -> Option<u64> {
+        self.probe_cache.panel_roots_fp(panel_id)
+    }
+
+    #[cfg(test)]
     pub(crate) fn record_probe_outcome_for_test(
         &mut self,
         panel_id: &str,
@@ -218,15 +234,23 @@ impl ConversationPictureService {
         roots_fp: u64,
         now: Instant,
     ) {
-        let token = self.probe_cache.start_bytes_job(panel_id, &asset);
+        let epoch = self.probe_cache.panel_epoch(panel_id);
+        let token = self.probe_cache.start_bytes_job(panel_id, &asset, roots_fp, epoch);
         let _ = self
             .probe_cache
-            .apply((panel_id.to_owned(), asset), outcome.into_event(token, roots_fp, now));
+            .apply((panel_id.to_owned(), asset), outcome.into_event(token, now));
     }
 
     #[cfg(test)]
-    pub(crate) fn start_bytes_job_for_test(&self, panel_id: &str, asset: &AssetRef) -> JobToken {
-        self.probe_cache.start_bytes_job(panel_id, asset)
+    pub(crate) fn start_bytes_job_for_test(
+        &self,
+        panel_id: &str,
+        asset: &AssetRef,
+        roots_fp: u64,
+        stream_epoch: u64,
+    ) -> JobToken {
+        self.probe_cache
+            .start_bytes_job(panel_id, asset, roots_fp, stream_epoch)
     }
 
     #[cfg(test)]
@@ -272,6 +296,7 @@ impl ConversationPictureService {
             return HashMap::new();
         }
         let roots_fp = roots_fingerprint(roots);
+        self.probe_cache.set_panel_roots_fp(panel_id, roots_fp);
         let total = assets.len();
         let recheck_budget = total.min(MAX_IDENTITY_RECHECKS_PER_DOCUMENT);
         let cursor_start = self
@@ -333,7 +358,6 @@ impl ConversationPictureService {
                     panel_id,
                     asset,
                     roots,
-                    roots_fp,
                     token,
                     previous_identity,
                     wake.cloned(),
@@ -346,7 +370,6 @@ impl ConversationPictureService {
                     panel_id,
                     asset,
                     roots,
-                    roots_fp,
                     token,
                     inline_reprobes_used,
                     wake.cloned(),
@@ -443,6 +466,9 @@ impl ConversationPictureService {
                 IdentityStatResult::Missing => PictureEvent::IdentityRecheckMissing { roots_fp, now },
                 IdentityStatResult::Same => doc_event(in_window),
             },
+            PictureState::Probing {
+                roots_fp: cached_fp, ..
+            } if cached_fp != roots_fp => PictureEvent::RootsChange { roots_fp, now },
             PictureState::Absent { .. }
             | PictureState::Probing { .. }
             | PictureState::PermanentFailure { identity: None, .. }
@@ -456,7 +482,6 @@ impl ConversationPictureService {
         panel_id: &str,
         asset: &AssetRef,
         roots: &ConversationAssetRoots,
-        roots_fp: u64,
         token: JobToken,
         inline_reprobes_used: &mut usize,
         wake: Option<RepaintHook>,
@@ -467,24 +492,14 @@ impl ConversationPictureService {
         if *inline_reprobes_used < MAX_INLINE_REPROBES_PER_DOCUMENT {
             *inline_reprobes_used += 1;
             let outcome = probe_asset_dimensions(asset, roots, None);
-            let (_, effects) = self.probe_cache.apply(key, outcome.into_event(token, roots_fp, now));
+            let (_, effects) = self.probe_cache.apply(key, outcome.into_event(token, now));
             if let ProbeAction::ScheduleRetryAt(due) = effects.action {
                 *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
             }
             return effects.publish_revision;
         }
         let async_token = self.probe_cache.defer_reprobe_to_async(key, token);
-        self.submit_async_probe(
-            panel_id,
-            asset,
-            roots,
-            roots_fp,
-            async_token,
-            None,
-            wake,
-            now,
-            next_wake,
-        );
+        self.submit_async_probe(panel_id, asset, roots, async_token, None, wake, now, next_wake);
         false
     }
 
@@ -494,7 +509,6 @@ impl ConversationPictureService {
         panel_id: &str,
         asset: &AssetRef,
         roots: &ConversationAssetRoots,
-        roots_fp: u64,
         token: JobToken,
         previous_identity: Option<PictureIdentity>,
         wake: Option<RepaintHook>,
@@ -526,7 +540,6 @@ impl ConversationPictureService {
             panel_id: panel_id.to_owned(),
             asset: asset.clone(),
             roots: roots.clone(),
-            roots_fp,
             token,
             previous_identity,
             wake,
@@ -553,6 +566,7 @@ impl ConversationPictureService {
         now: Instant,
     ) -> (bool, Option<Instant>) {
         let roots_fp = roots_fingerprint(roots);
+        self.probe_cache.set_panel_roots_fp(panel_id, roots_fp);
         let mut due = None;
         let changed = self.drive_asset_for_document(
             panel_id,
@@ -579,6 +593,7 @@ impl ConversationPictureService {
         panel_id: String,
         request_id: u64,
         subscriber_id: u64,
+        stream_epoch: u64,
         asset: AssetRef,
         roots: ConversationAssetRoots,
         max_side: u32,
@@ -600,7 +615,9 @@ impl ConversationPictureService {
         }
 
         let roots_fp = roots_fingerprint(&roots);
-        let token = self.probe_cache.start_bytes_job(&panel_id, &asset);
+        let token = self
+            .probe_cache
+            .start_bytes_job(&panel_id, &asset, roots_fp, stream_epoch);
         let cancel = Arc::new(AtomicBool::new(false));
         let shared = Arc::clone(self.ensure_worker());
         {
@@ -631,7 +648,6 @@ impl ConversationPictureService {
                 subscriber_id,
                 asset,
                 roots,
-                roots_fp,
                 max_side,
                 token,
                 cancel: Arc::clone(&cancel),
@@ -673,8 +689,7 @@ impl ConversationPictureService {
         self.drop_outbound_matching(|c| c.subscriber_id == subscriber_id && c.panel_id == panel_id);
     }
 
-    /// Cancel all in-flight picture requests and dimension probes for a closed panel.
-    pub(crate) fn cancel_panel(&mut self, panel_id: &str) {
+    fn cancel_panel_requests(&mut self, panel_id: &str) {
         let keys: Vec<(u64, u64)> = self
             .in_flight
             .iter()
@@ -687,6 +702,11 @@ impl ConversationPictureService {
             }
         }
         self.drop_outbound_matching(|c| c.panel_id == panel_id);
+    }
+
+    /// Cancel all in-flight picture requests and dimension probes for a closed panel.
+    pub(crate) fn cancel_panel(&mut self, panel_id: &str) {
+        self.cancel_panel_requests(panel_id);
         self.probe_cache.remove_panel(panel_id);
     }
 
@@ -716,12 +736,10 @@ impl ConversationPictureService {
                     subscriber_id,
                     asset,
                     roots,
-                    roots_fp,
                     token,
                     result,
                 } => {
-                    let probe_updated =
-                        self.report_encode_event(&panel_id, &asset, &roots, roots_fp, token, &result, now);
+                    let probe_updated = self.report_encode_event(&panel_id, &asset, &roots, token, &result, now);
                     if probe_updated && !updated_panels.contains(&panel_id) {
                         updated_panels.push(panel_id.clone());
                     }
@@ -731,7 +749,6 @@ impl ConversationPictureService {
                 WorkerResult::Probed {
                     panel_id,
                     asset,
-                    roots_fp,
                     token,
                     outcome,
                 } => {
@@ -750,7 +767,7 @@ impl ConversationPictureService {
                         continue;
                     }
                     let key = (panel_id.clone(), asset);
-                    let (_, effects) = self.probe_cache.apply(key, outcome.into_event(token, roots_fp, now));
+                    let (_, effects) = self.probe_cache.apply(key, outcome.into_event(token, now));
                     if !effects.stale && !updated_panels.contains(&panel_id) {
                         updated_panels.push(panel_id);
                     }
@@ -772,13 +789,11 @@ impl ConversationPictureService {
     /// identity, `transition()` emits `ReprobeChanged { token }` and this method runs an
     /// immediate header-only probe so the single writer (`ProbeResultOk`) updates dimensions
     /// ahead of the outbound picture chunks.
-    #[allow(clippy::too_many_arguments)]
     fn report_encode_event(
         &mut self,
         panel_id: &str,
         asset: &AssetRef,
         roots: &ConversationAssetRoots,
-        roots_fp: u64,
         token: JobToken,
         result: &Result<(EncodedConversationPicture, PictureIdentity), EncodePictureError>,
         now: Instant,
@@ -788,10 +803,9 @@ impl ConversationPictureService {
                 token,
                 dims: encoded.original_size,
                 identity: file_identity.clone(),
-                roots_fp,
                 now,
             }),
-            Err(err) => err.cause.clone().into_event(token, roots_fp, now),
+            Err(err) => err.cause.clone().into_event(token, now),
         };
         let Some(event) = event else {
             return false;
@@ -804,9 +818,7 @@ impl ConversationPictureService {
         let mut updated = effects.publish_revision || !matches!(effects.action, ProbeAction::None);
         if let ProbeAction::ReprobeChanged { token: reprobe_token } = effects.action {
             let outcome = probe_asset_dimensions(asset, roots, None);
-            let (_, probe_effects) = self
-                .probe_cache
-                .apply(key, outcome.into_event(reprobe_token, roots_fp, now));
+            let (_, probe_effects) = self.probe_cache.apply(key, outcome.into_event(reprobe_token, now));
             if !probe_effects.stale
                 && (probe_effects.publish_revision || !matches!(probe_effects.action, ProbeAction::None))
             {
@@ -982,6 +994,7 @@ mod tests {
                     "p1".into(),
                     req_id,
                     1,
+                    1,
                     asset.clone(),
                     roots.clone(),
                     0,
@@ -992,7 +1005,17 @@ mod tests {
         }
         // 5th concurrent request is refused immediately with Busy.
         let busy = svc
-            .submit_request("n1".into(), "p1".into(), 99, 1, asset.clone(), roots.clone(), 0, None)
+            .submit_request(
+                "n1".into(),
+                "p1".into(),
+                99,
+                1,
+                1,
+                asset.clone(),
+                roots.clone(),
+                0,
+                None,
+            )
             .expect("must refuse 5th concurrent request");
         assert_eq!(busy.outcome, ConversationPictureOutcome::Busy as i32);
         assert!(busy.last);
@@ -1005,7 +1028,7 @@ mod tests {
             subscriber_id: 1,
         });
         assert!(
-            svc.submit_request("n1".into(), "p1".into(), 100, 1, asset, roots, 0, None)
+            svc.submit_request("n1".into(), "p1".into(), 100, 1, 1, asset, roots, 0, None)
                 .is_none()
         );
 
