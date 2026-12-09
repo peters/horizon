@@ -331,9 +331,22 @@ restarts, handles deleted folders, and renders cleanly in dark and light themes.
 
    Result: The clone confirm view opens for `acme/billing-api`.
 
+### 6.15 NWP-15 - Home workspace picker browse model
+
+1. Run the automated checks of the browse model on the candidate checkout:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- dir_search::home_browse
+   ```
+
+   Result: All tests pass. They prove which folder the picker asks the home
+   for, the rows of **RECENT** and **FOLDERS**, the `..` row, hidden folders,
+   the `~` expansion with the home folder of the home, Tab completion and the
+   path that Enter sends.
+
 ## 7. Pass criteria
 
-- Tasks `NWP-1` through `NWP-14` produce their expected results.
+- Tasks `NWP-1` through `NWP-15` produce their expected results.
 - **Select terminal directory** (`AddPanel`) and **New workspace on home**
   (`HomeWorkspace`) keep their previous headings and behavior.
 - No errors or panics appear in the Horizon log.

@@ -4,6 +4,7 @@ use std::sync::mpsc;
 
 mod checkouts;
 mod guard;
+mod home_browse;
 mod matching;
 mod remote;
 
@@ -14,6 +15,11 @@ pub use checkouts::{
 };
 pub use guard::may_look_in;
 pub(crate) use guard::own_home;
+pub use home_browse::{
+    HOME_TRUNCATED_NOTICE, HomeBrowseRequest, HomeBrowseRow, HomeBrowseRowKind, HomeBrowseSection, HomeBrowseView,
+    HomeSubmitPath, MAX_HOME_RECENT_ROWS, abbreviate_home_path, build_home_browse_view, complete_home_row,
+    expand_home_tilde, home_browse_request, resolve_home_submit_path,
+};
 pub use matching::{match_checkouts, match_checkouts_for_home};
 pub use remote::{RemoteName, parse_remote_url};
 
