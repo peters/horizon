@@ -27,6 +27,7 @@ mod panel_upload;
 mod panel_upload_client;
 mod predict;
 mod publisher;
+mod repo_clone_client;
 mod repo_clone_node;
 mod subscriber;
 mod ws_poll;
@@ -110,6 +111,12 @@ pub use self::predict::{
     EchoPredictor, MAX_PREDICTIONS_PER_PANEL, PREDICT_EXPIRY_P95_MULTIPLIER, PREDICT_LATENCY_THRESHOLD,
     PREDICT_MIN_EXPIRY, PredictGridState, PredictMode, PredictedChar, prediction_expiry, should_show_predictions,
 };
+pub use self::repo_clone_client::{
+    CloneCancelFn, DEFAULT_REPO_CLONE_PROBE_CLIENT_TIMEOUT, DEFAULT_REPO_SEARCH_CLIENT_TIMEOUT,
+    MAX_INFLIGHT_REPO_PROBES, MAX_INFLIGHT_REPO_SEARCHES, RepoCloneJobEvent, RepoCloneJobHandle, RepoCloneProbe,
+    RepoCloneProbeError, RepoCloneProbeHandle, RepoCloneRefusalReason, RepoCloneRequest, RepoCloneWake,
+    RepoSearchError, RepoSearchHandle, RepoSearchListing, RepoSearchRow, SubscriberRepoCloneState,
+};
 pub use self::repo_clone_node::{
     DEFAULT_CLONE_SHUTDOWN_WAIT, DEFAULT_REPO_CLONE_PROBE_TIMEOUT, DEFAULT_REPO_LIST_TTL,
     DEFAULT_WORKSPACE_CREATE_TIMEOUT, MAX_ACTIVE_CLONES, PROGRESS_MIN_INTERVAL, RepoCloneNodeConfig,
@@ -161,13 +168,15 @@ pub use horizon_sync_protocol::{
     PanelFileRequest as SyncPanelFileRequest, PanelKind as SyncPanelKind, PanelMirrorState as SyncPanelMirrorState,
     PanelRef as SyncPanelRef, PanelSummary as SyncPanelSummary, PendingRestart as SyncPendingRestart,
     PromptAction as SyncPromptAction, PromptDecision as SyncPromptDecision, RenamePanelAction as SyncRenamePanelAction,
-    RenameWorkspaceAction as SyncRenameWorkspaceAction, RestartPanelAction as SyncRestartPanelAction,
-    RetentionPolicy as SyncRetentionPolicy, SHORT_PAIRING_CODE_CHARS, ScreenSnapshot as SyncScreenSnapshot,
-    ScrollbackPageResponse as SyncScrollbackPage, SetAgentModelAction as SyncSetAgentModelAction,
-    SetBrowserEngineAction as SyncSetBrowserEngineAction, WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset,
-    WorkspaceSummary as SyncWorkspaceSummary, decode_short_pairing_code, detect_allowed_panel_file_media_type,
-    encode_short_pairing_code, format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk,
-    sanitize_label, validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
+    RenameWorkspaceAction as SyncRenameWorkspaceAction, RepoCloneDestinationState as SyncRepoCloneDestinationState,
+    RepoCloneErrorKind as SyncRepoCloneErrorKind, RepoClonePhase as SyncRepoClonePhase,
+    RestartPanelAction as SyncRestartPanelAction, RetentionPolicy as SyncRetentionPolicy, SHORT_PAIRING_CODE_CHARS,
+    ScreenSnapshot as SyncScreenSnapshot, ScrollbackPageResponse as SyncScrollbackPage,
+    SetAgentModelAction as SyncSetAgentModelAction, SetBrowserEngineAction as SyncSetBrowserEngineAction,
+    WorkspaceLayoutPreset as SyncWorkspaceLayoutPreset, WorkspaceSummary as SyncWorkspaceSummary,
+    decode_short_pairing_code, detect_allowed_panel_file_media_type, encode_short_pairing_code,
+    format_short_pairing_code, normalize_pairing_code, panel_file_terminal_chunk, sanitize_label,
+    validate_pairing_code_format, validate_sync_id, with_kitty_keyboard_flags,
 };
 use horizon_sync_protocol::{
     DeviceRole, EnvelopePayload, HELLO_TIMEOUT_MS, Hello, InputStatus, MAX_FRAME_BYTES, PING_INTERVAL_MS,

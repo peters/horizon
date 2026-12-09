@@ -156,6 +156,25 @@ rows are in `docs/architecture/sync-contract.md`.
   the home. The hub keeps all relay state in bounded RAM maps and writes zero
   SQLite transactions.
 
+## Away client state (`crates/horizon-core/src/sync/repo_clone_client.rs`)
+
+- **Bounds, coalescing, and reconnect.** Searches and probes supersede older
+  requests for the same node (`Superseded`), enforce `12` s and `7` s timeouts
+  (`TimedOut`), and resolve to `HomeOffline` on disconnect. At most one active
+  clone runs on the device (`Refused` + `Busy` locally without sending).
+  `Progress` updates coalesce in bounded memory (newest wins). On disconnect, a
+  running clone emits `ConnectionLost` once (non-terminal) and stays open; after
+  reconnect `RepoCloneJobHandle::needs_probe()` is `true` so the caller can
+  probe for `ExistingSameRepo` while any relayed events for that `request_id`
+  continue to be accepted.
+- **Defense-in-depth validation and zero local disk access.** Every inbound
+  `RepoSearchReply`, `RepoCloneProbeReply`, and `RepoCloneEvent` is matched on
+  `(node_id, request_id)` and validated again with protocol validators and
+  limits. Unmatched frames are dropped with a `tracing` warning, malformed
+  replies resolve to `Invalid` without a panic, `error_detail` is sanitized to
+  one line of at most `200` characters, and no path from the home touches the
+  local filesystem.
+
 ## What the guarantees do not cover
 
 - **No new privilege for Full access devices.** A Full access away device can

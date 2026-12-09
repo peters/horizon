@@ -119,10 +119,26 @@ devices or files outside the build directory.
    workspace with the requested name, color, and folder, records the folder in
    recent folders, and publishes the workspace in the sync catalog.
 
+### 6.5 REPO-CLONE-05: Away repository clone client state and validation checks
+
+1. Run the away client state and validation unit tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- sync_repo_clone_client_
+   ```
+
+   Result: All five unit tests pass. They prove `(node_id, request_id)` reply
+   matching and unmatched drops, search and probe supersede, timeouts, and
+   disconnect handling, bounded newest-wins progress coalescing, single active
+   clone `Busy` refusal, unsent and sent clone cancel, disconnect
+   `ConnectionLost` with reconnect `needs_probe` recovery, and defense-in-depth
+   rejection of malformed untrusted replies and events with single-line
+   `error_detail` sanitization.
+
 ## 7. Pass criteria
 
-- `REPO-CLONE-01`, `REPO-CLONE-02`, `REPO-CLONE-03`, and `REPO-CLONE-04` pass
-  with zero warnings.
+- `REPO-CLONE-01`, `REPO-CLONE-02`, `REPO-CLONE-03`, `REPO-CLONE-04`, and
+  `REPO-CLONE-05` pass with zero warnings.
 
 ## 8. Cleanup
 
