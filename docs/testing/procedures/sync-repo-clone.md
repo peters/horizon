@@ -127,10 +127,12 @@ devices or files outside the build directory.
    cargo nextest run --locked -p horizon-core -- sync_repo_clone_client_
    ```
 
-   Result: All five unit tests pass. They prove `(node_id, request_id)` reply
+   Result: All tests that the filter selects pass. The six unit tests of the
+   client state prove `(node_id, request_id)` reply
    matching and unmatched drops, search and probe supersede, timeouts, and
    disconnect handling, bounded newest-wins progress coalescing, single active
-   clone `Busy` refusal, unsent and sent clone cancel, disconnect
+   clone `Busy` refusal, unsent and sent clone cancel, an unsent cancel that is
+   kept across a disconnect, disconnect
    `ConnectionLost` with reconnect `needs_probe` recovery, and defense-in-depth
    rejection of malformed untrusted replies and events with single-line
    `error_detail` sanitization.
@@ -151,10 +153,28 @@ devices or files outside the build directory.
    disconnect `ConnectionLost` with reconnect `needs_probe` recovery against
    the real hub and real home publisher.
 
+### 6.7 REPO-CLONE-07: Picker model checks for a clone on a home
+
+1. Run the unit tests of the picker model:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- repo_clone::tests::flow_remote
+   ```
+
+   Result: All seven tests pass. They prove that the picker model shows at most
+   eight repository rows from a home, cleans each text from the home to one
+   bounded line, and shortens and expands `~` only against the home folder
+   that the home reported. They also prove one status text for each search
+   error, the rule for a pasted repository address, and one text for each
+   destination state, probe error, clone error and refusal, and that a
+   suggestion from the home never replaces a destination that the person
+   edited.
+
 ## 7. Pass criteria
 
 - `REPO-CLONE-01`, `REPO-CLONE-02`, `REPO-CLONE-03`, `REPO-CLONE-04`,
-  `REPO-CLONE-05`, and `REPO-CLONE-06` pass with zero warnings.
+  `REPO-CLONE-05`, `REPO-CLONE-06`, and `REPO-CLONE-07` pass with zero
+  warnings.
 
 ## 8. Cleanup
 

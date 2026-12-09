@@ -467,7 +467,7 @@ fn interact_zoom_suppresses_remote_wheel_and_clips_scrolled_header_hits() {
     let ctx = egui::Context::default();
     ctx.all_styles_mut(|style| style.animation_time = 0.0);
     let desktop = ColorImage::filled([800, 600], egui::Color32::GREEN);
-    let (session, mut receiver) = Session::pending_frame_with_input(&desktop, &desktop, ViewOptions::default());
+    let (session, mut receiver) = Session::pending_frame_with_input(desktop.clone(), desktop, ViewOptions::default());
     let device = fixture_device();
     let mut state = DeviceUiState {
         initialized: true,

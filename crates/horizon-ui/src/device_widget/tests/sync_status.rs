@@ -10,7 +10,10 @@ fn undrawn_status_sync_tracks_connect_and_disconnect_and_detaches_bridge_without
         status: Status::Connecting,
         ..Default::default()
     };
-    state.attach_session(&device, Session::pending_frame(&image, &image, ViewOptions::default()));
+    state.attach_session(
+        &device,
+        Session::pending_frame(image.clone(), image.clone(), ViewOptions::default()),
+    );
     assert!(!state.sync_connected());
     assert!(device.bridge().is_live());
 
@@ -40,7 +43,10 @@ fn undrawn_status_sync_tracks_connect_and_disconnect_and_detaches_bridge_without
 
     // Stopping also clears sync_connected and detaches the bridge.
     state.status = Status::Connecting;
-    state.attach_session(&device, Session::pending_frame(&image, &image, ViewOptions::default()));
+    state.attach_session(
+        &device,
+        Session::pending_frame(image.clone(), image, ViewOptions::default()),
+    );
     assert!(state.sync_session_status());
     assert!(state.sync_connected());
     assert!(device.bridge().is_live());

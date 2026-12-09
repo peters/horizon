@@ -259,15 +259,15 @@ impl Session {
     }
 
     #[cfg(test)]
-    pub(super) fn pending_frame(latest_full: &ColorImage, image: &ColorImage, produced_with: ViewOptions) -> Self {
+    pub(super) fn pending_frame(latest_full: ColorImage, image: ColorImage, produced_with: ViewOptions) -> Self {
         Self::pending_frame_with_input(latest_full, image, produced_with).0
     }
 
     /// A connected-looking session whose queued input the test can read back.
     #[cfg(test)]
     pub(super) fn pending_frame_with_input(
-        latest_full: &ColorImage,
-        image: &ColorImage,
+        latest_full: ColorImage,
+        image: ColorImage,
         produced_with: ViewOptions,
     ) -> (Self, appctl_vnc::SentInput) {
         let (inner, input) = appctl_vnc::Session::fixture(
@@ -445,7 +445,7 @@ mod tests {
     #[test]
     fn input_dispatcher_translates_commands_and_stops_after_session_drop() {
         let img = ColorImage::filled([4, 4], egui::Color32::BLUE);
-        let (session, mut sent) = Session::pending_frame_with_input(&img, &img, ViewOptions::default());
+        let (session, mut sent) = Session::pending_frame_with_input(img.clone(), img, ViewOptions::default());
         let dispatcher = session.input_dispatcher();
 
         assert!(dispatcher(DeviceInputCommand::Pointer {

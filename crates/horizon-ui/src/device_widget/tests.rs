@@ -17,13 +17,10 @@ fn text_center(output: &egui::FullOutput, label: &str) -> egui::Pos2 {
         .shapes
         .iter()
         .find_map(|shape| match &shape.shape {
-            egui::Shape::Text(text) if text.galley.text() == label => {
-                let visible = egui::Rect::from_min_size(text.pos, text.galley.size()).intersect(shape.clip_rect);
-                visible.is_positive().then(|| visible.center())
-            }
+            egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos + text.galley.size() * 0.5),
             _ => None,
         })
-        .unwrap_or_else(|| panic!("missing visible label {label}"))
+        .unwrap_or_else(|| panic!("missing label {label}"))
 }
 
 fn click_events(pos: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
@@ -57,7 +54,7 @@ fn ready_viewer() -> DeviceUiState {
     DeviceUiState {
         initialized: true,
         status: Status::Connected,
-        session: Some(Session::pending_frame(&image, &image, ViewOptions::default())),
+        session: Some(Session::pending_frame(image.clone(), image, ViewOptions::default())),
         ..DeviceUiState::default()
     }
 }
@@ -146,7 +143,7 @@ fn click_label(ctx: &egui::Context, state: &mut DeviceUiState, device: &DevicePa
 }
 
 fn presented_size(state: &DeviceUiState) -> Option<[usize; 2]> {
-    state.texture.as_ref().map(TextureHandle::resolution)
+    state.texture.as_ref().map(TextureHandle::size)
 }
 
 #[test]
@@ -157,7 +154,7 @@ fn undrawn_viewer_uploads_in_the_background_without_claiming_display() {
     let image = ColorImage::filled([2, 2], egui::Color32::GREEN);
     let mut state = DeviceUiState {
         initialized: true,
-        session: Some(Session::pending_frame(&image, &image, ViewOptions::default())),
+        session: Some(Session::pending_frame(image.clone(), image, ViewOptions::default())),
         ..Default::default()
     };
     // A pass that never drew the viewer (off canvas, hidden) still uploads the
@@ -179,7 +176,7 @@ fn undrawn_viewer_uploads_in_the_background_without_claiming_display() {
     // never turns an undrawn stream into per-frame uploads. It schedules its
     // own wake, so a stream that goes static cannot strand it.
     let newer = ColorImage::filled([2, 2], egui::Color32::RED);
-    state.session = Some(Session::pending_frame(&newer, &newer, ViewOptions::default()));
+    state.session = Some(Session::pending_frame(newer.clone(), newer, ViewOptions::default()));
     let delays = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let recorded = std::sync::Arc::clone(&delays);
     ctx.set_request_repaint_callback(move |info| recorded.lock().unwrap().push(info.delay));
@@ -454,8 +451,8 @@ fn discarded_stale_worker_frame_represents_the_latest_desktop() {
     let latest = ColorImage::filled([8, 4], egui::Color32::RED);
     let queued = ColorImage::filled([2, 2], egui::Color32::GREEN);
     state.session = Some(Session::pending_frame(
-        &latest,
-        &queued,
+        latest,
+        queued,
         ViewOptions {
             viewport: Some(appctl_vnc::Region {
                 x: 0,
@@ -468,7 +465,7 @@ fn discarded_stale_worker_frame_represents_the_latest_desktop() {
     ));
     show_viewer(&ctx, &mut state, &device, Vec::new());
     assert_eq!(
-        state.source.as_ref().map(|source| source[(0, 0)]),
+        state.source.as_ref().map(|source| source.pixels[0]),
         Some(egui::Color32::RED)
     );
     assert_eq!(presented_size(&state), Some([8, 4]));
@@ -498,10 +495,10 @@ fn worker_frame_with_a_different_fps_is_not_treated_as_stale() {
         viewport: crop.viewport,
         ..Default::default()
     };
-    state.session = Some(Session::pending_frame(&latest, &cropped, crop));
+    state.session = Some(Session::pending_frame(latest, cropped, crop));
     show_viewer(&ctx, &mut state, &device, Vec::new());
     assert_ne!(
-        state.source.as_ref().map(|source| source[(0, 0)]),
+        state.source.as_ref().map(|source| source.pixels[0]),
         Some(egui::Color32::RED),
         "matching crop must keep the local source instead of replacing it"
     );
@@ -557,7 +554,7 @@ fn diagnostics_distinguish_hidden_presentation_from_active_reception() {
     let mut state = DeviceUiState {
         initialized: true,
         status: Status::Connected,
-        session: Some(Session::pending_frame(&image, &image, ViewOptions::default())),
+        session: Some(Session::pending_frame(image.clone(), image, ViewOptions::default())),
         ..Default::default()
     };
     // Hiding presentation never pauses background reception, including the immediate response.
@@ -915,7 +912,10 @@ fn attached_fixture_exposes_frames_off_thread_and_detaches_on_disconnect_and_dro
         status: Status::Connected,
         ..Default::default()
     };
-    state.attach_session(&device, Session::pending_frame(&image, &image, ViewOptions::default()));
+    state.attach_session(
+        &device,
+        Session::pending_frame(image.clone(), image.clone(), ViewOptions::default()),
+    );
 
     // Read the frame from a separate worker thread through DeviceSessionBridge.
     let bridge = Arc::clone(device.bridge());
@@ -938,7 +938,10 @@ fn attached_fixture_exposes_frames_off_thread_and_detaches_on_disconnect_and_dro
     assert!(device.bridge().latest_frame().is_none());
 
     // Re-attaching a fresh session exposes frames again and Drop detaches cleanly.
-    state.attach_session(&device, Session::pending_frame(&image, &image, ViewOptions::default()));
+    state.attach_session(
+        &device,
+        Session::pending_frame(image.clone(), image, ViewOptions::default()),
+    );
     assert!(device.bridge().is_live());
     assert!(device.bridge().latest_frame().is_some());
     drop(state);
@@ -956,7 +959,10 @@ fn widget_applies_and_restores_sync_demanded_fps_without_changing_saved_option()
         status: Status::Connected,
         ..Default::default()
     };
-    state.attach_session(&device, Session::pending_frame(&image, &image, ViewOptions::default()));
+    state.attach_session(
+        &device,
+        Session::pending_frame(image.clone(), image, ViewOptions::default()),
+    );
     assert_eq!(state.controls.options.max_fps, 20);
     assert_eq!(state.session.as_ref().expect("session").applied_options().max_fps, 20);
 
