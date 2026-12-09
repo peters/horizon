@@ -127,6 +127,11 @@ panel.
 
    Result: The `Claude` panel row changes to **Idle**, not **Background**.
 
+   NOTE: Claude Code reports an idle teammate and a working teammate in the
+   same way. Thus a teammate that still works after the turn of the lead ends
+   also shows **Done** or **Idle**, until it answers and the lead starts a new
+   turn. This is the expected limit.
+
 5. Send `UserPromptSubmit` and then `StopFailure` on the `Claude` panel while
    `Beta` holds focus.
 
@@ -298,7 +303,7 @@ panel.
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
   preserves open questions across focus changes.
 - 6.2 shows `Background` when background tasks remain, and shows `Done` or
-  `Idle` when only an idle teammate remains. It clears failed `Needs you` states
+  `Idle` when only a teammate remains (idle or working, see the note in 6.2). It clears failed `Needs you` states
   when the operator looks at the panel.
 - 6.3 derives `Working`, `Needs you`, and `Done` from `Codex` state titles
   without label jitter.

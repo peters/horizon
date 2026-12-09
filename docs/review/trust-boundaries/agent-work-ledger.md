@@ -109,7 +109,10 @@ untrusted input.
   replies, or tool arguments. For a `background_tasks` list, Horizon reads only
   `type` and `status` and stores only the count. The count includes only
   entries whose `type` is not `teammate` and whose `status` is absent or
-  `running`. `SessionFactsCache` on `AttentionWorker` also
+  `running`. Claude Code reports an idle teammate and a working teammate with
+  the same `status`, so Horizon leaves out every teammate. Limit: when a
+  teammate still works after the turn of the lead ends, the panel shows `Done`
+  or `Idle` until the teammate answers and the lead starts a new turn. `SessionFactsCache` on `AttentionWorker` also
   reads an in-memory `AgentBrief` (`goal`, `now`, `result`) from the `.jsonl`
   transcript of a Claude Code, Codex, or Pi session and never writes that brief
   to `WorkStore` or any new file on disk. The head read for `goal` stops at 64

@@ -20,7 +20,7 @@ pub struct HookEvent {
     #[serde(default, deserialize_with = "optional")]
     pub tool_use_id: Option<String>,
     /// The background work that the agent still runs when its turn ends. The
-    /// count leaves out idle teammate agents and tasks that are not running; an
+    /// count leaves out every teammate agent and tasks that are not running; an
     /// adapter that cannot count it sends nothing.
     #[serde(default, deserialize_with = "background_count")]
     pub background_tasks: Option<u32>,
@@ -52,7 +52,12 @@ fn optional_pull_request<'de, D: Deserializer<'de>>(deserializer: D) -> Result<O
 }
 
 /// The background work of a stopped turn: a count, or a list of tasks whose
-/// running, non-teammate entries are counted.
+/// running, non-teammate entries are counted. Claude Code reports a teammate
+/// that waits for messages and a teammate that works with the same
+/// `status: "running"`, so every teammate is left out: an idle teammate would
+/// otherwise keep the panel in `Background` for the life of the session. A
+/// teammate that still works after the turn of the lead ends shows no
+/// background work until it answers and the lead starts a new turn.
 fn background_count<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u32>, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
     let count = match value {
@@ -114,7 +119,7 @@ pub struct TurnLedger {
     pub generation: u64,
     /// The background work that the agent reported when its turn ended, so a
     /// panel whose agent still works in the background stays marked. The count
-    /// leaves out idle teammate agents and tasks that are not running.
+    /// leaves out every teammate agent and tasks that are not running.
     #[serde(default)]
     pub background_tasks: u32,
     /// Why the turn is currently in [`TurnState::Blocked`], when reported by a
