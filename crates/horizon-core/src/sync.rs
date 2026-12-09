@@ -10,6 +10,7 @@ mod device;
 pub mod device_video;
 mod discover;
 mod folder_list;
+mod folder_list_client;
 mod frame_jpeg;
 mod frame_pacing;
 mod home;
@@ -74,6 +75,10 @@ pub use self::discover::{
     probe_home_endpoint, probe_peers,
 };
 pub use self::folder_list::{DEFAULT_FOLDER_LIST_NODE_TIMEOUT, list_home_folder};
+pub use self::folder_list_client::{
+    DEFAULT_FOLDER_LIST_CLIENT_TIMEOUT, FolderListError, FolderListHandle, FolderListWake, FolderListing,
+    FolderListingEntry, MAX_INFLIGHT_FOLDER_LIST_REQUESTS,
+};
 pub use self::home::{
     DEFAULT_HUB_PORT, DEFAULT_NETWORK_PROXY_PORT, DEFAULT_PAIRING_TTL_MS, HALF_CLOSE_IDLE_TIMEOUT, HOME_DB_FILENAME,
     HOME_LOCAL_DEVICE_ID, HOME_LOCAL_TOKEN_FILENAME, HomePairedDevice, HomePairingCode, HomeTailnetDiscovery,
