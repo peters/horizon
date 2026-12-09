@@ -3,7 +3,9 @@ use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 use crate::agent_model::{is_valid_agent_effort, is_valid_agent_model_id, sanitize_agent_model_catalogs};
-use crate::board_action_rules::{clamp_machine_timestamp_ms, current_unix_ms, sanitize_board_action, sanitize_machines};
+use crate::board_action_rules::{
+    clamp_machine_timestamp_ms, current_unix_ms, sanitize_board_action, sanitize_machines,
+};
 use crate::brief::sanitize_brief_field;
 use crate::browser::{
     sanitize_browser_action, sanitize_browser_frame, sanitize_browser_frame_ack, sanitize_browser_panel_meta,

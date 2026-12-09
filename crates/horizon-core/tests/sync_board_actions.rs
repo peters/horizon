@@ -245,8 +245,12 @@ fn publisher_republishes_panel_last_activity_when_changed_and_clamps_future_valu
 
     // A change of only the activity time reaches each subscriber.
     publisher.set_catalog(make_catalog(second_activity, 0));
-    wait_until(Duration::from_secs(4), || times(&sub_full) == Some((second_activity, 0)));
-    wait_until(Duration::from_secs(4), || times(&sub_view) == Some((second_activity, 0)));
+    wait_until(Duration::from_secs(4), || {
+        times(&sub_full) == Some((second_activity, 0))
+    });
+    wait_until(Duration::from_secs(4), || {
+        times(&sub_view) == Some((second_activity, 0))
+    });
     shutdown_cluster(publisher, sub_full, sub_view);
 }
 

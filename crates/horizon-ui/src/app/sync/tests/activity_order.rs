@@ -4,6 +4,7 @@ use horizon_core::browser::BrowserPanelState;
 use horizon_core::sync::{SyncBoardSummary, SyncPanelKind};
 use horizon_core::{Panel, PanelContent, PanelId, PanelKind, WorkspaceActivityGroup};
 
+use super::super::board_mode::BoardViewMode;
 use super::{attach_stub_subscriber, mk_node, mk_panel, mk_ws, test_app};
 use crate::app::HorizonApp;
 
@@ -83,7 +84,10 @@ fn away_device(
         agent_models: Vec::new(),
     };
     let wake = app.output_wake.clone();
-    assert!(app.sync.reconcile(&app.template_config, &summary, &mut app.board, &wake));
+    assert!(
+        app.sync
+            .reconcile(&app.template_config, &summary, &mut app.board, &wake)
+    );
 
     for (remote_id, launched_at_millis) in ["agent-1", "agent-2"].into_iter().zip(local_launch) {
         let pid = app
@@ -96,6 +100,7 @@ fn away_device(
     }
 
     let ctx = egui::Context::default();
+    app.switch_board_view_mode(&ctx, BoardViewMode::RemoteNode("studio".into()));
     app.refresh_sidebar_rows(Instant::now());
     app.refresh_workspace_order_at(&ctx, NOW);
     let order = app
@@ -120,7 +125,10 @@ fn away_devices_order_mirror_workspaces_by_home_activity_not_local_start_time() 
 
     assert_eq!(laptop_order.len(), 2);
     assert_eq!(laptop_order, desktop_order, "each away device shows the same order");
-    assert!(laptop_order[0].contains("Beta"), "newest home activity first: {laptop_order:?}");
+    assert!(
+        laptop_order[0].contains("Beta"),
+        "newest home activity first: {laptop_order:?}"
+    );
     for app in [&laptop, &desktop] {
         let groups: Vec<_> = app.sidebar_chrome.order.groups().iter().map(|b| b.group).collect();
         assert_eq!(
