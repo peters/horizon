@@ -131,10 +131,16 @@ that names the design.
   `tests/fixtures/documents/`, and every property, limit, delta, and timing
   check passes for every reader family.
 - **CV-19** In the checkout, run
-  `cargo nextest run -p horizon-core -- panel::conversation`. Result:
-  the run passes. All 107 fixtures match through real 200 by 50 and 60 by 50
-  terminals, soft-wrapped rows join into logical lines with `base_line` and
-  block IDs stable across 5,000 lines, partial wrapped-line eviction, and the
+  `cargo nextest run -p horizon-core -- panel::conversation` and
+  `cargo nextest run -p horizon-conversation --test narrow_wrap`. Result:
+  both runs pass. Recorded fixtures match through real 200 by 50, 120 by 40,
+  80 by 40, 60 by 40, and 40 by 40 terminals, soft-wrapped rows join into
+  logical lines with `base_line` and block IDs stable across 5,000 lines,
+  TUI-wrapped continuation rows for Codex and Claude Code (start-screen tips
+  and notices, tool rows, collapsed tool summaries, status lines, footers,
+  permission cards, overlays, and dividers) stay intact at 40, 60, 80, and
+  120 columns without leaking pre-marker code blocks or prose, partial
+  wrapped-line eviction and the
   full scroll-tracker transition table (row growth with less, equal, or more
   history than the growth; row shrink with the cursor at the top, middle, or
   bottom; column and simultaneous row-and-column resizes; history-limit

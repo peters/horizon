@@ -72,7 +72,14 @@ pub(crate) fn drop_agent_tail(terminal_slice: &[TerminalLine], plain_slice: &[St
                 .rev()
                 .find(|&j| !plain_slice[j].is_empty())
                 .is_some_and(|j| is_composer_rule(&plain_slice[j], kind) || is_agent_empty_prompt(&plain_slice[j]));
-        if !(is_composer_rule(p, kind) || empty_prompt || is_agent_footer_hint(p, kind) || is_dim || is_post) {
+        let is_wrapped_footer = kind == AgentKind::Codex && is_codex_wrapped_footer_continuation(plain_slice, idx);
+        if !(is_composer_rule(p, kind)
+            || empty_prompt
+            || is_agent_footer_hint(p, kind)
+            || is_wrapped_footer
+            || is_dim
+            || is_post)
+        {
             break;
         }
         cut = idx;
@@ -266,4 +273,32 @@ pub(crate) fn is_agent_footer_hint(plain: &str, kind: AgentKind) -> bool {
         return true;
     }
     matches!(kind, AgentKind::Codex | AgentKind::Grok) && (t.contains(" · /") || t.contains(" · ~/"))
+}
+
+fn is_codex_wrapped_footer_continuation(plain_slice: &[String], idx: usize) -> bool {
+    if !plain_slice[idx].starts_with("  ") {
+        return false;
+    }
+    let min_start = idx.saturating_sub(8);
+    let mut start = idx;
+    while start > min_start && plain_slice[start - 1].starts_with("  ") {
+        start -= 1;
+    }
+    let max_end = plain_slice.len().min(start + 9);
+    let mut end = idx + 1;
+    while end < max_end && plain_slice[end].starts_with("  ") {
+        end += 1;
+    }
+    if end - start < 2 {
+        return false;
+    }
+    if (start..end).any(|j| j != idx && is_agent_footer_hint(&plain_slice[j], AgentKind::Codex)) {
+        return true;
+    }
+    let joined: String = plain_slice[start..end]
+        .iter()
+        .map(|s| trim_spaces(s))
+        .collect::<Vec<_>>()
+        .join(" ");
+    is_agent_footer_hint(&joined, AgentKind::Codex)
 }

@@ -503,3 +503,75 @@ fn property_document_identical_across_scrollback_screen_splits_and_resize_sequen
         }
     }
 }
+
+#[test]
+fn real_codex_and_claude_recordings_wrapline_join_at_40_60_80_120_cols() {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use alacritty_terminal::term::{self, Term};
+    use alacritty_terminal::vte::ansi;
+    use horizon_conversation::{AgentKind, document};
+
+    let fixtures_dir =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../horizon-conversation/tests/fixtures/terminal");
+    let fixtures = [
+        (AgentKind::Codex, "codex-picture-ran-session.txt"),
+        (AgentKind::Codex, "codex-perm-command-reason.txt"),
+        (AgentKind::Claude, "claude-notices-and-tools.txt"),
+        (AgentKind::Claude, "claude-webfetch-perm.txt"),
+    ];
+
+    for (kind, file) in fixtures {
+        let fixture_path = fixtures_dir.join(file);
+        let raw_text = fs::read_to_string(&fixture_path)
+            .unwrap_or_else(|err| panic!("failed to read {}: {err}", fixture_path.display()));
+        let unescaped = raw_text.replace("\\x1b", "\x1b").replace("\\x20", " ");
+        let raw_lines: Vec<&str> = unescaped.split('\n').collect();
+
+        let mut bytes = Vec::new();
+        for (idx, line) in raw_lines.iter().enumerate() {
+            if idx > 0 {
+                bytes.extend_from_slice(b"\x1b[0m\x1b]8;;\x1b\\\r\n");
+            }
+            bytes.extend_from_slice(line.as_bytes());
+        }
+
+        let replay_at = |rows: usize, cols: usize| {
+            let mut term = Term::new(
+                term::Config {
+                    scrolling_history: 4_096,
+                    ..term::Config::default()
+                },
+                &SimpleDims { rows, cols },
+                alacritty_terminal::event::VoidListener,
+            );
+            let mut parser = ansi::Processor::<ansi::StdSyncHandler>::default();
+            parser.advance(&mut term, &bytes);
+            let mut tracker = ConversationScrollTracker::default();
+            let lines = extract_grid_snapshot_from_term(&term, &mut tracker).into_terminal_lines();
+            let doc = document::build(kind, &lines, None);
+            (term, tracker, doc)
+        };
+
+        let (mut term, mut tracker, ref_doc) = replay_at(40, 120);
+        assert!(ref_doc.has_conversation_form, "{file}: expected conversation form");
+
+        // Fresh replay at narrow widths (40, 60, 80, 120 cols) using grid WRAPLINE joining.
+        for cols in [40usize, 60, 80, 120] {
+            let (_, _, narrow_doc) = replay_at(40, cols);
+            assert_eq!(
+                narrow_doc, ref_doc,
+                "{file}: fresh WRAPLINE replay diverged at cols={cols}"
+            );
+        }
+
+        // Live column shrink from 120 -> 80 -> 60 -> 40 cols on one terminal.
+        for cols in [80usize, 60, 40] {
+            term.resize(SimpleDims { rows: 40, cols });
+            let lines = extract_grid_snapshot_from_term(&term, &mut tracker).into_terminal_lines();
+            let doc = document::build(kind, &lines, None);
+            assert_eq!(doc, ref_doc, "{file}: live column shrink diverged at cols={cols}");
+        }
+    }
+}

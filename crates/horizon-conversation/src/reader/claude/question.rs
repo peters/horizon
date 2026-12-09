@@ -2,7 +2,7 @@
 
 use super::is_result_hook;
 use crate::reader::common::{STATUS_GLYPHS, is_border, trim_spaces};
-use crate::reader::input::{CellAttributes, ReaderLimits, TerminalLine, clamp_utf8, push_bounded};
+use crate::reader::input::{CellAttributes, ReaderLimits, StyleRun, TerminalLine, clamp_utf8, push_bounded};
 use crate::reader::raw::{
     RawQuestionForm, RawQuestionOption, RawQuestionReview, RawQuestionState, RawQuestionTab, RawReviewAnswer,
 };
@@ -27,8 +27,8 @@ pub(crate) fn extract_trailing_question(
     lines: &[String],
 ) -> Option<(usize, RawQuestionState)> {
     let last_idx = lines.iter().rposition(|l| !l.is_empty() && !is_border(l))?;
-    let lower_last = lines[last_idx].to_lowercase();
-    if lower_last.contains("? for shortcuts") {
+    let (footer_start, lower_footer) = question_footer_span(lines, last_idx);
+    if lower_footer.contains("? for shortcuts") {
         return None;
     }
 
@@ -38,15 +38,16 @@ pub(crate) fn extract_trailing_question(
     }
     let tail = &lines[tail_start..=last_idx];
     let terminal_tail = &terminal_slice[tail_start..=last_idx];
+    let footer_start_in_tail = footer_start.saturating_sub(tail_start);
 
     let first_box = tail.iter().position(|l| is_box_lead(l));
     let first_opt = tail.iter().position(|l| parse_option(l).is_some());
     let opts: Vec<ParsedOption> = tail.iter().filter_map(|l| parse_option(l)).collect();
-    let has_footer = lower_last.contains("esc to cancel")
-        || (lower_last.contains("to select")
-            && (lower_last.contains("to navigate") || lower_last.contains("to confirm")));
-    let has_arrow_tab_switch = lower_last.contains("←/→ to switch");
-    let has_tab_switch_footer = has_arrow_tab_switch || lower_last.contains("tab to switch");
+    let has_footer = lower_footer.contains("esc to cancel")
+        || (lower_footer.contains("to select")
+            && (lower_footer.contains("to navigate") || lower_footer.contains("to confirm")));
+    let has_arrow_tab_switch = lower_footer.contains("←/→ to switch");
+    let has_tab_switch_footer = has_arrow_tab_switch || lower_footer.contains("tab to switch");
     let unclosed_box = first_box.is_some_and(|i| {
         let lead = trim_spaces(&tail[i]).chars().next().unwrap_or(' ');
         matches!(lead, '┌' | '╭')
@@ -56,8 +57,17 @@ pub(crate) fn extract_trailing_question(
     });
     let has_other = opts.iter().any(|o| is_other_option_label(&o.label));
     let review = if opts.len() == 2 && opts[0].label == "Submit answers" && opts[1].label == "Cancel" {
-        tail.iter().rposition(|l| {
-            trim_spaces(l) == "Review your answers" || (has_tab_switch_footer && is_answered_ask_header(l))
+        (0..tail.len()).rev().find_map(|i| {
+            if trim_spaces(&tail[i]) == "Review your answers" {
+                Some((i, 1))
+            } else if has_tab_switch_footer
+                && let Some((tabs, _, span)) = parse_ask_tabs_block(&tail[i..], &terminal_tail[i..], false)
+                && tabs.iter().all(|tab| tab.is_answered)
+            {
+                Some((i, span))
+            } else {
+                None
+            }
         })
     } else {
         None
@@ -70,13 +80,27 @@ pub(crate) fn extract_trailing_question(
         return None;
     }
 
-    let start = question_start_in_tail(tail, first_box, first_opt, review, has_tab_switch_footer);
-    if let (Some(rev_idx), Some(first_o)) = (review, first_opt)
-        && rev_idx < first_o
+    let start = question_start_in_tail(
+        tail,
+        first_box,
+        first_opt,
+        review.map(|(idx, _)| idx),
+        has_tab_switch_footer,
+    );
+    if let (Some((rev_idx, rev_span)), Some(first_o)) = (review, first_opt)
+        && rev_idx + rev_span <= first_o
     {
         return Some((
             tail_start + start,
-            build_review_state(terminal_tail, tail, start, rev_idx, first_o, opts, has_arrow_tab_switch),
+            build_review_state(
+                terminal_tail,
+                tail,
+                start,
+                rev_idx..(rev_idx + rev_span),
+                first_o,
+                opts,
+                has_arrow_tab_switch,
+            ),
         ));
     }
 
@@ -84,6 +108,7 @@ pub(crate) fn extract_trailing_question(
         && let Some(form) = parse_strict(
             &terminal_tail[start..],
             &tail[start..],
+            footer_start_in_tail.saturating_sub(start),
             has_tab_switch_footer,
             has_arrow_tab_switch,
         )
@@ -103,6 +128,47 @@ pub(crate) fn extract_trailing_question(
     }
     raw.truncate(ReaderLimits::MAX_RESULT_LINES);
     Some((tail_start + start, RawQuestionState::Fallback { raw_lines: raw }))
+}
+
+fn is_question_footer_fragment(line: &str) -> bool {
+    let lower = line.to_lowercase();
+    lower.contains("to navigate")
+        || lower.contains("to switch")
+        || lower.contains("to select")
+        || lower.contains("to confirm")
+        || lower.contains("esc to")
+        || lower.contains('·')
+        || lower.contains("↑/↓")
+        || lower.contains("←/→")
+        || lower.contains("? for")
+        || lower.contains("for shortcuts")
+}
+
+/// Collect a trailing key-hint footer that may wrap across up to 4 contiguous
+/// non-empty, non-border lines at narrow widths.
+fn question_footer_span(lines: &[String], last_idx: usize) -> (usize, String) {
+    let min_start = last_idx.saturating_sub(3);
+    let mut start = last_idx;
+    while start > min_start {
+        let prev = start - 1;
+        let line = &lines[prev];
+        if line.is_empty()
+            || is_border(line)
+            || parse_option(line).is_some()
+            || is_box_lead(line)
+            || !is_question_footer_fragment(line)
+        {
+            break;
+        }
+        start = prev;
+    }
+    let joined = lines[start..=last_idx]
+        .iter()
+        .map(|l| trim_spaces(l))
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    (start, joined)
 }
 
 fn question_tail_start(lines: &[String], last_idx: usize) -> usize {
@@ -130,23 +196,39 @@ fn question_start_in_tail(
     review: Option<usize>,
     has_tab_switch_footer: bool,
 ) -> usize {
+    let header_limit = first_opt.unwrap_or(tail.len()).max(review.unwrap_or(0)).min(tail.len());
+    let mut is_header = vec![false; header_limit];
+    let mut idx = 0;
+    while idx < header_limit {
+        if is_question_header_line(&tail[idx], has_tab_switch_footer) {
+            is_header[idx] = true;
+            idx += 1;
+        } else if has_tab_switch_footer
+            && let Some((_, _, span)) = parse_ask_tabs_block(&tail[idx..header_limit], &[], false)
+        {
+            for flag in &mut is_header[idx..idx + span] {
+                *flag = true;
+            }
+            idx += span;
+        } else {
+            idx += 1;
+        }
+    }
+    let is_hdr = |i: usize| is_header.get(i).copied().unwrap_or(false);
+
     let question_idx = first_opt.map(|o| {
         let last_non_empty = (0..o).rev().find(|&i| !tail[i].is_empty());
         last_non_empty.map_or(o, |e| {
             let mut cur = e;
             while cur > 0 {
                 let prev = cur - 1;
-                if !tail[prev].is_empty()
-                    && !is_question_header_line(&tail[prev], has_tab_switch_footer)
-                    && !is_border(&tail[prev])
-                {
+                if !tail[prev].is_empty() && !is_hdr(prev) && !is_border(&tail[prev]) {
                     cur = prev;
                 } else {
                     break;
                 }
             }
-            if !tail[e].is_empty() && !is_question_header_line(&tail[e], has_tab_switch_footer) && !is_border(&tail[e])
-            {
+            if !tail[e].is_empty() && !is_hdr(e) && !is_border(&tail[e]) {
                 cur
             } else {
                 o
@@ -159,7 +241,7 @@ fn question_start_in_tail(
         .find_map(|i| {
             if is_border(&tail[i]) {
                 Some(i)
-            } else if !tail[i].is_empty() && !is_question_header_line(&tail[i], has_tab_switch_footer) {
+            } else if !tail[i].is_empty() && !is_hdr(i) {
                 Some(i + 1)
             } else {
                 None
@@ -176,13 +258,14 @@ fn build_review_state(
     terminal_tail: &[TerminalLine],
     tail: &[String],
     start: usize,
-    rev_idx: usize,
+    rev_range: std::ops::Range<usize>,
     first_o: usize,
     opts: Vec<ParsedOption>,
     has_arrow_tab_switch: bool,
 ) -> RawQuestionState {
+    let body_start = rev_range.end;
     let mut summary = String::new();
-    for line in &tail[(rev_idx + 1)..first_o] {
+    for line in &tail[body_start..first_o] {
         let mut part = trim_spaces(line);
         if let Some(after) = part.strip_prefix('│') {
             part = trim_spaces(after.strip_suffix('│').unwrap_or(after));
@@ -208,18 +291,22 @@ fn build_review_state(
             is_checked: false,
         })
         .collect();
-    let (ask_tabs, active_tab) =
-        parse_ask_tabs_with_active(&tail[rev_idx], terminal_tail.get(rev_idx), has_arrow_tab_switch).map_or_else(
-            || (Vec::new(), None),
-            |(tabs, active)| {
-                let review_active = active.filter(|&idx| idx == tabs.len());
-                (tabs, review_active)
-            },
-        );
+    let (ask_tabs, active_tab) = parse_ask_tabs_block(
+        &tail[rev_range.clone()],
+        &terminal_tail[rev_range],
+        has_arrow_tab_switch,
+    )
+    .map_or_else(
+        || (Vec::new(), None),
+        |(tabs, active, _)| {
+            let review_active = active.filter(|&idx| idx == tabs.len());
+            (tabs, review_active)
+        },
+    );
     let confirmed = if ask_tabs.is_empty() {
         read_question_review(&tail[start..])
     } else {
-        read_ask_question_review(&tail[(rev_idx + 1)..first_o], &ask_tabs)
+        read_ask_question_review(&tail[body_start..first_o], &ask_tabs)
     };
     RawQuestionState::Parsed(RawQuestionForm {
         tabs: ask_tabs,
@@ -264,14 +351,18 @@ fn parse_strict_header(
     let ask_tabs = first_line
         .filter(|_| has_tab_switch_footer)
         .filter(|line| parse_tabs(line).is_none())
-        .and_then(|line| parse_ask_tabs_with_active(line, terminal_slice.get(first_idx), has_arrow_tab_switch));
+        .and_then(|_| parse_ask_tabs_block(&slice[first_idx..], &terminal_slice[first_idx..], has_arrow_tab_switch));
     let is_ask_tab_bar = ask_tabs.is_some();
-    let (tabs, active_tab) = match ask_tabs {
-        Some((tabs, active)) => {
+    let (tabs, active_tab, header_span) = match ask_tabs {
+        Some((tabs, active, span)) => {
             let valid_active = active.filter(|&idx| idx < tabs.len());
-            (tabs, valid_active)
+            (tabs, valid_active, span)
         }
-        None => (first_line.and_then(|line| parse_tabs(line)).unwrap_or_default(), None),
+        None => (
+            first_line.and_then(|line| parse_tabs(line)).unwrap_or_default(),
+            None,
+            1,
+        ),
     };
     let has_single_header = tabs.is_empty()
         && slice
@@ -280,9 +371,10 @@ fn parse_strict_header(
     let box_start = if tabs.is_empty() && !has_single_header {
         first_idx
     } else {
+        let after_header = first_idx + header_span;
         slice
-            .get(first_idx + 1..)
-            .and_then(|rest| rest.iter().position(|l| !l.is_empty()).map(|rel| first_idx + 1 + rel))
+            .get(after_header..)
+            .and_then(|rest| rest.iter().position(|l| !l.is_empty()).map(|rel| after_header + rel))
             .unwrap_or(slice.len())
     };
     StrictHeader {
@@ -296,6 +388,7 @@ fn parse_strict_header(
 fn parse_strict(
     terminal_slice: &[TerminalLine],
     slice: &[String],
+    footer_idx: usize,
     has_tab_switch_footer: bool,
     has_arrow_tab_switch: bool,
 ) -> Option<RawQuestionForm> {
@@ -306,8 +399,7 @@ fn parse_strict(
         box_start,
     } = parse_strict_header(terminal_slice, slice, has_tab_switch_footer, has_arrow_tab_switch);
     let (question_text, box_next) = parse_box(slice, box_start)?;
-    let footer_idx = slice.iter().rposition(|l| !l.is_empty())?;
-    if footer_idx <= box_next {
+    if footer_idx <= box_next || footer_idx >= slice.len() {
         return None;
     }
 
@@ -527,9 +619,92 @@ fn parse_ask_tabs(line: &str) -> Option<Vec<RawQuestionTab>> {
     parse_ask_tabs_with_active(line, None, false).map(|(tabs, _)| tabs)
 }
 
+fn parse_ask_tabs_block(
+    lines: &[String],
+    terminal_lines: &[TerminalLine],
+    has_arrow_tab_switch: bool,
+) -> Option<(Vec<RawQuestionTab>, Option<usize>, usize)> {
+    let first = lines.first()?;
+    if !trim_spaces(first).starts_with("Ask  ") {
+        return None;
+    }
+    let first_runs = terminal_lines.first().map(|t| t.runs.as_slice());
+    if let Some((tabs, active)) = parse_ask_tabs_with_active(first, first_runs, has_arrow_tab_switch) {
+        return Some((tabs, active, 1));
+    }
+    let max_span = lines.len().min(3);
+    for span in 2..=max_span {
+        let cont = &lines[span - 1];
+        if cont.is_empty() || is_border(cont) || parse_option(cont).is_some() || is_box_lead(cont) {
+            break;
+        }
+        let (joined, runs) = join_wrapped_ask_header(&lines[..span], terminal_lines);
+        if let Some((tabs, active)) = parse_ask_tabs_with_active(&joined, runs.as_deref(), has_arrow_tab_switch) {
+            return Some((tabs, active, span));
+        }
+    }
+    None
+}
+
+fn join_wrapped_ask_header(lines: &[String], terminal_lines: &[TerminalLine]) -> (String, Option<Vec<StyleRun>>) {
+    let mut text = lines[0].trim_end_matches(' ').to_owned();
+    let has_term = terminal_lines.len() >= lines.len();
+    let mut runs = if has_term {
+        let limit = text.len();
+        terminal_lines[0]
+            .runs
+            .iter()
+            .filter_map(|run| {
+                let start = run.start.min(limit);
+                let end = run.end.min(limit);
+                (start < end).then(|| StyleRun {
+                    start,
+                    end,
+                    fg: run.fg,
+                    bg: run.bg,
+                    attributes: run.attributes,
+                    link_uri: run.link_uri.clone(),
+                })
+            })
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+
+    for (idx, line) in lines.iter().enumerate().skip(1) {
+        let trimmed_start = line.trim_start_matches(' ');
+        let lead = line.len() - trimmed_start.len();
+        let pad_spaces = 2usize.saturating_sub(lead);
+        for _ in 0..pad_spaces {
+            text.push(' ');
+        }
+        let offset = text.len();
+        text.push_str(line);
+        if has_term {
+            let limit = line.len();
+            for run in &terminal_lines[idx].runs {
+                let start = run.start.min(limit);
+                let end = run.end.min(limit);
+                if start < end {
+                    runs.push(StyleRun {
+                        start: offset + start,
+                        end: offset + end,
+                        fg: run.fg,
+                        bg: run.bg,
+                        attributes: run.attributes,
+                        link_uri: run.link_uri.clone(),
+                    });
+                }
+            }
+        }
+    }
+
+    (text, has_term.then_some(runs))
+}
+
 fn parse_ask_tabs_with_active(
     line: &str,
-    terminal_line: Option<&TerminalLine>,
+    runs: Option<&[StyleRun]>,
     has_arrow_tab_switch: bool,
 ) -> Option<(Vec<RawQuestionTab>, Option<usize>)> {
     let trimmed_start = line.trim_start_matches(' ');
@@ -565,16 +740,16 @@ fn parse_ask_tabs_with_active(
         ranges.push((mid_offset + rel_start, mid_offset + rel_end));
     }
 
-    let active_tab = if has_arrow_tab_switch && let Some(term_line) = terminal_line {
+    let active_tab = if has_arrow_tab_switch && let Some(line_runs) = runs {
         let mut active: Option<usize> = None;
         let mut active_count = 0usize;
         for (idx, &(start, end)) in ranges.iter().enumerate() {
-            if span_has_inverse(term_line, start, end) {
+            if span_has_inverse(line_runs, line.len(), start, end) {
                 active = Some(idx);
                 active_count += 1;
             }
         }
-        if span_has_inverse(term_line, submit_start, submit_end) {
+        if span_has_inverse(line_runs, line.len(), submit_start, submit_end) {
             active = Some(tabs.len());
             active_count += 1;
         }
@@ -586,12 +761,12 @@ fn parse_ask_tabs_with_active(
     Some((tabs, active_tab))
 }
 
-fn span_has_inverse(term_line: &TerminalLine, start: usize, end: usize) -> bool {
-    if start >= end || end > term_line.text.len() {
+fn span_has_inverse(runs: &[StyleRun], text_len: usize, start: usize, end: usize) -> bool {
+    if start >= end || end > text_len {
         return false;
     }
     let mut saw_run = false;
-    for run in &term_line.runs {
+    for run in runs {
         if run.end <= start || run.start >= end {
             continue;
         }
@@ -601,10 +776,6 @@ fn span_has_inverse(term_line: &TerminalLine, start: usize, end: usize) -> bool 
         }
     }
     saw_run
-}
-
-fn is_answered_ask_header(line: &str) -> bool {
-    parse_ask_tabs(line).is_some_and(|tabs| tabs.iter().all(|tab| tab.is_answered))
 }
 
 fn split_multi_space_tabs_with_ranges(text: &str) -> Vec<(&str, usize, usize)> {
@@ -819,7 +990,7 @@ mod tests {
             "  ❯ 1. Option 1".to_owned(),
         ];
         let terminal_tail: Vec<TerminalLine> = tail.iter().map(|l| TerminalLine::from_raw(l)).collect();
-        let state = build_review_state(&terminal_tail, &tail, 0, 0, 2, opts, false);
+        let state = build_review_state(&terminal_tail, &tail, 0, 0..1, 2, opts, false);
         let RawQuestionState::Parsed(form) = state else {
             panic!("expected parsed review state");
         };

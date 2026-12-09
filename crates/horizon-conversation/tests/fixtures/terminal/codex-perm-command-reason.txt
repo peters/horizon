@@ -1,0 +1,78 @@
+
+\x1b[2m╭───────────────────────────────────────────────────────────────╮\x1b[0m
+\x1b[2m│ \x1b[0;1m\x1b[38;2;99;168;248m✨ Update available!\x1b[0m \x1b[1m0.174.0 -> 0.175.0\x1b[0;2m                       │\x1b[0m
+\x1b[2m│ \x1b[0mSee \x1b[4m\x1b[38;2;99;168;248m\x1b]8;;https://github.com/openai/codex\x1b\https://github.com/openai/codex\x1b[0m\x1b]8;;\x1b\ for installation options.\x1b[2m │\x1b[0m
+\x1b[2m│                                                               │\x1b[0m
+\x1b[2m│ \x1b[0mSee full release notes:\x1b[2m                                       │\x1b[0m
+\x1b[2m│ \x1b[0;4m\x1b[38;2;99;168;248m\x1b]8;;https://github.com/openai/codex/releases/latest\x1b\https://github.com/openai/codex/releases/latest\x1b[0;2m\x1b]8;;\x1b\               │\x1b[0m
+\x1b[2m╰───────────────────────────────────────────────────────────────╯\x1b[0m
+
+
+  \x1b[38;2;99;168;248m>_ \x1b[1m\x1b[39mOpenAI Codex\x1b[0;2m (v0.174.0)\x1b[0m
+     \x1b[2m/workspace/tide-pool\x1b[0m
+
+  \x1b[1m\x1b[38;2;243;139;168mTip:\x1b[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower cost.
+
+\x1b[48;2;53;56;64m
+\x1b[1;2m› \x1b[0m\x1b[48;2;53;56;64mReply concisely with: a sentence with \x1b[1m\x1b[38;2;243;139;168mbold\x1b[0m\x1b[48;2;53;56;64m, \x1b[3m\x1b[38;2;243;139;168mitalic\x1b[0m\x1b[48;2;53;56;64m, inline \x1b[38;2;166;227;161mtide_cm\x1b[39m, and link \x1b[4m\x1b[38;2;137;180;250m\x1b]8;;https://example.com/tides\x1b\tide guide\x1b[0m\x1b[48;2;53;56;64m\x1b]8;;\x1b\ (\x1b[4m\x1b[38;2;137;180;250m\x1b]8;;https://example.com/tides\x1b\https://example.com/tides\x1b[0m\x1b[48;2;53;56;64m\x1b]8;;\x1b\); a 2-item bullet list; a 12-item
+  numbered list (1 to 12, 2-word tide pool items); a 2-column 2-row table of zones and depths; and a 4-line python code block with one 120-char line.
+
+
+\x1b[2m\x1b[49m• \x1b[0mCheck the \x1b[1m\x1b[38;2;243;139;168mlow tide\x1b[0m forecast, record \x1b[3m\x1b[38;2;243;139;168mwater depth\x1b[0m as \x1b[38;2;166;227;161mtide_cm\x1b[39m, and consult the \x1b[4m\x1b[38;2;137;180;250m\x1b]8;;https://example.com/tides\x1b\tide guide\x1b[0m\x1b]8;;\x1b\ (\x1b[4m\x1b[38;2;137;180;250m\x1b]8;;https://example.com/tides\x1b\https://example.com/tides\x1b[0m\x1b]8;;\x1b\).
+
+  \x1b[38;2;148;226;213m• \x1b[39mStep on bare rock.
+  \x1b[38;2;148;226;213m• \x1b[39mLeave animals in place.
+
+  \x1b[38;5;12m1. \x1b[39mSea star
+  \x1b[38;5;12m2. \x1b[39mHermit crab
+  \x1b[38;5;12m3. \x1b[39mSea anemone
+  \x1b[38;5;12m4. \x1b[39mRock barnacle
+  \x1b[38;5;12m5. \x1b[39mBlue mussel
+  \x1b[38;5;12m6. \x1b[39mShore crab
+  \x1b[38;5;12m7. \x1b[39mSea lettuce
+  \x1b[38;5;12m8. \x1b[39mPurple urchin
+  \x1b[38;5;12m9. \x1b[39mChiton shell
+  \x1b[38;5;12m10. \x1b[39mSnail eggs
+  \x1b[38;5;12m11. \x1b[39mSculpin fry
+  \x1b[38;5;12m12. \x1b[39mKelp blade
+
+\x1b[1m\x1b[38;2;249;226;175m   Zone                Example depth\x1b[0m
+  \x1b[38;2;56;61;70m━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━\x1b[39m
+   Upper intertidal             5 cm
+  \x1b[38;2;56;61;70m──────────────────  ───────────────\x1b[39m
+   Lower intertidal            20 cm
+
+  \x1b[38;2;147;153;178m# Depths:  123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789\x1b[39m
+  \x1b[38;2;205;214;244mupper_cm \x1b[38;2;148;226;213m=\x1b[38;2;205;214;244m \x1b[38;2;250;179;135m5\x1b[39m
+  \x1b[38;2;205;214;244mlower_cm \x1b[38;2;148;226;213m=\x1b[38;2;205;214;244m \x1b[38;2;250;179;135m20\x1b[39m
+  \x1b[38;2;250;179;135mprint\x1b[38;2;147;153;178m(\x1b[38;2;205;214;244mupper_cm\x1b[38;2;147;153;178m,\x1b[38;2;205;214;244m lower_cm\x1b[38;2;147;153;178m)\x1b[39m
+
+\x1b[2m  Worked for 8s • 04:55\x1b[0m
+
+\x1b[48;2;53;56;64m
+\x1b[1;2m› \x1b[0m\x1b[48;2;53;56;64mRead README.md and run ls -la in this directory, then summarize in one sentence.
+
+
+\x1b[2m\x1b[49m• \x1b[0mI’ll read the README and list the directory, then summarize both in one sentence.
+
+\x1b[1m\x1b[38;2;206;211;222m•\x1b[0m \x1b[1mExploring\x1b[0m
+\x1b[2m  └ \x1b[0m\x1b[38;2;99;168;248mList\x1b[39m ls -la\x1b[38;5;1m (exit 1)\x1b[39m
+    \x1b[38;2;99;168;248mRead\x1b[39m README.md\x1b[38;5;1m (exit 1)\x1b[39m
+    \x1b[38;2;99;168;248mRead\x1b[39m README.md
+    \x1b[38;2;99;168;248mList\x1b[39m ls -la
+
+\x1b[48;2;43;47;55m
+  \x1b[1mWould you like to run the following command?\x1b[0m\x1b[48;2;43;47;55m
+
+  Environment: \x1b[1mlocal\x1b[0m\x1b[48;2;43;47;55m
+
+  Reason: \x1b[3mMay I read README.md and list the directory outside the sandbox because the sandbox cannot start?\x1b[0m\x1b[48;2;43;47;55m
+
+  $ \x1b[38;2;137;180;250mcat\x1b[38;2;205;214;244m README.md \x1b[38;2;148;226;213m&&\x1b[38;2;205;214;244m \x1b[38;2;137;180;250mls\x1b[38;2;147;153;178m -\x1b[38;2;235;160;172mla\x1b[39m
+
+
+\x1b[1m\x1b[38;2;0;0;46m\x1b[48;2;99;168;248m› 1. Yes, proceed (\x1b[38;2;57;59;62my\x1b[38;2;0;0;46m)
+\x1b[0m\x1b[48;2;43;47;55m  2. Yes, and don't ask again for commands that start with `cat README.md` (\x1b[1m\x1b[38;2;224;230;241mp\x1b[0m\x1b[48;2;43;47;55m)
+  3. No, and tell Codex what to do differently (\x1b[1m\x1b[38;2;224;230;241mesc\x1b[0m\x1b[48;2;43;47;55m)
+
+\x1b[49m  \x1b[2mPress \x1b[0;1m\x1b[38;2;224;230;241menter\x1b[0;2m to confirm or \x1b[0;1m\x1b[38;2;224;230;241mesc\x1b[0;2m to cancel

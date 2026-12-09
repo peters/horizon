@@ -1702,5 +1702,51 @@
     "checks": [
       "CONV-28"
     ]
+  },
+  {
+    "file": "codex-picture-ran-session.txt",
+    "expected": "codex-picture-ran-session.json",
+    "agent_kind": "codex",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27"
+    ]
+  },
+  {
+    "file": "codex-perm-command-reason.txt",
+    "expected": "codex-perm-command-reason.json",
+    "agent_kind": "codex",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-30"
+    ]
+  },
+  {
+    "file": "claude-notices-and-tools.txt",
+    "expected": "claude-notices-and-tools.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27"
+    ]
+  },
+  {
+    "file": "claude-webfetch-perm.txt",
+    "expected": "claude-webfetch-perm.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-30"
+    ]
   }
 ]

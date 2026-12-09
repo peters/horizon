@@ -12,7 +12,7 @@ use crate::reader::common::{
     skip_leading_banner, strip_embedded_banners, strip_left, trim_right, trim_spaces,
 };
 use crate::reader::input::{CellAttributes, ReaderLimits, TerminalColor, TerminalLine, TerminalLines, is_zero_width};
-use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layout};
+use crate::reader::layout::{AnswerLine, CODE_MARK, LayoutColors, collapsed_tool, mark_layout};
 use crate::reader::permission::{
     extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus,
 };
@@ -120,6 +120,7 @@ struct LineFormatState<'a, 'b> {
     person_is_bold: bool,
     person_ended_sentence: bool,
     tool_has_rail: bool,
+    tool_saw_blank: bool,
 }
 
 impl<'a, 'b> LineFormatState<'a, 'b> {
@@ -137,6 +138,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             person_is_bold: false,
             person_ended_sentence: false,
             tool_has_rail: false,
+            tool_saw_blank: false,
         }
     }
 
@@ -155,6 +157,9 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
                 return;
             }
             if let Some(active) = self.builder.active.as_mut() {
+                if matches!(active, ActiveBlock::Tool { .. }) {
+                    self.tool_saw_blank = true;
+                }
                 active.append_blank();
             }
             return;
@@ -175,10 +180,13 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             }
             return;
         }
-        if let Some(status) = parse_agent_status(plain) {
+        if let Some(status) =
+            parse_agent_status(plain).or_else(|| parse_wrapped_codex_status(self.kind, plain_slice, idx, body_end))
+        {
             self.builder.flush();
             self.builder.latest_status = Some(status);
             self.tool_has_rail = false;
+            self.tool_saw_blank = false;
             return;
         }
         if let Some(body) = parse_line_person(plain, terminal_line, plain_slice, idx, body_end, self.kind) {
@@ -195,6 +203,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
         }
         if let Some(bullet) = parse_line_bullet(plain, terminal_line, plain_slice, idx, body_end, self.kind) {
             self.tool_has_rail = bullet.has_rail;
+            self.tool_saw_blank = false;
             if let Some(name) = bullet.tool_name {
                 self.builder.start_tool(name, bullet.text, bullet.closed, line_no);
             } else {
@@ -236,8 +245,19 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             return true;
         }
         if let Some(cut) = parse_result_hook(plain) {
+            self.tool_saw_blank = false;
             let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, self.builder.is_dry_run());
             self.builder.append_result(plain_part, &raw_line, line_no);
+            return true;
+        }
+        if self.kind == AgentKind::Codex
+            && !self.tool_saw_blank
+            && matches!(self.builder.active, Some(ActiveBlock::Tool { closed: true, .. }))
+            && let Some(cont_body) = codex_tool_command_continuation(plain)
+        {
+            if let Some(active) = self.builder.active.as_mut() {
+                active.append_tool_arg_line(cont_body);
+            }
             return true;
         }
         if self.kind == AgentKind::Grok
@@ -569,9 +589,7 @@ fn parse_line_bullet(
             });
         }
         if let Some((verb, arg)) = split_verb_arg(rest, AGENT_TOOL_VERBS, false) {
-            let has_result_hook = ((idx + 1)..body_end.min(idx + 3))
-                .find(|&j| !plain_slice[j].is_empty())
-                .is_some_and(|next| parse_result_hook(&plain_slice[next]).is_some());
+            let has_result_hook = codex_has_result_hook_after_tool(plain_slice, idx, body_end);
             if has_result_hook || is_codex_styled_tool_header(terminal_line, &verb, &arg) {
                 return Some(LineBullet {
                     tool_name: Some(verb),
@@ -662,15 +680,102 @@ fn has_codex_interrupt_footer(tail: &[String]) -> bool {
         });
 
     let footer_lines = &tail[scan_start..];
+    let joined_footer = join_indented_footer_lines(footer_lines);
     if footer_lines
         .iter()
+        .chain(joined_footer.iter())
         .any(|line| is_codex_footer_segment(line, "? for shortcuts"))
     {
         return false;
     }
     footer_lines
         .iter()
+        .chain(joined_footer.iter())
         .any(|line| is_codex_footer_segment(line, "esc to interrupt"))
+}
+
+fn join_indented_footer_lines(lines: &[String]) -> Vec<String> {
+    let mut joined = Vec::new();
+    let mut current = String::new();
+    for line in lines {
+        let trimmed = trim_spaces(line);
+        if trimmed.is_empty()
+            || ["• ", "● ", "› ", "❯ ", "└", "⎿"]
+                .iter()
+                .any(|prefix| trimmed.starts_with(prefix))
+        {
+            if !current.is_empty() {
+                joined.push(std::mem::take(&mut current));
+            }
+            continue;
+        }
+        if !current.is_empty() {
+            current.push(' ');
+        }
+        current.push_str(trimmed);
+    }
+    if !current.is_empty() {
+        joined.push(current);
+    }
+    joined
+}
+
+fn codex_tool_command_continuation(plain: &str) -> Option<&str> {
+    if !plain.starts_with("  ") || parse_result_hook(plain).is_some() || is_border(plain) {
+        return None;
+    }
+    let trimmed = trim_spaces(plain);
+    let body = trimmed.strip_prefix(CODE_MARK).map_or(trimmed, trim_spaces);
+    if body.is_empty() || ["• ", "● ", "› ", "❯ "].iter().any(|prefix| body.starts_with(prefix)) {
+        return None;
+    }
+    if let Some(after_rail) = body.strip_prefix("│ ").or_else(|| body.strip_prefix('│')) {
+        return Some(trim_spaces(after_rail));
+    }
+    Some(body)
+}
+
+fn codex_has_result_hook_after_tool(plain_slice: &[String], idx: usize, body_end: usize) -> bool {
+    let limit = body_end.min(idx.saturating_add(14));
+    let mut scan = idx + 1;
+    while scan < limit && codex_tool_command_continuation(&plain_slice[scan]).is_some() {
+        scan += 1;
+    }
+    (scan..limit.min(scan + 2))
+        .find(|&j| !plain_slice[j].is_empty())
+        .is_some_and(|next| parse_result_hook(&plain_slice[next]).is_some())
+}
+
+fn parse_wrapped_codex_status(
+    kind: AgentKind,
+    plain_slice: &[String],
+    idx: usize,
+    body_end: usize,
+) -> Option<RawStatus> {
+    if kind != AgentKind::Codex || idx + 1 >= body_end {
+        return None;
+    }
+    let first = trim_spaces(&plain_slice[idx]);
+    let after_bullet = first
+        .strip_prefix("• ")
+        .or_else(|| first.strip_prefix("● "))
+        .unwrap_or(first);
+    let after_lower = after_bullet.to_lowercase();
+    let starts_status_word =
+        after_lower.starts_with("working") || after_lower.starts_with("thinking") || after_lower.starts_with("running");
+    if !starts_status_word {
+        return None;
+    }
+    let next = &plain_slice[idx + 1];
+    if !next.starts_with("  ") {
+        return None;
+    }
+    let next_trimmed = trim_spaces(next);
+    if next_trimmed.is_empty() {
+        return None;
+    }
+    let joined = format!("{first} {next_trimmed}");
+    parse_agent_status(&joined)
 }
 
 fn is_codex_footer_segment(line: &str, expected: &str) -> bool {

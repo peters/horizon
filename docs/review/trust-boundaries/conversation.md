@@ -121,7 +121,14 @@ workstation. The receiver examines the block again.
   alone. A dropped Codex dim line must have `DIM` or `Ansi(8)` on every visible
   character and match `Worked for <duration> • <clock>` (or `·`). It must also
   sit outside fenced code and quotes, stand alone between blank lines or window
-  edges, with at most 2 spaces before it.
+  edges, with at most 2 spaces before it. Wrapped continuation rows at narrow
+  widths (Codex `Tip:` banner lines before the first marker, Codex `• Ran` tool
+  command continuations with `  │ ` or 2-space indent before any blank line,
+  Codex wrapped footer blocks at the tail, Claude Code wrapped banner notices,
+  collapsed tool summaries, and compacted saved-path continuations, and wrapped
+  permission titles, options, and overlay footers) stay bounded to contiguous
+  non-blank rows and never drop or reclassify equal text inside active prose,
+  fenced code, or after a blank line.
 
 ## What the crate does not guarantee
 

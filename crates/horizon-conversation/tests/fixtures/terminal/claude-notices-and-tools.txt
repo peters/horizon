@@ -1,0 +1,64 @@
+\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[39m
+\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku\x1b[39m \x1b[38;2;153;153;153m5.5\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mClaude\x1b[39m \x1b[38;2;153;153;153mUltra\x1b[39m
+\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m/workspace/tide-pool\x1b[39m
+
+  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with \x1b[38;2;177;185;249m/model\x1b[39m.
+  \x1b[38;2;153;153;153m1\x1b[39m \x1b[38;2;153;153;153mmore\x1b[39m \x1b[38;2;153;153;153mnotice\x1b[39m \x1b[38;2;153;153;153mhidden\x1b[39m \x1b[38;2;153;153;153m(ctrl+o\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mexpand)\x1b[39m
+
+\x1b[38;2;153;153;153m∷\x1b[39m \x1b[3m\x1b[38;2;153;153;153mAuto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmode\x1b[0m \x1b[3m\x1b[38;2;153;153;153mlets\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mhandle\x1b[0m \x1b[3m\x1b[38;2;153;153;153mpermission\x1b[0m \x1b[3m\x1b[38;2;153;153;153mprompts\x1b[0m \x1b[3m\x1b[38;2;153;153;153mautomatically\x1b[0m \x1b[3m\x1b[38;2;153;153;153m—\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mchecks\x1b[0m \x1b[3m\x1b[38;2;153;153;153meach\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtool\x1b[0m \x1b[3m\x1b[38;2;153;153;153mcall\x1b[0m \x1b[3m\x1b[38;2;153;153;153mfor\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrisky\x1b[0m \x1b[3m\x1b[38;2;153;153;153mactions\x1b[0m \x1b[3m\x1b[38;2;153;153;153mand\x1b[0m \x1b[3m\x1b[38;2;153;153;153mprompt\x1b[0m \x1b[3m\x1b[38;2;153;153;153minjection\x1b[0m \x1b[3m\x1b[38;2;153;153;153mbefore\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mexecuting.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mActions\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153midentifies\x1b[0m \x1b[3m\x1b[38;2;153;153;153mas\x1b[0m \x1b[3m\x1b[38;2;153;153;153msafe\x1b[0m \x1b[3m\x1b[38;2;153;153;153mare\x1b[0m \x1b[3m\x1b[38;2;153;153;153mexecuted,\x1b[0m \x1b[3m\x1b[38;2;153;153;153mwhile\x1b[0m \x1b[3m\x1b[38;2;153;153;153mactions\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153midentifies\x1b[0m \x1b[3m\x1b[38;2;153;153;153mas\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrisky\x1b[0m \x1b[3m\x1b[38;2;153;153;153mare\x1b[0m \x1b[3m\x1b[38;2;153;153;153mblocked\x1b[0m \x1b[3m\x1b[38;2;153;153;153mand\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmay\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtry\x1b[0m \x1b[3m\x1b[38;2;153;153;153ma\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mdifferent\x1b[0m \x1b[3m\x1b[38;2;153;153;153mapproach.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mIdeal\x1b[0m \x1b[3m\x1b[38;2;153;153;153mfor\x1b[0m \x1b[3m\x1b[38;2;153;153;153mlong-running\x1b[0m \x1b[3m\x1b[38;2;153;153;153mtasks.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mClaude\x1b[0m \x1b[3m\x1b[38;2;153;153;153mcan\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmake\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmistakes\x1b[0m \x1b[3m\x1b[38;2;153;153;153mthat\x1b[0m \x1b[3m\x1b[38;2;153;153;153mallow\x1b[0m \x1b[3m\x1b[38;2;153;153;153mharmful\x1b[0m \x1b[3m\x1b[38;2;153;153;153mcommands\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrun,\x1b[0m \x1b[3m\x1b[38;2;153;153;153mit's\x1b[0m \x1b[3m\x1b[38;2;153;153;153mrecommended\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153monly\x1b[0m \x1b[3m\x1b[38;2;153;153;153muse\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153min\x1b[0m \x1b[3m\x1b[38;2;153;153;153misolated\x1b[0m \x1b[3m\x1b[38;2;153;153;153menvironments.\x1b[0m \x1b[3m\x1b[38;2;153;153;153mShift+Tab\x1b[0m \x1b[3m\x1b[38;2;153;153;153mto\x1b[0m \x1b[3m\x1b[38;2;153;153;153mchange\x1b[0m \x1b[3m\x1b[38;2;153;153;153mmode.\x1b[0m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mReply concisely with: a sentence with \x1b[1mbold\x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;55;55;55m, \x1b[3mitalic\x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;55;55;55m, inline [P>|tmux 3.6^[\^[[?1;2;4c249mtide_cm, and link [tide guide](https://example.com/tides); a
+2-item bullet list; a \x1b[39m       \x1b[49m
+\x1b[48;2;55;55;55m  \x1b[38;2;255;255;255m12-item numbered list (1 to 12, 2-word tide pool items); a 2-column 2-row table of zones and depths; and a 4-line python code block with one \x1b[39m
+  \x1b[38;2;255;255;255m120-char line.\x1b[39m
+
+\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m The \x1b[1mtide pool\x1b[0m shows a \x1b[3mliving\x1b[0m zone with \x1b[38;2;177;185;249mtide_cm\x1b[39m readings, see the tide guide (\x1b]8;id=16tf20s;https://example.com/tides\x1b\https://example.com/tides\x1b]8;;\x1b\).
+
+  - Rocky shores hold the most species
+  - Sandy flats hold the fewest
+
+  1. Sea anemone
+  2. Hermit crab
+  3. Sea star
+  4. Green crab
+  5. Periwinkle snail
+  6. Coralline algae
+  7. Sea urchin
+  8. Limpet shell
+  9. Bladder wrack
+  10. Blue mussel
+  11. Barnacle colony
+  12. Sculpin fish
+
+  ┌─────────────────┬──────────┐
+  │      Zone       │  Depth   │
+  ├─────────────────┼──────────┤
+  │ High intertidal │ 0 to 1 m │
+  ├─────────────────┼──────────┤
+  │ Low intertidal  │ 1 to 2 m │
+  └─────────────────┴──────────┘
+
+  \x1b[94mimport\x1b[39m sys
+  note = \x1b[31m"abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijk"\x1b[39m
+  \x1b[36mprint\x1b[39m(\x1b[36mlen\x1b[39m(note))
+  sys.exit(\x1b[32m0\x1b[39m)
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mBrewed for 10s · done 5:16 AM\x1b[39m
+
+\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mRead README.md and run ls -la in this directory, then summarize in one sentence.\x1b[39m
+
+\x1b[49m  \x1b[38;2;153;153;153mRead \x1b[1m1\x1b[0m\x1b[38;2;153;153;153m file, listed \x1b[1m1\x1b[0m\x1b[38;2;153;153;153m directory (ctrl+o to expand)\x1b[39m
+
+\x1b[38;2;255;255;255m●\x1b[39m The README describes "Tide Pool Explorer," a small synthetic project for tidal zone observations that lists barnacles, mussels, and kelp across the
+  high, mid, and low tide zones, and the directory holds that README, a \x1b[38;2;177;185;249mnotes.txt\x1b[39m, a \x1b[38;2;177;185;249msample.png\x1b[39m, and a \x1b[38;2;177;185;249msrc\x1b[39m folder.
+
+\x1b[38;2;153;153;153m✻\x1b[39m \x1b[38;2;153;153;153mWorked for 3s · done 5:17 AM\x1b[39m
+
+\x1b[38;2;136;136;136m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+\x1b[39m❯ 
+\x1b[38;2;136;136;136m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+\x1b[39m  \x1b[38;2;255;193;7m⏵⏵\x1b[39m \x1b[38;2;255;193;7mauto\x1b[39m \x1b[38;2;255;193;7mmode\x1b[39m \x1b[38;2;255;193;7mon\x1b[38;2;153;153;153m (shift+tab\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mcycle)\x1b[39m
+

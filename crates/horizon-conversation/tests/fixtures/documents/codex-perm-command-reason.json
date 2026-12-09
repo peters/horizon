@@ -1,0 +1,591 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 16,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply concisely with: a sentence with bold, italic, inline tide_cm, and link tide guide (https://example.com/tides); a 2-item bullet list; a 12-item numbered list (1 to 12, 2-word tide pool items); a 2-column 2-row table of zones and depths; and a 4-line python code block with one 120-char line.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 20,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Check the ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "low tide",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " forecast, record ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "water depth",
+                "style": 2,
+                "link": null
+              },
+              {
+                "text": " as ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide_cm",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", and consult the ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide guide",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": " (",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "https://example.com/tides",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": ").",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Step on bare rock.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Leave animals in place.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sea star",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Hermit crab",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sea anemone",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Rock barnacle",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Blue mussel",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Shore crab",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sea lettuce",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Purple urchin",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Chiton shell",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Snail eggs",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sculpin fry",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Kelp blade",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Zone",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Example depth",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "Upper intertidal",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "5 cm",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Lower intertidal",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "20 cm",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "# Depths:  123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789 123456789",
+                "style": 4,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "upper_cm = 5\nlower_cm = 20\nprint(upper_cm, lower_cm)",
+              "tokens": [
+                {
+                  "range": {
+                    "start": 0,
+                    "end": 9
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 9,
+                    "end": 10
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 10,
+                    "end": 11
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 11,
+                    "end": 12
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 13,
+                    "end": 22
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 22,
+                    "end": 23
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 23,
+                    "end": 24
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 24,
+                    "end": 26
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 27,
+                    "end": 32
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 32,
+                    "end": 52
+                  },
+                  "class": "Keyword"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 52,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Read README.md and run ls -la in this directory, then summarize in one sentence.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 55,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "I’ll read the README and list the directory, then summarize both in one sentence.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 57,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Exploring",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " └ ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "List",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ls -la",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": " (exit 1)",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "Read",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " README.md",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": " (exit 1)",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "Read",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " README.md ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "List",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " ls -la",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1,
+  "permission_prompt": {
+    "kind": "Command",
+    "title": "Would you like to run the following command?",
+    "target": "Codex",
+    "environment": "local",
+    "description": "May I read README.md and list the directory outside the sandbox because the sandbox cannot start?",
+    "code": {
+      "language": "bash",
+      "text": "cat README.md && ls -la"
+    },
+    "options": [
+      {
+        "key": "1",
+        "send_bytes": [
+          49
+        ],
+        "label": "Yes, proceed (y)",
+        "is_default": true
+      },
+      {
+        "key": "2",
+        "send_bytes": [
+          50
+        ],
+        "label": "Yes, and don't ask again for commands that start with `cat README.md` (p)"
+      },
+      {
+        "key": "3",
+        "send_bytes": [
+          51
+        ],
+        "label": "No, and tell Codex what to do differently (esc)"
+      }
+    ],
+    "default_option": 0
+  }
+}

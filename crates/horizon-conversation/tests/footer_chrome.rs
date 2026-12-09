@@ -886,6 +886,48 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         ],
         expected_status: Some("Working…"),
     },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-picture-ran-session.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "OpenAI Codex (v0.174.0)",
+            "Astra performance at a lower cost.",
+            "Ask Codex to do anything",
+            "GPT-6.2-Sol default",
+            "? for shortcuts",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-perm-command-reason.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "OpenAI Codex (v0.174.0)",
+            "Astra performance at a lower cost.",
+            "Press enter to confirm or esc to cancel",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-notices-and-tools.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &["Fable 5.2", "more notice hidden", "auto mode on"],
+        expected_status: Some("Worked for 3s · done 5:17 AM"),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-webfetch-perm.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &["Fable 5.2", "more notice hidden", "Enter to confirm · Esc to cancel"],
+        expected_status: None,
+    },
     // --- Agy: real recordings ---
     FixtureCase {
         dir: FixtureDir::Terminal,

@@ -13,6 +13,7 @@ use crate::reader::layout::collapsed_tool;
 use crate::reader::raw::{RawBlock, RawBlockContent};
 
 use super::is_result_hook;
+use super::notices::strip_banner_notices;
 
 /// Label emitted for a `/clear` session boundary divider.
 pub(crate) const CONVERSATION_CLEARED_LABEL: &str = "Conversation cleared";
@@ -217,10 +218,23 @@ pub(crate) fn is_proved_compacted_notice_line(plain: &str, terminal_line: &Termi
 /// continuation line right below a proved `∷ Conversation compacted` divider.
 #[must_use]
 pub(crate) fn is_proved_compacted_saved_path_line(plain: &str, terminal_line: &TerminalLine) -> bool {
-    if !plain.starts_with("  Earlier messages are saved in ") {
+    if plain != "  Earlier messages are saved in" && !plain.starts_with("  Earlier messages are saved in ") {
         return false;
     }
     all_visible_runs_match(terminal_line, 2, plain.len(), |run| is_muted_fg(run.fg, run.attributes))
+}
+
+/// Return `true` when `plain` + `terminal_line` match a muted indented
+/// continuation row immediately below `Earlier messages are saved in ...`.
+#[must_use]
+pub(crate) fn is_proved_compacted_saved_path_cont(plain: &str, terminal_line: &TerminalLine) -> bool {
+    let indent = leading_spaces(plain);
+    if indent < 2 || trim_spaces(plain).is_empty() || starts_with_col0_claude_marker(plain) {
+        return false;
+    }
+    all_visible_runs_match(terminal_line, indent, plain.len(), |run| {
+        is_muted_fg(run.fg, run.attributes)
+    })
 }
 
 /// Return `true` when `trimmed` is a `<N> more notice[s] hidden (ctrl+o to expand)` line.
@@ -255,7 +269,7 @@ pub(crate) fn is_banner_notice_line(plain: &str, terminal_line: &TerminalLine) -
     is_proved_indented_update_notice(plain, terminal_line)
 }
 
-fn is_proved_hidden_notice_count_line(plain: &str, terminal_line: &TerminalLine) -> bool {
+pub(super) fn is_proved_hidden_notice_count_line(plain: &str, terminal_line: &TerminalLine) -> bool {
     if leading_spaces(plain) != 2 {
         return false;
     }
@@ -266,14 +280,14 @@ fn is_proved_hidden_notice_count_line(plain: &str, terminal_line: &TerminalLine)
     all_visible_runs_match(terminal_line, 2, plain.len(), |run| is_muted_fg(run.fg, run.attributes))
 }
 
-fn is_proved_mcp_warning_notice(plain: &str, terminal_line: &TerminalLine) -> bool {
+pub(super) fn is_proved_mcp_warning_notice(plain: &str, terminal_line: &TerminalLine) -> bool {
     if !plain.starts_with("⚠ ") || !plain.contains("· run /") {
         return false;
     }
     run_at_byte(terminal_line, 0).is_some_and(|run| run.fg != TerminalColor::DefaultForeground)
 }
 
-fn is_proved_auto_mode_notice_start(plain: &str, terminal_line: &TerminalLine) -> bool {
+pub(super) fn is_proved_auto_mode_notice_start(plain: &str, terminal_line: &TerminalLine) -> bool {
     if !plain.starts_with("∷ ") || plain.starts_with("∷ Conversation compacted") {
         return false;
     }
@@ -288,7 +302,7 @@ fn is_proved_auto_mode_notice_start(plain: &str, terminal_line: &TerminalLine) -
     })
 }
 
-fn is_proved_auto_mode_notice_cont(plain: &str, terminal_line: &TerminalLine) -> bool {
+pub(super) fn is_proved_auto_mode_notice_cont(plain: &str, terminal_line: &TerminalLine) -> bool {
     if leading_spaces(plain) != 2 || starts_with_col0_claude_marker(plain) {
         return false;
     }
@@ -297,7 +311,7 @@ fn is_proved_auto_mode_notice_cont(plain: &str, terminal_line: &TerminalLine) ->
     })
 }
 
-fn is_proved_indented_update_notice(plain: &str, terminal_line: &TerminalLine) -> bool {
+pub(super) fn is_proved_indented_update_notice(plain: &str, terminal_line: &TerminalLine) -> bool {
     if leading_spaces(plain) != 2 {
         return false;
     }
@@ -383,66 +397,6 @@ fn find_claude_banner_box_close(plain_slice: &[String], open_idx: usize, body_en
             || inner.contains("/help for help")
     });
     has_header.then_some(close)
-}
-
-fn strip_banner_notices(
-    plain_slice: &mut [String],
-    terminal_slice: &[TerminalLine],
-    mut idx: usize,
-    body_end: usize,
-) -> usize {
-    let mut last_cleared = idx;
-    while idx < body_end {
-        let plain = &plain_slice[idx];
-        let trimmed = trim_spaces(plain);
-        if trimmed.is_empty() {
-            idx += 1;
-            continue;
-        }
-        if starts_with_col0_claude_marker(plain) || is_proved_compacted_notice_line(plain, &terminal_slice[idx]) {
-            break;
-        }
-        // `∷ Auto mode ...` system notice and its italic muted continuation lines.
-        if is_proved_auto_mode_notice_start(plain, &terminal_slice[idx]) {
-            plain_slice[idx].clear();
-            idx += 1;
-            last_cleared = idx;
-            while idx < body_end && is_proved_auto_mode_notice_cont(&plain_slice[idx], &terminal_slice[idx]) {
-                plain_slice[idx].clear();
-                idx += 1;
-                last_cleared = idx;
-            }
-            continue;
-        }
-        // `⚠ N MCP servers need authentication · run /mcp`
-        if is_proved_mcp_warning_notice(plain, &terminal_slice[idx]) {
-            plain_slice[idx].clear();
-            idx += 1;
-            last_cleared = idx;
-            continue;
-        }
-        // `<N> more notice(s) hidden (ctrl+o to expand)`
-        if is_proved_hidden_notice_count_line(plain, &terminal_slice[idx]) {
-            plain_slice[idx].clear();
-            idx += 1;
-            last_cleared = idx;
-            continue;
-        }
-        // Indented notice line immediately above `<N> more notice(s) hidden`
-        // or matching a recorded banner notice suffix.
-        if leading_spaces(plain) == 2 && !starts_with_list_or_box(trimmed) {
-            let followed_by_hidden = ((idx + 1)..body_end.min(idx + 3))
-                .any(|j| is_proved_hidden_notice_count_line(&plain_slice[j], &terminal_slice[j]));
-            if followed_by_hidden || is_proved_indented_update_notice(plain, &terminal_slice[idx]) {
-                plain_slice[idx].clear();
-                idx += 1;
-                last_cleared = idx;
-                continue;
-            }
-        }
-        break;
-    }
-    last_cleared
 }
 
 fn find_latest_clear_after_banner(
@@ -565,6 +519,13 @@ fn strip_compact_echoes(
         while scan < body_end && is_proved_compact_hook_line(&plain_slice[scan], &terminal_slice[scan]) {
             plain_slice[scan].clear();
             scan += 1;
+            while scan < body_end
+                && !is_proved_compact_hook_line(&plain_slice[scan], &terminal_slice[scan])
+                && is_proved_compacted_saved_path_cont(&plain_slice[scan], &terminal_slice[scan])
+            {
+                plain_slice[scan].clear();
+                scan += 1;
+            }
         }
         idx = scan;
     }
@@ -597,7 +558,7 @@ fn is_proved_compact_result_line(plain: &str, terminal_line: &TerminalLine) -> b
     run_at_byte(terminal_line, pos).is_some_and(|run| is_muted_fg(run.fg, run.attributes))
 }
 
-fn starts_with_col0_claude_marker(plain: &str) -> bool {
+pub(super) fn starts_with_col0_claude_marker(plain: &str) -> bool {
     plain.starts_with("❯ ")
         || plain.starts_with("❯\u{00A0}")
         || plain.starts_with("● ")
@@ -622,7 +583,7 @@ fn marker_opens_prose(plain: &str, plain_slice: &[String], idx: usize, body_end:
     false
 }
 
-fn leading_spaces(plain: &str) -> usize {
+pub(super) fn leading_spaces(plain: &str) -> usize {
     plain.bytes().take_while(|&b| b == b' ').count()
 }
 
@@ -630,7 +591,7 @@ fn is_block_drawing_char(ch: char) -> bool {
     ('\u{2580}'..='\u{259F}').contains(&ch)
 }
 
-fn is_muted_fg(color: TerminalColor, attrs: CellAttributes) -> bool {
+pub(super) fn is_muted_fg(color: TerminalColor, attrs: CellAttributes) -> bool {
     if attrs.contains(CellAttributes::DIM) {
         return true;
     }
@@ -641,13 +602,18 @@ fn is_muted_fg(color: TerminalColor, attrs: CellAttributes) -> bool {
     }
 }
 
-fn run_at_byte(line: &TerminalLine, byte_offset: usize) -> Option<&StyleRun> {
+pub(super) fn run_at_byte(line: &TerminalLine, byte_offset: usize) -> Option<&StyleRun> {
     line.runs
         .iter()
         .find(|run| byte_offset >= run.start && byte_offset < run.end)
 }
 
-fn all_visible_runs_match(line: &TerminalLine, start: usize, end: usize, pred: impl Fn(&StyleRun) -> bool) -> bool {
+pub(super) fn all_visible_runs_match(
+    line: &TerminalLine,
+    start: usize,
+    end: usize,
+    pred: impl Fn(&StyleRun) -> bool,
+) -> bool {
     let clamped_end = end.min(line.text.len());
     if start >= clamped_end {
         return false;
@@ -672,7 +638,7 @@ fn all_visible_runs_match(line: &TerminalLine, start: usize, end: usize, pred: i
     saw_visible
 }
 
-fn starts_with_list_or_box(trimmed: &str) -> bool {
+pub(super) fn starts_with_list_or_box(trimmed: &str) -> bool {
     trimmed.starts_with("- ")
         || trimmed.starts_with("• ")
         || trimmed.starts_with('│')

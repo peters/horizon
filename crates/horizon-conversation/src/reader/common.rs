@@ -267,9 +267,25 @@ where
     let mut cur = (0..end).find(|&i| !lines[i].is_empty()).unwrap_or(end);
     let first_marker = (cur..end).find(|&i| is_marker(&lines[i])).unwrap_or(end);
     while cur < first_marker {
-        let trimmed = trim_spaces(&lines[cur]);
-        if trimmed.is_empty() || is_banner_line(trimmed) || trimmed.to_lowercase().starts_with("tip:") {
+        let raw_trimmed = trim_spaces(&lines[cur]);
+        let trimmed = raw_trimmed.strip_prefix(CODE_MARK).map_or(raw_trimmed, trim_spaces);
+        if trimmed.is_empty() || is_banner_line(trimmed) {
             cur += 1;
+        } else if trimmed.to_lowercase().starts_with("tip:") {
+            cur += 1;
+            while cur < first_marker {
+                let next = &lines[cur];
+                let next_raw = trim_spaces(next);
+                let next_trimmed = next_raw.strip_prefix(CODE_MARK).map_or(next_raw, trim_spaces);
+                if next_trimmed.is_empty()
+                    || !next.starts_with("  ")
+                    || next_trimmed.starts_with('╭')
+                    || next_trimmed.starts_with('┌')
+                {
+                    break;
+                }
+                cur += 1;
+            }
         } else if (trimmed.starts_with('╭') || trimmed.starts_with('┌'))
             && let Some(close) = find_box_close(lines, cur + 1, first_marker)
         {
@@ -328,9 +344,26 @@ pub(crate) fn strip_embedded_banners(lines: &mut [String], body_end: usize) {
                 if next.is_empty() || starts_with_conversation_marker(next) {
                     break;
                 }
-                if is_banner_line(next) || next.to_lowercase().starts_with("tip:") {
+                if is_banner_line(next) {
                     lines[idx].clear();
                     idx += 1;
+                } else if next.to_lowercase().starts_with("tip:") {
+                    lines[idx].clear();
+                    idx += 1;
+                    while idx < body_end {
+                        let cont = &lines[idx];
+                        let cont_trimmed = trim_spaces(cont);
+                        if cont_trimmed.is_empty()
+                            || !cont.starts_with("  ")
+                            || starts_with_conversation_marker(cont_trimmed)
+                            || cont_trimmed.starts_with('╭')
+                            || cont_trimmed.starts_with('┌')
+                        {
+                            break;
+                        }
+                        lines[idx].clear();
+                        idx += 1;
+                    }
                 } else {
                     break;
                 }
@@ -641,6 +674,21 @@ impl ActiveBlock {
             }
             Self::Tool { .. } => {}
         }
+    }
+
+    pub fn append_tool_arg_line(&mut self, part: &str) {
+        let Self::Tool { arg, .. } = self else {
+            return;
+        };
+        let trimmed = trim_spaces(part);
+        if trimmed.is_empty() || arg.len() >= ReaderLimits::MAX_TEXT_BYTES {
+            return;
+        }
+        if !arg.is_empty() {
+            arg.push(' ');
+        }
+        let remaining = ReaderLimits::MAX_TEXT_BYTES.saturating_sub(arg.len());
+        arg.push_str(clamp_utf8(trimmed, remaining));
     }
 
     pub fn append_result(&mut self, plain_line: &str, raw_line: &str) {

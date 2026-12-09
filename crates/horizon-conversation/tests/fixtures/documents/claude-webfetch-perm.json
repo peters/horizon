@@ -1,0 +1,786 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 12,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply concisely with: a sentence with bold, italic, inline [P>|tmux 3.6^[\\^[[?1;2;4c249mtide_cm, and link [tide guide](https://example.com/tides); a 2-item bullet list; a 12-item numbered list (1 to 12, 2-word tide pool items); a 2-column 2-row table of zones and depths; and a 4-line python code block with one 120-char line.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 17,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide pool",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " shows a ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "living",
+                "style": 2,
+                "link": null
+              },
+              {
+                "text": " zone with ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "tide_cm",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " readings, see the tide guide (",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "https://example.com/tides",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": ").",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Rocky shores hold the most species",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sandy flats hold the fewest",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sea anemone",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Hermit crab",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sea star",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Green crab",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Periwinkle snail",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Coralline algae",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sea urchin",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Limpet shell",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Bladder wrack",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Blue mussel",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Barnacle colony",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Sculpin fish",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Zone",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Depth",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "High intertidal",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "0 to 1 m",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Low intertidal",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "1 to 2 m",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "import sys\nnote = \"abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghijk\"\nprint(len(note))\nsys.exit(0)",
+              "tokens": [
+                {
+                  "range": {
+                    "start": 0,
+                    "end": 6
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 18,
+                    "end": 141
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 142,
+                    "end": 147
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 148,
+                    "end": 151
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 168,
+                    "end": 169
+                  },
+                  "class": "String"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 50,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Read README.md and run ls -la in this directory, then summarize in one sentence.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 52,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file, listed 1 directory",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 54,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The README describes \"Tide Pool Explorer,\" a small synthetic project for tidal zone observations that lists barnacles, mussels, and kelp across the high, mid, and low tide zones, and the directory holds that README, a ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "notes.txt",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", a ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "sample.png",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", and a ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "src",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " folder.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 59,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use AskUserQuestion to ask TWO questions in one call: Q1 header Tide time with options Morning and Evening; Q2 header Weather with options Sunny and Foggy.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 62,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Answered Claude's questions:",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 64,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Answered Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · Which tide time do you want to observe? → Evening",
+              "· What weather do you expect for the observation? → Foggy"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 68,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "You chose ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "Evening",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " for the tide time and ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "Foggy",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " for the weather.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 69,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Read README.md and run ls -la in this directory, then summarize in one sentence.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 71,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Read",
+            "argument": "1 file, listed 1 directory",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 73,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "The README describes \"Tide Pool Explorer,\" a small synthetic project for tidal zone observations that lists barnacles, mussels, and kelp across the high, mid, and low tide zones, and the directory holds that README, a ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "notes.txt",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", a ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "sample.png",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": ", and a ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "src",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " folder.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 78,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use AskUserQuestion to ask TWO questions in one call: Q1 header Tide time with options Morning and Evening; Q2 header Weather with options Sunny and Foggy.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 81,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Answered Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · Which tide time do you want to observe? → Evening",
+              "· What weather do you expect for the observation? → Foggy"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 85,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "You chose ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "Evening",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " for the tide time and ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "Foggy",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " for the weather.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 89,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use AskUserQuestion with TWO questions: Q1 Zone (High, Low) and Q2 Tool (Net, Bucket).",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 91,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Declined to answer Claude's questions:",
+            "argument": "",
+            "preview": [
+              " · Which tide zone do you want to observe? (High / Low)",
+              "· Which tool do you want to use? (Net / Bucket)"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 104,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Use WebFetch to fetch https://example.com/ and tell me the page title.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 106,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "Fetch",
+            "argument": "https://example.com/",
+            "preview": []
+          }
+        ]
+      }
+    }
+  ],
+  "status": null,
+  "revision": 1,
+  "permission_prompt": {
+    "kind": "Tool",
+    "title": "Do you want to allow Claude to fetch this content?",
+    "target": "Fetch",
+    "description": "Claude wants to fetch content from example.com",
+    "fields": [
+      {
+        "label": "url",
+        "value": "https://example.com/"
+      },
+      {
+        "label": "prompt",
+        "value": "What is the title of this page? Reply with the title only."
+      }
+    ],
+    "options": [
+      {
+        "key": "1",
+        "send_bytes": [
+          49
+        ],
+        "label": "Yes",
+        "is_default": true
+      },
+      {
+        "key": "2",
+        "send_bytes": [
+          50
+        ],
+        "label": "Yes, and don't ask again for example.com"
+      },
+      {
+        "key": "3",
+        "send_bytes": [
+          51
+        ],
+        "label": "No, and tell Claude what to do differently"
+      }
+    ],
+    "default_option": 0
+  }
+}
