@@ -806,7 +806,12 @@ impl ActiveBlock {
                 if p_lines.len() < ReaderLimits::MAX_RESULT_LINES
                     && let Some(cut) = cut_line_prefix(plain, PrefixKind::Padding { max_spaces: 5 })
                 {
-                    let (plain_part, raw_line) = cut.split_plain_and_raw(plain, terminal_line, on_answer.is_some());
+                    let plain_no_mark = plain.replace(CODE_MARK, "");
+                    let (plain_part, raw_line) = if trim_right(&terminal_line.text) == plain_no_mark {
+                        cut.split_plain_and_raw(plain, terminal_line, on_answer.is_some())
+                    } else {
+                        (cut.body, cut.body.replace(CODE_MARK, ""))
+                    };
                     p_lines.push(clamp_utf8(plain_part, ReaderLimits::MAX_TEXT_BYTES).to_owned());
                     r_lines.push(clamp_utf8(&raw_line, ReaderLimits::MAX_TEXT_BYTES).to_owned());
                 }

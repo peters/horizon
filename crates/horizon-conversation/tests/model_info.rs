@@ -462,6 +462,62 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Terminal,
+        file: "claude-start-notices.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-plain-turn1.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-model-confirmed.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Sonnet 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-scrollback-turn1.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-long-33turns.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-after-compact.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-after-clear.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resumed.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
         file: "status-and-premarker.txt",
         kind: AgentKind::Claude,
         origin: FixtureOrigin::SyntheticUnitFixture,
@@ -1040,5 +1096,58 @@ fn two_panels_do_not_share_model_evidence() {
             model: "Opus 5.5".to_owned(),
             effort: Some("medium".to_owned()),
         })
+    );
+}
+
+#[test]
+fn claude_banner_notice_before_clear_keeps_model_beyond_max_parsed_lines() {
+    // Prefix with more than `ReaderLimits::MAX_PARSED_LINES` unstyled lines so
+    // `slice_start > 0`. An index mismatch reading `&input.lines[idx]` instead
+    // of the windowed slice would inspect an unstyled prefix line, fail
+    // `is_banner_notice_line`, drop `in_claude_banner_preamble`, and let the
+    // following `/clear` wipe out the redrawn banner model.
+    let prefix_len = ReaderLimits::MAX_PARSED_LINES + 100;
+    let mut prefix: Vec<TerminalLine> = (0..prefix_len)
+        .map(|i| TerminalLine::from_raw(&format!("● Earlier line {i}")))
+        .collect();
+
+    let recorded = load_fixture(FixtureDir::Terminal, "claude-after-clear.txt");
+    let mut long_recorded = TerminalLines {
+        base_line: 0,
+        lines: prefix.clone(),
+    };
+    long_recorded.lines.extend(recorded.lines);
+    assert!(long_recorded.lines.len() > ReaderLimits::MAX_PARSED_LINES);
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &long_recorded),
+        Some(ModelInfo {
+            model: "Haiku 5.5".to_owned(),
+            effort: None,
+        }),
+        "recorded banner + styled notices + /clear past MAX_PARSED_LINES must keep the banner model"
+    );
+
+    // Also test styled warning + hidden-count + auto-mode notices right before
+    // `/clear` past the 2,000-line window.
+    prefix.extend([
+        TerminalLine::from_raw(" ▐▛███▛█   Claude Code v2.1.340"),
+        TerminalLine::from_raw("▝▜██████▀  Sonnet 5.5 with high effort · Claude Ultra"),
+        TerminalLine::from_raw(" ▝▝   ▝▝   ~/tide-pool"),
+        TerminalLine::from_raw("\x1b[38;2;215;175;95m⚠\x1b[39m 2 MCP servers need authentication · run /mcp"),
+        TerminalLine::from_raw("  \x1b[2m1 more notice hidden (ctrl+o to expand)\x1b[0m"),
+        TerminalLine::from_raw("❯ /clear"),
+    ]);
+    let long_synthetic = TerminalLines {
+        base_line: 0,
+        lines: prefix,
+    };
+    assert!(long_synthetic.lines.len() > ReaderLimits::MAX_PARSED_LINES);
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &long_synthetic),
+        Some(ModelInfo {
+            model: "Sonnet 5.5".to_owned(),
+            effort: Some("high".to_owned()),
+        }),
+        "styled banner notices before /clear past MAX_PARSED_LINES must read styling from the windowed slice"
     );
 }

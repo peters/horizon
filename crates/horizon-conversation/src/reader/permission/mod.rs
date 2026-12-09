@@ -11,7 +11,7 @@ use crate::model::{
     AgentKind, DocumentLimits, PermissionPrompt, PermissionPromptCode, PermissionPromptField, PermissionPromptKind,
     PermissionPromptOption,
 };
-use crate::reader::common::{STATUS_GLYPHS, is_border, trim_spaces};
+use crate::reader::common::{STATUS_GLYPHS, is_border, is_hint_line, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, clamp_utf8};
 
 use body::{
@@ -298,8 +298,11 @@ fn parse_claude_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPromp
     let raw_title = trim_spaces(&tail[title_idx]);
     let title_lower = raw_title.to_lowercase();
 
-    // Never treat an AskUserQuestion or a permission approval prompt as an agent overlay.
+    // Never treat an AskUserQuestion, a permission approval prompt, or an idle
+    // composer mode/hint footer (left above a ghost overlay key-hint line) as
+    // an agent overlay.
     if title_lower.ends_with('?')
+        || is_hint_line(raw_title, false)
         || raw_title.starts_with("Ask · ")
         || title_lower.contains("do you want to")
         || title_lower.contains("would you like to")
@@ -640,6 +643,19 @@ fn detect_unknown_prompt_tail(tail: &[String]) -> Option<(usize, PermissionPromp
 
     if !has_prompt_footer && !has_yn_prompt && !has_cursor_options {
         return None;
+    }
+
+    // A lone ghost overlay key-hint line left below an idle composer hint
+    // (`⏵⏵ auto mode on (shift+tab to cycle)`) with no prompt content or
+    // options is not an active prompt.
+    if !has_yn_prompt && !has_cursor_options {
+        let non_empty_above: Vec<&String> = tail[..last_non_empty]
+            .iter()
+            .filter(|l| !l.trim().is_empty() && !is_border(l))
+            .collect();
+        if !non_empty_above.is_empty() && non_empty_above.iter().all(|l| is_hint_line(l, false)) {
+            return None;
+        }
     }
 
     let start = if let Some(first_opt) = options.first() {

@@ -77,7 +77,7 @@ impl ConversationDocument {
     pub fn has_embeds(&self) -> bool {
         self.blocks.iter().any(|block| match &block.body {
             BlockBody::Person(nodes) | BlockBody::Agent(nodes) => nodes_contain_embed(nodes, 0),
-            BlockBody::ToolRun(_) | BlockBody::Question(_) => false,
+            BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) => false,
         })
     }
 }
@@ -147,6 +147,8 @@ pub enum BlockBody {
     ToolRun(Vec<ToolCall>),
     /// An interactive question presented by the agent.
     Question(Question),
+    /// A quiet session boundary divider (for example `"Conversation cleared"` or `"Conversation compacted"`).
+    Divider(String),
 }
 
 /// One tool invocation inside a [`BlockBody::ToolRun`].

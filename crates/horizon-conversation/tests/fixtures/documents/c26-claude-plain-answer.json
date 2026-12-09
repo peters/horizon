@@ -2,32 +2,6 @@
   "has_conversation_form": true,
   "blocks": [
     {
-      "id": 4,
-      "body": {
-        "Agent": [
-          {
-            "Code": {
-              "language": null,
-              "text": "  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with /model.",
-              "tokens": []
-            }
-          }
-        ]
-      }
-    },
-    {
-      "id": 5,
-      "body": {
-        "ToolRun": [
-          {
-            "name": "1",
-            "argument": "more notice hidden",
-            "preview": []
-          }
-        ]
-      }
-    },
-    {
       "id": 12,
       "body": {
         "Person": [

@@ -1,0 +1,11 @@
+{
+  "blocks": [
+    {
+      "id": 443,
+      "kind": "divider",
+      "label": "Conversation cleared"
+    }
+  ],
+  "hasConversationForm": true,
+  "status": null
+}
