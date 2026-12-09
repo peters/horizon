@@ -124,6 +124,7 @@ pub(super) struct SyncController {
     remote_panel_sizes: HashMap<PanelId, [f32; 2]>,
     geometry_holds: geometry_hold::GeometryHolds,
     remote_tidy: Option<actions::RemoteTidy>,
+    pending_remote_workspace_select: Option<(String, String, Instant)>,
 }
 
 impl SyncController {

@@ -189,6 +189,21 @@ rows are in `docs/architecture/sync-contract.md`.
   one line of at most `200` characters, zero bytes are written to
   `SyncSubscriberCache`, and no path from the home touches the local filesystem.
 
+## Picker (`crates/horizon-ui/src/dir_picker/{home,home_clone,clone_step,clone_step_driver}.rs`)
+
+- **Untrusted display text only.** Every repository name, description,
+  destination path, status, and `error_detail` from the home is treated as
+  untrusted plain text, sanitized and bounded to at most 200 characters on a
+  single line (`error_detail` is shown only for `RepoCloneErrorKind::Other`),
+  and never parsed as a command or used to touch the local filesystem.
+- **No local path expansion.** `~` abbreviation and expansion in the home
+  picker and remote clone step use only the `known_home` path reported by the
+  home node, never the local `$HOME` environment variable.
+- **Non-blocking UI loop and non-cancelling close.** The frame loop only polls
+  handles (`try_recv`, `try_next`) with repaint wakes. Closing the picker or
+  dropping the controller detaches without sending `RepoCloneCancel`; only
+  explicit `Escape` or **Cancel** during a clone sends a cancel request.
+
 ## What the guarantees do not cover
 
 - **No new privilege for Full access devices.** A Full access away device can
