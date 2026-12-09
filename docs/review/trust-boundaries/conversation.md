@@ -137,10 +137,20 @@ workstation. The receiver examines the block again.
   above or below the input box, never by matching status text mid-body. Live
   status rows count only at the isolated final non-empty row directly above the
   input box (outside code fences, quotes, answers, and tool results) matching
-  that program's recorded positive structure, and a completed turn marker
-  (`Worked for <duration> • <clock>` / `· <clock>`, `✻ Worked for ...`,
-  `▸ Thought for ...`, `▣ ...`) or idle `? for shortcuts` footer below it
-  always wins. In Claude Code and Codex, footer busy detection
+  that program's recorded positive structure (in Claude Code, including any
+  contiguous indented `⎿` or todo sub-lines under the column-0 spinner row,
+  ended by a blank or column-0 row, and accepting ASCII `*` when it carries a
+  Unicode ellipsis `…` and either ends there or carries a parenthesised timer,
+  token, interrupt, thinking, or hook clause), and a completed turn marker
+  (`Worked for <duration> • <clock>` / `· <clock>`, `▸ Worked for ...`,
+  `✻ Worked for ...`, `▸ Thought for ...`, `○ Thought for ...`, `▣ ...`) or
+  idle `? for shortcuts` footer below it always wins. Stated limit: a bare
+  column-0 `* Loading…` (Unicode ellipsis with no parenthesised clause) or
+  `* Loading… (5s)` placed directly above an idle Claude Code input box with no
+  completed summary below is structurally identical to a real `*` spinner frame
+  and reports `Working` (bounded by the 2 s Stop fallback release), whereas
+  indented `* ` bullets, `* Working...`, and `* Loading… (see below)` stay idle
+  and remain in the transcript. In Claude Code and Codex, footer busy detection
   (`has_claude_interrupt_footer`, `has_codex_interrupt_footer`) inspects only
   lines below the input box when `has_conversation_form` is true, `doc.status`
   is `None`, no completed turn marker ends the body, and no trailing permission

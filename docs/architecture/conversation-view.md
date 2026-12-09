@@ -164,7 +164,15 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   under the cursor there instead of moving to the next tab. All readers derive
   active working state only by position and positive structure in each program's
   live region directly above or below the input box (`live_status.rs`), never by
-  matching status text mid-body. When Claude Code or Codex streams prose with no
+  matching status text mid-body. In Claude Code, a live status row directly
+  above the `❯` input box may be followed by any number of contiguous indented
+  sub-lines (such as `⎿` and active todo rows, ending only on a blank or
+  column-0 row), and accepts every recorded spinner frame glyph (`·`, `✢`, `*`,
+  `✳`, `✶`, `✻`, `✽`, and braille); ASCII `*` requires the Unicode ellipsis `…`
+  plus either end-of-line or a balanced parenthesised status clause (timer,
+  tokens, interrupt/key hint, `thinking`, or `hooks`) so Markdown bullets such
+  as `* Working...` or `* Loading… (see below)` stay prose. When Claude Code or
+  Codex streams prose with no
   spinner row and no completed turn marker, question, or permission prompt, a
   footer segment equal to `esc to interrupt` below the input box (or below the
   last tail border) sets the active working status (`Working…`) unless the
