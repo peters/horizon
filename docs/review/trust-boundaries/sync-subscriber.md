@@ -380,7 +380,10 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   (`crates/horizon-ui/src/pasted_path_check.rs`, queue cap `8`, `250 ms`
   deadline) checks every candidate with `symlink_metadata` (following symlinks
   with `metadata`, matching `PanelUploadFile`) and refuses folders, missing
-  paths, sockets, FIFOs, and devices without opening the file. While a
+  paths, sockets, FIFOs, and devices without opening them. For a regular file
+  the worker then makes the checks of `PanelUploadFile::probe` (not empty, at
+  most `20 MiB`, an allowed image or PDF type) and reads only the file header;
+  a file that the home would refuse stays pasted text. While a
   pasted-path mirror upload sends or shows a failure card (and only before home
   paths are typed), the card offers **Type the original path** so the person can
   explicitly cancel the upload and type the original text instead. The frame loop only

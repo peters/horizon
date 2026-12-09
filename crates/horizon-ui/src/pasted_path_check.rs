@@ -12,6 +12,7 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError};
 use std::time::{Duration, Instant};
 
 use egui::{Context, ViewportId};
+use horizon_core::sync::{MAX_PANEL_FILE_BYTES, PanelUploadFile};
 use horizon_core::{PanelId, PastedPathCandidate, user_home_dir};
 
 /// Maximum time the UI waits for the local `stat` worker before falling back to
@@ -253,12 +254,18 @@ fn check_all_regular_files(candidates: &[PastedPathCandidate], home_dir: Option<
     let mut resolved = Vec::with_capacity(candidates.len());
     for candidate in candidates {
         let path = candidate.resolve(home_dir)?;
-        if !is_regular_local_file(&path) {
+        if !is_regular_local_file(&path) || !home_would_accept(&path) {
             return None;
         }
         resolved.push(path);
     }
     Some(resolved)
+}
+
+/// The same type, size and empty-file checks that the upload makes before its first send. A file that the home
+/// refuses can never be sent, so its path stays pasted text (for example `~/.bashrc` after `vim `).
+fn home_would_accept(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| meta.len() <= MAX_PANEL_FILE_BYTES) && PanelUploadFile::probe(path).is_ok()
 }
 
 fn is_regular_local_file(path: &Path) -> bool {
@@ -294,13 +301,35 @@ mod tests {
         panic!("pasted path check worker did not respond in time");
     }
 
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nsynthetic image";
+
+    #[test]
+    fn worker_refuses_files_that_the_home_would_not_accept() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let text = tmp.path().join("notes.txt");
+        let empty = tmp.path().join("empty.png");
+        let image = tmp.path().join("shot.png");
+        std::fs::write(&text, "plain text").expect("write text");
+        std::fs::write(&empty, b"").expect("write empty");
+        std::fs::write(&image, PNG).expect("write image");
+
+        assert!(super::home_would_accept(&image));
+        assert!(!super::home_would_accept(&text));
+        assert!(!super::home_would_accept(&empty));
+        let mixed = [
+            PastedPathCandidate::Absolute(image),
+            PastedPathCandidate::Absolute(text),
+        ];
+        assert_eq!(super::check_all_regular_files(&mixed, None), None);
+    }
+
     #[test]
     fn worker_accepts_regular_files_and_symlinks_to_regular_files() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let file_a = tmp.path().join("shot.png");
         let file_b = tmp.path().join("doc.pdf");
-        std::fs::write(&file_a, b"png").expect("write a");
-        std::fs::write(&file_b, b"pdf").expect("write b");
+        std::fs::write(&file_a, PNG).expect("write a");
+        std::fs::write(&file_b, b"%PDF-1.7\nsynthetic").expect("write b");
 
         let ctx = Context::default();
         let mut checker = PastedPathChecker::new();
@@ -359,7 +388,7 @@ mod tests {
         let file = tmp.path().join("shot.png");
         let folder = tmp.path().join("sub");
         let missing = tmp.path().join("nope.png");
-        std::fs::write(&file, b"png").expect("write");
+        std::fs::write(&file, PNG).expect("write");
         std::fs::create_dir(&folder).expect("mkdir");
 
         let ctx = Context::default();

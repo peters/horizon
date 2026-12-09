@@ -269,12 +269,11 @@ or a rented Linux machine with Xvfb. Use synthetic files only.
    `$T/files/photo.png` into the panel.
 
 3. Put the path of `notes.txt` on the clipboard as plain text and paste it
-   into the mirrored panel.
+   into the mirrored panel. Do the same with the path of an empty file.
 
-   Result: The card shows **Nothing was sent** and the **Type the original
-   path** button. Click **Type the original path**.
-
-   Result: The card closes and the panel gets `$T/files/notes.txt`.
+   Result: Horizon starts no upload and shows no card, because the home
+   accepts only images and PDF files that are not empty and not larger than
+   20 MiB. The panel gets the pasted path as text.
 
 4. Paste a missing path (`$T/files/missing.png`), a folder path (`$T/files`),
    and ordinary text (`echo /tmp/ok`) into the mirrored panel, one at a time.
