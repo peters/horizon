@@ -415,9 +415,8 @@ fn bake_minimap_static_shapes(
                             meshes.push((clip_rect, Shape::Mesh(Arc::new(mesh))));
                         }
                     }
-                    Primitive::Callback(callback) => {
-                        meshes.push((clip_rect, Shape::Callback(callback)));
-                    }
+                    Primitive::Callback(callback) => meshes.push((clip_rect, Shape::Callback(callback))),
+                    Primitive::Clear(rect) => meshes.push((clip_rect, Shape::Clear(rect))),
                 }
             }
         } else {
@@ -909,6 +908,23 @@ mod tests {
             .nodes
             .iter()
             .any(|(_, node)| node.label() == Some("Workspace minimap"))
+    }
+
+    #[test]
+    fn cached_geometry_keeps_a_clipped_clear_between_meshes() {
+        use egui::epaint::{ClippedShape, Shape, TessellationOptions};
+
+        let clip = Rect::from_min_size(Pos2::ZERO, Vec2::splat(20.0));
+        let clear = clip.translate(Vec2::splat(4.0));
+        let fill = ClippedShape::new(clip, Shape::rect_filled(clip, 0, egui::Color32::WHITE));
+        let entries = [fill.clone(), ClippedShape::new(clip, Shape::Clear(clear)), fill];
+        let (shapes, _, _) = super::bake_minimap_static_shapes(&entries, 1.0, TessellationOptions::default());
+
+        assert!(matches!(
+            shapes.as_slice(),
+            [(_, Shape::Mesh(_)), (clip_rect, Shape::Clear(rect)), (_, Shape::Mesh(_))]
+                if *clip_rect == clip && *rect == clear
+        ));
     }
 
     fn window_with_default_panel(size: [f32; 2]) -> (crate::app::test_support::TestWindow, horizon_core::PanelId) {
