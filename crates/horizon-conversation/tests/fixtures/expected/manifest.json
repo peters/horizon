@@ -1871,5 +1871,31 @@
       "CONV-27",
       "CONV-44"
     ]
+  },
+  {
+    "file": "claude-partial-banner-repaint.txt",
+    "expected": "claude-partial-banner-repaint.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-resize-orphan-echo-seam.txt",
+    "expected": "claude-resize-orphan-echo-seam.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
   }
 ]

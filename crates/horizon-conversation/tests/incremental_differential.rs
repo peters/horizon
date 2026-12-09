@@ -704,6 +704,8 @@ fn claude_new_local_command_spoof_and_resize_fixtures_match_full_build() {
         "claude-effort-confirm-and-dismiss.txt",
         "claude-bash-model-spoof.txt",
         "claude-resize-repaint-seam.txt",
+        "claude-partial-banner-repaint.txt",
+        "claude-resize-orphan-echo-seam.txt",
     ] {
         let input = load_terminal_lines(file, 0, None);
         let lengths: Vec<usize> = (1..=input.lines.len()).collect();

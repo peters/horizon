@@ -251,6 +251,14 @@ const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
         "claude-resize-repaint-seam.json",
         "Hides paired /effort (including wrapped continuation) and strips orphaned dismissed/cancelled hook remnants at the resize seam so existing multi-turn replay dedup matches shared completion statuses and the cut-off Bash turn",
     ),
+    (
+        "claude-partial-banner-repaint.json",
+        "Strips proved partial logo banner row 2 and notices at the /model confirm repaint seam so existing multi-turn replay dedup removes the doubled T1_ALPHA and T2_BRAVO turns",
+    ),
+    (
+        "claude-resize-orphan-echo-seam.json",
+        "Strips the partial logo banner seam and collapses the proved bare /model orphan echo at the resize multi-turn replay seam so all 16 prompts appear once without doubled turns",
+    ),
 ];
 
 /// Standard FIPS 180-4 SHA-256 digest formatted as lowercase hex, used to compare

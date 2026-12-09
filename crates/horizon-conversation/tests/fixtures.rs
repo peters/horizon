@@ -4,7 +4,7 @@ use std::fs;
 use std::path::PathBuf;
 
 const MAX_FIXTURE_LINE_BYTES: usize = 4_096;
-const EXPECTED_FIXTURE_COUNT: usize = 121;
+const EXPECTED_FIXTURE_COUNT: usize = 123;
 
 fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

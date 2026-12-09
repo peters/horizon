@@ -156,6 +156,8 @@ fn property_every_real_claude_recording_has_no_banner_chrome_or_doubled_prompts(
         "claude-effort-confirm-and-dismiss.txt",
         "claude-bash-model-spoof.txt",
         "claude-resize-repaint-seam.txt",
+        "claude-partial-banner-repaint.txt",
+        "claude-resize-orphan-echo-seam.txt",
     ];
 
     for file in recordings {
@@ -212,6 +214,7 @@ fn property_every_real_claude_recording_has_no_banner_chrome_or_doubled_prompts(
             "claude-status-overlay.txt",
             "claude-bash-model-spoof.txt",
             "claude-resize-repaint-seam.txt",
+            "claude-resize-orphan-echo-seam.txt",
         ];
         if !genuine_repeat_fixtures.contains(&file) {
             let prompts = person_prompts(&doc);
@@ -818,6 +821,7 @@ fn property_every_real_claude_recording_person_prompts_equal_terminal_history_in
         "claude-rewind-overlay.txt",
         "claude-long-60turns.txt",
         "claude-effort-confirm-and-dismiss.txt",
+        "claude-partial-banner-repaint.txt",
     ];
 
     for file in recordings {
@@ -2873,4 +2877,246 @@ fn negative_clear_after_real_turn_or_oversized_notice_block_keeps_old_turns() {
         None,
         "oversized generic notice block must not keep redrawn banner model across /clear"
     );
+}
+
+#[test]
+fn real_claude_partial_banner_repaint_and_resize_orphan_echo_seam_deduplicate_cleanly() {
+    // Case 1: `/model` confirm repainted from scrollback starting at banner row 2
+    // (` ▝▝   ▝▝   /home/demo/tide-pool`) after footer-less `● T2_BRAVO`.
+    let (partial_input, partial_doc) = load_claude_fixture("claude-partial-banner-repaint.txt");
+    assert_eq!(
+        person_prompts(&partial_doc),
+        vec![
+            "Reply with only: T1_ALPHA",
+            "Reply with only: T2_BRAVO",
+            "Reply with only: T3_CHARLIE",
+            "Reply with only: T4_DELTA",
+            "Reply with only: T5_ECHO",
+            "Reply with only: T6_FOXTROT",
+            "Reply with only: T7_GOLF",
+        ],
+        "partial-banner repaint seam must not double T1_ALPHA/T2_BRAVO or leak /model"
+    );
+    let partial_text = collect_all_doc_text(&partial_doc);
+    for leaked in [
+        "▝▝",
+        "/home/demo/tide-pool",
+        "Fable 5.2 is here",
+        "Auto mode lets Claude",
+    ] {
+        assert!(
+            !partial_text.contains(leaked),
+            "partial banner or notice chrome {leaked:?} leaked into Turn 2: {partial_text:?}"
+        );
+    }
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &partial_input),
+        Some(ModelInfo {
+            model: "Sonnet 5.5".to_owned(),
+            effort: None,
+        })
+    );
+
+    // Case 7: resize cut off the `⎿` result row of `❯ /model` at a 6-turn
+    // repainted seam (plus the earlier Case 1 partial-banner seam).
+    let (resize_input, resize_doc) = load_claude_fixture("claude-resize-orphan-echo-seam.txt");
+    let resize_prompts = person_prompts(&resize_doc);
+    assert_eq!(
+        resize_prompts.len(),
+        16,
+        "all 16 sent prompts must appear once with zero orphan /model or doubled tail turns: {resize_prompts:?}"
+    );
+    assert!(
+        !resize_prompts.iter().any(|p| p.trim() == "/model"),
+        "cut-off /model echo at proved multi-turn resize seam must not leak: {resize_prompts:?}"
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &resize_input),
+        Some(ModelInfo {
+            model: "Haiku 5.5".to_owned(),
+            effort: None,
+        })
+    );
+}
+
+#[test]
+fn partial_banner_starting_at_row_1_strips_and_unpaired_partial_banner_stays_content() {
+    // Repaint starting at banner row 1 (`▝▜██████▀  ...`) + row 2 + notices.
+    let (_, doc) = build_claude(&[
+        "\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[39m",
+        "\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku 5.5 · Claude Ultra\x1b[39m",
+        "\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m/home/demo/tide-pool\x1b[39m",
+        "",
+        "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mTurn one\x1b[39m",
+        "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m One.",
+        "\x1b[38;2;153;153;153m✻ Baked for 1s · done 12:50 PM\x1b[39m",
+        "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mTurn two\x1b[39m",
+        "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Two.",
+        "",
+        "\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku 5.5 · Claude Ultra\x1b[39m",
+        "\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m/home/demo/tide-pool\x1b[39m",
+        "",
+        "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mTurn one\x1b[39m",
+        "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m One.",
+        "\x1b[38;2;153;153;153m✻ Baked for 1s · done 12:50 PM\x1b[39m",
+        "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mTurn two\x1b[39m",
+        "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Two.",
+        "\x1b[38;2;153;153;153m✻ Brewed for 1s · done 12:50 PM\x1b[39m",
+    ]);
+    assert_eq!(person_prompts(&doc), vec!["Turn one", "Turn two"]);
+    let text = collect_all_doc_text(&doc);
+    assert!(!text.contains("▝▜") && !text.contains("▝▝"));
+
+    // Negative: row 2 NOT followed by a proved person prompt (followed by prose)
+    // must NOT be stripped.
+    let (_, neg_doc) = build_claude(&[
+        "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mShow glyph\x1b[39m",
+        "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Logo line:",
+        "\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m/home/demo/tide-pool\x1b[39m",
+        "  More prose after the quoted logo line.",
+        "\x1b[38;2;153;153;153m✻ Worked for 1s · done 12:50 PM\x1b[39m",
+    ]);
+    let neg_text = collect_all_doc_text(&neg_doc);
+    assert!(
+        neg_text.contains("/home/demo/tide-pool"),
+        "partial banner row followed by prose must not be stripped: {neg_text:?}"
+    );
+}
+
+const TRUNCATED_UNBALANCED_CASES: &[(&str, &[&str])] = &[
+    (
+        "unclosed_fence_in_prose_with_footer",
+        &[
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mShow snippet\x1b[39m",
+            "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Incomplete code:",
+            "  ```rust",
+            "  fn truncated() {",
+            "",
+            "\x1b[38;2;153;153;153m✻ Worked for 2s · done 10:00 AM\x1b[39m",
+        ],
+    ),
+    (
+        "unclosed_fence_in_prose_without_footer",
+        &[
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mShow snippet\x1b[39m",
+            "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Incomplete code:",
+            "  ```rust",
+            "  fn truncated_no_footer() {",
+        ],
+    ),
+    (
+        "opening_fence_in_truncated_bash_output",
+        &[
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mCheck README\x1b[39m",
+            "\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(cat README.md)",
+            "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39m# Tide pools",
+            "     ```bash",
+            "     cargo build",
+            "     … +20 lines (ctrl+o to expand)",
+            "",
+            "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m The README describes the build.",
+            "",
+            "\x1b[38;2;153;153;153m✻ Worked for 3s · done 10:00 AM\x1b[39m",
+        ],
+    ),
+    (
+        "odd_number_of_fences_across_turns",
+        &[
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mFirst snippet\x1b[39m",
+            "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m One unclosed fence:",
+            "  ```rust",
+            "  let x = 1;",
+            "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:00 AM\x1b[39m",
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mSecond snippet\x1b[39m",
+            "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Balanced fence:",
+            "  ```rust",
+            "  let y = 2;",
+            "  ```",
+            "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:01 AM\x1b[39m",
+        ],
+    ),
+    (
+        "fence_inside_person_message",
+        &[
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mLook at this:\x1b[39m",
+            "\x1b[48;2;55;55;55m  \x1b[38;2;255;255;255m```rust\x1b[39m",
+            "\x1b[48;2;55;55;55m  \x1b[38;2;255;255;255mfn pasted() {}\x1b[39m",
+            "",
+            "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m That looks fine.",
+            "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:00 AM\x1b[39m",
+        ],
+    ),
+    (
+        "ellipsis_truncation_marker_in_read_output",
+        &[
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mRead file\x1b[39m",
+            "\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mRead\x1b[0m(docs/guide.md)",
+            "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39m~~~markdown",
+            "     # Guide",
+            "     … +42 lines (ctrl+o to expand)",
+            "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Guide loaded.",
+            "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:00 AM\x1b[39m",
+        ],
+    ),
+    (
+        "tool_result_ending_before_next_turn_without_prose",
+        &[
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mRun command\x1b[39m",
+            "\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(head -n 3 README.md)",
+            "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39m```bash",
+            "     echo hi",
+            "     … +10 lines (ctrl+o to expand)",
+            "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:00 AM\x1b[39m",
+        ],
+    ),
+];
+
+#[test]
+fn truncated_and_unbalanced_regions_do_not_bleed_into_next_turn() {
+    for &(name, body) in TRUNCATED_UNBALANCED_CASES {
+        let mut lines: Vec<&str> = vec![
+            "\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[39m",
+            "\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mOpus 5.5 · Claude Ultra\x1b[39m",
+            "\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m~/tide-pool\x1b[39m",
+            "",
+        ];
+        lines.extend_from_slice(body);
+        lines.extend_from_slice(&[
+            "",
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m",
+            "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mHaiku 5.5\x1b[39m",
+            "",
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mNext normal turn\x1b[39m",
+            "\x1b[38;2;255;255;255m\x1b[49m●\x1b[39m Next normal answer.",
+            "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:02 AM\x1b[39m",
+        ]);
+        let (input, doc) = build_claude(&lines);
+        let prompts = person_prompts(&doc);
+        assert!(
+            !prompts.iter().any(|p| p.trim() == "/model"),
+            "[{name}] /model echo leaked as a fake person turn: {prompts:?}"
+        );
+        assert_eq!(
+            prompts.last().map(String::as_str),
+            Some("Next normal turn"),
+            "[{name}] next turn did not classify normally: {prompts:?}"
+        );
+        let all_text = collect_all_doc_text(&doc);
+        assert!(
+            !all_text.contains("Set model to Haiku 5.5"),
+            "[{name}] /model result leaked into document: {all_text:?}"
+        );
+        assert!(
+            all_text.contains("Next normal answer."),
+            "[{name}] next answer missing: {all_text:?}"
+        );
+        assert_eq!(
+            extract_model_info(AgentKind::Claude, &input),
+            Some(ModelInfo {
+                model: "Haiku 5.5".to_owned(),
+                effort: None,
+            }),
+            "[{name}] model chip failed to update to Haiku 5.5"
+        );
+    }
 }

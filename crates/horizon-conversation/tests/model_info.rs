@@ -623,6 +623,20 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Terminal,
+        file: "claude-partial-banner-repaint.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Sonnet 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-orphan-echo-seam.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
         file: "status-and-premarker.txt",
         kind: AgentKind::Claude,
         origin: FixtureOrigin::SyntheticUnitFixture,
@@ -1616,5 +1630,37 @@ fn claude_model_chip_rejects_fenced_agent_turn_and_person_spoofs() {
         extract_model_info(AgentKind::Claude, &person_msg),
         expected_haiku,
         "person message containing Set model to gpt-4o must leave chip unchanged"
+    );
+}
+
+#[test]
+fn claude_truncated_bash_opening_fence_still_updates_model_chip_after_model_pair() {
+    let base = load_fixture(FixtureDir::Terminal, "c25-claude-start-screen.txt");
+    let lines = append_lines(
+        base,
+        &[
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mRead README.md\x1b[39m",
+            "",
+            "\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(cat README.md)",
+            "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39m# Tide pools",
+            "     ```bash",
+            "     cargo build",
+            "     … +20 lines (ctrl+o to expand)",
+            "",
+            "\x1b[38;2;255;255;255m●\x1b[39m The README describes the build.",
+            "",
+            "\x1b[38;2;153;153;153m✻ Worked for 3s · done 10:00 AM\x1b[39m",
+            "",
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m",
+            "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mSonnet 5.5\x1b[39m",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &lines),
+        Some(ModelInfo {
+            model: "Sonnet 5.5".to_owned(),
+            effort: None,
+        }),
+        "an opening code fence in truncated Bash output must not block a later proved /model update"
     );
 }
