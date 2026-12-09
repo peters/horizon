@@ -18,9 +18,10 @@ pub(crate) const MAX_PROBED_DIMENSIONS_TOTAL: usize = 8_192;
 /// with thousands of pictures.
 pub(crate) const MAX_IDENTITY_RECHECKS_PER_DOCUMENT: usize = 64;
 
-/// Maximum changed pictures re-probed inline (header-only `open_resolved_asset`) when
-/// a `stat` re-check detects an identity change in one worker document. Further changed
-/// pictures in the same document publish `(0, 0)` and queue on `horizon-sync-convo-pic`.
+/// Maximum changed or revalidating pictures re-probed inline (header-only `open_resolved_asset`)
+/// in one worker document or scheduled step. Further changed or revalidating pictures in the
+/// same document keep their current `Found` stamp (`revalidating = Some(token)`) and queue an
+/// async probe on `horizon-sync-convo-pic`.
 pub(crate) const MAX_INLINE_REPROBES_PER_DOCUMENT: usize = 8;
 
 /// Short settle window for freshly modified files. A file whose `mtime` is within this
@@ -59,7 +60,7 @@ impl PictureIdentity {
     }
 }
 
-use super::state_machine::JobToken;
+use super::state_machine::{JobToken, RevalidationToken};
 
 /// Return whether a file modification timestamp is within [`PICTURE_WRITE_SETTLE_WINDOW`]
 /// of `wall_now`, indicating the file may still be in the middle of a rewrite.
@@ -124,6 +125,7 @@ pub(crate) enum PictureState {
         dims: [u32; 2],
         roots_fp: u64,
         recheck_after: Option<Instant>,
+        revalidating: Option<RevalidationToken>,
     },
     PermanentFailure {
         seq: u64,
@@ -165,6 +167,7 @@ impl PictureState {
     }
 
     /// Return the stamped `[width, height]` represented by this state (`None` when `[0, 0]`).
+    #[cfg(test)]
     #[must_use]
     pub(crate) const fn stamped_dims(&self) -> Option<[u32; 2]> {
         match self {
@@ -175,6 +178,53 @@ impl PictureState {
             | Self::TemporaryFailure { .. } => None,
         }
     }
+
+    /// Return whether an asynchronous probe or revalidation is currently in flight.
+    #[must_use]
+    pub(crate) const fn is_in_flight(&self) -> bool {
+        matches!(
+            self,
+            Self::Probing { .. }
+                | Self::Found {
+                    revalidating: Some(_),
+                    ..
+                }
+        )
+    }
+
+    /// Resolve how this state maps into a published `[width, height]` stamp under the
+    /// stale-while-revalidating invariant.
+    #[must_use]
+    pub(crate) const fn stamp_resolution(&self) -> StampResolution {
+        match self {
+            Self::Found { dims, .. } => StampResolution::Dims(*dims),
+            Self::PermanentFailure { .. }
+            | Self::TemporaryFailure {
+                kind: TemporaryProbeFailure::NotFound | TemporaryProbeFailure::NotAllowedYet,
+                ..
+            } => StampResolution::Clear,
+            Self::Absent { .. }
+            | Self::Probing { .. }
+            | Self::TemporaryFailure {
+                kind: TemporaryProbeFailure::PartialOrUnreadable | TemporaryProbeFailure::Unsettled,
+                ..
+            } => StampResolution::KeepPrevious,
+        }
+    }
+}
+
+/// How a [`PictureState`] resolves into the published `[width, height]` of an image embed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StampResolution {
+    /// Positive verified dimension stamp from [`PictureState::Found`].
+    Dims([u32; 2]),
+    /// Positive knowledge that no valid picture exists for the current roots or identity
+    /// (`PermanentFailure`, `TemporaryFailure(NotFound | NotAllowedYet)`): clear to `[0, 0]`.
+    Clear,
+    /// Pending or transient state (`Absent`, `Probing`, `TemporaryFailure(Unsettled |
+    /// PartialOrUnreadable)`): keep any carried-forward stamp from the previous published
+    /// document, or `[0, 0]` if never stamped.
+    KeepPrevious,
 }
 
 /// Every event that can drive a `(panel_id, AssetRef)` state transition.

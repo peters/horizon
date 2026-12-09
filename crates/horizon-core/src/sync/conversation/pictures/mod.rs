@@ -36,11 +36,14 @@ use self::encode::{EncodePictureError, EncodedConversationPicture};
 pub(crate) use self::encode::{
     PictureEncodeCache as TestPictureEncodeCache, resolve_and_encode_picture as test_resolve_and_encode_picture,
 };
+#[cfg(test)]
+pub(crate) use self::probe::ProbeCache as TestProbeCache;
 use self::probe::{
     IdentityStatResult, ProbeCache, identity_matches_disk, probe_asset_dimensions, roots_fingerprint,
     stat_identity_on_disk,
 };
 pub(crate) use self::probe::{ProbeOutcome, roots_fingerprint as roots_fingerprint_for_roots};
+pub(crate) use self::state_machine::StampResolution;
 use self::state_machine::{
     DIMENSION_PROBE_RETRY_BASE_INTERVAL, JobToken, MAX_IDENTITY_RECHECKS_PER_DOCUMENT,
     MAX_INLINE_REPROBES_PER_DOCUMENT, PictureEvent, PictureIdentity, PictureState, ProbeAction,
@@ -48,7 +51,8 @@ use self::state_machine::{
 #[cfg(test)]
 pub(crate) use self::state_machine::{
     JobToken as TestJobToken, MAX_DIMENSION_PROBE_ATTEMPTS,
-    MAX_IDENTITY_RECHECKS_PER_DOCUMENT as TEST_MAX_IDENTITY_RECHECKS_PER_DOCUMENT, MAX_PROBED_DIMENSIONS_PER_PANEL,
+    MAX_IDENTITY_RECHECKS_PER_DOCUMENT as TEST_MAX_IDENTITY_RECHECKS_PER_DOCUMENT,
+    MAX_INLINE_REPROBES_PER_DOCUMENT as TEST_MAX_INLINE_REPROBES_PER_DOCUMENT, MAX_PROBED_DIMENSIONS_PER_PANEL,
     MAX_PROBED_DIMENSIONS_TOTAL, PermanentProbeFailure as TestPermanentProbeFailure, PictureEvent as TestPictureEvent,
     PictureIdentity as TestPictureIdentity, PictureState as TestPictureState, ProbeAction as TestProbeAction,
     TemporaryProbeFailure as TestTemporaryProbeFailure, retry_backoff_interval,
@@ -163,8 +167,16 @@ impl ConversationPictureService {
         }
     }
 
+    /// Resolve how `(panel_id, asset)` maps into a published `[width, height]` stamp,
+    /// refreshing LRU recency on a `Found` hit.
+    #[must_use]
+    pub(crate) fn stamp_resolution(&mut self, panel_id: &str, asset: &AssetRef) -> StampResolution {
+        self.probe_cache.stamp_resolution(panel_id, asset)
+    }
+
     /// Return cached original `[width, height]` if the entry is in [`PictureState::Found`],
     /// refreshing its LRU recency on hit.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn cached_dimensions(&mut self, panel_id: &str, asset: &AssetRef) -> Option<[u32; 2]> {
         self.probe_cache.cached_dimensions(panel_id, asset)
@@ -238,19 +250,20 @@ impl ConversationPictureService {
     }
 
     /// Synchronize all unique image `assets` from one worker document against the single
-    /// probe state map, returning the target `[width, height]` to stamp for each asset
-    /// (`[0, 0]` for unprobed, probing, or failed assets).
+    /// probe state map, returning the target `[width, height]` to stamp for each asset.
     ///
     /// Runs on `horizon-sync-pub` (never the UI thread). Every transition flows through
-    /// [`state_machine::transition`]. Rate-bounds cheap metadata `stat` identity re-checks
-    /// to [`MAX_IDENTITY_RECHECKS_PER_DOCUMENT`] per worker document using a per-panel
-    /// rotating cursor, and bounds inline header-only re-probes on detected file changes to
-    /// [`MAX_INLINE_REPROBES_PER_DOCUMENT`].
+    /// [`state_machine::transition`]. Under the stale-while-revalidating invariant, entries
+    /// in pending or evicted states (`StampResolution::KeepPrevious`) carry forward their
+    /// non-zero stamp from `prev_dims` (the previous published document of the same epoch)
+    /// until positive knowledge replaces or clears it.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sync_document_embeds(
         &mut self,
         panel_id: &str,
         assets: &[AssetRef],
         roots: &ConversationAssetRoots,
+        prev_dims: &HashMap<AssetRef, [u32; 2]>,
         wake: Option<&RepaintHook>,
         now: Instant,
         next_wake: &mut Option<Instant>,
@@ -280,7 +293,11 @@ impl ConversationPictureService {
                 now,
                 next_wake,
             );
-            let dims = self.probe_cache.state(panel_id, asset).stamped_dims().unwrap_or([0, 0]);
+            let dims = match self.probe_cache.state(panel_id, asset).stamp_resolution() {
+                StampResolution::Dims(d) => d,
+                StampResolution::Clear => [0, 0],
+                StampResolution::KeepPrevious => prev_dims.get(asset).copied().unwrap_or([0, 0]),
+            };
             target_dims.insert(asset.clone(), dims);
         }
         target_dims
@@ -373,11 +390,28 @@ impl ConversationPictureService {
                 identity,
                 roots_fp: cached_fp,
                 recheck_after,
+                revalidating,
                 ..
             } => {
                 if cached_fp != roots_fp {
                     PictureEvent::RootsChange { roots_fp, now }
-                } else if in_window || recheck_after.is_some_and(|due| now >= due) {
+                } else if recheck_after.is_some() {
+                    doc_event(in_window)
+                } else if revalidating.is_some() {
+                    if in_window {
+                        match self.check_identity_stat(&identity) {
+                            IdentityStatResult::Changed => PictureEvent::IdentityRecheckChanged {
+                                roots_fp,
+                                now,
+                                settled: true,
+                            },
+                            IdentityStatResult::Missing => PictureEvent::IdentityRecheckMissing { roots_fp, now },
+                            IdentityStatResult::Same => doc_event(false),
+                        }
+                    } else {
+                        doc_event(false)
+                    }
+                } else if in_window {
                     self.stat_to_event(&identity, roots_fp, now)
                 } else {
                     doc_event(false)
@@ -451,7 +485,7 @@ impl ConversationPictureService {
             now,
             next_wake,
         );
-        true
+        false
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -470,19 +504,22 @@ impl ConversationPictureService {
         let shared = Arc::clone(self.ensure_worker());
         let mut q = shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
         if q.shutdown {
+            self.probe_cache
+                .defer_retry_without_clearing_stamp((panel_id.to_owned(), asset.clone()), now);
             return;
         }
         if q.jobs.len() >= MAX_PICTURE_WORKER_QUEUE {
-            // Revert `Probing` back to `Absent` so backpressure retries cleanly after the wake.
-            let _ = self
-                .probe_cache
-                .apply((panel_id.to_owned(), asset.clone()), PictureEvent::Eviction);
+            // Preserve any `Found` stamp via `recheck_after`; revert non-`Found` to `Absent`.
             let due = now + DIMENSION_PROBE_RETRY_BASE_INTERVAL;
+            self.probe_cache
+                .defer_retry_without_clearing_stamp((panel_id.to_owned(), asset.clone()), due);
             *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
             return;
         }
         shared.ensure_started(&mut q);
         if q.shutdown {
+            self.probe_cache
+                .defer_retry_without_clearing_stamp((panel_id.to_owned(), asset.clone()), now);
             return;
         }
         q.jobs.push_back(WorkerJob::Probe(ProbeJob {
@@ -501,19 +538,21 @@ impl ConversationPictureService {
         shared.changed.notify_one();
     }
 
-    /// Drive a scheduled probe or deferred re-check for `(panel_id, asset)` at `now`.
+    /// Drive a scheduled probe or deferred re-check for `(panel_id, asset)` at `now`,
+    /// sharing `inline_reprobes_used` across all assets in one document step.
     ///
     /// Returns `(dims_changed, next_due)`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn ensure_dimension_probe(
         &mut self,
         panel_id: &str,
         asset: &AssetRef,
         roots: &ConversationAssetRoots,
+        inline_reprobes_used: &mut usize,
         wake: Option<&RepaintHook>,
         now: Instant,
     ) -> (bool, Option<Instant>) {
         let roots_fp = roots_fingerprint(roots);
-        let mut inline_reprobes_used = 0usize;
         let mut due = None;
         let changed = self.drive_asset_for_document(
             panel_id,
@@ -521,7 +560,7 @@ impl ConversationPictureService {
             roots,
             roots_fp,
             false,
-            &mut inline_reprobes_used,
+            inline_reprobes_used,
             wake,
             now,
             &mut due,
@@ -703,9 +742,8 @@ impl ConversationPictureService {
                         && let ProbeOutcome::Found { ref file_identity, .. } = outcome
                         && !self.check_identity_matches_disk(file_identity)
                     {
-                        let _ = self
-                            .probe_cache
-                            .apply((panel_id.clone(), asset), PictureEvent::Eviction);
+                        self.probe_cache
+                            .defer_retry_without_clearing_stamp((panel_id.clone(), asset), now);
                         if !updated_panels.contains(&panel_id) {
                             updated_panels.push(panel_id);
                         }

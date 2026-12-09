@@ -672,8 +672,8 @@ workstation off the UI thread.
     transitions flow through one exhaustive pure function
     `transition(state, event) -> (state, effects)` in `pictures/state_machine.rs`
     (zero wildcard arms) over `Absent(seq)`, `Probing(seq, attempts,
-    previous_identity)`, `Found(seq, identity, dims, roots_fp, recheck_after)`,
-    `PermanentFailure(seq, kind, identity, roots_fp)`, and
+    previous_identity)`, `Found(seq, identity, dims, roots_fp, recheck_after,
+    revalidating)`, `PermanentFailure(seq, kind, identity, roots_fp)`, and
     `TemporaryFailure(seq, kind, identity, roots_fp, attempts, retry_after)`.
     Every state carries a monotonic observation sequence number `seq` bumped
     whenever a newer identity, probe start, roots change, eviction, or panel
@@ -686,6 +686,20 @@ workstation off the UI thread.
     whose `token.identity() != state.current_identity()` with
     `TransitionEffects::stale()`, unchanged state, and zero revision; any
     caller-side disk `stat` check is an optimization only, never the guard.
+    Under the stale-while-revalidating invariant, a published stamp for
+    identity `X` is removed or replaced only by positive knowledge: (a) a newer
+    identity was observed for that key (`stat` shows different size or mtime, or
+    the file is gone), (b) a completed probe or settled bytes decode failure of
+    the current identity reports different dimensions or a permanent failure, or
+    (c) a positive policy result reports the picture is no longer allowed by the
+    roots. Revalidation is a flag (`revalidating: Option<RevalidationToken>`) on
+    `Found`, and `Probing` exists only for a key with no stamp. Starting,
+    queueing, deferring past the inline budget, hitting a full worker queue,
+    backing off, evicting entries, a `RootsChange` in itself, or a timer tick
+    never clears or downgrades a visible stamp; when the LRU evicts a `Found`
+    entry of a picture still present in the previous published document of the
+    same epoch, `StampResolution::KeepPrevious` carries the stamp forward until
+    positive knowledge replaces or clears it.
     Every opened-file failure (`NotAnImage`, `TooLarge`, `Unsettled`, opened
     `PartialOrUnreadable`) carries `Some(identity)`; `identity: None` occurs
     only when no file was opened (`InvalidAsset`, `NotFound`, `NotAllowedYet`,
@@ -722,25 +736,31 @@ workstation off the UI thread.
     on `identity.canonical_path`, rate-bounded by
     `MAX_IDENTITY_RECHECKS_PER_DOCUMENT = 64` stats per worker document using a
     per-panel rotating cursor. For a document with thousands of pictures, each
-    worker document performs at most `64` `stat` calls and at most
-    `MAX_INLINE_REPROBES_PER_DOCUMENT = 8` header-only `open_resolved_asset`
-    re-probes on detected changes (O(1) filesystem work per step, zero UI
-    thread work); any additional changed pictures publish `(0, 0)` and queue an
-    async probe on `horizon-sync-convo-pic`. Between the last observation of a
-    resident `Found` picture and the next identity re-check (when no new worker
-    document or bytes request arrives, or while rotating through `N > 64`
-    pictures at `MAX_IDENTITY_RECHECKS_PER_DOCUMENT = 64` per worker document),
-    a quiet on-disk overwrite is not noticed until the next re-check window
+    worker document or scheduled probe pass performs at most `64` `stat` calls
+    and at most `MAX_INLINE_REPROBES_PER_DOCUMENT = 8` header-only
+    `open_resolved_asset` re-probes on detected changes or root changes (O(1)
+    filesystem work per step, zero UI thread work); any additional revalidating
+    pictures keep their current `Found` stamp (`revalidating = Some(token)`) and
+    queue an async probe on `horizon-sync-convo-pic` (falling back to
+    `recheck_after` without clearing the stamp if the worker queue is full).
+    Between the last observation of a resident `Found` picture and the next
+    identity re-check (when no new worker document or bytes request arrives, or
+    while rotating through `N > 64` pictures at
+    `MAX_IDENTITY_RECHECKS_PER_DOCUMENT = 64` per worker document), a quiet
+    on-disk overwrite is not noticed until the next re-check window
     (`ceil(N / 64)` worker documents) or bytes request.
   - **Published document rule, properties, and served-bytes agreement:** a
-    published embed carries dimensions only for the current identity (or
-    `(0, 0)` until probed). When the identity changes, the next published
-    revision carries the new dimensions (or `(0, 0)` until probed, then a
-    further revision) through `PanelConversationState`, the single owner of the
-    strictly increasing published revision sequence per
+    published embed carries dimensions for the last verified identity (or
+    `(0, 0)` until first probed), kept intact while revalidating or carried
+    forward across LRU eviction until positive knowledge updates or clears it.
+    When positive knowledge observes new dimensions or a missing/disallowed/
+    permanently failed file, the next published revision carries the new
+    dimensions (or `(0, 0)`) through `PanelConversationState`, the single owner
+    of the strictly increasing published revision sequence per
     `(panel_id, stream_epoch)` (immutable history, zero epoch rotation on probe
-    updates, monotonic stamps per unchanged resident identity, and zero visible
-    flip with at most one revision when rewritten bytes have equal dimensions).
+    updates, monotonic stamps per unchanged resident identity, zero enrichment
+    revisions on a `RootsChange` with unchanged pictures, and zero visible flip
+    with at most one revision when rewritten bytes have equal dimensions).
     When `resolve_and_encode_picture` serves bytes for a newer identity than
     the current stamp, `BytesRequestOk` triggers `ReprobeChanged` and
     `ConversationPictureService::poll` runs an immediate header-only probe

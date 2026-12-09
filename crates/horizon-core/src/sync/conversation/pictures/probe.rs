@@ -15,8 +15,8 @@ use horizon_conversation::AssetRef;
 
 use super::state_machine::{
     JobToken, MAX_PROBED_DIMENSIONS_PER_PANEL, MAX_PROBED_DIMENSIONS_TOTAL, PermanentProbeFailure, PictureEvent,
-    PictureIdentity, PictureState, TemporaryProbeFailure, TransitionEffects, defer_reprobe_to_async, is_token_current,
-    is_within_settle_window, start_bytes_job, transition,
+    PictureIdentity, PictureState, StampResolution, TemporaryProbeFailure, TransitionEffects, defer_reprobe_to_async,
+    defer_retry_without_clearing_stamp, is_token_current, is_within_settle_window, start_bytes_job, transition,
 };
 use crate::conversation_assets::{AssetResolveError, ConversationAssetRoots, open_resolved_asset};
 use crate::picture::{PictureError, probe_dimensions_from_opened_file};
@@ -210,7 +210,7 @@ impl ProbeCache {
         let oldest = self
             .entries
             .iter()
-            .filter(|((pid, _), entry)| pid == panel_id && !matches!(entry.state, PictureState::Probing { .. }))
+            .filter(|((pid, _), entry)| pid == panel_id && !entry.state.is_in_flight())
             .min_by_key(|(_, entry)| entry.last_used)
             .or_else(|| {
                 self.entries
@@ -230,7 +230,7 @@ impl ProbeCache {
         let oldest = self
             .entries
             .iter()
-            .filter(|(_, entry)| !matches!(entry.state, PictureState::Probing { .. }))
+            .filter(|(_, entry)| !entry.state.is_in_flight())
             .min_by_key(|(_, entry)| entry.last_used)
             .or_else(|| self.entries.iter().min_by_key(|(_, entry)| entry.last_used))
             .map(|(k, _)| k.clone());
@@ -315,21 +315,46 @@ impl ProbeCache {
         is_token_current(&self.state(panel_id, asset), token)
     }
 
-    /// Transition an inline-budget-overflowed `ReprobeChanged` into `PictureState::Probing`
-    /// and return a fresh [`JobToken`] bound to the queued async probe.
+    /// Defer an inline-budget-overflowed `ReprobeChanged` onto the async worker queue.
+    ///
+    /// Keeps [`PictureState::Found`] in place with `revalidating: Some(token)` and reuses
+    /// `inline_token`; transitions non-`Found` states into `PictureState::Probing`.
     pub(crate) fn defer_reprobe_to_async(&mut self, key: (String, AssetRef), inline_token: JobToken) -> JobToken {
         let prev = self.state(&key.0, &key.1);
         let (next, async_token) = defer_reprobe_to_async(&prev, inline_token);
-        self.upsert_entry(key, next);
+        if next != prev {
+            self.upsert_entry(key, next);
+        }
         async_token
     }
 
-    /// Return whether any entry in the store is currently in [`PictureState::Probing`].
+    /// Schedule a retry after a full worker queue or disk-change race without ever clearing
+    /// a [`PictureState::Found`] stamp.
+    pub(crate) fn defer_retry_without_clearing_stamp(&mut self, key: (String, AssetRef), retry_at: Instant) {
+        let prev = self.state(&key.0, &key.1);
+        let next = defer_retry_without_clearing_stamp(&prev, retry_at);
+        self.upsert_entry(key, next);
+    }
+
+    /// Return whether any entry in the store has an async probe or revalidation in flight.
     #[must_use]
     pub(crate) fn has_probing(&self) -> bool {
-        self.entries
-            .values()
-            .any(|entry| matches!(entry.state, PictureState::Probing { .. }))
+        self.entries.values().any(|entry| entry.state.is_in_flight())
+    }
+
+    /// Resolve how `(panel_id, asset)` maps into a published stamp, refreshing LRU recency
+    /// on a `Found` hit.
+    #[must_use]
+    pub(crate) fn stamp_resolution(&mut self, panel_id: &str, asset: &AssetRef) -> StampResolution {
+        let key = (panel_id.to_owned(), asset.clone());
+        let resolution = self.state(panel_id, asset).stamp_resolution();
+        if matches!(resolution, StampResolution::Dims(_)) {
+            let seq = self.next_access_seq();
+            if let Some(entry) = self.entries.get_mut(&key) {
+                entry.last_used = seq;
+            }
+        }
+        resolution
     }
 
     /// Read the current state for `(panel_id, asset)` without modifying LRU recency.
@@ -345,6 +370,7 @@ impl ProbeCache {
 
     /// Return cached original `[width, height]` if the entry is in [`PictureState::Found`],
     /// refreshing its LRU recency on hit.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn cached_dimensions(&mut self, panel_id: &str, asset: &AssetRef) -> Option<[u32; 2]> {
         let key = (panel_id.to_owned(), asset.clone());

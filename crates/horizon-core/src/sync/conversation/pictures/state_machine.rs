@@ -50,6 +50,20 @@
 //!   zero revision. Any caller-side disk `stat` check is an optimization only, never the
 //!   correctness guard.
 //!
+//! - **(g) Stale while revalidating:** a published stamp for identity `X` is removed or
+//!   replaced ONLY by positive knowledge: (1) a newer identity was observed for that key
+//!   (`stat` shows different size or mtime, or the file is gone), (2) a completed probe
+//!   (or settled bytes decode failure) of the current identity reports different dimensions
+//!   or a permanent failure, or (3) a positive policy result reports the picture is no
+//!   longer allowed by the roots. Starting, queueing, deferring, failing to queue (full
+//!   worker queue), backing off, evicting entries, a `RootsChange` in itself, or a timer
+//!   tick never clears or downgrades a visible stamp. Revalidation is a flag
+//!   (`revalidating: Option<RevalidationToken>`) on [`PictureState::Found`], not a
+//!   separate state; [`PictureState::Probing`] exists only for a key that has no stamp.
+//!   If the LRU evicts a `Found` entry of a picture still present in the previous published
+//!   document, [`StampResolution::KeepPrevious`] carries the stamp forward until positive
+//!   knowledge replaces or clears it.
+//!
 //! # Complete Transition Table
 //!
 //! Columns: `(Next state | Publish revision | Retry / next trigger)`.
@@ -62,23 +76,23 @@
 //! |---|---|---|---|---|
 //! | `Absent(s)` | `Probing(s+1)` / no / `QueueProbe(tok)` | `Absent(s)` / no / next doc | `Probing(s+1)` / no / `ReprobeChanged(tok)` | `Temp(s+1, NotFound, None)` / no / timer `1s..16s` + doc + roots |
 //! | `Probing(s)` | `Probing(s)` / no / in-flight probe | `Probing(s)` / no / in-flight probe | `Probing(s+1, 0)` / no / `ReprobeChanged(tok)` | `Temp(s+1, NotFound, None)` / no / timer `1s..16s` + doc + roots |
-//! | `Found(s, F, d, fp, rc)` | fp diff -> `Found(s+1)`/`ReprobeChanged(tok)`; rc due -> `Found(s+1)`/`ReprobeChanged(tok)`; rc future -> `Found(s)`/`Schedule(rc)`; else `Found(s)` (touch LRU) / no / stat window or roots | `Found(s, F, d, fp, None)` / no / stat window or roots | unsettled -> `Found(s+1, F, d, fp, now+250ms)` / no / timer `250ms`; settled -> `Found(s+1, F, d, cur_fp, None)` / no / `ReprobeChanged(tok)` | `Temp(s+1, NotFound, None)` / yes (`0x0`) / timer `1s..16s` + doc + roots |
+//! | `Found(s, F, d, fp, rc, rv)` | fp diff -> `Found(s+1, rv=Some)`/`ReprobeChanged(tok)`; `rv.is_some()` -> keep `Found(s)` (touch LRU); rc due -> `Found(s+1, rv=Some)`/`ReprobeChanged(tok)`; rc future -> `Found(s)`/`Schedule(rc)`; else `Found(s)` (touch LRU) / no / stat window or roots | `Found(s, F, d, fp, rc, rv)` (touch LRU) / no / `Schedule(rc)` or stat window or roots | unsettled -> `Found(s+1, F, d, fp, now+250ms, None)` / no / timer `250ms`; settled -> `Found(s+1, F, d, cur_fp, None, Some)` / no / `ReprobeChanged(tok)` | `Temp(s+1, NotFound, None)` / yes (`0x0`) / timer `1s..16s` + doc + roots |
 //! | `PermanentFailure(s, k, id, fp)` | `id=Some` & fp diff -> `Perm(s+1)`/`ReprobeChanged(tok)`; else keep `s` / no / stat window (if `Some(id)`) or terminal (`InvalidAsset`) | keep `s` / no / stat window (if `Some(id)`) | unsettled -> `Temp(s+1, Unsettled)` / no / timer `250ms`; settled -> `Perm(s+1)` + `ReprobeChanged(tok)` / no / probe completion | `Temp(s+1, NotFound, None)` / no / timer `1s..16s` + doc + roots |
 //! | `TemporaryFailure(s, k, id, fp, a, ra)` | fp diff -> `Probing(s+1, 0)`/`QueueProbe(tok)`; `NotAllowedYet` -> keep `s`; `NotFound` due -> `Probing(s+1)`/`QueueProbe(tok)`, future -> `Schedule(ra)`, capped & in_window -> `Probing(s+1)`/`QueueProbe(tok)`; `Partial/Unsettled` due -> `Probing(s+1)`/`QueueProbe(tok)`, future -> `Schedule(ra)` / no / timer or doc or roots | keep `s` / no / existing `ra` | unsettled -> `Temp(s+1, Unsettled)` / no / timer `250ms`; settled -> `Probing(s+1, 0)` + `ReprobeChanged(tok)` / no / probe completion | `Temp(s+1, NotFound, None)` / no / timer `1s..16s` + doc + roots |
 //!
 //! | State \ Event (all guarded by token) | `ProbeResultOk(tok, id, d)` | `ProbeResultNotAPicture(tok, k, id, settled)` | `ProbeResultTooLarge(tok, id, settled)` | `ProbeResultIoError(tok, k, id)` | `ProbeResultNotAllowed(tok)` |
 //! |---|---|---|---|---|---|
-//! | `Absent(s)` | `Found(s+1, id, d)` / yes / stat + roots | `!settled & id.is_some()` -> `Temp(s+1, Unsettled)` / no / `250ms`; else `Perm(s+1, k, id)` / no / stat (if `Some`) | `!settled` -> `Temp(s+1, Unsettled)` / no / `250ms`; else `Perm(s+1, TooLarge, id)` / no / stat + roots | `Temp(s+1, k, id)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` |
-//! | `Probing(s)` | `Found(s+1, id, d)` / yes / stat + roots | `!settled & id.is_some()` -> `Temp(s+1, Unsettled)` / no / `250ms..16s`; else `Perm(s+1, k, id)` / no / stat (if `Some`) | `!settled` -> `Temp(s+1, Unsettled)` / no / `250ms..16s`; else `Perm(s+1, TooLarge, id)` / no / stat + roots | `Temp(s+1, k, id, a+1)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` |
-//! | `Found(s, F, d0, fp, _)` | `Found(s' , id, d)` (`s'=s+1` if `id!=F` else `s`) / yes iff `d != d0` / stat + roots | `!settled` -> `Found(s+1, F, d0, fp, now+250ms)` / no / timer `250ms`; settled -> `Perm(s+1, k, id)` / yes (`0x0`) / stat (if `Some`) | `!settled` -> `Found(s+1, F, d0, fp, now+250ms)` / no / timer `250ms`; settled -> `Perm(s+1, TooLarge, id)` / yes (`0x0`) / stat + roots | `Unsettled` -> `Found(s+1, F, d0, fp, now+250ms)` / no / timer `250ms`; else `Temp(s+1, k, id, 1)` / yes (`0x0`) / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / yes (`0x0`) / `RootsChange` |
-//! | `PermanentFailure(s)` | `Found(s+1, id, d)` / yes / stat + roots | `!settled & id.is_some()` -> `Temp(s+1, Unsettled)` / no / `250ms`; else `Perm(s+1, k, id)` / no / stat (if `Some`) | `!settled` -> `Temp(s+1, Unsettled)` / no / `250ms`; else `Perm(s+1, TooLarge, id)` / no / stat + roots | `Temp(s+1, k, id, 1)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` |
-//! | `TemporaryFailure(s)` | `Found(s+1, id, d)` / yes / stat + roots | `!settled & id.is_some()` -> `Temp(s+1, Unsettled)` / no / `250ms..16s`; else `Perm(s+1, k, id)` / no / stat (if `Some`) | `!settled` -> `Temp(s+1, Unsettled)` / no / `250ms..16s`; else `Perm(s+1, TooLarge, id)` / no / stat + roots | `Temp(s+1, k, id, next_a)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` |
+//! | `Absent(s)` | `Found(s+1, id, d, rv=None)` / yes / stat + roots | `!settled & id.is_some()` -> `Temp(s+1, Unsettled)` / no / `250ms`; else `Perm(s+1, k, id)` / no / stat (if `Some`) | `!settled` -> `Temp(s+1, Unsettled)` / no / `250ms`; else `Perm(s+1, TooLarge, id)` / no / stat + roots | `Temp(s+1, k, id)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` |
+//! | `Probing(s)` | `Found(s+1, id, d, rv=None)` / yes / stat + roots | `!settled & id.is_some()` -> `Temp(s+1, Unsettled)` / no / `250ms..16s`; else `Perm(s+1, k, id)` / no / stat (if `Some`) | `!settled` -> `Temp(s+1, Unsettled)` / no / `250ms..16s`; else `Perm(s+1, TooLarge, id)` / no / stat + roots | `Temp(s+1, k, id, a+1)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` |
+//! | `Found(s, F, d0, fp, _, _)` | `Found(s', id, d, rv=None)` (`s'=s+1` if `id!=F` else `s`) / yes iff `d != d0` / stat + roots | `!settled` -> `Found(s+1, F, d0, fp, now+250ms, None)` / no / timer `250ms`; settled -> `Perm(s+1, k, id)` / yes (`0x0`) / stat (if `Some`) | `!settled` -> `Found(s+1, F, d0, fp, now+250ms, None)` / no / timer `250ms`; settled -> `Perm(s+1, TooLarge, id)` / yes (`0x0`) / stat + roots | `NotFound` -> `Temp(s+1, NotFound)` / yes (`0x0`) / timer `1s..16s`; `NotAllowedYet` -> `Temp(s+1, NotAllowedYet)` / yes (`0x0`) / `RootsChange`; `Unsettled` -> `Found(s+1, F, d0, fp, now+250ms, None)` / no / `250ms`; `PartialOrUnreadable` -> `Found(s+1, F, d0, fp, now+1s, None)` / no / `1s` | `Temp(s+1, NotAllowedYet, None)` / yes (`0x0`) / `RootsChange` |
+//! | `PermanentFailure(s)` | `Found(s+1, id, d, rv=None)` / yes / stat + roots | `!settled & id.is_some()` -> `Temp(s+1, Unsettled)` / no / `250ms`; else `Perm(s+1, k, id)` / no / stat (if `Some`) | `!settled` -> `Temp(s+1, Unsettled)` / no / `250ms`; else `Perm(s+1, TooLarge, id)` / no / stat + roots | `Temp(s+1, k, id, 1)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` |
+//! | `TemporaryFailure(s)` | `Found(s+1, id, d, rv=None)` / yes / stat + roots | `!settled & id.is_some()` -> `Temp(s+1, Unsettled)` / no / `250ms..16s`; else `Perm(s+1, k, id)` / no / stat (if `Some`) | `!settled` -> `Temp(s+1, Unsettled)` / no / `250ms..16s`; else `Perm(s+1, TooLarge, id)` / no / stat + roots | `Temp(s+1, k, id, next_a)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` |
 //!
 //! | State \ Event | `BytesRequestOk(tok, id, d)` (guarded by token) | `BytesRequestDecodeFailure(tok, k, X, settled)` (guarded by token) | `BytesRequestIoError(tok, k, id)` (guarded by token) | `BytesRequestNotAllowed(tok, req_fp)` (guarded by token) | `RootsChange(cur_fp)` | `Eviction` | `PanelClose` |
 //! |---|---|---|---|---|---|---|---|
 //! | `Absent(s)` | `Probing(s+1, 0)` / no / `ReprobeChanged(tok)` | `!settled` -> `Temp(s+1, Unsettled, X)` / no / `250ms`; settled -> `Perm(s+1, k, Some(X))` / no / stat + roots | `Temp(s+1, k, id, 1)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` | `Absent(s)` / no / next doc | `Absent(s+1)` / no / next doc | `Absent(s+1)` / no / none |
 //! | `Probing(s)` | `Probing(s+1, 0)` / no / `ReprobeChanged(tok)` | `!settled` -> `Temp(s+1, Unsettled, X)` / no / `250ms..16s`; settled -> `Perm(s+1, k, Some(X))` / no / stat + roots | `Temp(s+1, k, id, a+1)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` | `Probing(s+1, 0)` / no / `QueueProbe(tok)` | `Absent(s+1)` / no / next doc | `Absent(s+1)` / no / none |
-//! | `Found(s, F, d0, fp, _)` | `id == F` -> confirm `Found(s, F, d0, fp, None)` (touch LRU) / no / none; `id != F` -> `Found(s+1, F, d0, cur_fp, None)` / no / `ReprobeChanged(tok)` | `X != F` or `!settled` -> keep `Found(s', F, d0, fp, now+250ms)` / no / timer `250ms`; `X == F` & `settled` -> `Perm(s+1, k, Some(X))` / yes (`0x0`) / stat + roots | keep `Found(s', F, d0, fp, now+250ms)` / no / timer `250ms` | `req_fp == fp` -> keep `Found(s, F, d0, fp, now+250ms)` / no / timer `250ms`; `req_fp != fp` -> `Temp(s+1, NotAllowedYet)` / yes (`0x0`) / `RootsChange` | `cur_fp == fp` -> keep `s`; `cur_fp != fp` -> `Found(s+1, ..., cur_fp)` + `ReprobeChanged(tok)` / no / probe | `Absent(s+1)` / no / next doc | `Absent(s+1)` / no / none |
+//! | `Found(s, F, d0, fp, rc, rv)` | `id == F` -> confirm `Found(s, F, d0, fp, rc, rv)` (touch LRU) / no / none; `id != F` -> `Found(s+1, F, d0, cur_fp, None, Some)` / no / `ReprobeChanged(tok)` | `X != F` or `!settled` -> keep `Found(s', F, d0, fp, now+250ms, rv')` / no / timer `250ms`; `X == F` & `settled` -> `Perm(s+1, k, Some(X))` / yes (`0x0`) / stat + roots | keep `Found(s', F, d0, fp, now+250ms, rv')` / no / timer `250ms` | `req_fp == fp` -> keep `Found(s, F, d0, fp, now+250ms, rv)` / no / timer `250ms`; `req_fp != fp` -> `Temp(s+1, NotAllowedYet)` / yes (`0x0`) / `RootsChange` | `cur_fp == fp` -> keep `s`; `cur_fp != fp` -> `Found(s+1, ..., cur_fp, None, Some)` + `ReprobeChanged(tok)` / no / probe | `Absent(s+1)` / no / carry-forward keeps stamp | `Absent(s+1)` / no / none |
 //! | `PermanentFailure(s, k, id, fp)` | `Perm(s+1, k, id, cur_fp)` / no / `ReprobeChanged(tok)` | `!settled` -> `Temp(s+1, Unsettled, X)` / no / `250ms`; settled -> `Perm(s+1, k, Some(X))` / no / stat + roots | `Temp(s+1, k, id, 1)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` | `id.is_some()` & `cur_fp != fp` -> `Perm(s+1)` + `ReprobeChanged(tok)`; else keep `s` / no / probe or terminal | `Absent(s+1)` / no / next doc | `Absent(s+1)` / no / none |
 //! | `TemporaryFailure(s, k, id, fp, a, ra)` | `Probing(s+1, 0)` / no / `ReprobeChanged(tok)` | `!settled` -> `Temp(s+1, Unsettled, X)` / no / `250ms..16s`; settled -> `Perm(s+1, k, Some(X))` / no / stat + roots | `Temp(s+1, k, id, next_a)` / no / timer backoff + doc + roots | `Temp(s+1, NotAllowedYet, None)` / no / `RootsChange` | `cur_fp == fp` -> keep `s`; `cur_fp != fp` -> `Probing(s+1, 0)` + `QueueProbe(tok)` / no / probe | `Absent(s+1)` / no / next doc | `Absent(s+1)` / no / none |
 
@@ -92,9 +106,30 @@ pub(crate) use super::types::{
     DIMENSION_PROBE_RETRY_BASE_INTERVAL, MAX_DIMENSION_PROBE_ATTEMPTS, MAX_IDENTITY_RECHECKS_PER_DOCUMENT,
     MAX_INLINE_REPROBES_PER_DOCUMENT, MAX_PROBED_DIMENSIONS_PER_PANEL, MAX_PROBED_DIMENSIONS_TOTAL,
     PICTURE_WRITE_SETTLE_WINDOW, PermanentProbeFailure, PictureEvent, PictureIdentity, PictureState, ProbeAction,
-    TemporaryProbeFailure, TransitionEffects, is_within_settle_window, retry_backoff_interval,
+    StampResolution, TemporaryProbeFailure, TransitionEffects, is_within_settle_window, retry_backoff_interval,
     unsettled_backoff_interval,
 };
+
+/// Copyable revalidation marker stored on [`PictureState::Found`] while an asynchronous
+/// or inline revalidation probe is in flight.
+///
+/// Constructor is private to this module so only [`transition`] can set it when handing
+/// out a matching [`JobToken`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RevalidationToken(u64);
+
+impl RevalidationToken {
+    #[must_use]
+    pub(super) const fn new(seq: u64) -> Self {
+        Self(seq)
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn seq(self) -> u64 {
+        self.0
+    }
+}
 
 /// Non-cloneable token handed out by [`self`] when an asynchronous or deferred job
 /// (probe or bytes encode/read) starts.
@@ -133,11 +168,17 @@ pub(crate) fn start_bytes_job(state: &PictureState) -> JobToken {
     JobToken::new(state.current_identity().cloned(), state.seq())
 }
 
-/// Transition an entry from a `ReprobeChanged` inline-budget overflow into
-/// `PictureState::Probing`, consuming the inline [`JobToken`] and issuing a fresh
-/// [`JobToken`] bound to the new `Probing` state.
+/// Defer a `ReprobeChanged` inline-budget overflow onto the async worker queue.
+///
+/// Under the stale-while-revalidating invariant, [`PictureState::Found`] stays `Found`
+/// with its existing stamp and `revalidating: Some(token)` and reuses `inline_token`
+/// directly. Only non-`Found` states (which carry no stamp) transition into
+/// [`PictureState::Probing`].
 #[must_use]
-pub(crate) fn defer_reprobe_to_async(state: &PictureState, _inline_token: JobToken) -> (PictureState, JobToken) {
+pub(crate) fn defer_reprobe_to_async(state: &PictureState, inline_token: JobToken) -> (PictureState, JobToken) {
+    if matches!(state, PictureState::Found { .. }) {
+        return (state.clone(), inline_token);
+    }
     let next_seq = state.seq().saturating_add(1);
     (
         PictureState::Probing {
@@ -147,6 +188,36 @@ pub(crate) fn defer_reprobe_to_async(state: &PictureState, _inline_token: JobTok
         },
         JobToken::new(None, next_seq),
     )
+}
+
+/// Handle a full worker queue (or deferred immediate re-check) without ever clearing a
+/// [`PictureState::Found`] stamp.
+///
+/// For `Found`, bumps `seq` (invalidating the unqueued token), clears `revalidating`, and
+/// sets `recheck_after = Some(retry_at)` so the next scheduled tick retries without any
+/// visible flip. For non-`Found` states (which carry no stamp), reverts to `Absent(seq+1)`.
+#[must_use]
+pub(crate) fn defer_retry_without_clearing_stamp(state: &PictureState, retry_at: Instant) -> PictureState {
+    let next_seq = state.seq().saturating_add(1);
+    match state {
+        PictureState::Found {
+            identity,
+            dims,
+            roots_fp,
+            ..
+        } => PictureState::Found {
+            seq: next_seq,
+            identity: identity.clone(),
+            dims: *dims,
+            roots_fp: *roots_fp,
+            recheck_after: Some(retry_at),
+            revalidating: None,
+        },
+        PictureState::Absent { .. }
+        | PictureState::Probing { .. }
+        | PictureState::PermanentFailure { .. }
+        | PictureState::TemporaryFailure { .. } => PictureState::Absent { seq: next_seq },
+    }
 }
 
 /// Return whether `token` is still current for `state` (`token.seq() >= state.seq()`
@@ -241,6 +312,7 @@ fn make_found(
     dims: [u32; 2],
     roots_fp: u64,
     recheck_after: Option<Instant>,
+    revalidating: Option<RevalidationToken>,
     publish_revision: bool,
     action: ProbeAction,
     touch_lru: bool,
@@ -252,6 +324,7 @@ fn make_found(
             dims,
             roots_fp,
             recheck_after,
+            revalidating,
         },
         TransitionEffects {
             publish_revision,
@@ -316,6 +389,7 @@ pub(crate) fn transition(state: PictureState, event: PictureEvent) -> (PictureSt
             dims,
             roots_fp,
             recheck_after,
+            revalidating,
         } => transition_found(
             FoundCtx {
                 seq,
@@ -323,6 +397,7 @@ pub(crate) fn transition(state: PictureState, event: PictureEvent) -> (PictureSt
                 dims,
                 roots_fp,
                 recheck_after,
+                revalidating,
             },
             event,
         ),
@@ -558,6 +633,18 @@ fn non_found_roots_change(state: NonFoundState, next_seq: u64, cur_fp: u64) -> (
     }
 }
 
+fn non_found_bytes_ok(state: NonFoundState, next_seq: u64, cur_fp: u64) -> (PictureState, TransitionEffects) {
+    match state {
+        NonFoundState::Absent { .. } | NonFoundState::Probing { .. } | NonFoundState::Temporary(_) => {
+            make_probing(next_seq, 0, None, reprobe_changed_for(next_seq, None))
+        }
+        NonFoundState::Permanent { kind, identity, .. } => {
+            let tok_id = identity.clone();
+            keep_permanent(next_seq, kind, identity, cur_fp, reprobe_changed_for(next_seq, tok_id))
+        }
+    }
+}
+
 fn transition_non_found(state: NonFoundState, event: PictureEvent) -> (PictureState, TransitionEffects) {
     let next_seq = state.seq().saturating_add(1);
     let next_a = state.attempts().saturating_add(1);
@@ -567,7 +654,17 @@ fn transition_non_found(state: NonFoundState, event: PictureEvent) -> (PictureSt
             identity,
             roots_fp,
             ..
-        } => make_found(next_seq, identity, dims, roots_fp, None, true, ProbeAction::None, false),
+        } => make_found(
+            next_seq,
+            identity,
+            dims,
+            roots_fp,
+            None,
+            None,
+            true,
+            ProbeAction::None,
+            false,
+        ),
         PictureEvent::ProbeResultNotAPicture {
             kind,
             identity,
@@ -644,15 +741,7 @@ fn transition_non_found(state: NonFoundState, event: PictureEvent) -> (PictureSt
             now,
             settled,
         } => non_found_recheck_changed(state, next_seq, cur_fp, now, settled),
-        PictureEvent::BytesRequestOk { roots_fp: cur_fp, .. } => match state {
-            NonFoundState::Absent { .. } | NonFoundState::Probing { .. } | NonFoundState::Temporary(_) => {
-                make_probing(next_seq, 0, None, reprobe_changed_for(next_seq, None))
-            }
-            NonFoundState::Permanent { kind, identity, .. } => {
-                let tok_id = identity.clone();
-                keep_permanent(next_seq, kind, identity, cur_fp, reprobe_changed_for(next_seq, tok_id))
-            }
-        },
+        PictureEvent::BytesRequestOk { roots_fp: cur_fp, .. } => non_found_bytes_ok(state, next_seq, cur_fp),
         PictureEvent::RootsChange { roots_fp: cur_fp, .. } => non_found_roots_change(state, next_seq, cur_fp),
     }
 }
@@ -753,6 +842,7 @@ mod tests {
                     dims: [800, 600],
                     roots_fp: fp1,
                     recheck_after: None,
+                    revalidating: None,
                 },
             ),
             (
@@ -945,16 +1035,6 @@ mod tests {
                     ..
                 }
             )),
-            "ProbeResultIoError" => {
-                assert!(matches!(
-                    next,
-                    PictureState::TemporaryFailure {
-                        kind: TemporaryProbeFailure::PartialOrUnreadable,
-                        ..
-                    }
-                ));
-                assert!(matches!(eff.action, ProbeAction::ScheduleRetryAt(_)));
-            }
             "ProbeResultNotAllowed" => assert!(matches!(
                 next,
                 PictureState::TemporaryFailure {
@@ -976,21 +1056,24 @@ mod tests {
                         identity,
                         dims: [800, 600],
                         recheck_after: None,
+                        revalidating: Some(rv),
                         ..
-                    } if identity == id_a
+                    } if identity == id_a && rv.seq() == 11
                 ));
                 assert!(!eff.publish_revision);
                 assert!(matches!(eff.action, ProbeAction::ReprobeChanged { .. }));
             }
             "BytesRequestDecodeFailure(diff_id,settled)"
             | "BytesRequestIoError"
-            | "BytesRequestNotAllowed(same_fp)" => {
+            | "BytesRequestNotAllowed(same_fp)"
+            | "ProbeResultIoError" => {
                 assert!(matches!(
                     next,
                     PictureState::Found {
                         identity,
                         dims: [800, 600],
                         recheck_after: Some(_),
+                        revalidating: None,
                         ..
                     } if identity == id_a
                 ));
@@ -998,7 +1081,15 @@ mod tests {
                 assert!(matches!(eff.action, ProbeAction::ScheduleRetryAt(_)));
             }
             "RootsChange(new_fp)" | "IdentityRecheckChanged(settled)" => {
-                assert!(matches!(next, PictureState::Found { seq: 11, .. }));
+                assert!(matches!(
+                    next,
+                    PictureState::Found {
+                        seq: 11,
+                        dims: [800, 600],
+                        revalidating: Some(rv),
+                        ..
+                    } if rv.seq() == 11
+                ));
                 assert!(!eff.publish_revision);
                 assert!(matches!(eff.action, ProbeAction::ReprobeChanged { .. }));
             }
@@ -1008,6 +1099,7 @@ mod tests {
                     PictureState::Found {
                         seq: 10,
                         recheck_after: None,
+                        revalidating: None,
                         ..
                     }
                 ));
@@ -1166,6 +1258,7 @@ mod tests {
             dims: [800, 600],
             roots_fp: fp1,
             recheck_after: None,
+            revalidating: None,
         };
         // Rule (c): BytesRequestOk for same identity confirms without changing dims or seq.
         let (confirmed, eff_confirm) = transition(
@@ -1262,6 +1355,62 @@ mod tests {
         );
 
         assert_rule_f_stale_token_edges(&found_a, id_a, id_b, fp1, now);
+        assert_rule_g_stale_while_revalidating_edges(&found_a, fp1, now);
+    }
+
+    fn assert_rule_g_stale_while_revalidating_edges(found_a: &PictureState, fp1: u64, now: Instant) {
+        // Rule (g): stale while revalidating: RootsChange keeps Found with revalidating flag,
+        // defer_reprobe_to_async keeps Found (never Probing), and queue-full retry keeps Found.
+        let (reval_state, reval_eff) =
+            transition(found_a.clone(), PictureEvent::RootsChange { roots_fp: fp1 + 1, now });
+        assert!(matches!(
+            reval_state,
+            PictureState::Found {
+                seq: 11,
+                dims: [800, 600],
+                revalidating: Some(rv),
+                ..
+            } if rv.seq() == 11
+        ));
+        assert!(!reval_eff.publish_revision);
+        let ProbeAction::ReprobeChanged { token: inline_tok } = reval_eff.action else {
+            panic!("expected ReprobeChanged");
+        };
+        let (deferred, async_tok) = defer_reprobe_to_async(&reval_state, inline_tok);
+        assert_eq!(deferred, reval_state);
+        assert!(is_token_current(&deferred, &async_tok));
+        let queued_retry = defer_retry_without_clearing_stamp(&deferred, now + DIMENSION_PROBE_RETRY_BASE_INTERVAL);
+        assert!(matches!(
+            queued_retry,
+            PictureState::Found {
+                seq: 12,
+                dims: [800, 600],
+                recheck_after: Some(_),
+                revalidating: None,
+                ..
+            }
+        ));
+        assert!(!is_token_current(&queued_retry, &async_tok));
+
+        // Positive knowledge (a): ProbeResultIoError(NotFound) clears Found.
+        let (missing_next, missing_eff) = transition(
+            found_a.clone(),
+            PictureEvent::ProbeResultIoError {
+                token: start_bytes_job(found_a),
+                kind: TemporaryProbeFailure::NotFound,
+                identity: None,
+                roots_fp: fp1,
+                now,
+            },
+        );
+        assert!(matches!(
+            missing_next,
+            PictureState::TemporaryFailure {
+                kind: TemporaryProbeFailure::NotFound,
+                ..
+            }
+        ));
+        assert!(missing_eff.publish_revision);
     }
 
     #[test]
@@ -1332,6 +1481,7 @@ mod tests {
                                 dims: [1024, 768],
                                 roots_fp: fp1,
                                 recheck_after: None,
+                                revalidating: None,
                             }
                         );
                         assert!(eff.publish_revision);
