@@ -96,7 +96,21 @@ workstation. The receiver examines the block again.
   the fragment's rows is dropped; blank-line separated tables and repeated code
   lines are never dropped. In Claude Code, footer hint lines drop
   only when no block is active, not inside an active answer, quote, or code
-  block. In Codex, an agent cannot hide arbitrary answer text with a dim style
+  block. Claude Code start-screen and redrawn-banner notices (`⚠ ... · run /...`,
+  `<N> more notice(s) hidden (ctrl+o to expand)`, indented banner notices, and
+  `∷ Auto mode ...` blocks) drop only when they immediately follow a Claude
+  Code startup banner before the next conversation marker; equal text inside an
+  agent reply or code block stays intact. A `/clear` boundary drops earlier
+  turns from the Conversation view only when standalone `❯ /clear` immediately
+  follows a Claude Code startup banner (emitting a bounded `BlockBody::Divider`
+  capped at `DocumentLimits::MAX_STATUS_BYTES` while the Terminal view keeps
+  raw scrollback); `∷ Conversation compacted` emits a bounded
+  `Conversation compacted` divider and hides the `/compact` + `⎿ Compacted`
+  echo. Ink viewport redraw deduplication drops an earlier turn frame only when
+  every block of the earlier frame is preserved in order in the later frame and
+  a proved redraw signal holds (cut-off incomplete turn, shared completion
+  status, or tool-only multi-turn replay), never deleting genuine repeated user
+  turns with agent replies. In Codex, an agent cannot hide arbitrary answer text with a dim style
   alone. A dropped Codex dim line must have `DIM` or `Ansi(8)` on every visible
   character and match `Worked for <duration> • <clock>` (or `·`). It must also
   sit outside fenced code and quotes, stand alone between blank lines or window
