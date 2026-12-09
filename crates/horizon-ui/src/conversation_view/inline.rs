@@ -1,5 +1,7 @@
 //! Styled inline span layout, `https`-only link validation, and cached galley painting.
 
+use std::sync::Arc;
+
 use egui::epaint::text::{Glyph, PlacedRow};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Color32, CursorIcon, FontId, Galley, Label, Rect, Response, Stroke, Ui, Vec2, WidgetText, pos2};
@@ -20,7 +22,10 @@ pub enum GalleyPool<'a> {
         cursor: usize,
     },
     Miss {
+        prev: Option<&'a [CachedTextGalley]>,
+        prev_cursor: usize,
         galleys: Vec<CachedTextGalley>,
+        shaped_count: usize,
     },
 }
 
@@ -32,11 +37,49 @@ impl<'a> GalleyPool<'a> {
 
     #[must_use]
     pub const fn miss() -> Self {
-        Self::Miss { galleys: Vec::new() }
+        Self::Miss {
+            prev: None,
+            prev_cursor: 0,
+            galleys: Vec::new(),
+            shaped_count: 0,
+        }
+    }
+
+    /// Create a miss pool that reuses unchanged prefix galleys from a prior
+    /// layout of the same block when `key_hash` matches.
+    #[must_use]
+    pub fn miss_with_reuse(prev: &'a [CachedTextGalley]) -> Self {
+        Self::Miss {
+            prev: Some(prev),
+            prev_cursor: 0,
+            galleys: Vec::with_capacity(prev.len()),
+            shaped_count: 0,
+        }
+    }
+
+    /// Number of galleys freshly shaped by `ui.painter().layout_job` in this pool.
+    #[cfg(test)]
+    #[must_use]
+    pub const fn shaped_count(&self) -> usize {
+        match self {
+            Self::Hit { .. } => 0,
+            Self::Miss { shaped_count, .. } => *shaped_count,
+        }
     }
 
     /// Return the next cached galley, or build and shape it when missing.
     pub fn next_or_layout(&mut self, ui: &Ui, build: impl FnOnce() -> (LayoutJob, Vec<LinkSpan>)) -> CachedTextGalley {
+        self.next_or_layout_keyed(ui, 0, build)
+    }
+
+    /// Return the next cached galley, reusing a matching `key_hash` galley from
+    /// a previous streaming revision of the same block when available.
+    pub fn next_or_layout_keyed(
+        &mut self,
+        ui: &Ui,
+        key_hash: u64,
+        build: impl FnOnce() -> (LayoutJob, Vec<LinkSpan>),
+    ) -> CachedTextGalley {
         match self {
             Self::Hit { galleys, cursor } => {
                 if let Some(cached) = galleys.get(*cursor) {
@@ -46,14 +89,32 @@ impl<'a> GalleyPool<'a> {
                 let (job, links) = build();
                 CachedTextGalley {
                     galley: ui.painter().layout_job(job),
-                    links,
+                    links: (!links.is_empty()).then(|| Arc::from(links)),
+                    key_hash,
                 }
             }
-            Self::Miss { galleys } => {
+            Self::Miss {
+                prev,
+                prev_cursor,
+                galleys,
+                shaped_count,
+            } => {
+                if key_hash != 0
+                    && let Some(prev_slice) = *prev
+                    && let Some(existing) = prev_slice.get(*prev_cursor)
+                    && existing.key_hash == key_hash
+                {
+                    *prev_cursor += 1;
+                    galleys.push(existing.clone());
+                    return existing.clone();
+                }
+                *prev_cursor += 1;
+                *shaped_count = shaped_count.saturating_add(1);
                 let (job, links) = build();
                 let entry = CachedTextGalley {
                     galley: ui.painter().layout_job(job),
-                    links,
+                    links: (!links.is_empty()).then(|| Arc::from(links)),
+                    key_hash,
                 };
                 galleys.push(entry.clone());
                 entry
@@ -65,7 +126,7 @@ impl<'a> GalleyPool<'a> {
     pub fn into_galleys(self) -> Option<Vec<CachedTextGalley>> {
         match self {
             Self::Hit { .. } => None,
-            Self::Miss { galleys } => Some(galleys),
+            Self::Miss { galleys, .. } => Some(galleys),
         }
     }
 }
@@ -181,7 +242,7 @@ pub fn paint_selectable_galley(ui: &mut Ui, cached: &CachedTextGalley) -> (Respo
         let _ = reinforce_thin_mono_glyphs(ui, response.rect.min, &cached.galley, theme::FG());
     }
 
-    if cached.links.is_empty() {
+    if cached.links_slice().is_empty() {
         return (response, None);
     }
 
@@ -212,7 +273,7 @@ pub fn paint_selectable_galley(ui: &mut Ui, cached: &CachedTextGalley) -> (Respo
 
 fn link_at_local_pos(cached: &CachedTextGalley, local: Vec2) -> Option<&LinkSpan> {
     let char_index = char_index_at_local_pos(&cached.galley, local)?;
-    link_at_char_index(&cached.links, char_index)
+    link_at_char_index(cached.links_slice(), char_index)
 }
 
 /// Find the character index of the exact glyph whose rectangle contains `local`.

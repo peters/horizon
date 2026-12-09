@@ -34,6 +34,7 @@ mod perf_tests;
 mod tests;
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use egui::scroll_area::ScrollSource;
 use egui::{Align, CornerRadius, FontId, Layout, Rect, ScrollArea, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
@@ -194,16 +195,28 @@ impl Default for LastLayoutSnapshot {
     }
 }
 
+struct CachedStatusGalley {
+    text: String,
+    width_px: u32,
+    zoom_key: u32,
+    theme: theme::ResolvedTheme,
+    atlas_epoch: u64,
+    galley: Arc<egui::Galley>,
+}
+
 /// Stateful virtualized conversation renderer for one panel.
 pub struct ConversationView {
     id_salt: u64,
     cache: BlockLayoutCache,
     virtual_list: VirtualListState,
     toggled_tool_runs: HashSet<BlockId>,
+    cached_status: Option<CachedStatusGalley>,
     frame_counter: u64,
     last_rendered_app_frame: u64,
     last_embed_check_revision: u64,
     last_doc_has_embeds: bool,
+    #[cfg(test)]
+    last_frame_shaped_galleys: usize,
     #[cfg(test)]
     last_layout: LastLayoutSnapshot,
 }
@@ -235,10 +248,13 @@ impl ConversationView {
             cache: BlockLayoutCache::with_limits(cache_capacity, max_bytes),
             virtual_list: VirtualListState::default(),
             toggled_tool_runs: HashSet::new(),
+            cached_status: None,
             frame_counter: 0,
             last_rendered_app_frame: 0,
             last_embed_check_revision: 0,
             last_doc_has_embeds: false,
+            #[cfg(test)]
+            last_frame_shaped_galleys: 0,
             #[cfg(test)]
             last_layout: LastLayoutSnapshot::default(),
         }
@@ -261,6 +277,7 @@ impl ConversationView {
     /// not jump.
     pub fn release_layout_cache(&mut self) {
         self.cache.clear();
+        self.cached_status = None;
     }
 
     /// Return whether `doc` contains any embed nodes, caching the result per
@@ -313,6 +330,12 @@ impl ConversationView {
     #[must_use]
     pub const fn cached_bytes_used(&self) -> usize {
         self.cache.approx_bytes_used()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub const fn last_frame_shaped_galleys(&self) -> usize {
+        self.last_frame_shaped_galleys
     }
 
     /// Number of per-panel tool-run toggle overrides currently stored.
@@ -374,8 +397,13 @@ impl ConversationView {
         embed_painter: &mut dyn EmbedPainter,
     ) -> ConversationViewOutput {
         self.frame_counter = self.frame_counter.saturating_add(1);
+        #[cfg(test)]
+        {
+            self.last_frame_shaped_galleys = 0;
+        }
         let frame = self.frame_counter;
-        self.cache.sync_atlas_epoch(crate::typeface::font_atlas_epoch(ui.ctx()));
+        let atlas_epoch = crate::typeface::font_atlas_epoch(ui.ctx());
+        self.cache.sync_atlas_epoch(atlas_epoch);
         let resolved_theme = theme::current_theme();
         let metrics = ConversationMetrics::for_zoom(options.zoom, resolved_theme);
         let full_rect = ui.available_rect_before_wrap();
@@ -385,14 +413,7 @@ impl ConversationView {
         } else {
             0.0
         };
-        let scroll_rect = Rect::from_min_max(
-            full_rect.min,
-            pos2(full_rect.max.x, (full_rect.max.y - status_height).max(full_rect.min.y)),
-        );
-        let status_rect = Rect::from_min_max(pos2(full_rect.min.x, scroll_rect.max.y), full_rect.max);
-
-        let inner_width = (scroll_rect.width() - metrics.scroll_pad_x * 2.0).max(80.0);
-        let column_width = inner_width.min(metrics.max_column_width);
+        let (scroll_rect, status_rect, column_width) = split_view_rects(full_rect, status_height, &metrics);
         let width_px = quantize_width_key(column_width);
         let zoom_key = quantize_zoom_key(metrics.zoom);
 
@@ -416,20 +437,7 @@ impl ConversationView {
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(scroll_rect));
-                let scroll_source = if options.pointer_interactive {
-                    ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL
-                } else {
-                    ScrollSource::NONE
-                };
-                let mut scroll = ScrollArea::vertical()
-                    .id_salt(("horizon_conversation_scroll", self.id_salt))
-                    .auto_shrink([false, false])
-                    .animated(false)
-                    .scroll_source(scroll_source);
-                if let Some(offset) = scroll_override {
-                    scroll = scroll.vertical_scroll_offset(offset);
-                }
-
+                let scroll = build_vertical_scroll_area(self.id_salt, options.pointer_interactive, scroll_override);
                 scroll.show_viewport(ui, |ui, viewport| {
                     let (count, delta, col_rect) = self.render_visible_viewport(
                         ui,
@@ -466,7 +474,16 @@ impl ConversationView {
             metrics.tail_threshold,
         );
 
-        let chrome = self.paint_frame_chrome(ui, scroll_rect, status_rect, viewport_height, doc, options, &metrics);
+        let chrome = self.paint_frame_chrome(
+            ui,
+            scroll_rect,
+            status_rect,
+            viewport_height,
+            atlas_epoch,
+            doc,
+            options,
+            &metrics,
+        );
         if self.virtual_list.has_pending_scroll() {
             ui.ctx().request_repaint();
         }
@@ -510,6 +527,7 @@ impl ConversationView {
         scroll_rect: Rect,
         status_rect: Rect,
         viewport_height: f32,
+        atlas_epoch: u64,
         doc: &ConversationDocument,
         options: ConversationViewOptions,
         metrics: &ConversationMetrics,
@@ -532,7 +550,8 @@ impl ConversationView {
             && options.show_status_line
             && status_rect.height() >= 1.0
         {
-            let (rows, elided) = paint_status_line(ui, status_rect, status, metrics);
+            let (rows, elided) =
+                paint_status_line(ui, status_rect, status, atlas_epoch, metrics, &mut self.cached_status);
             painted_status_rect = Some(status_rect);
             status_rows = rows;
             status_elided = elided;
@@ -634,9 +653,15 @@ impl ConversationView {
             };
 
             let cached_hit = self.cache.get(&cache_key, frame);
-            let mut pool = match &cached_hit {
-                Some(cached) => GalleyPool::hit(&cached.galleys),
-                None => GalleyPool::miss(),
+            let streaming_prev = if cached_hit.is_none() {
+                self.cache.get_for_streaming_reuse(&cache_key)
+            } else {
+                None
+            };
+            let mut pool = match (&cached_hit, &streaming_prev) {
+                (Some(cached), _) => GalleyPool::hit(&cached.galleys),
+                (None, Some(prev)) => GalleyPool::miss_with_reuse(&prev.galleys),
+                (None, None) => GalleyPool::miss(),
             };
 
             let mut block_col_rect = None;
@@ -663,6 +688,10 @@ impl ConversationView {
                 first_column_rect = block_col_rect;
             }
 
+            #[cfg(test)]
+            {
+                self.last_frame_shaped_galleys = self.last_frame_shaped_galleys.saturating_add(pool.shaped_count());
+            }
             if let Some(galleys) = pool.into_galleys() {
                 self.cache.insert(cache_key, CachedBlockLayout { galleys }, frame);
             }
@@ -681,6 +710,34 @@ impl ConversationView {
 
         (visible_count, above_height_delta, first_column_rect)
     }
+}
+
+fn build_vertical_scroll_area(id_salt: u64, pointer_interactive: bool, scroll_override: Option<f32>) -> ScrollArea {
+    let scroll_source = if pointer_interactive {
+        ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL
+    } else {
+        ScrollSource::NONE
+    };
+    let mut scroll = ScrollArea::vertical()
+        .id_salt(("horizon_conversation_scroll", id_salt))
+        .auto_shrink([false, false])
+        .animated(false)
+        .scroll_source(scroll_source);
+    if let Some(offset) = scroll_override {
+        scroll = scroll.vertical_scroll_offset(offset);
+    }
+    scroll
+}
+
+fn split_view_rects(full_rect: Rect, status_height: f32, metrics: &ConversationMetrics) -> (Rect, Rect, f32) {
+    let scroll_rect = Rect::from_min_max(
+        full_rect.min,
+        pos2(full_rect.max.x, (full_rect.max.y - status_height).max(full_rect.min.y)),
+    );
+    let status_rect = Rect::from_min_max(pos2(full_rect.min.x, scroll_rect.max.y), full_rect.max);
+    let inner_width = (scroll_rect.width() - metrics.scroll_pad_x * 2.0).max(80.0);
+    let column_width = inner_width.min(metrics.max_column_width);
+    (scroll_rect, status_rect, column_width)
 }
 
 fn paint_jump_to_live(ui: &mut Ui, scroll_rect: Rect, metrics: &ConversationMetrics) -> (bool, Rect) {
@@ -759,7 +816,9 @@ fn paint_status_line(
     ui: &mut Ui,
     status_rect: Rect,
     status: &StatusLine,
+    atlas_epoch: u64,
     metrics: &ConversationMetrics,
+    cached_status: &mut Option<CachedStatusGalley>,
 ) -> (usize, bool) {
     let max_w = (metrics.max_column_width + metrics.status_pad_x * 2.0).min(status_rect.width());
     let centered = Rect::from_min_size(
@@ -785,22 +844,43 @@ fn paint_status_line(
     let text_x = inner.min.x + mark_r * 2.0 + 10.0 * metrics.zoom;
     let text_clip = Rect::from_min_max(pos2(text_x, inner.min.y), inner.max);
     if text_clip.width() > 4.0 {
-        let single_line: String = status
-            .text
-            .chars()
-            .map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch })
-            .collect();
-        let mut job = egui::text::LayoutJob::single_section(
-            single_line,
-            egui::TextFormat::simple(FontId::proportional(12.5 * metrics.zoom), theme::FG_SOFT()),
-        );
-        job.wrap = egui::text::TextWrapping {
-            max_width: text_clip.width(),
-            max_rows: 1,
-            break_anywhere: true,
-            overflow_character: Some('…'),
+        let width_px = quantize_width_key(text_clip.width());
+        let zoom_key = quantize_zoom_key(metrics.zoom);
+        let galley = if let Some(cached) = cached_status
+            && cached.width_px == width_px
+            && cached.zoom_key == zoom_key
+            && cached.theme == metrics.theme
+            && cached.atlas_epoch == atlas_epoch
+            && cached.text == status.text
+        {
+            Arc::clone(&cached.galley)
+        } else {
+            let single_line: String = status
+                .text
+                .chars()
+                .map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch })
+                .collect();
+            let mut job = egui::text::LayoutJob::single_section(
+                single_line,
+                egui::TextFormat::simple(FontId::proportional(12.5 * metrics.zoom), theme::FG_SOFT()),
+            );
+            job.wrap = egui::text::TextWrapping {
+                max_width: text_clip.width(),
+                max_rows: 1,
+                break_anywhere: true,
+                overflow_character: Some('…'),
+            };
+            let galley = ui.painter().layout_job(job);
+            *cached_status = Some(CachedStatusGalley {
+                text: status.text.clone(),
+                width_px,
+                zoom_key,
+                theme: metrics.theme,
+                atlas_epoch,
+                galley: Arc::clone(&galley),
+            });
+            galley
         };
-        let galley = ui.painter().layout_job(job);
         let rows = galley.rows.len();
         let elided = galley.elided;
         ui.painter().with_clip_rect(ui.clip_rect().intersect(text_clip)).galley(

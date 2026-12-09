@@ -248,3 +248,103 @@ fn visible_set_exceeding_entry_capacity_hits_100_percent_and_honours_capacity_wh
     assert_eq!(view.layout_stats().evictions, 4);
     assert_eq!(view.cached_block_count(), 2);
 }
+
+#[test]
+fn streaming_multi_node_block_reuses_unchanged_prefix_galleys() {
+    let ctx = test_ctx();
+    let mut view = ConversationView::new(84);
+    let size = Vec2::new(800.0, 900.0);
+    let options = ConversationViewOptions::default();
+
+    let mut nodes: Vec<Node> = (0..12)
+        .map(|i| Node::Paragraph(vec![plain(&format!("Stable paragraph {i:02} in streaming answer."))]))
+        .collect();
+    let doc1 = ConversationDocument::from_parts(
+        true,
+        vec![Block {
+            id: BlockId(1),
+            body: BlockBody::Agent(nodes.clone()),
+        }],
+        None,
+        1,
+        Vec::new(),
+    );
+    let _ = run_frame(&ctx, size, &mut view, &doc1, options);
+    assert_eq!(view.last_frame_shaped_galleys(), 12);
+
+    // Append one new paragraph to the same streaming block.
+    nodes.push(Node::Paragraph(vec![plain("Newly streamed tail paragraph.")]));
+    let doc2 = ConversationDocument::from_parts(
+        true,
+        vec![Block {
+            id: BlockId(1),
+            body: BlockBody::Agent(nodes),
+        }],
+        None,
+        2,
+        Vec::new(),
+    );
+    let _ = run_frame(&ctx, size, &mut view, &doc2, options);
+    assert_eq!(
+        view.last_frame_shaped_galleys(),
+        1,
+        "streaming append must reuse all 12 unchanged prefix galleys and shape only the 1 new paragraph"
+    );
+}
+
+#[test]
+fn idle_frame_shapes_zero_galleys_for_dense_blocks() {
+    let ctx = test_ctx();
+    let mut view = ConversationView::new(85);
+    let size = Vec2::new(800.0, 900.0);
+    let options = ConversationViewOptions::default();
+
+    let doc = ConversationDocument::from_parts(
+        true,
+        vec![
+            Block {
+                id: BlockId(1),
+                body: BlockBody::ToolRun(vec![horizon_conversation::ToolCall {
+                    name: "Bash".to_owned(),
+                    argument: "cargo test".to_owned(),
+                    preview: vec!["ok".to_owned()],
+                }]),
+            },
+            Block {
+                id: BlockId(2),
+                body: BlockBody::Agent(vec![
+                    Node::Code {
+                        language: Some("rust".to_owned()),
+                        text: "fn main() {}".to_owned(),
+                        tokens: Vec::new(),
+                    },
+                    Node::List {
+                        ordered: true,
+                        start: 1,
+                        items: (1..=12)
+                            .map(|i| horizon_conversation::ListItem {
+                                task: None,
+                                nodes: vec![Node::Paragraph(vec![plain(&format!("Item {i}"))])],
+                            })
+                            .collect(),
+                    },
+                ]),
+            },
+        ],
+        Some(horizon_conversation::StatusLine {
+            text: "Worked for 3s · done".to_owned(),
+        }),
+        1,
+        Vec::new(),
+    );
+
+    let _ = run_frame(&ctx, size, &mut view, &doc, options);
+    assert!(view.last_frame_shaped_galleys() > 0);
+
+    let _ = run_frame(&ctx, size, &mut view, &doc, options);
+    assert_eq!(
+        view.last_frame_shaped_galleys(),
+        0,
+        "idle frame must shape zero galleys across tool runs, code headers, ordered lists, and status"
+    );
+}

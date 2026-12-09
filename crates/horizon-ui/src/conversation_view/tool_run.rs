@@ -10,40 +10,67 @@ use crate::theme;
 use crate::typeface::{self, Weight};
 
 use super::blocks::BlockRenderCtx;
+use super::cache::hash_tagged_str;
 use super::inline::paint_selectable_galley;
 use super::{ConversationAction, exact_clicked, exact_hovered};
 use crate::mono_text::reinforce_thin_mono_glyphs_on_painter;
 
+fn cached_tool_summary_galleys(
+    ui: &Ui,
+    calls: &[ToolCall],
+    ctx: &mut BlockRenderCtx<'_, '_>,
+) -> (std::sync::Arc<egui::Galley>, Option<std::sync::Arc<egui::Galley>>) {
+    let count_font = FontId::proportional(12.5 * ctx.metrics.zoom);
+    let count_key = (calls.len() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x5443_4e54;
+    let count_galley = ctx
+        .pool
+        .next_or_layout_keyed(ui, count_key, || {
+            let count_label = if calls.len() == 1 {
+                "1 tool call".to_owned()
+            } else {
+                format!("{} tool calls", calls.len())
+            };
+            (
+                egui::text::LayoutJob::single_section(
+                    count_label,
+                    egui::TextFormat::simple(count_font, theme::FG_SOFT()),
+                ),
+                Vec::new(),
+            )
+        })
+        .galley;
+    let has_summary_names = calls.iter().any(|call| !call.name.is_empty());
+    let names_galley = if has_summary_names {
+        let names_font = FontId::monospace(11.0 * ctx.metrics.zoom);
+        Some(
+            ctx.pool
+                .next_or_layout(ui, || {
+                    let summary_text = tool_run_summary_names(calls);
+                    (
+                        egui::text::LayoutJob::single_section(
+                            summary_text,
+                            egui::TextFormat::simple(names_font, theme::FG_DIM()),
+                        ),
+                        Vec::new(),
+                    )
+                })
+                .galley,
+        )
+    } else {
+        None
+    };
+    (count_galley, names_galley)
+}
+
 /// Render a tool run as a collapsed `"N tool calls"` summary pill, expanding into
 /// a bordered list of calls with arguments and preview lines when toggled open.
 pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx<'_, '_>) {
-    let summary_text = tool_run_summary_names(calls);
-    let count_label = if calls.len() == 1 {
-        "1 tool call".to_owned()
-    } else {
-        format!("{} tool calls", calls.len())
-    };
-
     ui.vertical(|ui| {
         ui.set_max_width(ctx.column_width);
         // Keep item_spacing at zero so the pill hit rect does not bleed into the gap below.
         ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-        // Collapsed/expanded summary pill.
-        let count_galley = ui.painter().layout_no_wrap(
-            count_label,
-            FontId::proportional(12.5 * ctx.metrics.zoom),
-            theme::FG_SOFT(),
-        );
-        let names_galley = if summary_text.is_empty() {
-            None
-        } else {
-            Some(ui.painter().layout_no_wrap(
-                summary_text,
-                FontId::monospace(11.0 * ctx.metrics.zoom),
-                theme::FG_DIM(),
-            ))
-        };
+        let (count_galley, names_galley) = cached_tool_summary_galleys(ui, calls, ctx);
 
         let icon_w = 14.0 * ctx.metrics.zoom;
         let gap = 8.0 * ctx.metrics.zoom;
@@ -156,11 +183,17 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(10.0 * ctx.metrics.zoom, 0.0);
                     let name_font = FontId::proportional(12.5 * ctx.metrics.zoom);
-                    let name_job = egui::text::LayoutJob::single_section(
-                        call.name.clone(),
-                        typeface::format(&name_font, theme::FG(), Weight::Semibold),
-                    );
-                    let name_galley = ui.painter().layout_job(name_job);
+                    let name_key = hash_tagged_str(31, &call.name);
+                    let name_galley = ctx
+                        .pool
+                        .next_or_layout_keyed(ui, name_key, || {
+                            let name_job = egui::text::LayoutJob::single_section(
+                                call.name.clone(),
+                                typeface::format(&name_font, theme::FG(), Weight::Semibold),
+                            );
+                            (name_job, Vec::new())
+                        })
+                        .galley;
                     let min_name_w = (38.0 * ctx.metrics.zoom).max(name_galley.size().x);
                     let (name_rect, _) =
                         ui.allocate_exact_size(Vec2::new(min_name_w, name_galley.size().y), Sense::hover());

@@ -29,14 +29,20 @@ pub struct LinkSpan {
     pub url: String,
 }
 
-/// One cached text galley plus its clickable `https` link spans.
+/// One cached text galley plus its optional clickable `https` link spans.
 #[derive(Clone)]
 pub struct CachedTextGalley {
     pub galley: Arc<Galley>,
-    pub links: Vec<LinkSpan>,
+    pub links: Option<Arc<[LinkSpan]>>,
+    pub key_hash: u64,
 }
 
 impl CachedTextGalley {
+    #[must_use]
+    pub fn links_slice(&self) -> &[LinkSpan] {
+        self.links.as_deref().unwrap_or(&[])
+    }
+
     #[must_use]
     pub fn estimated_bytes(&self) -> usize {
         let mut bytes = std::mem::size_of::<Self>() + std::mem::size_of::<Galley>();
@@ -75,9 +81,11 @@ impl CachedTextGalley {
                     .saturating_mul(std::mem::size_of::<u32>()),
             );
         }
-        bytes = bytes.saturating_add(self.links.capacity().saturating_mul(std::mem::size_of::<LinkSpan>()));
-        for link in &self.links {
-            bytes = bytes.saturating_add(link.url.capacity());
+        if let Some(links) = &self.links {
+            bytes = bytes.saturating_add(links.len().saturating_mul(std::mem::size_of::<LinkSpan>()));
+            for link in links.iter() {
+                bytes = bytes.saturating_add(link.url.capacity());
+            }
         }
         bytes
     }
@@ -244,6 +252,24 @@ impl BlockLayoutCache {
         None
     }
 
+    /// Return the previous layout for `key.block_id` when only `content_hash`
+    /// changed (same width, zoom, theme, and expansion state), allowing a
+    /// streaming block update to reuse unchanged prefix galleys without
+    /// re-shaping them.
+    #[must_use]
+    pub fn get_for_streaming_reuse(&self, key: &LayoutCacheKey) -> Option<Arc<CachedBlockLayout>> {
+        let entry = self.entries.get(&key.block_id)?;
+        if entry.key.width_px == key.width_px
+            && entry.key.zoom_key == key.zoom_key
+            && entry.key.theme == key.theme
+            && entry.key.expanded == key.expanded
+        {
+            Some(Arc::clone(&entry.layout))
+        } else {
+            None
+        }
+    }
+
     /// Record a cache miss and insert the freshly built layout, replacing any
     /// previous entry for `key.block_id` immediately and evicting LRU entries
     /// from earlier frames until both entry-count and estimated-byte bounds are
@@ -300,6 +326,37 @@ impl BlockLayoutCache {
             }
         }
     }
+}
+
+/// Compute a fast, deterministic 64-bit FNV-1a hash of an [`Inline`] slice.
+#[must_use]
+pub fn hash_inline_slice(tag: u8, inlines: &[Inline]) -> u64 {
+    let mut h = Fnv64::new();
+    h.write_u8(tag);
+    hash_inlines(&mut h, inlines);
+    h.finish()
+}
+
+/// Compute a fast, deterministic 64-bit FNV-1a hash of a code block's text and tokens.
+#[must_use]
+pub fn hash_code_content(text: &str, tokens: &[CodeToken]) -> u64 {
+    let mut h = Fnv64::new();
+    h.write_u8(14);
+    h.write_str(text);
+    h.write_usize(tokens.len());
+    for token in tokens {
+        hash_code_token(&mut h, token);
+    }
+    h.finish()
+}
+
+/// Compute a fast, deterministic 64-bit FNV-1a hash of a tagged string.
+#[must_use]
+pub fn hash_tagged_str(tag: u8, value: &str) -> u64 {
+    let mut h = Fnv64::new();
+    h.write_u8(tag);
+    h.write_str(value);
+    h.finish()
 }
 
 /// Compute a fast, deterministic 64-bit FNV-1a hash of a [`BlockBody`].

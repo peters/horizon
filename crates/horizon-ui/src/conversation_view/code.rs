@@ -8,6 +8,7 @@ use horizon_conversation::{BlockId, CodeToken, TokenClass};
 use crate::theme;
 use crate::typeface::{self, Weight};
 
+use super::cache::{hash_code_content, hash_tagged_str};
 use super::inline::GalleyPool;
 use super::style::ConversationMetrics;
 use super::{ConversationAction, exact_clicked, exact_hovered};
@@ -49,10 +50,7 @@ pub fn render_code_block(
             Stroke::new(1.0, theme::BORDER_SUBTLE()),
         );
 
-        let lang_label = language
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_ascii_uppercase);
+        let lang_trimmed = language.map(str::trim).filter(|s| !s.is_empty());
 
         let pad_left = 12.0 * metrics.zoom;
         let pad_right = 6.0 * metrics.zoom;
@@ -69,15 +67,24 @@ pub fn render_code_block(
                 .max_rect(header_content)
                 .layout(Layout::left_to_right(Align::Center)),
         );
-        if let Some(label) = lang_label {
-            header_ui.label(
-                egui::RichText::new(label)
-                    .font(egui::FontId::monospace(10.5 * metrics.zoom))
-                    .color(theme::FG_DIM()),
-            );
+        if let Some(lang) = lang_trimmed {
+            let lang_font = egui::FontId::monospace(10.5 * metrics.zoom);
+            let lang_key = hash_tagged_str(41, lang);
+            let lang_galley = pool
+                .next_or_layout_keyed(&header_ui, lang_key, || {
+                    (
+                        LayoutJob::single_section(
+                            lang.to_ascii_uppercase(),
+                            TextFormat::simple(lang_font, theme::FG_DIM()),
+                        ),
+                        Vec::new(),
+                    )
+                })
+                .galley;
+            header_ui.label(WidgetText::Galley(lang_galley));
         }
         header_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if copy_button(ui, metrics) {
+            if copy_button(ui, metrics, pool) {
                 actions.push(ConversationAction::CopyCode {
                     block_id,
                     text: text.to_owned(),
@@ -86,7 +93,8 @@ pub fn render_code_block(
         });
 
         // Body: never wrap, horizontally scrollable with a visible scrollbar when wider than the column.
-        let cached = pool.next_or_layout(ui, || (build_code_job(text, tokens, metrics), Vec::new()));
+        let code_key = hash_code_content(text, tokens);
+        let cached = pool.next_or_layout_keyed(ui, code_key, || (build_code_job(text, tokens, metrics), Vec::new()));
         let pad_x = super::style::scale_i8(12.0, metrics.zoom);
         let pad_y = super::style::scale_i8(10.0, metrics.zoom);
         Frame::new()
@@ -147,9 +155,16 @@ fn paint_horizontal_overflow_cue(ui: &Ui, inner_rect: Rect, scroll_x: f32, conte
     }
 }
 
-fn copy_button(ui: &mut Ui, metrics: &ConversationMetrics) -> bool {
+fn copy_button(ui: &mut Ui, metrics: &ConversationMetrics, pool: &mut GalleyPool<'_>) -> bool {
     let font = egui::FontId::proportional(11.0 * metrics.zoom);
-    let text_galley = ui.painter().layout_no_wrap("Copy".to_owned(), font, theme::FG_SOFT());
+    let text_galley = pool
+        .next_or_layout_keyed(ui, hash_tagged_str(42, "Copy"), || {
+            (
+                LayoutJob::single_section("Copy".to_owned(), TextFormat::simple(font, theme::FG_SOFT())),
+                Vec::new(),
+            )
+        })
+        .galley;
     let icon_size = 12.0 * metrics.zoom;
     let gap = 5.0 * metrics.zoom;
     let pad_x = 8.0 * metrics.zoom;
