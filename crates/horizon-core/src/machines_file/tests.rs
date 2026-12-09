@@ -522,7 +522,7 @@ fn summarizes_total_hourly_rate_and_today_cost_across_rates_and_midnight() {
 
     // "$0.69/h" started 2h after midnight -> 1h today ($0.69)
     // "0.09" started 5h before midnight -> clamped to midnight, 3h today ($0.27)
-    // missing and unparsable rates are ignored.
+    // missing rates without a start time and unparsable rates are ignored.
     let inputs = [
         MachineCostInput {
             price_per_hour: Some("$0.69/h"),
@@ -534,7 +534,7 @@ fn summarizes_total_hourly_rate_and_today_cost_across_rates_and_midnight() {
         },
         MachineCostInput {
             price_per_hour: None,
-            started_at_millis: Some(midnight),
+            started_at_millis: None,
         },
         MachineCostInput {
             price_per_hour: Some("free"),
@@ -636,7 +636,10 @@ fn marks_totals_as_partial_when_running_machines_have_no_price() {
     assert!(unknown.groups.is_empty());
     assert!(!unknown.has_today_cost());
     assert_eq!(unknown.format_label(), "?/h");
-    assert_eq!(unknown.unpriced_note().as_deref(), Some("1 running machine has no price"));
+    assert_eq!(
+        unknown.unpriced_note().as_deref(),
+        Some("1 running machine has no price")
+    );
 
     // Every running machine priced: no unknown term and no note.
     let priced = [MachineCostInput {
