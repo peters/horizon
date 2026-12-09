@@ -49,6 +49,7 @@ pub(in crate::app) struct MachinesFooterState {
     cached_count: usize,
     count_label: String,
     cost_label: Option<String>,
+    cost_note: Option<String>,
     cost_has_today: bool,
     cost_fingerprint: u64,
     cost_computed_at: Option<Instant>,
@@ -77,6 +78,7 @@ impl MachinesFooterState {
                 .collect();
             let summary = summarize_machines_cost(&inputs, now_millis, midnight);
             self.cost_has_today = summary.as_ref().is_some_and(MachinesCostSummary::has_today_cost);
+            self.cost_note = summary.as_ref().and_then(MachinesCostSummary::unpriced_note);
             self.cost_label = summary.map(|s| s.format_label());
             self.cost_fingerprint = fingerprint;
             self.cost_computed_at = Some(now_instant);
@@ -322,6 +324,7 @@ impl HorizonApp {
             prepared.layout.header_height,
             &self.sidebar_chrome.machines.count_label,
             self.sidebar_chrome.machines.cost_label.as_deref(),
+            self.sidebar_chrome.machines.cost_note.as_deref(),
             self.sidebar_chrome.machines.cost_has_today,
             prepared.folded,
         );
@@ -382,6 +385,7 @@ fn render_footer_header(
     header_height: f32,
     count_label: &str,
     cost_label: Option<&str>,
+    cost_note: Option<&str>,
     two_line: bool,
     folded: bool,
 ) -> bool {
@@ -465,7 +469,10 @@ fn render_footer_header(
     if hovered {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    let response = response.on_hover_text(words);
+    let response = match cost_note {
+        Some(note) => response.on_hover_text(format!("{words}\n{note}")),
+        None => response.on_hover_text(words),
+    };
     response.clicked()
 }
 

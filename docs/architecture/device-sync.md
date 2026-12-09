@@ -776,6 +776,32 @@ sanitization clamps values further in the future than
 `MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS` (`300_000` ms) to `0`, away devices must
 never compute billing from them, and older peers ignore fields `10` and `11`.
 
+#### Panel activity for the sidebar order
+
+Each device calculates the `By last activity` order of its sidebar. The start
+time and the output time of a mirror panel on an away device are local: they
+show when that device connected and what it drew. Two away devices of one home
+thus showed two different orders.
+
+A home publishes `PanelSummary.last_activity_at_ms` (field `35`, `SYNC-146`):
+the activity time that its own sidebar uses for the panel
+(`workspace_panel_activity_millis`), rounded up to a full minute
+(`published_panel_activity_ms`), or `0` when unknown. The rounded value is in
+the catalog fingerprint, so a panel that writes continuously causes one
+publication each minute. The value is never older than the real activity, so a
+panel that writes stays in the newest rank (`<1m`) on an away device between
+publications. The age that an away device shows can be less than one minute
+smaller than the age on the home.
+
+An away device uses the published value as the activity of a mirror panel and
+does not use its own session transcripts for a mirror workspace, because the
+folder of that workspace is a path on the home. When the value is `0`, as from
+an older home, the away device uses its own times. Protocol validation clamps a
+value further in the future than `MAX_MACHINE_TIMESTAMP_FUTURE_SKEW_MS` to `0`.
+The value is a display and sort hint only. The order setting (`By last
+activity` or `Manual`) stays a setting of each device. The home does not
+publish the activity of its closed sessions.
+
 ### 15. Home folder listing for away devices
 
 An away device with the **Full access** role can list one level of subfolders

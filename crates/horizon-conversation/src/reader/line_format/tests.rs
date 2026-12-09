@@ -15,12 +15,11 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::model::AgentKind;
-use crate::reader::agent_common::{
-    AGENT_TOOL_VERBS, MAX_RAIL_INDENT, parse_agent_status, parse_result_hook, split_verb_arg,
-};
+use crate::reader::agent_common::{AGENT_TOOL_VERBS, MAX_RAIL_INDENT, parse_result_hook, split_verb_arg};
 use crate::reader::claude::is_known_tool_name;
 use crate::reader::common::{has_ellipsis_word, parse_status, parse_tool_call, trim_right, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalLine, clamp_utf8};
+use crate::reader::live_status::parse_line_format_live_status;
 use crate::reader::raw::RawStatus;
 
 use super::parse_line_bullet;
@@ -140,7 +139,7 @@ fn classify_codex_line_current(
     idx: usize,
     body_end: usize,
 ) -> LineClass {
-    if let Some(status) = parse_agent_status(plain) {
+    if let Some(status) = parse_line_format_live_status(AgentKind::Codex, plain) {
         return LineClass::Status(status.text);
     }
     if let Some(bullet) = parse_line_bullet(plain, terminal_line, plain_slice, idx, body_end, AgentKind::Codex) {
@@ -216,10 +215,17 @@ fn differential_all_terminal_fixtures_preserve_main_status_and_only_allow_proved
                 continue;
             }
             let line_no = idx + 1;
-            assert!(
-                !matches!(main_class, LineClass::Status(_)),
-                "status regression in {file_name}:{line_no}: main={main_class:?}, current={current_class:?}, plain={plain:?}"
-            );
+            if let LineClass::Status(ref text) = main_class {
+                // Completed Claude-format summaries (`✻ Worked for ...`) and
+                // bare-bullet `• ✽ esc to interrupt` are intentionally excluded
+                // from Codex's live working status classifier.
+                if crate::reader::live_status::is_completed_summary_text(text) {
+                    continue;
+                }
+                panic!(
+                    "status regression in {file_name}:{line_no}: main={main_class:?}, current={current_class:?}, plain={plain:?}"
+                );
+            }
             let allowed_idx = allowed_fixture_diffs.iter().position(|&(f, l, tool, _)| {
                 f == file_name
                     && l == line_no

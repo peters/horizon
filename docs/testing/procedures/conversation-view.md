@@ -181,6 +181,28 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   in one place and the conversation does not move when its text changes.
 - **CV-25** Scroll up during a turn. Result: the view stays. **Jump to live**
   is in view and returns to the end.
+- **CV-25a** From the bottom of a long streaming session, scroll up with one
+  mouse-wheel notch and with small touchpad pixel deltas (under 16 points per
+  step) while new lines arrive and the 2,000-line parse window slides forward.
+  Result: follow mode turns off on the first upward step, the view does not
+  snap back to the bottom, each upward step moves the offset monotonically,
+  and the anchored block stays within 1 pixel across live revisions.
+- **CV-25b** Put the pointer over prose, a wide code block with horizontal
+  scroll, a tool card, a picture and a table, and scroll vertically with the
+  wheel. Focus a second panel, hover the first panel without a click and
+  scroll vertically. Result: the first panel transcript scrolls in each case.
+- **CV-25c** Scroll up at the top limit, scroll down at the bottom limit, and
+  scroll while a Conversation panel is loading its first document. Hold `Ctrl`
+  and turn the wheel over the transcript. Result: plain wheel input never pans
+  the canvas, and `Ctrl` plus wheel zooms the canvas.
+- **CV-25d** Set the canvas zoom to 50 % and 200 % and scroll the transcript
+  with the wheel. Switch **Terminal**, **Conversation**, **Terminal**,
+  **Conversation** and scroll again. Grow a short transcript past the viewport
+  height and scroll up. Result: wheel scrolling moves the transcript in each
+  case.
+- **CV-25e** Scroll up so **Jump to live** appears, then click **Jump to
+  live**. Result: **Jump to live** sits in its own strip below the transcript
+  with no text behind it, and clicking it returns to the bottom.
 - **CV-26** Select text from one block into the next and copy it. Click
   **Copy** on a code block. Result: the clipboard has the selected text, then
   the code only.

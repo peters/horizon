@@ -8,12 +8,14 @@ use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::full_row_band_bg;
 use crate::reader::common::{
     ActiveBlock, PrefixCut, PrefixKind, STATUS_GLYPHS, cut_line_prefix, hide_model_command_echoes, is_border,
-    is_empty_prompt_line, is_hint_line, parse_status, parse_tool_call, skip_leading_banner, trim_right, trim_spaces,
-    update_fence,
+    is_empty_prompt_line, is_hint_line, parse_tool_call, skip_leading_banner, trim_right, trim_spaces, update_fence,
 };
 use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8};
 use crate::reader::layout::tables::clamp_pipe_table_columns;
 use crate::reader::layout::{AnswerLine, LayoutColors, TABLE_RULE, collapsed_tool, mark_layout};
+use crate::reader::live_status::{
+    claude_live_status_index, has_claude_interrupt_footer, parse_claude_completed_status, parse_claude_live_status,
+};
 use crate::reader::permission::{
     extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus,
 };
@@ -262,6 +264,7 @@ struct ClaudeParserState {
     active: Option<ActiveBlock>,
     active_start_line: u64,
     latest_status: Option<RawStatus>,
+    latest_status_idx: Option<usize>,
     saw_marker: bool,
     skip_compacted_saved_path: bool,
     pending_redraw_seam: bool,
@@ -270,6 +273,7 @@ struct ClaudeParserState {
 struct ClaudeBodyCtx<'a> {
     plain_slice: &'a [String],
     body_end: usize,
+    live_status_idx: Option<usize>,
     prepass: &'a ClaudeHistoryPrepass,
     colors: &'a LayoutColors,
 }
@@ -282,6 +286,7 @@ impl ClaudeParserState {
             active: None,
             active_start_line: window_base,
             latest_status: None,
+            latest_status_idx: None,
             saw_marker: false,
             skip_compacted_saved_path: false,
             pending_redraw_seam: false,
@@ -410,10 +415,12 @@ impl ClaudeParserState {
                 symbol,
                 text: bounded_text,
             });
+            self.latest_status_idx = Some(idx);
             return;
         }
         self.flush();
         self.latest_status = None;
+        self.latest_status_idx = None;
         self.active_start_line = line_no;
         let line_for_para = if on_answer.is_none() { Some(terminal_line) } else { None };
         match marker {
@@ -602,14 +609,21 @@ impl ClaudeParserState {
             self.skip_compacted_saved_path = true;
             return;
         }
-        let detected = detect_marker(plain, !in_fence).filter(|marker| {
+        let allow_completed_status = !in_fence;
+        let allow_live_status = !in_fence
+            && (ctx.live_status_idx == Some(idx)
+                || !matches!(self.active, Some(ActiveBlock::Prose { is_person: false, .. })));
+        let detected = detect_marker_at(plain, !in_fence, allow_completed_status, allow_live_status).filter(|marker| {
             !matches!(marker, ClaudeMarker::Person(_))
                 || !is_prompt_option_line_in_list(ctx.plain_slice, idx, ctx.body_end, &['❯'])
         });
         if self.active.is_none() && is_hint_line(plain, detected.is_some()) {
             return;
         }
-        if self.latest_status.is_some() && plain.starts_with(' ') {
+        if self.latest_status.is_some()
+            && plain.starts_with(' ')
+            && self.latest_status_idx.is_some_and(|s_idx| idx <= s_idx + 2)
+        {
             return;
         }
         let marker = detected.or_else(|| {
@@ -687,9 +701,11 @@ fn parse_claude_body(
                 after.starts_with(['▸', '▾']) || after.chars().next().is_some_and(|c| c.is_ascii_digit() && c != '1')
             })
     });
+    let live_status_idx = claude_live_status_index(plain_slice, body_start, body_end);
     let ctx = ClaudeBodyCtx {
         plain_slice,
         body_end,
+        live_status_idx,
         prepass,
         colors,
     };
@@ -727,7 +743,10 @@ fn parse_claude_body(
         });
     }
 
-    let latest_status = state.latest_status.clone();
+    let latest_status = state.latest_status.clone().filter(|status| {
+        crate::reader::live_status::is_completed_summary_text(&status.text)
+            || state.latest_status_idx == live_status_idx
+    });
     let (blocks, pre_dedup_turn_keys, post_dedup_turn_keys) = state.finish_blocks_and_keys(on_answer.is_none());
     let doc = if blocks.is_empty() && latest_status.is_none() {
         RawDocument::no_conversation_form()
@@ -752,6 +771,16 @@ fn parse_claude_body(
 
 #[must_use]
 pub(crate) fn detect_marker(plain: &str, allow_result: bool) -> Option<ClaudeMarker> {
+    detect_marker_at(plain, allow_result, true, true)
+}
+
+#[must_use]
+fn detect_marker_at(
+    plain: &str,
+    allow_result: bool,
+    allow_completed_status: bool,
+    allow_live_status: bool,
+) -> Option<ClaudeMarker> {
     if let Some(rest) = plain.strip_prefix("❯ ").or_else(|| plain.strip_prefix("❯\u{00A0}")) {
         let body = trim_spaces(rest);
         return if body.is_empty() {
@@ -777,7 +806,19 @@ pub(crate) fn detect_marker(plain: &str, allow_result: bool) -> Option<ClaudeMar
             prefix_len: cut.cut,
         });
     }
-    parse_status(plain).map(|(symbol, text)| ClaudeMarker::Status { symbol, text })
+    if allow_completed_status && let Some(status) = parse_claude_completed_status(plain) {
+        return Some(ClaudeMarker::Status {
+            symbol: status.symbol,
+            text: status.text,
+        });
+    }
+    if allow_live_status && let Some(status) = parse_claude_live_status(plain) {
+        return Some(ClaudeMarker::Status {
+            symbol: status.symbol,
+            text: status.text,
+        });
+    }
+    None
 }
 
 fn hide_model_echoes_and_track(plain_slice: &mut [String], body_end: usize) -> (Vec<bool>, Option<usize>) {
@@ -915,42 +956,6 @@ fn apply_claude_tail_busy(doc: &mut RawDocument, claude_tail_busy: bool) {
             text: "Working…".to_owned(),
         });
     }
-}
-
-fn has_claude_interrupt_footer(lines: &[String], terminal_slice: &[TerminalLine], body_end: usize) -> bool {
-    let footer_start = if let Some((_upper, lower)) = input_box_span(lines, terminal_slice) {
-        lower + 1
-    } else {
-        let Some(rel_border) = lines[body_end..].iter().rposition(|line| is_border(line)) else {
-            return false;
-        };
-        body_end + rel_border + 1
-    };
-    let footer_lines = &lines[footer_start..];
-    if footer_lines
-        .iter()
-        .any(|line| is_claude_footer_segment(line, "? for shortcuts"))
-    {
-        return false;
-    }
-    footer_lines
-        .iter()
-        .any(|line| is_claude_footer_segment(line, "esc to interrupt"))
-}
-
-fn is_claude_footer_segment(line: &str, expected: &str) -> bool {
-    let trimmed = trim_spaces(line);
-    if trimmed.is_empty()
-        || ["• ", "● ", "⏺ ", "› ", "❯ ", "└", "⎿"]
-            .iter()
-            .any(|prefix| trimmed.starts_with(prefix))
-    {
-        return false;
-    }
-    trimmed
-        .split("  ")
-        .flat_map(|col| col.split('·'))
-        .any(|seg| trim_spaces(seg).eq_ignore_ascii_case(expected))
 }
 
 #[cfg(test)]

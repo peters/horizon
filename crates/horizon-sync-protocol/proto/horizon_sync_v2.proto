@@ -288,6 +288,9 @@ message PanelSummary {
   string prompt_detail = 32;
   string prompt_tool = 33;
   bool prompt_harmless = 34;
+  // Home-side newest activity of this panel in Unix epoch milliseconds, rounded up to a full minute (0 when unknown).
+  // Display and sort hint only; away devices must clamp future times.
+  uint64 last_activity_at_ms = 35;
 }
 
 // Compact summary of a live tmux session watched on a registered machine.

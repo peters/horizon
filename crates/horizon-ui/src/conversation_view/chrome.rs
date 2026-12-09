@@ -1,0 +1,295 @@
+//! Bottom chrome controls (Jump-to-live strip, status line) and upward scroll
+//! intent detection for [`super::ConversationView`].
+
+use std::sync::Arc;
+
+use egui::{CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
+use horizon_conversation::StatusLine;
+
+use crate::theme;
+use crate::typeface::Weight;
+
+use super::cache::{
+    LayoutInputs, LayoutKeyParams, STYLE_FLAG_SINGLE_LINE_ELIDE, TAG_STATUS_LINE, hash_tagged_str, weight_style_bits,
+};
+use super::style::{self, ConversationMetrics};
+use super::{CachedStatusGalley, exact_clicked, exact_hovered};
+
+/// Label painted on the bottom control that returns to live tail-follow.
+pub(super) const JUMP_TO_LIVE_LABEL: &str = "Jump to live";
+
+/// Dedicated vertical strip height (at 100 % zoom) reserved for the
+/// `Jump to live` control so it never overlaps the last visible transcript line.
+pub(super) const JUMP_TO_LIVE_STRIP_HEIGHT: f32 = 36.0;
+
+/// Classification of egui's frame scroll delta (`InputState::smooth_scroll_delta`)
+/// over the conversation transcript viewport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TranscriptScrollIntent {
+    /// No upward vertical scroll applies to the transcript this frame.
+    None,
+    /// Horizontal component dominates or equals vertical (`|x| >= |y|` with `y != 0`).
+    /// The caller suppresses `smooth_scroll_delta.y` before the outer vertical
+    /// `ScrollArea` finishes so sideways touchpad swipes do not drift vertically
+    /// or release follow mode while nested horizontal areas still receive `x`.
+    HorizontalDominant,
+    /// Real upward vertical scroll (`delta.y > 0.0 && delta.y > delta.x.abs()`)
+    /// that egui's `ScrollArea::vertical()` will apply when the transcript can
+    /// move up and no nested scroll area consumes the vertical delta.
+    UpwardVertical,
+}
+
+/// Classify the scroll delta that egui will actually apply this frame over
+/// `scroll_rect` (in layer-local coordinates, respecting canvas zoom transforms).
+///
+/// Decides directly from `ui.input(|input| input.smooth_scroll_delta())`, the
+/// same quantity consumed by `egui::ScrollArea`, instead of re-interpreting raw
+/// `Event::MouseWheel` events. In egui 0.37 (`InputState::begin_pass` and
+/// `WheelState::on_wheel_event` / `after_events`), `smooth_scroll_delta` has
+/// already applied:
+/// - `MouseWheelUnit::Point` (direct when `InTouch` or `delta.length() < 8.0`,
+///   eased otherwise), `MouseWheelUnit::Line` (`line_scroll_speed * delta`), and
+///   `MouseWheelUnit::Page` (`viewport_rect.height() * delta`).
+/// - `InputOptions::horizontal_scroll_modifier` (`Shift`): remaps `(dx, dy)` to
+///   `(dx + dy, 0.0)` on Linux and Windows (macOS already emits horizontal
+///   events when Shift is held), leaving `smooth_scroll_delta.y == 0.0`.
+/// - `InputOptions::vertical_scroll_modifier` (`Alt`): remaps `(dx, dy)` to
+///   `(0.0, dx + dy)`.
+/// - `InputOptions::zoom_modifier` (`Ctrl` / `Cmd` / `Command`): routes the
+///   delta to `zoom_factor_delta` and leaves `smooth_scroll_delta == Vec2::ZERO`.
+/// - `Event::Touch`: tracked in `touch_states`, leaving `smooth_scroll_delta`
+///   at `Vec2::ZERO` (`ConversationView` enables `SCROLL_BAR | MOUSE_WHEEL` and
+///   not `DRAG`).
+///
+/// After visible blocks render, [`super::ConversationView`] also checks whether
+/// a nested horizontal `ScrollArea` (code block or table) consumed the vertical
+/// delta before the outer vertical `ScrollArea` runs, and cancels follow-mode
+/// release when `smooth_scroll_delta().y <= 0.0`.
+///
+/// Input decision table (`modifier x axis dominance x unit x nested horizontal
+/// area x can scroll up -> releases follow mode`):
+///
+/// | Modifier | Axis dominance | Unit | Pointer over nested horizontal area | Can scroll up | Releases follow |
+/// |---|---|---|---|---|---|
+/// | None | Vertical up (`y > 0, x = 0`) | Point | No | Yes | Yes |
+/// | None | Vertical up (`y > 0, x = 0`) | Line | No | Yes | Yes |
+/// | None | Vertical up (`y > 0, x = 0`) | Page | No | Yes | Yes |
+/// | None | Vertical-dominant diagonal (`y > \|x\| > 0`) | Point | No | Yes | Yes |
+/// | None | Horizontal-dominant diagonal (`\|x\| >= y > 0`) | Point | No | Yes | No |
+/// | None | Pure horizontal (`x != 0, y = 0`) | Point | No | Yes | No |
+/// | None | Vertical down (`y < 0, x = 0`) | Point / Line | No | Yes | No |
+/// | Shift | Remapped to horizontal (`smooth.y = 0`) | Line / Point | No | Yes | No |
+/// | Shift | Remapped to horizontal (`smooth.y = 0`) | Line / Point | Yes (can scroll sideways) | Yes | No |
+/// | Alt | Remapped to vertical up (`smooth.y > 0, x = 0`) | Line / Point | No | Yes | Yes |
+/// | Ctrl / Cmd | Zoom (`smooth = (0, 0)`) | Line / Point | No | Yes | No |
+/// | Touch | `Event::Touch` (`smooth = (0, 0)`) | N/A | No | Yes | No |
+/// | None | Vertical up (`y > 0, x = 0`) | Point | Yes (nested does not consume `y`) | Yes | Yes |
+/// | None | Vertical up (`y > 0, x = 0`) | Point | Yes (nested consumes event) | Yes | No |
+/// | None | Horizontal-dominant diagonal (`\|x\| >= y > 0`) | Point | Yes (can scroll sideways) | Yes | No |
+/// | None | Pure horizontal (`x != 0, y = 0`) | Point | Yes (can scroll sideways) | Yes | No |
+/// | None | Vertical up (`y > 0, x = 0`) | Point / Line / Page | No | No (content fits) | No |
+/// | None | Vertical up (`y > 0, x = 0`) | Point / Line | No | No (already at top) | No |
+pub(super) fn classify_transcript_scroll_intent(
+    ui: &Ui,
+    scroll_rect: Rect,
+    can_scroll_up: bool,
+) -> TranscriptScrollIntent {
+    if !ui.rect_contains_pointer(scroll_rect) {
+        return TranscriptScrollIntent::None;
+    }
+    let delta = ui.input(egui::InputState::smooth_scroll_delta);
+    if delta.y == 0.0 {
+        return TranscriptScrollIntent::None;
+    }
+    if delta.x.abs() >= delta.y.abs() {
+        return TranscriptScrollIntent::HorizontalDominant;
+    }
+    if can_scroll_up && delta.y > 0.0 {
+        TranscriptScrollIntent::UpwardVertical
+    } else {
+        TranscriptScrollIntent::None
+    }
+}
+
+/// Paint the non-overlapping `Jump to live` strip and return `(clicked, pill_rect)`.
+pub(super) fn paint_jump_to_live_strip(ui: &mut Ui, strip_rect: Rect, metrics: &ConversationMetrics) -> (bool, Rect) {
+    ui.painter().rect_filled(strip_rect, 0.0, theme::PANEL_BG());
+    ui.painter().line_segment(
+        [
+            pos2(strip_rect.min.x, strip_rect.min.y),
+            pos2(strip_rect.max.x, strip_rect.min.y),
+        ],
+        Stroke::new(1.0, theme::alpha(theme::BORDER_SUBTLE(), 160)),
+    );
+
+    let font = FontId::proportional(12.0 * metrics.zoom);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(JUMP_TO_LIVE_LABEL.to_owned(), font, theme::FG());
+    let arrow_w = 12.0 * metrics.zoom;
+    let gap = 6.0 * metrics.zoom;
+    let pad_x = 12.0 * metrics.zoom;
+    let height = (28.0 * metrics.zoom).min((strip_rect.height() - 4.0).max(16.0));
+    let width = pad_x * 2.0 + arrow_w + gap + galley.size().x;
+
+    let rect = Rect::from_center_size(strip_rect.center(), Vec2::new(width, height));
+
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            ui.interact(rect, ui.scope_id().with("conv_jump_live"), Sense::click())
+        })
+        .inner;
+    let radius = CornerRadius::same(style::scale_u8(height * 0.5, 1.0));
+    let fill = if exact_hovered(&response, rect) {
+        theme::blend(theme::PANEL_BG_ALT(), theme::ACCENT(), 0.28)
+    } else {
+        ConversationMetrics::jump_button_fill()
+    };
+    ui.painter().rect_filled(rect, radius, fill);
+    ui.painter().rect_stroke(
+        rect,
+        radius,
+        ConversationMetrics::jump_button_border(),
+        StrokeKind::Inside,
+    );
+
+    let cx = rect.min.x + pad_x + arrow_w * 0.5;
+    let cy = rect.center().y;
+    let r = 3.2 * metrics.zoom;
+    let stroke = Stroke::new((1.5 * metrics.zoom).max(1.0), theme::FG());
+    ui.painter().line_segment([pos2(cx, cy - r), pos2(cx, cy + r)], stroke);
+    ui.painter().line_segment([pos2(cx - r, cy), pos2(cx, cy + r)], stroke);
+    ui.painter().line_segment([pos2(cx + r, cy), pos2(cx, cy + r)], stroke);
+
+    ui.painter().galley(
+        pos2(
+            rect.min.x + pad_x + arrow_w + gap,
+            rect.center().y - galley.size().y * 0.5,
+        ),
+        galley,
+        theme::FG(),
+    );
+
+    (exact_clicked(&response, rect), rect)
+}
+
+pub(super) fn paint_status_line(
+    ui: &mut Ui,
+    status_rect: Rect,
+    status: &StatusLine,
+    atlas_epoch: u64,
+    metrics: &ConversationMetrics,
+    cached_status: &mut Option<CachedStatusGalley>,
+) -> (usize, bool) {
+    let max_w = (metrics.max_column_width + metrics.status_pad_x * 2.0).min(status_rect.width());
+    let centered = Rect::from_min_size(
+        pos2(status_rect.center().x - max_w * 0.5, status_rect.min.y),
+        Vec2::new(max_w, status_rect.height()),
+    );
+    let inner = centered.shrink2(Vec2::new(metrics.status_pad_x, 0.0));
+    if inner.width() <= 8.0 {
+        return (0, false);
+    }
+
+    let mark_r = 4.5 * metrics.zoom;
+    let mark_center = pos2(inner.min.x + mark_r + 1.0, inner.center().y);
+    ui.painter().circle_stroke(
+        mark_center,
+        mark_r,
+        Stroke::new((1.5 * metrics.zoom).max(1.0), theme::PALETTE_GREEN()),
+    );
+    ui.painter()
+        .circle_filled(mark_center, (1.7 * metrics.zoom).max(1.0), theme::PALETTE_GREEN());
+
+    let text_x = inner.min.x + mark_r * 2.0 + 10.0 * metrics.zoom;
+    let text_clip = Rect::from_min_max(pos2(text_x, inner.min.y), inner.max);
+    if text_clip.width() > 4.0 {
+        let status_font = FontId::proportional(12.5 * metrics.zoom);
+        let status_color = theme::FG_SOFT();
+        let status_context = LayoutInputs::from_params(LayoutKeyParams {
+            tag: TAG_STATUS_LINE,
+            content_hash: 0,
+            wrap_width: text_clip.width(),
+            font: &status_font,
+            line_height: 0.0,
+            text_color: status_color,
+            bg_color: egui::Color32::TRANSPARENT,
+            theme: metrics.theme,
+            zoom: metrics.zoom,
+            pixels_per_point: ui.ctx().pixels_per_point(),
+            indent: 0.0,
+            marker_width: 0.0,
+            style_flags: weight_style_bits(Weight::Regular) | STYLE_FLAG_SINGLE_LINE_ELIDE,
+        });
+        let galley = if let Some(cached) = cached_status.as_ref()
+            && cached.inputs.same_layout_context(&status_context)
+            && cached.atlas_epoch == atlas_epoch
+            && cached.text == status.text
+        {
+            Arc::clone(&cached.galley)
+        } else {
+            let mut status_inputs = status_context;
+            status_inputs.content_hash = hash_tagged_str(TAG_STATUS_LINE, &status.text);
+            lookup_or_layout_status_galley(
+                ui,
+                &status.text,
+                text_clip.width(),
+                &status_font,
+                status_color,
+                status_inputs,
+                atlas_epoch,
+                cached_status,
+            )
+            .0
+        };
+        let rows = galley.rows.len();
+        let elided = galley.elided;
+        ui.painter().with_clip_rect(ui.clip_rect().intersect(text_clip)).galley(
+            pos2(text_x, inner.center().y - galley.size().y * 0.5),
+            galley,
+            status_color,
+        );
+        return (rows, elided);
+    }
+    (0, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn lookup_or_layout_status_galley(
+    ui: &Ui,
+    text: &str,
+    wrap_width: f32,
+    font: &FontId,
+    color: egui::Color32,
+    inputs: LayoutInputs,
+    atlas_epoch: u64,
+    cached_status: &mut Option<CachedStatusGalley>,
+) -> (Arc<egui::Galley>, bool) {
+    if let Some(cached) = cached_status
+        && cached.inputs == inputs
+        && cached.atlas_epoch == atlas_epoch
+        && cached.text == text
+    {
+        return (Arc::clone(&cached.galley), true);
+    }
+    let single_line: String = text
+        .chars()
+        .map(|ch| if ch == '\n' || ch == '\r' { ' ' } else { ch })
+        .collect();
+    let mut job = egui::text::LayoutJob::single_section(single_line, egui::TextFormat::simple(font.clone(), color));
+    job.wrap = egui::text::TextWrapping {
+        max_width: wrap_width,
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    let galley = ui.painter().layout_job(job);
+    *cached_status = Some(CachedStatusGalley {
+        text: text.to_owned(),
+        inputs,
+        atlas_epoch,
+        galley: Arc::clone(&galley),
+    });
+    (galley, false)
+}
