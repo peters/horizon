@@ -205,6 +205,7 @@ struct RunningSimulation {
     steps: Vec<ScheduleStep>,
     scheduled: bool,
     step_index: usize,
+    started_at: Instant,
     step_expires_at: Instant,
     total_expires_at: Instant,
     seed: u64,
@@ -212,6 +213,10 @@ struct RunningSimulation {
 }
 
 impl RunningSimulation {
+    fn elapsed_ns_at(&self, now: Instant) -> u64 {
+        u64::try_from(now.saturating_duration_since(self.started_at).as_nanos()).unwrap_or(u64::MAX)
+    }
+
     fn current_spec(&self) -> LinkSpec {
         self.steps
             .get(self.step_index)
@@ -287,7 +292,9 @@ impl SimulatedLinkState {
         let Some(prev) = self.active.take() else {
             return (false, None);
         };
-        let measurements = prev.metrics.snapshot();
+        let measurements = prev
+            .metrics
+            .snapshot_at(prev.elapsed_ns_at(now.min(prev.total_expires_at)));
         self.generation = self.generation.wrapping_add(1);
         tracing::info!(
             target: "horizon::sync::subscriber",
@@ -301,9 +308,10 @@ impl SimulatedLinkState {
     pub(super) fn reset_measurements(&mut self, now: Instant) -> Option<(SimulatedLinkStatus, LinkMeasurements)> {
         let _ = self.advance_if_due(now);
         let active = self.active.as_ref()?;
-        active.metrics.reset();
+        let now_ns = active.elapsed_ns_at(now);
+        active.metrics.reset_at(now_ns);
         let status = active.status_at(now)?;
-        Some((status, active.metrics.snapshot()))
+        Some((status, active.metrics.snapshot_at(now_ns)))
     }
 
     #[cfg(test)]
@@ -318,10 +326,12 @@ impl SimulatedLinkState {
         self.active.as_ref()?.status_at(now)
     }
 
-    pub(super) fn report(&self, now: Instant) -> Option<(SimulatedLinkStatus, LinkMeasurements)> {
+    pub(super) fn report(&mut self, now: Instant) -> Option<(SimulatedLinkStatus, LinkMeasurements)> {
+        let _ = self.advance_if_due(now);
         let active = self.active.as_ref()?;
         let status = active.status_at(now)?;
-        Some((status, active.metrics.snapshot()))
+        let now_ns = active.elapsed_ns_at(now);
+        Some((status, active.metrics.snapshot_at(now_ns)))
     }
 
     pub(super) fn advance_if_due(&mut self, now: Instant) -> bool {
@@ -341,6 +351,7 @@ impl SimulatedLinkState {
         }
         let mut advanced = false;
         while active.step_expires_at <= now {
+            let transition_ns = active.elapsed_ns_at(active.step_expires_at);
             active.step_index += 1;
             let Some(next_step) = active.steps.get(active.step_index) else {
                 let label = active.current_spec().label();
@@ -353,6 +364,9 @@ impl SimulatedLinkState {
                 );
                 return true;
             };
+            active
+                .metrics
+                .set_gap_schedule_at(next_step.spec.as_network_profile().gap, transition_ns);
             active.step_expires_at = active
                 .step_expires_at
                 .checked_add(next_step.duration)
@@ -439,20 +453,25 @@ fn build_running_simulation(req: SimulatedLinkRequest, now: Instant, clamp: bool
     let total = steps
         .iter()
         .fold(Duration::ZERO, |acc, s| acc.saturating_add(s.duration));
-    let first_dur = steps.first()?.duration;
+    let first_step = steps.first()?;
+    let first_dur = first_step.duration;
+    let first_gap = first_step.spec.as_network_profile().gap;
     let total_expires_at = now.checked_add(total).unwrap_or(now);
     let step_expires_at = now
         .checked_add(first_dur)
         .unwrap_or(total_expires_at)
         .min(total_expires_at);
+    let metrics = Arc::new(LinkMetrics::new());
+    metrics.set_gap_schedule_at(first_gap, 0);
     Some(RunningSimulation {
         steps,
         scheduled: req.scheduled,
         step_index: 0,
+        started_at: now,
         step_expires_at,
         total_expires_at,
         seed: req.seed,
-        metrics: Arc::new(LinkMetrics::new()),
+        metrics,
     })
 }
 
@@ -687,8 +706,10 @@ mod tests {
     fn schedule_step_change_mid_blackout_neither_double_counts_nor_loses_windows() {
         let mut state = SimulatedLinkState::default();
         let t0 = Instant::now();
+        // Step 1: Blackout (30s open / 5s gap -> [30s, 35s)) for 32s.
+        // Step 2: 10s open / 8s gap (cycle 18s -> [28s, 36s), [46s, 54s)) for 28s.
         let step2_custom =
-            CustomLinkParams::validated(100, 0, 0.0, None, None, Some(10), Some(2)).expect("step 2 custom");
+            CustomLinkParams::validated(100, 0, 0.0, None, None, Some(10), Some(8)).expect("step 2 custom");
         let req = SimulatedLinkRequest::schedule(vec![
             ScheduleStep {
                 spec: LinkSpec::Profile(ProfileName::Blackout),
@@ -701,43 +722,29 @@ mod tests {
         ]);
         assert!(state.set(Some(req), t0));
         let link1 = state.snapshot().0.expect("step 1");
-        let p1 = link1.spec.as_network_profile();
-        let mut s1 = horizon_netsim::DirectionShaper::new(p1, horizon_netsim::Direction::Up, 1, p1.gap);
 
-        // Step 1 enters blackout [30s, 35s) at t = 31 s.
-        link1.metrics.record_connection();
-        link1.metrics.record_scheduled(
-            horizon_netsim::Direction::Up,
-            s1.schedule_chunk(31_000_000_000, 64, false),
-        );
-        let snap1 = link1.metrics.snapshot_at(31_500_000_000);
+        // Zero traffic: at t = 31.5 s, [30s, 31.5s) has elapsed and is in progress.
+        let (_, snap1) = state.report(t0 + Duration::from_millis(31_500)).expect("report 1");
         assert_eq!(snap1.blackout_count, 1);
-        assert_eq!(snap1.blackout_total_ms, 5_000);
+        assert_eq!(snap1.blackout_total_ms, 1_500);
+        assert!(snap1.blackout_in_progress);
 
-        // Step change at t = 32 s (mid-blackout) preserves the same LinkMetrics.
+        // Step change at t = 32 s (mid-blackout) preserves the same LinkMetrics and closes
+        // segment 1 at 32 s while opening segment 2 at 32 s.
         assert!(state.advance_if_due(t0 + Duration::from_secs(32)));
         let link2 = state.snapshot().0.expect("step 2");
         assert!(Arc::ptr_eq(&link1.metrics, &link2.metrics));
-        link2.metrics.record_connection();
 
-        // Overlapping step-2 window [34s, 36s) extends the ongoing blackout by 1 s without double counting.
-        let p2 = link2.spec.as_network_profile();
-        let mut s2 = horizon_netsim::DirectionShaper::new(p2, horizon_netsim::Direction::Up, 2, p2.gap);
-        link2.metrics.record_scheduled(
-            horizon_netsim::Direction::Up,
-            s2.schedule_chunk(34_200_000_000, 64, false),
-        );
-        let snap2 = link2.metrics.snapshot_at(36_000_000_000);
+        // Step 2 continues the blackout from [32s, 36s): continuous [30s, 36s) = 1 window, 6,000 ms.
+        let (_, snap2) = state.report(t0 + Duration::from_secs(36)).expect("report 2");
         assert_eq!(snap2.blackout_count, 1);
         assert_eq!(snap2.blackout_total_ms, 6_000);
+        assert!(!snap2.blackout_in_progress);
 
-        // Next disjoint step-2 window [46s, 48s) is counted (never lost).
-        link2.metrics.record_scheduled(
-            horizon_netsim::Direction::Up,
-            s2.schedule_chunk(46_500_000_000, 64, false),
-        );
-        let snap3 = link2.metrics.snapshot_at(48_000_000_000);
+        // Next disjoint step-2 window [46s, 54s) is counted at t = 54 s -> 2 windows, 14,000 ms.
+        let (_, snap3) = state.report(t0 + Duration::from_secs(54)).expect("report 3");
         assert_eq!(snap3.blackout_count, 2);
-        assert_eq!(snap3.blackout_total_ms, 8_000);
+        assert_eq!(snap3.blackout_total_ms, 14_000);
+        assert!(!snap3.blackout_in_progress);
     }
 }
