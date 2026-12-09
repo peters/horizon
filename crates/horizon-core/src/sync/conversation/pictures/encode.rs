@@ -5,6 +5,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::SystemTime;
 
 use horizon_conversation::AssetRef;
 use horizon_sync_protocol::{
@@ -17,9 +18,81 @@ use image::imageops::FilterType;
 use image::{ColorType, DynamicImage, ImageEncoder as _};
 use sha2::{Digest as _, Sha256};
 
-use super::probe::PictureIdentity;
+use super::probe::identity_matches_disk;
+use super::state_machine::{
+    PermanentProbeFailure, PictureEvent, PictureIdentity, TemporaryProbeFailure, is_within_settle_window,
+};
 use crate::conversation_assets::{AssetResolveError, ConversationAssetRoots, open_resolved_asset};
 use crate::picture::{PictureError, decode_preview_cancellable, read_bounded_opened_file_cancellable};
+
+/// Structured failure from [`resolve_and_encode_picture`], keeping the wire outcome for the
+/// away device separate from the identity-bound event reported to the probe state machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EncodePictureError {
+    pub(crate) wire_outcome: ConversationPictureOutcome,
+    pub(crate) cause: EncodeFailureCause,
+}
+
+/// Identity-bound failure classification reported by the home bytes server as a
+/// [`PictureEvent`] (the bytes server reports events and never mutates probe state directly).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum EncodeFailureCause {
+    Cancelled,
+    NotFound,
+    NotAllowed,
+    IoError {
+        identity: Option<PictureIdentity>,
+    },
+    Unsettled {
+        identity: PictureIdentity,
+    },
+    DecodeFailure {
+        kind: PermanentProbeFailure,
+        identity: PictureIdentity,
+        settled: bool,
+    },
+}
+
+impl EncodeFailureCause {
+    /// Convert this bytes-server failure into the corresponding [`PictureEvent`], or `None`
+    /// if the request was cancelled before completion.
+    #[must_use]
+    pub(crate) fn into_event(self, roots_fp: u64, now: std::time::Instant) -> Option<PictureEvent> {
+        match self {
+            Self::Cancelled => None,
+            Self::NotFound => Some(PictureEvent::BytesRequestIoError {
+                kind: TemporaryProbeFailure::NotFound,
+                identity: None,
+                roots_fp,
+                now,
+            }),
+            Self::NotAllowed => Some(PictureEvent::BytesRequestNotAllowed { roots_fp, now }),
+            Self::IoError { identity } => Some(PictureEvent::BytesRequestIoError {
+                kind: TemporaryProbeFailure::PartialOrUnreadable,
+                identity,
+                roots_fp,
+                now,
+            }),
+            Self::Unsettled { identity } => Some(PictureEvent::BytesRequestIoError {
+                kind: TemporaryProbeFailure::Unsettled,
+                identity: Some(identity),
+                roots_fp,
+                now,
+            }),
+            Self::DecodeFailure {
+                kind,
+                identity,
+                settled,
+            } => Some(PictureEvent::BytesRequestDecodeFailure {
+                kind,
+                identity,
+                roots_fp,
+                settled,
+                now,
+            }),
+        }
+    }
+}
 
 /// Re-encoded picture ready to be chunked and sent over `conversation-pictures-v1`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -121,31 +194,30 @@ pub(crate) fn resolve_and_encode_picture(
     requested_max_side: u32,
     cancel: &AtomicBool,
     cache: &mut PictureEncodeCache,
-) -> Result<(EncodedConversationPicture, PictureIdentity), ConversationPictureOutcome> {
+) -> Result<(EncodedConversationPicture, PictureIdentity), EncodePictureError> {
     if cancel.load(Ordering::Acquire) {
-        return Err(ConversationPictureOutcome::NotFound);
+        return Err(EncodePictureError {
+            wire_outcome: ConversationPictureOutcome::NotFound,
+            cause: EncodeFailureCause::Cancelled,
+        });
     }
 
-    let opened = open_resolved_asset(asset, roots).map_err(map_resolve_error_to_outcome)?;
-    let meta = opened
-        .file
-        .metadata()
-        .map_err(|_| ConversationPictureOutcome::NotAllowed)?;
+    let wall_now = SystemTime::now();
+    let opened = open_resolved_asset(asset, roots)
+        .map_err(|err| map_resolve_error_to_encode_error(err, asset, roots, wall_now))?;
+    let meta = opened.file.metadata().map_err(|_| EncodePictureError {
+        wire_outcome: ConversationPictureOutcome::NotAllowed,
+        cause: EncodeFailureCause::IoError { identity: None },
+    })?;
     if !meta.file_type().is_file() {
-        return Err(ConversationPictureOutcome::NotAllowed);
+        return Err(EncodePictureError {
+            wire_outcome: ConversationPictureOutcome::NotAllowed,
+            cause: EncodeFailureCause::NotFound,
+        });
     }
     let file_identity = PictureIdentity::from_opened(opened.resolved.canonical_path, &meta);
     let raw = read_bounded_opened_file_cancellable(opened.file, roots.max_bytes, &|| cancel.load(Ordering::Acquire))
-        .map_err(|err| {
-            if cancel.load(Ordering::Acquire) {
-                ConversationPictureOutcome::NotFound
-            } else {
-                match err {
-                    PictureError::TooLarge => ConversationPictureOutcome::TooLarge,
-                    PictureError::Unreadable => ConversationPictureOutcome::NotAllowed,
-                }
-            }
-        })?;
+        .map_err(|err| map_read_error(err, &file_identity, cancel, wall_now))?;
     let effective_max_side = if requested_max_side == 0 {
         CONVERSATION_PICTURE_MAX_SIDE
     } else {
@@ -161,32 +233,162 @@ pub(crate) fn resolve_and_encode_picture(
         return Ok((hit, file_identity));
     }
 
-    let preview =
-        decode_preview_cancellable(&raw, effective_max_side, &|| cancel.load(Ordering::Acquire)).map_err(|err| {
-            match err {
-                PictureError::TooLarge => ConversationPictureOutcome::TooLarge,
-                PictureError::Unreadable => ConversationPictureOutcome::NotAPicture,
-            }
-        })?;
+    let preview = decode_preview_cancellable(&raw, effective_max_side, &|| cancel.load(Ordering::Acquire))
+        .map_err(|err| map_decode_error(err, &file_identity, cancel, wall_now))?;
 
     if cancel.load(Ordering::Acquire) {
-        return Err(ConversationPictureOutcome::NotFound);
+        return Err(EncodePictureError {
+            wire_outcome: ConversationPictureOutcome::NotFound,
+            cause: EncodeFailureCause::Cancelled,
+        });
     }
 
-    let encoded = reencode_bounded(preview.file_size, preview.size, preview.rgba)?;
+    let encoded = reencode_bounded(preview.file_size, preview.size, preview.rgba).map_err(|wire_outcome| {
+        let settled =
+            identity_matches_disk(&file_identity) && !is_within_settle_window(file_identity.modified, wall_now);
+        let kind = match wire_outcome {
+            ConversationPictureOutcome::TooLarge => PermanentProbeFailure::TooLarge,
+            _ => PermanentProbeFailure::NotAnImage,
+        };
+        EncodePictureError {
+            wire_outcome,
+            cause: EncodeFailureCause::DecodeFailure {
+                kind,
+                identity: file_identity.clone(),
+                settled,
+            },
+        }
+    })?;
     cache.insert(cache_key, encoded.clone());
     Ok((encoded, file_identity))
 }
 
-const fn map_resolve_error_to_outcome(err: AssetResolveError) -> ConversationPictureOutcome {
+fn map_read_error(
+    err: PictureError,
+    file_identity: &PictureIdentity,
+    cancel: &AtomicBool,
+    wall_now: SystemTime,
+) -> EncodePictureError {
+    if cancel.load(Ordering::Acquire) {
+        return EncodePictureError {
+            wire_outcome: ConversationPictureOutcome::NotFound,
+            cause: EncodeFailureCause::Cancelled,
+        };
+    }
     match err {
-        AssetResolveError::Missing => ConversationPictureOutcome::NotFound,
-        AssetResolveError::TooLarge { .. } => ConversationPictureOutcome::TooLarge,
+        PictureError::TooLarge => {
+            let settled =
+                identity_matches_disk(file_identity) && !is_within_settle_window(file_identity.modified, wall_now);
+            EncodePictureError {
+                wire_outcome: ConversationPictureOutcome::TooLarge,
+                cause: EncodeFailureCause::DecodeFailure {
+                    kind: PermanentProbeFailure::TooLarge,
+                    identity: file_identity.clone(),
+                    settled,
+                },
+            }
+        }
+        PictureError::Unreadable => EncodePictureError {
+            wire_outcome: ConversationPictureOutcome::NotAllowed,
+            cause: EncodeFailureCause::IoError {
+                identity: Some(file_identity.clone()),
+            },
+        },
+    }
+}
+
+fn map_decode_error(
+    err: PictureError,
+    file_identity: &PictureIdentity,
+    cancel: &AtomicBool,
+    wall_now: SystemTime,
+) -> EncodePictureError {
+    if cancel.load(Ordering::Acquire) {
+        return EncodePictureError {
+            wire_outcome: ConversationPictureOutcome::NotFound,
+            cause: EncodeFailureCause::Cancelled,
+        };
+    }
+    let unchanged = identity_matches_disk(file_identity);
+    let settled = unchanged && !is_within_settle_window(file_identity.modified, wall_now);
+    match err {
+        PictureError::TooLarge => EncodePictureError {
+            wire_outcome: ConversationPictureOutcome::TooLarge,
+            cause: EncodeFailureCause::DecodeFailure {
+                kind: PermanentProbeFailure::TooLarge,
+                identity: file_identity.clone(),
+                settled,
+            },
+        },
+        PictureError::Unreadable => {
+            if unchanged {
+                EncodePictureError {
+                    wire_outcome: ConversationPictureOutcome::NotAPicture,
+                    cause: EncodeFailureCause::DecodeFailure {
+                        kind: PermanentProbeFailure::NotAnImage,
+                        identity: file_identity.clone(),
+                        settled,
+                    },
+                }
+            } else {
+                EncodePictureError {
+                    wire_outcome: ConversationPictureOutcome::NotAPicture,
+                    cause: EncodeFailureCause::Unsettled {
+                        identity: file_identity.clone(),
+                    },
+                }
+            }
+        }
+    }
+}
+
+fn map_resolve_error_to_encode_error(
+    err: AssetResolveError,
+    asset: &AssetRef,
+    roots: &ConversationAssetRoots,
+    wall_now: SystemTime,
+) -> EncodePictureError {
+    match err {
+        AssetResolveError::Missing => EncodePictureError {
+            wire_outcome: ConversationPictureOutcome::NotFound,
+            cause: EncodeFailureCause::NotFound,
+        },
+        AssetResolveError::TooLarge { .. } => {
+            let mut stat_roots = roots.clone();
+            stat_roots.max_bytes = u64::MAX;
+            let cause = if let Ok(opened) = open_resolved_asset(asset, &stat_roots)
+                && let Ok(meta) = opened.file.metadata()
+                && meta.file_type().is_file()
+            {
+                let identity = PictureIdentity::from_opened(opened.resolved.canonical_path, &meta);
+                let settled = !is_within_settle_window(identity.modified, wall_now);
+                EncodeFailureCause::DecodeFailure {
+                    kind: PermanentProbeFailure::TooLarge,
+                    identity,
+                    settled,
+                }
+            } else {
+                EncodeFailureCause::IoError { identity: None }
+            };
+            EncodePictureError {
+                wire_outcome: ConversationPictureOutcome::TooLarge,
+                cause,
+            }
+        }
+        AssetResolveError::Unreadable => EncodePictureError {
+            wire_outcome: ConversationPictureOutcome::NotAllowed,
+            cause: EncodeFailureCause::IoError { identity: None },
+        },
+        AssetResolveError::NotRegularFile => EncodePictureError {
+            wire_outcome: ConversationPictureOutcome::NotAllowed,
+            cause: EncodeFailureCause::NotFound,
+        },
         AssetResolveError::InvalidSyntax
         | AssetResolveError::NetworkOrUrlRefused
-        | AssetResolveError::OutsideAllowedRoots
-        | AssetResolveError::NotRegularFile
-        | AssetResolveError::Unreadable => ConversationPictureOutcome::NotAllowed,
+        | AssetResolveError::OutsideAllowedRoots => EncodePictureError {
+            wire_outcome: ConversationPictureOutcome::NotAllowed,
+            cause: EncodeFailureCause::NotAllowed,
+        },
     }
 }
 
@@ -329,8 +531,10 @@ mod tests {
         // 1. Path traversal out of root.
         let traversal = AssetRef::new("../outside.png");
         assert_eq!(
-            resolve_and_encode_picture(&traversal, &roots, 0, &cancel, &mut cache),
-            Err(ConversationPictureOutcome::NotAllowed)
+            resolve_and_encode_picture(&traversal, &roots, 0, &cancel, &mut cache)
+                .unwrap_err()
+                .wire_outcome,
+            ConversationPictureOutcome::NotAllowed
         );
 
         // 2. Symlink escaping out of root.
@@ -339,8 +543,10 @@ mod tests {
             let link = root.path().join("escape.png");
             std::os::unix::fs::symlink(&secret, &link).expect("symlink");
             assert_eq!(
-                resolve_and_encode_picture(&AssetRef::new("escape.png"), &roots, 0, &cancel, &mut cache),
-                Err(ConversationPictureOutcome::NotAllowed)
+                resolve_and_encode_picture(&AssetRef::new("escape.png"), &roots, 0, &cancel, &mut cache)
+                    .unwrap_err()
+                    .wire_outcome,
+                ConversationPictureOutcome::NotAllowed
             );
         }
 
@@ -348,8 +554,10 @@ mod tests {
         let fake_png = root.path().join("fake.png");
         std::fs::write(&fake_png, b"this is plain text pretending to be png").expect("write fake");
         assert_eq!(
-            resolve_and_encode_picture(&AssetRef::new("fake.png"), &roots, 0, &cancel, &mut cache),
-            Err(ConversationPictureOutcome::NotAPicture)
+            resolve_and_encode_picture(&AssetRef::new("fake.png"), &roots, 0, &cancel, &mut cache)
+                .unwrap_err()
+                .wire_outcome,
+            ConversationPictureOutcome::NotAPicture
         );
 
         // 4. Oversized file exceeding roots.max_bytes.
@@ -358,8 +566,10 @@ mod tests {
         let mut tight_roots = roots.clone();
         tight_roots.max_bytes = 32;
         assert_eq!(
-            resolve_and_encode_picture(&AssetRef::new("ok.png"), &tight_roots, 0, &cancel, &mut cache),
-            Err(ConversationPictureOutcome::TooLarge)
+            resolve_and_encode_picture(&AssetRef::new("ok.png"), &tight_roots, 0, &cancel, &mut cache)
+                .unwrap_err()
+                .wire_outcome,
+            ConversationPictureOutcome::TooLarge
         );
 
         // 5. Decompression bomb dimensions (> MAX_PICTURE_SIDE and > MAX_PICTURE_PIXELS).
@@ -368,8 +578,10 @@ mod tests {
         let bomb_side_path = root.path().join("bomb_side.png");
         std::fs::write(&bomb_side_path, &bomb_side).expect("write bomb_side");
         assert_eq!(
-            resolve_and_encode_picture(&AssetRef::new("bomb_side.png"), &roots, 0, &cancel, &mut cache),
-            Err(ConversationPictureOutcome::TooLarge)
+            resolve_and_encode_picture(&AssetRef::new("bomb_side.png"), &roots, 0, &cancel, &mut cache)
+                .unwrap_err()
+                .wire_outcome,
+            ConversationPictureOutcome::TooLarge
         );
 
         let mut bomb_pixels = make_png(16, 16, [1, 2, 3, 255]);
@@ -377,8 +589,10 @@ mod tests {
         let bomb_pixels_path = root.path().join("bomb_pixels.png");
         std::fs::write(&bomb_pixels_path, &bomb_pixels).expect("write bomb_pixels");
         assert_eq!(
-            resolve_and_encode_picture(&AssetRef::new("bomb_pixels.png"), &roots, 0, &cancel, &mut cache),
-            Err(ConversationPictureOutcome::TooLarge)
+            resolve_and_encode_picture(&AssetRef::new("bomb_pixels.png"), &roots, 0, &cancel, &mut cache)
+                .unwrap_err()
+                .wire_outcome,
+            ConversationPictureOutcome::TooLarge
         );
     }
 

@@ -17,7 +17,9 @@ use horizon_sync_protocol::{
 };
 
 use self::deferred::DeferredSubscribes;
-use self::pictures::{schedule_document_embed_probes, stamp_and_probe_document_embeds};
+use self::pictures::{
+    apply_probe_results_to_document, schedule_document_embed_probes, stamp_and_probe_document_embeds,
+};
 #[cfg(test)]
 pub(crate) use self::test_support::SyntheticPanelState;
 use super::pictures::ConversationPictureService;
@@ -631,7 +633,12 @@ fn step_panel(
     let Some(doc) = state.current_doc.clone() else {
         return;
     };
-    schedule_document_embed_probes(pictures, pid, reg, &doc, Some(wake), now, next_wake);
+    if schedule_document_embed_probes(pictures, pid, reg, &doc, Some(wake), now, next_wake) {
+        state.record_enrichment(|doc_mut| apply_probe_results_to_document(pictures, pid, doc_mut));
+    }
+    let Some(doc) = state.current_doc.clone() else {
+        return;
+    };
     emit_panel_document(node_id, pid, state, &doc, now, fallbacks_out, data_out, next_wake);
 }
 

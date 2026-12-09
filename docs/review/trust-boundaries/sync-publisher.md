@@ -631,7 +631,7 @@ home`) only when `features.conversation_view` is enabled.
 ## Conversation picture serving (`conversation-pictures-v1`)
 
 `crates/horizon-core/src/sync/conversation/pictures/` (`mod.rs`, `encode.rs`,
-and `probe.rs`) and
+`probe.rs`, and `state_machine.rs`) and
 `crates/horizon-core/src/sync/conversation/publisher/pictures.rs` resolve,
 decode, downscale, re-encode, and chunk conversation pictures on the home
 workstation off the UI thread.
@@ -668,18 +668,37 @@ workstation off the UI thread.
   `DocumentLimits::MAX_BLOCKS`, and `MAX_PROBED_DIMENSIONS_TOTAL = 8_192`,
   refreshed on hit and cleared on panel close or reset) with no parallel
   pending set and no path-only carry-forward map:
-  - **States per picture:** `Unprobed` (absent from the map or evicted by LRU),
-    `Probing(attempts, previous_identity)` (queued or running on
-    `horizon-sync-convo-pic`), `Found(identity, dims, roots_fp)`,
-    `PermanentFailure(kind, identity, roots_fp)` (`InvalidAsset`, `TooLarge`,
-    `NotAnImage`, bound to `Some(identity)` for opened-file content failures
-    and invalidated if that file changes on disk), and
-    `TemporaryFailure(kind, identity, roots_fp, attempts, retry_after)`
-    (`NotAllowedYet` retries immediately on `roots_fp` change with no timer
-    polling; `NotFound` and `PartialOrUnreadable` retry on
-    `horizon-sync-convo-pic` with exponential backoff from `1 s` to `16 s`,
-    capped at `MAX_DIMENSION_PROBE_ATTEMPTS = 5`, skipping header re-parse when
-    an opened partial file's identity is unchanged).
+  - **States and single transition function:** all state transitions flow through
+    one exhaustive pure function `transition(state, event) -> (state, effects)` in
+    `pictures/state_machine.rs` (zero wildcard arms) over `Absent`,
+    `Probing(attempts, previous_identity)`, `Found(identity, dims, roots_fp,
+    recheck_after)`, `PermanentFailure(kind, identity, roots_fp)`, and
+    `TemporaryFailure(kind, identity, roots_fp, attempts, retry_after)`. Every
+    opened-file failure (`NotAnImage`, `TooLarge`, `Unsettled`, opened
+    `PartialOrUnreadable`) carries `Some(identity)`; `identity: None` occurs
+    only when no file was opened (`InvalidAsset`, `NotFound`, `NotAllowedYet`,
+    pre-open `Unreadable`). A file whose size or mtime changes between two
+    checks, or whose mtime is within `PICTURE_WRITE_SETTLE_WINDOW = 250 ms`, is
+    treated as unsettled: keep the previous `Found` stamp (or none), schedule a
+    re-check, and never record `PermanentFailure`. `NotAllowedYet` retries
+    immediately on `roots_fp` change with attempts reset; `PartialOrUnreadable`
+    and `Unsettled` retry with bounded exponential backoff (`250 ms` or `1 s` up
+    to `16 s`) while documents contain the picture; `NotFound` retries on timer
+    backoff up to `MAX_DIMENSION_PROBE_ATTEMPTS = 5` and re-checks on worker
+    documents within the rotating cursor window.
+  - **Bytes-server event reporting and liveness bound:** the home bytes server
+    (`resolve_and_encode_picture`) never writes probe states directly; it
+    reports typed `PictureEvent`s (`BytesRequestOk`,
+    `BytesRequestDecodeFailure`, `BytesRequestIoError`,
+    `BytesRequestNotAllowed`) carrying the opened `PictureIdentity` and settle
+    status. A bytes-path failure for identity `X` never erases a `Found` stamp
+    for a different identity `F != X`, never becomes permanent for the path, and
+    maps read/metadata errors to `PartialOrUnreadable` (never `NotAllowedYet`).
+    Once a file settles as a complete valid picture within current roots and
+    stays unchanged while a document with `N <= 4_096` unique images contains
+    it, the published embed reaches its true dimensions within at most
+    `max(ceil(N / 64), 1)` worker documents or `1` timer tick (`<= 16 s`) plus
+    at most `2` probe completions with no other external event.
   - **Identity re-check trigger and cost bound:** each time a worker document
     contains a picture, `ConversationPublisher` (running on `horizon-sync-pub`,
     never the UI thread) verifies `roots_fp` and runs a cheap metadata `stat`

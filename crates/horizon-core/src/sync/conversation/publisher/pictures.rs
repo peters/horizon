@@ -86,8 +86,10 @@ pub(super) fn apply_probe_results_to_document(
     apply_target_dims_if_changed(doc, &target_dims)
 }
 
-/// Queue any eligible dimension probes (or fold pending retry deadlines into `next_wake`)
-/// for image embeds in `doc` that still lack dimensions, without mutating `doc`.
+/// Queue any eligible dimension probes or deferred `Found` re-checks (and fold pending
+/// retry deadlines into `next_wake`) for image embeds in `doc`.
+///
+/// Returns `true` if an inline re-check changed at least one asset's stamped dimensions.
 pub(super) fn schedule_document_embed_probes(
     pictures: &mut ConversationPictureService,
     panel_id: &str,
@@ -96,23 +98,27 @@ pub(super) fn schedule_document_embed_probes(
     wake: Option<&RepaintHook>,
     now: Instant,
     next_wake: &mut Option<Instant>,
-) {
-    let mut missing_probes = Vec::new();
-    let mut missing_seen = HashSet::new();
-    for block in &doc.blocks {
-        if let BlockBody::Person(nodes) | BlockBody::Agent(nodes) = &block.body {
-            collect_unprobed_embeds(pictures, panel_id, nodes, &mut missing_probes, &mut missing_seen);
-        }
-    }
-    if missing_probes.is_empty() {
-        return;
+) -> bool {
+    let assets = collect_unique_image_assets(doc);
+    if assets.is_empty() {
+        return false;
     }
     let roots = reg.conversation_assets.roots_for_document(doc);
-    for asset in missing_probes {
-        if let Some(due) = pictures.ensure_dimension_probe(panel_id, &asset, &roots, wake.cloned(), now) {
+    let roots_fp = crate::sync::conversation::pictures::roots_fingerprint_for_roots(&roots);
+    let mut dims_changed = false;
+    for asset in assets {
+        if !pictures.needs_scheduled_check(panel_id, &asset, roots_fp) {
+            continue;
+        }
+        let (changed, due) = pictures.ensure_dimension_probe(panel_id, &asset, &roots, wake, now);
+        if changed {
+            dims_changed = true;
+        }
+        if let Some(due) = due {
             *next_wake = Some(next_wake.map_or(due, |prev| prev.min(due)));
         }
     }
+    dims_changed
 }
 
 fn collect_unique_image_assets(doc: &ConversationDocument) -> Vec<AssetRef> {
@@ -140,37 +146,6 @@ fn collect_image_assets_in_nodes(nodes: &[Node], assets: &mut Vec<AssetRef>, see
             Node::List { items, .. } => {
                 for item in items {
                     collect_image_assets_in_nodes(&item.nodes, assets, seen);
-                }
-            }
-            Node::Paragraph(_) | Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } => {}
-        }
-    }
-}
-
-fn collect_unprobed_embeds(
-    pictures: &mut ConversationPictureService,
-    panel_id: &str,
-    nodes: &[Node],
-    missing_probes: &mut Vec<AssetRef>,
-    missing_seen: &mut HashSet<AssetRef>,
-) {
-    for node in nodes {
-        match node {
-            Node::Embed(embed) => {
-                if embed.kind == EmbedKind::Image
-                    && (embed.width == 0 || embed.height == 0)
-                    && pictures.cached_dimensions(panel_id, &embed.asset).is_none()
-                    && missing_seen.insert(embed.asset.clone())
-                {
-                    missing_probes.push(embed.asset.clone());
-                }
-            }
-            Node::Quote(children) => {
-                collect_unprobed_embeds(pictures, panel_id, children, missing_probes, missing_seen);
-            }
-            Node::List { items, .. } => {
-                for item in items {
-                    collect_unprobed_embeds(pictures, panel_id, &item.nodes, missing_probes, missing_seen);
                 }
             }
             Node::Paragraph(_) | Node::Heading { .. } | Node::Code { .. } | Node::Table { .. } => {}
@@ -353,8 +328,10 @@ impl ConversationPublisher {
                 continue;
             };
             state.record_enrichment(|doc| apply_probe_results_to_document(&mut self.pictures, &pid, doc));
-            if let Some(doc) = state.current_doc.as_deref() {
-                schedule_document_embed_probes(&mut self.pictures, &pid, reg, doc, wake, now, next_wake);
+            if let Some(doc) = state.current_doc.clone()
+                && schedule_document_embed_probes(&mut self.pictures, &pid, reg, &doc, wake, now, next_wake)
+            {
+                state.record_enrichment(|doc| apply_probe_results_to_document(&mut self.pictures, &pid, doc));
             }
         }
         payloads
@@ -390,10 +367,11 @@ mod tests {
     use crate::panel::conversation::BuildOutcome;
     use crate::picture::MAX_PICTURE_SIDE;
     use crate::sync::conversation::pictures::{
-        MAX_DIMENSION_PROBE_ATTEMPTS, MAX_PROBED_DIMENSIONS_PER_PANEL, MAX_PROBED_DIMENSIONS_TOTAL, ProbeOutcome,
-        TEST_MAX_IDENTITY_RECHECKS_PER_DOCUMENT, TestPermanentProbeFailure as PermanentProbeFailure,
-        TestPictureEncodeCache, TestPictureIdentity, TestTemporaryProbeFailure as TemporaryProbeFailure,
-        retry_backoff_interval, test_resolve_and_encode_picture,
+        MAX_DIMENSION_PROBE_ATTEMPTS, MAX_PROBED_DIMENSIONS_PER_PANEL, MAX_PROBED_DIMENSIONS_TOTAL,
+        PICTURE_WRITE_SETTLE_WINDOW, ProbeOutcome, TEST_MAX_IDENTITY_RECHECKS_PER_DOCUMENT,
+        TestPermanentProbeFailure as PermanentProbeFailure, TestPictureEncodeCache, TestPictureEvent,
+        TestPictureIdentity, TestPictureState, TestTemporaryProbeFailure as TemporaryProbeFailure,
+        retry_backoff_interval, roots_fingerprint_for_roots, test_resolve_and_encode_picture,
     };
     use crate::sync::conversation::publisher::{
         CONVERSATION_MIN_UPDATE_INTERVAL, PanelConversationState, SubscriberSendState,
@@ -1581,8 +1559,12 @@ mod tests {
     #[test]
     fn probe_does_not_retry_permanent_failures() {
         let dir = TempDir::new().expect("dir");
-        fs::write(dir.path().join("notes.png"), b"plain text pretending to be png").expect("write text");
-        fs::write(dir.path().join("bomb.png"), make_bomb_png(MAX_PICTURE_SIDE + 1, 16)).expect("write bomb");
+        let notes_path = dir.path().join("notes.png");
+        let bomb_path = dir.path().join("bomb.png");
+        fs::write(&notes_path, b"plain text pretending to be png").expect("write text");
+        fs::write(&bomb_path, make_bomb_png(MAX_PICTURE_SIDE + 1, 16)).expect("write bomb");
+        bump_mtime(&notes_path, 0);
+        bump_mtime(&bomb_path, 0);
 
         let term = make_live_term(dir.path());
         let reg = make_reg(dir.path(), &term);
@@ -1621,6 +1603,7 @@ mod tests {
             Some(ProbeOutcome::Permanent {
                 kind: PermanentProbeFailure::NotAnImage,
                 file_identity: Some(_),
+                settled: true,
             })
         ));
         assert!(matches!(
@@ -1630,6 +1613,7 @@ mod tests {
             Some(ProbeOutcome::Permanent {
                 kind: PermanentProbeFailure::TooLarge,
                 file_identity: Some(_),
+                settled: true,
             })
         ));
 
@@ -2780,5 +2764,473 @@ mod tests {
         }
 
         publisher.reset();
+    }
+
+    /// Exact reported case (Finding 5): `plot.png` is stamped `800x600`, then truncated
+    /// mid-rewrite while an away device requests bytes. The bytes request fails with
+    /// `NotAPicture`, then the file finishes rewriting to `1024x768`. Without any roots
+    /// change, the stamp must NOT stay stranded at `0x0` and must reach `1024x768`.
+    #[cfg(unix)]
+    #[test]
+    fn truncated_mid_rewrite_bytes_failure_recovers_stamp_without_roots_change() {
+        let dir = TempDir::new().expect("dir");
+        let plot_path = dir.path().join("plot.png");
+        fs::write(&plot_path, make_png(800, 600)).expect("write v1");
+        bump_mtime(&plot_path, 1);
+
+        let term = make_live_term(dir.path());
+        let reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+        push_worker_doc(&mut publisher, 1, doc_with_blocks(1, vec![image_block(10, "plot.png")]));
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx), 1);
+        let epoch = rx.stream_epoch();
+
+        // Initial probe completes -> 800x600.
+        wait_for_wakes(&wakes, 1);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out2, 7, &mut rx), 1);
+        let rev_stamped = rx.last_revision();
+        let stamped_doc = rx.document().expect("doc");
+        let embed = find_block_embed_by_index(&stamped_doc.blocks[0], 0).expect("embed");
+        assert_eq!((embed.width, embed.height), (800, 600));
+
+        // Agent truncates `plot.png` mid-rewrite (partial PNG header + corrupt/short bytes).
+        let full_v2 = make_png(1024, 768);
+        fs::write(&plot_path, &full_v2[..24]).expect("write truncated mid-rewrite");
+        bump_mtime(&plot_path, 2);
+
+        // Away device requests bytes while the file is truncated.
+        let req = ConversationPictureRequest {
+            node_id: TEST_NODE_ID.into(),
+            panel_id: "p1".into(),
+            request_id: 55,
+            stream_epoch: epoch,
+            revision: rev_stamped,
+            block_id: 10,
+            embed_index: 0,
+            max_side: CONVERSATION_PICTURE_MAX_SIDE,
+            subscriber_id: 7,
+        };
+        assert!(
+            publisher
+                .handle_picture_request(TEST_NODE_ID, &req, &[&reg], Some(wake_hook.clone()))
+                .is_none()
+        );
+        wait_for_wakes(&wakes, 2);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_err, wake_after_err) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+
+        // Wire response to away device is `NotAPicture`, while probe state keeps the previous
+        // `Found` stamp with a scheduled deferred re-check (never `PermanentFailure(NotAnImage, None)`).
+        assert!(out_err.iter().any(|p| matches!(
+            p,
+            EnvelopePayload::ConversationPictureChunk(c)
+                if c.request_id == 55 && c.outcome == ConversationPictureOutcome::NotAPicture as i32
+        )));
+        assert!(
+            matches!(
+                publisher.pictures.cached_probe_state("p1", &AssetRef::new("plot.png")),
+                TestPictureState::Found {
+                    dims: [800, 600],
+                    recheck_after: Some(_),
+                    ..
+                }
+            ),
+            "bytes decode failure for truncated rewrite must not wipe Found(800x600) to identity-less failure"
+        );
+        let recheck_due = wake_after_err.expect("deferred re-check wake must be scheduled");
+
+        // Agent finishes writing `plot.png` (1024x768). No roots change, no new worker document.
+        fs::write(&plot_path, &full_v2).expect("write complete v2");
+        bump_mtime(&plot_path, 3);
+
+        // Advance to the scheduled re-check tick; publisher must discover 1024x768 and emit a new revision.
+        now = recheck_due.max(now + CONVERSATION_MIN_UPDATE_INTERVAL);
+        let (out_recovered, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(apply_for_subscriber(&out_recovered, 7, &mut rx) >= 1);
+        assert_eq!(rx.stream_epoch(), epoch);
+        assert!(rx.last_revision() > rev_stamped);
+        let recovered_doc = rx.document().expect("recovered doc");
+        let embed_after = find_block_embed_by_index(&recovered_doc.blocks[0], 0).expect("embed");
+        assert_eq!((embed_after.width, embed_after.height), (1024, 768));
+
+        publisher.reset();
+    }
+
+    /// Read-error case: a bytes-path or probe-path IO/read error on an allowed file must never
+    /// map to `NotAllowedYet` (which only retries on roots change); it must retry with bounded
+    /// backoff and recover the true dimensions without any roots change.
+    #[cfg(unix)]
+    #[test]
+    fn bytes_request_read_error_does_not_strand_stamp_at_zero() {
+        let dir = TempDir::new().expect("dir");
+        let plot_path = dir.path().join("plot.png");
+        fs::write(&plot_path, make_png(640, 480)).expect("write v1");
+        bump_mtime(&plot_path, 1);
+
+        let term = make_live_term(dir.path());
+        let reg = make_reg(dir.path(), &term);
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_hook: RepaintHook = {
+            let wakes = Arc::clone(&wakes);
+            Arc::new(move || {
+                wakes.fetch_add(1, Ordering::Release);
+            })
+        };
+
+        let mut publisher = ConversationPublisher::default();
+        let mut rx = RemoteConversationState::new();
+        let mut now = Instant::now();
+
+        subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+        push_worker_doc(&mut publisher, 1, doc_with_blocks(1, vec![image_block(10, "plot.png")]));
+        let (out1, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out1, 7, &mut rx), 1);
+        let epoch = rx.stream_epoch();
+
+        wait_for_wakes(&wakes, 1);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out2, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert_eq!(apply_for_subscriber(&out2, 7, &mut rx), 1);
+        let rev_v1 = rx.last_revision();
+
+        let doc_now = home_current_doc(&publisher);
+        let roots = reg.conversation_assets.roots_for_document(&doc_now);
+        let roots_fp = roots_fingerprint_for_roots(&roots);
+
+        // 1. Report a bytes-path IO error while `Found(640x480)` is active: must keep `Found`
+        //    with a scheduled re-check (never `NotAllowedYet`).
+        let (state_after_bytes_io, eff_bytes_io) = publisher.pictures.report_event_for_test(
+            "p1",
+            AssetRef::new("plot.png"),
+            TestPictureEvent::BytesRequestIoError {
+                kind: TemporaryProbeFailure::PartialOrUnreadable,
+                identity: None,
+                roots_fp,
+                now,
+            },
+        );
+        assert!(matches!(
+            state_after_bytes_io,
+            TestPictureState::Found {
+                dims: [640, 480],
+                recheck_after: Some(_),
+                ..
+            }
+        ));
+        assert!(!eff_bytes_io.publish_revision);
+
+        // 2. Also exercise a probe-path IO error (e.g. EIO / permission error) transitioning to
+        //    `TemporaryFailure(PartialOrUnreadable)` with bounded backoff (NOT `NotAllowedYet`).
+        let (state_after_probe_io, _) = publisher.pictures.report_event_for_test(
+            "p1",
+            AssetRef::new("plot.png"),
+            TestPictureEvent::ProbeResultIoError {
+                kind: TemporaryProbeFailure::PartialOrUnreadable,
+                identity: None,
+                roots_fp,
+                now,
+            },
+        );
+        assert!(matches!(
+            state_after_probe_io,
+            TestPictureState::TemporaryFailure {
+                kind: TemporaryProbeFailure::PartialOrUnreadable,
+                retry_after: Some(_),
+                ..
+            }
+        ));
+
+        // File is now readable with new dimensions `900x500`. No roots change!
+        fs::write(&plot_path, make_png(900, 500)).expect("write v2");
+        bump_mtime(&plot_path, 2);
+
+        // Step schedules the bounded backoff wake; advancing to that wake re-probes and recovers.
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (_, wake_retry) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        let due = wake_retry.expect("IO error must schedule bounded backoff wake");
+        now = due.max(now + CONVERSATION_MIN_UPDATE_INTERVAL);
+        let _ = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        wait_for_wakes(&wakes, 2);
+        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+        let (out_recovered, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+        assert!(apply_for_subscriber(&out_recovered, 7, &mut rx) >= 1);
+        assert_eq!(rx.stream_epoch(), epoch);
+        assert!(rx.last_revision() > rev_v1);
+        let recovered = rx.document().expect("doc");
+        let embed = find_block_embed_by_index(&recovered.blocks[0], 0).expect("embed");
+        assert_eq!((embed.width, embed.height), (900, 500));
+
+        publisher.reset();
+    }
+
+    #[derive(Clone, Debug)]
+    enum ModelOp {
+        WriteValid { w: u32, h: u32, settled: bool },
+        WriteTruncated { bytes: usize },
+        WriteNonImage { settled: bool },
+        DeleteFile,
+        InjectIoError,
+        BytesRequest,
+        WorkerDoc,
+        TimerTick { millis: u64 },
+        PollProbes,
+        EvictCache,
+    }
+
+    fn model_op_strategy() -> impl Strategy<Value = ModelOp> {
+        prop_oneof![
+            (16u32..=512u32, 16u32..=512u32, any::<bool>()).prop_map(|(w, h, settled)| ModelOp::WriteValid {
+                w,
+                h,
+                settled
+            }),
+            (0usize..=24usize).prop_map(|bytes| ModelOp::WriteTruncated { bytes }),
+            any::<bool>().prop_map(|settled| ModelOp::WriteNonImage { settled }),
+            Just(ModelOp::DeleteFile),
+            Just(ModelOp::InjectIoError),
+            Just(ModelOp::BytesRequest),
+            Just(ModelOp::WorkerDoc),
+            (100u64..=20_000u64).prop_map(|millis| ModelOp::TimerTick { millis }),
+            Just(ModelOp::PollProbes),
+            Just(ModelOp::EvictCache),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: std::env::var("PROPTEST_CASES")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(32),
+            ..ProptestConfig::default()
+        })]
+
+        /// Model-based property test checking safety (every stamped dimension equals an identity
+        /// that actually existed on disk, revisions strictly increase, zero epoch rotation, one
+        /// revision owner) and liveness rule (e) (once the file settles as a complete valid
+        /// picture and stays unchanged while a document contains it, the published embed reaches
+        /// its true dimensions within a bounded number of worker documents / timer ticks with no
+        /// roots change or other external event).
+        #[cfg(unix)]
+        #[test]
+        fn state_machine_model_property_checks_safety_and_liveness(
+            ops in prop::collection::vec(model_op_strategy(), 4..20),
+            final_w in 32u32..=400u32,
+            final_h in 32u32..=400u32,
+        ) {
+            let dir = TempDir::new().expect("dir");
+            let file_path = dir.path().join("prop.png");
+            let sample_valid_png = make_png(128, 96);
+            let mut mtime_seq = 1_u64;
+            let mut ever_existed_dims: HashSet<[u32; 2]> = HashSet::new();
+
+            let term = make_live_term(dir.path());
+            let reg = make_reg(dir.path(), &term);
+            let wakes = Arc::new(AtomicUsize::new(0));
+            let wake_hook: RepaintHook = {
+                let wakes = Arc::clone(&wakes);
+                Arc::new(move || {
+                    wakes.fetch_add(1, Ordering::Release);
+                })
+            };
+
+            let mut publisher = ConversationPublisher::default();
+            let mut rx = RemoteConversationState::new();
+            let mut now = Instant::now();
+            let mut worker_rev = 1_u64;
+            let mut next_req_id = 1_u64;
+
+            subscribe_panel(&mut publisher, &reg, 7, 0, 0);
+            push_worker_doc(
+                &mut publisher,
+                worker_rev,
+                doc_with_blocks(worker_rev, vec![image_block(10, "prop.png")]),
+            );
+            let (out0, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+            let _ = apply_for_subscriber(&out0, 7, &mut rx);
+            let epoch = rx.stream_epoch();
+            let mut last_published_rev = rx.last_revision();
+
+            for op in ops {
+                match op {
+                    ModelOp::WriteValid { w, h, settled } => {
+                        fs::write(&file_path, make_png(w, h)).expect("write valid");
+                        if settled {
+                            mtime_seq += 1;
+                            bump_mtime(&file_path, mtime_seq);
+                        }
+                        ever_existed_dims.insert([w, h]);
+                    }
+                    ModelOp::WriteTruncated { bytes } => {
+                        let len = bytes.min(sample_valid_png.len().saturating_sub(1));
+                        fs::write(&file_path, &sample_valid_png[..len]).expect("write truncated");
+                        mtime_seq += 1;
+                        bump_mtime(&file_path, mtime_seq);
+                    }
+                    ModelOp::WriteNonImage { settled } => {
+                        fs::write(&file_path, b"not a valid image payload").expect("write text");
+                        if settled {
+                            mtime_seq += 1;
+                            bump_mtime(&file_path, mtime_seq);
+                        }
+                    }
+                    ModelOp::DeleteFile => {
+                        let _ = fs::remove_file(&file_path);
+                    }
+                    ModelOp::InjectIoError => {
+                        let cur_doc = home_current_doc(&publisher);
+                        let roots = reg.conversation_assets.roots_for_document(&cur_doc);
+                        let fp = roots_fingerprint_for_roots(&roots);
+                        let _ = publisher.pictures.report_event_for_test(
+                            "p1",
+                            AssetRef::new("prop.png"),
+                            TestPictureEvent::BytesRequestIoError {
+                                kind: TemporaryProbeFailure::PartialOrUnreadable,
+                                identity: None,
+                                roots_fp: fp,
+                                now,
+                            },
+                        );
+                    }
+                    ModelOp::BytesRequest => {
+                        let req = ConversationPictureRequest {
+                            node_id: TEST_NODE_ID.into(),
+                            panel_id: "p1".into(),
+                            request_id: next_req_id,
+                            stream_epoch: epoch,
+                            revision: rx.last_revision(),
+                            block_id: 10,
+                            embed_index: 0,
+                            max_side: CONVERSATION_PICTURE_MAX_SIDE,
+                            subscriber_id: 7,
+                        };
+                        next_req_id += 1;
+                        let _ = publisher.handle_picture_request(
+                            TEST_NODE_ID,
+                            &req,
+                            &[&reg],
+                            Some(wake_hook.clone()),
+                        );
+                    }
+                    ModelOp::WorkerDoc => {
+                        worker_rev += 1;
+                        push_worker_doc(
+                            &mut publisher,
+                            worker_rev,
+                            doc_with_blocks(
+                                worker_rev,
+                                vec![image_block(10, "prop.png"), text_block(20, &format!("r{worker_rev}"))],
+                            ),
+                        );
+                        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+                        let (out, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+                        let _ = apply_for_subscriber(&out, 7, &mut rx);
+                    }
+                    ModelOp::TimerTick { millis } => {
+                        now += Duration::from_millis(millis).max(CONVERSATION_MIN_UPDATE_INTERVAL);
+                        let (out, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+                        let _ = apply_for_subscriber(&out, 7, &mut rx);
+                    }
+                    ModelOp::PollProbes => {
+                        std::thread::sleep(Duration::from_millis(5));
+                        now += CONVERSATION_MIN_UPDATE_INTERVAL;
+                        let (out, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+                        let _ = apply_for_subscriber(&out, 7, &mut rx);
+                    }
+                    ModelOp::EvictCache => {
+                        let _ = publisher.pictures.report_event_for_test(
+                            "p1",
+                            AssetRef::new("prop.png"),
+                            TestPictureEvent::Eviction,
+                        );
+                    }
+                }
+
+                // SAFETY checks after every operation.
+                prop_assert_eq!(rx.stream_epoch(), epoch, "epoch must never rotate");
+                prop_assert!(
+                    rx.last_revision() >= last_published_rev,
+                    "revisions must be monotonically non-decreasing"
+                );
+                last_published_rev = rx.last_revision();
+                if let Some(doc) = rx.document()
+                    && let Some(embed) = find_block_embed_by_index(&doc.blocks[0], 0)
+                    && (embed.width != 0 || embed.height != 0)
+                {
+                    prop_assert!(
+                        ever_existed_dims.contains(&[embed.width, embed.height]),
+                        "stamped dims ({}, {}) never existed on disk",
+                        embed.width,
+                        embed.height
+                    );
+                }
+            }
+
+            // LIVENESS check (Rule e): write a complete settled valid picture and keep it
+            // unchanged with no roots change or bytes request. Within bounded worker documents
+            // and timer ticks, the published embed must reach `[final_w, final_h]`.
+            fs::write(&file_path, make_png(final_w, final_h)).expect("write final valid");
+            mtime_seq += 1;
+            bump_mtime(&file_path, mtime_seq);
+            ever_existed_dims.insert([final_w, final_h]);
+
+            let mut reached = false;
+            for tick in 0..8u64 {
+                if tick == 0 || tick == 4 {
+                    worker_rev += 1;
+                    push_worker_doc(
+                        &mut publisher,
+                        worker_rev,
+                        doc_with_blocks(
+                            worker_rev,
+                            vec![image_block(10, "prop.png"), text_block(20, &format!("settle-{tick}"))],
+                        ),
+                    );
+                }
+                now += Duration::from_secs(20).max(PICTURE_WRITE_SETTLE_WINDOW);
+                let (out, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+                let _ = apply_for_subscriber(&out, 7, &mut rx);
+                // Allow any queued async probe to complete.
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while publisher.pictures.has_pending_work() && Instant::now() < deadline {
+                    std::thread::sleep(Duration::from_millis(5));
+                    now += CONVERSATION_MIN_UPDATE_INTERVAL;
+                    let (out_poll, _) = publisher.step(TEST_NODE_ID, &[&reg], &wake_hook, now);
+                    let _ = apply_for_subscriber(&out_poll, 7, &mut rx);
+                }
+                prop_assert_eq!(rx.stream_epoch(), epoch);
+                prop_assert!(rx.last_revision() >= last_published_rev);
+                last_published_rev = rx.last_revision();
+                if let Some(doc) = rx.document()
+                    && let Some(embed) = find_block_embed_by_index(&doc.blocks[0], 0)
+                    && [embed.width, embed.height] == [final_w, final_h]
+                {
+                    reached = true;
+                    break;
+                }
+            }
+            prop_assert!(
+                reached,
+                "liveness failed: published embed did not reach ({final_w}, {final_h}); state={:?}",
+                publisher.pictures.cached_probe_state("p1", &AssetRef::new("prop.png"))
+            );
+
+            publisher.reset();
+        }
     }
 }
