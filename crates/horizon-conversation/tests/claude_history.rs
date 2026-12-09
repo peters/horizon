@@ -1393,3 +1393,136 @@ fn negative_non_repaint_flow_never_triggers_orphan_banner_or_tail_seams() {
         "non-adjacent same-minute trailing paragraph must not be stripped as an orphan suffix"
     );
 }
+
+#[test]
+fn negative_bash_tool_printing_set_model_in_muted_default_or_forged_accent_stays_and_sets_no_seam() {
+    let muted_grey = "\x1b[38;2;153;153;153m  ⎿ \u{00A0}Set model to gpt-4o in config.yaml\x1b[39m";
+    let default_color = "  ⎿  Set model to gpt-4o in config.yaml";
+    let forged_accent =
+        "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mgpt-4o\x1b[39m in config.yaml";
+    let person_prompt =
+        "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255mrun set-model script\x1b[39m";
+
+    for (label, tool_row) in [
+        ("muted grey", muted_grey),
+        ("default color", default_color),
+        ("forged accent SGR", forged_accent),
+    ] {
+        let (_, doc) = build_claude(&[
+            person_prompt,
+            "● Bash(./set-model.sh)",
+            tool_row,
+            "● Updated config.yaml.",
+            "✻ Worked for 1s · done 1:10 AM",
+            person_prompt,
+            "● Bash(./set-model.sh)",
+            tool_row,
+            "● Updated config.yaml.",
+            "✻ Worked for 1s · done 1:10 AM",
+        ]);
+
+        assert_eq!(
+            person_prompts(&doc),
+            vec!["run set-model script", "run set-model script"],
+            "{label}: Bash tool output must never set a redraw seam or delete a repeated person turn"
+        );
+        let previews: Vec<String> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| match &b.body {
+                BlockBody::ToolRun(calls) => {
+                    Some(calls.iter().flat_map(|c| c.preview.iter().cloned()).collect::<Vec<_>>())
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        let matching_rows = previews
+            .iter()
+            .filter(|line| line.contains("Set model to gpt-4o in config.yaml"))
+            .count();
+        assert_eq!(
+            matching_rows, 2,
+            "{label}: Bash tool output row must stay visible in both turns, got previews: {previews:?}"
+        );
+    }
+}
+
+#[test]
+fn negative_person_sending_same_message_twice_with_model_change_or_seam_between_keeps_both() {
+    let person_prompt = "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255mcheck tide\x1b[39m";
+
+    // 1. Real person sends the same message twice with a paired `/model` switch between them.
+    let (_, doc_paired_switch) = build_claude(&[
+        person_prompt,
+        "● Tide is rising.",
+        "✻ Worked for 1s · done 1:10 AM",
+        ANSI_MODEL_ECHO,
+        ANSI_SET_MODEL_RESULT,
+        person_prompt,
+        "● Tide is rising.",
+        "✻ Worked for 1s · done 1:10 AM",
+    ]);
+    assert_eq!(
+        person_prompts(&doc_paired_switch),
+        vec!["check tide", "check tide"],
+        "genuine repeated message across a /model switch must keep both turns"
+    );
+    assert_eq!(
+        agent_texts(&doc_paired_switch),
+        vec!["Tide is rising.", "Tide is rising."]
+    );
+
+    // 2. Even when an ANSI-proved orphaned local command result sits between
+    //    two repeated person turns (setting a redraw seam), the seam alone
+    //    must never delete the earlier person turn.
+    let (_, doc_orphan_seam) = build_claude(&[
+        person_prompt,
+        "● Tide is rising.",
+        "✻ Worked for 1s · done 1:10 AM",
+        ANSI_SET_MODEL_RESULT,
+        person_prompt,
+        "● Tide is rising.",
+        "✻ Worked for 1s · done 1:10 AM",
+    ]);
+    assert_eq!(
+        person_prompts(&doc_orphan_seam),
+        vec!["check tide", "check tide"],
+        "a redraw seam alone must never delete a repeated person turn"
+    );
+    assert_eq!(
+        agent_texts(&doc_orphan_seam),
+        vec!["Tide is rising.", "Tide is rising."]
+    );
+
+    // 3. Unfinished repeated turn with a redraw seam between them also stays
+    //    two turns (no single-turn seam_replay deletion).
+    let (_, doc_unfinished_seam) = build_claude(&[
+        person_prompt,
+        "● Tide is rising.",
+        ANSI_SET_MODEL_RESULT,
+        person_prompt,
+        "● Tide is rising. High tide at 14:00.",
+    ]);
+    assert_eq!(
+        person_prompts(&doc_unfinished_seam),
+        vec!["check tide", "check tide"],
+        "a redraw seam alone must never delete an earlier person turn even without completion footers"
+    );
+
+    // 4. Plain (unstyled) recording with `/model` and `Set model to ...` never
+    //    fires ANSI strip rules or seam deletion.
+    let (_, doc_plain) = build_claude(&[
+        "❯ check tide",
+        "● Tide is rising.",
+        "❯ /model",
+        "  ⎿  Set model to Sonnet 5.5 and saved as your default for new sessions",
+        "❯ check tide",
+        "● Tide is rising.",
+    ]);
+    assert_eq!(
+        person_prompts(&doc_plain),
+        vec!["check tide", "/model", "check tide"],
+        "plain unstyled recording must not strip local command echoes or delete repeated turns"
+    );
+}

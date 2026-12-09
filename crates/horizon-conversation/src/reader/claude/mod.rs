@@ -219,6 +219,7 @@ impl ClaudeParserState {
                 starts_with_person: is_person,
                 is_boundary,
                 had_redraw_seam_before,
+                had_orphan_suffix_stripped: false,
             });
         } else if let Some(last) = self.turns.last_mut() {
             last.blocks.push(block);
