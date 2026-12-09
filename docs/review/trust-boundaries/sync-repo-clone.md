@@ -7,10 +7,12 @@ applyTo: "crates/horizon-sync-protocol/src/repo_clone.rs,crates/horizon-hub/src/
 Horizon Sync v2 lets an away device with the Full access role search GitHub
 repositories on a home node and clone a repository into a folder on that home.
 The wire contract lives in `crates/horizon-sync-protocol/src/repo_clone.rs` and
-`crates/horizon-sync-protocol/proto/horizon_sync_v2.proto`. Later lanes add the
-hub relay (`crates/horizon-hub/src/repo_clone*`), the home service, and the away
-client (`crates/horizon-core/src/sync/repo_clone*`). The clone engine notes are
-in `docs/architecture/repo-clone.md` and the sync contract row is in
+`crates/horizon-sync-protocol/proto/horizon_sync_v2.proto`. The home search and
+probe service lives in `crates/horizon-core/src/sync/repo_clone_node.rs` and
+`crates/horizon-core/src/sync/repo_clone_node/mapping.rs`. Later changes add
+home clone execution, the hub relay (`crates/horizon-hub/src/repo_clone*`), and
+the away client. The clone engine notes are in
+`docs/architecture/repo-clone.md` and the sync contract rows are in
 `docs/architecture/sync-contract.md`.
 
 ## Untrusted input
@@ -58,19 +60,43 @@ in `docs/architecture/repo-clone.md` and the sync contract row is in
   `state` is `Failed` and `error` is `Other`, requires `destination_state` only
   when `refusal` is `Destination`, and forbids unused fields for each state.
 
-## What later lanes implement (home and away)
+## What the home search and probe service implements
 
-- **No shell execution and rebuilt URLs.** The home parses `source` with
-  `horizon_core::repo_clone::parse_clone_source` and passes rebuilt targets as
-  separate arguments to `git` or `gh`, never to a shell.
-- **Destination safety.** The home checks every destination with
-  `horizon_core::repo_clone::check_destination` and removes a partial folder
-  only when that clone job created it.
-- **Home concurrency and completion.** The home runs at most two clones at one
-  time, continues a clone if the away device disconnects, and creates the
-  workspace when the clone ends.
-- **No credentials on the wire.** The home uses its own `gh` and `git`
-  credentials; no token or password crosses the wire.
+- **Capability withheld until clone execution lands.** The home publisher does
+  not advertise `CAPABILITY_REPO_CLONE_V1` in its `Hello` yet. If a
+  `RepoCloneStart` arrives, the home replies with `RepoCloneEvent` `REFUSED`
+  (`UNAVAILABLE`) so no request goes unanswered. `RepoCloneCancel` is ignored.
+- **Bounded off-thread search and checkout index.** `RepoCloneNodeService`
+  keeps one repository list from `gh` (`repo_clone::github::spawn_repo_list` on
+  a worker thread, never on the publisher loop or the UI thread), loaded on the
+  first request and refreshed when older than 5 minutes. While it loads, the
+  home returns `LOADING`. Missing, signed-out, or failed `gh` runs map to
+  `GH_MISSING`, `GH_SIGNED_OUT`, or `GH_FAILED`. Ready replies rank locally
+  with `match_repos`, cap at 50 rows with `truncated`, and attach an indexed
+  local checkout path (`dir_search::spawn_checkout_search_in`, off-thread and
+  bounded) when a checkout of the same repository exists on the home.
+- **Destination probe safety.** Probe parses `source` with
+  `parse_clone_source_with_shorthand` and refuses invalid input with
+  `INVALID_SOURCE`. It checks at most 8 destinations concurrently on worker
+  threads with a 3-second limit, suggests `<clone_root>/<repo>` from the home's
+  own folders when `destination` is empty, and maps `DestinationState` through
+  one exhaustive function (`map_destination_state`).
+- **No credentials on the wire.** The home uses its own `gh` credentials; no
+  token or password crosses the wire.
+
+## What later changes implement (home clone execution and away)
+
+- **No shell execution and rebuilt URLs.** Home clone execution parses `source`
+  again with `horizon_core::repo_clone::parse_clone_source_with_shorthand` and
+  passes rebuilt targets as separate arguments to `git`, never to a shell.
+- **Destination safety.** Home clone execution checks every destination again
+  with `horizon_core::repo_clone::check_destination` and removes a partial
+  folder only when that clone job created it.
+- **Concurrency and disconnect behavior.** The home allows at most two clones
+  at one time. A clone continues on the home if the away device disconnects,
+  and the home creates the workspace when the clone ends.
+- **Capability advertisement.** The home advertises `repo-clone-v1` only once
+  clone execution is implemented.
 
 ## Hub relay (`crates/horizon-hub/src/repo_clone/mod.rs`, `outbound.rs`)
 
