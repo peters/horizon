@@ -66,7 +66,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::{AgentKind, is_deceptive_display_char};
-use crate::reader::claude::history::is_banner_notice_line;
+use crate::reader::claude::history::claude_banner_notices_end;
 use crate::reader::common::{is_banner_line, is_border, trim_right, trim_spaces};
 use crate::reader::input::{ReaderLimits, TerminalColor, TerminalLine, TerminalLines, clamp_utf8, is_zero_width};
 
@@ -135,7 +135,7 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
     let footer_start = footer_window_start(kind, &plain);
     let mut current_model: Option<String> = None;
     let mut current_effort: Option<String> = None;
-    let mut in_claude_banner_preamble = false;
+    let mut claude_banner_preamble_end: Option<usize> = None;
 
     for (idx, (line, raw_line)) in plain.iter().zip(windowed.iter()).enumerate() {
         let trimmed = trim_spaces(line);
@@ -150,15 +150,30 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
                 current_model = Some(info.model);
                 current_effort = info.effort;
             }
-            in_claude_banner_preamble = kind == AgentKind::Claude && current_model.is_some();
+            claude_banner_preamble_end = if kind == AgentKind::Claude && current_model.is_some() {
+                let mut after_banner = idx + 1;
+                while after_banner < plain.len() {
+                    let next = trim_spaces(&plain[after_banner]);
+                    if next.is_empty()
+                        || starts_with_prompt_or_reply_marker(next)
+                        || !(is_banner_line(next) || next.to_lowercase().starts_with("tip:"))
+                    {
+                        break;
+                    }
+                    after_banner += 1;
+                }
+                Some(claude_banner_notices_end(&plain, windowed, after_banner, plain.len()))
+            } else {
+                None
+            };
             continue;
         }
 
-        if in_claude_banner_preamble {
-            if is_banner_line(trimmed) || is_banner_notice_line(line, raw_line) {
+        if let Some(preamble_end) = claude_banner_preamble_end {
+            if idx < preamble_end || is_banner_line(trimmed) {
                 continue;
             }
-            in_claude_banner_preamble = false;
+            claude_banner_preamble_end = None;
             if !line.starts_with(' ')
                 && extract_user_slash_command(trimmed).is_some_and(|cmd| cmd.eq_ignore_ascii_case("/clear"))
             {

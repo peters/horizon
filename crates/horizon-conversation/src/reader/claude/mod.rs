@@ -229,6 +229,7 @@ fn build_claude_stability(
     };
     for idx in [
         prepass.open_fence_start,
+        prepass.overridden_fence_start,
         prepass.trailing_banner_start,
         prepass.fallback_compact_divider_idx,
         prepass.pending_compact_echo_start,

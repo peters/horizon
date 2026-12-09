@@ -202,6 +202,10 @@ pub struct CachedTextGalley {
     pub galley: Arc<Galley>,
     pub links: Option<Arc<[LinkSpan]>>,
     pub inputs: Option<LayoutInputs>,
+    /// Number of consecutive galleys belonging to this logical paragraph node
+    /// (`1` for ordinary single-galley entries, `> 1` on the first chunk of a
+    /// line-chunked paragraph so cache hits skip newline scanning and splitting).
+    pub chunk_count: u32,
 }
 
 impl CachedTextGalley {

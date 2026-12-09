@@ -1,12 +1,47 @@
-//! Claude Code start-screen notice chrome and `/compact` echo helpers.
+//! Claude Code start-screen and redrawn-banner notice chrome classification.
+//!
+//! Used by both [`super::banners`] (to strip start-screen notice chrome after a
+//! proved banner and establish banner-to-`/clear` and banner-to-`/compact`
+//! adjacency) and [`crate::reader::model_info`] (to keep the redrawn banner's
+//! model evidence across notices immediately before `❯ /clear`).
+//!
+//! Two layers classify notice lines after a proved banner:
+//! 1. **Recorded text/style-specific notices**: `∷ Auto mode ...` (column 0,
+//!    muted `∷` and muted italic body/continuations), `⚠ ... · run /...`
+//!    (column 0, colored warning glyph), `<N> more notice(s) hidden (ctrl+o to
+//!    expand)` (indent 2, muted), and indented update/limit notices.
+//! 2. **Bounded generic start-screen notices**: unknown start-screen notices
+//!    (for example a privacy or seasonal banner notice) that appear between a
+//!    proved banner and the first column-0 conversation marker, have
+//!    notice-like layout (indent 1..=2 non-list text, left-bar callout lines
+//!    `│`/`┃`/`▎`/`▏`/`▍` at indent 0..=2, or column-0 `⚠ `/`ℹ `/`∷ ` lines),
+//!    are not conversation markers, borders, hints, or code fences, and stay
+//!    within [`MAX_GENERIC_BANNER_NOTICE_LINES`] non-empty lines and
+//!    [`MAX_GENERIC_BANNER_NOTICE_SCAN_LINES`] total lines. If a generic block
+//!    exceeds the bound, none of its lines are stripped.
 
-use crate::reader::common::{trim_spaces, update_fence};
+use crate::reader::common::{
+    is_banner_line, is_border, is_empty_prompt_line, is_hint_line, parse_status, trim_spaces, update_fence,
+};
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine};
+use crate::reader::layout::collapsed_tool;
 
 use super::{
     all_visible_runs_match, is_muted_fg, leading_spaces, run_at_byte, starts_with_col0_claude_marker,
     starts_with_list_or_box,
 };
+
+/// Maximum number of non-empty generic (unknown-text) notice lines accepted
+/// between a proved Claude Code startup/redrawn banner and the first
+/// conversation marker.
+pub(crate) const MAX_GENERIC_BANNER_NOTICE_LINES: usize = 8;
+
+/// Maximum total lines (including blank separators) scanned when checking a
+/// generic start-screen notice run after a proved banner.
+const MAX_GENERIC_BANNER_NOTICE_SCAN_LINES: usize = 16;
+
+/// Maximum consecutive blank lines permitted inside a generic notice run.
+const MAX_GENERIC_BANNER_NOTICE_BLANK_GAP: usize = 2;
 
 /// Return `true` when `plain` + `terminal_line` match Claude Code's proved
 /// `∷ Conversation compacted` divider line: column 0, muted `∷` glyph, and
@@ -49,25 +84,194 @@ pub(crate) fn is_hidden_notice_count_line(trimmed: &str) -> bool {
     rest == " more notice hidden (ctrl+o to expand)" || rest == " more notices hidden (ctrl+o to expand)"
 }
 
-/// Return `true` when `plain` + `terminal_line` match a proved banner-attached
-/// notice line (used by both history stripping and `model_info` banner-to-`/clear`
-/// adjacency checks).
+/// Return the exclusive end index of start-screen notice chrome immediately
+/// following a proved Claude Code banner starting at `start_idx` within
+/// `plain_slice[..body_end]`.
+///
+/// Shared by history banner stripping (`banners.rs`) and banner-to-`/clear`
+/// model evidence (`model_info.rs`) so both enforce the exact same notice and
+/// bound rules.
 #[must_use]
-pub(crate) fn is_banner_notice_line(plain: &str, terminal_line: &TerminalLine) -> bool {
+pub(crate) fn claude_banner_notices_end(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    start_idx: usize,
+    body_end: usize,
+) -> usize {
+    let mut idx = start_idx;
+    let mut last_notice_end = start_idx;
+    let mut generic_used = 0usize;
+
+    while idx < body_end {
+        let plain = &plain_slice[idx];
+        let trimmed = trim_spaces(plain);
+        if trimmed.is_empty() {
+            idx += 1;
+            continue;
+        }
+        if is_notice_section_stop(plain, &terminal_slice[idx]) {
+            break;
+        }
+        if let Some(next_idx) = match_known_notice(plain_slice, terminal_slice, idx, body_end) {
+            idx = next_idx;
+            last_notice_end = idx;
+            continue;
+        }
+        if let Some((next_idx, consumed)) =
+            match_bounded_generic_notices(plain_slice, terminal_slice, idx, body_end, generic_used)
+        {
+            generic_used += consumed;
+            idx = next_idx;
+            last_notice_end = idx;
+            continue;
+        }
+        break;
+    }
+
+    last_notice_end
+}
+
+/// Clear all proved and bounded generic start-screen notice lines immediately
+/// following a proved Claude Code banner at `start_idx`, returning the
+/// exclusive index of the last cleared notice line.
+pub(super) fn strip_banner_notices(
+    plain_slice: &mut [String],
+    terminal_slice: &[TerminalLine],
+    start_idx: usize,
+    body_end: usize,
+) -> usize {
+    let end = claude_banner_notices_end(plain_slice, terminal_slice, start_idx, body_end);
+    for line in &mut plain_slice[start_idx..end] {
+        line.clear();
+    }
+    end
+}
+
+fn is_notice_section_stop(plain: &str, terminal_line: &TerminalLine) -> bool {
+    starts_with_col0_claude_marker(plain)
+        || is_proved_compacted_notice_line(plain, terminal_line)
+        || parse_status(plain).is_some()
+        || collapsed_tool(plain).is_some()
+        || is_border(plain)
+        || is_empty_prompt_line(plain)
+        || is_hint_line(plain, false)
+        || plain.starts_with('╭')
+        || plain.starts_with('┌')
+}
+
+fn match_known_notice(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    idx: usize,
+    body_end: usize,
+) -> Option<usize> {
+    let plain = &plain_slice[idx];
     let trimmed = trim_spaces(plain);
-    if trimmed.is_empty() {
+
+    // `∷ Auto mode ...` system notice and its italic muted continuation lines.
+    if is_proved_auto_mode_notice_start(plain, &terminal_slice[idx]) {
+        let mut next = idx + 1;
+        while next < body_end && is_proved_auto_mode_notice_cont(&plain_slice[next], &terminal_slice[next]) {
+            next += 1;
+        }
+        return Some(next);
+    }
+    // `⚠ N MCP servers need authentication · run /mcp`
+    if is_proved_mcp_warning_notice(plain, &terminal_slice[idx]) {
+        return Some(idx + 1);
+    }
+    // `<N> more notice(s) hidden (ctrl+o to expand)`
+    if is_proved_hidden_notice_count_line(plain, &terminal_slice[idx]) {
+        return Some(idx + 1);
+    }
+    // Indented notice line immediately above `<N> more notice(s) hidden`
+    // or matching a recorded banner notice suffix.
+    if leading_spaces(plain) == 2 && !starts_with_list_or_box(trimmed) {
+        let followed_by_hidden = ((idx + 1)..body_end.min(idx + 3))
+            .any(|j| is_proved_hidden_notice_count_line(&plain_slice[j], &terminal_slice[j]));
+        if followed_by_hidden || is_proved_indented_update_notice(plain, &terminal_slice[idx]) {
+            return Some(idx + 1);
+        }
+    }
+    None
+}
+
+/// Match a bounded run of generic (unknown-text) start-screen notice lines
+/// starting at `start_idx`.
+///
+/// Returns `Some((end_idx, non_empty_count))` only if the entire contiguous
+/// generic notice run stays within `MAX_GENERIC_BANNER_NOTICE_LINES` (accounting
+/// for `generic_used` already consumed after this banner) and
+/// `MAX_GENERIC_BANNER_NOTICE_SCAN_LINES`. If the run exceeds either bound,
+/// returns `None` so none of its lines are stripped.
+fn match_bounded_generic_notices(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    start_idx: usize,
+    body_end: usize,
+    generic_used: usize,
+) -> Option<(usize, usize)> {
+    let remaining_budget = MAX_GENERIC_BANNER_NOTICE_LINES.saturating_sub(generic_used);
+    if remaining_budget == 0 {
+        return None;
+    }
+
+    let scan_limit = body_end.min(start_idx + MAX_GENERIC_BANNER_NOTICE_SCAN_LINES + 1);
+    let mut scan = start_idx;
+    let mut count = 0usize;
+    let mut last_non_empty_end = start_idx;
+    let mut blank_run = 0usize;
+
+    while scan < scan_limit {
+        let plain = &plain_slice[scan];
+        let trimmed = trim_spaces(plain);
+        if trimmed.is_empty() {
+            blank_run += 1;
+            if blank_run > MAX_GENERIC_BANNER_NOTICE_BLANK_GAP {
+                break;
+            }
+            scan += 1;
+            continue;
+        }
+        if is_notice_section_stop(plain, &terminal_slice[scan])
+            || match_known_notice(plain_slice, terminal_slice, scan, body_end).is_some()
+            || (count > 0 && is_banner_line(trimmed))
+        {
+            break;
+        }
+        if !is_generic_banner_notice_candidate(plain) {
+            return None;
+        }
+        if scan - start_idx >= MAX_GENERIC_BANNER_NOTICE_SCAN_LINES || count >= remaining_budget {
+            return None;
+        }
+        blank_run = 0;
+        count += 1;
+        scan += 1;
+        last_non_empty_end = scan;
+    }
+
+    (count > 0).then_some((last_non_empty_end, count))
+}
+
+fn is_generic_banner_notice_candidate(plain: &str) -> bool {
+    let trimmed = trim_spaces(plain);
+    if trimmed.is_empty() || trimmed.starts_with("```") || trimmed.starts_with("~~~") || is_banner_line(trimmed) {
         return false;
     }
-    if is_proved_hidden_notice_count_line(plain, terminal_line) {
+    let indent = leading_spaces(plain);
+    let after_indent = &plain[indent..];
+
+    // Left-bar callout / quote-style start-screen notice (`│ ...`, `┃ ...`, `▎ ...`).
+    if indent <= 2 && matches!(after_indent.chars().next(), Some('│' | '┃' | '▎' | '▏' | '▍')) {
         return true;
     }
-    if is_proved_mcp_warning_notice(plain, terminal_line) {
+    // Column-0 notice glyph (`⚠ ...`, `ℹ ...`, `∷ ...`).
+    if indent == 0 && (plain.starts_with("⚠ ") || plain.starts_with("ℹ ") || plain.starts_with("∷ ")) {
         return true;
     }
-    if is_proved_auto_mode_notice_start(plain, terminal_line) {
-        return true;
-    }
-    is_proved_indented_update_notice(plain, terminal_line)
+    // Standard Claude Code 1- or 2-space indented start-screen notice text.
+    (1..=2).contains(&indent) && !starts_with_list_or_box(trimmed)
 }
 
 fn is_proved_hidden_notice_count_line(plain: &str, terminal_line: &TerminalLine) -> bool {
@@ -131,78 +335,24 @@ fn is_proved_indented_update_notice(plain: &str, terminal_line: &TerminalLine) -
     lower.contains("of your weekly limit") || lower.contains("· run /mcp")
 }
 
-pub(super) fn strip_banner_notices(
-    plain_slice: &mut [String],
-    terminal_slice: &[TerminalLine],
-    mut idx: usize,
-    body_end: usize,
-) -> usize {
-    let mut last_cleared = idx;
-    while idx < body_end {
-        let plain = &plain_slice[idx];
-        let trimmed = trim_spaces(plain);
-        if trimmed.is_empty() {
-            idx += 1;
-            continue;
-        }
-        if starts_with_col0_claude_marker(plain) || is_proved_compacted_notice_line(plain, &terminal_slice[idx]) {
-            break;
-        }
-        // `∷ Auto mode ...` system notice and its italic muted continuation lines.
-        if is_proved_auto_mode_notice_start(plain, &terminal_slice[idx]) {
-            plain_slice[idx].clear();
-            idx += 1;
-            last_cleared = idx;
-            while idx < body_end && is_proved_auto_mode_notice_cont(&plain_slice[idx], &terminal_slice[idx]) {
-                plain_slice[idx].clear();
-                idx += 1;
-                last_cleared = idx;
-            }
-            continue;
-        }
-        // `⚠ N MCP servers need authentication · run /mcp`
-        if is_proved_mcp_warning_notice(plain, &terminal_slice[idx]) {
-            plain_slice[idx].clear();
-            idx += 1;
-            last_cleared = idx;
-            continue;
-        }
-        // `<N> more notice(s) hidden (ctrl+o to expand)`
-        if is_proved_hidden_notice_count_line(plain, &terminal_slice[idx]) {
-            plain_slice[idx].clear();
-            idx += 1;
-            last_cleared = idx;
-            continue;
-        }
-        // Indented notice line immediately above `<N> more notice(s) hidden`
-        // or matching a recorded banner notice suffix.
-        if leading_spaces(plain) == 2 && !starts_with_list_or_box(trimmed) {
-            let followed_by_hidden = ((idx + 1)..body_end.min(idx + 3))
-                .any(|j| is_proved_hidden_notice_count_line(&plain_slice[j], &terminal_slice[j]));
-            if followed_by_hidden || is_proved_indented_update_notice(plain, &terminal_slice[idx]) {
-                plain_slice[idx].clear();
-                idx += 1;
-                last_cleared = idx;
-                continue;
-            }
-        }
-        break;
-    }
-    last_cleared
-}
-
 pub(super) fn strip_compact_echoes(
     plain_slice: &mut [String],
     terminal_slice: &[TerminalLine],
     start: usize,
     body_end: usize,
     has_compacted_notice: bool,
+    banner_notice_end: &[bool],
 ) -> (Option<usize>, Option<usize>) {
     let mut fallback_idx = None;
     let mut pending_compact_echo_start: Option<usize> = None;
     let mut in_fence: Option<(char, usize)> = None;
     let mut idx = start;
     while idx < body_end {
+        if banner_notice_end[idx] {
+            in_fence = None;
+            idx += 1;
+            continue;
+        }
         let fence_before = in_fence;
         update_fence(&mut in_fence, trim_spaces(&plain_slice[idx]));
         if in_fence != fence_before || in_fence.is_some() {

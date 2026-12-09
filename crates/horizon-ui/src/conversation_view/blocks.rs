@@ -12,7 +12,10 @@ use super::cache::{
     hash_tagged_str, hash_tagged_u64, heading_level_style_bits, list_depth_style_bits, weight_style_bits,
 };
 use super::code::render_code_block;
-use super::inline::{GalleyPool, build_inlines_job, paint_selectable_galley};
+use super::inline::{
+    GalleyPool, PARAGRAPH_CHUNK_LINES, build_inlines_job, count_inline_newlines, paint_selectable_galley,
+    split_inlines_into_line_chunks,
+};
 use super::question::render_question_card;
 use super::style::{ConversationMetrics, MAX_RENDER_DEPTH};
 use super::table::render_table;
@@ -220,7 +223,51 @@ fn render_paragraph(
     layout: NodeLayoutCtx,
     ctx: &mut BlockRenderCtx<'_, '_>,
 ) {
+    if let Some(chunk_count) = ctx.pool.peek_hit_chunk_count() {
+        if chunk_count > 1 {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                for _ in 0..chunk_count {
+                    if let Some(cached) = ctx.pool.next_hit_galley() {
+                        let (_, clicked) = paint_selectable_galley(ui, &cached);
+                        if let Some(url) = clicked {
+                            ctx.actions.push(ConversationAction::LinkClicked(url));
+                        }
+                    }
+                }
+            });
+        } else if let Some(cached) = ctx.pool.next_hit_galley() {
+            let (_, clicked) = paint_selectable_galley(ui, &cached);
+            if let Some(url) = clicked {
+                ctx.actions.push(ConversationAction::LinkClicked(url));
+            }
+        }
+        return;
+    }
+
     let font = ctx.metrics.body_font();
+    if count_inline_newlines(inlines) > PARAGRAPH_CHUNK_LINES {
+        let chunks = split_inlines_into_line_chunks(inlines, PARAGRAPH_CHUNK_LINES);
+        let start_idx = ctx.pool.miss_len();
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            for chunk in &chunks {
+                render_paragraph_chunk(ui, chunk, &font, layout, ctx);
+            }
+        });
+        ctx.pool.set_chunk_count_at(start_idx, chunks.len());
+    } else {
+        render_paragraph_chunk(ui, inlines, &font, layout, ctx);
+    }
+}
+
+fn render_paragraph_chunk(
+    ui: &mut Ui,
+    inlines: &[horizon_conversation::Inline],
+    font: &egui::FontId,
+    layout: NodeLayoutCtx,
+    ctx: &mut BlockRenderCtx<'_, '_>,
+) {
     let pixels_per_point = ui.ctx().pixels_per_point();
     let cached = ctx.pool.next_or_layout_keyed(
         ui,
@@ -229,7 +276,7 @@ fn render_paragraph(
                 tag: TAG_PARAGRAPH,
                 content_hash: hash_inline_slice(TAG_PARAGRAPH, inlines),
                 wrap_width: layout.wrap_width,
-                font: &font,
+                font,
                 line_height: layout.line_height,
                 text_color: layout.text_color,
                 bg_color: theme::PANEL_BG_ALT(),
@@ -244,7 +291,7 @@ fn render_paragraph(
         || {
             build_inlines_job(
                 inlines,
-                &font,
+                font,
                 layout.text_color,
                 Weight::Regular,
                 layout.line_height,
@@ -297,7 +344,6 @@ fn render_heading(
         ctx.actions.push(ConversationAction::LinkClicked(url));
     }
 }
-
 fn render_list(
     ui: &mut Ui,
     ordered: bool,

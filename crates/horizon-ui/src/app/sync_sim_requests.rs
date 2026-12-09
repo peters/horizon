@@ -142,7 +142,10 @@ impl HorizonApp {
         };
         match request.operation {
             SimulatedLinkOperation::Status => {
-                SimulatedLinkOutcome::succeeded(op, away_connected, self.away_simulated_link())
+                let (status, measurements) = self
+                    .away_simulated_link_report()
+                    .map_or((None, None), |(s, m)| (Some(s), Some(m)));
+                SimulatedLinkOutcome::succeeded(op, away_connected, status, measurements)
             }
             SimulatedLinkOperation::Start { .. } => {
                 if !away_connected {
@@ -153,7 +156,7 @@ impl HorizonApp {
                         "this Horizon window has no active away Device Sync connection",
                     );
                 }
-                let Some(params) = validated else {
+                let Some(sim_request) = validated else {
                     return SimulatedLinkOutcome::failed(
                         op,
                         true,
@@ -161,8 +164,24 @@ impl HorizonApp {
                         "missing validated simulated link parameters",
                     );
                 };
-                let status = self.start_simulated_link(params.profile, params.duration);
-                SimulatedLinkOutcome::succeeded(op, true, status)
+                let (status, measurements) = self
+                    .start_simulated_link_request(sim_request)
+                    .map_or((None, None), |(s, m)| (Some(s), Some(m)));
+                SimulatedLinkOutcome::succeeded(op, true, status, measurements)
+            }
+            SimulatedLinkOperation::Reset => {
+                if !away_connected {
+                    return SimulatedLinkOutcome::failed(
+                        op,
+                        false,
+                        "no_away_connection",
+                        "this Horizon window has no active away Device Sync connection",
+                    );
+                }
+                let (status, measurements) = self
+                    .reset_simulated_link_measurements()
+                    .map_or((None, None), |(s, m)| (Some(s), Some(m)));
+                SimulatedLinkOutcome::succeeded(op, true, status, measurements)
             }
             SimulatedLinkOperation::Stop => {
                 if !away_connected {
@@ -173,8 +192,8 @@ impl HorizonApp {
                         "this Horizon window has no active away Device Sync connection",
                     );
                 }
-                let _ = self.stop_simulated_link();
-                SimulatedLinkOutcome::succeeded(op, true, None)
+                let measurements = self.stop_simulated_link_with_measurements();
+                SimulatedLinkOutcome::succeeded(op, true, None, measurements)
             }
         }
     }
@@ -243,12 +262,19 @@ mod tests {
         assert!(status.remaining_secs.is_none());
 
         let start = app.apply_sync_simulated_link_request(&make_request(SimulatedLinkOperation::Start {
-            profile: "satellite".into(),
+            profile: Some("satellite".into()),
+            custom: None,
+            schedule: None,
             duration_secs: None,
         }));
         assert!(!start.ok);
         assert!(!start.away_connected);
         assert_eq!(start.code.as_deref(), Some("no_away_connection"));
+
+        let reset = app.apply_sync_simulated_link_request(&make_request(SimulatedLinkOperation::Reset));
+        assert!(!reset.ok);
+        assert!(!reset.away_connected);
+        assert_eq!(reset.code.as_deref(), Some("no_away_connection"));
 
         let stop = app.apply_sync_simulated_link_request(&make_request(SimulatedLinkOperation::Stop));
         assert!(!stop.ok);
@@ -275,13 +301,17 @@ mod tests {
         );
 
         let unknown = app.apply_sync_simulated_link_request(&make_request(SimulatedLinkOperation::Start {
-            profile: "unknown".into(),
+            profile: Some("unknown".into()),
+            custom: None,
+            schedule: None,
             duration_secs: None,
         }));
         assert_eq!(unknown.code.as_deref(), Some("unknown_profile"));
 
         let out_of_bounds = app.apply_sync_simulated_link_request(&make_request(SimulatedLinkOperation::Start {
-            profile: "mid-haul".into(),
+            profile: Some("mid-haul".into()),
+            custom: None,
+            schedule: None,
             duration_secs: Some(15),
         }));
         assert_eq!(out_of_bounds.code.as_deref(), Some("duration_out_of_bounds"));

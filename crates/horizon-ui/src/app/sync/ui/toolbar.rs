@@ -5,7 +5,7 @@ use std::time::Duration;
 use egui::{
     Align2, Color32, Context, CornerRadius, CursorIcon, FontId, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
-use horizon_core::sync::{HubLatencyEvent, ProfileName, SimulatedLinkRequest, SimulatedLinkStatus};
+use horizon_core::sync::{HubLatencyEvent, LinkMeasurements, ProfileName, SimulatedLinkRequest, SimulatedLinkStatus};
 
 #[cfg(test)]
 use super::SyncStatusInput;
@@ -46,11 +46,17 @@ pub(in crate::app) fn format_simulated_link_remaining(remaining: Duration) -> St
 /// Formats the toolbar warning badge label for an active simulated link.
 #[must_use]
 pub(in crate::app) fn simulated_link_badge_text(status: SimulatedLinkStatus) -> String {
-    format!(
-        "Simulated: {} {}",
-        status.profile.as_str(),
-        format_simulated_link_remaining(status.remaining)
-    )
+    let rem = format_simulated_link_remaining(status.remaining);
+    if let Some(sched) = status.schedule {
+        format!(
+            "Simulated: {} ({}/{}) {rem}",
+            status.label(),
+            sched.step,
+            sched.total_steps
+        )
+    } else {
+        format!("Simulated: {} {rem}", status.label())
+    }
 }
 
 pub(in crate::app) struct ToolbarSyncSlots {
@@ -103,7 +109,7 @@ pub(in crate::app) fn reserve_toolbar_sync_slots_with_sim(
     let size = Vec2::new(clamped_sync_width, ROOT_TOOLBAR_BUTTON_HEIGHT);
     let sync_rect = Rect::from_min_size(Pos2::new(sync_left, layout.actions_rect.min.y), size);
     let sim_badge_rect = sim_width.map(|width| {
-        let clamped_w = width.clamp(120.0, 260.0);
+        let clamped_w = width.clamp(120.0, 290.0);
         let left = sync_rect.min.x - ROOT_TOOLBAR_BUTTON_GAP - clamped_w;
         Rect::from_min_size(
             Pos2::new(left, layout.actions_rect.min.y),
@@ -146,6 +152,14 @@ impl HorizonApp {
             .and_then(horizon_core::sync::SyncSubscriber::simulated_link)
     }
 
+    pub(in crate::app) fn away_simulated_link_report(&self) -> Option<(SimulatedLinkStatus, LinkMeasurements)> {
+        self.sync
+            .pub_sub
+            .1
+            .as_ref()
+            .and_then(horizon_core::sync::SyncSubscriber::simulated_link_report)
+    }
+
     pub(in crate::app) fn start_simulated_link(
         &self,
         profile: ProfileName,
@@ -156,12 +170,37 @@ impl HorizonApp {
         sub.simulated_link()
     }
 
+    pub(in crate::app) fn start_simulated_link_request(
+        &self,
+        request: SimulatedLinkRequest,
+    ) -> Option<(SimulatedLinkStatus, LinkMeasurements)> {
+        let sub = self.sync.pub_sub.1.as_ref()?;
+        sub.set_simulated_link(Some(request));
+        sub.simulated_link_report()
+    }
+
+    pub(in crate::app) fn reset_simulated_link_measurements(&self) -> Option<(SimulatedLinkStatus, LinkMeasurements)> {
+        self.sync
+            .pub_sub
+            .1
+            .as_ref()
+            .and_then(horizon_core::sync::SyncSubscriber::reset_simulated_link_measurements)
+    }
+
     pub(in crate::app) fn stop_simulated_link(&self) -> bool {
         let Some(sub) = self.sync.pub_sub.1.as_ref() else {
             return false;
         };
         sub.set_simulated_link(None);
         true
+    }
+
+    pub(in crate::app) fn stop_simulated_link_with_measurements(&self) -> Option<LinkMeasurements> {
+        self.sync
+            .pub_sub
+            .1
+            .as_ref()
+            .and_then(horizon_core::sync::SyncSubscriber::stop_simulated_link)
     }
 
     pub(in crate::app) fn sync_sim_badge_width(&self, ctx: &Context) -> Option<f32> {
@@ -312,24 +351,48 @@ mod tests {
     use crate::app::root_chrome::root_toolbar_layout;
 
     #[test]
-    fn simulated_link_badge_formats_minutes_and_subminute_values() {
+    fn simulated_link_badge_formats_profiles_custom_and_schedule() {
+        use horizon_core::sync::{CustomLinkParams, LinkSpec, ScheduleStepStatus};
+
         let forty_two = SimulatedLinkStatus {
-            profile: ProfileName::Satellite,
+            spec: LinkSpec::Profile(ProfileName::Satellite),
             remaining: Duration::from_secs(41 * 60 + 15),
+            schedule: None,
         };
         assert_eq!(simulated_link_badge_text(forty_two), "Simulated: satellite 42 min");
 
         let exact_min = SimulatedLinkStatus {
-            profile: ProfileName::MidHaul,
+            spec: LinkSpec::Profile(ProfileName::MidHaul),
             remaining: Duration::from_secs(60),
+            schedule: None,
         };
         assert_eq!(simulated_link_badge_text(exact_min), "Simulated: mid-haul 1 min");
 
         let sub_min = SimulatedLinkStatus {
-            profile: ProfileName::Blackout,
+            spec: LinkSpec::Profile(ProfileName::Blackout),
             remaining: Duration::from_secs(12),
+            schedule: None,
         };
         assert_eq!(simulated_link_badge_text(sub_min), "Simulated: blackout <1 min");
+
+        let custom = CustomLinkParams::validated(200, 30, 2.0, None, None, None, None).expect("custom");
+        let custom_status = SimulatedLinkStatus {
+            spec: LinkSpec::Custom(custom),
+            remaining: Duration::from_secs(600),
+            schedule: None,
+        };
+        assert_eq!(simulated_link_badge_text(custom_status), "Simulated: custom 10 min");
+
+        let scheduled = SimulatedLinkStatus {
+            spec: LinkSpec::Custom(custom),
+            remaining: Duration::from_secs(45),
+            schedule: Some(ScheduleStepStatus {
+                step: 2,
+                total_steps: 3,
+                step_remaining: Duration::from_secs(15),
+            }),
+        };
+        assert_eq!(simulated_link_badge_text(scheduled), "Simulated: custom (2/3) <1 min");
     }
 
     #[test]

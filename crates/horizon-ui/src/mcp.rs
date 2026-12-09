@@ -185,7 +185,7 @@ impl HorizonMcpServer {
 
     #[tool(
         name = "sync_simulated_link",
-        description = "Control the in-process simulated network link on the active away Device Sync connection in memory (never persisted; away side only; loopback proxy; auto-off on timer expiry or restart). Operations: start(profile, duration_secs?), stop, status. Profiles are clean, mid-haul, long-haul, satellite, lossy-mobile, blackout, train, weak-cell, and geo-satellite. duration_secs defaults to 3600 (1 h) and must be within 60..=28800 seconds (1 min to 8 h). Returns away_connected, active, profile, and remaining_secs. Typed error codes: unknown_profile, duration_out_of_bounds, no_away_connection, host_unavailable, ambiguous_host, host_timeout."
+        description = "Control and measure the in-process simulated network link on the active away Device Sync connection in memory (never persisted; away side only; loopback proxy; auto-off on timer expiry or restart). Operations: start(profile | custom | schedule, duration_secs?), status, reset, stop. Start takes exactly one of: profile (clean, mid-haul, long-haul, satellite, lossy-mobile, blackout, train, weak-cell, geo-satellite), custom ({delay_ms 0..=5000, jitter_ms 0..=2000, loss_percent 0..=50, down_kbit? 10..=1000000, up_kbit? 10..=1000000, blackout_every_secs? 5..=3600, blackout_for_secs? 1..=300}), or schedule (1 to 16 steps of {profile | custom, seconds} whose total duration is within 60..=28800). duration_secs applies to profile or custom, defaults to 3600 (1 h), and must be within 60..=28800 seconds (1 min to 8 h). status and reset return away_connected, active, profile (or 'custom'), custom, remaining_secs, schedule (step, total_steps, step_remaining_secs), and measurements (elapsed_ms, up/down bytes_forwarded, frames_forwarded, frames_dropped_by_loss, frames_delayed, delay_p50_ms, delay_p95_ms, delay_max_ms, blackout_count, blackout_total_ms, blackout_in_progress, reconnects_seen, first_frame_after_reconnect_ms). reset zeroes the measurement counters while keeping the simulation running; stop turns off the simulation and returns final measurements. Typed error codes: unknown_profile, duration_out_of_bounds, invalid_start_mode, schedule_empty, schedule_too_long, step_duration_out_of_bounds, invalid_schedule_step, delay_out_of_bounds, jitter_out_of_bounds, loss_out_of_bounds, down_kbit_out_of_bounds, up_kbit_out_of_bounds, invalid_blackout, blackout_every_out_of_bounds, blackout_for_out_of_bounds, no_away_connection, host_unavailable, ambiguous_host, host_timeout."
     )]
     async fn sync_simulated_link(
         &self,
@@ -805,6 +805,71 @@ mod tests {
                 let name = reference.strip_prefix("#/$defs/").expect("local definition");
                 assert_eq!(schema["$defs"][name]["type"], "object", "{tool_name} {prop} definition");
             }
+        }
+    }
+
+    #[test]
+    fn sync_simulated_link_tools_list_schema_names_every_new_field() {
+        let server = HorizonMcpServer::from_environment();
+        let sim_tool = server
+            .get_tool("sync_simulated_link")
+            .expect("sync_simulated_link tool");
+        let sim_input = serde_json::to_string(&*sim_tool.input_schema).expect("serialize input schema");
+        for field in [
+            "start",
+            "stop",
+            "status",
+            "reset",
+            "profile",
+            "custom",
+            "schedule",
+            "duration_secs",
+            "delay_ms",
+            "jitter_ms",
+            "loss_percent",
+            "down_kbit",
+            "up_kbit",
+            "blackout_every_secs",
+            "blackout_for_secs",
+            "seconds",
+        ] {
+            assert!(
+                sim_input.contains(&format!("\"{field}\"")),
+                "sync_simulated_link input schema missing `{field}`: {sim_input}"
+            );
+        }
+        let sim_output = serde_json::to_string(&sim_tool.output_schema).expect("serialize output schema");
+        for field in [
+            "away_connected",
+            "active",
+            "profile",
+            "custom",
+            "remaining_secs",
+            "schedule",
+            "step",
+            "total_steps",
+            "step_remaining_secs",
+            "measurements",
+            "elapsed_ms",
+            "up",
+            "down",
+            "bytes_forwarded",
+            "frames_forwarded",
+            "frames_dropped_by_loss",
+            "frames_delayed",
+            "delay_p50_ms",
+            "delay_p95_ms",
+            "delay_max_ms",
+            "blackout_count",
+            "blackout_total_ms",
+            "blackout_in_progress",
+            "reconnects_seen",
+            "first_frame_after_reconnect_ms",
+        ] {
+            assert!(
+                sim_output.contains(&format!("\"{field}\"")),
+                "sync_simulated_link output schema missing `{field}`: {sim_output}"
+            );
         }
     }
 

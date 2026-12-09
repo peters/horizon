@@ -1467,7 +1467,9 @@ fn sync_conversation_streams_full_deltas_and_forced_resync_through_simulated_lin
             .with_seed(1),
     ));
     wait_until(Duration::from_secs(6), || {
-        let active = sub.simulated_link().is_some_and(|s| s.profile == ProfileName::MidHaul);
+        let active = sub
+            .simulated_link()
+            .is_some_and(|s| s.profile() == Some(ProfileName::MidHaul));
         let has_panel = sub
             .board_summary()
             .is_some_and(|b| b.panels.iter().any(|p| p.panel_id == "pa-1"));
@@ -1518,7 +1520,8 @@ fn sync_conversation_streams_full_deltas_and_forced_resync_through_simulated_lin
     });
     assert_eq!(doc_with_revision(&away3, 0), doc_with_revision(&expected3, 0));
     assert_eq!(
-        sub.simulated_link().map(|s| s.profile),
+        sub.simulated_link()
+            .and_then(horizon_core::sync::SimulatedLinkStatus::profile),
         Some(ProfileName::MidHaul),
         "simulated link must remain active across full, delta, and forced resync"
     );

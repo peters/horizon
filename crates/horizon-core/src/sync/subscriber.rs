@@ -12,7 +12,9 @@ pub use self::dead_link::{
     DEAD_LINK_PROBE_RTT_MULTIPLIER, DEAD_LINK_REASON_MESSAGE, DeadLinkReason, MAX_ACK_PROBE_AFTER, MIN_ACK_PROBE_AFTER,
 };
 pub(crate) use self::simulated_link::{ActiveSimulatedLink, open_sub_tcp_stream};
-pub use self::simulated_link::{SimulatedLinkRequest, SimulatedLinkStatus};
+pub use self::simulated_link::{
+    MAX_SCHEDULE_STEPS, ScheduleStep, ScheduleStepStatus, SimulatedLinkRequest, SimulatedLinkStatus,
+};
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::TcpStream;
@@ -48,7 +50,7 @@ use crate::current_unix_millis;
 use crate::device::{SyncDeviceMirrorHandle, WeakDeviceMirrorHandle};
 use crate::terminal::WeakMirrorHandle;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct SubConnectOpts<'a> {
     pub(crate) known: &'a str,
     pub(crate) browser_video: bool,
@@ -189,20 +191,6 @@ impl SyncSubscriber {
         self.0.wake(st);
     }
 
-    /// Enable, change, or clear the in-process simulated link without blocking the UI thread.
-    pub fn set_simulated_link(&self, link: Option<SimulatedLinkRequest>) {
-        let mut st = self.0.lock();
-        if st.simulated_link.set(link, Instant::now()) {
-            st.retry_requested = true;
-            self.0.wake(st);
-        }
-    }
-
-    /// Return the active in-process simulated link profile and remaining time, if any.
-    #[must_use]
-    pub fn simulated_link(&self) -> Option<SimulatedLinkStatus> {
-        self.0.lock().simulated_link.status(Instant::now())
-    }
     #[must_use]
     pub fn has_node_publish_grant(&self) -> Option<bool> {
         self.0.lock().node_publish_grant
@@ -603,7 +591,7 @@ fn run_subscriber_worker(
         let _ = flush_staged(&mut cache, shared, false);
         let (known, sim_link, sim_gen) = {
             let mut m = shared.lock();
-            m.simulated_link.expire_if_due(Instant::now());
+            m.simulated_link.advance_if_due(Instant::now());
             let (link, generation) = m.simulated_link.snapshot();
             (m.core.1.clone().unwrap_or_default(), link, generation)
         };
@@ -695,7 +683,7 @@ fn wait_reconnect(
         let _ = flush_staged(cache, shared, true);
         let mut m = shared.lock();
         let now = Instant::now();
-        if m.simulated_link.expire_if_due(now) {
+        if m.simulated_link.advance_if_due(now) {
             m.retry_requested = true;
         }
         if m.retry_requested {
@@ -707,7 +695,7 @@ fn wait_reconnect(
             let mut wait = deadline.map_or(cfg.poll_interval, |d| {
                 cfg.poll_interval.min(d.saturating_duration_since(now))
             });
-            if let Some(exp) = m.simulated_link.active_expires_at() {
+            if let Some(exp) = m.simulated_link.active_next_deadline() {
                 wait = wait.min(exp.saturating_duration_since(now));
             }
             let _ = shared.3.wait_timeout(m, wait);

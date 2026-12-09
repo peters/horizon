@@ -1,19 +1,25 @@
 //! Off-UI-thread home picture service for `conversation-pictures-v1`.
 //!
-//! Owns one lazily started worker thread (`horizon-sync-convo-pic`) that
-//! resolves, decodes, downscales, and re-encodes requested picture embeds using the
-//! exact same resolver and limits as the desktop conversation view.
+//! Owns one lazily started worker thread (`horizon-sync-convo-pic`) that runs two kinds of job,
+//! one at a time and in queue order:
+//! - A *bytes job* resolves, decodes, downscales, and re-encodes a requested picture embed using
+//!   the exact same resolver and limits as the desktop conversation view.
+//! - An *observation job* reads the pixel dimensions of a picture embed from the file header for
+//!   the dimension stamps of the published document ([`stamps`]).
 //!
 //! Enforces per-subscriber in-flight limits, per-subscriber byte-rate fairness, and
 //! immediate cancellation when an away device cancels, unsubscribes, or disconnects.
+//! Observation jobs have their own queue limit, so they do not make a picture request `Busy`.
 
 mod encode;
+mod observe;
+mod stamps;
+mod worker;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use horizon_conversation::AssetRef;
@@ -23,115 +29,31 @@ use horizon_sync_protocol::{
     conversation_picture_error_chunk, split_conversation_picture_chunks,
 };
 
-use self::encode::{EncodedConversationPicture, PictureEncodeCache, resolve_and_encode_picture};
+#[cfg(test)]
+pub(crate) use self::stamps::{PICTURE_SETTLE_WINDOW, UNSTAMPED_RETRY_OFFSETS};
+pub(crate) use self::stamps::{PanelPictureStamps, StampEvent};
+use self::worker::{EncodeDone, EncodeJob, ObserveJob, WorkerJob, WorkerQueue, WorkerResult, WorkerShared};
 use crate::conversation_assets::ConversationAssetRoots;
 use crate::panel::conversation::RepaintHook;
 
-/// Maximum queued jobs on the home picture worker before refusing with `Busy`.
+/// Maximum bytes jobs that wait on the home picture worker before refusing with `Busy`.
 const MAX_PICTURE_WORKER_QUEUE: usize = 64;
+
+/// Maximum observation jobs that wait on the home picture worker.
+///
+/// A picture that is due for an observation stays due until the queue accepts its job.
+pub(crate) const MAX_QUEUED_PICTURE_OBSERVATIONS: usize = 64;
 
 /// Maximum queued outbound picture chunks buffered per subscriber before refusing new requests.
 const MAX_OUTBOUND_CHUNKS_PER_SUBSCRIBER: usize = 32;
 
-struct EncodeJob {
-    node_id: String,
-    panel_id: String,
-    request_id: u64,
-    subscriber_id: u64,
-    asset: AssetRef,
-    roots: ConversationAssetRoots,
-    max_side: u32,
-    cancel: Arc<AtomicBool>,
-    wake: Option<RepaintHook>,
-}
-
-enum WorkerJob {
-    Encode(EncodeJob),
-}
-
-enum WorkerResult {
-    Encoded {
-        node_id: String,
-        panel_id: String,
-        request_id: u64,
-        subscriber_id: u64,
-        result: Result<EncodedConversationPicture, ConversationPictureOutcome>,
-    },
-}
-
-#[derive(Default)]
-struct WorkerQueue {
-    jobs: VecDeque<WorkerJob>,
-    running: bool,
-    shutdown: bool,
-}
-
-struct WorkerShared {
-    queue: Mutex<WorkerQueue>,
-    changed: Condvar,
-    stop: AtomicBool,
-    reply_tx: Sender<WorkerResult>,
-}
-
-impl WorkerShared {
-    fn ensure_started(self: &Arc<Self>, state: &mut WorkerQueue) {
-        if state.running || state.shutdown {
-            return;
-        }
-        state.running = true;
-        let shared = Arc::clone(self);
-        let spawned = thread::Builder::new()
-            .name("horizon-sync-convo-pic".to_owned())
-            .spawn(move || picture_worker_loop(&shared));
-        if let Err(error) = spawned {
-            state.running = false;
-            state.shutdown = true;
-            self.stop.store(true, Ordering::Release);
-            self.changed.notify_all();
-            tracing::warn!(%error, "conversation picture worker thread did not start");
-        }
-    }
-}
-
-fn picture_worker_loop(shared: &Arc<WorkerShared>) {
-    let mut cache = PictureEncodeCache::default();
-    loop {
-        let job = {
-            let mut q = shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
-            loop {
-                if q.shutdown || shared.stop.load(Ordering::Acquire) {
-                    q.running = false;
-                    return;
-                }
-                if let Some(next) = q.jobs.pop_front() {
-                    break next;
-                }
-                q = shared.changed.wait(q).unwrap_or_else(PoisonError::into_inner);
-            }
-        };
-
-        match job {
-            WorkerJob::Encode(req) => {
-                if req.cancel.load(Ordering::Acquire) || shared.stop.load(Ordering::Acquire) {
-                    continue;
-                }
-                let result = resolve_and_encode_picture(&req.asset, &req.roots, req.max_side, &req.cancel, &mut cache);
-                if req.cancel.load(Ordering::Acquire) || shared.stop.load(Ordering::Acquire) {
-                    continue;
-                }
-                let _ = shared.reply_tx.send(WorkerResult::Encoded {
-                    node_id: req.node_id,
-                    panel_id: req.panel_id,
-                    request_id: req.request_id,
-                    subscriber_id: req.subscriber_id,
-                    result,
-                });
-                if let Some(wake) = req.wake {
-                    wake();
-                }
-            }
-        }
-    }
+/// Result of one job for the dimension stamps of panel `panel_id`.
+pub(crate) struct PictureReport {
+    pub(crate) panel_id: String,
+    pub(crate) asset: AssetRef,
+    /// Sequence number of the job that looked at the file.
+    pub(crate) seq: u64,
+    pub(crate) event: StampEvent,
 }
 
 struct ActivePictureJob {
@@ -174,6 +96,8 @@ pub(crate) struct ConversationPictureService {
     byte_windows: HashMap<u64, ByteRateWindow>,
     outbound_chunks: VecDeque<ConversationPictureChunk>,
     outbound_per_sub: HashMap<u64, usize>,
+    /// Highest sequence number given to a job. See [`stamps`] for how results are compared.
+    issued_seq: u64,
 }
 
 impl Drop for ConversationPictureService {
@@ -197,7 +121,56 @@ impl ConversationPictureService {
         shared
     }
 
+    /// Highest sequence number given to a job up to now. Each later job gets a higher number.
+    pub(crate) const fn issued_seq(&self) -> u64 {
+        self.issued_seq
+    }
+
+    fn next_seq(&mut self) -> u64 {
+        // The counter saturates and does not wrap, so a number is never below an earlier number.
+        self.issued_seq = self.issued_seq.saturating_add(1);
+        self.issued_seq
+    }
+
+    /// Put one observation job for `asset` of `panel_id` in the queue.
+    ///
+    /// Returns the sequence number of the job. Returns `None`, and changes nothing, when
+    /// [`MAX_QUEUED_PICTURE_OBSERVATIONS`] jobs wait or the worker cannot run. `now` is the
+    /// publisher time that the job result carries back as its queue time.
+    pub(crate) fn submit_observation(
+        &mut self,
+        panel_id: &str,
+        asset: &AssetRef,
+        roots: &Arc<ConversationAssetRoots>,
+        now: Instant,
+        wake: Option<&RepaintHook>,
+    ) -> Option<u64> {
+        let shared = Arc::clone(self.ensure_worker());
+        let mut q = shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
+        if q.shutdown || q.queued_observations() >= MAX_QUEUED_PICTURE_OBSERVATIONS {
+            return None;
+        }
+        shared.ensure_started(&mut q);
+        if q.shutdown {
+            return None;
+        }
+        let seq = self.next_seq();
+        q.jobs.push_back(WorkerJob::Observe(ObserveJob {
+            panel_id: panel_id.to_owned(),
+            asset: asset.clone(),
+            roots: Arc::clone(roots),
+            seq,
+            queued_at: now,
+            wake: wake.cloned(),
+        }));
+        shared.changed.notify_one();
+        Some(seq)
+    }
+
     /// Submit a picture request for off-UI-thread resolution, decode, downscale, and chunking.
+    ///
+    /// `report_dimensions` tells that `roots` are the current roots of the panel, so the decoded
+    /// original dimensions are also a result for the dimension stamps.
     ///
     /// Returns an immediate terminal error chunk if per-subscriber limits or worker queue caps
     /// are exceeded.
@@ -211,6 +184,7 @@ impl ConversationPictureService {
         asset: AssetRef,
         roots: ConversationAssetRoots,
         max_side: u32,
+        report_dimensions: bool,
         wake: Option<RepaintHook>,
     ) -> Option<ConversationPictureChunk> {
         let sub_in_flight = self.in_flight_per_sub.get(&subscriber_id).copied().unwrap_or(0);
@@ -232,7 +206,7 @@ impl ConversationPictureService {
         let shared = Arc::clone(self.ensure_worker());
         {
             let mut q = shared.queue.lock().unwrap_or_else(PoisonError::into_inner);
-            if q.shutdown || q.jobs.len() >= MAX_PICTURE_WORKER_QUEUE {
+            if q.shutdown || q.queued_encodes() >= MAX_PICTURE_WORKER_QUEUE {
                 return Some(conversation_picture_error_chunk(
                     node_id,
                     panel_id,
@@ -251,6 +225,7 @@ impl ConversationPictureService {
                     ConversationPictureOutcome::Busy,
                 ));
             }
+            let stamp_seq = report_dimensions.then(|| self.next_seq());
             q.jobs.push_back(WorkerJob::Encode(EncodeJob {
                 node_id,
                 panel_id: panel_id.clone(),
@@ -259,6 +234,7 @@ impl ConversationPictureService {
                 asset,
                 roots,
                 max_side,
+                stamp_seq,
                 cancel: Arc::clone(&cancel),
                 wake,
             }));
@@ -298,7 +274,7 @@ impl ConversationPictureService {
         self.drop_outbound_matching(|c| c.subscriber_id == subscriber_id && c.panel_id == panel_id);
     }
 
-    /// Cancel all in-flight picture requests and dimension probes for a closed panel.
+    /// Cancel all in-flight picture requests for a closed panel.
     pub(crate) fn cancel_panel(&mut self, panel_id: &str) {
         let keys: Vec<(u64, u64)> = self
             .in_flight
@@ -314,8 +290,12 @@ impl ConversationPictureService {
         self.drop_outbound_matching(|c| c.panel_id == panel_id);
     }
 
-    /// Poll completed worker jobs and return ready outbound picture payloads.
-    pub(crate) fn poll(&mut self, now: Instant) -> Vec<EnvelopePayload> {
+    /// Poll completed worker jobs. Returns the ready outbound picture payloads and the job
+    /// results for the dimension stamps, in the order in which the worker ran the jobs.
+    ///
+    /// A bytes job gives a report only when it decoded the picture and its request is still
+    /// active. A bytes job that failed or was cancelled gives no report.
+    pub(crate) fn poll(&mut self, now: Instant) -> (Vec<EnvelopePayload>, Vec<PictureReport>) {
         let results: Vec<WorkerResult> = if let Some((_, rx)) = &self.worker {
             let mut drained = Vec::new();
             while let Ok(item) = rx.try_recv() {
@@ -326,79 +306,25 @@ impl ConversationPictureService {
             Vec::new()
         };
 
+        let mut reports = Vec::new();
         for item in results {
             match item {
-                WorkerResult::Encoded {
-                    node_id,
+                WorkerResult::Observed {
                     panel_id,
-                    request_id,
-                    subscriber_id,
-                    result,
+                    asset,
+                    seq,
+                    queued_at,
+                    dimensions,
                 } => {
-                    let key = (subscriber_id, request_id);
-                    if self.in_flight.remove(&key).is_none() {
-                        // Cancelled while worker finished.
-                        continue;
-                    }
-                    self.dec_in_flight(subscriber_id);
-                    match result {
-                        Ok(encoded) => {
-                            let ok_budget = self
-                                .byte_windows
-                                .entry(subscriber_id)
-                                .or_insert_with(|| ByteRateWindow::new(now))
-                                .try_consume(
-                                    encoded.bytes.len(),
-                                    now,
-                                    CONVERSATION_PICTURE_MAX_BYTES_PER_SEC_PER_DEVICE,
-                                );
-                            if !ok_budget {
-                                self.push_outbound(conversation_picture_error_chunk(
-                                    node_id,
-                                    panel_id,
-                                    request_id,
-                                    subscriber_id,
-                                    ConversationPictureOutcome::Busy,
-                                ));
-                                continue;
-                            }
-                            match split_conversation_picture_chunks(
-                                &node_id,
-                                &panel_id,
-                                request_id,
-                                subscriber_id,
-                                encoded.original_size,
-                                encoded.encoded_size,
-                                encoded.format,
-                                &encoded.bytes,
-                            ) {
-                                Ok(chunks) => {
-                                    for chunk in chunks {
-                                        self.push_outbound(chunk);
-                                    }
-                                }
-                                Err(_) => {
-                                    self.push_outbound(conversation_picture_error_chunk(
-                                        node_id,
-                                        panel_id,
-                                        request_id,
-                                        subscriber_id,
-                                        ConversationPictureOutcome::TooLarge,
-                                    ));
-                                }
-                            }
-                        }
-                        Err(outcome) => {
-                            self.push_outbound(conversation_picture_error_chunk(
-                                node_id,
-                                panel_id,
-                                request_id,
-                                subscriber_id,
-                                outcome,
-                            ));
-                        }
-                    }
+                    let event = dimensions.map_or(StampEvent::NoPicture { queued_at }, StampEvent::Picture);
+                    reports.push(PictureReport {
+                        panel_id,
+                        asset,
+                        seq,
+                        event,
+                    });
                 }
+                WorkerResult::Encoded(done) => reports.extend(self.finish_bytes_job(done, now)),
             }
         }
 
@@ -407,13 +333,96 @@ impl ConversationPictureService {
             self.dec_outbound(chunk.subscriber_id);
             payloads.push(EnvelopePayload::ConversationPictureChunk(chunk));
         }
-        payloads
+        (payloads, reports)
+    }
+
+    /// Take the result of one bytes job: queue its chunks or its error chunk for the away
+    /// device. Returns the report for the dimension stamps, if the job gives one.
+    fn finish_bytes_job(&mut self, done: EncodeDone, now: Instant) -> Option<PictureReport> {
+        let EncodeDone {
+            node_id,
+            panel_id,
+            request_id,
+            subscriber_id,
+            asset,
+            stamp_seq,
+            result,
+        } = done;
+        // `None`: the request was cancelled while the worker completed the job.
+        self.in_flight.remove(&(subscriber_id, request_id))?;
+        self.dec_in_flight(subscriber_id);
+        let encoded = match result {
+            Ok(encoded) => encoded,
+            Err(outcome) => {
+                self.push_outbound(conversation_picture_error_chunk(
+                    node_id,
+                    panel_id,
+                    request_id,
+                    subscriber_id,
+                    outcome,
+                ));
+                return None;
+            }
+        };
+        let report = stamp_seq.map(|seq| PictureReport {
+            panel_id: panel_id.clone(),
+            asset,
+            seq,
+            event: StampEvent::Picture(encoded.original_size),
+        });
+        let ok_budget = self
+            .byte_windows
+            .entry(subscriber_id)
+            .or_insert_with(|| ByteRateWindow::new(now))
+            .try_consume(
+                encoded.bytes.len(),
+                now,
+                CONVERSATION_PICTURE_MAX_BYTES_PER_SEC_PER_DEVICE,
+            );
+        if !ok_budget {
+            self.push_outbound(conversation_picture_error_chunk(
+                node_id,
+                panel_id,
+                request_id,
+                subscriber_id,
+                ConversationPictureOutcome::Busy,
+            ));
+            return report;
+        }
+        match split_conversation_picture_chunks(
+            &node_id,
+            &panel_id,
+            request_id,
+            subscriber_id,
+            encoded.original_size,
+            encoded.encoded_size,
+            encoded.format,
+            &encoded.bytes,
+        ) {
+            Ok(chunks) => {
+                for chunk in chunks {
+                    self.push_outbound(chunk);
+                }
+            }
+            Err(_) => {
+                self.push_outbound(conversation_picture_error_chunk(
+                    node_id,
+                    panel_id,
+                    request_id,
+                    subscriber_id,
+                    ConversationPictureOutcome::TooLarge,
+                ));
+            }
+        }
+        report
     }
 
     pub(crate) fn has_pending_work(&self) -> bool {
         !self.in_flight.is_empty() || !self.outbound_chunks.is_empty()
     }
 
+    /// Stop the worker and drop all requests. `issued_seq` is kept, so a job that is put in the
+    /// queue after the reset still gets a higher number than each job before it.
     pub(crate) fn reset(&mut self) {
         for job in self.in_flight.values() {
             job.cancel.store(true, Ordering::Release);
@@ -504,6 +513,7 @@ mod tests {
                     asset.clone(),
                     roots.clone(),
                     0,
+                    false,
                     None,
                 )
                 .is_none()
@@ -511,7 +521,17 @@ mod tests {
         }
         // 5th concurrent request is refused immediately with Busy.
         let busy = svc
-            .submit_request("n1".into(), "p1".into(), 99, 1, asset.clone(), roots.clone(), 0, None)
+            .submit_request(
+                "n1".into(),
+                "p1".into(),
+                99,
+                1,
+                asset.clone(),
+                roots.clone(),
+                0,
+                false,
+                None,
+            )
             .expect("must refuse 5th concurrent request");
         assert_eq!(busy.outcome, ConversationPictureOutcome::Busy as i32);
         assert!(busy.last);
@@ -524,7 +544,7 @@ mod tests {
             subscriber_id: 1,
         });
         assert!(
-            svc.submit_request("n1".into(), "p1".into(), 100, 1, asset, roots, 0, None)
+            svc.submit_request("n1".into(), "p1".into(), 100, 1, asset, roots, 0, false, None)
                 .is_none()
         );
 
@@ -532,7 +552,11 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut received = 0usize;
         while received < 4 && Instant::now() < deadline {
-            let payloads = svc.poll(Instant::now());
+            let (payloads, reports) = svc.poll(Instant::now());
+            assert!(
+                reports.is_empty(),
+                "a request without `report_dimensions` gives no report"
+            );
             for p in payloads {
                 if let EnvelopePayload::ConversationPictureChunk(chunk) = p {
                     assert_ne!(chunk.request_id, 1, "cancelled request must not emit chunks");
@@ -541,7 +565,7 @@ mod tests {
                     }
                 }
             }
-            thread::sleep(Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(received, 4);
         svc.reset();
