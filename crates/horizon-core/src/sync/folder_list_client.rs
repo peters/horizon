@@ -80,7 +80,9 @@ pub struct FolderListHandle {
 }
 
 impl FolderListHandle {
-    pub(crate) fn ready(result: Result<FolderListing, FolderListError>) -> Self {
+    /// Construct a handle that is already resolved with `result`.
+    #[must_use]
+    pub fn ready(result: Result<FolderListing, FolderListError>) -> Self {
         let (tx, rx) = mpsc::sync_channel(1);
         let _ = tx.try_send(result);
         Self {
@@ -88,6 +90,18 @@ impl FolderListHandle {
             rx,
             cancelled: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// Construct an in-flight handle paired with a one-shot sender (for stand-in listers in tests).
+    #[must_use]
+    pub fn pair(request_id: u64) -> (Self, SyncSender<Result<FolderListing, FolderListError>>) {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let handle = Self {
+            request_id,
+            rx,
+            cancelled: Arc::new(AtomicBool::new(false)),
+        };
+        (handle, tx)
     }
 
     #[must_use]

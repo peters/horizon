@@ -60,7 +60,8 @@ impl HorizonApp {
             return;
         };
 
-        let action = picker.show(ctx);
+        let mut lister = self.sync.home_folder_lister();
+        let action = picker.show_with_home_lister(ctx, Some(&mut lister));
         if let Some(result) = picker.take_completed_checkout_search() {
             self.checkout_cache.update(result);
         }
@@ -119,7 +120,12 @@ impl HorizonApp {
         ));
     }
 
-    fn execute_dir_picker_result(&mut self, ctx: &Context, path: Option<&PathBuf>, purpose: DirPickerPurpose) {
+    pub(in crate::app) fn execute_dir_picker_result(
+        &mut self,
+        ctx: &Context,
+        path: Option<&PathBuf>,
+        purpose: DirPickerPurpose,
+    ) {
         match purpose {
             DirPickerPurpose::HomeWorkspace { node_id } => {
                 self.create_workspace_on_home(&node_id, path.map(PathBuf::as_path));

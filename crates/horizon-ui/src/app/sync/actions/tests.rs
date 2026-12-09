@@ -919,3 +919,56 @@ fn away_mirror_workspace_reflects_home_preset_and_gates_arrange_by_role() {
     assert_eq!(app.board.workspace_layout_value(mirror_ws), Some(WorkspaceLayout::Rows));
     assert_eq!(app.sync.pub_sub.1.as_ref().expect("sub").input_records().len(), 1);
 }
+
+#[test]
+fn home_workspace_picker_result_creates_workspace_with_chosen_path() {
+    use std::path::PathBuf;
+
+    let ctx = Context::default();
+    let (tmp, mut app) = test_app();
+    let auth = SyncSubscriberAuth::bearer("tok_0123456789abcdef0123456789abcdef");
+    let cfg = SyncSubscriberConfig::new(
+        "ws://127.0.0.1:9/sync",
+        auth,
+        tmp.path().join("home-picker-result.db"),
+        "away-1",
+        "Away",
+        SyncDeviceRole::Full,
+    );
+    app.sync.pub_sub.1 = Some(SyncSubscriber::start(cfg).expect("sub"));
+    app.template_config.sync.set_device_role(SyncDeviceRole::Full);
+
+    let mut node = SyncNodeSummary::default();
+    (node.node_id, node.display_name, node.online) = ("home-node".into(), "Home".into(), true);
+    let mut rws = SyncWorkspaceSummary::default();
+    (rws.node_id, rws.workspace_id, rws.name) = ("home-node".into(), "ws-home".into(), "Work".into());
+    let sum = SyncBoardSummary {
+        store_id: "store-1".into(),
+        board_rev: 1,
+        nodes: vec![node],
+        workspaces: vec![rws],
+        panels: Vec::new(),
+        machines: Vec::new(),
+        agent_models: Vec::new(),
+    };
+    let wake = app.output_wake.clone();
+    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
+    app.sync.cached_summary = Some(sum.clone());
+    app.sync_board_mode_after_reconcile(&ctx, "away-1", &sum);
+
+    let chosen = PathBuf::from("/home/demo/parking-web");
+    let ws_count_before = app.board.workspaces.len();
+    app.execute_dir_picker_result(
+        &ctx,
+        Some(&chosen),
+        crate::dir_picker::DirPickerPurpose::HomeWorkspace {
+            node_id: "home-node".into(),
+        },
+    );
+
+    assert_eq!(app.board.workspaces.len(), ws_count_before);
+    let recs = app.sync.pub_sub.1.as_ref().expect("sub").input_records();
+    assert_eq!(recs.len(), 1);
+    assert_eq!(recs[0].target_node_id, "home-node");
+    assert!(recs[0].target_panel_id.is_empty());
+}

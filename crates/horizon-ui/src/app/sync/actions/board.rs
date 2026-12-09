@@ -17,7 +17,7 @@ use horizon_core::{Config, PanelId, PanelKind, PanelOptions, WORKSPACE_COLORS, W
 use super::NOTICE_TTL;
 use crate::app::HorizonApp;
 use crate::app::util::clamp_panel_size;
-use crate::dir_picker::{DirPicker, DirPickerPurpose};
+use crate::dir_picker::{DirPicker, DirPickerPurpose, SubscriberFolderLister};
 
 /// The notice of a restart that a view-only device asks for.
 const RESTART_NEEDS_FULL_ACCESS: &str =
@@ -43,6 +43,12 @@ pub(super) fn mirror_restart_refusal(
         Some(RESTART_NEEDS_NEWER_HUB)
     } else {
         None
+    }
+}
+
+impl super::super::SyncController {
+    pub(in crate::app) fn home_folder_lister(&self) -> SubscriberFolderLister<'_> {
+        SubscriberFolderLister(self.pub_sub.1.as_ref())
     }
 }
 
