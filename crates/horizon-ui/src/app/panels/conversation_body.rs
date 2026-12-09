@@ -36,6 +36,7 @@ use super::remote_conversation_images::{
 use crate::conversation_composer::{self, ComposerProps, ComposerWidgetState};
 use crate::conversation_view::image_cache::ConversationImageCache;
 use crate::conversation_view::{ConversationAction, ConversationView, ConversationViewOptions};
+use crate::terminal_widget::stop_guard_now;
 use crate::terminal_widget::{ConversationTerminalSync, TerminalKeyboardContext, TerminalView, open_terminal_target};
 
 /// Default reserved height for the composer on its very first layout frame.
@@ -391,11 +392,12 @@ pub(super) fn show_conversation_body(
         .as_ref()
         .filter(|status| status.is_active_work())
         .map(|status| status.text.as_str());
-    let now = Instant::now();
-    let agent_state = composer
-        .stop_guard
-        .observe(raw_agent_state, panel.agent_status(), active_status_text, now);
-    if let Some(due) = composer.stop_guard.next_wake(panel.agent_status()) {
+    let now = stop_guard_now(ui.ctx());
+    let panel_status = panel.agent_status();
+    let agent_state = panel
+        .stop_guard_mut()
+        .observe(raw_agent_state, panel_status, active_status_text, now);
+    if let Some(due) = panel.stop_guard().next_wake(panel_status) {
         ui.ctx().request_repaint_after(due.saturating_duration_since(now));
     }
     let question = active_question(Some(&doc)).cloned();
@@ -414,7 +416,14 @@ pub(super) fn show_conversation_body(
 
     let conv_rect = Rect::from_min_max(body_rect.min, pos2(body_rect.max.x, split_y));
     let composer_outer_rect = Rect::from_min_max(pos2(body_rect.min.x, split_y), body_rect.max);
-    let clicked_composer = is_focused && pointer_interactive && primary_press_inside(ui, composer_outer_rect);
+    let stop_button_press_without_focus = !composer.has_focus(ui.ctx())
+        && composer
+            .last_stop_button_rect()
+            .is_some_and(|stop_rect| primary_press_inside(ui, stop_rect));
+    let clicked_composer = is_focused
+        && pointer_interactive
+        && !stop_button_press_without_focus
+        && primary_press_inside(ui, composer_outer_rect);
     if clicked_composer {
         composer.request_focus();
     }
@@ -518,8 +527,8 @@ pub(super) fn show_conversation_body(
         permission_prompt: permission_prompt.as_ref(),
         pasted_image: None,
         file_drop_hovered,
-        send_click_blocked: composer.stop_guard.is_send_button_disabled(now),
-        enter_submit_blocked: composer.stop_guard.is_enter_submit_blocked(now),
+        send_click_blocked: panel.stop_guard().is_send_button_disabled(now),
+        enter_submit_blocked: panel.stop_guard().is_enter_submit_blocked(now),
     };
 
     let composer_col_width = (composer_outer_rect.width() - COMPOSER_SIDE_MARGIN * 2.0)
@@ -547,6 +556,10 @@ pub(super) fn show_conversation_body(
             },
         )
         .inner;
+
+    if composer_output.user_edited_text {
+        panel.stop_guard_mut().note_user_text_edit();
+    }
 
     if clicked_composer && agent_state.is_live() && !composer_output.has_focus {
         ui.memory_mut(|mem| mem.request_focus(composer_kbd_id));

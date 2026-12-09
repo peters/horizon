@@ -5,7 +5,8 @@
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
 use horizon_conversation::{AgentKind, AgentState, ComposerAction, ConversationDocument};
 use horizon_core::{
-    AgentStatus, ComposerWriteOutcome, PanelAgentState, derive_agent_state_with_status, plan_composer_action,
+    AgentStatus, ComposerWriteOutcome, PanelAgentState, StopEpisodeGuard, derive_agent_state_with_status,
+    plan_composer_action,
 };
 
 use super::super::{ComposerProps, ComposerWidgetState};
@@ -202,40 +203,83 @@ fn post_stop_cooldown_paints_send_disabled_blocks_click_and_gates_enter_only_on_
     );
     assert_eq!(state.draft.text, "restored prompt");
 
-    // 3. Any text edit by the person ends the stop_guard cooldown early.
+    // 3. Any text edit by the person sets `user_edited_text`, which ends the
+    //    per-panel StopEpisodeGuard cooldown early.
+    let mut guard = StopEpisodeGuard::new();
     let t0 = std::time::Instant::now();
-    assert!(
-        state
-            .stop_guard
-            .try_begin_stop(PanelAgentState::Working, Some("Working…"), t0)
-    );
-    state
-        .stop_guard
-        .note_prompt_restored(t0 + std::time::Duration::from_millis(136));
-    assert!(
-        state
-            .stop_guard
-            .is_send_button_disabled(t0 + std::time::Duration::from_millis(200))
-    );
-    assert!(
-        state
-            .stop_guard
-            .is_enter_submit_blocked(t0 + std::time::Duration::from_millis(200))
-    );
+    assert!(guard.try_begin_stop(PanelAgentState::Working, Some("Working…"), t0));
+    guard.note_prompt_restored(t0 + std::time::Duration::from_millis(136));
+    assert!(guard.is_send_button_disabled(t0 + std::time::Duration::from_millis(200)));
+    assert!(guard.is_enter_submit_blocked(t0 + std::time::Duration::from_millis(200)));
 
     let edit_input = RawInput {
         events: vec![Event::Text("!".to_owned())],
         ..RawInput::default()
     };
-    let _ = run_frame(&ctx, edit_input, &mut state, &props);
+    let edit_out = run_frame(&ctx, edit_input, &mut state, &props);
     assert!(
-        !state
-            .stop_guard
-            .is_send_button_disabled(t0 + std::time::Duration::from_millis(200))
+        edit_out.user_edited_text,
+        "typing in the composer must report user_edited_text"
     );
+    guard.note_user_text_edit();
+    assert!(!guard.is_send_button_disabled(t0 + std::time::Duration::from_millis(200)));
+    assert!(!guard.is_enter_submit_blocked(t0 + std::time::Duration::from_millis(200)));
+}
+
+#[test]
+fn clicking_stop_preserves_composer_focus_when_focused_and_does_not_steal_when_unfocused() {
+    // 1. Focused composer stays focused across Stop pointer press and release.
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let mut props = ComposerProps::new("stop_focus_keep");
+    props.agent_kind = Some(AgentKind::Claude);
+    props.agent_state = AgentState::Working;
+
+    let first = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    assert!(first.has_focus, "composer must hold focus before Stop click");
+    let stop_pos = first.primary_button_rect.expect("stop button rect").center();
+
+    let press_input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 420.0))),
+        events: vec![
+            Event::PointerMoved(stop_pos),
+            Event::PointerButton {
+                pos: stop_pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+        ..RawInput::default()
+    };
+    let pressed = run_frame(&ctx, press_input, &mut state, &props);
+    assert!(pressed.has_focus, "composer must keep focus on Stop pointer press");
+
+    let release_input = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(720.0, 420.0))),
+        events: vec![
+            Event::PointerMoved(stop_pos),
+            Event::PointerButton {
+                pos: stop_pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+        ..RawInput::default()
+    };
+    let released = run_frame(&ctx, release_input, &mut state, &props);
+    assert_eq!(released.actions, vec![ComposerAction::Interrupt]);
+    assert!(released.has_focus, "composer must keep focus on Stop pointer release");
+
+    // 2. Unfocused composer stays unfocused when Stop is clicked.
+    state.release_focus(&ctx);
+    let unfocused = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    assert!(!unfocused.has_focus, "composer must start unfocused");
+    let clicked = run_frame(&ctx, click_at(stop_pos), &mut state, &props);
+    assert_eq!(clicked.actions, vec![ComposerAction::Interrupt]);
     assert!(
-        !state
-            .stop_guard
-            .is_enter_submit_blocked(t0 + std::time::Duration::from_millis(200))
+        !clicked.has_focus,
+        "clicking Stop when composer was unfocused must not steal focus"
     );
 }

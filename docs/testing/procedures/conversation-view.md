@@ -268,11 +268,14 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   until the turn finishes. Result: the composer shows **Send** (not **Stop**),
   the answer text stays in the conversation, and the next prompt sends
   normally. During a working turn, click **Stop** three times and press `Esc`
-  twice in one fast burst (within 600 ms). Result: the agent receives only one
-  `\x1b` byte even if it returns to idle in 100-150 ms, it does not open its
-  transcript rewind browser, and **Send** stays disabled for the 600 ms
-  post-Stop window so a trailing click at the **Stop** coordinate cannot
-  re-send a restored prompt. If the person edits text in the composer during
+  twice in one fast burst (within 600 ms). Result: clicking **Stop** keeps
+  keyboard focus in the composer, the agent receives only one `\x1b` byte even
+  if it returns to idle in 100-150 ms (and even if focus moves to the panel
+  terminal handler or Terminal view), it does not open its transcript rewind
+  browser, and **Send** stays disabled for the 600 ms post-Stop window so a
+  trailing click at the **Stop** coordinate cannot re-send a restored prompt.
+  If a permission card or question card opens during that window, `Esc` still
+  cancels the card at once. If the person edits text in the composer during
   that window, **Send** and `Enter` re-enable immediately.
 - **CV-37** With an empty field, press `Shift+Tab`. Result: the agent changes
   its mode. Type a word and press `Esc` while idle. Result: the agent gets no

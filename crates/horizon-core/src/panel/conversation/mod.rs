@@ -110,6 +110,17 @@ impl Panel {
         &mut self.conversation
     }
 
+    /// Per-panel episode-scoped Stop guard and post-Stop safety cooldown.
+    #[must_use]
+    pub const fn stop_guard(&self) -> &StopEpisodeGuard {
+        self.conversation.stop_guard()
+    }
+
+    /// Mutable accessor for this panel's Stop episode guard.
+    pub fn stop_guard_mut(&mut self) -> &mut StopEpisodeGuard {
+        self.conversation.stop_guard_mut()
+    }
+
     /// Update this panel's conversation source against its live terminal, if any.
     pub fn update_conversation(&mut self, worker: &ConversationWorker, visible: bool, in_conversation_view: bool) {
         if let Some(terminal) = self.content.terminal() {
@@ -183,7 +194,10 @@ pub use extract::{
     extract_grid_snapshot_from_term, extract_terminal_lines,
 };
 pub use scroll_tracker::ConversationScrollTracker;
-pub use stop_guard::{PostStopInput, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, StopEpisodeGuard};
+pub use stop_guard::{
+    PostStopInput, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, StopEpisodeGuard, StopGuardEvent,
+    StopGuardTransition, transition_stop_guard,
+};
 pub use worker::{CONVERSATION_WORKER_QUEUE_LIMIT, ConversationWorker, RepaintHook};
 
 pub(crate) use worker::{BuildOutcome, BuildRequest};
@@ -247,6 +261,7 @@ pub struct ConversationSource {
     repaint: Option<RepaintHook>,
     attached_files: Vec<PathBuf>,
     attached_files_version: u64,
+    stop_guard: StopEpisodeGuard,
 }
 
 impl std::fmt::Debug for ConversationSource {
@@ -288,7 +303,27 @@ impl ConversationSource {
             repaint: None,
             attached_files: Vec::new(),
             attached_files_version: 0,
+            stop_guard: StopEpisodeGuard::new(),
         }
+    }
+
+    /// Per-panel episode-scoped Stop guard and post-Stop safety cooldown.
+    #[must_use]
+    pub const fn stop_guard(&self) -> &StopEpisodeGuard {
+        &self.stop_guard
+    }
+
+    /// Mutable accessor for this panel's Stop episode guard.
+    pub fn stop_guard_mut(&mut self) -> &mut StopEpisodeGuard {
+        &mut self.stop_guard
+    }
+
+    /// Whether the latest conversation document has an active permission
+    /// prompt, question card, or agent overlay open.
+    #[must_use]
+    pub fn has_active_card_or_overlay(&self) -> bool {
+        let doc = self.current();
+        active_permission(doc.as_deref()).is_some() || active_question(doc.as_deref()).is_some()
     }
 
     /// Record a file path dropped or pasted by the person in this panel.
@@ -553,6 +588,7 @@ impl ConversationSource {
         self.last_submitted_at = None;
         self.reply_tx = None;
         self.reply_rx = None;
+        self.stop_guard.reset();
         if let Some(worker) = worker {
             worker.cancel_panel(self.panel_id);
         }

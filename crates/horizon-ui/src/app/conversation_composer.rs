@@ -15,12 +15,14 @@ use horizon_conversation::{
 use horizon_core::browser::file_chooser::{DirectoryEntry, DirectoryListing, FilePickerState, read_directory};
 use horizon_core::{
     ComposerWriteOutcome, PanelAgentState, PanelId, PanelView, STOP_CLEAR_OBSERVE_STEP, STOP_POST_COOLDOWN,
-    StepAdvanceOutcome, StopPromptRecovery, StopRecoveryStep, active_permission, derive_agent_state_with_status,
-    plan_composer_action_with_context, strip_bracketed_paste, user_home_dir,
+    StepAdvanceOutcome, StopGuardEvent, StopPromptRecovery, StopRecoveryStep, active_permission,
+    derive_agent_state_with_status, plan_composer_action_with_context, strip_bracketed_paste, transition_stop_guard,
+    user_home_dir,
 };
 
 use crate::conversation_composer::{ComposerWidgetState, DroppedFileOffer};
 use crate::dir_picker::{PickerEmptyState, PickerModalAction, PickerModalConfig, PickerModalState};
+use crate::terminal_widget::stop_guard_now;
 use crate::theme;
 
 use super::HorizonApp;
@@ -257,7 +259,7 @@ impl HorizonApp {
         if actions.is_empty() {
             return;
         }
-        let now = Instant::now();
+        let now = stop_guard_now(ctx);
         for action in actions {
             match action {
                 ComposerAction::RemoveAttachment { index } => {
@@ -336,7 +338,8 @@ impl HorizonApp {
                 let is_stop_or_esc = matches!(
                     action,
                     ComposerAction::Interrupt | ComposerAction::ForwardKey(ForwardedKey::Esc)
-                );
+                ) || (kind == horizon_conversation::AgentKind::Grok
+                    && matches!(action, ComposerAction::ForwardKey(ForwardedKey::CtrlC)));
                 let is_interrupt = matches!(action, ComposerAction::Interrupt)
                     || (agent_state == PanelAgentState::Working
                         && matches!(
@@ -423,13 +426,11 @@ impl HorizonApp {
             .and_then(|doc| doc.status.as_ref())
             .filter(|status| status.is_active_work())
             .map(|status| status.text.as_str());
-        let allowed = self
-            .panel_render_caches
-            .conversation_composers
-            .entry(panel_id)
-            .or_default()
-            .stop_guard
-            .try_begin_stop(agent_state, active_status_text, now);
+        let allowed = self.board.panel_mut(panel_id).is_some_and(|panel| {
+            panel
+                .stop_guard_mut()
+                .try_begin_stop(agent_state, active_status_text, now)
+        });
         if allowed && agent_state == PanelAgentState::Working {
             ctx.request_repaint_after(STOP_POST_COOLDOWN);
         }
@@ -491,15 +492,17 @@ impl HorizonApp {
                 .and_then(|doc| doc.status.as_ref())
                 .filter(|status| status.is_active_work())
                 .map(|status| status.text.as_str());
-            let effective = self
-                .panel_render_caches
-                .conversation_composers
-                .get_mut(&panel_id)
-                .map_or(raw_state, |composer| {
-                    composer
-                        .stop_guard
-                        .observe(raw_state, panel.agent_status(), active_status_text, now)
-                });
+            let effective = transition_stop_guard(
+                panel.stop_guard(),
+                StopGuardEvent::Observe {
+                    raw_state,
+                    panel_status: panel.agent_status(),
+                    active_status_text,
+                    now,
+                },
+            )
+            .effective_state
+            .unwrap_or(raw_state);
             Some(effective)
         });
         for (panel_id, outcome) in outcomes {
@@ -559,8 +562,8 @@ impl HorizonApp {
                         .entry(panel_id)
                         .or_default();
                     composer.recover_stopped_prompt(restored_text, restored_draft);
-                    composer.stop_guard.note_prompt_restored(now);
                     if let Some(panel) = self.board.panel_mut(panel_id) {
+                        panel.stop_guard_mut().note_prompt_restored(now);
                         panel.write_input(&clear_bytes);
                     }
                     ctx.request_repaint();

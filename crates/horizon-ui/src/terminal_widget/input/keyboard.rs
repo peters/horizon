@@ -2,13 +2,43 @@ use std::collections::VecDeque;
 
 use alacritty_terminal::term::TermMode;
 use egui::Key;
-use horizon_core::{Panel, PanelKind, ShortcutBinding, ShortcutKey, ShortcutModifiers, SshConnectionStatus};
+use horizon_core::{
+    Panel, PanelKind, PostStopInput, ShortcutBinding, ShortcutKey, ShortcutModifiers, SshConnectionStatus,
+};
 
 use super::super::ime::{prepare_terminal_keyboard_events, store_terminal_ime_enabled, terminal_ime_enabled};
 use super::super::{PendingTerminalPathPaste, TerminalKeyboardContext};
 use crate::app::shortcuts::shortcut_event_matches;
 use crate::input::{self, TerminalInputEvent};
 use crate::primary_selection::PrimarySelection;
+
+#[cfg(test)]
+const TEST_STOP_GUARD_CLOCK_KEY: &str = "horizon_test_stop_guard_now";
+
+/// Current monotonic clock for [`horizon_core::StopEpisodeGuard`] checks.
+/// In production this is `Instant::now()`; tests can inject a deterministic
+/// clock via [`set_test_stop_guard_now`].
+#[must_use]
+pub(crate) fn stop_guard_now(ctx: &egui::Context) -> std::time::Instant {
+    #[cfg(test)]
+    {
+        if let Some(Some(now)) =
+            ctx.data(|data| data.get_temp::<Option<std::time::Instant>>(egui::Id::unique(TEST_STOP_GUARD_CLOCK_KEY)))
+        {
+            return now;
+        }
+    }
+    let _ = ctx;
+    std::time::Instant::now()
+}
+
+/// Inject or clear a deterministic clock for [`stop_guard_now`] in UI tests.
+#[cfg(test)]
+pub(crate) fn set_test_stop_guard_now(ctx: &egui::Context, now: Option<std::time::Instant>) {
+    ctx.data_mut(|data| {
+        data.insert_temp(egui::Id::unique(TEST_STOP_GUARD_CLOCK_KEY), now);
+    });
+}
 
 pub(crate) const SSH_RECONNECT_SHORTCUT: ShortcutBinding =
     ShortcutBinding::new(ShortcutModifiers::PRIMARY_SHIFT, ShortcutKey::Letter('R'));
@@ -26,6 +56,11 @@ pub(crate) fn handle_terminal_keyboard_input(
     }
 
     let panel_id = panel.id;
+    let now = stop_guard_now(ui.ctx());
+    let card_or_overlay_open = panel.conversation().has_active_card_or_overlay();
+    let terminal_interrupt_allowed = panel
+        .stop_guard()
+        .allows_input(PostStopInput::for_terminal_interrupt(card_or_overlay_open), now);
     let Some(terminal) = panel.terminal_mut() else {
         return false;
     };
@@ -39,6 +74,7 @@ pub(crate) fn handle_terminal_keyboard_input(
         mode,
         forwarder: KeyboardInputForwarder::default(),
         ime_enabled,
+        terminal_interrupt_allowed,
         keyboard,
     };
 
@@ -77,6 +113,7 @@ struct KeyboardDispatch<'a, 'b> {
     mode: TermMode,
     forwarder: KeyboardInputForwarder,
     ime_enabled: bool,
+    terminal_interrupt_allowed: bool,
     keyboard: &'a mut TerminalKeyboardContext<'b>,
 }
 
@@ -117,8 +154,10 @@ impl KeyboardDispatch<'_, '_> {
             }
             egui::Event::Copy => {
                 if event.is_plain_ctrl_c_copy_command() {
-                    self.terminal.reset_mirror_predictor();
-                    self.write_or_block(&[3]);
+                    if self.terminal_interrupt_allowed {
+                        self.terminal.reset_mirror_predictor();
+                        self.write_or_block(&[3]);
+                    }
                 } else if let Some(text) = take_selection_for_copy(self.terminal) {
                     self.keyboard.primary_selection.copy(&text);
                     self.ui.ctx().copy_text(text);
@@ -155,6 +194,9 @@ impl KeyboardDispatch<'_, '_> {
                             self.keyboard.input_blocked_triggered,
                         );
                     }
+                } else if is_plain_escape_or_ctrl_c(*key, *modifiers) && !self.terminal_interrupt_allowed {
+                    // Swallowed by StopEpisodeGuard during post-Stop cooldown
+                    // (press, repeat, and release, including Kitty sequences).
                 } else {
                     let emission = self.forwarder.on_key(event, self.mode);
                     self.record_predicted_key(*key, *pressed, *modifiers, &emission.bytes);
@@ -245,6 +287,17 @@ impl KeyboardDispatch<'_, '_> {
             self.keyboard.input_blocked_triggered,
         );
     }
+}
+
+fn is_plain_escape_or_ctrl_c(key: Key, modifiers: egui::Modifiers) -> bool {
+    let plain_escape = key == Key::Escape
+        && !modifiers.ctrl
+        && !modifiers.alt
+        && !modifiers.command
+        && !modifiers.mac_cmd
+        && !modifiers.shift;
+    let plain_ctrl_c = key == Key::C && modifiers.ctrl && !modifiers.alt && !modifiers.shift && !modifiers.mac_cmd;
+    plain_escape || plain_ctrl_c
 }
 
 fn record_predicted_bytes(terminal: &horizon_core::Terminal, bytes: &[u8], now: std::time::Instant) {

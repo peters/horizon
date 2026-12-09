@@ -352,3 +352,22 @@ fn char_to_byte_index(text: &str, char_idx: usize) -> usize {
         .nth(char_idx)
         .map_or(text.len(), |(byte_idx, _)| byte_idx)
 }
+
+pub(super) fn pointer_in_rect(ui: &egui::Ui, rect: Option<egui::Rect>) -> bool {
+    let Some(rect) = rect else {
+        return false;
+    };
+    let from_global = ui.ctx().layer_transform_from_global(ui.layer_id());
+    ui.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(
+                event,
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    ..
+                } if rect.contains(from_global.map_or(*pos, |transform| transform * *pos))
+            )
+        })
+    })
+}

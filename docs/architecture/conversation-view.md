@@ -327,11 +327,18 @@ The conversation view has a text field below the conversation.
   markers, and `AgentStatus::Idle` do not set the working state. While the
   agent works and the field is empty, the red **Stop** button (`Stop (Esc)`)
   replaces **Send**. While the agent works and a draft exists, the red **Stop**
-  button and a disabled **Send** button stay visible side by side. **Stop**
-  sends the interrupt key of the agent (`\x1b`, or `\x03` for Grok) at most
-  once per working episode (`StopEpisodeGuard`) and keeps any draft; if the
-  panel stays quiet (`AgentStatus::Idle`) with unchanged active status for 2 s
-  after Stop, the composer falls back to **Send**.
+  button and a disabled **Send** button stay visible side by side. Clicking
+  **Stop** keeps keyboard focus where it was (the composer stays focused if it
+  held focus). **Stop** sends the interrupt key of the agent (`\x1b`, or `\x03`
+  for Grok) at most once per working episode through one per-panel
+  `StopEpisodeGuard` owned by `ConversationSource` in `horizon-core` and keeps
+  any draft. For `STOP_POST_COOLDOWN` (600 ms) after Stop is sent, trailing
+  `Esc` and `Ctrl+C` are swallowed across both the composer and the panel
+  terminal keyboard handler (in Conversation view and in Terminal view, without
+  blocking other keys in Terminal view), while `Esc` on an open permission
+  card, question card, or agent overlay still works immediately. If the panel
+  stays quiet (`AgentStatus::Idle`) with unchanged active status for 2 s after
+  Stop, the composer falls back to **Send**.
 - When the field is empty, `Esc`, `Shift+Tab` and `Ctrl+C` go to the agent.
   When the field holds text, `Shift+Tab` and `Ctrl+C` stay local. While the
   agent works with text in the field, plain `Esc` interrupts the agent

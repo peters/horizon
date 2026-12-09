@@ -528,6 +528,8 @@ pub(super) struct ActionRowProps<'a> {
 pub(super) struct ActionRowResult {
     pub(super) attach_clicked: bool,
     pub(super) send_clicked: bool,
+    pub(super) stop_clicked: bool,
+    pub(super) stop_pressed: bool,
     pub(super) model_clicked: bool,
     pub(super) stop_visible: bool,
     pub(super) primary_button_rect: Option<Rect>,
@@ -545,6 +547,8 @@ pub(super) fn show_action_row(
     let row_width = ui.available_width();
     let mut attach_clicked = false;
     let mut send_clicked = false;
+    let mut stop_clicked = false;
+    let mut stop_pressed = false;
     let mut model_clicked = false;
     let mut stop_visible = false;
     let mut primary_button_rect = None;
@@ -606,9 +610,11 @@ pub(super) fn show_action_row(
                         send_clicked = true;
                     }
                 }
-                let (clicked, rect) = paint_stop_button(ui, props.enabled);
+                let (clicked, pressed, rect) = paint_stop_button(ui, props.enabled);
                 primary_button_rect = Some(rect);
+                stop_pressed = pressed;
                 if clicked {
+                    stop_clicked = true;
                     actions.push(ComposerAction::Interrupt);
                 }
             } else {
@@ -623,6 +629,8 @@ pub(super) fn show_action_row(
     ActionRowResult {
         attach_clicked,
         send_clicked,
+        stop_clicked,
+        stop_pressed,
         model_clicked,
         stop_visible,
         primary_button_rect,
@@ -758,7 +766,7 @@ fn paint_send_button(ui: &mut Ui, enabled: bool, can_submit: bool, agent_working
     (clicked, rect)
 }
 
-fn paint_stop_button(ui: &mut Ui, enabled: bool) -> (bool, Rect) {
+fn paint_stop_button(ui: &mut Ui, enabled: bool) -> (bool, bool, Rect) {
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(SEND_WIDTH, CTRL_SIZE), sense);
     if ui.is_rect_visible(rect) {
@@ -785,13 +793,14 @@ fn paint_stop_button(ui: &mut Ui, enabled: bool) -> (bool, Rect) {
         }
     }
     let clicked = enabled && response.clicked();
+    let pressed = enabled && (response.is_pointer_button_down_on() || clicked);
     let response = if enabled {
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     } else {
         response
     };
     response.on_hover_text("Stop (Esc)");
-    (clicked, rect)
+    (clicked, pressed, rect)
 }
 
 fn paint_plus_icon(painter: &egui::Painter, center: Pos2, half: f32, color: Color32) {

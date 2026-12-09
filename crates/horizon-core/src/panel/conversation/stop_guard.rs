@@ -45,17 +45,224 @@ pub const STOP_FALLBACK_RELEASE_AFTER: Duration = Duration::from_secs(2);
 /// Stop.
 pub const STOP_POST_COOLDOWN: Duration = Duration::from_millis(600);
 
-/// Composer input checked against [`StopEpisodeGuard`] after a Stop interrupt.
+/// Input checked against [`StopEpisodeGuard`] after a Stop interrupt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PostStopInput {
-    /// Clicking Stop or pressing `Esc` while the agent is `Working`.
+    /// Clicking Stop or pressing `Esc` / `Ctrl+C` in the composer while the
+    /// agent is `Working`.
     StopOrEscWhileWorking,
-    /// Pressing `Esc` while the agent is not `Working` (for example idle+empty).
-    EscWhileNotWorking,
+    /// Pressing `Esc` / `Ctrl+C` in the composer while the agent is idle (no
+    /// permission card, question card, or agent overlay open).
+    EscWhileIdle,
+    /// Pressing `Esc` (or clicking Skip / Cancel) while a permission card,
+    /// question card, or agent overlay is open. This is a deliberate different
+    /// command and is always allowed immediately.
+    CardOrOverlayEsc,
+    /// Pressing plain `Esc` or plain `Ctrl+C` in the panel's terminal keyboard
+    /// handler (either in Conversation view when the composer does not hold
+    /// focus, or in Terminal view). Blocked during [`STOP_POST_COOLDOWN`] when
+    /// no permission/question/overlay card is open.
+    TerminalEscOrInterrupt,
     /// Clicking the Send button with the pointer.
     SendButtonClick,
     /// Pressing `Enter` to submit the composer draft.
     EnterSubmit,
+}
+
+impl PostStopInput {
+    /// Classify a composer Stop, `Esc`, or `Ctrl+C` action based on the
+    /// panel's effective [`PanelAgentState`].
+    ///
+    /// Permission cards, question cards, and agent overlays map to
+    /// [`Self::CardOrOverlayEsc`] so cancelling an open card works immediately
+    /// even inside [`STOP_POST_COOLDOWN`].
+    #[must_use]
+    pub const fn for_composer_esc(effective_state: PanelAgentState) -> Self {
+        match effective_state {
+            PanelAgentState::Working => Self::StopOrEscWhileWorking,
+            PanelAgentState::PermissionOpen(_) | PanelAgentState::QuestionOpen(_) | PanelAgentState::OverlayOpen => {
+                Self::CardOrOverlayEsc
+            }
+            PanelAgentState::WaitingForInput | PanelAgentState::Exited | PanelAgentState::AlternateScreen => {
+                Self::EscWhileIdle
+            }
+        }
+    }
+
+    /// Classify a terminal keyboard handler plain `Esc` or `Ctrl+C` event
+    /// based on whether a permission card, question card, or agent overlay is
+    /// currently open on this panel.
+    #[must_use]
+    pub const fn for_terminal_interrupt(card_or_overlay_open: bool) -> Self {
+        if card_or_overlay_open {
+            Self::CardOrOverlayEsc
+        } else {
+            Self::TerminalEscOrInterrupt
+        }
+    }
+}
+
+/// Pure input event for [`transition_stop_guard`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopGuardEvent<'a> {
+    /// Observe the panel's raw derived state and live `AgentStatus`.
+    Observe {
+        raw_state: PanelAgentState,
+        panel_status: AgentStatus,
+        active_status_text: Option<&'a str>,
+        now: Instant,
+    },
+    /// Evaluate one [`PostStopInput`] against the guard; when `input` is
+    /// [`PostStopInput::StopOrEscWhileWorking`] and allowed, starts the stop
+    /// episode and [`STOP_POST_COOLDOWN`] window.
+    Input {
+        input: PostStopInput,
+        active_status_text: Option<&'a str>,
+        now: Instant,
+    },
+    /// Record that Stop prompt recovery restored the stopped prompt into the
+    /// composer at `now`.
+    PromptRestored { now: Instant },
+    /// End the post-Stop cooldown window early when the person edits text in
+    /// the composer.
+    UserTextEdit,
+    /// Reset the guard completely (for example on panel restart).
+    Reset,
+}
+
+/// Result of one pure [`transition_stop_guard`] step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StopGuardTransition {
+    /// Next guard state.
+    pub next: StopEpisodeGuard,
+    /// Whether the input was allowed (for [`StopGuardEvent::Input`]; `true`
+    /// for non-input events).
+    pub allow: bool,
+    /// Effective [`PanelAgentState`] produced by [`StopGuardEvent::Observe`],
+    /// if any.
+    pub effective_state: Option<PanelAgentState>,
+    /// `true` when this transition started a new [`STOP_POST_COOLDOWN`]
+    /// window.
+    pub started_stop_cooldown: bool,
+}
+
+/// Pure state-transition function for [`StopEpisodeGuard`].
+#[must_use]
+pub fn transition_stop_guard(state: &StopEpisodeGuard, event: StopGuardEvent<'_>) -> StopGuardTransition {
+    let mut next = state.clone();
+    match event {
+        StopGuardEvent::Observe {
+            raw_state,
+            panel_status,
+            active_status_text,
+            now,
+        } => {
+            if next.cooldown.is_some_and(|cooldown| now >= cooldown.until) {
+                next.cooldown = None;
+            }
+            let effective = observe_stop_phase(&mut next, raw_state, panel_status, active_status_text, now);
+            StopGuardTransition {
+                next,
+                allow: true,
+                effective_state: Some(effective),
+                started_stop_cooldown: false,
+            }
+        }
+        StopGuardEvent::Input {
+            input,
+            active_status_text,
+            now,
+        } => {
+            if next.cooldown.is_some_and(|cooldown| now >= cooldown.until) {
+                next.cooldown = None;
+            }
+            let allow = next.allows_input(input, now);
+            let mut started_stop_cooldown = false;
+            if allow && input == PostStopInput::StopOrEscWhileWorking {
+                next.phase = StopEpisodePhase::StopSent {
+                    sent_at: now,
+                    status_text: active_status_text.map(str::to_owned),
+                };
+                next.cooldown = Some(PostStopCooldown {
+                    until: now + STOP_POST_COOLDOWN,
+                    restored_prompt_in_window: false,
+                });
+                started_stop_cooldown = true;
+            }
+            StopGuardTransition {
+                next,
+                allow,
+                effective_state: None,
+                started_stop_cooldown,
+            }
+        }
+        StopGuardEvent::PromptRestored { now } => {
+            if let Some(cooldown) = next.cooldown.as_mut()
+                && now < cooldown.until
+            {
+                cooldown.restored_prompt_in_window = true;
+            }
+            StopGuardTransition {
+                next,
+                allow: true,
+                effective_state: None,
+                started_stop_cooldown: false,
+            }
+        }
+        StopGuardEvent::UserTextEdit => {
+            next.cooldown = None;
+            StopGuardTransition {
+                next,
+                allow: true,
+                effective_state: None,
+                started_stop_cooldown: false,
+            }
+        }
+        StopGuardEvent::Reset => StopGuardTransition {
+            next: StopEpisodeGuard::new(),
+            allow: true,
+            effective_state: None,
+            started_stop_cooldown: false,
+        },
+    }
+}
+
+fn observe_stop_phase(
+    next: &mut StopEpisodeGuard,
+    raw_state: PanelAgentState,
+    panel_status: AgentStatus,
+    active_status_text: Option<&str>,
+    now: Instant,
+) -> PanelAgentState {
+    if raw_state == PanelAgentState::Working {
+        match &next.phase {
+            StopEpisodePhase::Ready => PanelAgentState::Working,
+            StopEpisodePhase::StopSent { sent_at, status_text } => {
+                if panel_status == AgentStatus::Idle
+                    && status_text.as_deref() == active_status_text
+                    && now.saturating_duration_since(*sent_at) >= STOP_FALLBACK_RELEASE_AFTER
+                {
+                    next.phase = StopEpisodePhase::FallbackReleased {
+                        released_status_text: active_status_text.map(str::to_owned),
+                    };
+                    PanelAgentState::WaitingForInput
+                } else {
+                    PanelAgentState::Working
+                }
+            }
+            StopEpisodePhase::FallbackReleased { released_status_text } => {
+                if panel_status == AgentStatus::Working || released_status_text.as_deref() != active_status_text {
+                    next.phase = StopEpisodePhase::Ready;
+                    PanelAgentState::Working
+                } else {
+                    PanelAgentState::WaitingForInput
+                }
+            }
+        }
+    } else {
+        next.phase = StopEpisodePhase::Ready;
+        raw_state
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,93 +327,61 @@ impl StopEpisodeGuard {
         active_status_text: Option<&str>,
         now: Instant,
     ) -> PanelAgentState {
-        if self.cooldown.is_some_and(|cooldown| now >= cooldown.until) {
-            self.cooldown = None;
-        }
-        if raw_state != PanelAgentState::Working {
-            self.phase = StopEpisodePhase::Ready;
-            return raw_state;
-        }
-        match &self.phase {
-            StopEpisodePhase::Ready => PanelAgentState::Working,
-            StopEpisodePhase::StopSent { sent_at, status_text } => {
-                if panel_status == AgentStatus::Idle
-                    && status_text.as_deref() == active_status_text
-                    && now.saturating_duration_since(*sent_at) >= STOP_FALLBACK_RELEASE_AFTER
-                {
-                    self.phase = StopEpisodePhase::FallbackReleased {
-                        released_status_text: active_status_text.map(str::to_owned),
-                    };
-                    PanelAgentState::WaitingForInput
-                } else {
-                    PanelAgentState::Working
-                }
-            }
-            StopEpisodePhase::FallbackReleased { released_status_text } => {
-                if panel_status == AgentStatus::Working || released_status_text.as_deref() != active_status_text {
-                    self.phase = StopEpisodePhase::Ready;
-                    PanelAgentState::Working
-                } else {
-                    PanelAgentState::WaitingForInput
-                }
-            }
-        }
+        let transition = transition_stop_guard(
+            self,
+            StopGuardEvent::Observe {
+                raw_state,
+                panel_status,
+                active_status_text,
+                now,
+            },
+        );
+        *self = transition.next;
+        transition.effective_state.unwrap_or(raw_state)
     }
 
-    /// Attempt to start a Stop interrupt or forward `Esc` in `effective_state`.
+    /// Attempt to start a Stop interrupt or forward `Esc` / `Ctrl+C` in
+    /// `effective_state`.
     ///
     /// Returns `true` if the byte should be written, or `false` if:
     /// - the [`STOP_POST_COOLDOWN`] window after a recent Stop is still active
-    ///   (swallowing further `Esc` and Stop even if the agent already went idle), or
+    ///   (swallowing further `Esc` and Stop even if the agent already went
+    ///   idle), unless a permission card, question card, or agent overlay is
+    ///   open ([`PostStopInput::CardOrOverlayEsc`] is always allowed
+    ///   immediately), or
     /// - Stop was already sent in the current `Working` episode.
-    ///
-    /// Outside the cooldown window, non-`Working` states (such as idle `Esc`,
-    /// or cancelling a permission prompt, question card, or overlay) return
-    /// `true`.
     pub fn try_begin_stop(
         &mut self,
         effective_state: PanelAgentState,
         active_status_text: Option<&str>,
         now: Instant,
     ) -> bool {
-        if self.cooldown_at(now).is_some() {
-            return false;
-        }
-        self.cooldown = None;
-        if effective_state != PanelAgentState::Working {
-            return true;
-        }
-        match self.phase {
-            StopEpisodePhase::Ready => {
-                self.phase = StopEpisodePhase::StopSent {
-                    sent_at: now,
-                    status_text: active_status_text.map(str::to_owned),
-                };
-                self.cooldown = Some(PostStopCooldown {
-                    until: now + STOP_POST_COOLDOWN,
-                    restored_prompt_in_window: false,
-                });
-                true
-            }
-            StopEpisodePhase::StopSent { .. } | StopEpisodePhase::FallbackReleased { .. } => false,
-        }
+        let input = PostStopInput::for_composer_esc(effective_state);
+        let transition = transition_stop_guard(
+            self,
+            StopGuardEvent::Input {
+                input,
+                active_status_text,
+                now,
+            },
+        );
+        *self = transition.next;
+        transition.allow
     }
 
     /// Record that Stop prompt recovery restored the stopped prompt into the
     /// composer at `now`. If the post-Stop cooldown window is active, `Enter`
     /// submits are blocked until the window ends (or the person edits text).
     pub fn note_prompt_restored(&mut self, now: Instant) {
-        if let Some(cooldown) = self.cooldown.as_mut()
-            && now < cooldown.until
-        {
-            cooldown.restored_prompt_in_window = true;
-        }
+        let transition = transition_stop_guard(self, StopGuardEvent::PromptRestored { now });
+        *self = transition.next;
     }
 
     /// End the post-Stop cooldown window early when the person edits text in
     /// the composer.
     pub fn note_user_text_edit(&mut self) {
-        self.cooldown = None;
+        let transition = transition_stop_guard(self, StopGuardEvent::UserTextEdit);
+        *self = transition.next;
     }
 
     /// Pure decision function for every [`PostStopInput`] at `now`.
@@ -217,7 +392,10 @@ impl StopEpisodeGuard {
             PostStopInput::StopOrEscWhileWorking => {
                 active_cooldown.is_none() && matches!(self.phase, StopEpisodePhase::Ready)
             }
-            PostStopInput::EscWhileNotWorking | PostStopInput::SendButtonClick => active_cooldown.is_none(),
+            PostStopInput::CardOrOverlayEsc => true,
+            PostStopInput::EscWhileIdle | PostStopInput::TerminalEscOrInterrupt | PostStopInput::SendButtonClick => {
+                active_cooldown.is_none()
+            }
             PostStopInput::EnterSubmit => active_cooldown.is_none_or(|cooldown| !cooldown.restored_prompt_in_window),
         }
     }
@@ -282,7 +460,10 @@ mod tests {
     use crate::agents::AgentStatus;
     use crate::panel::conversation::composer::PanelAgentState;
 
-    use super::{PostStopInput, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, StopEpisodeGuard};
+    use super::{
+        PostStopInput, STOP_FALLBACK_RELEASE_AFTER, STOP_POST_COOLDOWN, StopEpisodeGuard, StopGuardEvent,
+        transition_stop_guard,
+    };
 
     #[test]
     fn stop_is_idempotent_per_working_episode_regardless_of_delay() {
@@ -397,82 +578,399 @@ mod tests {
         ));
     }
 
+    fn assert_decision_row(guard: &StopEpisodeGuard, now: Instant, expected: [bool; 6], label: &str) {
+        let inputs = [
+            PostStopInput::StopOrEscWhileWorking,
+            PostStopInput::EscWhileIdle,
+            PostStopInput::CardOrOverlayEsc,
+            PostStopInput::TerminalEscOrInterrupt,
+            PostStopInput::SendButtonClick,
+            PostStopInput::EnterSubmit,
+        ];
+        for (input, allow) in inputs.into_iter().zip(expected) {
+            assert_eq!(
+                guard.allows_input(input, now),
+                allow,
+                "{label}: unexpected decision for {input:?}"
+            );
+        }
+    }
+
     #[test]
     fn post_stop_cooldown_decision_table_covers_every_cell() {
         let t0 = Instant::now();
         let inside = t0 + Duration::from_millis(200);
         let after = t0 + STOP_POST_COOLDOWN;
 
-        // 1. Fresh Ready (no cooldown): all inputs allowed.
+        // 1. Fresh Ready (no cooldown): all six inputs allowed; only StopOrEscWhileWorking starts cooldown.
         let fresh = StopEpisodeGuard::new();
+        assert_decision_row(&fresh, t0, [true; 6], "fresh Ready");
         for input in [
             PostStopInput::StopOrEscWhileWorking,
-            PostStopInput::EscWhileNotWorking,
+            PostStopInput::EscWhileIdle,
+            PostStopInput::CardOrOverlayEsc,
+            PostStopInput::TerminalEscOrInterrupt,
             PostStopInput::SendButtonClick,
             PostStopInput::EnterSubmit,
         ] {
-            assert!(fresh.allows_input(input, t0), "fresh Ready must allow {input:?}");
+            let tr = transition_stop_guard(
+                &fresh,
+                StopGuardEvent::Input {
+                    input,
+                    active_status_text: Some("Working…"),
+                    now: t0,
+                },
+            );
+            assert!(tr.allow);
+            assert_eq!(tr.started_stop_cooldown, input == PostStopInput::StopOrEscWhileWorking);
         }
 
-        // 2. StopSent inside cooldown, prompt NOT restored: Stop/Esc/Send blocked, Enter allowed.
-        let mut working_no_restore = StopEpisodeGuard::new();
-        assert!(working_no_restore.try_begin_stop(PanelAgentState::Working, Some("Working…"), t0));
-        assert!(!working_no_restore.allows_input(PostStopInput::StopOrEscWhileWorking, inside));
-        assert!(!working_no_restore.allows_input(PostStopInput::EscWhileNotWorking, inside));
-        assert!(!working_no_restore.allows_input(PostStopInput::SendButtonClick, inside));
-        assert!(working_no_restore.allows_input(PostStopInput::EnterSubmit, inside));
+        // 2. StopSent inside cooldown, prompt NOT restored.
+        let working_no_restore = transition_stop_guard(
+            &fresh,
+            StopGuardEvent::Input {
+                input: PostStopInput::StopOrEscWhileWorking,
+                active_status_text: Some("Working…"),
+                now: t0,
+            },
+        )
+        .next;
+        assert_decision_row(
+            &working_no_restore,
+            inside,
+            [false, false, true, false, false, true],
+            "StopSent inside cooldown without restore",
+        );
 
-        // 3. StopSent inside cooldown, prompt restored: all four inputs blocked.
-        let mut working_restored = working_no_restore.clone();
-        working_restored.note_prompt_restored(t0 + Duration::from_millis(136));
-        assert!(!working_restored.allows_input(PostStopInput::StopOrEscWhileWorking, inside));
-        assert!(!working_restored.allows_input(PostStopInput::EscWhileNotWorking, inside));
-        assert!(!working_restored.allows_input(PostStopInput::SendButtonClick, inside));
-        assert!(!working_restored.allows_input(PostStopInput::EnterSubmit, inside));
+        // 3. StopSent inside cooldown, prompt restored.
+        let working_restored = transition_stop_guard(
+            &working_no_restore,
+            StopGuardEvent::PromptRestored {
+                now: t0 + Duration::from_millis(136),
+            },
+        )
+        .next;
+        assert_decision_row(
+            &working_restored,
+            inside,
+            [false, false, true, false, false, false],
+            "StopSent inside cooldown with restore",
+        );
 
-        // 4. Went Idle (Ready) inside cooldown, prompt NOT restored: Stop/Esc/Send still blocked, Enter allowed.
-        let mut idle_no_restore = working_no_restore.clone();
+        // 4. Went Idle (Ready) inside cooldown, prompt NOT restored.
+        let idle_tr = transition_stop_guard(
+            &working_no_restore,
+            StopGuardEvent::Observe {
+                raw_state: PanelAgentState::WaitingForInput,
+                panel_status: AgentStatus::Idle,
+                active_status_text: None,
+                now: t0 + Duration::from_millis(130),
+            },
+        );
+        assert_eq!(idle_tr.effective_state, Some(PanelAgentState::WaitingForInput));
+        let idle_no_restore = idle_tr.next;
+        assert_decision_row(
+            &idle_no_restore,
+            inside,
+            [false, false, true, false, false, true],
+            "Idle inside cooldown without restore",
+        );
+
+        // 5. Went Idle (Ready) inside cooldown, prompt restored.
+        let idle_restored = transition_stop_guard(
+            &idle_no_restore,
+            StopGuardEvent::PromptRestored {
+                now: t0 + Duration::from_millis(136),
+            },
+        )
+        .next;
+        assert_decision_row(
+            &idle_restored,
+            inside,
+            [false, false, true, false, false, false],
+            "Idle inside cooldown with restore",
+        );
+
+        assert_post_cooldown_and_edit_rows(&working_no_restore, &idle_restored, t0, inside, after);
+        assert_input_classification_rules();
+    }
+
+    fn assert_post_cooldown_and_edit_rows(
+        working_no_restore: &StopEpisodeGuard,
+        idle_restored: &StopEpisodeGuard,
+        t0: Instant,
+        inside: Instant,
+        after: Instant,
+    ) {
+        // 6. StopSent after cooldown: Stop still blocked by episode, all other inputs allowed.
+        assert_decision_row(
+            working_no_restore,
+            after,
+            [false, true, true, true, true, true],
+            "StopSent after cooldown",
+        );
+
+        // 7. FallbackReleased after cooldown: Stop still blocked by episode, all other inputs allowed.
+        let t_fallback = t0 + STOP_FALLBACK_RELEASE_AFTER;
+        let fallback_tr = transition_stop_guard(
+            working_no_restore,
+            StopGuardEvent::Observe {
+                raw_state: PanelAgentState::Working,
+                panel_status: AgentStatus::Idle,
+                active_status_text: Some("Working…"),
+                now: t_fallback,
+            },
+        );
+        assert_eq!(fallback_tr.effective_state, Some(PanelAgentState::WaitingForInput));
+        assert_decision_row(
+            &fallback_tr.next,
+            t_fallback,
+            [false, true, true, true, true, true],
+            "FallbackReleased after cooldown",
+        );
+
+        // 8. Went Idle (Ready) after cooldown and 9. User text edit inside cooldown.
+        assert_decision_row(idle_restored, after, [true; 6], "Idle after cooldown");
+        let edited = transition_stop_guard(idle_restored, StopGuardEvent::UserTextEdit).next;
+        assert_decision_row(&edited, inside, [true; 6], "After user text edit");
+        assert_eq!(edited.next_wake(AgentStatus::Idle), None);
+    }
+
+    fn assert_input_classification_rules() {
         assert_eq!(
-            idle_no_restore.observe(
+            PostStopInput::for_composer_esc(PanelAgentState::Working),
+            PostStopInput::StopOrEscWhileWorking
+        );
+        assert_eq!(
+            PostStopInput::for_composer_esc(PanelAgentState::WaitingForInput),
+            PostStopInput::EscWhileIdle
+        );
+        assert_eq!(
+            PostStopInput::for_composer_esc(PanelAgentState::OverlayOpen),
+            PostStopInput::CardOrOverlayEsc
+        );
+        assert_eq!(
+            PostStopInput::for_composer_esc(PanelAgentState::PermissionOpen(
+                horizon_conversation::PermissionPromptForm::Unknown
+            )),
+            PostStopInput::CardOrOverlayEsc
+        );
+        assert_eq!(
+            PostStopInput::for_composer_esc(PanelAgentState::QuestionOpen(
+                horizon_conversation::QuestionCardForm::Fallback
+            )),
+            PostStopInput::CardOrOverlayEsc
+        );
+        assert_eq!(
+            PostStopInput::for_terminal_interrupt(true),
+            PostStopInput::CardOrOverlayEsc
+        );
+        assert_eq!(
+            PostStopInput::for_terminal_interrupt(false),
+            PostStopInput::TerminalEscOrInterrupt
+        );
+    }
+
+    #[test]
+    fn card_or_overlay_esc_works_immediately_inside_post_stop_cooldown() {
+        let mut guard = StopEpisodeGuard::new();
+        let t0 = Instant::now();
+        assert!(guard.try_begin_stop(PanelAgentState::Working, Some("Working…"), t0));
+
+        // A permission card, question card, or overlay opens 150 ms after Stop:
+        // Esc on that card is a deliberate different command and works at once.
+        let t_card = t0 + Duration::from_millis(150);
+        for card_state in [
+            PanelAgentState::PermissionOpen(horizon_conversation::PermissionPromptForm::Unknown),
+            PanelAgentState::QuestionOpen(horizon_conversation::QuestionCardForm::Fallback),
+            PanelAgentState::OverlayOpen,
+        ] {
+            assert!(
+                guard.try_begin_stop(card_state, None, t_card),
+                "Esc must work immediately on {card_state:?} even inside post-Stop cooldown"
+            );
+        }
+        // Terminal keyboard handler also allows Esc when a card/overlay is open,
+        // while still blocking non-card terminal Esc in the same window.
+        assert!(guard.allows_input(PostStopInput::for_terminal_interrupt(true), t_card));
+        assert!(!guard.allows_input(PostStopInput::for_terminal_interrupt(false), t_card));
+    }
+
+    #[test]
+    fn recorded_burst_a_stop_clicks_then_unfocused_terminal_esc_blocked_on_claude_and_codex() {
+        // Exact timestamps from Run 3 claude-10-A-rep1.in.jsonl:
+        // +0 ms (1796841485.0739): Stop click 1 (0x1b, composer focused)
+        // +26.5 ms: FocusOut / +48.5 ms: FocusIn (focus moved to terminal)
+        // +210.9 ms: Stop click 2
+        // +391.4 ms: Stop click 3
+        // +516.8 ms (1796841485.5907): Esc #1 via terminal handler (unfocused composer)
+        // +595.2 ms (1796841485.6691): Esc #2 via terminal handler (unfocused composer)
+        let mut claude = StopEpisodeGuard::new();
+        let t0 = Instant::now();
+        assert!(claude.try_begin_stop(PanelAgentState::Working, Some("Working…"), t0));
+        assert!(!claude.try_begin_stop(
+            PanelAgentState::Working,
+            Some("Working…"),
+            t0 + Duration::from_micros(210_900),
+        ));
+        assert!(!claude.try_begin_stop(
+            PanelAgentState::Working,
+            Some("Working…"),
+            t0 + Duration::from_micros(391_400),
+        ));
+        // Even if Claude already returned to idle and focus moved to the terminal
+        // handler, both trailing Esc events inside 600 ms are blocked.
+        assert_eq!(
+            claude.observe(
                 PanelAgentState::WaitingForInput,
                 AgentStatus::Idle,
                 None,
-                t0 + Duration::from_millis(130),
+                t0 + Duration::from_millis(450),
             ),
             PanelAgentState::WaitingForInput
         );
-        assert!(!idle_no_restore.allows_input(PostStopInput::StopOrEscWhileWorking, inside));
-        assert!(!idle_no_restore.allows_input(PostStopInput::EscWhileNotWorking, inside));
-        assert!(!idle_no_restore.allows_input(PostStopInput::SendButtonClick, inside));
-        assert!(idle_no_restore.allows_input(PostStopInput::EnterSubmit, inside));
+        assert!(!claude.allows_input(
+            PostStopInput::for_terminal_interrupt(false),
+            t0 + Duration::from_micros(516_800),
+        ));
+        assert!(!claude.allows_input(
+            PostStopInput::for_terminal_interrupt(false),
+            t0 + Duration::from_micros(595_200),
+        ));
 
-        // 5. Went Idle (Ready) inside cooldown, prompt restored: all four inputs blocked.
-        let mut idle_restored = idle_no_restore.clone();
-        idle_restored.note_prompt_restored(t0 + Duration::from_millis(136));
-        assert!(!idle_restored.allows_input(PostStopInput::StopOrEscWhileWorking, inside));
-        assert!(!idle_restored.allows_input(PostStopInput::EscWhileNotWorking, inside));
-        assert!(!idle_restored.allows_input(PostStopInput::SendButtonClick, inside));
-        assert!(!idle_restored.allows_input(PostStopInput::EnterSubmit, inside));
+        // Exact timestamps from Run 3 codex-10-A-rep1.in.jsonl:
+        // +0 ms (1796842291.0888): Stop click 1 (0x1b, composer focused)
+        // +191.4 ms: Stop click 2
+        // +388.0 ms: Stop click 3
+        // +514.2 ms (1796842291.6030): Esc #1 press + +537.5 ms release (terminal handler)
+        // +594.8 ms (1796842291.6836): Esc #2 press + release (terminal handler)
+        let mut codex = StopEpisodeGuard::new();
+        assert!(codex.try_begin_stop(PanelAgentState::Working, Some("Working (4s • esc to interrupt)"), t0));
+        assert!(!codex.try_begin_stop(
+            PanelAgentState::Working,
+            Some("Working (4s • esc to interrupt)"),
+            t0 + Duration::from_micros(191_400),
+        ));
+        assert!(!codex.try_begin_stop(
+            PanelAgentState::Working,
+            Some("Working (4s • esc to interrupt)"),
+            t0 + Duration::from_millis(388),
+        ));
+        assert_eq!(
+            codex.observe(
+                PanelAgentState::WaitingForInput,
+                AgentStatus::Idle,
+                None,
+                t0 + Duration::from_millis(450),
+            ),
+            PanelAgentState::WaitingForInput
+        );
+        assert!(!codex.allows_input(
+            PostStopInput::for_terminal_interrupt(false),
+            t0 + Duration::from_micros(514_200),
+        ));
+        assert!(!codex.allows_input(
+            PostStopInput::for_terminal_interrupt(false),
+            t0 + Duration::from_micros(537_500),
+        ));
+        assert!(!codex.allows_input(
+            PostStopInput::for_terminal_interrupt(false),
+            t0 + Duration::from_micros(594_800),
+        ));
+    }
 
-        // 6. StopSent after cooldown: Stop still blocked by episode, idle Esc/Send/Enter allowed.
-        assert!(!working_no_restore.allows_input(PostStopInput::StopOrEscWhileWorking, after));
-        assert!(working_no_restore.allows_input(PostStopInput::EscWhileNotWorking, after));
-        assert!(working_no_restore.allows_input(PostStopInput::SendButtonClick, after));
-        assert!(working_no_restore.allows_input(PostStopInput::EnterSubmit, after));
+    #[test]
+    fn recorded_burst_b_early_stop_restore_switched_send_and_unfocused_esc_blocked() {
+        // Exact timestamps from Run 3 claude-10-B-rep1.in.jsonl:
+        // +0 ms (1796841518.2308): Stop click 1 (0x1b, early stop)
+        // +254.4 ms: Click 2 on switched Send button
+        // +265.4 ms: prompt restored into composer & terminal cleared
+        // +430.8 ms: Click 3 on switched Send button
+        // +559.6 ms: Esc #1 via terminal handler (unfocused composer)
+        let mut claude = StopEpisodeGuard::new();
+        let t0 = Instant::now();
+        assert!(claude.try_begin_stop(PanelAgentState::Working, Some("Working…"), t0));
+        assert_eq!(
+            claude.observe(
+                PanelAgentState::WaitingForInput,
+                AgentStatus::Idle,
+                None,
+                t0 + Duration::from_millis(150),
+            ),
+            PanelAgentState::WaitingForInput
+        );
+        assert!(!claude.allows_input(PostStopInput::SendButtonClick, t0 + Duration::from_micros(254_400)));
+        claude.note_prompt_restored(t0 + Duration::from_micros(265_400));
+        assert!(!claude.allows_input(PostStopInput::SendButtonClick, t0 + Duration::from_micros(430_800)));
+        assert!(!claude.allows_input(PostStopInput::EnterSubmit, t0 + Duration::from_micros(430_800)));
+        assert!(!claude.allows_input(
+            PostStopInput::for_terminal_interrupt(false),
+            t0 + Duration::from_micros(559_600),
+        ));
 
-        // 7. Went Idle (Ready) after cooldown: all four inputs allowed again.
-        assert!(idle_restored.allows_input(PostStopInput::StopOrEscWhileWorking, after));
-        assert!(idle_restored.allows_input(PostStopInput::EscWhileNotWorking, after));
-        assert!(idle_restored.allows_input(PostStopInput::SendButtonClick, after));
-        assert!(idle_restored.allows_input(PostStopInput::EnterSubmit, after));
+        // Exact timestamps from Run 3 codex-10-B-rep1.in.jsonl:
+        // +0 ms (1796842326.3296): Stop click 1 (0x1b)
+        // +173.7 ms: Click 2 on switched Send button
+        // +372.5 ms: Esc #1 press (+401.0 ms release) via terminal handler
+        // +514.3 ms: Esc #2 press (+538.0 ms release) via terminal handler
+        let mut codex = StopEpisodeGuard::new();
+        assert!(codex.try_begin_stop(PanelAgentState::Working, Some("Working (1s • esc to interrupt)"), t0));
+        assert_eq!(
+            codex.observe(
+                PanelAgentState::WaitingForInput,
+                AgentStatus::Idle,
+                None,
+                t0 + Duration::from_millis(150),
+            ),
+            PanelAgentState::WaitingForInput
+        );
+        assert!(!codex.allows_input(PostStopInput::SendButtonClick, t0 + Duration::from_micros(173_700)));
+        assert!(!codex.allows_input(
+            PostStopInput::for_terminal_interrupt(false),
+            t0 + Duration::from_micros(372_500),
+        ));
+        assert!(!codex.allows_input(
+            PostStopInput::for_terminal_interrupt(false),
+            t0 + Duration::from_millis(401),
+        ));
+        assert!(!codex.allows_input(
+            PostStopInput::for_terminal_interrupt(false),
+            t0 + Duration::from_micros(514_300),
+        ));
+        assert!(!codex.allows_input(
+            PostStopInput::for_terminal_interrupt(false),
+            t0 + Duration::from_millis(538),
+        ));
+    }
 
-        // 8. User text edit inside cooldown ends the window early for all inputs.
-        idle_restored.note_user_text_edit();
-        assert!(idle_restored.allows_input(PostStopInput::StopOrEscWhileWorking, inside));
-        assert!(idle_restored.allows_input(PostStopInput::EscWhileNotWorking, inside));
-        assert!(idle_restored.allows_input(PostStopInput::SendButtonClick, inside));
-        assert!(idle_restored.allows_input(PostStopInput::EnterSubmit, inside));
-        assert_eq!(idle_restored.next_wake(AgentStatus::Idle), None);
+    #[test]
+    fn recorded_burst_c_composer_focused_5x_esc_burst_sends_single_interrupt() {
+        // Exact timestamps from Run 3 claude-10-C-rep1.in.jsonl and codex-10-C-rep1.in.jsonl:
+        // 5x Esc 80 ms apart (+0, +80, +160, +240, +320 ms) while composer keeps focus;
+        // Claude restores prompt at +243.6 ms (1796841546.6678 - 1796841546.4242).
+        let mut guard = StopEpisodeGuard::new();
+        let t0 = Instant::now();
+        assert!(guard.try_begin_stop(PanelAgentState::Working, Some("Working…"), t0));
+        assert!(!guard.try_begin_stop(
+            PanelAgentState::Working,
+            Some("Working…"),
+            t0 + Duration::from_millis(80),
+        ));
+        assert_eq!(
+            guard.observe(
+                PanelAgentState::WaitingForInput,
+                AgentStatus::Idle,
+                None,
+                t0 + Duration::from_millis(150),
+            ),
+            PanelAgentState::WaitingForInput
+        );
+        assert!(!guard.try_begin_stop(PanelAgentState::WaitingForInput, None, t0 + Duration::from_millis(160),));
+        assert!(!guard.try_begin_stop(PanelAgentState::WaitingForInput, None, t0 + Duration::from_millis(240),));
+        guard.note_prompt_restored(t0 + Duration::from_micros(243_600));
+        assert!(!guard.try_begin_stop(PanelAgentState::WaitingForInput, None, t0 + Duration::from_millis(320),));
+        // After 600 ms window ends, composer idle Esc works again.
+        assert!(guard.try_begin_stop(PanelAgentState::WaitingForInput, None, t0 + STOP_POST_COOLDOWN));
     }
 
     #[test]

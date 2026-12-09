@@ -47,7 +47,7 @@ use horizon_conversation::{
     PermissionPrompt, PermissionPromptForm, PermissionPromptKind, PromptHistory, Question, QuestionCardForm,
     model_command_for_agent,
 };
-use horizon_core::{PanelAgentState, StopEpisodeGuard, plan_composer_messages};
+use horizon_core::{PanelAgentState, plan_composer_messages};
 
 use self::drops::validate_dropped_files;
 pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
@@ -56,7 +56,7 @@ use self::recovery::{RecoveryEvent, RecoveryState, transition_recovery};
 
 use crate::theme;
 
-use self::input::{ByteLimitedBuffer, COMPOSER_EVENT_FILTER, take_pasted_images};
+use self::input::{ByteLimitedBuffer, COMPOSER_EVENT_FILTER, pointer_in_rect, take_pasted_images};
 use self::key_dispatch::handle_keyboard_events;
 use self::paint::{
     ActionRowProps, COMPOSER_MARGIN, COMPOSER_RADIUS, FIELD_FONT_SIZE, FIELD_LINE_HEIGHT, MAX_FIELD_HEIGHT,
@@ -96,13 +96,13 @@ pub struct ComposerWidgetState {
     /// Stopped prompt or swapped-out draft held aside by the Stop-recovery
     /// state machine (`recovery.rs`), offered back without losing either draft.
     recovery_stash: RecoveryStash,
-    /// Per-panel episode-scoped idempotent Stop guard and bounded wrong-Working
-    /// fallback to Send.
-    pub stop_guard: StopEpisodeGuard,
     ime_composing: bool,
     wants_initial_focus: bool,
     last_text_edit_id: Option<Id>,
     last_drop_rect: Option<Rect>,
+    last_stop_button_rect: Option<Rect>,
+    #[cfg(test)]
+    last_stop_button_screen_rect: Option<Rect>,
     accepts_input: bool,
     last_caret_activity: Option<f64>,
     slash: SlashPopupState,
@@ -126,11 +126,13 @@ impl ComposerWidgetState {
             last_panel_state: None,
             last_submitted_draft: None,
             recovery_stash: RecoveryStash::Empty,
-            stop_guard: StopEpisodeGuard::new(),
             ime_composing: false,
             wants_initial_focus: true,
             last_text_edit_id: None,
             last_drop_rect: None,
+            last_stop_button_rect: None,
+            #[cfg(test)]
+            last_stop_button_screen_rect: None,
             accepts_input: true,
             last_caret_activity: None,
             slash: SlashPopupState::new(),
@@ -269,6 +271,19 @@ impl ComposerWidgetState {
     #[must_use]
     pub const fn last_drop_rect(&self) -> Option<Rect> {
         self.last_drop_rect
+    }
+
+    /// Last rendered Stop button rectangle in viewport-local egui points when
+    /// the Stop button was visible, or `None` otherwise.
+    #[must_use]
+    pub const fn last_stop_button_rect(&self) -> Option<Rect> {
+        self.last_stop_button_rect
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn last_stop_button_screen_rect(&self) -> Option<Rect> {
+        self.last_stop_button_screen_rect
     }
 
     /// Deliver external file drops resolved by the host's drop router (such as
@@ -416,6 +431,9 @@ pub struct ComposerOutput {
     pub is_scrolling: bool,
     /// Whether the primary action button was rendered as the Stop button (`AgentState::Working`).
     pub stop_button_visible: bool,
+    /// `true` when the person edited the draft text on this frame (typed,
+    /// inserted a newline, stepped history, or clicked the `/` button).
+    pub user_edited_text: bool,
     /// Validation or submit error currently shown in the widget, if any.
     pub submit_error: Option<String>,
     /// Rendered composer drop target rectangle in viewport-local egui points
@@ -488,7 +506,16 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
             messages.card_notice,
             &mut output.actions,
         );
-        show_composer_frame(ui, state, props, text_edit_id, placeholder, enabled, &mut output);
+        show_composer_frame(
+            ui,
+            state,
+            props,
+            text_edit_id,
+            placeholder,
+            enabled,
+            was_focused,
+            &mut output,
+        );
     });
     let composer_rect = vertical_resp.response.rect;
     if !question_open && props.permission_prompt.is_none() && !state.slash.commands().is_empty() {
@@ -565,6 +592,10 @@ fn lock_composer_focus(ui: &Ui, text_edit_id: Id) {
     });
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "composer frame painter takes widget state, props, focus snapshot, and output"
+)]
 fn show_composer_frame(
     ui: &mut Ui,
     state: &mut ComposerWidgetState,
@@ -572,6 +603,7 @@ fn show_composer_frame(
     text_edit_id: Id,
     placeholder: &str,
     enabled: bool,
+    was_focused: bool,
     output: &mut ComposerOutput,
 ) {
     let focused_now = ui.memory(|mem| mem.has_focus(text_edit_id));
@@ -595,10 +627,11 @@ fn show_composer_frame(
             }
         }
 
-        let (field_height, is_scrolling, scroll_offset_y) =
+        let (field_height, is_scrolling, scroll_offset_y, field_changed) =
             show_multiline_field(ui, state, text_edit_id, placeholder, enabled);
         output.field_height = field_height;
         output.is_scrolling = is_scrolling;
+        output.user_edited_text |= field_changed;
         #[cfg(test)]
         {
             output.scroll_offset_y = scroll_offset_y;
@@ -637,8 +670,17 @@ fn show_composer_frame(
         };
         let row_result = show_action_row(ui, &row_props, &mut output.actions, &mut insert_slash);
         output.stop_button_visible = row_result.stop_visible;
+        state.last_stop_button_rect = if row_result.stop_visible {
+            row_result.primary_button_rect
+        } else {
+            None
+        };
         #[cfg(test)]
         {
+            let to_global = ui.ctx().layer_transform_to_global(ui.layer_id());
+            state.last_stop_button_screen_rect = state
+                .last_stop_button_rect
+                .map(|rect| to_global.map_or(rect, |transform| transform * rect));
             output.primary_button_rect = row_result.primary_button_rect;
             output.model_chip_rect = row_result.model_chip_rect;
             output.slash_button_rect = row_result.slash_button_rect;
@@ -657,8 +699,18 @@ fn show_composer_frame(
             &row_props,
             &row_result,
             insert_slash,
-            &mut output.actions,
+            output,
         );
+
+        let keep_focus_on_stop = was_focused
+            && enabled
+            && (row_result.stop_clicked
+                || row_result.stop_pressed
+                || (props.send_click_blocked && pointer_in_rect(ui, row_result.primary_button_rect)));
+        if keep_focus_on_stop {
+            ui.memory_mut(|mem| mem.request_focus(text_edit_id));
+            lock_composer_focus(ui, text_edit_id);
+        }
     });
 }
 
@@ -674,8 +726,9 @@ fn handle_action_row_clicks(
     row_props: &ActionRowProps<'_>,
     row_result: &paint::ActionRowResult,
     insert_slash: bool,
-    actions: &mut Vec<ComposerAction>,
+    output: &mut ComposerOutput,
 ) {
+    let actions = &mut output.actions;
     if row_result.attach_clicked && row_props.enabled {
         if state.draft.attachments.len() < ComposerLimits::MAX_ATTACHMENTS {
             actions.push(ComposerAction::AttachImage(ImageAttachmentData::PickFile));
@@ -700,7 +753,7 @@ fn handle_action_row_clicks(
         actions.push(ComposerAction::OpenModelPicker);
     }
     if insert_slash && row_props.slash_enabled {
-        state.stop_guard.note_user_text_edit();
+        output.user_edited_text = true;
         state.slash.reopen();
         let result = if state.draft.text.is_empty() {
             state.draft.set_text("/")
@@ -795,7 +848,7 @@ fn show_multiline_field(
     text_edit_id: Id,
     placeholder: &str,
     enabled: bool,
-) -> (f32, bool, f32) {
+) -> (f32, bool, f32, bool) {
     let available_width = ui.available_width().max(40.0);
     let font_id = FontId::proportional(FIELD_FONT_SIZE);
     let line_height = ui.fonts_mut(|fonts| fonts.row_height(&font_id)).max(14.0);
@@ -861,11 +914,8 @@ fn show_multiline_field(
             }
         });
 
-    if changed {
-        state.stop_guard.note_user_text_edit();
-        if state.draft.text.len() != previous_len {
-            state.history.reset_navigation();
-        }
+    if changed && state.draft.text.len() != previous_len {
+        state.history.reset_navigation();
     }
     if truncated {
         state.submit_error = Some(format!(
@@ -876,7 +926,12 @@ fn show_multiline_field(
         clear_error_if_valid(state);
     }
 
-    (field_height, is_scrolling, scroll_output.state.clamped_offset().y)
+    (
+        field_height,
+        is_scrolling,
+        scroll_output.state.clamped_offset().y,
+        changed,
+    )
 }
 
 fn collect_clipboard_image_pastes(
