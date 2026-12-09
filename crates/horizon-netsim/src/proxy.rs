@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 use crate::NetSimError;
-use crate::model::{Clock, DirectionShaper, LinkMeasurements, LinkMetrics, ns_to_duration};
+use crate::model::{ChunkDecision, Clock, DirectionShaper, LinkMeasurements, LinkMetrics, ns_to_duration};
 use crate::profile::{Direction, GapSchedule, NetworkProfile};
 
 /// Default loopback listen address for the CLI binary.
@@ -104,20 +104,44 @@ impl ProxyConfig {
     }
 }
 
-/// Cumulative counters reported by [`LinkProxy::stats`].
+/// Cumulative traffic counters reported by [`LinkProxy::stats`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LinkStats {
     /// Total accepted TCP connections.
+    ///
+    /// - Basis: traffic.
+    /// - Unit: accepted proxied TCP connections.
+    /// - When recorded: at TCP accept time, after upstream connect succeeds.
     pub connections: u64,
     /// Bytes forwarded from client to target.
+    ///
+    /// - Basis: traffic.
+    /// - Unit: payload bytes.
+    /// - When recorded: at delivery time, after destination `write_all` + `flush` succeed.
     pub bytes_up: u64,
     /// Bytes forwarded from target to client.
+    ///
+    /// - Basis: traffic.
+    /// - Unit: payload bytes.
+    /// - When recorded: at delivery time, after destination `write_all` + `flush` succeed.
     pub bytes_down: u64,
     /// Simulated RTO stalls in the client -> target direction.
+    ///
+    /// - Basis: traffic.
+    /// - Unit: stalled chunks delivered.
+    /// - When recorded: at delivery time, after destination `write_all` + `flush` succeed.
     pub stalls_up: u64,
     /// Simulated RTO stalls in the target -> client direction.
+    ///
+    /// - Basis: traffic.
+    /// - Unit: stalled chunks delivered.
+    /// - When recorded: at delivery time, after destination `write_all` + `flush` succeed.
     pub stalls_down: u64,
-    /// Periodic gap windows encountered by traffic.
+    /// Periodic gap windows encountered by delivered traffic on this proxy.
+    ///
+    /// - Basis: traffic.
+    /// - Unit: per-shaper gap entries delivered.
+    /// - When recorded: at delivery time, after destination `write_all` + `flush` succeed.
     pub gaps: u64,
 }
 
@@ -175,6 +199,7 @@ struct ProxyCtrl {
     stalls_up: AtomicU64,
     stalls_down: AtomicU64,
     gaps: AtomicU64,
+    scheduled_chunks: AtomicU64,
     metrics: Arc<LinkMetrics>,
     wake_mu: Mutex<WakeState>,
     wake_cv: Condvar,
@@ -184,6 +209,7 @@ struct ProxyCtrl {
 impl ProxyCtrl {
     fn new(config: &ProxyConfig) -> Self {
         let metrics = config.metrics.clone().unwrap_or_else(|| Arc::new(LinkMetrics::new()));
+        metrics.set_gap_schedule(config.gap);
         let clock = metrics.clock();
         Self {
             profile: config.profile,
@@ -203,6 +229,7 @@ impl ProxyCtrl {
             stalls_up: AtomicU64::new(0),
             stalls_down: AtomicU64::new(0),
             gaps: AtomicU64::new(0),
+            scheduled_chunks: AtomicU64::new(0),
             metrics,
             wake_mu: Mutex::new(WakeState {
                 stop: false,
@@ -332,15 +359,22 @@ impl LinkProxy {
         self.ctrl.metrics.snapshot()
     }
 
-    /// Returns a shared handle to this proxy's lock-free metrics collector.
+    /// Returns a shared handle to this proxy's metrics collector.
     #[must_use]
     pub fn metrics(&self) -> Arc<LinkMetrics> {
         Arc::clone(&self.ctrl.metrics)
     }
 
+    /// Returns the number of chunks read and enqueued for scheduled delivery (for deterministic test synchronization).
+    #[must_use]
+    pub fn scheduled_chunks(&self) -> u64 {
+        self.ctrl.scheduled_chunks.load(Ordering::Acquire)
+    }
+
     /// Enables or disables a manual full blackout (severs active sockets and refuses new ones).
     pub fn set_blackout(&self, down: bool) {
         self.ctrl.blackout.store(down, Ordering::Release);
+        self.ctrl.metrics.set_manual_blackout(down);
         {
             let mut guard = self
                 .ctrl
@@ -498,7 +532,7 @@ fn spawn_direction(
     conn: Arc<ConnState>,
     ctrl: Arc<ProxyCtrl>,
 ) {
-    let (q_tx, q_rx) = sync_channel::<(u64, Vec<u8>)>(MAX_QUEUED_CHUNKS);
+    let (q_tx, q_rx) = sync_channel::<(ChunkDecision, Vec<u8>)>(MAX_QUEUED_CHUNKS);
     let read_end = Arc::new(Mutex::new(ReadEnd::Abort));
     let w_ctrl = Arc::clone(&ctrl);
     let w_conn = Arc::clone(&conn);
@@ -508,8 +542,8 @@ fn spawn_direction(
         .name(format!("horizon-netsim-{}-w", direction.as_str()))
         .spawn(move || {
             let mut clean = true;
-            while let Ok((depart_ns, bytes)) = q_rx.recv() {
-                if !w_ctrl.wait_until_ns(depart_ns) || tx.write_all(&bytes).is_err() || tx.flush().is_err() {
+            while let Ok((decision, bytes)) = q_rx.recv() {
+                if !w_ctrl.wait_until_ns(decision.depart_ns) || tx.write_all(&bytes).is_err() || tx.flush().is_err() {
                     clean = false;
                     break;
                 }
@@ -518,7 +552,16 @@ fn spawn_direction(
                     Direction::Up => w_ctrl.bytes_up.fetch_add(len, Ordering::Relaxed),
                     Direction::Down => w_ctrl.bytes_down.fetch_add(len, Ordering::Relaxed),
                 };
-                w_ctrl.metrics.record_forwarded(direction, len);
+                if decision.stalled {
+                    match direction {
+                        Direction::Up => w_ctrl.stalls_up.fetch_add(1, Ordering::Relaxed),
+                        Direction::Down => w_ctrl.stalls_down.fetch_add(1, Ordering::Relaxed),
+                    };
+                }
+                if decision.entered_new_gap {
+                    w_ctrl.gaps.fetch_add(1, Ordering::Relaxed);
+                }
+                w_ctrl.metrics.record_delivered(direction, len, decision);
             }
             let eof = matches!(
                 *w_end.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
@@ -549,17 +592,8 @@ fn spawn_direction(
                         let arrival_ns = ctrl.clock.now_ns();
                         let stalls_on = ctrl.stalls_enabled.load(Ordering::Relaxed);
                         let decision = shaper.schedule_chunk(arrival_ns, n as u64, stalls_on);
-                        if decision.stalled {
-                            match direction {
-                                Direction::Up => ctrl.stalls_up.fetch_add(1, Ordering::Relaxed),
-                                Direction::Down => ctrl.stalls_down.fetch_add(1, Ordering::Relaxed),
-                            };
-                        }
-                        if decision.entered_new_gap {
-                            ctrl.gaps.fetch_add(1, Ordering::Relaxed);
-                        }
-                        ctrl.metrics.record_scheduled(direction, decision);
-                        if q_tx.send((decision.depart_ns, buf[..n].to_vec())).is_err() {
+                        ctrl.scheduled_chunks.fetch_add(1, Ordering::Release);
+                        if q_tx.send((decision, buf[..n].to_vec())).is_err() {
                             break;
                         }
                     }

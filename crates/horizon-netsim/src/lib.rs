@@ -12,6 +12,7 @@
 //! - A userspace TCP proxy ([`LinkProxy`]) that requires no root privileges and binds
 //!   to loopback by default.
 
+pub mod metrics;
 pub mod model;
 pub mod profile;
 pub mod proxy;
@@ -20,9 +21,9 @@ use std::io;
 
 use thiserror::Error;
 
+pub use metrics::{DelayHistogram, DirectionMeasurement, LinkMeasurements, LinkMetrics};
 pub use model::{
-    ChunkDecision, Clock, DelayHistogram, DirectionMeasurement, DirectionShaper, GapWindow, LinkMeasurements,
-    LinkMetrics, ScheduleOutcome, SeededRng, SystemClock, TokenBucket,
+    ChunkDecision, Clock, DirectionShaper, GapWindow, ScheduleOutcome, SeededRng, SystemClock, TokenBucket,
 };
 pub use profile::{
     CustomLinkParams, CustomParamError, Direction, GapSchedule, LinkSpec, MAX_BLACKOUT_EVERY_SECS,

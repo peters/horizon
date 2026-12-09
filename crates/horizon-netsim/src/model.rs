@@ -3,11 +3,9 @@
 //! All timing math operates in monotonic nanoseconds relative to a session origin so
 //! unit tests can inject a fake clock and verify every boundary deterministically.
 
-use std::fmt;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+pub use crate::metrics::{DelayHistogram, DirectionMeasurement, LinkMeasurements, LinkMetrics};
 use crate::profile::{Direction, GapSchedule, NetworkProfile};
 
 /// Default burst size in bytes for the token-bucket rate limiter (16 KiB).
@@ -350,481 +348,9 @@ pub const fn ns_to_duration(ns: u64) -> Duration {
     Duration::from_nanos(ns)
 }
 
-const HIST_BUCKETS: usize = 167;
-const NO_SAMPLE: u64 = u64::MAX;
-
-/// Fixed-size atomic histogram of applied chunk delays in milliseconds.
-///
-/// Uses bounded memory (~1.3 KiB), zero per-frame allocations, and relaxed atomics
-/// so proxy threads never contend or block on locks.
-#[derive(Debug)]
-pub struct DelayHistogram {
-    buckets: [AtomicU64; HIST_BUCKETS],
-    max_ms: AtomicU64,
-}
-
-impl Default for DelayHistogram {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl DelayHistogram {
-    /// Creates a zeroed delay histogram.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            buckets: std::array::from_fn(|_| AtomicU64::new(0)),
-            max_ms: AtomicU64::new(0),
-        }
-    }
-
-    /// Records one applied delay sample in milliseconds.
-    pub fn record(&self, delay_ms: u64) {
-        let idx = delay_bucket_index(delay_ms);
-        self.buckets[idx].fetch_add(1, Ordering::Relaxed);
-        self.max_ms.fetch_max(delay_ms, Ordering::Relaxed);
-    }
-
-    /// Returns `(p50_ms, p95_ms, max_ms)` from the recorded samples, or `(0, 0, 0)` when empty.
-    #[must_use]
-    pub fn percentiles(&self) -> (u64, u64, u64) {
-        let mut counts = [0u64; HIST_BUCKETS];
-        let mut total = 0u64;
-        for (slot, bucket) in counts.iter_mut().zip(self.buckets.iter()) {
-            let n = bucket.load(Ordering::Relaxed);
-            *slot = n;
-            total = total.saturating_add(n);
-        }
-        if total == 0 {
-            return (0, 0, 0);
-        }
-        let max_ms = self.max_ms.load(Ordering::Relaxed);
-        let p50 = percentile_from_counts(&counts, total, 50).min(max_ms);
-        let p95 = percentile_from_counts(&counts, total, 95).min(max_ms);
-        (p50, p95, max_ms)
-    }
-
-    /// Resets all buckets and the recorded maximum to zero.
-    pub fn reset(&self) {
-        for bucket in &self.buckets {
-            bucket.store(0, Ordering::Relaxed);
-        }
-        self.max_ms.store(0, Ordering::Relaxed);
-    }
-}
-
-fn delay_bucket_index(ms: u64) -> usize {
-    let idx = if ms <= 40 {
-        ms
-    } else if ms <= 240 {
-        40 + (ms - 40).div_ceil(5)
-    } else if ms <= 1_040 {
-        80 + (ms - 240).div_ceil(20)
-    } else if ms <= 4_040 {
-        120 + (ms - 1_040).div_ceil(100)
-    } else if ms <= 19_040 {
-        150 + (ms - 4_040).div_ceil(1_000)
-    } else {
-        (HIST_BUCKETS - 1) as u64
-    };
-    usize::try_from(idx).unwrap_or(HIST_BUCKETS - 1).min(HIST_BUCKETS - 1)
-}
-
-const fn delay_bucket_upper_ms(idx: usize) -> u64 {
-    let i = idx as u64;
-    if i <= 40 {
-        i
-    } else if i <= 80 {
-        40 + (i - 40) * 5
-    } else if i <= 120 {
-        240 + (i - 80) * 20
-    } else if i <= 150 {
-        1_040 + (i - 120) * 100
-    } else if i <= 165 {
-        4_040 + (i - 150) * 1_000
-    } else {
-        u64::MAX
-    }
-}
-
-fn percentile_from_counts(counts: &[u64; HIST_BUCKETS], total: u64, pct: u64) -> u64 {
-    let target = total.saturating_mul(pct).div_ceil(100).max(1);
-    let mut seen = 0u64;
-    for (idx, &n) in counts.iter().enumerate() {
-        seen = seen.saturating_add(n);
-        if seen >= target {
-            return delay_bucket_upper_ms(idx);
-        }
-    }
-    u64::MAX
-}
-
-/// Snapshot of per-direction measurements owned by [`LinkMetrics`].
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct DirectionMeasurement {
-    /// Forwarded payload bytes in this direction.
-    ///
-    /// - Unit: 1 payload byte written and flushed to the destination socket.
-    /// - Clock: clock-independent event counter owned by [`LinkMetrics`].
-    /// - Reset: zeroed to `0`.
-    pub bytes_forwarded: u64,
-    /// Forwarded chunks/frames in this direction.
-    ///
-    /// - Unit: 1 TCP read chunk written and flushed to the destination socket.
-    /// - Clock: clock-independent event counter owned by [`LinkMetrics`].
-    /// - Reset: zeroed to `0`.
-    pub frames_forwarded: u64,
-    /// Chunks/frames that experienced simulated packet loss (modeled as RTO stalls on TCP).
-    ///
-    /// - Unit: 1 scheduled chunk in this direction with `ChunkDecision::stalled == true`.
-    /// - Clock: clock-independent event counter owned by [`LinkMetrics`].
-    /// - Reset: zeroed to `0`.
-    pub frames_dropped_by_loss: u64,
-    /// Chunks/frames that incurred non-zero applied delay.
-    ///
-    /// - Unit: 1 scheduled chunk in this direction with `applied_delay_ms > 0`.
-    /// - Clock: `(depart_ns - arrival_ns) / 1_000_000` on the single shared [`LinkMetrics`] clock;
-    ///   owned by [`LinkMetrics`].
-    /// - Reset: zeroed to `0`.
-    pub frames_delayed: u64,
-    /// Median (50th-percentile) applied chunk delay in milliseconds (`0` when no chunks were scheduled).
-    ///
-    /// - Unit: whole milliseconds (histogram bucket upper bound clamped to `delay_max_ms`).
-    /// - Clock: `(depart_ns - arrival_ns) / 1_000_000` on the single shared [`LinkMetrics`] clock;
-    ///   owned by [`LinkMetrics`].
-    /// - Reset: clears the histogram so this returns `0`.
-    pub delay_p50_ms: u64,
-    /// 95th-percentile applied chunk delay in milliseconds (`0` when no chunks were scheduled).
-    ///
-    /// - Unit: whole milliseconds (histogram bucket upper bound clamped to `delay_max_ms`).
-    /// - Clock: `(depart_ns - arrival_ns) / 1_000_000` on the single shared [`LinkMetrics`] clock;
-    ///   owned by [`LinkMetrics`].
-    /// - Reset: clears the histogram so this returns `0`.
-    pub delay_p95_ms: u64,
-    /// Maximum applied chunk delay in milliseconds (`0` when no chunks were scheduled).
-    ///
-    /// - Unit: whole milliseconds.
-    /// - Clock: `(depart_ns - arrival_ns) / 1_000_000` on the single shared [`LinkMetrics`] clock;
-    ///   owned by [`LinkMetrics`].
-    /// - Reset: cleared to `0`.
-    pub delay_max_ms: u64,
-}
-
-/// Snapshot of cumulative measurements across a simulated link session.
-///
-/// Every counter and timestamp in this snapshot is owned by one [`LinkMetrics`] instance and
-/// evaluated against that collector's single shared [`Clock`], including across reconnects,
-/// concurrent connections, both directions, resets, and schedule step transitions.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct LinkMeasurements {
-    /// Elapsed milliseconds since [`LinkMetrics`] creation or the last reset.
-    ///
-    /// - Unit: 1 whole millisecond (`(now_ns - epoch_offset_ns) / 1_000_000`).
-    /// - Clock: the single shared [`LinkMetrics`] clock; owned by [`LinkMetrics`].
-    /// - Reset: re-anchors `epoch_offset_ns` to `clock.now_ns()` so this restarts from `0`.
-    pub elapsed_ms: u64,
-    /// Client -> target (away -> home) counters and applied delay percentiles.
-    pub up: DirectionMeasurement,
-    /// Target -> client (home -> away) counters and applied delay percentiles.
-    pub down: DirectionMeasurement,
-    /// Number of distinct non-overlapping blackout/gap windows observed.
-    ///
-    /// - Unit: 1 distinct non-overlapping `[start_ns, end_ns)` blackout window observed by any
-    ///   direction, connection, or schedule step sharing this [`LinkMetrics`]. Overlapping
-    ///   observations (reconnects, concurrent connections, both directions, or a schedule step
-    ///   change that continues/extends an active gap) merge into the same blackout without
-    ///   incrementing this counter.
-    /// - Clock: `[start_ns, end_ns)` on the single shared [`LinkMetrics`] clock; owned solely
-    ///   by [`LinkMetrics`].
-    /// - Reset: zeroed to `0` and advances the accounted high-water mark to the reset timestamp
-    ///   `now_ns`, so traffic held by an ongoing blackout after reset counts the remaining
-    ///   post-reset window `[now_ns, end_ns)` at most once.
-    pub blackout_count: u64,
-    /// Total non-overlapping blackout/gap duration in milliseconds.
-    ///
-    /// - Unit: 1 whole millisecond of non-overlapping blackout time accounted in the current
-    ///   measurement epoch. An overlapping window that extends past the accounted high-water mark
-    ///   adds only the non-overlapping extension `(end_ns - prev_until_ns) / 1_000_000`.
-    /// - Clock: `[start_ns, end_ns)` on the single shared [`LinkMetrics`] clock; owned solely
-    ///   by [`LinkMetrics`].
-    /// - Reset: zeroed to `0` and advances the accounted high-water mark to `now_ns`, so an
-    ///   ongoing blackout truncated by reset contributes at most `(end_ns - now_ns) / 1_000_000` ms.
-    pub blackout_total_ms: u64,
-    /// Number of additional proxied TCP connections accepted after the initial connection.
-    ///
-    /// - Unit: 1 accepted proxied TCP connection after connection #1 of this [`LinkMetrics`]
-    ///   lifetime (connection #1 leaves this at `0`; connection #2 increments it to `1`).
-    /// - Clock: clock-independent event counter owned by [`LinkMetrics`].
-    /// - Reset: zeroed to `0` while keeping the record that an initial connection has already
-    ///   occurred, so the next accepted connection after reset increments this to `1`.
-    pub reconnects_seen: u64,
-    /// Milliseconds from start (or last reset) to the first forwarded frame after the latest
-    /// accepted proxied connection.
-    ///
-    /// - Unit: 1 whole millisecond (`(now_ns - epoch_offset_ns) / 1_000_000`) when the first
-    ///   frame in either direction is forwarded after the most recent accepted connection
-    ///   (including the initial proxied connection). `None` until a connection is accepted in
-    ///   the current epoch and forwards a frame.
-    /// - Clock: the single shared [`LinkMetrics`] clock; owned by [`LinkMetrics`].
-    /// - Reset: cleared to `None` and disarms any pending post-connection wait until another
-    ///   connection is accepted.
-    pub first_frame_after_reconnect_ms: Option<u64>,
-}
-
-#[derive(Debug, Default)]
-struct DirectionMetrics {
-    bytes_forwarded: AtomicU64,
-    frames_forwarded: AtomicU64,
-    frames_dropped_by_loss: AtomicU64,
-    frames_delayed: AtomicU64,
-    delay: DelayHistogram,
-}
-
-impl DirectionMetrics {
-    fn snapshot(&self) -> DirectionMeasurement {
-        let (delay_p50_ms, delay_p95_ms, delay_max_ms) = self.delay.percentiles();
-        DirectionMeasurement {
-            bytes_forwarded: self.bytes_forwarded.load(Ordering::Relaxed),
-            frames_forwarded: self.frames_forwarded.load(Ordering::Relaxed),
-            frames_dropped_by_loss: self.frames_dropped_by_loss.load(Ordering::Relaxed),
-            frames_delayed: self.frames_delayed.load(Ordering::Relaxed),
-            delay_p50_ms,
-            delay_p95_ms,
-            delay_max_ms,
-        }
-    }
-
-    fn reset(&self) {
-        self.bytes_forwarded.store(0, Ordering::Relaxed);
-        self.frames_forwarded.store(0, Ordering::Relaxed);
-        self.frames_dropped_by_loss.store(0, Ordering::Relaxed);
-        self.frames_delayed.store(0, Ordering::Relaxed);
-        self.delay.reset();
-    }
-}
-
-/// Shared lock-free measurement collector attached to one or more [`crate::LinkProxy`] sessions.
-///
-/// Owns one [`Clock`] and every measurement counter for the simulated link session, keeping
-/// bounded memory (~2.7 KiB total) and using only atomic operations on proxy threads. Every
-/// [`crate::LinkProxy`] attached via [`crate::ProxyConfig::with_metrics`] runs on this same
-/// clock so reconnects, concurrent connections, both directions, resets, and schedule step
-/// transitions all agree on one timeline.
-pub struct LinkMetrics {
-    clock: Arc<dyn Clock>,
-    epoch_offset_ns: AtomicU64,
-    up: DirectionMetrics,
-    down: DirectionMetrics,
-    has_initial_connection: AtomicBool,
-    reconnects_seen: AtomicU64,
-    blackout_count: AtomicU64,
-    blackout_total_ms: AtomicU64,
-    counted_blackout_until_ns: AtomicU64,
-    awaiting_first_frame: AtomicBool,
-    first_frame_after_reconnect_ms: AtomicU64,
-}
-
-impl fmt::Debug for LinkMetrics {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("LinkMetrics")
-            .field("epoch_offset_ns", &self.epoch_offset_ns.load(Ordering::Relaxed))
-            .field("blackout_count", &self.blackout_count.load(Ordering::Relaxed))
-            .field("blackout_total_ms", &self.blackout_total_ms.load(Ordering::Relaxed))
-            .field("reconnects_seen", &self.reconnects_seen.load(Ordering::Relaxed))
-            .finish_non_exhaustive()
-    }
-}
-
-impl Default for LinkMetrics {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl LinkMetrics {
-    /// Creates a new zeroed collector anchored at a fresh [`SystemClock`] (origin `0`).
-    #[must_use]
-    pub fn new() -> Self {
-        Self::with_clock_at(Arc::new(SystemClock::new()), 0)
-    }
-
-    /// Creates a new zeroed collector anchored at `clock.now_ns()` on an injected [`Clock`].
-    #[must_use]
-    pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
-        let start_ns = clock.now_ns();
-        Self::with_clock_at(clock, start_ns)
-    }
-
-    fn with_clock_at(clock: Arc<dyn Clock>, start_ns: u64) -> Self {
-        Self {
-            clock,
-            epoch_offset_ns: AtomicU64::new(start_ns),
-            up: DirectionMetrics::default(),
-            down: DirectionMetrics::default(),
-            has_initial_connection: AtomicBool::new(false),
-            reconnects_seen: AtomicU64::new(0),
-            blackout_count: AtomicU64::new(0),
-            blackout_total_ms: AtomicU64::new(0),
-            counted_blackout_until_ns: AtomicU64::new(start_ns),
-            awaiting_first_frame: AtomicBool::new(false),
-            first_frame_after_reconnect_ms: AtomicU64::new(NO_SAMPLE),
-        }
-    }
-
-    /// Returns a handle to the single shared [`Clock`] owned by this collector.
-    #[must_use]
-    pub fn clock(&self) -> Arc<dyn Clock> {
-        Arc::clone(&self.clock)
-    }
-
-    /// Returns the current monotonic timestamp in nanoseconds on this collector's clock.
-    #[must_use]
-    pub fn now_ns(&self) -> u64 {
-        self.clock.now_ns()
-    }
-
-    fn dir(&self, direction: Direction) -> &DirectionMetrics {
-        match direction {
-            Direction::Up => &self.up,
-            Direction::Down => &self.down,
-        }
-    }
-
-    fn elapsed_ms_at(&self, now_ns: u64) -> u64 {
-        let offset = self.epoch_offset_ns.load(Ordering::Acquire);
-        now_ns.saturating_sub(offset) / 1_000_000
-    }
-
-    /// Records a newly accepted proxied TCP connection without disturbing blackout accounting.
-    pub fn record_connection(&self) {
-        if self.has_initial_connection.swap(true, Ordering::AcqRel) {
-            self.reconnects_seen.fetch_add(1, Ordering::Relaxed);
-        }
-        self.awaiting_first_frame.store(true, Ordering::Release);
-    }
-
-    /// Records a chunk scheduling decision (loss stall, applied delay, and any blackout window).
-    pub fn record_scheduled(&self, direction: Direction, decision: ChunkDecision) {
-        let dir = self.dir(direction);
-        if decision.stalled {
-            dir.frames_dropped_by_loss.fetch_add(1, Ordering::Relaxed);
-        }
-        if decision.applied_delay_ms > 0 {
-            dir.frames_delayed.fetch_add(1, Ordering::Relaxed);
-        }
-        dir.delay.record(decision.applied_delay_ms);
-        if let Some(window) = decision.gap_window {
-            self.record_blackout_window(window);
-        }
-    }
-
-    /// Accounts a half-open blackout window `[start_ns, end_ns)` on the shared [`LinkMetrics`] clock.
-    ///
-    /// Already-covered intervals are ignored; overlapping intervals that extend past the current
-    /// high-water mark add only the non-overlapping extension without incrementing `blackout_count`.
-    pub fn record_blackout_window(&self, window: GapWindow) {
-        if window.end_ns <= window.start_ns {
-            return;
-        }
-        let mut prev = self.counted_blackout_until_ns.load(Ordering::Acquire);
-        loop {
-            if window.end_ns <= prev {
-                return;
-            }
-            match self.counted_blackout_until_ns.compare_exchange_weak(
-                prev,
-                window.end_ns,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            ) {
-                Ok(_) => {
-                    let epoch = self.epoch_offset_ns.load(Ordering::Acquire);
-                    let win_start = window.start_ns.max(epoch);
-                    if win_start >= prev {
-                        self.blackout_count.fetch_add(1, Ordering::Relaxed);
-                        let dur_ms = window.end_ns.saturating_sub(win_start) / 1_000_000;
-                        self.blackout_total_ms.fetch_add(dur_ms, Ordering::Relaxed);
-                    } else {
-                        let ext_ms = window.end_ns.saturating_sub(prev) / 1_000_000;
-                        self.blackout_total_ms.fetch_add(ext_ms, Ordering::Relaxed);
-                    }
-                    return;
-                }
-                Err(actual) => prev = actual,
-            }
-        }
-    }
-
-    /// Records a forwarded chunk and timestamps the first forwarded frame after a reconnect.
-    pub fn record_forwarded(&self, direction: Direction, bytes: u64) {
-        self.record_forwarded_at(direction, bytes, self.clock.now_ns());
-    }
-
-    /// Deterministic variant of [`Self::record_forwarded`] using an explicit monotonic timestamp.
-    pub fn record_forwarded_at(&self, direction: Direction, bytes: u64, now_ns: u64) {
-        let dir = self.dir(direction);
-        dir.bytes_forwarded.fetch_add(bytes, Ordering::Relaxed);
-        dir.frames_forwarded.fetch_add(1, Ordering::Relaxed);
-        if self.awaiting_first_frame.swap(false, Ordering::AcqRel) {
-            let elapsed = self.elapsed_ms_at(now_ns);
-            self.first_frame_after_reconnect_ms.store(elapsed, Ordering::Relaxed);
-        }
-    }
-
-    /// Records a manual full blackout event of `duration_ms` starting at `clock.now_ns()`.
-    pub fn record_manual_blackout(&self, duration_ms: u64) {
-        self.record_manual_blackout_at(self.clock.now_ns(), duration_ms);
-    }
-
-    /// Deterministic variant of [`Self::record_manual_blackout`] anchored at `start_ns`.
-    pub fn record_manual_blackout_at(&self, start_ns: u64, duration_ms: u64) {
-        let end_ns = start_ns.saturating_add(duration_ms.saturating_mul(1_000_000));
-        self.record_blackout_window(GapWindow { start_ns, end_ns });
-    }
-
-    /// Resets all counters, histograms, and the measurement window origin to `clock.now_ns()`.
-    pub fn reset(&self) {
-        self.reset_at(self.clock.now_ns());
-    }
-
-    /// Deterministic variant of [`Self::reset`] anchored at `now_ns`.
-    pub fn reset_at(&self, now_ns: u64) {
-        self.epoch_offset_ns.store(now_ns, Ordering::Release);
-        self.counted_blackout_until_ns.store(now_ns, Ordering::Release);
-        self.up.reset();
-        self.down.reset();
-        self.reconnects_seen.store(0, Ordering::Relaxed);
-        self.blackout_count.store(0, Ordering::Relaxed);
-        self.blackout_total_ms.store(0, Ordering::Relaxed);
-        self.awaiting_first_frame.store(false, Ordering::Release);
-        self.first_frame_after_reconnect_ms.store(NO_SAMPLE, Ordering::Relaxed);
-    }
-
-    /// Takes a consistent snapshot of all counters and applied delay percentiles.
-    #[must_use]
-    pub fn snapshot(&self) -> LinkMeasurements {
-        self.snapshot_at(self.clock.now_ns())
-    }
-
-    /// Deterministic variant of [`Self::snapshot`] evaluated at `now_ns`.
-    #[must_use]
-    pub fn snapshot_at(&self, now_ns: u64) -> LinkMeasurements {
-        let first_raw = self.first_frame_after_reconnect_ms.load(Ordering::Relaxed);
-        LinkMeasurements {
-            elapsed_ms: self.elapsed_ms_at(now_ns),
-            up: self.up.snapshot(),
-            down: self.down.snapshot(),
-            blackout_count: self.blackout_count.load(Ordering::Relaxed),
-            blackout_total_ms: self.blackout_total_ms.load(Ordering::Relaxed),
-            reconnects_seen: self.reconnects_seen.load(Ordering::Relaxed),
-            first_frame_after_reconnect_ms: (first_raw != NO_SAMPLE).then_some(first_raw),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
@@ -1057,9 +583,9 @@ mod tests {
 
     #[test]
     fn link_metrics_tracks_deterministic_stream_reconnects_blackouts_and_reset() {
-        let metrics = LinkMetrics::with_clock(Arc::new(FakeClock::new(0)));
         let profile = ProfileName::Blackout.profile(); // 150 +- 20 ms, 2% loss, 5 s gap every 30 s
         let gap = profile.gap.expect("blackout gap");
+        let metrics = LinkMetrics::with_clock_and_gap(Arc::new(FakeClock::new(0)), Some(gap));
         let mut up = DirectionShaper::new(profile, Direction::Up, 9, Some(gap));
         let mut down = DirectionShaper::new(profile, Direction::Down, 9, Some(gap));
 
@@ -1075,15 +601,13 @@ mod tests {
             if du.stalled {
                 expected_up_stalls += 1;
             }
-            metrics.record_scheduled(Direction::Up, du);
-            metrics.record_forwarded_at(Direction::Up, 512, du.depart_ns);
+            metrics.record_delivered_at(Direction::Up, 512, du, du.depart_ns);
 
             let dd = down.schedule_chunk(t_ns, 1_024, true);
             if dd.stalled {
                 expected_down_stalls += 1;
             }
-            metrics.record_scheduled(Direction::Down, dd);
-            metrics.record_forwarded_at(Direction::Down, 1_024, dd.depart_ns);
+            metrics.record_delivered_at(Direction::Down, 1_024, dd, dd.depart_ns);
         }
 
         let snap = metrics.snapshot_at(40_000_000_000);
@@ -1102,9 +626,10 @@ mod tests {
         assert_eq!(snap.down.frames_forwarded, 20);
         assert_eq!(snap.down.frames_dropped_by_loss, expected_down_stalls);
         assert_eq!(snap.down.frames_delayed, 20);
-        // Both directions entered gap cycle 0; blackout must be counted once.
+        // Clock-based blackout integration: [30s, 35s) elapsed once.
         assert_eq!(snap.blackout_count, 1);
         assert_eq!(snap.blackout_total_ms, gap.duration_ms);
+        assert!(!snap.blackout_in_progress);
         assert_eq!(snap.reconnects_seen, 0);
         assert!(snap.first_frame_after_reconnect_ms.is_some());
 
@@ -1123,6 +648,7 @@ mod tests {
         assert_eq!(zeroed.down, DirectionMeasurement::default());
         assert_eq!(zeroed.blackout_count, 0);
         assert_eq!(zeroed.blackout_total_ms, 0);
+        assert!(!zeroed.blackout_in_progress);
         assert_eq!(zeroed.reconnects_seen, 0);
         assert_eq!(zeroed.first_frame_after_reconnect_ms, None);
 

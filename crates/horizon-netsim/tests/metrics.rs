@@ -1,4 +1,5 @@
-//! Per-counter invariant tests and an end-to-end deterministic real-proxy test for `LinkMetrics`.
+//! Per-counter invariant tests, clock-based blackout property tests, and an end-to-end
+//! deterministic real-proxy test (including a rate-limited direction) for `LinkMetrics`.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -7,8 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use horizon_netsim::{
-    Clock, DelayHistogram, Direction, DirectionMeasurement, DirectionShaper, GapSchedule, GapWindow, LinkMeasurements,
-    LinkMetrics, LinkProxy, NetworkProfile, ProfileName, ProxyConfig,
+    Clock, DelayHistogram, Direction, DirectionMeasurement, DirectionShaper, GapSchedule, LinkMeasurements,
+    LinkMetrics, LinkProxy, NetworkProfile, ProfileName, ProxyConfig, SeededRng,
 };
 
 struct SteppedClock(AtomicU64);
@@ -61,457 +62,568 @@ where
 }
 
 #[test]
-fn elapsed_ms_stays_consistent_across_blackout_scenarios() {
-    let clock = Arc::new(SteppedClock::new(0));
-    let metrics = LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>);
+fn rate_limited_future_gap_never_drops_earlier_window_or_counts_future() {
+    // Reported case: gap 0 is [30 s, 35 s), gap 1 is [65 s, 70 s).
+    // A rate-limited up direction schedules a large burst at t = 29 s whose departure lands
+    // inside [65 s, 70 s) before the down direction sees [30 s, 35 s).
     let gap = GapSchedule::new(30_000, 5_000);
-    let profile = fixed_profile(100, 0, Some(gap));
-    let mut up1 = DirectionShaper::new(profile, Direction::Up, 1, Some(gap));
-    let mut down1 = DirectionShaper::new(profile, Direction::Down, 1, Some(gap));
+    let mut profile = fixed_profile(100, 0, Some(gap));
+    profile.rate_up_kbit = Some(10); // 1,250 bytes/s -> 64 KiB takes ~38 s past 16 KiB burst.
 
-    // Both directions enter blackout [30s, 35s).
-    metrics.record_connection();
-    clock.set_ms(31_000);
-    metrics.record_scheduled(Direction::Up, up1.schedule_chunk(ms(31_000), 64, true));
-    metrics.record_scheduled(Direction::Down, down1.schedule_chunk(ms(31_000), 64, true));
-    assert_eq!(metrics.snapshot().elapsed_ms, 31_000);
-
-    // Reconnect and second connection during blackout do not alter elapsed_ms.
-    clock.set_ms(32_000);
-    metrics.record_connection();
-    metrics.record_connection();
-    assert_eq!(metrics.snapshot().elapsed_ms, 32_000);
-
-    // Step change during blackout keeps the same clock origin.
-    clock.set_ms(33_000);
-    let step2_gap = GapSchedule::new(10_000, 5_000);
-    let mut up_step2 = DirectionShaper::new(fixed_profile(50, 0, Some(step2_gap)), Direction::Up, 2, Some(step2_gap));
-    metrics.record_scheduled(Direction::Up, up_step2.schedule_chunk(ms(33_000), 64, true));
-    assert_eq!(metrics.snapshot().elapsed_ms, 33_000);
-
-    // Reset during blackout re-anchors elapsed_ms to 0 at the reset timestamp.
-    clock.set_ms(34_000);
-    metrics.reset();
-    assert_eq!(metrics.snapshot().elapsed_ms, 0);
-    clock.set_ms(35_250);
-    assert_eq!(metrics.snapshot().elapsed_ms, 1_250);
-}
-
-#[test]
-fn bytes_forwarded_stays_consistent_across_blackout_scenarios() {
     let clock = Arc::new(SteppedClock::new(0));
-    let metrics = LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>);
+    let metrics = LinkMetrics::with_clock_and_gap(Arc::clone(&clock) as Arc<dyn Clock>, Some(gap));
+    let mut up = DirectionShaper::new(profile, Direction::Up, 1, Some(gap));
+    let mut down = DirectionShaper::new(profile, Direction::Down, 1, Some(gap));
 
-    // Both directions forward bytes before and after a blackout.
-    metrics.record_connection();
-    metrics.record_forwarded_at(Direction::Up, 100, ms(1_000));
-    metrics.record_forwarded_at(Direction::Down, 250, ms(1_100));
-
-    // Reconnect and second connection during blackout [30s, 35s) accumulate without resetting.
-    metrics.record_blackout_window(GapWindow {
-        start_ns: ms(30_000),
-        end_ns: ms(35_000),
-    });
-    metrics.record_connection();
-    metrics.record_connection();
-    metrics.record_forwarded_at(Direction::Up, 200, ms(35_000));
-    metrics.record_forwarded_at(Direction::Down, 300, ms(35_050));
-
-    // Step change during blackout preserves totals.
-    metrics.record_blackout_window(GapWindow {
-        start_ns: ms(32_000),
-        end_ns: ms(38_000),
-    });
-    metrics.record_forwarded_at(Direction::Up, 50, ms(38_000));
-    let snap = metrics.snapshot_at(ms(38_100));
-    assert_eq!(snap.up.bytes_forwarded, 350);
-    assert_eq!(snap.down.bytes_forwarded, 550);
-
-    // Reset during a blackout zeroes both directions and counts only subsequent bytes.
-    metrics.reset_at(ms(39_000));
-    let zeroed = metrics.snapshot_at(ms(39_000));
-    assert_eq!(zeroed.up.bytes_forwarded, 0);
-    assert_eq!(zeroed.down.bytes_forwarded, 0);
-    metrics.record_forwarded_at(Direction::Up, 77, ms(40_000));
-    assert_eq!(metrics.snapshot_at(ms(40_000)).up.bytes_forwarded, 77);
-}
-
-#[test]
-fn frames_forwarded_stays_consistent_across_blackout_scenarios() {
-    let clock = Arc::new(SteppedClock::new(0));
-    let metrics = LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>);
-
-    metrics.record_connection();
-    metrics.record_forwarded_at(Direction::Up, 64, ms(500));
-    metrics.record_forwarded_at(Direction::Down, 64, ms(600));
-
-    // Two connections and a reconnect during one blackout accumulate frames per direction.
-    metrics.record_blackout_window(GapWindow {
-        start_ns: ms(30_000),
-        end_ns: ms(35_000),
-    });
-    metrics.record_connection();
-    metrics.record_connection();
-    metrics.record_forwarded_at(Direction::Up, 64, ms(35_000));
-    metrics.record_forwarded_at(Direction::Up, 64, ms(35_010));
-    metrics.record_forwarded_at(Direction::Down, 64, ms(35_020));
-
-    // Step change during blackout preserves frame counts.
-    metrics.record_blackout_window(GapWindow {
-        start_ns: ms(34_000),
-        end_ns: ms(36_000),
-    });
-    metrics.record_forwarded_at(Direction::Down, 64, ms(36_000));
-    let snap = metrics.snapshot_at(ms(36_100));
-    assert_eq!(snap.up.frames_forwarded, 3);
-    assert_eq!(snap.down.frames_forwarded, 3);
-
-    // Reset during blackout zeroes both directions.
-    metrics.reset_at(ms(35_500));
-    assert_eq!(metrics.snapshot_at(ms(35_500)).up.frames_forwarded, 0);
-    assert_eq!(metrics.snapshot_at(ms(35_500)).down.frames_forwarded, 0);
-    metrics.record_forwarded_at(Direction::Down, 64, ms(36_000));
-    assert_eq!(metrics.snapshot_at(ms(36_000)).down.frames_forwarded, 1);
-}
-
-#[test]
-fn frames_dropped_by_loss_stays_consistent_across_blackout_scenarios() {
-    let clock = Arc::new(SteppedClock::new(0));
-    let metrics = LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>);
-    let gap = GapSchedule::new(30_000, 5_000);
-    let lossy = fixed_profile(100, 1_000, Some(gap));
-    let clean_gap = fixed_profile(100, 0, Some(gap));
-
-    // Both directions incur loss stalls inside blackout [30s, 35s).
-    let mut up1 = DirectionShaper::new(lossy, Direction::Up, 1, Some(gap));
-    let mut down1 = DirectionShaper::new(lossy, Direction::Down, 1, Some(gap));
-    metrics.record_connection();
-    metrics.record_scheduled(Direction::Up, up1.schedule_chunk(ms(31_000), 64, true));
-    metrics.record_scheduled(Direction::Down, down1.schedule_chunk(ms(31_000), 64, true));
-
-    // Reconnect and second connection in same blackout.
-    metrics.record_connection();
-    let mut up2 = DirectionShaper::new(lossy, Direction::Up, 2, Some(gap));
-    metrics.record_scheduled(Direction::Up, up2.schedule_chunk(ms(32_000), 64, true));
-    metrics.record_connection();
-    let mut up3 = DirectionShaper::new(clean_gap, Direction::Up, 3, Some(gap));
-    metrics.record_scheduled(Direction::Up, up3.schedule_chunk(ms(32_500), 64, true));
-
-    // Step change during blackout to another lossy step.
-    let mut down_step2 = DirectionShaper::new(lossy, Direction::Down, 4, Some(GapSchedule::new(10_000, 5_000)));
-    metrics.record_scheduled(Direction::Down, down_step2.schedule_chunk(ms(33_000), 64, true));
-
-    let snap = metrics.snapshot_at(ms(35_000));
-    assert_eq!(snap.up.frames_dropped_by_loss, 2);
-    assert_eq!(snap.down.frames_dropped_by_loss, 2);
-
-    // Reset during blackout zeroes loss counters.
-    metrics.reset_at(ms(34_000));
-    assert_eq!(metrics.snapshot_at(ms(34_000)).up.frames_dropped_by_loss, 0);
-    assert_eq!(metrics.snapshot_at(ms(34_000)).down.frames_dropped_by_loss, 0);
-    metrics.record_scheduled(Direction::Up, up1.schedule_chunk(ms(34_500), 64, true));
-    assert_eq!(metrics.snapshot_at(ms(35_000)).up.frames_dropped_by_loss, 1);
-}
-
-#[test]
-fn frames_delayed_stays_consistent_across_blackout_scenarios() {
-    let clock = Arc::new(SteppedClock::new(0));
-    let metrics = LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>);
-    let gap = GapSchedule::new(30_000, 5_000);
-    let zero_delay_gap = fixed_profile(0, 0, Some(gap));
-    let delayed_gap = fixed_profile(100, 0, Some(gap));
-
-    // Open window with 0 ms delay does not increment frames_delayed.
-    let mut up1 = DirectionShaper::new(zero_delay_gap, Direction::Up, 1, Some(gap));
-    let mut down1 = DirectionShaper::new(zero_delay_gap, Direction::Down, 1, Some(gap));
-    metrics.record_connection();
-    metrics.record_scheduled(Direction::Up, up1.schedule_chunk(ms(1_000), 64, true));
-    assert_eq!(metrics.snapshot_at(ms(1_000)).up.frames_delayed, 0);
-
-    // Both directions delayed by blackout [30s, 35s).
-    metrics.record_scheduled(Direction::Up, up1.schedule_chunk(ms(31_000), 64, true));
-    metrics.record_scheduled(Direction::Down, down1.schedule_chunk(ms(31_000), 64, true));
-
-    // Reconnect and second connection during blackout.
-    metrics.record_connection();
-    let mut up2 = DirectionShaper::new(delayed_gap, Direction::Up, 2, Some(gap));
-    metrics.record_scheduled(Direction::Up, up2.schedule_chunk(ms(32_000), 64, true));
-    metrics.record_connection();
-    let mut down2 = DirectionShaper::new(delayed_gap, Direction::Down, 3, Some(gap));
-    metrics.record_scheduled(Direction::Down, down2.schedule_chunk(ms(32_500), 64, true));
-
-    // Step change during blackout.
-    let mut up_step2 = DirectionShaper::new(delayed_gap, Direction::Up, 4, Some(GapSchedule::new(10_000, 5_000)));
-    metrics.record_scheduled(Direction::Up, up_step2.schedule_chunk(ms(33_000), 64, true));
-
-    let snap = metrics.snapshot_at(ms(35_000));
-    assert_eq!(snap.up.frames_delayed, 3);
-    assert_eq!(snap.down.frames_delayed, 2);
-
-    // Reset during blackout zeroes frames_delayed.
-    metrics.reset_at(ms(34_000));
-    assert_eq!(metrics.snapshot_at(ms(34_000)).up.frames_delayed, 0);
-    assert_eq!(metrics.snapshot_at(ms(34_000)).down.frames_delayed, 0);
-    metrics.record_scheduled(Direction::Up, up1.schedule_chunk(ms(34_500), 64, true));
-    assert_eq!(metrics.snapshot_at(ms(35_000)).up.frames_delayed, 1);
-}
-
-#[test]
-fn delay_percentiles_stay_consistent_across_blackout_scenarios() {
-    let clock = Arc::new(SteppedClock::new(0));
-    let metrics = LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>);
-    let gap = GapSchedule::new(30_000, 5_000);
-    let profile = fixed_profile(20, 0, Some(gap));
-
-    let mut up1 = DirectionShaper::new(profile, Direction::Up, 1, Some(gap));
-    let mut down1 = DirectionShaper::new(profile, Direction::Down, 1, Some(gap));
-    metrics.record_connection();
-
-    // Open-window baseline: 20 ms delay.
-    metrics.record_scheduled(Direction::Up, up1.schedule_chunk(ms(1_000), 64, true));
-    metrics.record_scheduled(Direction::Down, down1.schedule_chunk(ms(1_000), 64, true));
-
-    // Both directions in blackout [30s, 35s): 4_000 ms delay at t = 31s.
-    metrics.record_scheduled(Direction::Up, up1.schedule_chunk(ms(31_000), 64, true));
-    metrics.record_scheduled(Direction::Down, down1.schedule_chunk(ms(31_000), 64, true));
-
-    // Reconnect and second connection in same blackout: 3_000 ms and 2_000 ms delays.
-    metrics.record_connection();
-    let mut up2 = DirectionShaper::new(profile, Direction::Up, 2, Some(gap));
-    metrics.record_scheduled(Direction::Up, up2.schedule_chunk(ms(32_000), 64, true));
-    metrics.record_connection();
-    let mut up3 = DirectionShaper::new(profile, Direction::Up, 3, Some(gap));
-    metrics.record_scheduled(Direction::Up, up3.schedule_chunk(ms(33_000), 64, true));
-
-    // Step change during blackout with 10s/2s gap -> at t = 34s, held until 36s (2_000 ms delay).
-    let step2_gap = GapSchedule::new(10_000, 2_000);
-    let mut down_step2 = DirectionShaper::new(
-        fixed_profile(20, 0, Some(step2_gap)),
-        Direction::Down,
-        4,
-        Some(step2_gap),
-    );
-    metrics.record_scheduled(Direction::Down, down_step2.schedule_chunk(ms(34_000), 64, true));
-
-    let expected_up = DelayHistogram::new();
-    for d in [20, 4_000, 3_000, 2_000] {
-        expected_up.record(d);
+    // At t = 29 s, up schedules chunks whose departure lands in [65 s, 70 s) -> pushed to 70 s.
+    let mut up_decisions = Vec::new();
+    for _ in 0..4 {
+        up_decisions.push(up.schedule_chunk(ms(29_000), 16_384, false));
     }
-    let expected_down = DelayHistogram::new();
-    for d in [20, 4_000, 2_000] {
-        expected_down.record(d);
+    let last_up = *up_decisions.last().expect("up decision");
+    assert_eq!(
+        last_up.depart_ns,
+        ms(70_000),
+        "rate-limited burst must land in [65s, 70s)"
+    );
+
+    // At t = 29 s, NO blackout has elapsed yet and nothing has been delivered yet.
+    let at_29s = metrics.snapshot_at(ms(29_000));
+    assert_eq!(at_29s.blackout_count, 0);
+    assert_eq!(at_29s.blackout_total_ms, 0);
+    assert!(!at_29s.blackout_in_progress);
+    assert_eq!(at_29s.up.frames_delayed, 0);
+    assert_eq!(at_29s.up.frames_forwarded, 0);
+
+    // Down sees [30 s, 35 s) at t = 31 s and delivers at t = 35 s.
+    let down_d = down.schedule_chunk(ms(31_000), 64, false);
+    assert_eq!(down_d.depart_ns, ms(35_000));
+    metrics.record_delivered_at(Direction::Down, 64, down_d, down_d.depart_ns);
+
+    let at_35s = metrics.snapshot_at(ms(35_000));
+    assert_eq!(at_35s.blackout_count, 1);
+    assert_eq!(at_35s.blackout_total_ms, 5_000);
+    assert!(!at_35s.blackout_in_progress);
+
+    // Deliver the rate-limited up chunks at their actual departure times.
+    for d in up_decisions {
+        metrics.record_delivered_at(Direction::Up, 16_384, d, d.depart_ns);
     }
-    let snap = metrics.snapshot_at(ms(36_000));
-    assert_eq!(
-        (snap.up.delay_p50_ms, snap.up.delay_p95_ms, snap.up.delay_max_ms),
-        expected_up.percentiles()
-    );
-    assert_eq!(
-        (snap.down.delay_p50_ms, snap.down.delay_p95_ms, snap.down.delay_max_ms),
-        expected_down.percentiles()
-    );
 
-    // Reset during blackout clears histograms; post-reset sample reflects only the new delay.
-    metrics.reset_at(ms(34_500));
-    let zeroed = metrics.snapshot_at(ms(34_500));
-    assert_eq!(
-        (zeroed.up.delay_p50_ms, zeroed.up.delay_p95_ms, zeroed.up.delay_max_ms),
-        (0, 0, 0)
-    );
-    metrics.record_scheduled(Direction::Up, up1.schedule_chunk(ms(34_500), 64, true));
-    let after = metrics.snapshot_at(ms(35_000));
-    assert_eq!(
-        (after.up.delay_p50_ms, after.up.delay_p95_ms, after.up.delay_max_ms),
-        (500, 500, 500)
-    );
+    // At t = 70 s, BOTH [30 s, 35 s) and [65 s, 70 s) have elapsed -> 2 windows, 10,000 ms.
+    let at_70s = metrics.snapshot_at(ms(70_000));
+    assert_eq!(at_70s.blackout_count, 2);
+    assert_eq!(at_70s.blackout_total_ms, 10_000);
+    assert!(!at_70s.blackout_in_progress);
 }
 
 #[test]
-fn blackout_count_stays_consistent_across_blackout_scenarios() {
+fn no_traffic_for_100s_still_integrates_exact_blackout_counts_and_durations() {
     let clock = Arc::new(SteppedClock::new(0));
-    let metrics = LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>);
-    let gap = GapSchedule::new(30_000, 5_000); // Gap 0: [30s, 35s), Gap 1: [65s, 70s)
-    let profile = fixed_profile(100, 0, Some(gap));
+    let blackout_gap = ProfileName::Blackout.profile().gap; // 30s open / 5s gap, cycle 35s
+    let metrics = LinkMetrics::with_clock_and_gap(Arc::clone(&clock) as Arc<dyn Clock>, blackout_gap);
 
-    let mut up1 = DirectionShaper::new(profile, Direction::Up, 1, Some(gap));
-    let mut down1 = DirectionShaper::new(profile, Direction::Down, 1, Some(gap));
-    metrics.record_connection();
+    // Zero connections, zero chunks.
+    let at_99_999 = metrics.snapshot_at(ms(99_999));
+    assert_eq!(at_99_999.elapsed_ms, 99_999);
+    assert_eq!(at_99_999.blackout_count, 2);
+    assert_eq!(at_99_999.blackout_total_ms, 10_000);
+    assert!(!at_99_999.blackout_in_progress);
+    assert_eq!(at_99_999.up, DirectionMeasurement::default());
+    assert_eq!(at_99_999.down, DirectionMeasurement::default());
 
-    // 1. Both directions seeing [30s, 35s): counted once.
-    metrics.record_scheduled(Direction::Up, up1.schedule_chunk(ms(31_000), 64, true));
-    metrics.record_scheduled(Direction::Down, down1.schedule_chunk(ms(31_100), 64, true));
-    assert_eq!(metrics.snapshot_at(ms(31_200)).blackout_count, 1);
+    // At exactly 100 s, [30s, 35s) and [65s, 70s) have elapsed, and [100s, 105s) is starting.
+    let at_100s = metrics.snapshot_at(ms(100_000));
+    assert_eq!(at_100s.elapsed_ms, 100_000);
+    assert_eq!(at_100s.blackout_count, 2);
+    assert_eq!(at_100s.blackout_total_ms, 10_000);
+    assert!(at_100s.blackout_in_progress);
 
-    // 2. Reconnect during [30s, 35s): NOT double-counted.
-    metrics.record_connection();
-    let mut up2 = DirectionShaper::new(profile, Direction::Up, 2, Some(gap));
-    metrics.record_scheduled(Direction::Up, up2.schedule_chunk(ms(32_000), 64, true));
-    assert_eq!(metrics.snapshot_at(ms(32_100)).blackout_count, 1);
-
-    // 3. Second concurrent connection in [30s, 35s): NOT double-counted.
-    metrics.record_connection();
-    let mut up3 = DirectionShaper::new(profile, Direction::Up, 3, Some(gap));
-    metrics.record_scheduled(Direction::Up, up3.schedule_chunk(ms(32_500), 64, true));
-    assert_eq!(metrics.snapshot_at(ms(32_600)).blackout_count, 1);
-
-    // 4. Step change during blackout to an overlapping/extending schedule [34s, 36s):
-    //    same continuous blackout, so blackout_count remains 1.
-    let step2_gap = GapSchedule::new(10_000, 2_000); // cycle 12s -> [34s, 36s), [46s, 48s)
-    let mut up_step2 = DirectionShaper::new(
-        fixed_profile(100, 0, Some(step2_gap)),
-        Direction::Up,
-        4,
-        Some(step2_gap),
-    );
-    metrics.record_scheduled(Direction::Up, up_step2.schedule_chunk(ms(34_200), 64, true));
-    assert_eq!(metrics.snapshot_at(ms(36_000)).blackout_count, 1);
-
-    // Next disjoint window on step 2 ([46s, 48s)) increments blackout_count to 2, even though
-    // a later step change switches to a schedule with cycle index 1 at [65s, 70s).
-    metrics.record_scheduled(Direction::Up, up_step2.schedule_chunk(ms(46_500), 64, true));
-    assert_eq!(metrics.snapshot_at(ms(48_000)).blackout_count, 2);
-
-    // 5. Reset during a blackout [65s, 70s): zeroes count, then post-reset traffic counts the
-    //    remaining window at most once across directions and reconnects.
-    metrics.record_scheduled(Direction::Up, up1.schedule_chunk(ms(66_000), 64, true));
-    assert_eq!(metrics.snapshot_at(ms(66_500)).blackout_count, 3);
-    metrics.reset_at(ms(67_000));
-    assert_eq!(metrics.snapshot_at(ms(67_000)).blackout_count, 0);
-    metrics.record_scheduled(Direction::Up, up1.schedule_chunk(ms(67_500), 64, true));
-    metrics.record_scheduled(Direction::Down, down1.schedule_chunk(ms(68_000), 64, true));
-    metrics.record_connection();
-    metrics.record_scheduled(Direction::Up, up2.schedule_chunk(ms(68_500), 64, true));
-    assert_eq!(metrics.snapshot_at(ms(70_000)).blackout_count, 1);
+    // Satellite profile (15s open / 1s gap, cycle 16s): 6 full windows in [0, 100s).
+    let sat_metrics =
+        LinkMetrics::with_clock_and_gap(Arc::new(SteppedClock::new(0)), ProfileName::Satellite.profile().gap);
+    let sat_100s = sat_metrics.snapshot_at(ms(100_000));
+    assert_eq!(sat_100s.blackout_count, 6);
+    assert_eq!(sat_100s.blackout_total_ms, 6_000);
+    assert!(!sat_100s.blackout_in_progress);
 }
 
 #[test]
-fn blackout_total_ms_stays_consistent_across_blackout_scenarios() {
-    let clock = Arc::new(SteppedClock::new(0));
-    let metrics = LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>);
+fn read_in_middle_of_blackout_window_counts_elapsed_part_and_flags_in_progress() {
     let gap = GapSchedule::new(30_000, 5_000); // [30s, 35s)
-    let profile = fixed_profile(100, 0, Some(gap));
+    let metrics = LinkMetrics::with_clock_and_gap(Arc::new(SteppedClock::new(0)), Some(gap));
 
-    let mut up1 = DirectionShaper::new(profile, Direction::Up, 1, Some(gap));
-    let mut down1 = DirectionShaper::new(profile, Direction::Down, 1, Some(gap));
-    metrics.record_connection();
-
-    // 1. Both directions in [30s, 35s): 5_000 ms once.
-    metrics.record_scheduled(Direction::Up, up1.schedule_chunk(ms(31_000), 64, true));
-    metrics.record_scheduled(Direction::Down, down1.schedule_chunk(ms(31_100), 64, true));
-    assert_eq!(metrics.snapshot_at(ms(31_200)).blackout_total_ms, 5_000);
-
-    // 2. Reconnect and 3. second concurrent connection in [30s, 35s): still 5_000 ms.
-    metrics.record_connection();
-    let mut up2 = DirectionShaper::new(profile, Direction::Up, 2, Some(gap));
-    metrics.record_scheduled(Direction::Up, up2.schedule_chunk(ms(32_000), 64, true));
-    metrics.record_connection();
-    let mut up3 = DirectionShaper::new(profile, Direction::Up, 3, Some(gap));
-    metrics.record_scheduled(Direction::Up, up3.schedule_chunk(ms(32_500), 64, true));
-    assert_eq!(metrics.snapshot_at(ms(32_600)).blackout_total_ms, 5_000);
-
-    // 4. Step change during blackout to [34s, 36s): adds only the 1_000 ms extension (total 6_000 ms).
-    let step2_gap = GapSchedule::new(10_000, 2_000);
-    let mut up_step2 = DirectionShaper::new(
-        fixed_profile(100, 0, Some(step2_gap)),
-        Direction::Up,
-        4,
-        Some(step2_gap),
+    // Before window starts: 0 count, 0 ms, not in progress.
+    let before = metrics.snapshot_at(ms(29_999));
+    assert_eq!(
+        (
+            before.blackout_count,
+            before.blackout_total_ms,
+            before.blackout_in_progress
+        ),
+        (0, 0, false)
     );
-    metrics.record_scheduled(Direction::Up, up_step2.schedule_chunk(ms(34_200), 64, true));
-    assert_eq!(metrics.snapshot_at(ms(36_000)).blackout_total_ms, 6_000);
 
-    // 5. Reset at 67s in the middle of [65s, 70s): zeroes total, and post-reset traffic in the
-    //    remainder [67s, 70s) adds only 3_000 ms once (never 5_000 ms and never 6_000 ms).
-    metrics.record_scheduled(Direction::Up, up1.schedule_chunk(ms(66_000), 64, true));
-    assert_eq!(metrics.snapshot_at(ms(66_500)).blackout_total_ms, 11_000);
-    metrics.reset_at(ms(67_000));
-    assert_eq!(metrics.snapshot_at(ms(67_000)).blackout_total_ms, 0);
-    metrics.record_scheduled(Direction::Up, up1.schedule_chunk(ms(67_500), 64, true));
-    metrics.record_scheduled(Direction::Down, down1.schedule_chunk(ms(68_000), 64, true));
-    metrics.record_connection();
-    metrics.record_scheduled(Direction::Up, up2.schedule_chunk(ms(68_500), 64, true));
-    assert_eq!(metrics.snapshot_at(ms(70_000)).blackout_total_ms, 3_000);
+    // Exact start of window (0 ms elapsed in window): count 0, total 0, in progress true.
+    let start = metrics.snapshot_at(ms(30_000));
+    assert_eq!(
+        (
+            start.blackout_count,
+            start.blackout_total_ms,
+            start.blackout_in_progress
+        ),
+        (0, 0, true)
+    );
+
+    // Middle of window at 32,500 ms: count 1, elapsed 2,500 ms, in progress true.
+    let mid = metrics.snapshot_at(ms(32_500));
+    assert_eq!(
+        (mid.blackout_count, mid.blackout_total_ms, mid.blackout_in_progress),
+        (1, 2_500, true)
+    );
+
+    // Exact end of window at 35,000 ms: count 1, full 5,000 ms, in progress false.
+    let end = metrics.snapshot_at(ms(35_000));
+    assert_eq!(
+        (end.blackout_count, end.blackout_total_ms, end.blackout_in_progress),
+        (1, 5_000, false)
+    );
 }
 
 #[test]
-fn reconnects_seen_stays_consistent_across_blackout_scenarios() {
+fn blackout_window_crossing_step_change_handles_continuation_separation_and_clean() {
+    // Case A: Step 1 (30s/5s -> [30s, 35s)) switches at 32s to Step 2 (10s/8s, cycle 18s -> [28s, 36s)).
+    // Continuous blackout [30s, 36s) = 1 window, 6,000 ms.
+    let m_cont = LinkMetrics::with_clock_and_gap(Arc::new(SteppedClock::new(0)), Some(GapSchedule::new(30_000, 5_000)));
+    m_cont.set_gap_schedule_at(Some(GapSchedule::new(10_000, 8_000)), ms(32_000));
+    let mid = m_cont.snapshot_at(ms(34_000));
+    assert_eq!(
+        (mid.blackout_count, mid.blackout_total_ms, mid.blackout_in_progress),
+        (1, 4_000, true)
+    );
+    let done = m_cont.snapshot_at(ms(36_000));
+    assert_eq!(
+        (done.blackout_count, done.blackout_total_ms, done.blackout_in_progress),
+        (1, 6_000, false)
+    );
+
+    // Case B: Step 1 (30s/5s -> [30s, 35s)) switches at 32s to Step 2 (10s/2s, cycle 12s -> [34s, 36s)).
+    // Open interval [32s, 34s) separates [30s, 32s) and [34s, 36s) -> 2 windows, 4,000 ms.
+    let m_sep = LinkMetrics::with_clock_and_gap(Arc::new(SteppedClock::new(0)), Some(GapSchedule::new(30_000, 5_000)));
+    m_sep.set_gap_schedule_at(Some(GapSchedule::new(10_000, 2_000)), ms(32_000));
+    let open = m_sep.snapshot_at(ms(33_000));
+    assert_eq!(
+        (open.blackout_count, open.blackout_total_ms, open.blackout_in_progress),
+        (1, 2_000, false)
+    );
+    let second_mid = m_sep.snapshot_at(ms(35_000));
+    assert_eq!(
+        (
+            second_mid.blackout_count,
+            second_mid.blackout_total_ms,
+            second_mid.blackout_in_progress
+        ),
+        (2, 3_000, true)
+    );
+    let second_done = m_sep.snapshot_at(ms(36_000));
+    assert_eq!(
+        (
+            second_done.blackout_count,
+            second_done.blackout_total_ms,
+            second_done.blackout_in_progress
+        ),
+        (2, 4_000, false)
+    );
+
+    // Case C: Step 1 (30s/5s) switches at 32s to Clean (None) -> ends blackout at 32s.
+    let m_clean =
+        LinkMetrics::with_clock_and_gap(Arc::new(SteppedClock::new(0)), Some(GapSchedule::new(30_000, 5_000)));
+    m_clean.set_gap_schedule_at(None, ms(32_000));
+    let after = m_clean.snapshot_at(ms(40_000));
+    assert_eq!(
+        (
+            after.blackout_count,
+            after.blackout_total_ms,
+            after.blackout_in_progress
+        ),
+        (1, 2_000, false)
+    );
+}
+
+#[test]
+fn reset_in_middle_of_window_restarts_elapsed_blackout_accounting() {
+    let gap = GapSchedule::new(30_000, 5_000); // [30s, 35s), [65s, 70s)
+    let metrics = LinkMetrics::with_clock_and_gap(Arc::new(SteppedClock::new(0)), Some(gap));
+
+    let pre = metrics.snapshot_at(ms(32_000));
+    assert_eq!(
+        (pre.blackout_count, pre.blackout_total_ms, pre.blackout_in_progress),
+        (1, 2_000, true)
+    );
+
+    metrics.reset_at(ms(32_000));
+    let right_after = metrics.snapshot_at(ms(32_000));
+    assert_eq!(right_after.elapsed_ms, 0);
+    assert_eq!(
+        (
+            right_after.blackout_count,
+            right_after.blackout_total_ms,
+            right_after.blackout_in_progress
+        ),
+        (0, 0, true)
+    );
+
+    let mid_rem = metrics.snapshot_at(ms(33_500));
+    assert_eq!(mid_rem.elapsed_ms, 1_500);
+    assert_eq!(
+        (
+            mid_rem.blackout_count,
+            mid_rem.blackout_total_ms,
+            mid_rem.blackout_in_progress
+        ),
+        (1, 1_500, true)
+    );
+
+    let end_rem = metrics.snapshot_at(ms(35_000));
+    assert_eq!(end_rem.elapsed_ms, 3_000);
+    assert_eq!(
+        (
+            end_rem.blackout_count,
+            end_rem.blackout_total_ms,
+            end_rem.blackout_in_progress
+        ),
+        (1, 3_000, false)
+    );
+
+    let next_done = metrics.snapshot_at(ms(70_000));
+    assert_eq!(next_done.elapsed_ms, 38_000);
+    assert_eq!(
+        (
+            next_done.blackout_count,
+            next_done.blackout_total_ms,
+            next_done.blackout_in_progress
+        ),
+        (2, 8_000, false)
+    );
+}
+
+/// Independent millisecond-resolution reference oracle for clock-based blackout counters.
+///
+/// Uses only the active segment schedule and `[epoch_ms, now_ms)`; never inspects traffic.
+fn reference_blackout_oracle(segments: &[(u64, Option<GapSchedule>)], epoch_ms: u64, now_ms: u64) -> (u64, u64, bool) {
+    let active_gap_at = |t_ms: u64| -> Option<GapSchedule> {
+        let mut active = None;
+        for &(start_ms, gap) in segments {
+            if start_ms <= t_ms {
+                active = gap;
+            } else {
+                break;
+            }
+        }
+        active
+    };
+    let in_gap_at = |t_ms: u64| -> bool {
+        let Some(g) = active_gap_at(t_ms) else {
+            return false;
+        };
+        if g.interval_ms == 0 || g.duration_ms == 0 {
+            return false;
+        }
+        let cycle = g.interval_ms + g.duration_ms;
+        (t_ms % cycle) >= g.interval_ms
+    };
+
+    let in_progress = in_gap_at(now_ms);
+    if now_ms <= epoch_ms {
+        return (0, 0, in_progress);
+    }
+
+    let mut count = 0u64;
+    let mut total_ms = 0u64;
+    let mut prev_blackout = false;
+    for t in epoch_ms..now_ms {
+        let cur = in_gap_at(t);
+        if cur {
+            total_ms += 1;
+            if !prev_blackout {
+                count += 1;
+            }
+        }
+        prev_blackout = cur;
+    }
+    (count, total_ms, in_progress)
+}
+
+fn run_property_trial(rng: &mut SeededRng, trial: u64) {
+    // Build a random 1..=4 segment schedule over [0, 30_000 ms] (using 200 ms..2_000 ms
+    // intervals so each trial spans many gap cycles while keeping the reference oracle fast).
+    let num_segs = 1 + rng.next_bounded(4);
+    let mut segments: Vec<(u64, Option<GapSchedule>)> = Vec::new();
+    let mut cursor_ms = 0u64;
+    for seg_idx in 0..num_segs {
+        let gap = if rng.next_bounded(4) == 0 {
+            None
+        } else {
+            let interval_ms = 200 + rng.next_bounded(1_800);
+            let duration_ms = 100 + rng.next_bounded(900);
+            Some(GapSchedule::new(interval_ms, duration_ms))
+        };
+        segments.push((cursor_ms, gap));
+        if seg_idx + 1 < num_segs {
+            cursor_ms += 500 + rng.next_bounded(4_500);
+        }
+    }
+    let horizon_ms = cursor_ms + 2_000 + rng.next_bounded(6_000);
+
+    let clock_traffic = Arc::new(SteppedClock::new(0));
+    let m_traffic = LinkMetrics::with_clock_and_gap(Arc::clone(&clock_traffic) as Arc<dyn Clock>, segments[0].1);
+    let m_idle = LinkMetrics::with_clock_and_gap(Arc::new(SteppedClock::new(0)), segments[0].1);
+
+    for &(start_ms, gap) in segments.iter().skip(1) {
+        m_traffic.set_gap_schedule_at(gap, ms(start_ms));
+        m_idle.set_gap_schedule_at(gap, ms(start_ms));
+    }
+
+    let mut shapers = build_random_shapers(rng, trial, &segments, &m_traffic);
+    let mut epoch_ms = 0u64;
+    if rng.next_bounded(2) == 0 {
+        let reset_ms = rng.next_bounded(horizon_ms);
+        assert_random_reads(rng, &segments, &m_traffic, &m_idle, epoch_ms, reset_ms, 5, trial);
+        m_traffic.reset_at(ms(reset_ms));
+        m_idle.reset_at(ms(reset_ms));
+        epoch_ms = reset_ms;
+    }
+
+    if !shapers.is_empty() {
+        let num_chunks = rng.next_bounded(40);
+        for _ in 0..num_chunks {
+            let idx = usize::try_from(rng.next_bounded(shapers.len() as u64)).unwrap_or(0);
+            let arrival_ms = epoch_ms + rng.next_bounded(horizon_ms.saturating_sub(epoch_ms).max(1));
+            let bytes = 64 + rng.next_bounded(16_384);
+            let (dir, shaper) = &mut shapers[idx];
+            let d = shaper.schedule_chunk(ms(arrival_ms), bytes, true);
+            m_traffic.record_delivered_at(*dir, bytes, d, d.depart_ns);
+        }
+    }
+
+    assert_random_reads(rng, &segments, &m_traffic, &m_idle, epoch_ms, horizon_ms, 10, trial);
+}
+
+fn build_random_shapers(
+    rng: &mut SeededRng,
+    trial: u64,
+    segments: &[(u64, Option<GapSchedule>)],
+    m_traffic: &LinkMetrics,
+) -> Vec<(Direction, DirectionShaper)> {
+    let num_conns = rng.next_bounded(6);
+    let num_segs = segments.len() as u64;
+    let mut shapers = Vec::new();
+    for conn in 0..num_conns {
+        m_traffic.record_connection();
+        let seg_gap = segments[usize::try_from(rng.next_bounded(num_segs)).unwrap_or(0)].1;
+        let mut prof = fixed_profile(
+            rng.next_bounded(200),
+            u16::try_from(rng.next_bounded(200)).unwrap_or(0),
+            seg_gap,
+        );
+        if rng.next_bounded(2) == 0 {
+            prof.rate_up_kbit = Some(10 + rng.next_bounded(500));
+        }
+        if rng.next_bounded(2) == 0 {
+            prof.rate_down_kbit = Some(10 + rng.next_bounded(500));
+        }
+        shapers.push((
+            Direction::Up,
+            DirectionShaper::new(prof, Direction::Up, trial * 31 + conn, seg_gap),
+        ));
+        shapers.push((
+            Direction::Down,
+            DirectionShaper::new(prof, Direction::Down, trial * 31 + conn, seg_gap),
+        ));
+    }
+    shapers
+}
+
+#[allow(clippy::too_many_arguments)]
+fn assert_random_reads(
+    rng: &mut SeededRng,
+    segments: &[(u64, Option<GapSchedule>)],
+    m_traffic: &LinkMetrics,
+    m_idle: &LinkMetrics,
+    epoch_ms: u64,
+    upper_ms: u64,
+    samples: usize,
+    trial: u64,
+) {
+    let span = upper_ms.saturating_sub(epoch_ms) + 1;
+    for _ in 0..samples {
+        let read_ms = epoch_ms + rng.next_bounded(span);
+        let s_t = m_traffic.snapshot_at(ms(read_ms));
+        let s_i = m_idle.snapshot_at(ms(read_ms));
+        let expected = reference_blackout_oracle(segments, epoch_ms, read_ms);
+        assert_eq!(
+            (s_t.blackout_count, s_t.blackout_total_ms, s_t.blackout_in_progress),
+            expected,
+            "trial {trial} traffic read at {read_ms}ms (epoch {epoch_ms}ms)"
+        );
+        assert_eq!(
+            (s_i.blackout_count, s_i.blackout_total_ms, s_i.blackout_in_progress),
+            expected,
+            "trial {trial} idle read at {read_ms}ms (epoch {epoch_ms}ms)"
+        );
+        assert_eq!(s_t.elapsed_ms, s_i.elapsed_ms);
+    }
+}
+
+#[test]
+fn property_random_traffic_connections_rates_and_reads_never_change_clock_blackouts() {
+    let mut rng = SeededRng::new(0x5EED_CAFE_BABE_1234);
+    for trial in 0..80u64 {
+        run_property_trial(&mut rng, trial);
+    }
+}
+
+#[test]
+fn traffic_counters_are_recorded_at_delivery_time_never_at_scheduling_time() {
+    let server = EchoServer::start();
     let clock = Arc::new(SteppedClock::new(0));
-    let metrics = LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>);
+    let metrics = Arc::new(LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>));
+
+    // 200 ms fixed delay, 100% loss (400 ms RTO -> 600 ms total delay).
+    let profile = fixed_profile(200, 1_000, None);
+    let proxy = LinkProxy::start(ProxyConfig::for_target(server.addr, profile).with_metrics(Arc::clone(&metrics)))
+        .expect("start proxy");
+
+    let mut client = TcpStream::connect(proxy.local_addr()).expect("connect");
+    client.set_nodelay(true).expect("nodelay");
+    client.write_all(&[0xABu8; 64]).expect("send");
+
+    // Wait until the proxy reader has scheduled the chunk at t = 0 (depart_ns = 600 ms).
+    wait_until("chunk scheduled", || proxy.scheduled_chunks() == 1);
+
+    // At t = 0 (and t = 599 ms), the chunk is queued in flight: ZERO traffic counters may have moved.
+    clock.set_ms(599);
+    std::thread::sleep(Duration::from_millis(5));
+    let in_flight = metrics.snapshot();
+    assert_eq!(in_flight.up, DirectionMeasurement::default());
+    assert_eq!(in_flight.down, DirectionMeasurement::default());
+    assert_eq!(in_flight.first_frame_after_reconnect_ms, None);
+    let stats_in_flight = proxy.stats();
+    assert_eq!(stats_in_flight.bytes_up, 0);
+    assert_eq!(stats_in_flight.stalls_up, 0);
+
+    // Advance to t = 600 ms -> up chunk delivers!
+    clock.set_ms(600);
+    wait_until("up chunk delivered", || metrics.snapshot().up.frames_forwarded == 1);
+    let after_up = metrics.snapshot();
+    assert_eq!(after_up.up.bytes_forwarded, 64);
+    assert_eq!(after_up.up.frames_forwarded, 1);
+    assert_eq!(after_up.up.frames_dropped_by_loss, 1);
+    assert_eq!(after_up.up.frames_delayed, 1);
+    assert_eq!(after_up.up.delay_max_ms, 600);
+    assert_eq!(after_up.first_frame_after_reconnect_ms, Some(600));
+    assert_eq!(proxy.stats().stalls_up, 1);
+
+    // Wait for echo reply to be scheduled at t = 600 ms (depart_ns = 1_200 ms), then shut down
+    // the proxy BEFORE t = 1_200 ms: the undelivered down chunk must NEVER be counted.
+    wait_until("down chunk scheduled", || proxy.scheduled_chunks() == 2);
+    assert_eq!(metrics.snapshot().down, DirectionMeasurement::default());
+    proxy.shutdown();
+    clock.set_ms(2_000);
+    std::thread::sleep(Duration::from_millis(10));
+    assert_eq!(metrics.snapshot().down, DirectionMeasurement::default());
+    assert_eq!(proxy.stats().stalls_down, 0);
+}
+
+#[test]
+fn elapsed_ms_reconnects_and_first_frame_stay_consistent_across_blackout_scenarios() {
+    let clock = Arc::new(SteppedClock::new(0));
+    let gap = GapSchedule::new(30_000, 5_000);
+    let metrics = LinkMetrics::with_clock_and_gap(Arc::clone(&clock) as Arc<dyn Clock>, Some(gap));
 
     // Initial connection leaves reconnects_seen == 0.
     metrics.record_connection();
-    assert_eq!(metrics.snapshot_at(ms(1_000)).reconnects_seen, 0);
-
-    // Both directions seeing blackout does not touch reconnects_seen.
-    metrics.record_blackout_window(GapWindow {
-        start_ns: ms(30_000),
-        end_ns: ms(35_000),
-    });
-    assert_eq!(metrics.snapshot_at(ms(31_000)).reconnects_seen, 0);
-
-    // Reconnect during blackout -> 1; second concurrent connection during blackout -> 2.
-    metrics.record_connection();
-    assert_eq!(metrics.snapshot_at(ms(32_000)).reconnects_seen, 1);
-    metrics.record_connection();
-    assert_eq!(metrics.snapshot_at(ms(32_500)).reconnects_seen, 2);
-
-    // Step change during blackout that opens a new step proxy connection -> 3.
-    metrics.record_connection();
-    assert_eq!(metrics.snapshot_at(ms(33_000)).reconnects_seen, 3);
-
-    // Reset during blackout zeroes reconnects_seen, while the next connection counts as 1.
-    metrics.reset_at(ms(34_000));
-    assert_eq!(metrics.snapshot_at(ms(34_000)).reconnects_seen, 0);
-    metrics.record_connection();
-    assert_eq!(metrics.snapshot_at(ms(34_500)).reconnects_seen, 1);
-}
-
-#[test]
-fn first_frame_after_reconnect_ms_stays_consistent_across_blackout_scenarios() {
-    let clock = Arc::new(SteppedClock::new(0));
-    let metrics = LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>);
-
-    // Initial connection: first frame in either direction records elapsed ms on the shared clock.
-    metrics.record_connection();
+    assert_eq!(metrics.snapshot_at(ms(50)).reconnects_seen, 0);
     assert_eq!(metrics.snapshot_at(ms(50)).first_frame_after_reconnect_ms, None);
     metrics.record_forwarded_at(Direction::Up, 64, ms(120));
     metrics.record_forwarded_at(Direction::Down, 64, ms(240));
     assert_eq!(metrics.snapshot_at(ms(300)).first_frame_after_reconnect_ms, Some(120));
 
-    // Reconnect and second connection during blackout [30s, 35s): first forwarded frame when
-    // blackout lifts records 35_000 ms.
-    metrics.record_blackout_window(GapWindow {
-        start_ns: ms(30_000),
-        end_ns: ms(35_000),
-    });
+    // Reconnect and second connection during blackout [30s, 35s).
     metrics.record_connection();
     metrics.record_connection();
+    assert_eq!(metrics.snapshot_at(ms(32_000)).reconnects_seen, 2);
     metrics.record_forwarded_at(Direction::Down, 64, ms(35_000));
-    metrics.record_forwarded_at(Direction::Up, 64, ms(35_100));
     assert_eq!(
         metrics.snapshot_at(ms(35_200)).first_frame_after_reconnect_ms,
         Some(35_000)
     );
 
-    // Step change during blackout followed by a new connection: first frame updates to 38_000 ms.
-    metrics.record_connection();
-    metrics.record_forwarded_at(Direction::Up, 64, ms(38_000));
-    assert_eq!(
-        metrics.snapshot_at(ms(38_100)).first_frame_after_reconnect_ms,
-        Some(38_000)
-    );
+    // Reset during blackout clears reconnects_seen and first_frame_after_reconnect_ms,
+    // while retaining that connection #1 already occurred.
+    metrics.reset_at(ms(67_000));
+    let zeroed = metrics.snapshot_at(ms(67_000));
+    assert_eq!(zeroed.elapsed_ms, 0);
+    assert_eq!(zeroed.reconnects_seen, 0);
+    assert_eq!(zeroed.first_frame_after_reconnect_ms, None);
+    assert!(zeroed.blackout_in_progress);
 
-    // Reset during blackout clears to None; forwarding without a new connection leaves it None;
-    // a new connection after reset records ms relative to the reset timestamp.
-    metrics.reset_at(ms(40_000));
-    assert_eq!(metrics.snapshot_at(ms(40_000)).first_frame_after_reconnect_ms, None);
-    metrics.record_forwarded_at(Direction::Up, 64, ms(40_200));
-    assert_eq!(metrics.snapshot_at(ms(40_300)).first_frame_after_reconnect_ms, None);
+    metrics.record_forwarded_at(Direction::Up, 64, ms(67_200));
+    assert_eq!(metrics.snapshot_at(ms(67_300)).first_frame_after_reconnect_ms, None);
     metrics.record_connection();
-    metrics.record_forwarded_at(Direction::Down, 64, ms(40_750));
+    metrics.record_forwarded_at(Direction::Down, 64, ms(67_750));
+    let after = metrics.snapshot_at(ms(68_000));
+    assert_eq!(after.elapsed_ms, 1_000);
+    assert_eq!(after.reconnects_seen, 1);
+    assert_eq!(after.first_frame_after_reconnect_ms, Some(750));
+}
+
+#[test]
+fn delay_percentiles_and_direction_counters_reflect_delivered_chunks_only() {
+    let clock = Arc::new(SteppedClock::new(0));
+    let gap = GapSchedule::new(30_000, 5_000);
+    let profile = fixed_profile(20, 0, Some(gap));
+    let metrics = LinkMetrics::with_clock_and_gap(Arc::clone(&clock) as Arc<dyn Clock>, Some(gap));
+
+    let mut up = DirectionShaper::new(profile, Direction::Up, 1, Some(gap));
+    let mut down = DirectionShaper::new(profile, Direction::Down, 1, Some(gap));
+
+    let up_first = up.schedule_chunk(ms(1_000), 64, true);
+    let down_first = down.schedule_chunk(ms(1_000), 96, true);
+    let up_second = up.schedule_chunk(ms(31_000), 64, true); // 4_000 ms delay
+    let up_third = up.schedule_chunk(ms(32_000), 64, true); // 3_000 ms delay
+    let down_second = down.schedule_chunk(ms(31_000), 96, true); // 4_000 ms delay
+
+    for (d, bytes) in [(up_first, 64), (up_second, 64), (up_third, 64)] {
+        metrics.record_delivered_at(Direction::Up, bytes, d, d.depart_ns);
+    }
+    for (d, bytes) in [(down_first, 96), (down_second, 96)] {
+        metrics.record_delivered_at(Direction::Down, bytes, d, d.depart_ns);
+    }
+
+    let expected_up = DelayHistogram::new();
+    for v in [20, 4_000, 3_000] {
+        expected_up.record(v);
+    }
+    let expected_down = DelayHistogram::new();
+    for v in [20, 4_000] {
+        expected_down.record(v);
+    }
+
+    let snap = metrics.snapshot_at(ms(35_000));
+    assert_eq!(snap.up.bytes_forwarded, 192);
+    assert_eq!(snap.up.frames_forwarded, 3);
+    assert_eq!(snap.up.frames_delayed, 3);
     assert_eq!(
-        metrics.snapshot_at(ms(41_000)).first_frame_after_reconnect_ms,
-        Some(750)
+        (snap.up.delay_p50_ms, snap.up.delay_p95_ms, snap.up.delay_max_ms),
+        expected_up.percentiles()
+    );
+    assert_eq!(snap.down.bytes_forwarded, 192);
+    assert_eq!(snap.down.frames_forwarded, 2);
+    assert_eq!(snap.down.frames_delayed, 2);
+    assert_eq!(
+        (snap.down.delay_p50_ms, snap.down.delay_p95_ms, snap.down.delay_max_ms),
+        expected_down.percentiles()
     );
 }
 
@@ -523,6 +635,10 @@ struct EchoServer {
 
 impl EchoServer {
     fn start() -> Self {
+        Self::start_with_req_size(64)
+    }
+
+    fn start_with_req_size(req_size: usize) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind upstream");
         let addr = listener.local_addr().expect("upstream addr");
         listener.set_nonblocking(true).expect("nonblocking");
@@ -536,7 +652,7 @@ impl EchoServer {
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_nodelay(true);
                         workers.push(std::thread::spawn(move || {
-                            let mut req = [0u8; 64];
+                            let mut req = vec![0u8; req_size];
                             let reply = [0x5Au8; 96];
                             while stream.read_exact(&mut req).is_ok() {
                                 if stream.write_all(&reply).is_err() || stream.flush().is_err() {
@@ -583,58 +699,78 @@ fn run_step1_script(upstream_addr: std::net::SocketAddr, clock: &SteppedClock, m
     let mut c1 = TcpStream::connect(proxy1.local_addr()).expect("connect c1");
     c1.set_nodelay(true).expect("nodelay c1");
     c1.write_all(&[1u8; 64]).expect("c1 send 1");
-    wait_until("ex1 up scheduled", || metrics.snapshot().up.frames_delayed == 1);
+    wait_until("ex1 up queued", || proxy1.scheduled_chunks() == 1);
+    assert_eq!(
+        metrics.snapshot().up.frames_delayed,
+        0,
+        "must not count at scheduling time"
+    );
     clock.set_ms(100);
-    wait_until("ex1 down scheduled", || metrics.snapshot().down.frames_delayed == 1);
+    wait_until("ex1 up delivered and down queued", || {
+        metrics.snapshot().up.frames_forwarded == 1 && proxy1.scheduled_chunks() == 2
+    });
+    assert_eq!(
+        metrics.snapshot().down.frames_delayed,
+        0,
+        "must not count at scheduling time"
+    );
     clock.set_ms(200);
     let mut reply = [0u8; 96];
     c1.read_exact(&mut reply).expect("c1 recv 1");
+    wait_until("ex1 down delivered", || metrics.snapshot().down.frames_forwarded == 1);
 
     // Exchange 2 & 3: Conn 1 and Conn 2 both send inside gap 0 [10_000, 15_000).
     clock.set_ms(11_000);
     c1.write_all(&[2u8; 64]).expect("c1 send 2");
-    wait_until("ex2 up scheduled", || metrics.snapshot().up.frames_delayed == 2);
+    wait_until("ex2 up queued", || proxy1.scheduled_chunks() == 3);
+    // Mid-window read at 11 s: 1_000 ms elapsed in [10s, 15s), in progress = true.
+    let mid_gap0 = metrics.snapshot();
+    assert_eq!(mid_gap0.blackout_count, 1);
+    assert_eq!(mid_gap0.blackout_total_ms, 1_000);
+    assert!(mid_gap0.blackout_in_progress);
+    assert_eq!(mid_gap0.up.frames_delayed, 1);
 
     clock.set_ms(12_000);
     let mut c2 = TcpStream::connect(proxy1.local_addr()).expect("connect c2");
     c2.set_nodelay(true).expect("nodelay c2");
     wait_until("c2 accepted", || metrics.snapshot().reconnects_seen == 1);
     c2.write_all(&[3u8; 64]).expect("c2 send 1");
-    wait_until("ex3 up scheduled", || metrics.snapshot().up.frames_delayed == 3);
+    wait_until("ex3 up queued", || proxy1.scheduled_chunks() == 4);
 
     // Release gap 0 at t = 15_000 ms; both connections forward up at 15_000 and down at 15_100.
     clock.set_ms(15_000);
-    wait_until("ex2+3 down scheduled", || metrics.snapshot().down.frames_delayed == 3);
+    wait_until("ex2+3 up delivered and down queued", || {
+        metrics.snapshot().up.frames_forwarded == 3 && proxy1.scheduled_chunks() == 6
+    });
     clock.set_ms(15_100);
     c1.read_exact(&mut reply).expect("c1 recv 2");
     c2.read_exact(&mut reply).expect("c2 recv 1");
+    wait_until("ex2+3 down delivered", || metrics.snapshot().down.frames_forwarded == 3);
 }
 
-#[test]
-fn end_to_end_scripted_stream_through_real_proxy_matches_independent_calculation() {
-    let server = EchoServer::start();
-    let clock = Arc::new(SteppedClock::new(0));
-    let metrics = Arc::new(LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>));
-
-    run_step1_script(server.addr, &clock, &metrics);
-
-    // Step 2: 50 ms delay + 100% loss (200 ms RTO -> 250 ms total), 10 s open / 2 s gap.
-    // Cycle = 12_000 ms -> gap 1 is [22_000, 24_000), gap 2 is [34_000, 36_000).
-    let step2_profile = fixed_profile(50, 1_000, Some(GapSchedule::new(10_000, 2_000)));
+fn run_step2_phase1(
+    upstream_addr: std::net::SocketAddr,
+    step2_profile: NetworkProfile,
+    clock: &SteppedClock,
+    metrics: &Arc<LinkMetrics>,
+) -> (LinkProxy, TcpStream) {
+    clock.set_ms(20_000);
     let proxy2 =
-        LinkProxy::start(ProxyConfig::for_target(server.addr, step2_profile).with_metrics(Arc::clone(&metrics)))
+        LinkProxy::start(ProxyConfig::for_target(upstream_addr, step2_profile).with_metrics(Arc::clone(metrics)))
             .expect("start proxy2");
 
-    // Exchange 4: Conn 3 sends inside step 2's gap [22_000, 24_000) at t = 22_500 ms.
+    // Exchange 4: Conn 3 sends 64 bytes inside step 2's gap [22_000, 24_000) at t = 22_500 ms.
     clock.set_ms(22_500);
     let mut c3 = TcpStream::connect(proxy2.local_addr()).expect("connect c3");
     c3.set_nodelay(true).expect("nodelay c3");
     wait_until("c3 accepted", || metrics.snapshot().reconnects_seen == 2);
     c3.write_all(&[4u8; 64]).expect("c3 send 1");
-    wait_until("ex4 up scheduled", || metrics.snapshot().up.frames_delayed == 4);
+    wait_until("ex4 up queued", || proxy2.scheduled_chunks() == 1);
 
     clock.set_ms(24_000);
-    wait_until("ex4 down scheduled", || metrics.snapshot().down.frames_delayed == 4);
+    wait_until("ex4 up delivered and down queued", || {
+        metrics.snapshot().up.frames_forwarded == 4 && proxy2.scheduled_chunks() == 2
+    });
     clock.set_ms(24_250);
     let mut reply = [0u8; 96];
     c3.read_exact(&mut reply).expect("c3 recv 1");
@@ -643,11 +779,6 @@ fn end_to_end_scripted_stream_through_real_proxy_matches_independent_calculation
         s.up.frames_forwarded == 4 && s.down.frames_forwarded == 4
     });
 
-    // Independently computed expectations at t = 25_000 ms:
-    // - Up delays:   [100, 4_000, 3_000, 1_500] -> sorted [100, 1_500, 3_000, 4_000]
-    //   p50 (2nd) = 1_500 -> histogram upper bound 1_540; p95 (4th) = 4_000; max = 4_000.
-    // - Down delays: [100, 100, 100, 250] -> p50 = 100; p95 = 250; max = 250.
-    // - Blackouts:   [10_000, 15_000) (5_000 ms) + [22_000, 24_000) (2_000 ms) = 2 / 7_000 ms.
     clock.set_ms(25_000);
     let expected_phase1 = LinkMeasurements {
         elapsed_ms: 25_000,
@@ -671,33 +802,48 @@ fn end_to_end_scripted_stream_through_real_proxy_matches_independent_calculation
         },
         blackout_count: 2,
         blackout_total_ms: 7_000,
+        blackout_in_progress: false,
         reconnects_seen: 2,
         first_frame_after_reconnect_ms: Some(24_000),
     };
     assert_eq!(proxy2.measurements(), expected_phase1);
+    (proxy2, c3)
+}
 
-    // Phase 2: Reset at t = 34_500 ms inside step 2's gap [34_000, 36_000), then send on c3.
+fn run_step2_phase2_reset(proxy2: &LinkProxy, c3: &mut TcpStream, clock: &SteppedClock, metrics: &Arc<LinkMetrics>) {
+    // Phase 2: Reset at t = 34_500 ms inside step 2's gap [34_000, 36_000).
     clock.set_ms(34_500);
     metrics.reset();
-    assert_eq!(proxy2.measurements(), LinkMeasurements::default());
+    assert_eq!(
+        proxy2.measurements(),
+        LinkMeasurements {
+            blackout_in_progress: true,
+            ..LinkMeasurements::default()
+        }
+    );
 
     c3.write_all(&[5u8; 64]).expect("c3 send 2");
-    wait_until("post-reset up scheduled", || metrics.snapshot().up.frames_delayed == 1);
+    wait_until("post-reset up queued", || proxy2.scheduled_chunks() == 3);
+    clock.set_ms(35_000);
+    let mid_post_reset = proxy2.measurements();
+    assert_eq!(mid_post_reset.elapsed_ms, 500);
+    assert_eq!(mid_post_reset.blackout_count, 1);
+    assert_eq!(mid_post_reset.blackout_total_ms, 500);
+    assert!(mid_post_reset.blackout_in_progress);
+    assert_eq!(mid_post_reset.up.frames_forwarded, 0);
+
     clock.set_ms(36_000);
-    wait_until("post-reset down scheduled", || {
-        metrics.snapshot().down.frames_delayed == 1
+    wait_until("post-reset up delivered and down queued", || {
+        metrics.snapshot().up.frames_forwarded == 1 && proxy2.scheduled_chunks() == 4
     });
     clock.set_ms(36_250);
+    let mut reply = [0u8; 96];
     c3.read_exact(&mut reply).expect("c3 recv 2");
     wait_until("post-reset forwarded", || {
         let s = metrics.snapshot();
         s.up.frames_forwarded == 1 && s.down.frames_forwarded == 1
     });
 
-    // Post-reset expectations at t = 36_250 ms:
-    // - elapsed_ms: 36_250 - 34_500 = 1_750.
-    // - Blackout remainder [34_500, 36_000): count = 1, total = 1_500 ms.
-    // - No new connection after reset: reconnects_seen = 0, first_frame_after_reconnect_ms = None.
     let expected_phase2 = LinkMeasurements {
         elapsed_ms: 1_750,
         up: DirectionMeasurement {
@@ -720,8 +866,105 @@ fn end_to_end_scripted_stream_through_real_proxy_matches_independent_calculation
         },
         blackout_count: 1,
         blackout_total_ms: 1_500,
+        blackout_in_progress: false,
         reconnects_seen: 0,
         first_frame_after_reconnect_ms: None,
     };
     assert_eq!(proxy2.measurements(), expected_phase2);
+}
+
+fn run_rate_limited_phase3_script(step2_profile: NetworkProfile, clock: &SteppedClock, metrics: &Arc<LinkMetrics>) {
+    // Phase 3: Rate-limited traffic on up (10 kbit/s = 1,250 B/s, 16,384 B burst) using a
+    // 12,800-byte request -> 96-byte ack server on the same shared LinkMetrics and clock.
+    let batch_len: usize = 12_800;
+    let batch_len_u64 = batch_len as u64;
+    let burst_server = EchoServer::start_with_req_size(batch_len);
+    let mut reply = [0u8; 96];
+
+    clock.set_ms(39_000);
+    let proxy3 =
+        LinkProxy::start(ProxyConfig::for_target(burst_server.addr, step2_profile).with_metrics(Arc::clone(metrics)))
+            .expect("start proxy3");
+    let mut c4 = TcpStream::connect(proxy3.local_addr()).expect("connect c4");
+    c4.set_nodelay(true).expect("nodelay c4");
+    wait_until("c4 accepted", || metrics.snapshot().reconnects_seen == 1);
+
+    c4.write_all(&vec![6u8; batch_len]).expect("c4 batch 1");
+    wait_until("batch 1 up queued", || proxy3.scheduled_chunks() >= 1);
+    clock.set_ms(39_250);
+    wait_until("batch 1 up delivered", || {
+        metrics.snapshot().up.bytes_forwarded == 64 + batch_len_u64
+    });
+    let up_frames_after_b1 = metrics.snapshot().up.frames_forwarded - 1;
+    wait_until("batch 1 ack queued on down", || {
+        proxy3.scheduled_chunks() == up_frames_after_b1 + 1
+    });
+    clock.set_ms(39_500);
+    c4.read_exact(&mut reply).expect("c4 recv batch 1 ack");
+    wait_until("batch 1 ack delivered", || {
+        metrics.snapshot().down.bytes_forwarded == 192
+    });
+
+    // Batch 2 at t = 39_500 ms (12,800 B): lands inside gap [46_000, 48_000) -> 48,000 ms.
+    let scheduled_before_b2 = proxy3.scheduled_chunks();
+    c4.write_all(&vec![7u8; batch_len]).expect("c4 batch 2");
+    wait_until("batch 2 up queued", || proxy3.scheduled_chunks() > scheduled_before_b2);
+
+    let at_39_5s = proxy3.measurements();
+    assert_eq!(at_39_5s.blackout_count, 1);
+    assert_eq!(at_39_5s.blackout_total_ms, 1_500);
+    assert!(!at_39_5s.blackout_in_progress);
+    assert_eq!(at_39_5s.up.bytes_forwarded, 64 + batch_len_u64);
+
+    clock.set_ms(47_000);
+    let at_47s = proxy3.measurements();
+    assert_eq!(at_47s.blackout_count, 2);
+    assert_eq!(at_47s.blackout_total_ms, 2_500);
+    assert!(at_47s.blackout_in_progress);
+
+    let expected_up_bytes = 64 + 2 * batch_len_u64;
+    clock.set_ms(48_000);
+    wait_until("batch 2 up delivered", || {
+        metrics.snapshot().up.bytes_forwarded == expected_up_bytes
+    });
+    let up_frames_after_b2 = metrics.snapshot().up.frames_forwarded - 1;
+    wait_until("batch 2 ack queued on down", || {
+        proxy3.scheduled_chunks() == up_frames_after_b2 + 2
+    });
+    clock.set_ms(48_250);
+    c4.read_exact(&mut reply).expect("c4 recv batch 2 ack");
+    wait_until("batch 2 ack delivered", || {
+        metrics.snapshot().down.bytes_forwarded == 288
+    });
+
+    clock.set_ms(49_000);
+    let at_49s = proxy3.measurements();
+    assert_eq!(at_49s.elapsed_ms, 14_500);
+    assert_eq!(at_49s.blackout_count, 2);
+    assert_eq!(at_49s.blackout_total_ms, 3_500);
+    assert!(!at_49s.blackout_in_progress);
+    assert_eq!(at_49s.up.bytes_forwarded, expected_up_bytes);
+    assert_eq!(at_49s.down.bytes_forwarded, 288);
+    assert_eq!(at_49s.reconnects_seen, 1);
+    assert_eq!(at_49s.first_frame_after_reconnect_ms, Some(4_750));
+    assert!(
+        at_49s.up.delay_max_ms >= 8_500,
+        "rate-limited batch pushed past [46s, 48s) must have >= 8.5s delay, got {}",
+        at_49s.up.delay_max_ms
+    );
+}
+
+#[test]
+fn end_to_end_scripted_stream_through_real_proxy_matches_independent_calculation() {
+    let server = EchoServer::start();
+    let clock = Arc::new(SteppedClock::new(0));
+    let metrics = Arc::new(LinkMetrics::with_clock(Arc::clone(&clock) as Arc<dyn Clock>));
+
+    run_step1_script(server.addr, &clock, &metrics);
+
+    let mut step2_profile = fixed_profile(50, 1_000, Some(GapSchedule::new(10_000, 2_000)));
+    step2_profile.rate_up_kbit = Some(10);
+    let (proxy2, mut c3) = run_step2_phase1(server.addr, step2_profile, &clock, &metrics);
+    run_step2_phase2_reset(&proxy2, &mut c3, &clock, &metrics);
+    run_rate_limited_phase3_script(step2_profile, &clock, &metrics);
 }
