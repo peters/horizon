@@ -4,6 +4,8 @@ mod blank_marker;
 pub(crate) mod history;
 mod question;
 
+use std::ops::Range;
+
 use crate::model::{AgentKind, PermissionPromptKind};
 use crate::reader::agent_common::full_row_band_bg;
 use crate::reader::common::{
@@ -14,7 +16,7 @@ use crate::reader::input::{ReaderLimits, TerminalLine, TerminalLines, clamp_utf8
 use crate::reader::layout::tables::clamp_pipe_table_columns;
 use crate::reader::layout::{AnswerLine, LayoutColors, TABLE_RULE, collapsed_tool, mark_layout};
 use crate::reader::live_status::{
-    claude_live_status_index, has_claude_interrupt_footer, parse_claude_completed_status, parse_claude_live_status,
+    claude_live_status_span, has_claude_interrupt_footer, parse_claude_completed_status, parse_claude_live_status,
 };
 use crate::reader::permission::{
     extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus,
@@ -273,7 +275,7 @@ struct ClaudeParserState {
 struct ClaudeBodyCtx<'a> {
     plain_slice: &'a [String],
     body_end: usize,
-    live_status_idx: Option<usize>,
+    live_status_span: Option<Range<usize>>,
     prepass: &'a ClaudeHistoryPrepass,
     colors: &'a LayoutColors,
 }
@@ -610,9 +612,9 @@ impl ClaudeParserState {
             return;
         }
         let allow_completed_status = !in_fence;
+        let is_live_status_row = ctx.live_status_span.as_ref().is_some_and(|span| span.start == idx);
         let allow_live_status = !in_fence
-            && (ctx.live_status_idx == Some(idx)
-                || !matches!(self.active, Some(ActiveBlock::Prose { is_person: false, .. })));
+            && (is_live_status_row || !matches!(self.active, Some(ActiveBlock::Prose { is_person: false, .. })));
         let detected = detect_marker_at(plain, !in_fence, allow_completed_status, allow_live_status).filter(|marker| {
             !matches!(marker, ClaudeMarker::Person(_))
                 || !is_prompt_option_line_in_list(ctx.plain_slice, idx, ctx.body_end, &['❯'])
@@ -620,9 +622,14 @@ impl ClaudeParserState {
         if self.active.is_none() && is_hint_line(plain, detected.is_some()) {
             return;
         }
+        let in_live_status_sublines = ctx
+            .live_status_span
+            .as_ref()
+            .is_some_and(|span| self.latest_status_idx == Some(span.start) && idx > span.start && idx < span.end);
+        let in_completed_status_sublines = self.latest_status_idx.is_some_and(|s_idx| idx <= s_idx + 2);
         if self.latest_status.is_some()
             && plain.starts_with(' ')
-            && self.latest_status_idx.is_some_and(|s_idx| idx <= s_idx + 2)
+            && (in_live_status_sublines || in_completed_status_sublines)
         {
             return;
         }
@@ -692,20 +699,13 @@ fn parse_claude_body(
         first_compacted.map_or(leading, |idx| leading.min(idx))
     };
     let blank_marker_idx = find_blank_marker_index(plain_slice, body_start, body_end);
-    let has_early_option_lookback = (body_start..body_end.min(6)).any(|i| {
-        plain_slice[i]
-            .trim_start_matches(' ')
-            .strip_prefix('❯')
-            .is_some_and(|rest| {
-                let after = trim_spaces(rest);
-                after.starts_with(['▸', '▾']) || after.chars().next().is_some_and(|c| c.is_ascii_digit() && c != '1')
-            })
-    });
-    let live_status_idx = claude_live_status_index(plain_slice, body_start, body_end);
+    let has_early_option_lookback = detect_early_option_lookback(plain_slice, body_start, body_end);
+    let live_status_span = claude_live_status_span(plain_slice, body_start, body_end);
+    let live_status_idx = live_status_span.as_ref().map(|span| span.start);
     let ctx = ClaudeBodyCtx {
         plain_slice,
         body_end,
-        live_status_idx,
+        live_status_span,
         prepass,
         colors,
     };
@@ -767,6 +767,18 @@ fn parse_claude_body(
         has_open_fence,
         has_early_option_lookback,
     }
+}
+
+fn detect_early_option_lookback(plain_slice: &[String], body_start: usize, body_end: usize) -> bool {
+    (body_start..body_end.min(6)).any(|i| {
+        plain_slice[i]
+            .trim_start_matches(' ')
+            .strip_prefix('❯')
+            .is_some_and(|rest| {
+                let after = trim_spaces(rest);
+                after.starts_with(['▸', '▾']) || after.chars().next().is_some_and(|c| c.is_ascii_digit() && c != '1')
+            })
+    })
 }
 
 #[must_use]

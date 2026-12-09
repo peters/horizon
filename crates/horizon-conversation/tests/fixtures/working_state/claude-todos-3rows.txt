@@ -1,0 +1,13 @@
+❯ Implement the tide-pool checklist.
+
+● Starting the checklist now.
+
+✻ Pondering… (12s · esc to interrupt · ctrl+t to hide todos)
+  ⎿  ☐ Step one
+     ☐ Step two
+     ☐ Step three
+
+────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────
+  ▸▸ auto mode on (shift+tab to cycle)

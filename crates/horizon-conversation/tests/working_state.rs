@@ -612,3 +612,290 @@ proptest! {
         );
     }
 }
+
+#[test]
+fn claude_spinner_with_many_todo_sublines_stays_working_and_omits_todos_from_transcript() {
+    for (file, forbidden_snippets) in [
+        (
+            "claude-todos-3rows.txt",
+            &["Pondering…", "Step one", "Step two", "Step three", "☐"][..],
+        ),
+        (
+            "claude-todos-6rows.txt",
+            &["Pondering…", "Step one", "Step six", "☐"][..],
+        ),
+        (
+            "claude-todos-20rows.txt",
+            &["Pondering…", "Step 01", "Step 10", "Step 20", "☐"][..],
+        ),
+    ] {
+        let input = load_working_fixture(file);
+        let doc = build(AgentKind::Claude, &input, None);
+        assert!(doc.has_conversation_form, "{file} must have conversation form");
+        assert!(
+            is_active_work(&doc),
+            "{file} must remain Working with 3+ todo sublines, got {:?}",
+            doc.status
+        );
+        let status = doc.status.as_ref().expect("active status");
+        assert!(
+            status.text.contains("Pondering…"),
+            "{file} status text should contain Pondering…, got {:?}",
+            status.text
+        );
+        let text = collect_all_text(&doc);
+        assert!(
+            text.contains("Starting the checklist now."),
+            "{file} must preserve prior answer text"
+        );
+        for snippet in forbidden_snippets {
+            assert!(
+                !text.contains(snippet),
+                "{file} must not leak live status/todo snippet `{snippet}` into transcript:\n{text}"
+            );
+        }
+    }
+
+    // A blank row between a spinner-like row and trailing indented rows breaks the
+    // contiguous indented sub-line span, so the earlier spinner does not claim them.
+    let broken_span = [
+        "❯ Check the checklist.",
+        "",
+        "✻ Pondering… (12s)",
+        "",
+        "  Separate indented line after blank row.",
+        "",
+        "────────────────────────────────────────────────────────────────",
+        "❯ ",
+        "────────────────────────────────────────────────────────────────",
+        "  ? for shortcuts",
+    ];
+    let doc = build_from_lines(AgentKind::Claude, &broken_span);
+    assert!(
+        !is_active_work(&doc),
+        "blank row must end the Claude live status sub-line span, got {:?}",
+        doc.status
+    );
+}
+
+fn assert_claude_spinner_glyphs_across_draft_heights() {
+    for glyph in ["·", "✢", "*", "✶", "✻", "✽"] {
+        for draft_lines in [1usize, 5, 12] {
+            let mut screen = vec![
+                "❯ Run python3 -c \"import time; time.sleep(16)\"".to_owned(),
+                String::new(),
+                "● Bash(python3 -c \"import time; time.sleep(16)\")".to_owned(),
+                String::new(),
+                format!("{glyph} Bootstrapping… (5s · ↓ 21 tokens)"),
+                "  ⎿  Tip: Use /help to see available commands".to_owned(),
+                String::new(),
+                "────────────────────────────────────────────────────────────────────────────────".to_owned(),
+                "❯ own draft line 1".to_owned(),
+            ];
+            for idx in 2..=draft_lines {
+                screen.push(format!("  own draft line {idx}"));
+            }
+            screen.push("────────────────────────────────────────────────────────────────────────────────".to_owned());
+            screen.push("  ▸▸ auto mode on (shift+tab to cycle)                      ctrl+g to edit in Vim".to_owned());
+            let refs: Vec<&str> = screen.iter().map(String::as_str).collect();
+            let doc = build_from_lines(AgentKind::Claude, &refs);
+            assert!(
+                is_active_work(&doc),
+                "glyph `{glyph}` above {draft_lines}-line draft must be Working, got {:?}",
+                doc.status
+            );
+            let text = collect_all_text(&doc);
+            assert!(
+                !text.contains("Bootstrapping…"),
+                "glyph `{glyph}` status must not leak into transcript:\n{text}"
+            );
+            assert!(
+                !text.contains("Tip: Use /help"),
+                "glyph `{glyph}` tip subline must not leak into transcript:\n{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn claude_asterisk_spinner_and_markdown_bullet_discrimination() {
+    assert_claude_spinner_glyphs_across_draft_heights();
+
+    for file in [
+        "claude-case96-asterisk-5line-draft.txt",
+        "claude-case96-asterisk-12line-draft.txt",
+        "claude-hooks-asterisk-spinner.txt",
+    ] {
+        let doc = build(AgentKind::Claude, &load_working_fixture(file), None);
+        assert!(is_active_work(&doc), "{file} must be Working, got {:?}", doc.status);
+    }
+
+    // Negative direction: Markdown bullets must stay Idle and remain in transcript.
+    let idle_bullet_cases = [
+        (
+            "plain markdown bullet",
+            "* Check the tide-pool config",
+            "  ? for shortcuts",
+        ),
+        (
+            "indented bullet mimicking spinner",
+            "  * Bootstrapping… (5s · ↓ 21 tokens)",
+            "  ▸▸ auto mode on (shift+tab to cycle)                      ctrl+g to edit in Vim",
+        ),
+        (
+            "ascii triple-dot bullet",
+            "* Working...",
+            "  ▸▸ auto mode on (shift+tab to cycle)                      ctrl+g to edit in Vim",
+        ),
+        (
+            "non-status parenthesised note with idle footer",
+            "* Loading… (see below)",
+            "  ? for shortcuts",
+        ),
+        (
+            "non-status parenthesised note above multi-line draft",
+            "* Loading… (see below)",
+            "  ▸▸ auto mode on (shift+tab to cycle)                      ctrl+g to edit in Vim",
+        ),
+        (
+            "trailing prose after ellipsis",
+            "* Loading… wait for the next step",
+            "  ▸▸ auto mode on (shift+tab to cycle)                      ctrl+g to edit in Vim",
+        ),
+    ];
+    for (label, bullet_line, footer) in idle_bullet_cases {
+        let screen = [
+            "❯ Summarize the steps.",
+            "",
+            "● Steps:",
+            "",
+            bullet_line,
+            "",
+            "────────────────────────────────────────────────────────────────────────────────",
+            "❯ own draft line 1",
+            "  own draft line 2",
+            "────────────────────────────────────────────────────────────────────────────────",
+            footer,
+        ];
+        let doc = build_from_lines(AgentKind::Claude, &screen);
+        assert!(
+            !is_active_work(&doc),
+            "{label} (`{bullet_line}`) must stay Idle, got {:?}",
+            doc.status
+        );
+        let text = collect_all_text(&doc);
+        assert!(
+            text.contains(bullet_line.trim_start_matches(' ').trim_start_matches("* ")),
+            "{label} must preserve bullet text in transcript:\n{text}"
+        );
+    }
+
+    // Documented limit: a bare column-0 `* Loading…` (Unicode ellipsis, no
+    // parenthesised clause) directly above the input box with no completed
+    // summary below is structurally identical to a bare Claude `*` spinner
+    // frame and reports Working (bounded by the 2 s Stop fallback release).
+    let ambiguous_bare_ellipsis = [
+        "❯ List states.",
+        "",
+        "● States:",
+        "",
+        "* Loading…",
+        "",
+        "────────────────────────────────────────────────────────────────────────────────",
+        "❯ own draft line 1",
+        "  own draft line 2",
+        "────────────────────────────────────────────────────────────────────────────────",
+        "  ▸▸ auto mode on (shift+tab to cycle)                      ctrl+g to edit in Vim",
+    ];
+    assert!(is_active_work(&build_from_lines(
+        AgentKind::Claude,
+        &ambiguous_bare_ellipsis
+    )));
+}
+
+#[derive(serde::Deserialize)]
+struct DifferentialManifestEntry {
+    dir: String,
+    file: String,
+    agent_kind: String,
+    main_working: bool,
+    #[serde(default)]
+    proved_false_working_reason: Option<String>,
+}
+
+fn parse_manifest_agent_kind(name: &str) -> AgentKind {
+    match name {
+        "claude" => AgentKind::Claude,
+        "codex" => AgentKind::Codex,
+        "agy" => AgentKind::Agy,
+        "grok" => AgentKind::Grok,
+        "opencode" => AgentKind::OpenCode,
+        "kilocode" => AgentKind::KiloCode,
+        "pi" => AgentKind::Pi,
+        other => panic!("unexpected agent_kind in differential manifest: {other}"),
+    }
+}
+
+#[test]
+fn differential_guard_never_regresses_working_to_idle_against_origin_main() {
+    let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures");
+    let manifest_path = base.join("working_state").join("main_differential_manifest.json");
+    let raw_manifest = fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|err| panic!("failed to read {}: {err}", manifest_path.display()));
+    let entries: Vec<DifferentialManifestEntry> =
+        serde_json::from_str(&raw_manifest).unwrap_or_else(|err| panic!("failed to parse manifest: {err}"));
+    assert!(
+        entries.len() >= 110,
+        "expected full recorded fixture coverage, got {}",
+        entries.len()
+    );
+
+    // Every .txt fixture in fixtures/working_state/ must be listed in the manifest.
+    let listed_ws: std::collections::BTreeSet<&str> = entries
+        .iter()
+        .filter(|e| e.dir == "working_state")
+        .map(|e| e.file.as_str())
+        .collect();
+    for entry in fs::read_dir(base.join("working_state")).expect("read working_state dir") {
+        let name = entry.expect("dir entry").file_name().to_string_lossy().into_owned();
+        if std::path::Path::new(&name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("txt"))
+        {
+            assert!(
+                listed_ws.contains(name.as_str()),
+                "working_state fixture {name} is missing from main_differential_manifest.json"
+            );
+        }
+    }
+
+    for entry in &entries {
+        let path = base.join(&entry.dir).join(&entry.file);
+        let raw = fs::read_to_string(&path).unwrap_or_else(|err| panic!("failed to read {}: {err}", path.display()));
+        let decoded = raw.replace("\\x1b", "\x1b");
+        let input = TerminalLines::from_raw_lines(0, decoded.lines());
+        let kind = parse_manifest_agent_kind(&entry.agent_kind);
+        let doc = build(kind, &input, None);
+        let branch_working = is_active_work(&doc);
+
+        if entry.main_working && !branch_working {
+            let reason = entry
+                .proved_false_working_reason
+                .as_deref()
+                .map(str::trim)
+                .filter(|r| !r.is_empty());
+            assert!(
+                reason.is_some(),
+                "FALSE IDLE regression vs origin/main on {}/{} ({kind:?}): main=Working, branch=Idle (status={:?})",
+                entry.dir,
+                entry.file,
+                doc.status
+            );
+        } else if let Some(reason) = &entry.proved_false_working_reason {
+            panic!(
+                "stale proved_false_working_reason on {}/{} ({kind:?}): main_working={}, branch_working={}, reason={reason}",
+                entry.dir, entry.file, entry.main_working, branch_working
+            );
+        }
+    }
+}

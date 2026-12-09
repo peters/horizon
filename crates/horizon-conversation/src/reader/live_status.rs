@@ -15,7 +15,7 @@
 //!
 //! | Signal | Position relative to input box | Positive structure | Means working | Must not count |
 //! |---|---|---|---|---|
-//! | Live status row | Directly above the `❯` input box (final column-0 non-empty row before `body_end`, preceded by a blank line or `body_start`, followed by at most 2 indented status sub-lines, outside any open code fence, and with no completed summary row below it) | Column 0, Unicode spinner glyph (`·`, `✢`, `✳`, `✶`, `✻`, `✽`, or braille `⠋`–`⠏`) + space + non-empty text containing an ellipsis word (`…` or `...`) in the first 6 words, and not a completed summary (`<Word> for <duration>`) | Yes | ASCII `* ` bullets, indented lines, lines inside answers/quotes/tool results/code fences, completed summaries (`✻ Worked for 42s`, `✻ Crunched for 1s · done 6:18 PM`), any row above a completed summary or another transcript block |
+//! | Live status row | Directly above the `❯` input box (final column-0 non-empty row before `body_end`, followed by any number of contiguous indented status/todo sub-lines ending only on a blank or column-0 row, outside any open code fence, and with no completed summary row below it) | Column 0, Claude spinner glyph (`·`, `✢`, `*`, `✳`, `✶`, `✻`, `✽`, or braille `⠋`–`⠏`) + space + non-empty text with an alphabetic first word and an ellipsis word (`…` or `...` for Unicode glyphs; Unicode `…` plus either end-of-line or a balanced parenthesised timer/token/interrupt/hook clause for ASCII `*`), and not a completed summary (`<Word> for <duration>`) | Yes | Indented `* ` Markdown bullets, column-0 `* ` bullets without `…` or with non-status prose/parenthesised notes such as `* Loading… (see below)`, lines inside answers/quotes/tool results/code fences, completed summaries (`✻ Worked for 42s`, `✻ Crunched for 1s · done 6:18 PM`), any row above a completed summary or another transcript block |
 //! | Footer interrupt hint | Directly below the `❯` input box lower border (or below the last border after `body_end`), when no permission prompt or question card is open and `doc.status` is `None` | Segment (split on `"  "` or `·`, ASCII case-insensitive) equals `esc to interrupt`, no segment equals `? for shortcuts`, and line has no conversation/prompt prefix (`• `, `● `, `⏺ `, `› `, `❯ `, `└`, `⎿`) | Yes (`Working…`) | Any footer with `? for shortcuts`, wrapped drafts inside the input box, idle prose/code quoting `esc to interrupt`, screens with a completed summary row |
 //!
 //! ## Codex (`AgentKind::Codex`)
@@ -29,7 +29,7 @@
 //!
 //! | Signal | Position relative to input box | Positive structure | Means working | Must not count |
 //! |---|---|---|---|---|
-//! | Live status row | Directly above the `>` input box (final non-empty row before `body_end`, preceded by a blank line or `body_start`, outside any open code fence, and with no `▸ Thought for` / `▾ Worked for` completed marker at or below it) | Indent 0–2, spinner (`⠋`–`⠏`, `·`, `✢`, `✳`, `✶`, `✻`, `✽`, `◦`) + space + either ellipsis word (`…`/`...`) or balanced trailing `(... esc to interrupt)` / `(... esc to cancel)` | Yes | `● `, `⏺ `, `• `, `> `, `│`, `▎`, `┃`, prose/code/quotes mid-body, completed timing markers (`▸ Thought for 5s`) |
+//! | Live status row | Directly above the `>` input box (final non-empty row before `body_end`, preceded by a blank line or `body_start`, outside any open code fence, and with no `▸ Thought for` / `○ Thought for` / `▾ Worked for` completed marker at or below it) | Indent 0–2, spinner (`⠋`–`⠏`, `·`, `✢`, `✳`, `✶`, `✻`, `✽`, `◦`) + space + either ellipsis word (`…`/`...`) or balanced trailing `(... esc to interrupt)` / `(... esc to cancel)` | Yes | `● `, `⏺ `, `• `, `> `, `│`, `▎`, `┃`, prose/code/quotes mid-body, completed timing markers (`▸ Thought for 5s`, `○ Thought for 5.3s`) |
 //!
 //! ## Grok (`AgentKind::Grok`)
 //!
@@ -49,6 +49,8 @@
 //! |---|---|---|---|---|
 //! | Live status row | Directly above the horizontal-rule composer box, final non-empty row before `body_end`, outside any full-row band `BoxSpan` and open code fence, preceded by a blank line or start of window | Indent 0–2, braille (`\u{2800}`–`\u{28FF}`) or star spinner (`✢`, `✳`, `✶`, `✻`, `✽`, `◦`) + space + either ellipsis word (`…`/`...`) or balanced trailing `(... esc to interrupt)` / `(... esc to cancel)` | Yes | Band boxes, `│` quotes, code fences, prose mid-body |
 
+use std::ops::Range;
+
 use crate::model::AgentKind;
 use crate::reader::agent_common::MAX_RAIL_INDENT;
 use crate::reader::claude::input_box_span;
@@ -59,13 +61,9 @@ use crate::reader::raw::RawStatus;
 /// Maximum leading spaces allowed before an `OpenCode`/Kilo Code live status row.
 const MAX_OPEN_CODE_STATUS_INDENT: usize = 5;
 
-/// Maximum number of indented status sub-lines allowed directly beneath a
-/// Claude Code live status row before the input box.
-const MAX_CLAUDE_STATUS_SUBLINES: usize = 2;
-
-/// Unicode star/dot spinner glyphs used by Claude Code active status rows
-/// (excludes ASCII `*` so Markdown bullets never trigger active work).
-const CLAUDE_ACTIVE_SPINNERS: &[char] = &['·', '✢', '✳', '✶', '✻', '✽'];
+/// Spinner glyphs used by Claude Code active status rows, including ASCII `*`
+/// (observed in Claude Code 2.1.340 alongside `·`, `✢`, `✶`, `✻`, `✽`).
+const CLAUDE_ACTIVE_SPINNERS: &[char] = &['·', '✢', '*', '✳', '✶', '✻', '✽'];
 
 /// Unicode spinner glyphs used by Codex/Agy/Grok/Boxed active status rows.
 const AGENT_ACTIVE_SPINNERS: &[char] = &['✢', '✳', '✶', '✻', '✽', '◦'];
@@ -120,11 +118,15 @@ pub(crate) fn parse_claude_completed_status(plain: &str) -> Option<RawStatus> {
 }
 
 /// Parse a Claude Code active working status row (for example
-/// `✻ Working… (4s)` or `✽ Unraveling… (7s · ↓ 275 tokens)`).
+/// `✻ Working… (4s)`, `✽ Unraveling… (7s · ↓ 275 tokens)`, or
+/// `* Bootstrapping… (5s · ↓ 21 tokens)`).
 ///
-/// Requires column 0, a Unicode spinner glyph (never ASCII `*`), a space,
-/// an alphabetic first word, an ellipsis word (`…` or `...`) in the first 6
-/// words, and not a completed summary.
+/// Requires column 0, a Claude spinner glyph, a space, an alphabetic first
+/// word, an ellipsis word in the first 6 words, and not a completed summary.
+/// For ASCII `*`, requires the Unicode ellipsis `…` and either end-of-line or
+/// a balanced parenthesised Claude status clause (timer, token count,
+/// interrupt/key hint, `thinking`, or `hooks`) so Markdown bullets such as
+/// `* Working...` or `* Loading… (see below)` stay prose.
 #[must_use]
 pub(crate) fn parse_claude_live_status(plain: &str) -> Option<RawStatus> {
     if plain.starts_with(' ') {
@@ -143,7 +145,14 @@ pub(crate) fn parse_claude_live_status(plain: &str) -> Option<RawStatus> {
     if !first_word.chars().any(char::is_alphabetic) {
         return None;
     }
-    if !has_ellipsis_word(text) || is_completed_summary_text(text) {
+    if is_completed_summary_text(text) {
+        return None;
+    }
+    if first == '*' {
+        if !matches_asterisk_claude_status_structure(text) {
+            return None;
+        }
+    } else if !has_ellipsis_word(text) {
         return None;
     }
     Some(RawStatus {
@@ -152,24 +161,93 @@ pub(crate) fn parse_claude_live_status(plain: &str) -> Option<RawStatus> {
     })
 }
 
-/// Locate the single live active status row directly above Claude Code's input
-/// box, if one exists in `plain_slice[body_start..body_end]`.
+/// Positive-structure check for Claude Code's ASCII `*` spinner frame.
 ///
-/// Returns `None` when:
-/// - the body ends with a completed summary row (`✻ Worked for ...`),
-/// - more than [`MAX_CLAUDE_STATUS_SUBLINES`] indented lines follow the candidate,
-/// - the candidate is not preceded by a blank line or `body_start`, or
-/// - the candidate does not match [`parse_claude_live_status`].
+/// Accepts `Bootstrapping…` or `Bootstrapping… (5s · ↓ 21 tokens)` and rejects
+/// Markdown bullets such as `Working...`, `Loading… (see below)`, or
+/// `Loading… wait for it`.
+fn matches_asterisk_claude_status_structure(text: &str) -> bool {
+    let mut byte_pos = 0usize;
+    let mut word_count = 0usize;
+    let mut ellipsis_word_end = None;
+    while byte_pos < text.len() && word_count < 6 {
+        let rest = &text[byte_pos..];
+        let ws_len = rest
+            .char_indices()
+            .find(|(_, ch)| !ch.is_whitespace())
+            .map_or(rest.len(), |(idx, _)| idx);
+        byte_pos += ws_len;
+        if byte_pos >= text.len() {
+            break;
+        }
+        let word_slice = &text[byte_pos..];
+        let word_len = word_slice
+            .char_indices()
+            .find(|(_, ch)| ch.is_whitespace())
+            .map_or(word_slice.len(), |(idx, _)| idx);
+        let word = &word_slice[..word_len];
+        byte_pos += word_len;
+        word_count += 1;
+        if word.contains('…') {
+            ellipsis_word_end = Some(byte_pos);
+            break;
+        }
+    }
+    let Some(end_idx) = ellipsis_word_end else {
+        return false;
+    };
+    let rest = trim_spaces(&text[end_idx..]);
+    if rest.is_empty() {
+        return true;
+    }
+    let Some(inner) = rest.strip_prefix('(').and_then(|s| s.strip_suffix(')')) else {
+        return false;
+    };
+    is_claude_status_paren_clause(inner)
+}
+
+fn is_claude_status_paren_clause(inner: &str) -> bool {
+    let trimmed = trim_spaces(inner);
+    if trimmed.is_empty() {
+        return false;
+    }
+    if trimmed.contains('↓')
+        || trimmed.contains('↑')
+        || contains_ascii_icase(trimmed.as_bytes(), b"tokens")
+        || contains_ascii_icase(trimmed.as_bytes(), b"esc to interrupt")
+        || contains_ascii_icase(trimmed.as_bytes(), b"ctrl+")
+        || contains_ascii_icase(trimmed.as_bytes(), b"thinking")
+        || contains_ascii_icase(trimmed.as_bytes(), b"hooks")
+        || contains_ascii_icase(trimmed.as_bytes(), b"thought for")
+    {
+        return true;
+    }
+    trimmed.split(|c: char| !c.is_ascii_alphanumeric()).any(|tok| {
+        let bytes = tok.as_bytes();
+        bytes.len() >= 2
+            && bytes[..bytes.len() - 1].iter().all(u8::is_ascii_digit)
+            && matches!(bytes[bytes.len() - 1], b's' | b'm' | b'h')
+    })
+}
+
+/// Locate the live active status row and its contiguous indented sub-lines
+/// (`status_idx..end_exclusive`) directly above Claude Code's input box, if
+/// one exists in `plain_slice[body_start..body_end]`.
+///
+/// Walks upward over any number of contiguous indented sub-lines (such as `⎿`
+/// and active todo rows) without a fixed cap, ending only on a blank row
+/// (returning `None`) or a column-0 row. Returns `None` when the column-0 row
+/// is a completed summary (`✻ Worked for ...`) or does not match
+/// [`parse_claude_live_status`].
 #[must_use]
-pub(crate) fn claude_live_status_index(plain_slice: &[String], body_start: usize, body_end: usize) -> Option<usize> {
+pub(crate) fn claude_live_status_span(
+    plain_slice: &[String],
+    body_start: usize,
+    body_end: usize,
+) -> Option<Range<usize>> {
     let last_non_empty = (body_start..body_end).rev().find(|&i| !plain_slice[i].is_empty())?;
     let mut candidate = last_non_empty;
-    let mut sublines = 0usize;
     while candidate > body_start && plain_slice[candidate].starts_with(' ') {
-        sublines += 1;
-        if sublines > MAX_CLAUDE_STATUS_SUBLINES {
-            return None;
-        }
         candidate -= 1;
         if plain_slice[candidate].is_empty() {
             return None;
@@ -181,7 +259,7 @@ pub(crate) fn claude_live_status_index(plain_slice: &[String], body_start: usize
     if parse_claude_completed_status(&plain_slice[candidate]).is_some() {
         return None;
     }
-    parse_claude_live_status(&plain_slice[candidate]).map(|_| candidate)
+    parse_claude_live_status(&plain_slice[candidate]).map(|_| candidate..(last_non_empty + 1))
 }
 
 /// Return `true` when Claude Code's footer below the input box carries a live

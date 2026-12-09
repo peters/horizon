@@ -82,7 +82,8 @@ pub fn detect_agent_status_from_bottom_lines(lines: &[String]) -> AgentStatus {
 
 fn is_completed_turn_marker(line: &str) -> bool {
     let trimmed = line.trim();
-    if let Some(rest) = trimmed.strip_prefix("Worked for ") {
+    let worked_candidate = trimmed.strip_prefix("▸ ").unwrap_or(trimmed);
+    if let Some(rest) = worked_candidate.strip_prefix("Worked for ") {
         return rest.chars().next().is_some_and(|ch| ch.is_ascii_digit());
     }
     let Some(first) = trimmed.chars().next() else {
