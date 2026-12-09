@@ -538,8 +538,9 @@ restarts, handles deleted folders, and renders cleanly in dark and light themes.
 
 2. Replace the destination text with `accesspad`.
 
-   Result: Horizon reads the text as the folder `$DEMO/github/accesspad`. The
-   reason line tells you that the folder is ready, and **Clone** is enabled.
+   Result: Horizon reads the text as the folder `$DEMO/github/accesspad`. No
+   reason line shows, because the folder does not exist yet, and **Clone** is
+   enabled. The field keeps the text that you typed.
 
 3. Replace the destination text with `team/accesspad`.
 
