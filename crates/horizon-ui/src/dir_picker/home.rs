@@ -63,6 +63,17 @@ impl HomeFolderLister for SubscriberFolderLister<'_> {
     }
 }
 
+enum EnterRow {
+    Row(PathBuf),
+    ListNotCurrent,
+    TypedText,
+}
+
+fn is_typed_path(query: &str) -> bool {
+    let trimmed = query.trim();
+    trimmed.starts_with('/') || trimmed == "~" || trimmed.starts_with("~/")
+}
+
 pub(super) enum HomePickerOutcome {
     None,
     Cancelled,
@@ -86,6 +97,11 @@ pub(super) struct HomeBrowseState {
     error: Option<FolderListError>,
     rows: Vec<HomeBrowseRow>,
     sections: Vec<WorkspaceSection>,
+    /// The person moved the selection after the last change of the text. Only then does Enter on a typed
+    /// path take the row; a default selection never overrides a typed path.
+    row_chosen: bool,
+    /// The selection that this picker last set or saw, to detect a move by the person.
+    seen_selected: usize,
 }
 
 impl HomeBrowseState {
@@ -102,6 +118,8 @@ impl HomeBrowseState {
             error: None,
             rows: Vec::new(),
             sections: Vec::new(),
+            row_chosen: false,
+            seen_selected: 0,
         }
     }
 
@@ -167,10 +185,52 @@ impl HomeBrowseState {
     }
 
     pub(super) fn confirm_without_ctx(&self, modal: &PickerModalState) -> HomePickerOutcome {
-        if let Some(row) = self.rows.get(modal.selected_index()) {
-            return HomePickerOutcome::Selected(Some(PathBuf::from(&row.path)));
+        match self.row_for_enter(modal) {
+            EnterRow::Row(path) => HomePickerOutcome::Selected(Some(path)),
+            EnterRow::ListNotCurrent => HomePickerOutcome::None,
+            EnterRow::TypedText => self.confirm_typed_text(modal.query()),
         }
-        self.confirm_typed_text(modal.query())
+    }
+
+    /// Which thing Enter confirms.
+    ///
+    /// - A row that the person moved to is confirmed as shown.
+    /// - A typed path (`/...`, `~`, `~/...`) with the default selection confirms the typed path: the first row
+    ///   of a folder list is its parent, and the list can be older than the text.
+    /// - Other text with the default selection confirms the first row only when the list is the answer for
+    ///   that text. During the debounce or while the answer loads, Enter confirms nothing.
+    fn row_for_enter(&self, modal: &PickerModalState) -> EnterRow {
+        let chosen = self.row_chosen || modal.selected_index() != self.seen_selected;
+        let row = self.rows.get(modal.selected_index());
+        if chosen && let Some(row) = row {
+            return EnterRow::Row(PathBuf::from(&row.path));
+        }
+        if is_typed_path(modal.query()) {
+            return EnterRow::TypedText;
+        }
+        let Some(row) = row else {
+            return EnterRow::TypedText;
+        };
+        let target = home_browse_request(modal.query(), self.known_home.as_deref());
+        let current =
+            self.pending_request.is_none() && self.in_flight.is_none() && self.last_listing_matches_target(&target);
+        if current {
+            EnterRow::Row(PathBuf::from(&row.path))
+        } else {
+            EnterRow::ListNotCurrent
+        }
+    }
+
+    fn note_selection_move(&mut self, modal: &PickerModalState) {
+        if modal.selected_index() != self.seen_selected {
+            self.row_chosen = true;
+            self.seen_selected = modal.selected_index();
+        }
+    }
+
+    fn selection_set_by_picker(&mut self, modal: &PickerModalState, keeps_choice: bool) {
+        self.row_chosen &= keeps_choice;
+        self.seen_selected = modal.selected_index();
     }
 
     fn update(
@@ -180,6 +240,7 @@ impl HomeBrowseState {
         now: Instant,
         lister: &mut Option<&mut dyn HomeFolderLister>,
     ) {
+        self.note_selection_move(modal);
         self.poll_in_flight(ctx, modal, now);
         self.sync_query_change(ctx, modal, now);
 
@@ -212,6 +273,8 @@ impl HomeBrowseState {
             return;
         }
         self.last_query = query;
+        modal.reset_selected();
+        self.selection_set_by_picker(modal, false);
         let target = home_browse_request(modal.query(), self.known_home.as_deref());
         if is_retryable_on_key(self.error) || self.last_sent.as_ref() != Some(&target) {
             self.pending_request = Some((target, now + HOME_DEBOUNCE));
@@ -289,6 +352,7 @@ impl HomeBrowseState {
                 self.rows.clear();
                 self.sections.clear();
                 modal.reset_selected();
+                self.selection_set_by_picker(modal, false);
             }
         }
     }
@@ -306,6 +370,8 @@ impl HomeBrowseState {
         let completed = complete_home_row(&row.path, self.known_home.as_deref());
         modal.set_query(completed.clone());
         self.last_query = completed;
+        modal.reset_selected();
+        self.selection_set_by_picker(modal, false);
         let target = home_browse_request(modal.query(), self.known_home.as_deref());
         self.pending_request = None;
         if let Some(lister) = lister.as_deref_mut() {
@@ -323,13 +389,14 @@ impl HomeBrowseState {
         now: Instant,
         lister: &mut Option<&mut dyn HomeFolderLister>,
     ) -> HomePickerOutcome {
-        if let Some(row) = self.rows.get(modal.selected_index()) {
-            return HomePickerOutcome::Selected(Some(PathBuf::from(&row.path)));
+        self.note_selection_move(modal);
+        match self.row_for_enter(modal) {
+            EnterRow::Row(path) => return HomePickerOutcome::Selected(Some(path)),
+            EnterRow::ListNotCurrent => return HomePickerOutcome::None,
+            EnterRow::TypedText => {}
         }
 
-        let trimmed = modal.query().trim();
-        let is_typed_path = trimmed.starts_with('/') || trimmed == "~" || trimmed.starts_with("~/");
-        if is_retryable_on_enter(self.error) && !is_typed_path {
+        if is_retryable_on_enter(self.error) && !is_typed_path(modal.query()) {
             if let Some(lister) = lister.as_deref_mut() {
                 let target = home_browse_request(modal.query(), self.known_home.as_deref());
                 self.pending_request = None;
@@ -392,6 +459,7 @@ impl HomeBrowseState {
             && let Some(index) = self.rows.iter().position(|row| row.path == target)
         {
             modal.set_selected_index(index);
+            self.selection_set_by_picker(modal, true);
             return;
         }
         if preserve_selected {
@@ -399,6 +467,7 @@ impl HomeBrowseState {
         } else {
             modal.reset_selected();
         }
+        self.selection_set_by_picker(modal, false);
     }
 
     fn loading_status(&self, now: Instant) -> Option<&'static str> {

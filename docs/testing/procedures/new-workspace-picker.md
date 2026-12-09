@@ -367,8 +367,11 @@ restarts, handles deleted folders, and renders cleanly in dark and light themes.
 3. Clear the field, select `github`, and push `Tab`.
 
    Result: The field completes to `~/github/` and lists that subfolder in a
-   single unlabeled section with `..` as the first row. Pushing `Enter` on a
-   row creates a workspace on the home at that folder's absolute path.
+   single unlabeled section with `..` as the first row. Pushing `Enter` at
+   once creates a workspace on the home in `~/github`, the typed folder, not
+   in its parent. After `ArrowDown` to a row, `Enter` creates the workspace at
+   the absolute path of that row. A typed path with `Enter` before the list
+   answers also creates the workspace at the typed path.
 
 4. Type `~/github/.` in the field.
 

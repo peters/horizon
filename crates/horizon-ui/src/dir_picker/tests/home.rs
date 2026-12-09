@@ -401,6 +401,57 @@ fn home_picker_enter_on_row_gives_absolute_path_and_enter_on_empty_gives_none() 
     assert!(matches!(*purpose, DirPickerPurpose::HomeWorkspace { node_id } if node_id == "home-node"));
 }
 
+fn selected_path(action: DirPickerAction) -> PathBuf {
+    let DirPickerAction::Selected(Some(path), _) = action else {
+        panic!("expected Selected(Some)");
+    };
+    path
+}
+
+#[test]
+fn home_picker_enter_on_a_typed_path_keeps_the_path_until_the_person_chooses_a_row() {
+    let ctx = egui::Context::default();
+    let t0 = Instant::now();
+    let at = |ms: u64| t0 + Duration::from_millis(ms);
+
+    // After Tab the field holds `~/github/` and the parent row is first. Enter confirms the typed folder.
+    let mut picker = new_home_picker();
+    let mut lister = FakeHomeLister::default();
+    lister.push_ready(Ok(sample_home_listing()));
+    lister.push_ready(Ok(sample_github_listing()));
+    let _ = run_frame_at(&ctx, &mut picker, &mut lister, t0, Vec::new());
+    let _ = run_frame_at(&ctx, &mut picker, &mut lister, at(10), vec![key_press(Key::ArrowDown)]);
+    let _ = run_frame_at(&ctx, &mut picker, &mut lister, at(15), vec![key_press(Key::ArrowDown)]);
+    let _ = run_frame_at(&ctx, &mut picker, &mut lister, at(20), vec![key_press(Key::Tab)]);
+    assert_eq!(picker.home_browse.as_ref().unwrap().rows()[0].name, "..");
+    let mut enter_picker_lister = FakeHomeLister::default();
+    let action = run_frame_at(&ctx, &mut picker, &mut enter_picker_lister, at(30), vec![key_press(Key::Enter)]);
+    assert_eq!(selected_path(action), PathBuf::from("/home/demo/github"));
+
+    // The same state, but the person moves to a row first: Enter confirms that row.
+    let mut picker = new_home_picker();
+    let mut lister = FakeHomeLister::default();
+    lister.push_ready(Ok(sample_home_listing()));
+    lister.push_ready(Ok(sample_github_listing()));
+    let _ = run_frame_at(&ctx, &mut picker, &mut lister, t0, Vec::new());
+    let _ = run_frame_at(&ctx, &mut picker, &mut lister, at(10), vec![key_press(Key::ArrowDown)]);
+    let _ = run_frame_at(&ctx, &mut picker, &mut lister, at(15), vec![key_press(Key::ArrowDown)]);
+    let _ = run_frame_at(&ctx, &mut picker, &mut lister, at(20), vec![key_press(Key::Tab)]);
+    let _ = run_frame_at(&ctx, &mut picker, &mut lister, at(25), vec![key_press(Key::ArrowDown)]);
+    let action = run_frame_at(&ctx, &mut picker, &mut lister, at(30), vec![key_press(Key::Enter)]);
+    assert_eq!(selected_path(action), PathBuf::from("/home/demo/github/billing-api"));
+
+    // A typed absolute path and Enter inside the debounce: the old list still shows, the typed path wins.
+    let mut picker = new_home_picker();
+    let mut lister = FakeHomeLister::default();
+    lister.push_ready(Ok(sample_home_listing()));
+    let _ = run_frame_at(&ctx, &mut picker, &mut lister, t0, Vec::new());
+    let _ = run_frame_at(&ctx, &mut picker, &mut lister, at(10), vec![Event::Text("/srv/app".to_string())]);
+    let action = run_frame_at(&ctx, &mut picker, &mut lister, at(20), vec![key_press(Key::Enter)]);
+    assert_eq!(selected_path(action), PathBuf::from("/srv/app"));
+    assert_eq!(lister.calls.len(), 1, "no list request left the debounce");
+}
+
 #[test]
 fn home_picker_tab_completes_and_lists_next_folder() {
     let ctx = egui::Context::default();
