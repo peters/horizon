@@ -421,11 +421,12 @@ fn parse_claude_confirmation(body: &str) -> Option<ConfirmationEvidence> {
 
 fn strip_claude_saved_suffix(raw: &str) -> &str {
     let trimmed = trim_spaces(raw);
-    if let Some((before, _)) = trimmed.split_once(" and saved") {
-        trim_spaces(before)
-    } else {
-        trimmed
-    }
+    let trimmed = trimmed
+        .split_once(" and saved")
+        .map_or(trimmed, |(before, _)| trim_spaces(before));
+    trimmed
+        .strip_suffix(" for this session only")
+        .map_or(trimmed, trim_spaces)
 }
 
 fn parse_codex_confirmation(body: &str) -> Option<ConfirmationEvidence> {

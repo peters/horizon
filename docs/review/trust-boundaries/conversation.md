@@ -453,13 +453,18 @@ until validated.
   menu card, and every other form maps to `QuestionCardForm::Fallback`; both
   offer **Open terminal view**. Interactive
   agent overlays and pickers
-  (such as Claude Code `/model`, expanded `More models`, and `/status`, and
-  Codex `/model` `Select Model and Effort` and `Select Reasoning Level`) map to
+  (such as Claude Code `/model`, expanded `More models`, `/status`, and
+  bordered navigation overlays like `Rewind` with `to navigate`,
+  `Enter to continue`, and `Esc to cancel`, and Codex `/model` `Select Model
+  and Effort` and `Select Reasoning Level`) map to
   `PermissionPromptKind::AgentOverlay` (`PanelAgentState::OverlayOpen`), which
   trims the overlay lines out of the conversation body, refuses free text,
   digits, Enter, slash popup, model control, and away composer submits, allows
   `Esc` (even with draft text, keeping the draft) and `Ctrl+C` (empty draft),
-  and offers **Open terminal view** on a neutral card.
+  and offers **Open terminal view** on a neutral card. Bordered navigation
+  overlays require a horizontal rule above the title and a non-question title;
+  unbordered prompts or prompts whose title ends with `?` stay
+  `PermissionPromptKind::Unknown` or map to the typed permission classifier.
   State-blocking composer refusals clear automatically when the panel leaves that
   state. Any other prompt-like screen whose exact form is not recognized maps to
   `PermissionPromptKind::Unknown`

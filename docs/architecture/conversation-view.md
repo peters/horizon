@@ -118,7 +118,12 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   notice lines (`⚠ ... · run /...` at column 0 with warning color, muted
   `<N> more notice(s) hidden (ctrl+o to expand)`, indented banner notices, and
   column-0 muted italic `∷ Auto mode ...` blocks) and never turns a
-  digit-leading notice count into a tool call. When column-0 `❯ /clear`
+  digit-leading notice count into a tool call. When the 3-line logo banner has
+  scrolled off the top of a long session before the first prompt, or when an
+  Ink redraw cuts in at ANSI-styled start-screen notices immediately before a
+  column-0 `❯ ` prompt, those proved notices are stripped under the same cell
+  styling rules while plain unstyled content before the first prompt on a
+  resumed session survives. When column-0 `❯ /clear`
   immediately follows a redrawn Claude Code banner, the reader drops earlier
   turns from the Conversation view (the Terminal view keeps the full
   scrollback), emits a quiet `Conversation cleared` divider
@@ -128,12 +133,21 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   active, the reader emits a quiet `Conversation compacted` divider, skips the
   muted `Earlier messages are saved in ...` line below it, and hides proved
   column-0 `/compact` + muted `⎿ Compacted` echoes outside code fences. Across
-  full-screen Ink redraws (such as `/model` or question overlays), the reader
-  collapses superseded multi-turn or incomplete single-turn redraw replays only
-  when every earlier block is preserved in the later frame and a proved redraw
-  signal holds (an incomplete turn with no completion status, a shared
-  completion status, or a tool-only multi-turn replay after a redraw seam),
-  while keeping genuine repeated user turns. It parses both multi-question tab
+  full-screen Ink redraws (such as `/model`, expanded `More models`,
+  `Switch model?`, Rewind, or question overlays), the reader strips proved
+  orphaned `/model` result lines, strips multi-block orphan tails that match an
+  earlier completed turn's suffix and completion status (while keeping the
+  turn's own preceding blocks), and collapses superseded multi-turn or
+  single-turn redraw replays only when every earlier block is preserved in the
+  later frame and a proved redraw signal holds (a proved redraw seam such as a
+  stripped `/model` echo, orphaned `/model` result, redrawn banner/notice
+  cut-in, or collapsed orphan tail; a mid-turn cutoff before a completion
+  footer; a stale earlier status; or a multi-turn replay sharing a completion
+  footer). Single-turn replays with equal text and completion status require a
+  proved redraw seam, and continuation-boundary `Agent` prefix matching is restricted
+  to unfinished turns across a proved redraw seam, so genuine repeated user
+  prompts (even within the same minute), verbatim repeated agent paragraphs,
+  and repeated identical tool runs stay intact. It parses both multi-question tab
   bars with check boxes and single-question `Ask · <topic>` headers (including
   `Type something else`) into typed question cards without leaking the topic
   into the person bubble. When Claude Code shows its multi-question
@@ -160,8 +174,10 @@ Each reader removes agent chrome so UI hints do not appear as blocks:
   overlay command echoes with their `⎿` result lines, and embedded prompt menus.
   The same hint or time text inside an answer stays as content.
 - **Interactive agent overlays.** Interactive menus and dialogs of the agent's
-  own UI (such as Claude Code `/model`, expanded `More models`, and `/status`,
-  and Codex `/model` `Select Model and Effort` and `Select Reasoning Level`)
+  own UI (such as Claude Code `/model`, expanded `More models`, `/status`, and
+  bordered navigation overlays like `Rewind` with `to navigate`,
+  `Enter to continue`, and `Esc to cancel`, and Codex `/model` `Select Model
+  and Effort` and `Select Reasoning Level`)
   are not permission prompts, not person text, and not tool calls. Any
   unmodeled interactive overlay maps to `PermissionPromptKind::AgentOverlay`
   (`PanelAgentState::OverlayOpen`), trims its terminal lines out of the

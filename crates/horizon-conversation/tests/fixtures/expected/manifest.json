@@ -1702,5 +1702,69 @@
     "checks": [
       "CONV-28"
     ]
+  },
+  {
+    "file": "claude-model-confirm-dialog.txt",
+    "expected": "claude-model-confirm-dialog.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-30",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-model-confirmed-expanded.txt",
+    "expected": "claude-model-confirmed-expanded.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-model-session-only.txt",
+    "expected": "claude-model-session-only.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-rewind-overlay.txt",
+    "expected": "claude-rewind-overlay.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-30",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "claude-long-60turns.txt",
+    "expected": "claude-long-60turns.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-44"
+    ]
   }
 ]

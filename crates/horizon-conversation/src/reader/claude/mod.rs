@@ -209,7 +209,10 @@ impl ClaudeParserState {
         let starts_new_turn = is_person
             || is_boundary
             || self.turns.last().is_none_or(|last| {
-                last.is_boundary || (last.status.is_some() && matches!(block.content, RawBlockContent::Agent { .. }))
+                last.is_boundary
+                    || (last.status.is_some() && matches!(block.content, RawBlockContent::Agent { .. }))
+                    || (last.status.as_deref().is_some_and(history::dedup::is_completion_status)
+                        && matches!(block.content, RawBlockContent::Tool { .. }))
             });
         if starts_new_turn {
             let had_redraw_seam_before = std::mem::take(&mut self.pending_redraw_seam);
@@ -566,12 +569,13 @@ fn parse_claude_body(
 
     for (idx, terminal_line) in terminal_slice.iter().enumerate().take(body_end).skip(body_start) {
         let line_no = window_base.saturating_add(idx as u64);
-        if model_echo_cleared[idx] {
+        if model_echo_cleared[idx] || prepass.is_orphaned_model_result(idx) {
             state.pending_redraw_seam = true;
         }
         if prepass.is_redrawn_banner_start(idx) {
             state.flush();
             state.latest_status = None;
+            state.pending_redraw_seam = true;
         }
         if prepass.fallback_compact_divider_idx == Some(idx) {
             state.push_divider(line_no, CONVERSATION_COMPACTED_LABEL);

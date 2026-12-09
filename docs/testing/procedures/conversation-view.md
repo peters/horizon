@@ -117,22 +117,24 @@ that names the design.
   lines.` Result: each of the six parts shows as its own block type.
 
 - **CV-17** In the checkout, run
-  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome --test claude_history`.
+  `cargo nextest run -p horizon-conversation --test reader_fixtures --test reader_adversarial --test footer_chrome --test claude_history --test permission_prompts`.
   Result: the run passes. All recorded captures match with zero skipped,
   adversarial marker and plain-versus-raw checks pass for every family, and
-  Claude Code history integrity checks verify start-screen notices, `/model`
-  redraw deduplication, Turn 1 numbered list scrollback, `/compact`, `/clear`,
-  and `--resume` along with negative preservation tests. Every fixture file is
-  in the `footer_chrome` table, and real captures keep agent chrome out of
-  blocks. The same footer or time text stays inside code, quotes, and prose.
+  Claude Code history integrity checks verify start-screen notices (including
+  when the logo scrolls off in a long session), expanded `/model` confirmation
+  and session-only redraw deduplication, Rewind overlay classification with
+  differential preservation checks, Turn 1 numbered list scrollback, `/compact`,
+  `/clear`, and `--resume` along with negative preservation tests. Every fixture
+  file is in the `footer_chrome` table, and real captures keep agent chrome out
+  of blocks. The same footer or time text stays inside code, quotes, and prose.
 - **CV-18** In the checkout, run
   `cargo nextest run -p horizon-conversation --test document`. Result:
-  the run passes. All 108 fixtures match their snapshots under
+  the run passes. All 113 fixtures match their snapshots under
   `tests/fixtures/documents/`, and every property, limit, delta, and timing
   check passes for every reader family.
 - **CV-19** In the checkout, run
   `cargo nextest run -p horizon-core -- panel::conversation`. Result:
-  the run passes. All 107 fixtures match through real 200 by 50 and 60 by 50
+  the run passes. All 112 fixtures match through real 200 by 50 and 60 by 50
   terminals, soft-wrapped rows join into logical lines with `base_line` and
   block IDs stable across 5,000 lines, partial wrapped-line eviction, and the
   full scroll-tracker transition table (row growth with less, equal, or more

@@ -278,6 +278,9 @@ fn parse_claude_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPromp
     let last_lower = trim_spaces(&tail[last_idx]).to_lowercase();
 
     let is_close_overlay_footer = last_lower.contains("esc to close");
+    let is_nav_continue_overlay_footer = last_lower.contains("esc to cancel")
+        && last_lower.contains("to navigate")
+        && last_lower.contains("enter to continue");
     let is_picker_overlay_footer = last_lower.contains("esc to cancel")
         && (last_lower.contains("enter to save")
             || last_lower.contains("enter to collapse")
@@ -286,7 +289,7 @@ fn parse_claude_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPromp
             || last_lower.contains("←/→ to adjust")
             || last_lower.contains("←/→ to switch"));
 
-    if !is_close_overlay_footer && !is_picker_overlay_footer {
+    if !is_close_overlay_footer && !is_nav_continue_overlay_footer && !is_picker_overlay_footer {
         return None;
     }
     if last_lower.contains("enter to select") {
@@ -294,7 +297,7 @@ fn parse_claude_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPromp
     }
 
     let border_idx = tail[..last_idx].iter().rposition(|l| is_border(l));
-    if is_close_overlay_footer && border_idx.is_none() {
+    if (is_close_overlay_footer || is_nav_continue_overlay_footer) && border_idx.is_none() {
         return None;
     }
     let content_start_search = border_idx.map_or(0, |b| b + 1);

@@ -148,6 +148,11 @@ fn property_every_real_claude_recording_has_no_banner_chrome_or_doubled_prompts(
         "claude-after-compact.txt",
         "claude-after-clear.txt",
         "claude-resumed.txt",
+        "claude-model-confirm-dialog.txt",
+        "claude-model-confirmed-expanded.txt",
+        "claude-model-session-only.txt",
+        "claude-rewind-overlay.txt",
+        "claude-long-60turns.txt",
     ];
 
     for file in recordings {
@@ -684,4 +689,448 @@ fn long_input_over_max_parsed_lines_preserves_windowed_cell_and_line_indexing() 
         .expect("baseline Bash permission prompt");
     assert_eq!(perm.kind, PermissionPromptKind::Command);
     assert_eq!(perm, baseline_perm);
+}
+
+fn terminal_unique_prompt_first_lines(input: &TerminalLines) -> Vec<String> {
+    let mut after_clear = 0usize;
+    for (idx, line) in input.lines.iter().enumerate() {
+        let trimmed = line.text.trim();
+        if let Some(rest) = trimmed.strip_prefix("❯ ").or_else(|| trimmed.strip_prefix("❯\u{00A0}"))
+            && rest.trim() == "/clear"
+        {
+            after_clear = idx + 1;
+        }
+    }
+    let overlay_cmds = [
+        "/model",
+        "/effort",
+        "/status",
+        "/config",
+        "/usage",
+        "/stats",
+        "/permissions",
+        "/mcp",
+        "/help",
+        "/compact",
+        "/clear",
+    ];
+    let mut prompts: Vec<String> = Vec::new();
+    for (idx, line) in input.lines.iter().enumerate().skip(after_clear) {
+        let raw = line.text.trim_end();
+        let Some(rest) = raw.strip_prefix("❯ ").or_else(|| raw.strip_prefix("❯\u{00A0}")) else {
+            continue;
+        };
+        let body = rest.trim();
+        if body.is_empty() {
+            continue;
+        }
+        // Skip numbered option cursor lines (`❯ 1. ...`) and bare overlay/model commands.
+        let is_numbered_opt = body.bytes().take_while(u8::is_ascii_digit).count() > 0
+            && body.trim_start_matches(|c: char| c.is_ascii_digit()).starts_with(". ");
+        if is_numbered_opt {
+            continue;
+        }
+        let is_hidden_arg_cmd = ["/model ", "/effort "].iter().any(|prefix| {
+            body.strip_prefix(prefix)
+                .is_some_and(|rest| rest.split_whitespace().count() == 1)
+        });
+        let is_bare_overlay = overlay_cmds.contains(&body);
+        if is_hidden_arg_cmd || is_bare_overlay {
+            // Keep bare overlay commands that have no result line yet (e.g. an
+            // open `/model` picker or `Switch model?` confirmation dialog).
+            let has_result_below = input
+                .lines
+                .get((idx + 1)..input.lines.len().min(idx + 3))
+                .and_then(|slice| slice.iter().find(|l| !l.text.trim().is_empty()))
+                .is_some_and(|l| {
+                    let t = l.text.trim();
+                    t.contains("Set model to ")
+                        || t.contains("Kept model as ")
+                        || t.contains("Set effort level to ")
+                        || t.to_lowercase().ends_with("dialog dismissed")
+                });
+            if is_hidden_arg_cmd || body == "/clear" || body == "/compact" || has_result_below {
+                continue;
+            }
+        }
+        // Skip active input box draft at the bottom (bracketed by horizontal rules,
+        // allowing multi-line wrapped drafts).
+        let prev_is_rule = idx > 0 && input.lines[idx - 1].text.contains("────────");
+        let next_is_rule = input
+            .lines
+            .get((idx + 1)..input.lines.len().min(idx + 6))
+            .is_some_and(|slice| slice.iter().any(|l| l.text.contains("────────")));
+        if prev_is_rule && next_is_rule {
+            continue;
+        }
+        // Join immediately following 2-space wrapped continuation lines of the
+        // prompt so a prompt re-wrapped at a narrower width matches its full text.
+        let mut full_prompt = body.to_owned();
+        let mut cont = idx + 1;
+        while cont < input.lines.len() {
+            let next_raw = input.lines[cont].text.trim_end();
+            let Some(next_rest) = next_raw.strip_prefix("  ") else {
+                break;
+            };
+            let next_trimmed = next_rest.trim();
+            if next_trimmed.is_empty() || next_trimmed.starts_with('⎿') || next_trimmed.contains("more notice hidden")
+            {
+                break;
+            }
+            full_prompt.push(' ');
+            full_prompt.push_str(next_trimmed);
+            cont += 1;
+        }
+        if !prompts.iter().any(|p| p == &full_prompt) {
+            prompts.push(full_prompt);
+        }
+    }
+    prompts
+}
+
+#[test]
+fn property_every_real_claude_recording_person_prompts_equal_terminal_history_in_order_each_once() {
+    let recordings = [
+        "c17-input-draft.txt",
+        "c17-notices.txt",
+        "c20-claude-layout.txt",
+        "c21-claude-wrapped-table.txt",
+        "c23-claude-inline.txt",
+        "c25-claude-start-screen.txt",
+        "claude-start-notices.txt",
+        "claude-plain-turn1.txt",
+        "claude-model-confirmed.txt",
+        "claude-scrollback-turn1.txt",
+        "claude-long-33turns.txt",
+        "claude-after-compact.txt",
+        "claude-after-clear.txt",
+        "claude-resumed.txt",
+        "claude-model-confirm-dialog.txt",
+        "claude-model-confirmed-expanded.txt",
+        "claude-model-session-only.txt",
+        "claude-rewind-overlay.txt",
+        "claude-long-60turns.txt",
+    ];
+
+    for file in recordings {
+        let (input, doc) = load_claude_fixture(file);
+        let expected_first_lines = terminal_unique_prompt_first_lines(&input);
+        let actual_prompts = person_prompts(&doc);
+        assert_eq!(
+            actual_prompts.len(),
+            expected_first_lines.len(),
+            "{file}: person prompt count {} != unique terminal prompt count {}\nactual: {actual_prompts:?}\nexpected first lines: {expected_first_lines:?}",
+            actual_prompts.len(),
+            expected_first_lines.len()
+        );
+        for (actual, expected_first) in actual_prompts.iter().zip(&expected_first_lines) {
+            let norm_actual: String = actual.split_whitespace().collect::<Vec<_>>().join(" ");
+            let norm_expected: String = expected_first.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                norm_actual.starts_with(norm_expected.as_str()),
+                "{file}: person prompt {actual:?} does not start with expected terminal prompt line {expected_first:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn real_claude_expanded_model_confirm_and_session_only_have_exact_turns_once() {
+    let expected_four = [
+        "Reply concisely with: a sentence with bold",
+        "Read README.md and run ls -la in this directory, then summarize in one sentence.",
+        "Use AskUserQuestion to ask TWO questions in one call:",
+        "Use AskUserQuestion with TWO questions: Q1 Zone (High, Low) and Q2 Tool (Net, Bucket).",
+    ];
+    let (dialog_input, dialog_doc) = load_claude_fixture("claude-model-confirm-dialog.txt");
+    assert_eq!(extract_model_info(AgentKind::Claude, &dialog_input), None);
+    let dialog_prompts: Vec<String> = person_prompts(&dialog_doc)
+        .into_iter()
+        .filter(|p| p.trim() != "/model")
+        .collect();
+    assert_eq!(
+        dialog_prompts.len(),
+        expected_four.len(),
+        "claude-model-confirm-dialog.txt: got {dialog_prompts:?}"
+    );
+    for (actual, prefix) in dialog_prompts.iter().zip(expected_four) {
+        assert!(actual.starts_with(prefix), "{actual:?} !starts_with {prefix:?}");
+    }
+
+    let (confirmed_input, confirmed_doc) = load_claude_fixture("claude-model-confirmed-expanded.txt");
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &confirmed_input),
+        Some(ModelInfo {
+            model: "Sonnet 5.5".to_owned(),
+            effort: None,
+        })
+    );
+    let confirmed_prompts = person_prompts(&confirmed_doc);
+    assert_eq!(
+        confirmed_prompts.len(),
+        expected_four.len(),
+        "claude-model-confirmed-expanded.txt: got {confirmed_prompts:?}"
+    );
+    for (actual, prefix) in confirmed_prompts.iter().zip(expected_four) {
+        assert!(actual.starts_with(prefix), "{actual:?} !starts_with {prefix:?}");
+    }
+    let answers = agent_texts(&confirmed_doc);
+    let readme_count = answers
+        .iter()
+        .filter(|a| a.contains("The README describes \"Tide Pool Explorer,\""))
+        .count();
+    assert_eq!(
+        readme_count, 1,
+        "orphan README agent tail must not leak into Turn 3: {answers:?}"
+    );
+    let evening_count = answers
+        .iter()
+        .filter(|a| a.contains("You chose Evening for the tide time and Foggy for the weather."))
+        .count();
+    assert_eq!(
+        evening_count, 1,
+        "Turn 3 answer must appear once after /model confirmation: {answers:?}"
+    );
+
+    let (session_input, session_doc) = load_claude_fixture("claude-model-session-only.txt");
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &session_input),
+        Some(ModelInfo {
+            model: "Sonnet 5.5".to_owned(),
+            effort: None,
+        })
+    );
+    let session_prompts = person_prompts(&session_doc);
+    let expected_six = [
+        "Reply concisely with: a sentence with bold",
+        "Read README.md and run ls -la in this directory, then summarize in one sentence.",
+        "Use AskUserQuestion to ask TWO questions in one call:",
+        "Use AskUserQuestion with TWO questions: Q1 Zone (High, Low) and Q2 Tool (Net, Bucket).",
+        "Use WebFetch to fetch https://example.com/ and tell me the page title.",
+        "Enter plan mode, write a 3-line plan to add Station D to notes.txt, then call ExitPlanMode to ask for plan approval.",
+    ];
+    assert_eq!(
+        session_prompts.len(),
+        expected_six.len(),
+        "session-only model switch must keep each of the 6 turns once: {session_prompts:?}"
+    );
+    for (actual, prefix) in session_prompts.iter().zip(expected_six) {
+        assert!(actual.starts_with(prefix), "{actual:?} !starts_with {prefix:?}");
+    }
+}
+
+#[test]
+fn real_claude_long_60turns_and_scrolled_off_start_notices_have_no_leaked_code_block() {
+    let (full_input, full_doc) = load_claude_fixture("claude-long-60turns.txt");
+    assert!(
+        matches!(full_doc.blocks.first().map(|b| &b.body), Some(BlockBody::Person(_))),
+        "first block in 60+ turn session must be Turn 1 person prompt, got {:?}",
+        full_doc.blocks.first()
+    );
+    let prompts = person_prompts(&full_doc);
+    let turn1_count = prompts
+        .iter()
+        .filter(|p| p.starts_with("Give a 2-item numbered list of tide-pool tips:"))
+        .count();
+    assert_eq!(turn1_count, 1, "Turn 1 must appear once in 60+ turn session");
+    for n in 1..=52 {
+        let marker = format!("Reply only: M{n:02}");
+        let count = prompts.iter().filter(|p| p.trim() == marker).count();
+        assert_eq!(count, 1, "marker prompt {marker} must appear once");
+    }
+
+    // Slice off the 3-line logo banner so the parse window begins directly at
+    // the recorded ANSI-styled start-screen notices (`Fable 5.2...` +
+    // `1 more notice hidden (ctrl+o to expand)`) before Turn 1.
+    let scrolled_input = TerminalLines {
+        base_line: 4,
+        lines: full_input.lines[4..].to_vec(),
+    };
+    let scrolled_doc = build(AgentKind::Claude, &scrolled_input, None);
+    assert_eq!(scrolled_doc.validate(), Ok(()));
+    assert!(
+        matches!(scrolled_doc.blocks.first().map(|b| &b.body), Some(BlockBody::Person(_))),
+        "scrolled-off logo before Turn 1 must not leak start notices as a code block: {:?}",
+        scrolled_doc.blocks.first()
+    );
+}
+
+#[test]
+fn negative_resumed_session_real_content_before_first_prompt_survives() {
+    // On a resumed session or scrollback window starting mid-output before the
+    // first visible `❯` prompt, real unstyled content (including indented code
+    // or plain text mentioning models or notices without the proved ANSI
+    // start-screen notice signals) must survive intact.
+    let (_, doc) = build_claude(&[
+        "  Fable 5.2 is here for your longest and toughest coding tasks. Switch with /model.",
+        "  1 more notice hidden (ctrl+o to expand)",
+        "  let tide_cm = 42;",
+        "",
+        "❯ Continue from the resumed session.",
+        "● Continuing where we left off.",
+    ]);
+    assert!(
+        matches!(doc.blocks.first().map(|b| &b.body), Some(BlockBody::Agent(_))),
+        "real content before the first prompt on a resumed session must survive: {:?}",
+        doc.blocks.first()
+    );
+    let first_agent = agent_texts(&doc).into_iter().next().expect("leading agent block");
+    assert!(first_agent.contains("Fable 5.2 is here"));
+    assert!(first_agent.contains("1 more notice hidden (ctrl+o to expand)"));
+    assert!(first_agent.contains("let tide_cm = 42;"));
+}
+
+#[test]
+fn negative_unstyled_orphaned_model_result_in_answer_is_kept() {
+    let (_, doc) = build_claude(&[
+        "❯ Show what Claude prints after switching models.",
+        "● Claude prints this confirmation line:",
+        "  ⎿  Set model to Sonnet 5.5 and saved as your default for new sessions",
+        "  ⎿  Kept model as Haiku 5.5",
+        "  Then returns to the prompt.",
+    ]);
+    let answers = agent_texts(&doc);
+    let joined = answers.join("\n");
+    assert!(
+        joined.contains("Set model to Sonnet 5.5")
+            || doc.blocks.iter().any(|b| matches!(b.body, BlockBody::ToolRun(_))),
+        "unstyled quoted model result lines must not be stripped: {:?}",
+        doc.blocks
+    );
+}
+
+#[test]
+fn negative_same_prompt_and_same_answer_twice_in_a_row_stays_two_turns() {
+    // Same prompt and same answer twice in a row with the exact same completion
+    // timestamp (same minute, same duration) and no redraw seam: stays 2 turns.
+    let (_, doc_same_minute) = build_claude(&[
+        "❯ status",
+        "● All good.",
+        "✻ Worked for 1s · done 1:10 AM",
+        "❯ status",
+        "● All good.",
+        "✻ Worked for 1s · done 1:10 AM",
+    ]);
+    assert_eq!(person_prompts(&doc_same_minute), vec!["status", "status"]);
+    assert_eq!(agent_texts(&doc_same_minute), vec!["All good.", "All good."]);
+
+    // Same prompt and same answer twice with no completion footers at all and
+    // no redraw seam: stays 2 turns.
+    let (_, doc_no_status) = build_claude(&["❯ ping", "● pong", "❯ ping", "● pong"]);
+    assert_eq!(person_prompts(&doc_no_status), vec!["ping", "ping"]);
+    assert_eq!(agent_texts(&doc_no_status), vec!["pong", "pong"]);
+
+    // Same prompt where the second answer extends the first (at a space or a
+    // newline) with no redraw seam between them: stays 2 turns (no prefix drop).
+    let (_, doc_prefix_space) = build_claude(&["❯ check", "● OK", "❯ check", "● OK, all 4 checks passed."]);
+    assert_eq!(person_prompts(&doc_prefix_space), vec!["check", "check"]);
+    assert_eq!(agent_texts(&doc_prefix_space), vec!["OK", "OK, all 4 checks passed."]);
+
+    let (_, doc_prefix_newline) = build_claude(&["❯ check", "● OK", "❯ check", "● OK", "  All 4 checks passed."]);
+    assert_eq!(person_prompts(&doc_prefix_newline), vec!["check", "check"]);
+    assert_eq!(agent_texts(&doc_prefix_newline).len(), 2);
+}
+
+#[test]
+fn negative_agent_repeating_earlier_paragraph_verbatim_keeps_both() {
+    // An agent repeating an earlier paragraph verbatim within one turn keeps both.
+    let (_, doc_same_turn) = build_claude(&[
+        "❯ summarize twice",
+        "● Tide pool station A is healthy.",
+        "● Tide pool station A is healthy.",
+        "✻ Worked for 1s · done 1:10 AM",
+    ]);
+    assert_eq!(
+        agent_texts(&doc_same_turn),
+        vec!["Tide pool station A is healthy.", "Tide pool station A is healthy.",]
+    );
+
+    // A later turn with a different prompt ending with the exact same paragraph
+    // and completion timestamp as an earlier turn keeps both paragraphs, even
+    // when that later prompt is sent twice in a row.
+    let (_, doc_cross_turn) = build_claude(&[
+        "❯ check station A",
+        "● All checks passed.",
+        "✻ Worked for 1s · done 1:10 AM",
+        "❯ check station B",
+        "● Station B scanned.",
+        "● All checks passed.",
+        "✻ Worked for 1s · done 1:10 AM",
+        "❯ check station B",
+        "● Station B scanned.",
+        "● All checks passed.",
+        "✻ Worked for 1s · done 1:11 AM",
+    ]);
+    assert_eq!(
+        person_prompts(&doc_cross_turn),
+        vec!["check station A", "check station B", "check station B"]
+    );
+    let passed_count = agent_texts(&doc_cross_turn)
+        .iter()
+        .filter(|a| a.trim() == "All checks passed.")
+        .count();
+    assert_eq!(
+        passed_count,
+        3,
+        "verbatim repeated agent paragraphs across turns must all be kept: {:?}",
+        agent_texts(&doc_cross_turn)
+    );
+}
+
+#[test]
+fn negative_tool_running_twice_with_identical_output_keeps_both() {
+    // Same tool call with identical output twice inside one turn keeps both calls.
+    let (_, doc_within_turn) = build_claude(&[
+        "❯ check twice",
+        "● Bash(ls -la)",
+        "  ⎿ README.md",
+        "● Bash(ls -la)",
+        "  ⎿ README.md",
+        "● Both runs matched.",
+        "✻ Worked for 2s · done 1:10 AM",
+    ]);
+    let tool_calls: Vec<&str> = doc_within_turn
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::ToolRun(calls) => Some(calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(
+        tool_calls,
+        vec!["Bash", "Bash"],
+        "two identical tool runs in one turn must both be kept: {:?}",
+        doc_within_turn.blocks
+    );
+
+    // Same tool call with identical output across two consecutive identical
+    // prompts (no redraw seam) keeps both turns and both tool runs.
+    let (_, doc_two_turns) = build_claude(&[
+        "❯ run ls",
+        "● Bash(ls -la)",
+        "  ⎿ README.md",
+        "✻ Worked for 1s · done 1:10 AM",
+        "❯ run ls",
+        "● Bash(ls -la)",
+        "  ⎿ README.md",
+        "✻ Worked for 1s · done 1:10 AM",
+    ]);
+    assert_eq!(person_prompts(&doc_two_turns), vec!["run ls", "run ls"]);
+    let two_turn_tools: Vec<&str> = doc_two_turns
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::ToolRun(calls) => Some(calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(
+        two_turn_tools,
+        vec!["Bash", "Bash"],
+        "two identical tool runs across two turns must both be kept: {:?}",
+        doc_two_turns.blocks
+    );
 }
