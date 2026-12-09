@@ -64,7 +64,7 @@ impl DeveloperPanel {
         self.has_away_connection = has_away_connection;
         self.active = active;
         if !self.seeded_from_active {
-            self.selected_profile = active.map(|status| status.profile);
+            self.selected_profile = active.and_then(SimulatedLinkStatus::profile);
             self.seeded_from_active = true;
         }
     }
@@ -93,7 +93,7 @@ impl DeveloperPanel {
                     scope.body_row(ui, |ui| {
                         let summary = format!(
                             "Active: {} ({} left). Click Stop or the toolbar badge to reconnect directly.",
-                            status.profile.as_str(),
+                            status.label(),
                             format_simulated_link_remaining(status.remaining)
                         );
                         ui.add(
@@ -254,8 +254,9 @@ mod tests {
         panel.sync_runtime(
             true,
             Some(SimulatedLinkStatus {
-                profile: ProfileName::Satellite,
+                spec: horizon_core::sync::LinkSpec::Profile(ProfileName::Satellite),
                 remaining: Duration::from_mins(42),
+                schedule: None,
             }),
         );
         assert_eq!(panel.selected_profile, Some(ProfileName::Satellite));

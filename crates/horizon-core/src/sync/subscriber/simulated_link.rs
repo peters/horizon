@@ -5,20 +5,77 @@
 
 use std::io::ErrorKind;
 use std::net::{SocketAddr, TcpStream};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use horizon_netsim::{DEFAULT_SEED, LinkProxy, ProfileName, ProxyConfig};
+use horizon_netsim::{
+    CustomLinkParams, DEFAULT_SEED, LinkMeasurements, LinkMetrics, LinkProxy, LinkSpec, ProfileName, ProxyConfig,
+};
 use url::Url;
 
+use super::SyncSubscriber;
 use crate::sync::PubResult;
 
-/// Request to route the away subscriber connection through an in-process simulated link.
+impl SyncSubscriber {
+    /// Enable, change, or clear the in-process simulated link without blocking the UI thread.
+    pub fn set_simulated_link(&self, link: Option<SimulatedLinkRequest>) {
+        let mut st = self.0.lock();
+        if st.simulated_link.set(link, Instant::now()) {
+            st.retry_requested = true;
+            self.0.wake(st);
+        }
+    }
+
+    /// Stop the in-process simulated link and return its final measurement snapshot, if active.
+    #[must_use]
+    pub fn stop_simulated_link(&self) -> Option<LinkMeasurements> {
+        let mut st = self.0.lock();
+        let (changed, measurements) = st.simulated_link.stop_with_measurements(Instant::now());
+        if changed {
+            st.retry_requested = true;
+            self.0.wake(st);
+        }
+        measurements
+    }
+
+    /// Return the active in-process simulated link status without scanning measurement histograms.
+    #[must_use]
+    pub fn simulated_link(&self) -> Option<SimulatedLinkStatus> {
+        self.0.lock().simulated_link.status(Instant::now())
+    }
+
+    /// Return the active in-process simulated link status together with its atomic measurement snapshot.
+    #[must_use]
+    pub fn simulated_link_report(&self) -> Option<(SimulatedLinkStatus, LinkMeasurements)> {
+        self.0.lock().simulated_link.report(Instant::now())
+    }
+
+    /// Zero the active simulated link measurement counters and return the reset snapshot.
+    #[must_use]
+    pub fn reset_simulated_link_measurements(&self) -> Option<(SimulatedLinkStatus, LinkMeasurements)> {
+        self.0.lock().simulated_link.reset_measurements(Instant::now())
+    }
+}
+
+/// Maximum number of steps allowed in a simulated link schedule.
+pub const MAX_SCHEDULE_STEPS: usize = 16;
+
+/// One step in a simulated link schedule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SimulatedLinkRequest {
-    /// Network impairment profile to apply.
-    pub profile: ProfileName,
-    /// Requested active duration (clamped to [`Self::MIN_DURATION`]..=[`Self::MAX_DURATION`]).
+pub struct ScheduleStep {
+    /// Network impairment specification for this step.
+    pub spec: LinkSpec,
+    /// Duration of this step (at least 1 second).
     pub duration: Duration,
+}
+
+/// Request to route the away subscriber connection through an in-process simulated link.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SimulatedLinkRequest {
+    /// Ordered steps to execute (1 step for a single profile/custom run, 1..=16 for a schedule).
+    pub steps: Vec<ScheduleStep>,
+    /// Whether this request was created as an explicit multi-step or single-step schedule.
+    pub scheduled: bool,
     /// Deterministic PRNG seed for jitter and loss-stall decisions.
     pub seed: u64,
 }
@@ -31,20 +88,51 @@ impl SimulatedLinkRequest {
     /// Maximum allowed active duration (8 hours).
     pub const MAX_DURATION: Duration = Duration::from_hours(8);
 
-    /// Creates a request using [`Self::DEFAULT_DURATION`] and [`DEFAULT_SEED`].
+    /// Creates a request for a canonical profile using [`Self::DEFAULT_DURATION`] and [`DEFAULT_SEED`].
     #[must_use]
-    pub const fn new(profile: ProfileName) -> Self {
+    pub fn new(profile: ProfileName) -> Self {
+        Self::from_spec(LinkSpec::Profile(profile))
+    }
+
+    /// Creates a request for validated custom parameters using [`Self::DEFAULT_DURATION`] and [`DEFAULT_SEED`].
+    #[must_use]
+    pub fn custom(params: CustomLinkParams) -> Self {
+        Self::from_spec(LinkSpec::Custom(params))
+    }
+
+    /// Creates a single-step request for `spec` using [`Self::DEFAULT_DURATION`] and [`DEFAULT_SEED`].
+    #[must_use]
+    pub fn from_spec(spec: LinkSpec) -> Self {
         Self {
-            profile,
-            duration: Self::DEFAULT_DURATION,
+            steps: vec![ScheduleStep {
+                spec,
+                duration: Self::DEFAULT_DURATION,
+            }],
+            scheduled: false,
             seed: DEFAULT_SEED,
         }
     }
 
-    /// Sets the requested active duration (clamped when applied).
+    /// Creates a scheduled request from an ordered list of steps (clamped to [`MAX_SCHEDULE_STEPS`]).
     #[must_use]
-    pub const fn with_duration(mut self, duration: Duration) -> Self {
-        self.duration = duration;
+    pub fn schedule(steps: Vec<ScheduleStep>) -> Self {
+        let mut bounded = steps;
+        bounded.truncate(MAX_SCHEDULE_STEPS);
+        Self {
+            steps: bounded,
+            scheduled: true,
+            seed: DEFAULT_SEED,
+        }
+    }
+
+    /// Sets the requested active duration for a single-step request (clamped when applied).
+    #[must_use]
+    pub fn with_duration(mut self, duration: Duration) -> Self {
+        if let Some(first) = self.steps.first_mut()
+            && !self.scheduled
+        {
+            first.duration = duration;
+        }
         self
     }
 
@@ -60,45 +148,124 @@ impl SimulatedLinkRequest {
     pub fn clamp_duration(duration: Duration) -> Duration {
         duration.clamp(Self::MIN_DURATION, Self::MAX_DURATION)
     }
+
+    /// Total requested duration across all steps.
+    #[must_use]
+    pub fn total_duration(&self) -> Duration {
+        self.steps
+            .iter()
+            .fold(Duration::ZERO, |acc, step| acc.saturating_add(step.duration))
+    }
+}
+
+/// Current step progress when a scheduled simulated link is running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScheduleStepStatus {
+    /// One-based index of the active step (`1..=total_steps`).
+    pub step: usize,
+    /// Total number of steps in the schedule (`1..=16`).
+    pub total_steps: usize,
+    /// Remaining duration in the current step.
+    pub step_remaining: Duration,
 }
 
 /// Active simulated link status reported by [`super::SyncSubscriber::simulated_link`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SimulatedLinkStatus {
-    /// Currently active network impairment profile.
-    pub profile: ProfileName,
-    /// Remaining time before the simulated link clears itself and reconnects directly.
+    /// Currently active link specification (canonical profile or custom parameters).
+    pub spec: LinkSpec,
+    /// Remaining total time before the simulated link clears itself and reconnects directly.
     pub remaining: Duration,
+    /// Current schedule step progress, when running a schedule.
+    pub schedule: Option<ScheduleStepStatus>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+impl SimulatedLinkStatus {
+    /// Returns the canonical profile name if the active step uses a named profile.
+    #[must_use]
+    pub const fn profile(self) -> Option<ProfileName> {
+        self.spec.profile_name()
+    }
+
+    /// Short display label: the canonical profile name, or `"custom"`.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        self.spec.label()
+    }
+}
+
+#[derive(Clone, Debug)]
 pub(crate) struct ActiveSimulatedLink {
-    pub(crate) profile: ProfileName,
+    pub(crate) spec: LinkSpec,
     pub(crate) seed: u64,
-    pub(crate) expires_at: Instant,
+    pub(crate) metrics: Arc<LinkMetrics>,
+}
+
+struct RunningSimulation {
+    steps: Vec<ScheduleStep>,
+    scheduled: bool,
+    step_index: usize,
+    step_expires_at: Instant,
+    total_expires_at: Instant,
+    seed: u64,
+    metrics: Arc<LinkMetrics>,
+}
+
+impl RunningSimulation {
+    fn current_spec(&self) -> LinkSpec {
+        self.steps
+            .get(self.step_index)
+            .map_or(LinkSpec::Profile(ProfileName::Clean), |step| step.spec)
+    }
+
+    fn status_at(&self, now: Instant) -> Option<SimulatedLinkStatus> {
+        if self.total_expires_at <= now {
+            return None;
+        }
+        let mut idx = self.step_index;
+        let mut step_exp = self.step_expires_at;
+        while step_exp <= now {
+            idx += 1;
+            let step = self.steps.get(idx)?;
+            step_exp = step_exp.checked_add(step.duration).unwrap_or(self.total_expires_at);
+        }
+        let spec = self.steps.get(idx)?.spec;
+        let remaining = self.total_expires_at.saturating_duration_since(now);
+        let schedule = self.scheduled.then(|| ScheduleStepStatus {
+            step: idx + 1,
+            total_steps: self.steps.len(),
+            step_remaining: step_exp.min(self.total_expires_at).saturating_duration_since(now),
+        });
+        Some(SimulatedLinkStatus {
+            spec,
+            remaining,
+            schedule,
+        })
+    }
 }
 
 #[derive(Default)]
 pub(super) struct SimulatedLinkState {
-    active: Option<ActiveSimulatedLink>,
+    active: Option<RunningSimulation>,
     generation: u64,
 }
 
 impl SimulatedLinkState {
     pub(super) fn set(&mut self, request: Option<SimulatedLinkRequest>, now: Instant) -> bool {
         if let Some(req) = request {
-            let duration = SimulatedLinkRequest::clamp_duration(req.duration);
-            let expires_at = now.checked_add(duration).unwrap_or(now);
-            self.active = Some(ActiveSimulatedLink {
-                profile: req.profile,
-                seed: req.seed,
-                expires_at,
-            });
+            let Some(running) = build_running_simulation(req, now, true) else {
+                return false;
+            };
+            let first_label = running.current_spec().label();
+            let total_secs = running.total_expires_at.saturating_duration_since(now).as_secs();
+            let steps = running.steps.len();
+            self.active = Some(running);
             self.generation = self.generation.wrapping_add(1);
             tracing::warn!(
                 target: "horizon::sync::subscriber",
-                profile = req.profile.as_str(),
-                duration_secs = duration.as_secs(),
+                spec = first_label,
+                duration_secs = total_secs,
+                steps,
                 "simulated sync link enabled"
             );
             true
@@ -109,63 +276,184 @@ impl SimulatedLinkState {
             self.generation = self.generation.wrapping_add(1);
             tracing::info!(
                 target: "horizon::sync::subscriber",
-                profile = prev.profile.as_str(),
+                spec = prev.current_spec().label(),
                 "simulated sync link disabled"
             );
             true
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn set_unclamped(&mut self, req: SimulatedLinkRequest, now: Instant) {
-        let expires_at = now.checked_add(req.duration).unwrap_or(now);
-        self.active = Some(ActiveSimulatedLink {
-            profile: req.profile,
-            seed: req.seed,
-            expires_at,
-        });
-        self.generation = self.generation.wrapping_add(1);
-    }
-
-    pub(super) fn status(&self, now: Instant) -> Option<SimulatedLinkStatus> {
-        let active = self.active?;
-        if active.expires_at <= now {
-            return None;
-        }
-        Some(SimulatedLinkStatus {
-            profile: active.profile,
-            remaining: active.expires_at.saturating_duration_since(now),
-        })
-    }
-
-    pub(super) fn expire_if_due(&mut self, now: Instant) -> bool {
-        let Some(active) = self.active else {
-            return false;
+    pub(super) fn stop_with_measurements(&mut self, now: Instant) -> (bool, Option<LinkMeasurements>) {
+        let Some(prev) = self.active.take() else {
+            return (false, None);
         };
-        if active.expires_at > now {
-            return false;
-        }
-        self.active = None;
+        let measurements = prev.metrics.snapshot();
         self.generation = self.generation.wrapping_add(1);
         tracing::info!(
             target: "horizon::sync::subscriber",
-            profile = active.profile.as_str(),
-            "simulated sync link expired"
+            spec = prev.current_spec().label(),
+            remaining_secs = prev.total_expires_at.saturating_duration_since(now).as_secs(),
+            "simulated sync link disabled"
         );
-        true
+        (true, Some(measurements))
     }
 
-    pub(super) const fn snapshot(&self) -> (Option<ActiveSimulatedLink>, u64) {
-        (self.active, self.generation)
+    pub(super) fn reset_measurements(&mut self, now: Instant) -> Option<(SimulatedLinkStatus, LinkMeasurements)> {
+        let _ = self.advance_if_due(now);
+        let active = self.active.as_ref()?;
+        active.metrics.reset();
+        let status = active.status_at(now)?;
+        Some((status, active.metrics.snapshot()))
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_unclamped(&mut self, req: SimulatedLinkRequest, now: Instant) {
+        if let Some(running) = build_running_simulation(req, now, false) {
+            self.active = Some(running);
+            self.generation = self.generation.wrapping_add(1);
+        }
+    }
+
+    pub(super) fn status(&self, now: Instant) -> Option<SimulatedLinkStatus> {
+        self.active.as_ref()?.status_at(now)
+    }
+
+    pub(super) fn report(&self, now: Instant) -> Option<(SimulatedLinkStatus, LinkMeasurements)> {
+        let active = self.active.as_ref()?;
+        let status = active.status_at(now)?;
+        Some((status, active.metrics.snapshot()))
+    }
+
+    pub(super) fn advance_if_due(&mut self, now: Instant) -> bool {
+        let Some(active) = self.active.as_mut() else {
+            return false;
+        };
+        if active.total_expires_at <= now {
+            let label = active.current_spec().label();
+            self.active = None;
+            self.generation = self.generation.wrapping_add(1);
+            tracing::info!(
+                target: "horizon::sync::subscriber",
+                spec = label,
+                "simulated sync link expired"
+            );
+            return true;
+        }
+        let mut advanced = false;
+        while active.step_expires_at <= now {
+            active.step_index += 1;
+            let Some(next_step) = active.steps.get(active.step_index) else {
+                let label = active.current_spec().label();
+                self.active = None;
+                self.generation = self.generation.wrapping_add(1);
+                tracing::info!(
+                    target: "horizon::sync::subscriber",
+                    spec = label,
+                    "simulated sync link expired"
+                );
+                return true;
+            };
+            active.step_expires_at = active
+                .step_expires_at
+                .checked_add(next_step.duration)
+                .unwrap_or(active.total_expires_at)
+                .min(active.total_expires_at);
+            advanced = true;
+        }
+        if advanced {
+            self.generation = self.generation.wrapping_add(1);
+            tracing::info!(
+                target: "horizon::sync::subscriber",
+                step = active.step_index + 1,
+                total_steps = active.steps.len(),
+                spec = active.current_spec().label(),
+                "simulated sync link advanced schedule step"
+            );
+        }
+        advanced
+    }
+
+    pub(super) fn snapshot(&self) -> (Option<ActiveSimulatedLink>, u64) {
+        let active = self.active.as_ref().map(|running| ActiveSimulatedLink {
+            spec: running.current_spec(),
+            seed: running.seed,
+            metrics: Arc::clone(&running.metrics),
+        });
+        (active, self.generation)
     }
 
     pub(super) const fn generation(&self) -> u64 {
         self.generation
     }
 
-    pub(super) fn active_expires_at(&self) -> Option<Instant> {
-        self.active.map(|link| link.expires_at)
+    pub(super) fn active_next_deadline(&self) -> Option<Instant> {
+        self.active
+            .as_ref()
+            .map(|link| link.step_expires_at.min(link.total_expires_at))
     }
+
+    pub(super) fn expire_if_due(&mut self, now: Instant) -> bool {
+        self.advance_if_due(now)
+    }
+
+    pub(super) fn active_expires_at(&self) -> Option<Instant> {
+        self.active_next_deadline()
+    }
+}
+
+fn build_running_simulation(req: SimulatedLinkRequest, now: Instant, clamp: bool) -> Option<RunningSimulation> {
+    if req.steps.is_empty() {
+        return None;
+    }
+    let mut steps = req.steps;
+    steps.truncate(MAX_SCHEDULE_STEPS);
+    if clamp {
+        if req.scheduled {
+            for step in &mut steps {
+                if step.duration.is_zero() {
+                    step.duration = Duration::from_secs(1);
+                }
+            }
+            let total = steps
+                .iter()
+                .fold(Duration::ZERO, |acc, s| acc.saturating_add(s.duration));
+            let clamped = SimulatedLinkRequest::clamp_duration(total);
+            if total < clamped
+                && let Some(last) = steps.last_mut()
+            {
+                last.duration = last.duration.saturating_add(clamped.saturating_sub(total));
+            } else if total > clamped {
+                let mut remaining = clamped;
+                for step in &mut steps {
+                    if step.duration > remaining {
+                        step.duration = remaining;
+                    }
+                    remaining = remaining.saturating_sub(step.duration);
+                }
+                steps.retain(|s| !s.duration.is_zero());
+            }
+        } else if let Some(first) = steps.first_mut() {
+            first.duration = SimulatedLinkRequest::clamp_duration(first.duration);
+        }
+    }
+    let total = steps
+        .iter()
+        .fold(Duration::ZERO, |acc, s| acc.saturating_add(s.duration));
+    let first_dur = steps.first()?.duration;
+    let total_expires_at = now.checked_add(total).unwrap_or(now);
+    let step_expires_at = now
+        .checked_add(first_dur)
+        .unwrap_or(total_expires_at)
+        .min(total_expires_at);
+    Some(RunningSimulation {
+        steps,
+        scheduled: req.scheduled,
+        step_index: 0,
+        step_expires_at,
+        total_expires_at,
+        seed: req.seed,
+        metrics: Arc::new(LinkMetrics::new()),
+    })
 }
 
 pub(crate) fn open_sub_tcp_stream(
@@ -181,8 +469,9 @@ pub(crate) fn open_sub_tcp_stream(
     // Pick the proxy target the same way as the direct path: the first address that accepts.
     let target = direct.peer_addr()?;
     drop(direct);
-    let proxy_cfg = ProxyConfig::for_target(target, link.profile.profile())
+    let proxy_cfg = ProxyConfig::for_target(target, link.spec.as_network_profile())
         .with_seed(link.seed)
+        .with_metrics(link.metrics)
         .with_single_connection();
     let proxy = LinkProxy::start(proxy_cfg).map_err(|err| std::io::Error::other(err.to_string()))?;
     let stream = TcpStream::connect_timeout(&proxy.local_addr(), timeout)?;
@@ -217,7 +506,7 @@ mod tests {
     #[test]
     fn duration_clamp_enforces_bounds_and_default() {
         let default_req = SimulatedLinkRequest::new(ProfileName::MidHaul);
-        assert_eq!(default_req.duration, SimulatedLinkRequest::DEFAULT_DURATION);
+        assert_eq!(default_req.total_duration(), SimulatedLinkRequest::DEFAULT_DURATION);
         assert_eq!(SimulatedLinkRequest::DEFAULT_DURATION, Duration::from_secs(3_600));
         assert_eq!(SimulatedLinkRequest::MIN_DURATION, Duration::from_secs(60));
         assert_eq!(SimulatedLinkRequest::MAX_DURATION, Duration::from_secs(28_800));
@@ -254,27 +543,122 @@ mod tests {
         assert_eq!(
             state.status(t0),
             Some(SimulatedLinkStatus {
-                profile: ProfileName::LongHaul,
+                spec: LinkSpec::Profile(ProfileName::LongHaul),
                 remaining: SimulatedLinkRequest::MIN_DURATION,
+                schedule: None,
             })
         );
 
         let t_mid = t0 + Duration::from_secs(25);
-        assert!(!state.expire_if_due(t_mid));
+        assert!(!state.advance_if_due(t_mid));
         assert_eq!(
             state.status(t_mid),
             Some(SimulatedLinkStatus {
-                profile: ProfileName::LongHaul,
+                spec: LinkSpec::Profile(ProfileName::LongHaul),
                 remaining: Duration::from_secs(35),
+                schedule: None,
             })
         );
 
         let t_exp = t0 + SimulatedLinkRequest::MIN_DURATION;
         assert_eq!(state.status(t_exp), None);
-        assert!(state.expire_if_due(t_exp));
+        assert!(state.advance_if_due(t_exp));
         assert_eq!(state.generation(), 2);
-        assert_eq!(state.snapshot().0, None);
-        assert!(!state.expire_if_due(t_exp + Duration::from_secs(1)));
+        assert!(state.snapshot().0.is_none());
+        assert!(!state.advance_if_due(t_exp + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn schedule_runner_advances_steps_on_stepped_clock_and_preserves_metrics() {
+        let mut state = SimulatedLinkState::default();
+        let t0 = Instant::now();
+        let custom = CustomLinkParams::validated(220, 40, 2.5, Some(500), Some(200), None, None).expect("custom");
+        let req = SimulatedLinkRequest::schedule(vec![
+            ScheduleStep {
+                spec: LinkSpec::Profile(ProfileName::Clean),
+                duration: Duration::from_secs(20),
+            },
+            ScheduleStep {
+                spec: LinkSpec::Profile(ProfileName::WeakCell),
+                duration: Duration::from_secs(20),
+            },
+            ScheduleStep {
+                spec: LinkSpec::Custom(custom),
+                duration: Duration::from_secs(20),
+            },
+        ]);
+        assert!(state.set(Some(req), t0));
+        assert_eq!(state.generation(), 1);
+        assert_eq!(state.active_next_deadline(), Some(t0 + Duration::from_secs(20)));
+
+        let metrics_step1 = state.snapshot().0.expect("active step 1").metrics;
+        assert_eq!(
+            state.status(t0),
+            Some(SimulatedLinkStatus {
+                spec: LinkSpec::Profile(ProfileName::Clean),
+                remaining: Duration::from_secs(60),
+                schedule: Some(ScheduleStepStatus {
+                    step: 1,
+                    total_steps: 3,
+                    step_remaining: Duration::from_secs(20),
+                }),
+            })
+        );
+
+        // Just before step 1 ends: no transition yet.
+        assert!(!state.advance_if_due(t0 + Duration::from_secs(19)));
+        assert_eq!(state.generation(), 1);
+
+        // At 20 s: advances to step 2 (weak-cell), bumps generation, keeps same metrics collector.
+        assert!(state.advance_if_due(t0 + Duration::from_secs(20)));
+        assert_eq!(state.generation(), 2);
+        assert_eq!(state.active_next_deadline(), Some(t0 + Duration::from_secs(40)));
+        let snap2 = state.snapshot().0.expect("active step 2");
+        assert_eq!(snap2.spec, LinkSpec::Profile(ProfileName::WeakCell));
+        assert!(Arc::ptr_eq(&metrics_step1, &snap2.metrics));
+        assert_eq!(
+            state.status(t0 + Duration::from_secs(25)),
+            Some(SimulatedLinkStatus {
+                spec: LinkSpec::Profile(ProfileName::WeakCell),
+                remaining: Duration::from_secs(35),
+                schedule: Some(ScheduleStepStatus {
+                    step: 2,
+                    total_steps: 3,
+                    step_remaining: Duration::from_secs(15),
+                }),
+            })
+        );
+
+        // Jump directly to 45 s (mid step 3 custom).
+        assert!(state.advance_if_due(t0 + Duration::from_secs(45)));
+        assert_eq!(state.generation(), 3);
+        assert_eq!(
+            state.status(t0 + Duration::from_secs(45)),
+            Some(SimulatedLinkStatus {
+                spec: LinkSpec::Custom(custom),
+                remaining: Duration::from_secs(15),
+                schedule: Some(ScheduleStepStatus {
+                    step: 3,
+                    total_steps: 3,
+                    step_remaining: Duration::from_secs(15),
+                }),
+            })
+        );
+
+        // Record synthetic traffic, reset, then stop and verify final measurements are returned.
+        metrics_step1.record_connection();
+        metrics_step1.record_forwarded(horizon_netsim::Direction::Down, 256);
+        let (_, before_reset) = state.report(t0 + Duration::from_secs(46)).expect("report");
+        assert_eq!(before_reset.down.bytes_forwarded, 256);
+
+        let (_, after_reset) = state.reset_measurements(t0 + Duration::from_secs(47)).expect("reset");
+        assert_eq!(after_reset.down.bytes_forwarded, 0);
+
+        // At 60 s: schedule finishes and turns off.
+        assert!(state.advance_if_due(t0 + Duration::from_secs(60)));
+        assert_eq!(state.generation(), 4);
+        assert_eq!(state.status(t0 + Duration::from_secs(60)), None);
+        assert!(state.snapshot().0.is_none());
     }
 
     #[test]
@@ -287,11 +671,15 @@ mod tests {
         assert!(state.set(Some(SimulatedLinkRequest::new(ProfileName::MidHaul)), t0));
         assert_eq!(state.generation(), 1);
 
-        assert!(state.set(None, t0 + Duration::from_secs(10)));
+        let (stopped, measurements) = state.stop_with_measurements(t0 + Duration::from_secs(10));
+        assert!(stopped);
+        assert!(measurements.is_some());
         assert_eq!(state.generation(), 2);
         assert_eq!(state.status(t0 + Duration::from_secs(10)), None);
 
-        assert!(!state.set(None, t0 + Duration::from_secs(11)));
+        let (stopped_again, none_measurements) = state.stop_with_measurements(t0 + Duration::from_secs(11));
+        assert!(!stopped_again);
+        assert!(none_measurements.is_none());
         assert_eq!(state.generation(), 2);
     }
 }
