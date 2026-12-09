@@ -91,11 +91,7 @@ impl DeveloperPanel {
                     });
                 } else if let Some(status) = self.active {
                     scope.body_row(ui, |ui| {
-                        let summary = format!(
-                            "Active: {} ({} left). Click Stop or the toolbar badge to reconnect directly.",
-                            status.label(),
-                            format_simulated_link_remaining(status.remaining)
-                        );
+                        let summary = format_active_summary(status);
                         ui.add(
                             egui::Label::new(RichText::new(summary).color(theme::PALETTE_YELLOW()).size(12.5)).wrap(),
                         );
@@ -168,6 +164,24 @@ impl DeveloperPanel {
                 scope.note_row(ui, FOOTER_NOTE);
             });
         });
+    }
+}
+
+fn format_active_summary(status: SimulatedLinkStatus) -> String {
+    let rem = format_simulated_link_remaining(status.remaining);
+    let detail = if status.profile().is_none() {
+        format!("custom ({})", status.spec.one_line_summary())
+    } else {
+        status.label().to_owned()
+    };
+    if let Some(sched) = status.schedule {
+        let step_rem = format_simulated_link_remaining(sched.step_remaining);
+        format!(
+            "Active: {detail}, step {}/{} ({step_rem} in step, {rem} total left). Click Stop or the toolbar badge to reconnect directly.",
+            sched.step, sched.total_steps
+        )
+    } else {
+        format!("Active: {detail} ({rem} left). Click Stop or the toolbar badge to reconnect directly.")
     }
 }
 
@@ -247,6 +261,8 @@ mod tests {
 
     #[test]
     fn panel_defaults_to_core_default_duration_and_seeds_from_active() {
+        use horizon_core::sync::{CustomLinkParams, LinkSpec, ScheduleStepStatus};
+
         let mut panel = DeveloperPanel::default();
         assert_eq!(panel.selected_duration, SimulatedLinkRequest::DEFAULT_DURATION);
         assert_eq!(panel.selected_profile, None);
@@ -254,12 +270,26 @@ mod tests {
         panel.sync_runtime(
             true,
             Some(SimulatedLinkStatus {
-                spec: horizon_core::sync::LinkSpec::Profile(ProfileName::Satellite),
+                spec: LinkSpec::Profile(ProfileName::Satellite),
                 remaining: Duration::from_mins(42),
                 schedule: None,
             }),
         );
         assert_eq!(panel.selected_profile, Some(ProfileName::Satellite));
         assert!(panel.has_away_connection);
+
+        let custom = CustomLinkParams::validated(250, 30, 2.0, Some(300), None, None, None).expect("custom");
+        let custom_summary = format_active_summary(SimulatedLinkStatus {
+            spec: LinkSpec::Custom(custom),
+            remaining: Duration::from_mins(10),
+            schedule: Some(ScheduleStepStatus {
+                step: 2,
+                total_steps: 3,
+                step_remaining: Duration::from_secs(30),
+            }),
+        });
+        assert!(custom_summary.contains("custom"));
+        assert!(custom_summary.contains("step 2/3"));
+        assert!(custom_summary.contains("250 ms +- 30 ms"));
     }
 }

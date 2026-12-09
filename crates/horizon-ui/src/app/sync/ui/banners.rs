@@ -65,11 +65,21 @@ pub(in crate::app::sync) fn render_status_pill(ui: &mut Ui, label: &str, state: 
 pub(in crate::app::sync) fn render_simulated_link_banner(ui: &mut Ui, status: SimulatedLinkStatus) -> bool {
     let mut stop_clicked = false;
     let tint = theme::PALETTE_YELLOW();
-    let title = format!(
-        "Simulated: {} ({} left)",
-        status.label(),
-        format_simulated_link_remaining(status.remaining)
-    );
+    let title = if let Some(sched) = status.schedule {
+        format!(
+            "Simulated: {} · step {}/{} ({} left)",
+            status.label(),
+            sched.step,
+            sched.total_steps,
+            format_simulated_link_remaining(status.remaining)
+        )
+    } else {
+        format!(
+            "Simulated: {} ({} left)",
+            status.label(),
+            format_simulated_link_remaining(status.remaining)
+        )
+    };
     let body = status.spec.one_line_summary();
     Frame::new()
         .fill(theme::alpha(tint, 24))

@@ -87,98 +87,190 @@ impl Drop for PendingSyncSimRequest {
 mod tests {
     use super::*;
     use horizon_core::browser::manifest::live_host;
-    use horizon_core::sync::{ProfileName, SimulatedLinkStatus};
+    use horizon_core::sync::{
+        DirectionMeasurement, LinkMeasurements, LinkSpec, ProfileName, ScheduleStepStatus, SimulatedLinkStatus,
+    };
+
+    fn spawn_mock_sim_host(root_path: PathBuf) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut handled = 0usize;
+            let active_status = SimulatedLinkStatus {
+                spec: LinkSpec::Profile(ProfileName::Satellite),
+                remaining: Duration::from_mins(30),
+                schedule: Some(ScheduleStepStatus {
+                    step: 1,
+                    total_steps: 2,
+                    step_remaining: Duration::from_mins(15),
+                }),
+            };
+            let sample_meas = LinkMeasurements {
+                elapsed_ms: 4_200,
+                up: DirectionMeasurement {
+                    bytes_forwarded: 512,
+                    frames_forwarded: 4,
+                    frames_dropped_by_loss: 0,
+                    frames_delayed: 4,
+                    delay_p50_ms: 25,
+                    delay_p95_ms: 35,
+                    delay_max_ms: 38,
+                },
+                down: DirectionMeasurement {
+                    bytes_forwarded: 2_048,
+                    frames_forwarded: 8,
+                    frames_dropped_by_loss: 1,
+                    frames_delayed: 8,
+                    delay_p50_ms: 28,
+                    delay_p95_ms: 225,
+                    delay_max_ms: 225,
+                },
+                blackout_count: 1,
+                blackout_total_ms: 1_000,
+                reconnects_seen: 1,
+                first_frame_after_reconnect_ms: Some(120),
+            };
+            while handled < 4 {
+                let requests = sync_sim::claim_at(&root_path, "host-sim-1").expect("claim");
+                for request in requests {
+                    let outcome = match request.operation {
+                        SimulatedLinkOperation::Start { .. } => SimulatedLinkOutcome::succeeded(
+                            "start",
+                            true,
+                            Some(active_status),
+                            Some(LinkMeasurements::default()),
+                        ),
+                        SimulatedLinkOperation::Status => {
+                            SimulatedLinkOutcome::succeeded("status", true, Some(active_status), Some(sample_meas))
+                        }
+                        SimulatedLinkOperation::Reset => SimulatedLinkOutcome::succeeded(
+                            "reset",
+                            true,
+                            Some(active_status),
+                            Some(LinkMeasurements::default()),
+                        ),
+                        SimulatedLinkOperation::Stop => {
+                            SimulatedLinkOutcome::succeeded("stop", true, None, Some(sample_meas))
+                        }
+                    };
+                    sync_sim::complete_at(&root_path, &request, outcome).expect("complete");
+                    handled += 1;
+                }
+                assert!(Instant::now() < deadline, "responder timed out at {handled}/4");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        })
+    }
+
+    async fn assert_dispatch_validation_errors(root: &Path, caller: &McpCallerIdentity, quick: Duration) {
+        for (op, expected) in [
+            (
+                SimulatedLinkOperation::Start {
+                    profile: Some("bogus".into()),
+                    custom: None,
+                    schedule: None,
+                    duration_secs: None,
+                },
+                "unknown_profile",
+            ),
+            (
+                SimulatedLinkOperation::Start {
+                    profile: Some("satellite".into()),
+                    custom: None,
+                    schedule: None,
+                    duration_secs: Some(10),
+                },
+                "duration_out_of_bounds",
+            ),
+            (SimulatedLinkOperation::Status, "host_unavailable"),
+        ] {
+            let res = dispatch_sync_simulated_link_for_at(Some(root), caller, op, quick, quick)
+                .await
+                .expect("outcome");
+            assert!(!res.ok);
+            assert_eq!(res.code.as_deref(), Some(expected));
+        }
+    }
 
     #[tokio::test]
-    async fn dispatch_validates_errors_and_roundtrips_with_single_live_host() {
+    async fn dispatch_validates_errors_and_roundtrips_start_status_reset_stop() {
         let root = tempfile::tempdir().expect("isolated root");
         let caller = McpCallerIdentity::from_env_values(None, None, None, "nonce-sim-1");
         let quick = Duration::from_secs(1);
 
-        let bad_profile = dispatch_sync_simulated_link_for_at(
+        assert_dispatch_validation_errors(root.path(), &caller, quick).await;
+
+        let _lease = live_host::LiveHostLease::acquire_at(root.path(), "host-sim-1").expect("lease");
+        let responder = spawn_mock_sim_host(root.path().to_path_buf());
+
+        let start_res = dispatch_sync_simulated_link_for_at(
             Some(root.path()),
             &caller,
             SimulatedLinkOperation::Start {
-                profile: "bogus".into(),
-                duration_secs: None,
+                profile: Some("satellite".into()),
+                custom: None,
+                schedule: None,
+                duration_secs: Some(1_800),
             },
-            quick,
+            Duration::from_secs(2),
             quick,
         )
         .await
-        .expect("outcome");
-        assert!(!bad_profile.ok);
-        assert_eq!(bad_profile.code.as_deref(), Some("unknown_profile"));
+        .expect("start");
+        assert!(start_res.ok && start_res.active);
+        assert_eq!(start_res.profile.as_deref(), Some("satellite"));
+        assert_eq!(start_res.remaining_secs, Some(1_800));
+        assert_eq!(
+            start_res.schedule.as_ref().map(|s| (s.step, s.total_steps)),
+            Some((1, 2))
+        );
 
-        let bad_duration = dispatch_sync_simulated_link_for_at(
-            Some(root.path()),
-            &caller,
-            SimulatedLinkOperation::Start {
-                profile: "satellite".into(),
-                duration_secs: Some(10),
-            },
-            quick,
-            quick,
-        )
-        .await
-        .expect("outcome");
-        assert!(!bad_duration.ok);
-        assert_eq!(bad_duration.code.as_deref(), Some("duration_out_of_bounds"));
-
-        let no_host = dispatch_sync_simulated_link_for_at(
+        let status_res = dispatch_sync_simulated_link_for_at(
             Some(root.path()),
             &caller,
             SimulatedLinkOperation::Status,
-            quick,
+            Duration::from_secs(2),
             quick,
         )
         .await
-        .expect("outcome");
-        assert!(!no_host.ok);
-        assert_eq!(no_host.code.as_deref(), Some("host_unavailable"));
+        .expect("status");
+        assert!(status_res.ok && status_res.active);
+        let meas = status_res.measurements.expect("status measurements");
+        assert_eq!(meas.down.bytes_forwarded, 2_048);
+        assert_eq!(meas.down.frames_dropped_by_loss, 1);
+        assert_eq!(meas.blackout_count, 1);
+        assert_eq!(meas.reconnects_seen, 1);
+        assert_eq!(meas.first_frame_after_reconnect_ms, Some(120));
 
-        let _lease = live_host::LiveHostLease::acquire_at(root.path(), "host-sim-1").expect("lease");
-        let root_path = root.path().to_path_buf();
-        let start_op = SimulatedLinkOperation::Start {
-            profile: "satellite".into(),
-            duration_secs: Some(1_800),
-        };
-        let expected_op = start_op.clone();
-        let responder = std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            loop {
-                let requests = sync_sim::claim_at(&root_path, "host-sim-1").expect("claim");
-                if let Some(request) = requests.first() {
-                    assert_eq!(request.operation, expected_op);
-                    sync_sim::complete_at(
-                        &root_path,
-                        request,
-                        SimulatedLinkOutcome::succeeded(
-                            "start",
-                            true,
-                            Some(SimulatedLinkStatus {
-                                spec: horizon_core::sync::LinkSpec::Profile(ProfileName::Satellite),
-                                remaining: Duration::from_mins(30),
-                                schedule: None,
-                            }),
-                        ),
-                    )
-                    .expect("complete");
-                    return;
-                }
-                assert!(Instant::now() < deadline, "no request reached the host");
-                std::thread::sleep(Duration::from_millis(10));
-            }
-        });
-        let answered =
-            dispatch_sync_simulated_link_for_at(Some(root.path()), &caller, start_op, Duration::from_secs(2), quick)
-                .await
-                .expect("outcome");
+        let reset_res = dispatch_sync_simulated_link_for_at(
+            Some(root.path()),
+            &caller,
+            SimulatedLinkOperation::Reset,
+            Duration::from_secs(2),
+            quick,
+        )
+        .await
+        .expect("reset");
+        assert!(reset_res.ok && reset_res.active);
+        assert_eq!(
+            reset_res.measurements.expect("reset measurements").down.bytes_forwarded,
+            0
+        );
+
+        let stop_res = dispatch_sync_simulated_link_for_at(
+            Some(root.path()),
+            &caller,
+            SimulatedLinkOperation::Stop,
+            Duration::from_secs(2),
+            quick,
+        )
+        .await
+        .expect("stop");
+        assert!(stop_res.ok && !stop_res.active);
+        assert_eq!(
+            stop_res.measurements.expect("stop measurements").down.bytes_forwarded,
+            2_048
+        );
+
         responder.join().expect("responder");
-        assert!(answered.ok, "{answered:?}");
-        assert!(answered.away_connected);
-        assert!(answered.active);
-        assert_eq!(answered.profile.as_deref(), Some("satellite"));
-        assert_eq!(answered.remaining_secs, Some(1_800));
     }
 }

@@ -316,7 +316,7 @@ pub(super) fn run(
         }
         {
             let mut m = shared.lock();
-            m.simulated_link.expire_if_due(Instant::now());
+            m.simulated_link.advance_if_due(Instant::now());
             if m.simulated_link.generation() != ctx.3.simulated_link_gen {
                 end = SessionEnd::ReconnectNow;
                 break;
@@ -450,7 +450,7 @@ fn next_sub_poll_timeout(
             m.repo_clone.next_timeout_wait(now),
             m.hub_pings.rtt_p95(),
             m.hub_pings.in_flight_sent_at(),
-            m.simulated_link.active_expires_at(),
+            m.simulated_link.active_next_deadline(),
             m.conversation.next_resync_wait(now),
         )
     };
