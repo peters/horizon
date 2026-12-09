@@ -4,6 +4,7 @@ mod conversation;
 mod dead_link;
 mod folder_list;
 mod panel_files;
+mod repo_clone;
 mod simulated_link;
 
 use self::connection::{expire_records, sync_view};
@@ -82,6 +83,7 @@ struct SubscriberMem {
     node_publish_grant: Option<bool>,
     panel_files: panel_files::PanelFileTransfers,
     folder_list: folder_list::FolderListSubState,
+    repo_clone: repo_clone::RepoCloneSubState,
     conversation: conversation::ConversationSubState,
     hub_device_frames: bool,
     hub_panel_restart: bool,
@@ -631,26 +633,7 @@ fn run_subscriber_worker(
                     simulated_link_gen: sim_gen,
                 };
                 let session_end = connection::run_connected(&mut ws, welcome, &mut cache, shared, &args);
-                let (disconnect_browser_handles, fl_wakes) = {
-                    let mut m = shared.lock();
-                    if m.core.0 {
-                        m.hub_pings.disconnected(Instant::now());
-                    }
-                    m.input_latency.disconnected(Instant::now());
-                    (m.core.0, m.hub_device_frames, m.hub_panel_restart) = (false, false, false);
-                    m.panel_files.disconnected();
-                    let fl_wakes = m.folder_list.disconnected();
-                    m.conversation.disconnected();
-                    (
-                        m.browser_mirrors
-                            .values_mut()
-                            .flat_map(browser_video::live_browser_handles)
-                            .collect(),
-                        fl_wakes,
-                    )
-                };
-                super::folder_list_client::fire_wakes(fl_wakes);
-                browser_video::clear_browser_pictures(disconnect_browser_handles);
+                connection::on_session_disconnected(shared);
                 if matches!(session_end, connection::SessionEnd::DeadLink(_)) {
                     let _ = ws.get_ref().shutdown(std::net::Shutdown::Both);
                     drop(sim_proxy);

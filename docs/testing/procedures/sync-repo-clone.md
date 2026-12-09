@@ -135,10 +135,26 @@ devices or files outside the build directory.
    rejection of malformed untrusted replies and events with single-line
    `error_detail` sanitization.
 
+### 6.6 REPO-CLONE-06: Away repository clone client end-to-end checks
+
+1. Run the away client capability and end-to-end integration tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- sync_repo_clone_client_e2e_ sub_hello_capabilities_declares_folder_list_v1
+   ```
+
+   Result: All four tests pass. They prove `repo-clone-v1` capability
+   declaration and `HomeTooOld` gating, search `Loading` then rows, probe
+   suggestion (`Free`) and post-clone `ExistingSameRepo`, clone start with
+   coalesced progress and `Done` with `workspace_id`, local `Busy` refusal,
+   cancel cleanup to `Cancelled`, `ViewAndApprove` `RoleDenied`, and mid-clone
+   disconnect `ConnectionLost` with reconnect `needs_probe` recovery against
+   the real hub and real home publisher.
+
 ## 7. Pass criteria
 
-- `REPO-CLONE-01`, `REPO-CLONE-02`, `REPO-CLONE-03`, `REPO-CLONE-04`, and
-  `REPO-CLONE-05` pass with zero warnings.
+- `REPO-CLONE-01`, `REPO-CLONE-02`, `REPO-CLONE-03`, `REPO-CLONE-04`,
+  `REPO-CLONE-05`, and `REPO-CLONE-06` pass with zero warnings.
 
 ## 8. Cleanup
 

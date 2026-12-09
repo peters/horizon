@@ -1,33 +1,27 @@
-//! Clone step view and background effect runner inside the New workspace picker
-//! modal card.
+//! Clone step view inside the New workspace picker modal card.
+//!
+//! Renders the clone step UI and delegates background I/O to [`CloneDriver`].
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use egui::{
     Align, Button, Color32, Context, CornerRadius, Id, Key, Layout, Margin, Order, Rect, Sense, Stroke, StrokeKind,
     UiBuilder, Vec2,
 };
-use horizon_core::dir_search;
-#[cfg(test)]
-use horizon_core::repo_clone::CloneJobOptions;
+use horizon_core::repo_clone::CloneSource;
 use horizon_core::repo_clone::flow::{
     CloneEffect, CloneStep, CloneStepEvent, ConfirmAction, DestinationCheckState, can_retry_clone_error,
     clone_error_line, confirm_action_label, default_clone_destination, destination_reason, progress_label, step_title,
 };
-use horizon_core::repo_clone::{CloneJob, CloneSource, DestinationError, DestinationState, check_destination};
 
 use crate::theme;
 
 use super::chrome::{INPUT_HEIGHT, WORKSPACE_PICKER_WIDTH, keyboard_hint, paint_picker_card, picker_layout};
+use super::clone_step_driver::CloneDriver;
 use super::modal::PickerModalState;
 
-const DEST_CHECK_DEBOUNCE: Duration = Duration::from_millis(120);
 const CLONE_POLL_REPAINT: Duration = Duration::from_millis(250);
-
-type DestinationCheckResult = (PathBuf, Result<DestinationState, DestinationError>);
 
 /// Outcome of one frame or event in the clone step.
 pub(super) enum CloneStepOutcome {
@@ -37,21 +31,14 @@ pub(super) enum CloneStepOutcome {
     OpenWorkspace(PathBuf),
 }
 
-/// Owns the [`CloneStep`] state machine and runs its [`CloneEffect`]s off the
-/// UI thread.
+/// Owns the [`CloneStep`] state machine and delegates destination checks and
+/// clone execution to [`CloneDriver`].
 pub(super) struct CloneStepController {
     step: CloneStep,
     destination_input: String,
     destination_edited: bool,
     focus_destination: bool,
-    pending_check: Option<(PathBuf, Instant)>,
-    check_rx: Option<mpsc::Receiver<DestinationCheckResult>>,
-    clone_job: Option<CloneJob>,
-    repaint_ctx: Option<Context>,
-    #[cfg(test)]
-    suppress_effects_for_test: bool,
-    #[cfg(test)]
-    git_program_for_test: Option<PathBuf>,
+    driver: CloneDriver,
 }
 
 impl CloneStepController {
@@ -68,22 +55,21 @@ impl CloneStepController {
             CloneStep::Confirm { destination, .. } => destination.to_string_lossy().into_owned(),
             _ => String::new(),
         };
-        let mut controller = Self {
-            step,
-            destination_input,
-            destination_edited: false,
-            focus_destination: true,
-            pending_check: None,
-            check_rx: None,
-            clone_job: None,
+        let mut driver = CloneDriver::new_local(
             repaint_ctx,
             #[cfg(test)]
             suppress_effects_for_test,
             #[cfg(test)]
             git_program_for_test,
-        };
-        controller.run_effect(initial_effect, false);
-        controller
+        );
+        driver.run_effect(initial_effect, false, Instant::now());
+        Self {
+            step,
+            destination_input,
+            destination_edited: false,
+            focus_destination: true,
+            driver,
+        }
     }
 
     #[cfg(test)]
@@ -107,34 +93,25 @@ impl CloneStepController {
         }
         self.destination_input = new_dest.to_string_lossy().into_owned();
         if let Some(effect) = self.step.handle(CloneStepEvent::EditDestination(new_dest)) {
-            self.run_effect(effect, false);
+            self.driver.run_effect(effect, false, Instant::now());
         }
     }
 
     pub(super) fn cancel_job(&mut self) {
-        if let Some(job) = self.clone_job.take() {
-            job.cancel();
-        }
-        self.pending_check = None;
-        self.check_rx = None;
+        self.driver.cancel_local_only();
     }
 
     /// Cancels a running clone and waits at most `timeout` for its cleanup.
     /// Returns `false` when the cleanup did not finish in that time.
     pub(super) fn cancel_job_and_wait(&mut self, timeout: Duration) -> bool {
-        self.pending_check = None;
-        self.check_rx = None;
-        self.clone_job
-            .take()
-            .is_none_or(|mut job| job.cancel_and_wait_for(timeout))
+        self.driver.cancel_local_and_wait(timeout)
     }
 
     pub(super) fn show(&mut self, ctx: &Context, modal: &PickerModalState) -> CloneStepOutcome {
-        if self.repaint_ctx.is_none() {
-            self.repaint_ctx = Some(ctx.clone());
-        }
+        self.driver.set_repaint_ctx_if_none(ctx);
 
-        let poll_outcome = self.poll_workers(ctx);
+        let now = Instant::now();
+        let poll_outcome = self.poll_driver(ctx, now);
         if !matches!(poll_outcome, CloneStepOutcome::Stay) {
             return poll_outcome;
         }
@@ -157,7 +134,7 @@ impl CloneStepController {
                         .max_rect(layout.inner)
                         .layout(Layout::top_down(Align::Min)),
                     |ui| {
-                        outcome = self.render_contents(ui, layout.inner.width());
+                        outcome = self.render_contents(ui, layout.inner.width(), now);
                     },
                 );
             });
@@ -171,70 +148,27 @@ impl CloneStepController {
 
     #[cfg(test)]
     pub(super) fn push_event_for_test(&mut self, event: CloneStepEvent) -> CloneStepOutcome {
-        self.apply_event(event, false)
+        self.apply_event(event, false, Instant::now())
     }
 
-    fn poll_workers(&mut self, ctx: &Context) -> CloneStepOutcome {
-        if let Some((path, scheduled_at)) = &self.pending_check {
-            let elapsed = scheduled_at.elapsed();
-            if elapsed >= DEST_CHECK_DEBOUNCE {
-                let path = path.clone();
-                self.pending_check = None;
-                self.start_destination_check(path);
-            } else {
-                ctx.request_repaint_after(DEST_CHECK_DEBOUNCE.saturating_sub(elapsed));
+    fn poll_driver(&mut self, ctx: &Context, now: Instant) -> CloneStepOutcome {
+        let events = self.driver.poll(ctx, now);
+        for event in events {
+            let outcome = self.apply_event(event, false, now);
+            if !matches!(outcome, CloneStepOutcome::Stay) {
+                return outcome;
             }
         }
-
-        if let Some(rx) = &self.check_rx {
-            match rx.try_recv() {
-                Ok((path, result)) => {
-                    self.check_rx = None;
-                    let outcome = self.apply_event(CloneStepEvent::DestinationChecked { path, result }, false);
-                    ctx.request_repaint();
-                    if !matches!(outcome, CloneStepOutcome::Stay) {
-                        return outcome;
-                    }
-                }
-                Err(mpsc::TryRecvError::Empty) => {}
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.check_rx = None;
-                }
-            }
-        }
-
-        let mut received_clone_event = false;
-        while let Some(job) = &self.clone_job {
-            match job.try_recv() {
-                Ok(event) => {
-                    received_clone_event = true;
-                    let outcome = self.apply_event(CloneStepEvent::Clone(event), false);
-                    if !matches!(outcome, CloneStepOutcome::Stay) {
-                        ctx.request_repaint();
-                        return outcome;
-                    }
-                }
-                Err(mpsc::TryRecvError::Empty) => break,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    self.clone_job = None;
-                    break;
-                }
-            }
-        }
-        if received_clone_event {
-            ctx.request_repaint();
-        }
-
         CloneStepOutcome::Stay
     }
 
-    fn apply_event(&mut self, event: CloneStepEvent, debounce_check: bool) -> CloneStepOutcome {
+    fn apply_event(&mut self, event: CloneStepEvent, debounce_check: bool, now: Instant) -> CloneStepOutcome {
         if let Some(effect) = self.step.handle(event) {
             if let CloneEffect::OpenWorkspace(path) = effect {
                 self.cancel_job();
                 return CloneStepOutcome::OpenWorkspace(path);
             }
-            self.run_effect(effect, debounce_check);
+            self.driver.run_effect(effect, debounce_check, now);
         }
         if matches!(self.step, CloneStep::Cancelled { .. }) {
             self.cancel_job();
@@ -243,65 +177,7 @@ impl CloneStepController {
         CloneStepOutcome::Stay
     }
 
-    fn run_effect(&mut self, effect: CloneEffect, debounce_check: bool) {
-        #[cfg(test)]
-        if self.suppress_effects_for_test {
-            if matches!(effect, CloneEffect::CancelClone) {
-                self.cancel_job();
-            }
-            return;
-        }
-
-        match effect {
-            CloneEffect::CheckDestination(path) => {
-                if debounce_check {
-                    self.pending_check = Some((path, Instant::now()));
-                } else {
-                    self.pending_check = None;
-                    self.start_destination_check(path);
-                }
-            }
-            CloneEffect::StartClone { source, destination } => {
-                self.pending_check = None;
-                self.check_rx = None;
-                #[cfg(test)]
-                let job = if let Some(git_program) = &self.git_program_for_test {
-                    CloneJob::start_with_options(
-                        source,
-                        destination,
-                        CloneJobOptions {
-                            git_program: Some(git_program.clone()),
-                            ..CloneJobOptions::default()
-                        },
-                    )
-                } else {
-                    CloneJob::start(source, destination)
-                };
-                #[cfg(not(test))]
-                let job = CloneJob::start(source, destination);
-                self.clone_job = Some(job);
-            }
-            CloneEffect::CancelClone => {
-                self.cancel_job();
-            }
-            CloneEffect::OpenWorkspace(_) => {}
-        }
-    }
-
-    fn start_destination_check(&mut self, path: PathBuf) {
-        let repaint = self.repaint_ctx.clone();
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let result = check_destination(&path);
-            let _ = tx.send((path, result));
-            if let Some(ctx) = repaint {
-                ctx.request_repaint();
-            }
-        });
-        self.check_rx = Some(rx);
-    }
-
-    fn render_contents(&mut self, ui: &mut egui::Ui, width: f32) -> CloneStepOutcome {
+    fn render_contents(&mut self, ui: &mut egui::Ui, width: f32, now: Instant) -> CloneStepOutcome {
         let title = step_title(&self.step);
         ui.label(egui::RichText::new(title).color(theme::FG()).size(15.0).strong());
         ui.add_space(4.0);
@@ -316,15 +192,15 @@ impl CloneStepController {
         ui.add_space(16.0);
 
         match &self.step {
-            CloneStep::Confirm { .. } => self.render_confirm(ui, width),
-            CloneStep::Cloning { .. } => self.render_cloning(ui, width),
-            CloneStep::Failed { .. } => self.render_failed(ui),
+            CloneStep::Confirm { .. } => self.render_confirm(ui, width, now),
+            CloneStep::Cloning { .. } => self.render_cloning(ui, width, now),
+            CloneStep::Failed { .. } => self.render_failed(ui, now),
             CloneStep::Done { path, .. } => CloneStepOutcome::OpenWorkspace(path.clone()),
             CloneStep::Cancelled { .. } => CloneStepOutcome::BackToList,
         }
     }
 
-    fn render_confirm(&mut self, ui: &mut egui::Ui, width: f32) -> CloneStepOutcome {
+    fn render_confirm(&mut self, ui: &mut egui::Ui, width: f32, now: Instant) -> CloneStepOutcome {
         let (confirm_action, reason, reason_color) = match &self.step {
             CloneStep::Confirm {
                 source,
@@ -348,8 +224,8 @@ impl CloneStepController {
 
         if self.render_destination_input(ui, width) {
             self.destination_edited = true;
-            let parsed = parse_destination_input(&self.destination_input);
-            let outcome = self.apply_event(CloneStepEvent::EditDestination(parsed), true);
+            let parsed = self.driver.parse_destination_input(&self.destination_input);
+            let outcome = self.apply_event(CloneStepEvent::EditDestination(parsed), true, now);
             if !matches!(outcome, CloneStepOutcome::Stay) {
                 return outcome;
             }
@@ -366,7 +242,7 @@ impl CloneStepController {
             .ctx()
             .input(|input| (input.key_pressed(Key::Escape), input.key_pressed(Key::Enter)));
         if escape {
-            return self.apply_event(CloneStepEvent::Cancel, false);
+            return self.apply_event(CloneStepEvent::Cancel, false, now);
         }
 
         let primary_label = confirm_action.map_or("Clone", confirm_action_label);
@@ -399,10 +275,10 @@ impl CloneStepController {
         });
 
         if back_clicked {
-            return self.apply_event(CloneStepEvent::Cancel, false);
+            return self.apply_event(CloneStepEvent::Cancel, false, now);
         }
         if primary_clicked || (enter && !back_focused && confirm_action.is_some()) {
-            return self.apply_event(CloneStepEvent::Confirm, false);
+            return self.apply_event(CloneStepEvent::Confirm, false, now);
         }
         CloneStepOutcome::Stay
     }
@@ -445,14 +321,14 @@ impl CloneStepController {
         edit_response.changed()
     }
 
-    fn render_cloning(&mut self, ui: &mut egui::Ui, width: f32) -> CloneStepOutcome {
+    fn render_cloning(&mut self, ui: &mut egui::Ui, width: f32, now: Instant) -> CloneStepOutcome {
         let (destination_display, progress, stalled) = match &self.step {
             CloneStep::Cloning {
                 destination,
                 progress,
                 stalled,
                 ..
-            } => (dir_search::abbreviate_home(destination), *progress, *stalled),
+            } => (self.driver.abbreviate_path(destination), *progress, *stalled),
             _ => return CloneStepOutcome::Stay,
         };
 
@@ -474,7 +350,7 @@ impl CloneStepController {
 
         let escape = ui.ctx().input(|input| input.key_pressed(Key::Escape));
         if escape {
-            return self.apply_event(CloneStepEvent::Cancel, false);
+            return self.apply_event(CloneStepEvent::Cancel, false, now);
         }
 
         let mut cancel_clicked = false;
@@ -490,12 +366,12 @@ impl CloneStepController {
         });
 
         if cancel_clicked {
-            return self.apply_event(CloneStepEvent::Cancel, false);
+            return self.apply_event(CloneStepEvent::Cancel, false, now);
         }
         CloneStepOutcome::Stay
     }
 
-    fn render_failed(&mut self, ui: &mut egui::Ui) -> CloneStepOutcome {
+    fn render_failed(&mut self, ui: &mut egui::Ui, now: Instant) -> CloneStepOutcome {
         let (destination_display, error_line, allow_retry) = match &self.step {
             CloneStep::Failed {
                 destination,
@@ -503,7 +379,7 @@ impl CloneStepController {
                 can_retry,
                 ..
             } => (
-                dir_search::abbreviate_home(destination),
+                self.driver.abbreviate_path(destination),
                 clone_error_line(error),
                 *can_retry && can_retry_clone_error(error),
             ),
@@ -524,7 +400,7 @@ impl CloneStepController {
             .input(|input| (input.key_pressed(Key::Escape), input.key_pressed(Key::Enter)));
         if escape {
             self.focus_destination = true;
-            return self.apply_event(CloneStepEvent::BackToConfirm, false);
+            return self.apply_event(CloneStepEvent::BackToConfirm, false, now);
         }
 
         let mut back_clicked = false;
@@ -554,10 +430,10 @@ impl CloneStepController {
 
         if back_clicked {
             self.focus_destination = true;
-            return self.apply_event(CloneStepEvent::BackToConfirm, false);
+            return self.apply_event(CloneStepEvent::BackToConfirm, false, now);
         }
         if retry_clicked || (enter && !back_focused && allow_retry) {
-            return self.apply_event(CloneStepEvent::Retry, false);
+            return self.apply_event(CloneStepEvent::Retry, false, now);
         }
         CloneStepOutcome::Stay
     }
@@ -565,16 +441,7 @@ impl CloneStepController {
 
 impl Drop for CloneStepController {
     fn drop(&mut self) {
-        self.cancel_job();
-    }
-}
-
-fn parse_destination_input(raw: &str) -> PathBuf {
-    let trimmed = raw.trim();
-    if trimmed == "~" || trimmed.starts_with("~/") {
-        dir_search::expand_tilde(trimmed)
-    } else {
-        PathBuf::from(trimmed)
+        self.driver.cancel_local_only();
     }
 }
 
