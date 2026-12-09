@@ -1,5 +1,6 @@
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::TurnState;
 use super::repository::{RawSessionGitFacts, clean_branch_name, parse_pull_request_number};
@@ -19,6 +20,16 @@ pub struct HookEvent {
     pub tool_name: Option<String>,
     #[serde(default, deserialize_with = "optional")]
     pub tool_use_id: Option<String>,
+    /// Compact 64-bit fingerprint of `tool_input` (never raw arguments), used
+    /// to match an id-less `PermissionRequest` when multiple calls of the same
+    /// tool are open in parallel.
+    #[serde(default, rename = "tool_input", deserialize_with = "optional_tool_input_fingerprint")]
+    pub tool_input_fingerprint: Option<u64>,
+    /// Whether an automatic reviewer handles this `PermissionRequest` instead
+    /// of the person. Set by the hook process after reading the transcript;
+    /// never deserialized from untrusted hook stdin.
+    #[serde(skip)]
+    pub reviewed_by_agent: bool,
     /// The background work that the agent still runs when its turn ends. The
     /// count leaves out every teammate agent and tasks that are not running; an
     /// adapter that cannot count it sends nothing.
@@ -49,6 +60,84 @@ fn optional<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> 
 fn optional_pull_request<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(parse_pull_request_number(&value))
+}
+
+fn optional_tool_input_fingerprint<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<u64>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(tool_input_fingerprint(&value))
+}
+
+const MAX_FINGERPRINT_JSON_DEPTH: usize = 32;
+
+fn tool_input_fingerprint(value: &serde_json::Value) -> Option<u64> {
+    if value.is_null() {
+        return None;
+    }
+    let mut hasher = Sha256::new();
+    // Codex `PreToolUse` sends `{"command": cmd}` for `exec_command`, whereas
+    // `PermissionRequest` adds `"description"` when a justification is present.
+    // Fingerprinting the shared `"command"` string lets both events match.
+    if let Some(command) = value
+        .as_object()
+        .and_then(|map| map.get("command"))
+        .and_then(serde_json::Value::as_str)
+    {
+        hasher.update(b"cmd\0");
+        hasher.update(command.as_bytes());
+    } else {
+        hasher.update(b"json\0");
+        if !hash_canonical_json(&mut hasher, value, MAX_FINGERPRINT_JSON_DEPTH) {
+            return None;
+        }
+    }
+    let digest = hasher.finalize();
+    let bytes: [u8; 8] = digest[..8].try_into().ok()?;
+    Some(u64::from_le_bytes(bytes))
+}
+
+fn hash_canonical_json(hasher: &mut Sha256, value: &serde_json::Value, depth: usize) -> bool {
+    if depth == 0 {
+        return false;
+    }
+    match value {
+        serde_json::Value::Null => hasher.update(b"n"),
+        serde_json::Value::Bool(flag) => hasher.update(if *flag { b"t" } else { b"f" }),
+        serde_json::Value::Number(num) => {
+            hasher.update(b"d");
+            update_len_prefixed(hasher, num.to_string().as_bytes());
+        }
+        serde_json::Value::String(text) => {
+            hasher.update(b"s");
+            update_len_prefixed(hasher, text.as_bytes());
+        }
+        serde_json::Value::Array(items) => {
+            hasher.update(b"a");
+            hasher.update((items.len() as u64).to_le_bytes());
+            for item in items {
+                if !hash_canonical_json(hasher, item, depth - 1) {
+                    return false;
+                }
+            }
+        }
+        serde_json::Value::Object(map) => {
+            hasher.update(b"o");
+            hasher.update((map.len() as u64).to_le_bytes());
+            let mut entries: Vec<(&String, &serde_json::Value)> = map.iter().collect();
+            entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+            for (key, item) in entries {
+                update_len_prefixed(hasher, key.as_bytes());
+                if !hash_canonical_json(hasher, item, depth - 1) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn update_len_prefixed(hasher: &mut Sha256, bytes: &[u8]) {
+    hasher.update((bytes.len() as u64).to_le_bytes());
+    hasher.update(bytes);
 }
 
 /// The background work of a stopped turn: a count, or a list of tasks whose
@@ -145,6 +234,11 @@ pub struct TurnLedger {
     /// only when exactly one open call has the same tool name.
     #[serde(default)]
     pub(super) open_tool_uses: Vec<(String, String)>,
+    /// Compact `tool_input` fingerprints for entries in [`Self::open_tool_uses`],
+    /// stored as `(tool_use_id, fingerprint)` so parallel calls of the same tool
+    /// can be correlated with an id-less `PermissionRequest`.
+    #[serde(default)]
+    pub(super) open_tool_input_fingerprints: Vec<(String, u64)>,
     #[serde(default = "legacy_stop_review")]
     pub(super) stop_review: StopReview,
 }
@@ -271,6 +365,7 @@ impl TurnLedger {
                 self.pending_questions.clear();
                 self.pending_causes.clear();
                 self.open_tool_uses.clear();
+                self.open_tool_input_fingerprints.clear();
                 self.blocked_cause = None;
                 self.ended_at_millis = None;
                 self.deliberate_exit = false;
@@ -315,6 +410,7 @@ impl TurnLedger {
                 }
             }
             _ if self.turn_closed => return,
+            "PermissionRequest" if event.reviewed_by_agent => return,
             "PermissionRequest" => self.block_on_permission(event),
             "Elicitation" => self.block_on(event.tool_use_id.as_deref(), BlockedCause::Question),
             "PreToolUse"
@@ -371,14 +467,23 @@ impl TurnLedger {
             return;
         }
         if self.open_tool_uses.len() >= MAX_OPEN_TOOL_USES {
-            self.open_tool_uses.remove(0);
+            let (evicted_id, _) = self.open_tool_uses.remove(0);
+            self.open_tool_input_fingerprints
+                .retain(|(open, _)| open != &evicted_id);
         }
         self.open_tool_uses.push((id.clone(), tool.clone()));
+        if let Some(fingerprint) = event.tool_input_fingerprint {
+            if self.open_tool_input_fingerprints.len() >= MAX_OPEN_TOOL_USES {
+                self.open_tool_input_fingerprints.remove(0);
+            }
+            self.open_tool_input_fingerprints.push((id.clone(), fingerprint));
+        }
     }
 
     fn finish_tool_use(&mut self, event: &HookEvent) {
         if let Some(id) = event.tool_use_id.as_deref().filter(|id| !id.is_empty()) {
             self.open_tool_uses.retain(|(open, _)| open != id);
+            self.open_tool_input_fingerprints.retain(|(open, _)| open != id);
         }
         self.resolve_blocker(event.tool_use_id.as_deref());
     }
@@ -389,8 +494,9 @@ impl TurnLedger {
     }
 
     /// The tool call that a `PermissionRequest` asks about: its own
-    /// `tool_use_id`, or else the only open call of the same tool. Two or more
-    /// open calls of that tool keep the request uncorrelated.
+    /// `tool_use_id`, or else the only open call of the same tool, or when
+    /// multiple calls of that tool are open, the only one with a matching
+    /// `tool_input` fingerprint.
     fn permission_target(&self, event: &HookEvent) -> Option<String> {
         if let Some(id) = event.tool_use_id.clone().filter(|id| !id.is_empty()) {
             return Some(id);
@@ -399,6 +505,20 @@ impl TurnLedger {
         let mut matches = self.open_tool_uses.iter().filter(|(_, open)| open == tool);
         match (matches.next(), matches.next()) {
             (Some((id, _)), None) => Some(id.clone()),
+            (Some(_), Some(_)) => {
+                let fingerprint = event.tool_input_fingerprint?;
+                let mut fp_matches = self.open_tool_uses.iter().filter(|(id, open)| {
+                    open == tool
+                        && self
+                            .open_tool_input_fingerprints
+                            .iter()
+                            .any(|(fp_id, fp)| fp_id == id && *fp == fingerprint)
+                });
+                match (fp_matches.next(), fp_matches.next()) {
+                    (Some((id, _)), None) => Some(id.clone()),
+                    _ => None,
+                }
+            }
             _ => None,
         }
     }
@@ -437,6 +557,7 @@ impl TurnLedger {
         self.pending_questions.clear();
         self.pending_causes.clear();
         self.open_tool_uses.clear();
+        self.open_tool_input_fingerprints.clear();
         self.blocked_cause = None;
         self.branch = None;
         self.pull_request = None;
@@ -985,5 +1106,107 @@ mod tests {
         post2.tool_use_id = Some("tu-2".into());
         ledger.apply(&post2, 5);
         assert_eq!(ledger.blocked_tool_use_id(), None);
+    }
+
+    #[test]
+    fn agent_reviewed_permission_request_keeps_turn_working_and_ignores_stdin_field() {
+        let parsed: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p",
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash",
+            "reviewed_by_agent": true
+        }))
+        .expect("parsed");
+        assert!(!parsed.reviewed_by_agent, "untrusted stdin cannot spoof auto-review");
+
+        let mut ledger = TurnLedger::default();
+        ledger.apply(&event("UserPromptSubmit", Some("p")), 1);
+        let mut auto_req = parsed.clone();
+        auto_req.reviewed_by_agent = true;
+        ledger.apply(&auto_req, 2);
+        assert_eq!(ledger.state, TurnState::Working);
+        assert_eq!(ledger.blocked_cause(), None);
+        assert!(ledger.pending_questions.is_empty());
+
+        ledger.apply(&parsed, 3);
+        assert_eq!(ledger.state, TurnState::Blocked);
+        assert_eq!(ledger.blocked_cause(), Some(BlockedCause::Permission));
+    }
+
+    #[test]
+    fn parallel_bash_calls_correlate_permission_request_by_command_input() {
+        let mut ledger = TurnLedger::default();
+        ledger.apply(&event("UserPromptSubmit", Some("p")), 1);
+
+        for (index, (id, cmd)) in [
+            ("exec-1", "git status"),
+            ("exec-2", "cargo check"),
+            ("exec-3", "rm -rf /tmp/build"),
+            ("exec-4", "ls -la"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let pre: HookEvent = serde_json::from_value(serde_json::json!({
+                "session_id": "session",
+                "prompt_id": "p",
+                "hook_event_name": "PreToolUse",
+                "tool_name": "Bash",
+                "tool_use_id": id,
+                "tool_input": {"command": cmd}
+            }))
+            .expect("pre");
+            ledger.apply(&pre, i64::try_from(index + 2).expect("ts"));
+        }
+
+        // Codex PermissionRequest omits tool_use_id and may include an extra
+        // `description` key (from justification) that PreToolUse did not carry.
+        let req: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p",
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash",
+            "tool_input": {
+                "command": "rm -rf /tmp/build",
+                "description": "Clean temporary build folder"
+            }
+        }))
+        .expect("permission");
+        ledger.apply(&req, 10);
+        assert_eq!(ledger.state, TurnState::Blocked);
+        assert_eq!(ledger.blocked_cause(), Some(BlockedCause::Permission));
+        assert_eq!(ledger.blocked_tool_use_id(), Some("exec-3"));
+
+        // Finishing another open call does not clear the block.
+        let mut other_post = event("PostToolUse", Some("p"));
+        other_post.tool_name = Some("Bash".into());
+        other_post.tool_use_id = Some("exec-1".into());
+        ledger.apply(&other_post, 11);
+        assert_eq!(ledger.state, TurnState::Blocked);
+        assert_eq!(ledger.blocked_tool_use_id(), Some("exec-3"));
+
+        // Finishing the matched call clears the block.
+        let mut matched_post = event("PostToolUse", Some("p"));
+        matched_post.tool_name = Some("Bash".into());
+        matched_post.tool_use_id = Some("exec-3".into());
+        ledger.apply(&matched_post, 12);
+        assert_eq!(ledger.state, TurnState::Working);
+        assert_eq!(ledger.blocked_cause(), None);
+        assert_eq!(ledger.blocked_tool_use_id(), None);
+    }
+
+    #[test]
+    fn old_serialized_ledger_without_tool_input_fingerprints_still_deserializes() {
+        let ledger: TurnLedger = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p",
+            "state": "working",
+            "updated_at_millis": 10,
+            "open_tool_uses": [["exec-1", "Bash"]]
+        }))
+        .expect("old record deserializes");
+        assert_eq!(ledger.open_tool_uses, vec![("exec-1".into(), "Bash".into())]);
+        assert!(ledger.open_tool_input_fingerprints.is_empty());
     }
 }
