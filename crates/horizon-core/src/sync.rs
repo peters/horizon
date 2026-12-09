@@ -23,6 +23,7 @@ mod pairing_qr;
 mod panel_file;
 mod panel_file_client;
 mod panel_file_refuse;
+mod panel_file_worker;
 mod panel_upload;
 mod panel_upload_client;
 mod predict;
