@@ -105,7 +105,7 @@ impl ConversationPublisher {
                 }
                 SyntheticPanelState::Doc(doc) => {
                     state.alternate_screen = false;
-                    state.record_source_document(Arc::clone(doc), |_, _| {});
+                    state.record_source_document(Arc::clone(doc), |_| {});
                     if let Some(current) = state.current_doc.clone() {
                         emit_panel_document(
                             node_id,

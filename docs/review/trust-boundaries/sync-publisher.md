@@ -658,30 +658,56 @@ workstation off the UI thread.
   `CONVERSATION_PICTURE_MAX_BYTES` (`1_572_864` bytes) run on one lazily
   started worker thread (`horizon-sync-convo-pic`). Original file dimensions
   (`1..=16_384` per side, `<= 64M` pixels) are returned in the chunks and also
-  stamped onto `Embed.width` and `Embed.height` in published documents once
-  probed. `PanelConversationState` is the sole owner of the published revision
-  sequence per `(panel_id, stream_epoch)`: revisions are strictly increasing,
-  committed history entries are immutable, stamps are monotonic per panel
-  (worker outputs first carry forward already-stamped dimensions from the
-  panel's previous published document and use the probe cache only as a
-  fallback for embeds not yet stamped), and late probe completions allocate the
-  next published revision through the same owner without rotating the epoch or
-  colliding with subsequent worker outputs. The bounded LRU dimension probe
-  cache (`MAX_PROBED_DIMENSIONS_PER_PANEL = 256` per panel,
-  `MAX_PROBED_DIMENSIONS_TOTAL = 1_024` globally, refreshed on hit and cleared
-  on panel close or reset) stores typed outcomes (`Found` with opened-file
-  `(canonical_path, byte_len, modified)` identity, permanent failures
-  `InvalidAsset`, `TooLarge`, and `NotAnImage` that are never retried, and
-  temporary failures `NotAllowedYet`, `NotFound`, and `PartialOrUnreadable`
-  cached only while their cause can still hold). `NotAllowedYet` retries
-  immediately when the panel's allowed roots fingerprint changes (for example
-  after an attached-file catalog republish) and never polls on a timer;
-  `NotFound` and `PartialOrUnreadable` retry on `horizon-sync-convo-pic` with
-  bounded exponential backoff (`1 s` to `16 s`) capped at
-  `MAX_DIMENSION_PROBE_ATTEMPTS = 5`, comparing opened-file
-  `(canonical_path, byte_len, modified)` identity on partial retries so
-  unchanged files skip header re-parsing and missing files cannot cause endless
-  work.
+  stamped onto `Embed.width` and `Embed.height` in published documents.
+- **Identity-bound dimension stamping model.** A picture identity
+  (`PictureIdentity`) is `(canonical_path, byte_len, modified)` taken from the
+  same confined `open_resolved_asset` file handle that probes or serves the
+  file. A dimension stamp is a fact about that identity, never about an asset
+  path alone. All probe state lives in one bounded LRU map keyed by
+  `(panel_id, AssetRef)` (`MAX_PROBED_DIMENSIONS_PER_PANEL = 4_096`, matching
+  `DocumentLimits::MAX_BLOCKS`, and `MAX_PROBED_DIMENSIONS_TOTAL = 8_192`,
+  refreshed on hit and cleared on panel close or reset) with no parallel
+  pending set and no path-only carry-forward map:
+  - **States per picture:** `Unprobed` (absent from the map or evicted by LRU),
+    `Probing(attempts, previous_identity)` (queued or running on
+    `horizon-sync-convo-pic`), `Found(identity, dims, roots_fp)`,
+    `PermanentFailure(kind, identity, roots_fp)` (`InvalidAsset`, `TooLarge`,
+    `NotAnImage`, bound to `Some(identity)` for opened-file content failures
+    and invalidated if that file changes on disk), and
+    `TemporaryFailure(kind, identity, roots_fp, attempts, retry_after)`
+    (`NotAllowedYet` retries immediately on `roots_fp` change with no timer
+    polling; `NotFound` and `PartialOrUnreadable` retry on
+    `horizon-sync-convo-pic` with exponential backoff from `1 s` to `16 s`,
+    capped at `MAX_DIMENSION_PROBE_ATTEMPTS = 5`, skipping header re-parse when
+    an opened partial file's identity is unchanged).
+  - **Identity re-check trigger and cost bound:** each time a worker document
+    contains a picture, `ConversationPublisher` (running on `horizon-sync-pub`,
+    never the UI thread) verifies `roots_fp` and runs a cheap metadata `stat`
+    on `identity.canonical_path`, rate-bounded by
+    `MAX_IDENTITY_RECHECKS_PER_DOCUMENT = 64` stats per worker document using a
+    per-panel rotating cursor. For a document with thousands of pictures, each
+    worker document performs at most `64` `stat` calls and at most
+    `MAX_INLINE_REPROBES_PER_DOCUMENT = 8` header-only `open_resolved_asset`
+    re-probes on detected changes (O(1) filesystem work per step, zero UI
+    thread work); any additional changed pictures publish `(0, 0)` and queue an
+    async probe on `horizon-sync-convo-pic`. When an async probe completes with
+    `Found(identity, dims)`, the publisher verifies `identity_matches_disk`
+    before stamping so a stale probe whose file changed in flight is discarded
+    and re-probed rather than stamping old dimensions.
+  - **Published document rule, properties, and served-bytes agreement:** a
+    published embed carries dimensions only for the current identity (or
+    `(0, 0)` until probed). When the identity changes, the next published
+    revision carries the new dimensions (or `(0, 0)` until probed, then a
+    further revision) through `PanelConversationState`, the single owner of the
+    strictly increasing published revision sequence per
+    `(panel_id, stream_epoch)` (immutable history, zero epoch rotation on probe
+    updates, monotonic stamps per unchanged resident identity, and zero visible
+    flip with at most one revision when rewritten bytes have equal dimensions).
+    When `resolve_and_encode_picture` serves bytes for a newer identity than
+    the current stamp, `ConversationPictureService::poll` updates the single
+    map from the same opened handle's `(file_identity, original_size)` and
+    commits a new document revision emitted ahead of the picture chunks in
+    `ConversationPublisher::step`.
 - **Bounded cache, fairness, and cancellation.** A bounded LRU RAM cache
   (`CONVERSATION_PICTURE_CACHE_MAX_ENTRIES = 32`,
   `CONVERSATION_PICTURE_CACHE_MAX_BYTES = 16 MiB`) keyed by content identity

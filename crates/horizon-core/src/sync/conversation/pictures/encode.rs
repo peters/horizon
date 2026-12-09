@@ -17,6 +17,7 @@ use image::imageops::FilterType;
 use image::{ColorType, DynamicImage, ImageEncoder as _};
 use sha2::{Digest as _, Sha256};
 
+use super::probe::PictureIdentity;
 use crate::conversation_assets::{AssetResolveError, ConversationAssetRoots, open_resolved_asset};
 use crate::picture::{PictureError, decode_preview_cancellable, read_bounded_opened_file_cancellable};
 
@@ -110,21 +111,30 @@ impl PictureEncodeCache {
     }
 }
 
-/// Resolve `asset` with the exact same desktop resolver (`open_resolved_asset`), sniff and decode
-/// its bytes, downscale to `effective_max_side`, re-encode as PNG or JPEG within
-/// [`CONVERSATION_PICTURE_MAX_BYTES`], and consult/update `cache` only AFTER resolver approval.
+/// Resolve `asset` with the exact same desktop resolver (`open_resolved_asset`), capture
+/// its [`PictureIdentity`] from the same opened handle, sniff and decode its bytes, downscale
+/// to `effective_max_side`, re-encode as PNG or JPEG within [`CONVERSATION_PICTURE_MAX_BYTES`],
+/// and consult/update `cache` only AFTER resolver approval.
 pub(crate) fn resolve_and_encode_picture(
     asset: &AssetRef,
     roots: &ConversationAssetRoots,
     requested_max_side: u32,
     cancel: &AtomicBool,
     cache: &mut PictureEncodeCache,
-) -> Result<EncodedConversationPicture, ConversationPictureOutcome> {
+) -> Result<(EncodedConversationPicture, PictureIdentity), ConversationPictureOutcome> {
     if cancel.load(Ordering::Acquire) {
         return Err(ConversationPictureOutcome::NotFound);
     }
 
     let opened = open_resolved_asset(asset, roots).map_err(map_resolve_error_to_outcome)?;
+    let meta = opened
+        .file
+        .metadata()
+        .map_err(|_| ConversationPictureOutcome::NotAllowed)?;
+    if !meta.file_type().is_file() {
+        return Err(ConversationPictureOutcome::NotAllowed);
+    }
+    let file_identity = PictureIdentity::from_opened(opened.resolved.canonical_path, &meta);
     let raw = read_bounded_opened_file_cancellable(opened.file, roots.max_bytes, &|| cancel.load(Ordering::Acquire))
         .map_err(|err| {
             if cancel.load(Ordering::Acquire) {
@@ -148,7 +158,7 @@ pub(crate) fn resolve_and_encode_picture(
         max_side: effective_max_side,
     };
     if let Some(hit) = cache.get(&cache_key) {
-        return Ok(hit);
+        return Ok((hit, file_identity));
     }
 
     let preview =
@@ -165,7 +175,7 @@ pub(crate) fn resolve_and_encode_picture(
 
     let encoded = reencode_bounded(preview.file_size, preview.size, preview.rgba)?;
     cache.insert(cache_key, encoded.clone());
-    Ok(encoded)
+    Ok((encoded, file_identity))
 }
 
 const fn map_resolve_error_to_outcome(err: AssetResolveError) -> ConversationPictureOutcome {
@@ -384,7 +394,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let mut cache = PictureEncodeCache::with_limits(2, 1024 * 1024);
 
-        let wide = resolve_and_encode_picture(&AssetRef::new("wide.png"), &roots, 0, &cancel, &mut cache)
+        let (wide, wide_id) = resolve_and_encode_picture(&AssetRef::new("wide.png"), &roots, 0, &cancel, &mut cache)
             .expect("encode wide");
         assert_eq!(wide.original_size, [2_400, 1_200]);
         assert_eq!(wide.encoded_size, [CONVERSATION_PICTURE_MAX_SIDE, 800]);
@@ -392,14 +402,15 @@ mod tests {
         assert!(wide.bytes.len() <= CONVERSATION_PICTURE_MAX_BYTES);
         assert_eq!(cache.len(), 1);
 
-        // Second request hits cache and returns identical bytes.
-        let wide_again =
+        // Second request hits cache and returns identical bytes and file identity.
+        let (wide_again, wide_again_id) =
             resolve_and_encode_picture(&AssetRef::new("wide.png"), &roots, 0, &cancel, &mut cache).expect("cache hit");
         assert_eq!(wide_again, wide);
+        assert_eq!(wide_again_id, wide_id);
         assert_eq!(cache.len(), 1);
 
         // Alpha image stays PNG.
-        let alpha = resolve_and_encode_picture(&AssetRef::new("alpha.png"), &roots, 0, &cancel, &mut cache)
+        let (alpha, _) = resolve_and_encode_picture(&AssetRef::new("alpha.png"), &roots, 0, &cancel, &mut cache)
             .expect("encode alpha");
         assert_eq!(alpha.original_size, [120, 80]);
         assert_eq!(alpha.encoded_size, [120, 80]);

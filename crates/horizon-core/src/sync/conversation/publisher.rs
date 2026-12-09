@@ -198,7 +198,7 @@ impl PanelConversationState {
     pub(super) fn record_source_document(
         &mut self,
         mut doc: Arc<ConversationDocument>,
-        prepare: impl FnOnce(Option<&ConversationDocument>, &mut Arc<ConversationDocument>),
+        prepare: impl FnOnce(&mut Arc<ConversationDocument>),
     ) {
         let source_revision = doc.revision;
         if let Some(prev_source) = self.last_source_revision {
@@ -210,7 +210,7 @@ impl PanelConversationState {
                 return;
             }
         }
-        prepare(self.current_doc.as_deref(), &mut doc);
+        prepare(&mut doc);
         self.last_source_revision = Some(source_revision);
         self.commit_published_document(doc, source_revision);
     }
@@ -238,9 +238,8 @@ impl PanelConversationState {
         while let Ok(outcome) = self.reply_rx.try_recv() {
             if outcome.request_seq >= self.last_applied_seq {
                 self.last_applied_seq = outcome.request_seq;
-                self.record_source_document(outcome.document, |prev_doc, doc| {
-                    let _ =
-                        stamp_and_probe_document_embeds(pictures, pid, reg, prev_doc, doc, Some(wake), now, next_wake);
+                self.record_source_document(outcome.document, |doc| {
+                    let _ = stamp_and_probe_document_embeds(pictures, pid, reg, doc, Some(wake), now, next_wake);
                 });
             }
         }
