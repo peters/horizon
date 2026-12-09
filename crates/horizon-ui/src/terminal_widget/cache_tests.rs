@@ -195,6 +195,7 @@ impl TerminalHarness {
                             input_blocked: false,
                             input_blocked_triggered: &mut false,
                             predictive_echo_now: None,
+                            pasted_path_out: None,
                         },
                     );
                 });
@@ -230,6 +231,7 @@ impl TerminalHarness {
                             input_blocked: false,
                             input_blocked_triggered: &mut false,
                             predictive_echo_now: None,
+                            pasted_path_out: None,
                         },
                     );
                 });
@@ -332,6 +334,7 @@ fn tab_does_not_steal_focus_from_another_text_field() {
                         input_blocked: false,
                         input_blocked_triggered: &mut false,
                         predictive_echo_now: None,
+                        pasted_path_out: None,
                     },
                 );
                 egui::Window::new("Synthetic pairing")
@@ -406,6 +409,7 @@ fn shift_tab_and_escape_stay_locked_to_active_mirror_terminal_and_forward_all_ke
                         input_blocked: false,
                         input_blocked_triggered: &mut false,
                         predictive_echo_now: None,
+                        pasted_path_out: None,
                     },
                 );
             })
@@ -676,6 +680,7 @@ fn predictive_echo_paints_underlined_after_confirm_and_clears_on_echo() {
                             input_blocked: false,
                             input_blocked_triggered: &mut false,
                             predictive_echo_now: None,
+                            pasted_path_out: None,
                         },
                     );
             })

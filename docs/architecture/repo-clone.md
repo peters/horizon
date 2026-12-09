@@ -154,9 +154,12 @@ engine and the flow model for `WorkspaceFolder` and `NewWorkspace` pickers:
 
 ## Remote clones through Device Sync
 
-A home node can run this clone engine on request of an away device with the
-Full access role over Device Sync capability `repo-clone-v1`. The home uses its
-own `gh` and `git` programs and credentials, continues the clone if the away
-device disconnects, and creates the workspace on the home when the clone ends.
-Read `docs/review/trust-boundaries/sync-repo-clone.md` for the wire contract
-and trust boundary.
+A home node answers repository search and destination probe requests through
+`RepoCloneNodeService` (`crates/horizon-core/src/sync/repo_clone_node.rs`): it
+caches one `gh` repository list for 5 minutes on a worker thread, builds a
+bounded off-thread local checkout index, and runs up to 8 destination probes
+concurrently on worker threads. Until clone execution lands, the home does not
+advertise `repo-clone-v1` in its `Hello`, refuses any `RepoCloneStart` with
+`UNAVAILABLE`, and ignores `RepoCloneCancel`. Read
+`docs/review/trust-boundaries/sync-repo-clone.md` for the wire contract and
+trust boundary.

@@ -12,6 +12,8 @@ production service, TLS proxy, and provisioning bundle. The files live in
 `crates/horizon-hub/src/browser.rs`, `crates/horizon-hub/src/device.rs`, `crates/horizon-hub/src/frame_relay.rs`, `crates/horizon-hub/src/network_share/mod.rs`,
 `crates/horizon-hub/src/network_share/stream.rs`, `crates/horizon-hub/src/panel_file.rs`,
 `crates/horizon-hub/src/probe.rs`,
+`crates/horizon-hub/src/repo_clone/mod.rs`,
+`crates/horizon-hub/src/repo_clone/outbound.rs`,
 `crates/horizon-hub/src/store.rs`, `crates/horizon-hub/src/queue.rs`,
 `crates/horizon-hub/src/self_revoke.rs`,
 `crates/horizon-hub/src/server.rs`, `crates/horizon-hub/src/session.rs`,
@@ -603,3 +605,32 @@ zero SQLite writes (skipping `touch_node_seen` on `ConversationPictureChunk`).
   relays finish with `NotFound`.
 - **Not guaranteed.** The hub does not decode image bytes or cache completed
   pictures.
+
+## Repository clone relay (`repo-clone-v1`)
+
+`crates/horizon-hub/src/repo_clone/mod.rs` and
+`crates/horizon-hub/src/repo_clone/outbound.rs` relay `repo-clone-v1` messages
+in RAM only with zero SQLite writes (skipping `touch_node_seen` on
+`RepoSearchReply`, `RepoCloneProbeReply`, and `RepoCloneEvent`). See
+`docs/review/trust-boundaries/sync-repo-clone.md` for the full wire and relay
+trust boundary.
+
+- **Role, capability, direction, and relay IDs.** The hub declares
+  `CAPABILITY_REPO_CLONE_V1` in `Welcome.capabilities`. Wrong-direction frames
+  or replies/events for a foreign `node_id` close the session with fatal
+  `policy_violation`. Non-`Full` away devices receive typed `ROLE_DENIED`
+  refusals with nothing forwarded. Missing `repo-clone-v1` on either peer or an
+  offline/unknown home returns `UNAVAILABLE` with nothing forwarded. Each
+  forwarded request gets a hub-allocated `relay_id` so one device cannot answer
+  or cancel another device's request.
+- **Per-device and per-home limits.** Each device holds at most one in-flight
+  search (newer replaces older, `10` s timeout to `UNAVAILABLE`), one in-flight
+  probe (newer replaces older, `5` s timeout to `UNAVAILABLE`), a shared
+  per-device rate window across sessions (`30` requests per `10` s by default,
+  `UNAVAILABLE` above the limit), and `1` running clone (`2` per home node,
+  `REFUSED` + `BUSY` above the limit). `RepoCloneSlotOutbound` drops `PROGRESS`
+  events under queue backpressure while retaining terminal clone events.
+  Away-device disconnect keeps the clone entry alive until the home's terminal
+  event or home disconnect (which sends `REFUSED` + `UNAVAILABLE` to connected
+  away sessions). Device revocation removes the entries and sends
+  `RepoCloneCancel` to the home (even if the device already disconnected).

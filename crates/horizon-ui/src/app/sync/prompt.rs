@@ -1,4 +1,4 @@
-//! Mirrored panel remote attention state, sidebar Threads integration, titlebar/border attention overlays,
+//! Mirrored panel remote attention state, titlebar/border attention overlays,
 //! and the View & approve prompt approval bar.
 
 use std::collections::HashMap;
@@ -8,10 +8,7 @@ use std::time::Instant;
 use egui::{Color32, CornerRadius, CursorIcon, FontId, Rect, Sense, Stroke, StrokeKind, Ui};
 use horizon_core::agent_work::{AgentBrief, BlockedCause};
 use horizon_core::sync::{SyncDeviceRole, SyncPanelSummary, SyncPromptAction};
-use horizon_core::{
-    Attention, Config, OpenPanelThread, OpenThreadInput, PanelId, SYNC_PROMPT_LABEL_PERMISSION,
-    SYNC_PROMPT_LABEL_QUESTION, ThreadWorkspace, agent_task_title,
-};
+use horizon_core::{Attention, Config, PanelId, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION};
 
 use super::ui::origin_display_text;
 use super::{NOTICE_TTL, SyncController};
@@ -330,56 +327,6 @@ pub(in crate::app) struct SyncPromptBarOutcome {
 }
 
 impl HorizonApp {
-    /// Appends open thread entries for synced mirror agent panels so the sidebar Threads view
-    /// groups them under their remote attention state (`SYNC-41`).
-    pub(in crate::app) fn collect_synced_mirror_thread_inputs(&self, inputs: &mut Vec<OpenThreadInput>) {
-        for panel in &self.board.panels {
-            if !panel.visible || !panel.kind.is_agent() || !self.is_workspace_visible_in_board_mode(panel.workspace_id)
-            {
-                continue;
-            }
-            let Some(remote) = self.sync.remote_state(panel.id) else {
-                continue;
-            };
-            let Some(workspace) = self
-                .board
-                .workspace(panel.workspace_id)
-                .map(ThreadWorkspace::from_workspace)
-            else {
-                continue;
-            };
-            let exited = remote.exited || panel.child_exited();
-            let attention = if exited { Attention::Idle } else { remote.attention };
-            let since_millis = horizon_core::panel_since_millis(panel, remote.attention_updated_at_ms);
-            let title = agent_task_title(
-                panel.kind,
-                &panel.title,
-                panel.name_is_custom(),
-                &panel.display_title(),
-                &panel.terminal_title,
-                &self.template_config.presets,
-            );
-            inputs.push(OpenThreadInput {
-                kind: panel.kind,
-                workspace,
-                title,
-                needs_you_cause: (!exited).then(|| remote.blocked_cause()).flatten(),
-                branch: None,
-                pull_request: None,
-                panel: OpenPanelThread {
-                    panel_id: panel.id,
-                    local_id: panel.local_id.clone(),
-                    session_id: None,
-                    attention,
-                    is_focused: self.board.focused == Some(panel.id),
-                    since_millis,
-                    state_duration: String::new(),
-                    last_activity_millis: horizon_core::panel_last_activity_millis(panel, since_millis),
-                },
-            });
-        }
-    }
-
     /// Measures mirrored head inputs for `HeadLayout`. Returns `None` with zero
     /// allocations or text layout for local (non-mirrored) panels.
     pub(in crate::app) fn prepare_mirror_head_input(&mut self, ui: &Ui, id: PanelId) -> Option<MirrorHeadInput> {

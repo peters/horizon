@@ -206,3 +206,28 @@ fn a_store_with_retired_setup_board_presets_and_panels_loads_cleanly() {
     assert_eq!(stored.config.workspaces[0].terminals.len(), 1);
     assert_eq!(stored.config.workspaces[0].terminals[0].name, "Shell");
 }
+
+#[test]
+fn a_store_with_legacy_sidebar_view_threads_loads_cleanly() {
+    let root = tempfile::tempdir().expect("temp dir");
+    let store = store_in(root.path());
+    store.save(&Config::default(), None).expect("save");
+    let connection = rusqlite::Connection::open(store.path()).expect("open");
+    let raw_features: String = connection
+        .query_row("SELECT data FROM settings WHERE section = 'features'", [], |row| {
+            row.get(0)
+        })
+        .expect("read features row");
+    let mut features_json: serde_json::Value = serde_json::from_str(&raw_features).expect("parse features");
+    features_json["sidebar_view"] = serde_json::json!("threads");
+    connection
+        .execute(
+            "UPDATE settings SET data = ?1 WHERE section = 'features'",
+            [serde_json::to_string(&features_json).expect("encode features")],
+        )
+        .expect("inject legacy sidebar_view");
+    drop(connection);
+
+    let stored = store.load().expect("store loads without error").expect("exists");
+    assert_eq!(stored.config.features, crate::FeaturesConfig::default());
+}

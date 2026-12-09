@@ -32,6 +32,14 @@ const SHAKE_SECONDS: f32 = 0.3;
 const FRAME: Duration = Duration::from_millis(32);
 const SENDING: &str = "Sending to the home";
 const HINT_TITLE: &str = "Drop to send to the home";
+pub(super) const TYPE_ORIGINAL_PATH: &str = "Type the original path";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CardOutcome {
+    None,
+    Close,
+    TypeOriginalPath,
+}
 
 /// What one card shows in this frame.
 struct CardView<'a> {
@@ -41,6 +49,7 @@ struct CardView<'a> {
     count: &'a str,
     text: &'a str,
     rows: Vec<(&'a FileRow, RowState)>,
+    show_type_original_button: bool,
     since: Instant,
 }
 
@@ -48,48 +57,68 @@ impl HorizonApp {
     /// Draw the card of the drop in progress and the card of the last drop that ended, each in its panel. The
     /// window that calls this function holds the screen rectangles of its own panels only.
     pub(in crate::app) fn render_mirror_upload_cards(&mut self, ctx: &Context) {
-        let uploads = &mut self.sync.file_uploads;
-        if let Some(job) = uploads.jobs.front()
-            && let Some(panel) = self.panel_screen_rects.get(&job.panel_id)
+        let mut type_original_from_active = false;
+        let mut type_original_from_ended = false;
+        let mut close_ended = false;
         {
-            let (states, _) = job.progress();
-            let sent = states.iter().filter(|state| **state == RowState::Sent).count();
-            let view = CardView {
-                panel_id: job.panel_id,
-                tone: Tone::Sending,
-                title: SENDING,
-                count: &format!("{sent} of {}", job.rows.len()),
-                text: "",
-                rows: job.rows.iter().zip(states).collect(),
-                since: job.since,
-            };
-            show_card(ctx, *panel, &view);
-            // The sheen of the bar and the dot of the chip move while the files go to the home.
-            ctx.request_repaint_after(FRAME);
-        }
-        let mut close = false;
-        if let Some(ended) = &mut uploads.ended
-            && let Some(panel) = self.panel_screen_rects.get(&ended.panel_id)
-        {
-            let view = CardView {
-                panel_id: ended.panel_id,
-                tone: ended.tone,
-                title: &ended.title,
-                count: &ended.count,
-                text: &ended.text,
-                rows: ended.rows.iter().map(|(row, state)| (row, *state)).collect(),
-                since: ended.since,
-            };
-            let clicked = show_card(ctx, *panel, &view);
-            // A panel that is too narrow for the card leaves the cause to the sync notice.
-            ended.drawn |= clicked.is_some();
-            close = clicked == Some(true);
-            if ended.since.elapsed().as_secs_f32() < ENTER_SECONDS + SHAKE_SECONDS {
+            let uploads = &mut self.sync.file_uploads;
+            if let Some(job) = uploads.jobs.front()
+                && let Some(panel) = self.panel_screen_rects.get(&job.panel_id)
+            {
+                let (states, _) = job.progress();
+                let sent = states.iter().filter(|state| **state == RowState::Sent).count();
+                let view = CardView {
+                    panel_id: job.panel_id,
+                    tone: Tone::Sending,
+                    title: SENDING,
+                    count: &format!("{sent} of {}", job.rows.len()),
+                    text: "",
+                    rows: job.rows.iter().zip(states).collect(),
+                    show_type_original_button: job.original_paste.is_some(),
+                    since: job.since,
+                };
+                if show_card(ctx, *panel, &view) == Some(CardOutcome::TypeOriginalPath) {
+                    type_original_from_active = true;
+                }
+                // The sheen of the bar and the dot of the chip move while the files go to the home.
                 ctx.request_repaint_after(FRAME);
             }
+            if let Some(ended) = &mut uploads.ended
+                && let Some(panel) = self.panel_screen_rects.get(&ended.panel_id)
+            {
+                let view = CardView {
+                    panel_id: ended.panel_id,
+                    tone: ended.tone,
+                    title: &ended.title,
+                    count: &ended.count,
+                    text: &ended.text,
+                    rows: ended.rows.iter().map(|(row, state)| (row, *state)).collect(),
+                    show_type_original_button: ended.tone != Tone::Done && ended.original_paste.is_some(),
+                    since: ended.since,
+                };
+                let outcome = show_card(ctx, *panel, &view);
+                // A panel that is too narrow for the card leaves the cause to the sync notice.
+                ended.drawn |= outcome.is_some();
+                match outcome {
+                    Some(CardOutcome::Close) => close_ended = true,
+                    Some(CardOutcome::TypeOriginalPath) => type_original_from_ended = true,
+                    Some(CardOutcome::None) | None => {}
+                }
+                if ended.since.elapsed().as_secs_f32() < ENTER_SECONDS + SHAKE_SECONDS {
+                    ctx.request_repaint_after(FRAME);
+                }
+            }
+            if close_ended {
+                uploads.ended = None;
+            }
         }
-        if close {
-            uploads.ended = None;
+        if type_original_from_active {
+            self.cancel_upload_and_type_original_path(true);
+            ctx.request_repaint();
+        }
+        if type_original_from_ended {
+            self.cancel_upload_and_type_original_path(false);
+            ctx.request_repaint();
         }
     }
 
@@ -229,8 +258,8 @@ fn rounded_outline(rect: Rect, radius: f32) -> Vec<Pos2> {
 }
 
 /// Draw one card in the lower right corner of `panel`. Returns `None` when the panel is too narrow for the card,
-/// and `Some(true)` when the user clicked a card that can close.
-fn show_card(ctx: &Context, panel: Rect, view: &CardView<'_>) -> Option<bool> {
+/// and `Some(CardOutcome)` otherwise.
+fn show_card(ctx: &Context, panel: Rect, view: &CardView<'_>) -> Option<CardOutcome> {
     let width = (panel.width() - 2.0 * CARD_MARGIN).min(CARD_WIDTH);
     if width < CARD_MIN_WIDTH {
         return None;
@@ -256,7 +285,7 @@ fn show_card(ctx: &Context, panel: Rect, view: &CardView<'_>) -> Option<bool> {
     };
     let closes = view.tone != Tone::Sending;
     // Each card is a new area, so that egui measures it before it shows it.
-    let clicked = Area::new(Id::unique(("sync_upload_card", view.panel_id.0, view.since)))
+    let outcome = Area::new(Id::unique(("sync_upload_card", view.panel_id.0, view.since)))
         .order(Order::Foreground)
         .pivot(Align2::RIGHT_BOTTOM)
         .fixed_pos(corner)
@@ -264,6 +293,7 @@ fn show_card(ctx: &Context, panel: Rect, view: &CardView<'_>) -> Option<bool> {
         .show(ctx, |ui| {
             // Multiply, so that the frame in which egui measures a new area stays invisible.
             ui.multiply_opacity(enter);
+            let mut button_state: Option<(bool, Rect)> = None;
             let card = Frame::new()
                 .fill(theme::BG())
                 .stroke(Stroke::new(1.0, border))
@@ -273,11 +303,20 @@ fn show_card(ctx: &Context, panel: Rect, view: &CardView<'_>) -> Option<bool> {
                 .show(ui, |ui| {
                     ui.set_width(width - 24.0);
                     ui.spacing_mut().item_spacing = Vec2::new(8.0, 10.0);
-                    card_content(ui, view);
+                    button_state = card_content(ui, view);
                 })
                 .response;
+            let interact_rect = if closes && let Some((_, btn_rect)) = button_state {
+                // Keep the button hit area uncovered so clicks on the button are not stolen by card close.
+                Rect::from_min_max(
+                    card.rect.min,
+                    Pos2::new(card.rect.max.x, (btn_rect.top() - 2.0).max(card.rect.min.y)),
+                )
+            } else {
+                card.rect
+            };
             let sense = if closes { Sense::click() } else { Sense::hover() };
-            let response = ui.interact(card.rect, ui.make_persistent_id("card"), sense);
+            let response = ui.interact(interact_rect, ui.make_persistent_id("card"), sense);
             response.widget_info(|| {
                 let label = [view.title, view.count, view.text]
                     .into_iter()
@@ -286,13 +325,19 @@ fn show_card(ctx: &Context, panel: Rect, view: &CardView<'_>) -> Option<bool> {
                     .join(". ");
                 WidgetInfo::labeled(Role::Status, true, label)
             });
-            closes && response.on_hover_text("Click to close this note").clicked()
+            if button_state.is_some_and(|(clicked, _)| clicked) {
+                CardOutcome::TypeOriginalPath
+            } else if closes && response.on_hover_text("Click to close this note").clicked() {
+                CardOutcome::Close
+            } else {
+                CardOutcome::None
+            }
         })
         .inner;
-    Some(clicked)
+    Some(outcome)
 }
 
-fn card_content(ui: &mut Ui, view: &CardView<'_>) {
+fn card_content(ui: &mut Ui, view: &CardView<'_>) -> Option<(bool, Rect)> {
     ui.horizontal(|ui| {
         ui.label(RichText::new(view.title).size(13.0).strong().color(theme::FG()));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -314,6 +359,16 @@ fn card_content(ui: &mut Ui, view: &CardView<'_>) {
     }
     for (index, (row, state)) in view.rows.iter().enumerate() {
         file_row(ui, view.panel_id, index, row, *state);
+    }
+    if view.show_type_original_button {
+        let button = egui::Button::new(RichText::new(TYPE_ORIGINAL_PATH).size(12.0).color(theme::FG()))
+            .fill(theme::PANEL_BG_ALT())
+            .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
+            .corner_radius(CornerRadius::same(6));
+        let response = ui.add(button);
+        Some((response.clicked(), response.rect))
+    } else {
+        None
     }
 }
 

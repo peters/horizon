@@ -15,8 +15,11 @@ use horizon_conversation::{
 
 use crate::theme::ResolvedTheme;
 
-/// Default maximum number of block layout entries kept in memory.
+/// Default maximum number of block layout entries kept in memory per panel.
 pub const DEFAULT_CACHE_CAPACITY: usize = 256;
+
+/// Default maximum estimated memory retained by one panel's block layout cache (8 MiB).
+pub const DEFAULT_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// Character-index range of an `https` hyperlink inside a laid-out galley.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,6 +34,53 @@ pub struct LinkSpan {
 pub struct CachedTextGalley {
     pub galley: Arc<Galley>,
     pub links: Vec<LinkSpan>,
+}
+
+impl CachedTextGalley {
+    #[must_use]
+    pub fn estimated_bytes(&self) -> usize {
+        let mut bytes = std::mem::size_of::<Self>() + std::mem::size_of::<Galley>();
+        bytes = bytes.saturating_add(self.galley.job.text.capacity());
+        bytes = bytes.saturating_add(
+            self.galley
+                .job
+                .sections
+                .capacity()
+                .saturating_mul(std::mem::size_of::<egui::text::LayoutSection>()),
+        );
+        bytes = bytes.saturating_add(
+            self.galley
+                .rows
+                .capacity()
+                .saturating_mul(std::mem::size_of::<egui::epaint::text::PlacedRow>()),
+        );
+        for row in &self.galley.rows {
+            bytes = bytes.saturating_add(
+                row.glyphs
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<egui::epaint::text::Glyph>()),
+            );
+            bytes = bytes.saturating_add(
+                row.visuals
+                    .mesh
+                    .vertices
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<egui::epaint::Vertex>()),
+            );
+            bytes = bytes.saturating_add(
+                row.visuals
+                    .mesh
+                    .indices
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<u32>()),
+            );
+        }
+        bytes = bytes.saturating_add(self.links.capacity().saturating_mul(std::mem::size_of::<LinkSpan>()));
+        for link in &self.links {
+            bytes = bytes.saturating_add(link.url.capacity());
+        }
+        bytes
+    }
 }
 
 /// Cache key identifying one shaped block at a specific width, zoom, theme,
@@ -52,7 +102,20 @@ pub struct LayoutCacheKey {
 #[derive(Clone, Default)]
 pub struct CachedBlockLayout {
     pub galleys: Vec<CachedTextGalley>,
-    pub last_used_frame: u64,
+}
+
+impl CachedBlockLayout {
+    #[must_use]
+    pub fn estimated_bytes(&self) -> usize {
+        let base = std::mem::size_of::<Self>().saturating_add(
+            self.galleys
+                .capacity()
+                .saturating_mul(std::mem::size_of::<CachedTextGalley>()),
+        );
+        self.galleys
+            .iter()
+            .fold(base, |acc, entry| acc.saturating_add(entry.estimated_bytes()))
+    }
 }
 
 /// Hit/miss counters for tests and performance diagnostics.
@@ -63,11 +126,25 @@ pub struct LayoutCacheStats {
     pub evictions: u64,
 }
 
+struct CacheEntry {
+    key: LayoutCacheKey,
+    layout: Arc<CachedBlockLayout>,
+    approx_bytes: usize,
+    last_used_frame: u64,
+}
+
 /// Bounded LRU-evicting layout cache for conversation blocks.
+///
+/// Keyed by [`BlockId`] so updating a streaming block or changing width, zoom,
+/// or theme replaces that block's stale entry immediately instead of retaining
+/// obsolete revisions in the cache. Enforces both an entry-count limit and an
+/// estimated byte budget.
 pub struct BlockLayoutCache {
     capacity: usize,
+    max_bytes: usize,
+    approx_bytes_used: usize,
     atlas_epoch: u64,
-    entries: HashMap<LayoutCacheKey, CachedBlockLayout>,
+    entries: HashMap<BlockId, CacheEntry>,
     stats: LayoutCacheStats,
 }
 
@@ -78,12 +155,21 @@ impl Default for BlockLayoutCache {
 }
 
 impl BlockLayoutCache {
-    /// Create a cache with at most `capacity` entries (clamped to at least 1).
+    /// Create a cache with at most `capacity` entries (clamped to at least 1)
+    /// and [`DEFAULT_CACHE_MAX_BYTES`] byte budget.
     #[must_use]
     pub fn with_capacity(capacity: usize) -> Self {
+        Self::with_limits(capacity, DEFAULT_CACHE_MAX_BYTES)
+    }
+
+    /// Create a cache with explicit entry-count and estimated-byte bounds.
+    #[must_use]
+    pub fn with_limits(capacity: usize, max_bytes: usize) -> Self {
         let cap = capacity.max(1);
         Self {
             capacity: cap,
+            max_bytes: max_bytes.max(1),
+            approx_bytes_used: 0,
             atlas_epoch: 0,
             entries: HashMap::with_capacity(cap.min(256)),
             stats: LayoutCacheStats::default(),
@@ -94,7 +180,7 @@ impl BlockLayoutCache {
     /// the last frame.
     pub fn sync_atlas_epoch(&mut self, epoch: u64) {
         if self.atlas_epoch != epoch {
-            self.entries.clear();
+            self.clear();
             self.atlas_epoch = epoch;
         }
     }
@@ -103,6 +189,18 @@ impl BlockLayoutCache {
     #[must_use]
     pub const fn capacity(&self) -> usize {
         self.capacity
+    }
+
+    #[allow(dead_code)]
+    #[must_use]
+    pub const fn max_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
+    #[allow(dead_code)]
+    #[must_use]
+    pub const fn approx_bytes_used(&self) -> usize {
+        self.approx_bytes_used
     }
 
     #[allow(dead_code)]
@@ -128,39 +226,79 @@ impl BlockLayoutCache {
         self.stats = LayoutCacheStats::default();
     }
 
-    #[allow(dead_code)]
+    /// Drop all cached block layouts and reclaim their memory.
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.approx_bytes_used = 0;
     }
 
     /// Look up a cached block layout, touching its LRU frame counter on hit.
-    pub fn get(&mut self, key: &LayoutCacheKey, frame: u64) -> Option<&CachedBlockLayout> {
-        if let Some(entry) = self.entries.get_mut(key) {
+    pub fn get(&mut self, key: &LayoutCacheKey, frame: u64) -> Option<Arc<CachedBlockLayout>> {
+        if let Some(entry) = self.entries.get_mut(&key.block_id)
+            && entry.key == *key
+        {
             entry.last_used_frame = frame;
             self.stats.hits = self.stats.hits.saturating_add(1);
-            return Some(entry);
+            return Some(Arc::clone(&entry.layout));
         }
         None
     }
 
-    /// Record a cache miss and insert the freshly built layout, evicting the
-    /// least-recently-used entry if at capacity.
-    pub fn insert(&mut self, key: LayoutCacheKey, mut layout: CachedBlockLayout, frame: u64) {
+    /// Record a cache miss and insert the freshly built layout, replacing any
+    /// previous entry for `key.block_id` immediately and evicting LRU entries
+    /// from earlier frames until both entry-count and estimated-byte bounds are
+    /// satisfied (or no earlier-frame entries remain).
+    ///
+    /// Entries used in `frame` are never evicted, so a visible set that exceeds
+    /// the entry-count or byte budget stays warm across frames instead of
+    /// thrashing.
+    pub fn insert(&mut self, key: LayoutCacheKey, layout: CachedBlockLayout, frame: u64) {
         self.stats.misses = self.stats.misses.saturating_add(1);
-        layout.last_used_frame = frame;
+        let new_bytes = layout.estimated_bytes();
 
-        if !self.entries.contains_key(&key)
-            && self.entries.len() >= self.capacity
-            && let Some(oldest_key) = self
+        if let Some(old) = self.entries.remove(&key.block_id) {
+            self.approx_bytes_used = self.approx_bytes_used.saturating_sub(old.approx_bytes);
+        }
+
+        self.evict_older_than(frame, 1, new_bytes);
+
+        self.approx_bytes_used = self.approx_bytes_used.saturating_add(new_bytes);
+        self.entries.insert(
+            key.block_id,
+            CacheEntry {
+                key,
+                layout: Arc::new(layout),
+                approx_bytes: new_bytes,
+                last_used_frame: frame,
+            },
+        );
+    }
+
+    /// Evict LRU entries not used in `frame` so the cache returns within its
+    /// entry-count and byte budgets once an oversized visible set shrinks.
+    pub fn trim_to_budget(&mut self, frame: u64) {
+        self.evict_older_than(frame, 0, 0);
+    }
+
+    fn evict_older_than(&mut self, frame: u64, extra_entries: usize, extra_bytes: usize) {
+        while !self.entries.is_empty()
+            && (self.entries.len().saturating_add(extra_entries) > self.capacity
+                || self.approx_bytes_used.saturating_add(extra_bytes) > self.max_bytes)
+        {
+            let Some(oldest_id) = self
                 .entries
                 .iter()
+                .filter(|(_, value)| value.last_used_frame < frame)
                 .min_by_key(|(_, value)| value.last_used_frame)
-                .map(|(k, _)| *k)
-        {
-            self.entries.remove(&oldest_key);
-            self.stats.evictions = self.stats.evictions.saturating_add(1);
+                .map(|(id, _)| *id)
+            else {
+                break;
+            };
+            if let Some(evicted) = self.entries.remove(&oldest_id) {
+                self.approx_bytes_used = self.approx_bytes_used.saturating_sub(evicted.approx_bytes);
+                self.stats.evictions = self.stats.evictions.saturating_add(1);
+            }
         }
-        self.entries.insert(key, layout);
     }
 }
 

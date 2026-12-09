@@ -141,6 +141,36 @@ impl PanelConversationImageCache {
 }
 
 impl HorizonApp {
+    /// Reconcile per-panel conversation view layout caches after all viewports
+    /// have rendered.
+    ///
+    /// - When `features.conversation_view` is off, drops every view cache.
+    /// - When a panel no longer exists, removes its view state.
+    /// - When a panel is off-screen, in a non-active workspace, or switched to
+    ///   Terminal view, releases its cached galleys while preserving scroll
+    ///   offset and measured heights.
+    pub(in crate::app) fn reconcile_conversation_views(&mut self) {
+        if self.panel_render_caches.conversation_views.is_empty() {
+            return;
+        }
+        if !self.template_config.features.conversation_view {
+            self.panel_render_caches.conversation_views.clear();
+            return;
+        }
+        let frame_index = self.panel_render_caches.conversation_frame_index;
+        let board = &self.board;
+        self.panel_render_caches.conversation_views.retain(|panel_id, view| {
+            if view.is_rendered_in(frame_index) {
+                return true;
+            }
+            if board.panel(*panel_id).is_none() {
+                return false;
+            }
+            view.release_layout_cache();
+            true
+        });
+    }
+
     /// Reconcile per-panel conversation image caches after all viewports have rendered.
     ///
     /// - When `features.conversation_view` is off, drops every cache immediately.
@@ -262,6 +292,7 @@ pub(super) fn show_conversation_body(
         pointer_interactive,
         ..ConversationViewOptions::default()
     };
+    conversation_view.mark_rendered_in(frame_index);
     let conv_output = ui
         .scope_builder(
             UiBuilder::new()

@@ -13,16 +13,18 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves that the `repo-clone-v1` wire contract accepts only
-valid messages. Later changes add the hub relay, the home clone service, the
-away client and the picker. Each of them adds its tasks to this procedure.
+valid messages, that the hub relays them with its limits, and that a home node
+serves repository search and destination probe requests safely. Later changes
+add home clone execution, the away client, and the picker. Each of them adds
+its tasks to this procedure.
 
 ## 2. Applicability
 
-- Candidate: any build that changes the `repo-clone-v1` wire types or their
-  validation.
+- Candidate: any build that changes the `repo-clone-v1` wire types, their
+  validation, the hub relay, or the home repository search and probe service.
 - Platforms: Linux and macOS, automated checks only.
-- This procedure does not test: a clone on a home. No peer declares
-  `repo-clone-v1` at this time.
+- This procedure does not test: a clone on a home. No home service or away
+  client runs `repo-clone-v1` at this time.
 
 ## 3. Safety
 
@@ -64,9 +66,39 @@ devices or files outside the build directory.
    Result: The test passes. The wire limits are not smaller than the limits
    of the clone engine.
 
+### 6.2 REPO-CLONE-02: Hub relay checks
+
+1. Run the hub relay unit and integration tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-hub repo_clone
+   ```
+
+   Result: All 10 tests pass. They prove capability declaration, relay ID
+   rewrite, direction and role checks, capability and offline home refusals,
+   search and probe replacement and timeouts, per-device rate limits,
+   per-device and per-home clone limits, progress drop with terminal delivery
+   under backpressure, away disconnect, owner-only cancel, device revoke, home
+   disconnect, and zero SQLite writes.
+
+### 6.3 REPO-CLONE-03: Home repository search and probe checks
+
+1. Run the home search, probe, and publisher tests:
+
+   ```bash
+   cargo nextest run --locked -p horizon-core -- sync_repo_clone_
+   ```
+
+   Result: All six tests pass. They prove that `repo-clone-v1` is not declared
+   in `Hello.capabilities`, `gh` status and error mapping, `LOADING` then `OK`
+   with 5-minute refresh, local ranking with the 50-row cap and `local_path`,
+   destination suggestion and every `DestinationState`, and the publisher wire
+   round trip (search, probe, `RepoCloneStart` refused with `UNAVAILABLE`, and
+   `RepoCloneCancel` ignored).
+
 ## 7. Pass criteria
 
-- `REPO-CLONE-01` passes with zero warnings.
+- `REPO-CLONE-01`, `REPO-CLONE-02`, and `REPO-CLONE-03` pass with zero warnings.
 
 ## 8. Cleanup
 

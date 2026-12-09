@@ -29,6 +29,8 @@ mod image_cache_fixed_point_tests;
 #[cfg(test)]
 mod image_cache_tests;
 #[cfg(test)]
+mod perf_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::HashSet;
@@ -46,7 +48,10 @@ use inline::GalleyPool;
 use style::{ConversationMetrics, quantize_width_key, quantize_zoom_key};
 use virtual_list::VirtualListState;
 
-pub use cache::{DEFAULT_CACHE_CAPACITY, LayoutCacheStats};
+pub use cache::{DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_MAX_BYTES, LayoutCacheStats};
+
+/// Maximum number of per-panel tool-run toggle overrides kept in memory.
+pub const MAX_TOGGLED_TOOL_RUNS: usize = 256;
 
 /// Configuration passed into [`ConversationView::show`].
 #[derive(Clone, Copy, Debug)]
@@ -196,6 +201,7 @@ pub struct ConversationView {
     virtual_list: VirtualListState,
     toggled_tool_runs: HashSet<BlockId>,
     frame_counter: u64,
+    last_rendered_app_frame: u64,
     last_embed_check_revision: u64,
     last_doc_has_embeds: bool,
     #[cfg(test)]
@@ -218,17 +224,43 @@ impl ConversationView {
     /// Create a conversation view with an explicit layout cache entry bound.
     #[must_use]
     pub fn with_cache_capacity(id_salt: u64, cache_capacity: usize) -> Self {
+        Self::with_cache_limits(id_salt, cache_capacity, DEFAULT_CACHE_MAX_BYTES)
+    }
+
+    /// Create a conversation view with explicit entry-count and byte bounds.
+    #[must_use]
+    pub fn with_cache_limits(id_salt: u64, cache_capacity: usize, max_bytes: usize) -> Self {
         Self {
             id_salt,
-            cache: BlockLayoutCache::with_capacity(cache_capacity),
+            cache: BlockLayoutCache::with_limits(cache_capacity, max_bytes),
             virtual_list: VirtualListState::default(),
             toggled_tool_runs: HashSet::new(),
             frame_counter: 0,
+            last_rendered_app_frame: 0,
             last_embed_check_revision: 0,
             last_doc_has_embeds: false,
             #[cfg(test)]
             last_layout: LastLayoutSnapshot::default(),
         }
+    }
+
+    /// Record that this view was rendered during `app_frame_index`.
+    pub fn mark_rendered_in(&mut self, app_frame_index: u64) {
+        self.last_rendered_app_frame = app_frame_index;
+    }
+
+    /// Whether this view was rendered during `app_frame_index`.
+    #[must_use]
+    pub const fn is_rendered_in(&self, app_frame_index: u64) -> bool {
+        self.last_rendered_app_frame == app_frame_index
+    }
+
+    /// Release all cached text galleys when a panel is off-screen, in a
+    /// non-active workspace, or switched to Terminal view, while preserving
+    /// scroll position and measured block heights so returning to view does
+    /// not jump.
+    pub fn release_layout_cache(&mut self) {
+        self.cache.clear();
     }
 
     /// Return whether `doc` contains any embed nodes, caching the result per
@@ -274,6 +306,20 @@ impl ConversationView {
     #[must_use]
     pub fn cached_block_count(&self) -> usize {
         self.cache.len()
+    }
+
+    /// Estimated memory currently retained by the bounded block layout cache, in bytes.
+    #[allow(dead_code)]
+    #[must_use]
+    pub const fn cached_bytes_used(&self) -> usize {
+        self.cache.approx_bytes_used()
+    }
+
+    /// Number of per-panel tool-run toggle overrides currently stored.
+    #[cfg(test)]
+    #[must_use]
+    pub fn toggled_tool_run_count(&self) -> usize {
+        self.toggled_tool_runs.len()
     }
 
     /// Whether the view is currently following the bottom of the conversation.
@@ -408,7 +454,7 @@ impl ConversationView {
         embed_painter.end_frame();
 
         if options.pointer_interactive {
-            self.apply_tool_run_toggles(&actions);
+            self.apply_tool_run_toggles(&actions, doc);
         }
         self.virtual_list.flush_offsets(metrics.block_gap);
         self.virtual_list.finish_scroll_frame(
@@ -437,11 +483,21 @@ impl ConversationView {
         }
     }
 
-    fn apply_tool_run_toggles(&mut self, actions: &[ConversationAction]) {
+    fn apply_tool_run_toggles(&mut self, actions: &[ConversationAction], doc: &ConversationDocument) {
         for action in actions {
             if let ConversationAction::ToolRunToggled { block_id, .. } = action
                 && !self.toggled_tool_runs.remove(block_id)
             {
+                if self.toggled_tool_runs.len() >= MAX_TOGGLED_TOOL_RUNS {
+                    self.toggled_tool_runs
+                        .retain(|id| doc.blocks.iter().any(|block| block.id == *id));
+                    while self.toggled_tool_runs.len() >= MAX_TOGGLED_TOOL_RUNS {
+                        let Some(&oldest) = self.toggled_tool_runs.iter().min_by_key(|id| id.line()) else {
+                            break;
+                        };
+                        self.toggled_tool_runs.remove(&oldest);
+                    }
+                }
                 self.toggled_tool_runs.insert(*block_id);
             }
         }
@@ -577,7 +633,7 @@ impl ConversationView {
                 expanded,
             };
 
-            let cached_hit = self.cache.get(&cache_key, frame).cloned();
+            let cached_hit = self.cache.get(&cache_key, frame);
             let mut pool = match &cached_hit {
                 Some(cached) => GalleyPool::hit(&cached.galleys),
                 None => GalleyPool::miss(),
@@ -608,20 +664,15 @@ impl ConversationView {
             }
 
             if let Some(galleys) = pool.into_galleys() {
-                self.cache.insert(
-                    cache_key,
-                    CachedBlockLayout {
-                        galleys,
-                        last_used_frame: frame,
-                    },
-                    frame,
-                );
+                self.cache.insert(cache_key, CachedBlockLayout { galleys }, frame);
             }
 
             let measured_h = block_resp.response.rect.height();
             above_height_delta += self.virtual_list.record_measured_height(idx, measured_h, adj_min_y);
             rendered_bottom = slot.y_start + measured_h;
         }
+
+        self.cache.trim_to_budget(frame);
 
         let remaining = (total_height - rendered_bottom).max(0.0) + metrics.scroll_pad_bottom;
         if remaining > 0.0 {
