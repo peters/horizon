@@ -111,7 +111,7 @@ enforce role, capability, routing, rate, timeout, and home-confinement rules.
 ## 6. Pass criteria
 
 - Every command in Section 5 exits with status `0`.
-- Requirements `SYNC-88`, `SYNC-89`, and `SYNC-137` pass.
+- Requirements `SYNC-88`, `SYNC-89`, and `SYNC-138` pass.
 
 ## 7. Cleanup
 

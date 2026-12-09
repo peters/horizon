@@ -73,7 +73,7 @@ directory entry read from the home filesystem is untrusted input.
   request, `recent` contains at most `12` deduplicated canonical paths from the
   publisher's known workspace folders and open panel working folders, newest
   first, filtered to existing directories inside the canonical home folder.
-- **The away subscriber client re-validates untrusted replies and bounds in-flight state (`SYNC-137`).**
+- **The away subscriber client re-validates untrusted replies and bounds in-flight state (`SYNC-138`).**
   `SyncSubscriber::request_folder_list` and
   `SyncSubscriber::request_folder_list_with_wake`
   (`crates/horizon-core/src/sync/subscriber/folder_list.rs`) refuse invalid

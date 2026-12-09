@@ -311,7 +311,7 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   variant, replies with `PanelFileChunkAck` for 1-in-flight pacing, drops
   buffers when the handle drops or the socket disconnects, and writes zero file
   bytes to `SyncSubscriberCache`.
-- **Away folder list requests validate every untrusted reply, enforce limits, and never touch the local filesystem (`SYNC-137`).**
+- **Away folder list requests validate every untrusted reply, enforce limits, and never touch the local filesystem (`SYNC-138`).**
   `SyncSubscriber` declares `CAPABILITY_FOLDER_LIST_V1` in `Hello` and records
   it from `Welcome.capabilities` (`supports_folder_list`).
   `request_folder_list` and `request_folder_list_with_wake`
