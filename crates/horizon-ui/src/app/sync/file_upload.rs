@@ -13,6 +13,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::time::{Duration, Instant};
 
 use egui::Context;
+pub(in crate::app) use horizon_core::MAX_FILES_PER_DROP;
 use horizon_core::PanelId;
 use horizon_core::sync::{PanelFileUploadError, PanelFileUploadHandle, PanelUploadFile, SyncSubscriber};
 
@@ -20,10 +21,16 @@ use super::prompt::VIEW_AND_APPROVE_NOTICE;
 use super::{NOTICE_TTL, PanelKey};
 use crate::app::HorizonApp;
 use crate::app::file_drop::format_posix_path;
+use crate::pasted_path_check::PastedTextKind;
 
-/// The files of one drop. The hub permits 20 transfers in one minute for each device, and the folder of a home panel
-/// is full.
-pub(in crate::app) const MAX_FILES_PER_DROP: usize = 8;
+/// Original pasted text that triggered a mirror file upload, kept so the user
+/// can cancel the upload and type the local path text instead.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct OriginalPastedPath {
+    pub(in crate::app) text: String,
+    pub(in crate::app) kind: PastedTextKind,
+}
+
 const TICK: Duration = Duration::from_millis(100);
 const MAX_NAME_CHARS: usize = 48;
 /// The time that the card of a completed drop stays.
@@ -92,6 +99,10 @@ struct EndedDrop {
     rows: Vec<(FileRow, RowState)>,
     /// The cause as one sentence, for the sync notice when no window draws the card.
     cause: Option<String>,
+    /// Present only for failed drops that originated from pasted local path
+    /// text, so the card can offer "Type the original path". Always `None` once
+    /// the home paths have been typed.
+    original_paste: Option<OriginalPastedPath>,
     since: Instant,
     until: Instant,
     drawn: bool,
@@ -107,6 +118,8 @@ struct UploadJob {
     sending: Option<PanelFileUploadHandle>,
     /// The paths on the home of the files that the home saved, in the order of the drop.
     saved: Vec<String>,
+    /// Present only when this upload started from pasted local path text.
+    original_paste: Option<OriginalPastedPath>,
     since: Instant,
 }
 
@@ -121,11 +134,24 @@ enum Step {
 impl HorizonApp {
     /// Send dropped or pasted files to the home of a mirrored panel. Returns `false` when the panel is not a mirror,
     /// so that the caller uses the local paths. A mirrored panel never gets a local path.
+    #[cfg(test)]
     pub(in crate::app) fn maybe_start_mirror_file_upload(
         &mut self,
         panel_id: PanelId,
         dropped: &[egui::DroppedFileHandle],
         focus: bool,
+    ) -> bool {
+        self.maybe_start_mirror_file_upload_with_origin(panel_id, dropped, focus, None)
+    }
+
+    /// Variant of [`Self::maybe_start_mirror_file_upload`] that carries the
+    /// original pasted path text when the upload came from a text paste.
+    pub(in crate::app) fn maybe_start_mirror_file_upload_with_origin(
+        &mut self,
+        panel_id: PanelId,
+        dropped: &[egui::DroppedFileHandle],
+        focus: bool,
+        original_paste: Option<OriginalPastedPath>,
     ) -> bool {
         if !self.sync.is_mirror_panel(panel_id) {
             return false;
@@ -133,16 +159,41 @@ impl HorizonApp {
         if dropped.is_empty() {
             return true;
         }
-        if let Err(message) = self.start_mirror_file_upload(panel_id, dropped, focus) {
+        let fallback_paste = (!self.sync.is_mirror_input_blocked(panel_id))
+            .then(|| original_paste.clone())
+            .flatten();
+        if let Err(message) = self.start_mirror_file_upload(panel_id, dropped, focus, original_paste) {
             self.sync.file_uploads.ended = Some(EndedDrop::failed(
                 panel_id,
                 NOTHING_SENT,
                 message.to_owned(),
                 Vec::new(),
                 Some(message.to_owned()),
+                fallback_paste,
             ));
         }
         true
+    }
+
+    /// Cancels the active pasted-path upload (if `from_active_job`) or closes
+    /// the failed card, and types the original local path text into the panel.
+    pub(super) fn cancel_upload_and_type_original_path(&mut self, from_active_job: bool) {
+        let target = if from_active_job {
+            self.sync
+                .file_uploads
+                .jobs
+                .pop_front()
+                .and_then(|job| job.original_paste.map(|paste| (job.panel_id, paste)))
+        } else {
+            self.sync
+                .file_uploads
+                .ended
+                .take()
+                .and_then(|ended| ended.original_paste.map(|paste| (ended.panel_id, paste)))
+        };
+        if let Some((panel_id, original)) = target {
+            self.paste_text_with_kind(panel_id, original.kind, &original.text);
+        }
     }
 
     fn start_mirror_file_upload(
@@ -150,6 +201,7 @@ impl HorizonApp {
         panel_id: PanelId,
         dropped: &[egui::DroppedFileHandle],
         focus: bool,
+        original_paste: Option<OriginalPastedPath>,
     ) -> Result<(), &'static str> {
         if self.sync.is_mirror_input_blocked(panel_id) {
             return Err(VIEW_AND_APPROVE_NOTICE);
@@ -185,6 +237,7 @@ impl HorizonApp {
             files,
             sending: None,
             saved: Vec::new(),
+            original_paste,
             since: Instant::now(),
         });
         // The card of an earlier drop gives its place to this drop.
@@ -336,6 +389,7 @@ impl EndedDrop {
             text: PATHS_TYPED.into(),
             rows: Vec::new(),
             cause: None,
+            original_paste: None,
             since: now,
             until: now + DONE_TTL,
             drawn: false,
@@ -356,6 +410,9 @@ impl EndedDrop {
             cause.clone()
         };
         let title = if sent == 0 { NOTHING_SENT } else { SENDING_STOPPED };
+        let original_paste = (!matches!(error, PanelFileUploadError::RoleDenied))
+            .then_some(job.original_paste)
+            .flatten();
         let rows = job
             .rows
             .into_iter()
@@ -371,7 +428,7 @@ impl EndedDrop {
                 (file, state)
             })
             .collect();
-        Self::failed(job.panel_id, title, text, rows, Some(cause))
+        Self::failed(job.panel_id, title, text, rows, Some(cause), original_paste)
     }
 
     fn failed(
@@ -380,6 +437,7 @@ impl EndedDrop {
         text: String,
         rows: Vec<(FileRow, RowState)>,
         cause: Option<String>,
+        original_paste: Option<OriginalPastedPath>,
     ) -> Self {
         let now = Instant::now();
         Self {
@@ -390,6 +448,7 @@ impl EndedDrop {
             text,
             rows,
             cause,
+            original_paste,
             since: now,
             until: now + NOTICE_TTL,
             drawn: false,

@@ -541,11 +541,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     `remote_hosts/launch.rs`, config-backed
     preferences (the default workspace) in `remote_hosts/preferences.rs`, and
     host shortcuts saved as presets in `remote_hosts/shortcuts.rs`
-  - `sidebar`: sidebar rendering and deferred sidebar actions, with the cached
-    `Workspaces` | `Threads` view switch and grouped thread rows (including
-    worker-cached Git branch, `PR #<n>`, and live external Claude session facts
-    from `app/attention.rs` and `horizon_core::thread_list::external`) in
-    `sidebar/threads.rs` and `sidebar/threads/marks_ui.rs`, the pinned bottom
+  - `sidebar`: sidebar rendering and deferred sidebar actions, with the pinned bottom
     `MACHINES` footer (height reservation, 40 % cap, cached cost totals, fold
     header, and idle-machine rule) in `sidebar/machines_footer.rs`, the root
     toolbar in `sidebar/toolbar.rs` (its Menu in
@@ -569,7 +565,7 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
     workspace frames and applies the result), local catalog planning and fingerprinting in
     `sync/catalog.rs`, transient mirror workspace and panel reconciliation
     (including read-only `SyncPlaceholder` panels) in `sync/reconcile.rs`,
-    mirrored agent attention state, sidebar Threads entries, titlebar/border
+    mirrored agent attention state, titlebar/border
     attention overlays, the linked panel tool of the panel head, and the View & approve prompt bar and input-block
     notice in `sync/prompt.rs` (tested in `sync/prompt_tests.rs`),
     the away-side send of dropped or pasted files to a mirrored home panel in

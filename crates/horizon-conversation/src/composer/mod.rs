@@ -68,6 +68,10 @@ pub enum ComposerError {
     OverlayRequiresTerminal,
     #[error("terminal state changed before Enter was sent; check the terminal before retrying")]
     SubmitStateChanged,
+    #[error("the terminal input field is not empty; clear it in Terminal view before sending")]
+    TerminalInputNotEmpty,
+    #[error("clearing the stopped prompt from the terminal; send again in a moment")]
+    StopClearInProgress,
 }
 
 /// Exact parsed form of an active permission or approval prompt.
@@ -121,16 +125,25 @@ pub enum QuestionCardForm {
         option_count: usize,
         free_text_option: Option<usize>,
         tab_count: usize,
+        active_tab: Option<usize>,
+        has_cursor: bool,
     },
     /// Multi-select checkbox list with `option_count` numbered choices (`1..=option_count`).
     MultiSelect {
         option_count: usize,
         free_text_option: Option<usize>,
         tab_count: usize,
+        active_tab: Option<usize>,
+        has_cursor: bool,
     },
     /// Review-your-answers confirmation card (`Submit answers` / `Cancel`).
     /// Never has a free-text entry.
-    Review { option_count: usize, tab_count: usize },
+    Review {
+        option_count: usize,
+        tab_count: usize,
+        active_tab: Option<usize>,
+        has_cursor: bool,
+    },
     /// Unparsed fallback question card (no parsed options, no free-text entry).
     Fallback,
 }
@@ -147,22 +160,37 @@ impl QuestionCardForm {
                     return Self::Fallback;
                 }
                 if let Some(review) = &form.review {
+                    let tab_count = form.tabs.len().max(review.tabs.len());
+                    let has_cursor = form
+                        .cursor_number
+                        .is_some_and(|n| form.options.iter().any(|o| o.number == n));
                     return Self::Review {
                         option_count: form.options.len(),
-                        tab_count: form.tabs.len().max(review.tabs.len()),
+                        tab_count,
+                        active_tab: form.active_tab.filter(|&idx| idx == tab_count),
+                        has_cursor,
                     };
                 }
+                let tab_count = form.tabs.len();
+                let active_tab = form.active_tab.filter(|&idx| idx < tab_count);
                 if form.is_multi_select {
                     Self::MultiSelect {
                         option_count: form.options.len(),
                         free_text_option: form.other_option_number,
-                        tab_count: form.tabs.len(),
+                        tab_count,
+                        active_tab,
+                        has_cursor: form.cursor_number.is_some(),
                     }
                 } else {
+                    let has_cursor = form
+                        .cursor_number
+                        .is_some_and(|n| form.options.iter().any(|o| o.number == n));
                     Self::SingleSelect {
                         option_count: form.options.len(),
                         free_text_option: form.other_option_number,
-                        tab_count: form.tabs.len(),
+                        tab_count,
+                        active_tab,
+                        has_cursor,
                     }
                 }
             }
@@ -175,26 +203,36 @@ impl QuestionCardForm {
         if question.options.is_empty() {
             return Self::Fallback;
         }
+        let tab_count = question.tabs.len();
         if !question.review.is_empty() {
+            let has_cursor = question.options.iter().filter(|o| o.selected).count() == 1;
             return Self::Review {
                 option_count: question.options.len(),
-                tab_count: question.tabs.len(),
+                tab_count,
+                active_tab: question.active_tab.filter(|&idx| idx == tab_count),
+                has_cursor,
             };
         }
         let free_text_option = question
             .allow_free_text
             .then(|| question.options.len().saturating_add(1));
+        let active_tab = question.active_tab.filter(|&idx| idx < tab_count);
         if question.multi_select {
             Self::MultiSelect {
                 option_count: question.options.len(),
                 free_text_option,
-                tab_count: question.tabs.len(),
+                tab_count,
+                active_tab,
+                has_cursor: true,
             }
         } else {
+            let has_cursor = question.options.iter().filter(|o| o.selected).count() == 1;
             Self::SingleSelect {
                 option_count: question.options.len(),
                 free_text_option,
-                tab_count: question.tabs.len(),
+                tab_count,
+                active_tab,
+                has_cursor,
             }
         }
     }
@@ -554,6 +592,9 @@ pub enum ComposerAction {
     SubmitQuestion,
     /// Skip or cancel the current multi-select question card.
     SkipQuestion,
+    /// Switch to a zero-based tab on an active multi-question card using its
+    /// recorded Left/Right key path.
+    SwitchQuestionTab { tab: usize },
 }
 
 /// Key identifier accepted by [`resolve_key_action`].

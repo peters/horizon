@@ -345,6 +345,21 @@ impl SyncHomeService {
     }
 
     #[must_use]
+    pub fn take_repo_clone_workspace_requests(&self) -> Vec<super::SyncRepoCloneWorkspaceRequest> {
+        if self.stopped {
+            Vec::new()
+        } else {
+            self.publisher.take_repo_clone_workspace_requests()
+        }
+    }
+
+    pub fn complete_repo_clone_workspace(&self, request_id: u64, workspace_id: Option<&str>) {
+        if !self.stopped {
+            self.publisher.complete_repo_clone_workspace(request_id, workspace_id);
+        }
+    }
+
+    #[must_use]
     pub fn is_online(&self) -> bool {
         !self.stopped && self.publisher.is_online()
     }

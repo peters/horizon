@@ -12,6 +12,7 @@ pub mod composer_keys;
 mod extract;
 mod grid_copy;
 mod scroll_tracker;
+pub mod stop_recovery;
 mod worker;
 pub mod write_machine;
 
@@ -23,7 +24,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
-use horizon_conversation::{AgentKind, ConversationDocument, ModelInfo};
+use horizon_conversation::{AgentInputField, AgentKind, ConversationDocument, ModelInfo};
 use serde::{Deserialize, Serialize};
 
 use super::{Panel, PanelId, PanelKind};
@@ -162,11 +163,16 @@ impl Panel {
 pub use composer::{
     CardNoticeTone, CheckedWriteSequence, CheckedWriteStep, ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite,
     ComposerVisibleMessages, ComposerWriteOutcome, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite,
-    ExpectedPanelStates, PanelAgentState, RemoteTerminalInputKind, StepAdvanceOutcome, active_permission,
-    active_question, derive_agent_state, interrupt_bytes_for_agent, plan_composer_action,
+    ExpectedPanelStates, MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS, PanelAgentState, RemoteTerminalInputKind,
+    STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP, STOP_RESTORE_OBSERVE_WINDOW, StepAdvanceOutcome, StopPromptRecovery,
+    StopRecoveryStep, active_permission, active_question, check_input_field_for_composer_send, clear_bytes_for_lines,
+    clear_presses_for_lines, derive_agent_state, field_text_is_sent_prefix, field_text_matches_sent,
+    interrupt_bytes_for_agent, plan_composer_action, plan_composer_action_with_context,
     plan_composer_action_with_prompt, plan_composer_key_rule, plan_composer_messages, plan_forwarded_key,
-    plan_panel_submit, plan_permission_option_bytes, plan_question_option_bytes, plan_question_skip_bytes,
-    plan_question_submit_bytes, validate_delayed_submit_write, validate_remote_raw_bytes, validate_step,
+    plan_panel_submit, plan_panel_submit_with_input_field, plan_permission_option_bytes, plan_question_option_bytes,
+    plan_question_skip_bytes, plan_question_submit_bytes, plan_question_tab_switch_bytes, strip_bracketed_paste,
+    validate_delayed_submit_write, validate_remote_raw_bytes, validate_remote_raw_bytes_with_input_field,
+    validate_step,
 };
 pub use extract::{
     CONVERSATION_MAX_CELLS_PER_LINE, CONVERSATION_MAX_COMBINING_SCALARS, CONVERSATION_MAX_LINK_BYTES,
@@ -226,6 +232,7 @@ pub struct ConversationSource {
     scroll_tracker: ConversationScrollTracker,
     current_doc: Option<Arc<ConversationDocument>>,
     model_info: Option<ModelInfo>,
+    input_field: AgentInputField,
     last_submitted_generation: Option<u64>,
     pending_generation: Option<u64>,
     last_submitted_at: Option<Instant>,
@@ -265,6 +272,7 @@ impl ConversationSource {
             scroll_tracker: ConversationScrollTracker::default(),
             current_doc: None,
             model_info: None,
+            input_field: AgentInputField::Unavailable,
             last_submitted_generation: None,
             pending_generation: None,
             last_submitted_at: None,
@@ -344,6 +352,13 @@ impl ConversationSource {
         self.model_info.as_ref()
     }
 
+    /// Observed state of the agent's own terminal input field from the latest
+    /// reader pass.
+    #[must_use]
+    pub const fn input_field(&self) -> &AgentInputField {
+        &self.input_field
+    }
+
     /// Latest built conversation document when the panel is eligible to display
     /// conversation view (i.e. [`Self::fallback_reason`] is `None`).
     #[must_use]
@@ -395,6 +410,7 @@ impl ConversationSource {
                         let is_first = self.current_doc.is_none();
                         self.current_doc = Some(outcome.document);
                         self.model_info = outcome.model_info;
+                        self.input_field = outcome.input_field;
                         if is_first || outcome.changed {
                             applied_change = true;
                         }
@@ -511,6 +527,7 @@ impl ConversationSource {
         self.alternate_screen = false;
         self.scroll_tracker.reset();
         self.current_doc = None;
+        self.input_field = AgentInputField::Unavailable;
         self.last_submitted_generation = None;
         self.pending_generation = None;
         self.last_submitted_at = None;

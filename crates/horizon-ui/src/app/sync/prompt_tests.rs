@@ -4,7 +4,7 @@ use horizon_core::sync::{
     SyncAttention, SyncBoardSummary, SyncDeviceRole, SyncNodeSummary, SyncPanelKind, SyncPanelSummary,
     SyncPromptAction, SyncSubscriber, SyncSubscriberAuth, SyncSubscriberConfig, SyncWorkspaceSummary,
 };
-use horizon_core::{Attention, Panel, PanelContent, PanelId, PanelKind, Terminal, ThreadGroupKind, ThreadTarget};
+use horizon_core::{Attention, Panel, PanelContent, PanelId, PanelKind, Terminal};
 
 use super::VIEW_AND_APPROVE_NOTICE;
 use crate::app::HorizonApp;
@@ -50,21 +50,6 @@ fn summary_with_panels(panels: Vec<SyncPanelSummary>, rev: u64) -> SyncBoardSumm
     (sum.store_id, sum.board_rev, sum.nodes, sum.workspaces, sum.panels) =
         ("store-1".into(), rev, vec![node], vec![ws], panels);
     sum
-}
-
-fn group_panels(app: &HorizonApp, kind: ThreadGroupKind) -> Vec<PanelId> {
-    app.sidebar_chrome
-        .threads
-        .list()
-        .groups
-        .iter()
-        .filter(|g| g.kind == kind)
-        .flat_map(|g| g.rows.iter())
-        .filter_map(|r| match &r.target {
-            ThreadTarget::OpenPanel(p) => Some(p.panel_id),
-            _ => None,
-        })
-        .collect()
 }
 
 fn sample_mirrored_agent_panels() -> Vec<SyncPanelSummary> {
@@ -168,10 +153,10 @@ fn publisher_catalog_emits_attention_timestamp_and_active_prompt_for_needs_you_a
 }
 
 #[test]
-fn mirrored_agent_panels_populate_threads_view_and_sidebar_attention_badges() {
+fn mirrored_agent_panels_populate_workspaces_sidebar_and_attention_badges() {
     let ctx = egui::Context::default();
     let (tmp, mut app) = test_app();
-    app.sync.pub_sub.1 = Some(start_test_subscriber(&tmp, "sub-threads", SyncDeviceRole::Full));
+    app.sync.pub_sub.1 = Some(start_test_subscriber(&tmp, "sub-workspaces", SyncDeviceRole::Full));
 
     let mut panels = sample_mirrored_agent_panels();
     let sum = summary_with_panels(panels.clone(), 1);
@@ -200,6 +185,12 @@ fn mirrored_agent_panels_populate_threads_view_and_sidebar_attention_badges() {
     );
 
     let ws_id = app.board.panel(id_claude).expect("claude").workspace_id;
+    assert!(app.is_workspace_visible_in_board_mode(ws_id));
+    let ws_panels = &app.board.workspace(ws_id).expect("workspace").panels;
+    assert!(ws_panels.contains(&id_claude));
+    assert!(ws_panels.contains(&id_codex));
+    assert!(ws_panels.contains(&id_pi));
+
     let rows = app.read_sidebar_rows();
     let ws_row = rows.get(&ws_id).expect("workspace row");
     assert_eq!(ws_row.attention, Attention::NeedsYou);
@@ -217,13 +208,7 @@ fn mirrored_agent_panels_populate_threads_view_and_sidebar_attention_badges() {
             .any(|t| t.panel == id_pi && t.attention == Attention::Done)
     );
 
-    app.refresh_sidebar_threads_at(&ctx, 1_700_060_000);
-    assert_eq!(group_panels(&app, ThreadGroupKind::NeedsYou), vec![id_claude]);
-    assert_eq!(group_panels(&app, ThreadGroupKind::ReadyForReview), vec![id_pi]);
-    assert_eq!(group_panels(&app, ThreadGroupKind::Working), vec![id_codex]);
-    assert!(!group_panels(&app, ThreadGroupKind::Idle).contains(&id_shell));
-
-    // Transition Claude from NeedsYou -> Idle and confirm Threads regrouping updates.
+    // Transition Claude from NeedsYou -> Idle and confirm Workspaces sidebar badges update.
     panels[0].attention = SyncAttention::Idle as i32;
     panels[0].active_prompt_id.clear();
     panels[0].active_prompt_label.clear();
@@ -231,21 +216,32 @@ fn mirrored_agent_panels_populate_threads_view_and_sidebar_attention_badges() {
     let ver_before = app.sync.remote_attention_version();
     assert!(app.sync.reconcile(&app.template_config, &sum2, &mut app.board, &wake));
     assert!(app.sync.remote_attention_version() > ver_before);
-    app.refresh_sidebar_threads_at(&ctx, 1_700_065_000);
-    assert!(group_panels(&app, ThreadGroupKind::NeedsYou).is_empty());
-    assert_eq!(group_panels(&app, ThreadGroupKind::Idle), vec![id_claude]);
+    assert_eq!(
+        app.panel_attention_of(app.board.panel(id_claude).expect("claude")),
+        Attention::Idle
+    );
+    let rows_after = app.read_sidebar_rows();
+    let ws_row_after = rows_after.get(&ws_id).expect("workspace row");
+    assert_eq!(ws_row_after.attention, Attention::Done);
+    assert_eq!((ws_row_after.waiting.needs_you, ws_row_after.waiting.done), (0, 1));
 
-    // Switching to Local board mode hides remote mirror panels from Threads.
+    // Switching to Local board mode hides remote mirror workspaces and panels from the sidebar.
     app.sync.board_mode.mode = super::super::board_mode::BoardViewMode::Local;
-    app.refresh_sidebar_threads_at(&ctx, 1_700_070_000);
-    assert!(group_panels(&app, ThreadGroupKind::Working).is_empty());
-    assert!(group_panels(&app, ThreadGroupKind::Idle).is_empty());
+    app.refresh_workspace_order_at(&ctx, 1_700_070_000);
+    assert!(!app.is_workspace_visible_in_board_mode(ws_id));
+    assert!(
+        !app.sidebar_chrome
+            .order
+            .groups()
+            .iter()
+            .any(|bucket| bucket.workspaces.contains(&ws_id))
+    );
 }
 
 #[test]
-fn remote_mirror_blocked_cause_matches_only_known_publisher_labels_and_omits_unknown_cause_in_threads() {
+fn remote_mirror_blocked_cause_matches_only_known_publisher_labels() {
     use super::RemoteMirrorState;
-    use horizon_core::{SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION, ThreadFact};
+    use horizon_core::{SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION};
 
     let state_with_label = |label: &str| RemoteMirrorState {
         attention: Attention::NeedsYou,
@@ -262,79 +258,6 @@ fn remote_mirror_blocked_cause_matches_only_known_publisher_labels_and_omits_unk
     );
     assert_eq!(state_with_label(SYNC_PROMPT_LABEL_INPUT).blocked_cause(), None);
     assert_eq!(state_with_label("Custom untrusted prompt").blocked_cause(), None);
-
-    let ctx = egui::Context::default();
-    let (tmp, mut app) = test_app();
-    app.sync.pub_sub.1 = Some(start_test_subscriber(&tmp, "sub-cause", SyncDeviceRole::Full));
-
-    let mut p_perm = remote_panel(
-        "studio",
-        "ws-1",
-        "p-perm",
-        "Perm agent",
-        SyncPanelKind::Claude,
-        SyncAttention::NeedsYou,
-        1_700_000_001,
-    );
-    p_perm.active_prompt_id = "prompt:p-perm:1".into();
-    p_perm.active_prompt_label = SYNC_PROMPT_LABEL_PERMISSION.into();
-
-    let mut p_question = remote_panel(
-        "studio",
-        "ws-1",
-        "p-question",
-        "Question agent",
-        SyncPanelKind::Codex,
-        SyncAttention::NeedsYou,
-        1_700_000_002,
-    );
-    p_question.active_prompt_id = "prompt:p-question:2".into();
-    p_question.active_prompt_label = SYNC_PROMPT_LABEL_QUESTION.into();
-
-    let mut p_generic = remote_panel(
-        "studio",
-        "ws-1",
-        "p-generic",
-        "Generic agent",
-        SyncPanelKind::Pi,
-        SyncAttention::NeedsYou,
-        1_700_000_003,
-    );
-    p_generic.active_prompt_id = "prompt:p-generic:3".into();
-    p_generic.active_prompt_label = SYNC_PROMPT_LABEL_INPUT.into();
-
-    let sum = summary_with_panels(vec![p_perm, p_question, p_generic], 1);
-    let wake = app.output_wake.clone();
-    assert!(app.sync.reconcile(&app.template_config, &sum, &mut app.board, &wake));
-    app.sync_board_mode_after_reconcile(&ctx, "away", &sum);
-    app.refresh_sidebar_threads_at(&ctx, 1_700_060_000);
-
-    let id_of = |pid: &str| app.sync.panels.get(&("studio".into(), pid.into())).expect("mirror").0;
-    let fact_of = |panel_id: PanelId| {
-        app.sidebar_chrome
-            .threads
-            .list()
-            .groups
-            .iter()
-            .find(|g| g.kind == ThreadGroupKind::NeedsYou)
-            .expect("NeedsYou group")
-            .rows
-            .iter()
-            .find(|r| matches!(&r.target, ThreadTarget::OpenPanel(p) if p.panel_id == panel_id))
-            .expect("row")
-            .fact
-            .clone()
-    };
-
-    assert_eq!(
-        fact_of(id_of("p-perm")),
-        Some(ThreadFact::NeedsYouCause(BlockedCause::Permission))
-    );
-    assert_eq!(
-        fact_of(id_of("p-question")),
-        Some(ThreadFact::NeedsYouCause(BlockedCause::Question))
-    );
-    assert_eq!(fact_of(id_of("p-generic")), None);
 }
 
 #[test]
@@ -459,10 +382,13 @@ fn view_and_approve_mirror_blocks_terminal_input_with_notice_while_allowing_prom
         Some(VIEW_AND_APPROVE_NOTICE)
     );
     app.sync.notice = None;
-    app.deliver_primary_paste(&PrimarySelectionPaste {
-        panel_id: mir_id,
-        text: "middle paste".into(),
-    });
+    app.deliver_primary_paste(
+        &ctx,
+        &PrimarySelectionPaste {
+            panel_id: mir_id,
+            text: "middle paste".into(),
+        },
+    );
     assert_eq!(
         app.sync.notice.as_ref().map(|(msg, _)| msg.as_str()),
         Some(VIEW_AND_APPROVE_NOTICE)

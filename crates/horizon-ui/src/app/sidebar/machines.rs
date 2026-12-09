@@ -970,8 +970,7 @@ mod tests {
     }
 
     #[test]
-    fn pins_machines_footer_in_workspaces_and_threads_views_and_folds_to_header() {
-        use horizon_core::SidebarView;
+    fn pins_machines_footer_and_folds_to_header() {
         use horizon_core::machine_watch::{
             MachineWatchLink, MachineWatchSnapshot, MachineWatchState, WatchedAgent, WatchedAgentState, WatchedSession,
         };
@@ -1018,7 +1017,6 @@ mod tests {
 
         let ctx = egui::Context::default();
         // Workspaces view shows pinned footer even with 30 workspaces.
-        app.template_config.features.sidebar_view = SidebarView::Workspaces;
         let ws_texts = rendered_texts(&ctx, &mut app);
         assert!(ws_texts.iter().any(|t| t == "MACHINES"), "{ws_texts:?}");
         assert!(ws_texts.iter().any(|t| t == "\u{00b7} 3"), "{ws_texts:?}");
@@ -1030,13 +1028,6 @@ mod tests {
         );
         assert!(ws_texts.iter().any(|t| t == "gpu-box"), "{ws_texts:?}");
         assert!(ws_texts.iter().any(|t| t == "Idle 3 h"), "{ws_texts:?}");
-
-        // Threads view also shows the pinned Machines footer.
-        app.template_config.features.sidebar_view = SidebarView::Threads;
-        let threads_texts = rendered_texts(&ctx, &mut app);
-        assert!(threads_texts.iter().any(|t| t == "MACHINES"), "{threads_texts:?}");
-        assert!(threads_texts.iter().any(|t| t == "\u{00b7} 3"), "{threads_texts:?}");
-        assert!(threads_texts.iter().any(|t| t == "gpu-box"), "{threads_texts:?}");
 
         // Folding hides machine rows while keeping the header and cost summary.
         app.sidebar_chrome.folds.toggle_machines();

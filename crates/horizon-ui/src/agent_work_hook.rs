@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use horizon_core::PanelKind;
 use horizon_core::agent_work::{
     HookInput, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_RESTORED_SESSION_ENV, WORK_ROOT_ENV, WorkStore,
+    codex_permission_reviewed_by_agent,
 };
 use horizon_core::restart_drain::{NoticeStore, RESTART_CONTEXT};
 
@@ -241,7 +242,7 @@ impl HookContext {
             }
             return Ok(Applied::Agy(call));
         }
-        let input: HookInput = if self.kind == PanelKind::Codex {
+        let mut input: HookInput = if self.kind == PanelKind::Codex {
             let mut value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
             if !codex_input(&mut value) {
                 return Ok(Applied::Subagent);
@@ -250,6 +251,12 @@ impl HookContext {
         } else {
             serde_json::from_slice(&bytes).map_err(|_| invalid())?
         };
+        if self.kind == PanelKind::Codex
+            && input.event.hook_event_name == "PermissionRequest"
+            && codex_permission_reviewed_by_agent(&input.transcript_path)
+        {
+            input.event.reviewed_by_agent = true;
+        }
         self.store
             .apply_hook(&self.panel, self.kind, &self.owner, &input, now)?;
         Ok(Applied::Lifecycle(input))
@@ -1019,5 +1026,135 @@ mod tests {
             None,
             "one time per launch"
         );
+    }
+
+    #[test]
+    fn codex_permission_request_skips_block_under_auto_review_and_blocks_for_user() {
+        use horizon_core::agent_work::{BlockedCause, TurnState};
+
+        let temp = tempfile::tempdir().expect("fixture");
+        let rollout = temp.path().join("rollout.jsonl");
+        let context = HookContext {
+            root: temp.path().to_path_buf(),
+            store: WorkStore::new(temp.path()),
+            panel: "panel".into(),
+            owner: "owner".into(),
+            kind: PanelKind::Codex,
+            restored_session: None,
+        };
+        context
+            .store
+            .register_owner("panel", PanelKind::Codex, "owner", None, temp.path())
+            .expect("register");
+
+        let send = |name: &str, path: &std::path::Path, extra: serde_json::Value, at: i64| {
+            let mut payload = serde_json::json!({
+                "session_id": "019a-thread",
+                "hook_event_name": name,
+                "cwd": temp.path(),
+                "transcript_path": path,
+                "model": "gpt-5",
+                "permission_mode": "default",
+            });
+            if let (Some(map), Some(extra)) = (payload.as_object_mut(), extra.as_object()) {
+                map.extend(extra.clone());
+            }
+            context
+                .process(serde_json::to_vec(&payload).expect("json").as_slice(), at)
+                .expect("hook succeeds");
+            context.store.read_report("panel").expect("read").expect("record")
+        };
+        let perm = |turn: &str| {
+            serde_json::json!({
+                "turn_id": turn,
+                "tool_name": "Bash",
+                "tool_input": {"command": "git push"},
+            })
+        };
+
+        std::fs::write(
+            &rollout,
+            "{\"type\":\"turn_context\",\"payload\":{\"approvals_reviewer\":\"auto_review\"}}\n",
+        )
+        .expect("rollout");
+        send("SessionStart", &rollout, serde_json::json!({"source": "startup"}), 10);
+        send("UserPromptSubmit", &rollout, serde_json::json!({"turn_id": "t1"}), 20);
+
+        // auto_review and legacy guardian_subagent keep the turn Working.
+        for (rollout_body, at) in [
+            (
+                "{\"type\":\"turn_context\",\"payload\":{\"approvals_reviewer\":\"auto_review\"}}\n",
+                30,
+            ),
+            (
+                "{\"type\":\"turn_context\",\"payload\":{\"approvals_reviewer\":\"guardian_subagent\"}}\n",
+                40,
+            ),
+        ] {
+            std::fs::write(&rollout, rollout_body).expect("rollout");
+            let rec = send("PermissionRequest", &rollout, perm("t1"), at);
+            assert_eq!(rec.ledger.state, TurnState::Working);
+            assert_eq!(rec.ledger.blocked_cause(), None);
+        }
+
+        // Switching newest turn_context to "user" blocks as usual.
+        std::fs::write(
+            &rollout,
+            concat!(
+                "{\"type\":\"turn_context\",\"payload\":{\"approvals_reviewer\":\"auto_review\"}}\n",
+                "{\"type\":\"turn_context\",\"payload\":{\"approvals_reviewer\":\"user\"}}\n",
+            ),
+        )
+        .expect("rollout");
+        let rec = send("PermissionRequest", &rollout, perm("t1"), 50);
+        assert_eq!(rec.ledger.state, TurnState::Blocked);
+        assert_eq!(rec.ledger.blocked_cause(), Some(BlockedCause::Permission));
+
+        // Missing rollout file conservatively blocks on a new turn.
+        let missing = temp.path().join("missing-rollout.jsonl");
+        send("UserPromptSubmit", &missing, serde_json::json!({"turn_id": "t2"}), 60);
+        let rec = send("PermissionRequest", &missing, perm("t2"), 70);
+        assert_eq!(rec.ledger.state, TurnState::Blocked);
+        assert_eq!(rec.ledger.blocked_cause(), Some(BlockedCause::Permission));
+    }
+
+    #[test]
+    fn claude_permission_request_still_blocks_even_if_transcript_has_turn_context() {
+        use horizon_core::agent_work::{BlockedCause, TurnState};
+
+        let temp = tempfile::tempdir().expect("fixture");
+        let transcript = temp.path().join("claude.jsonl");
+        std::fs::write(
+            &transcript,
+            "{\"type\":\"turn_context\",\"payload\":{\"approvals_reviewer\":\"auto_review\"}}\n",
+        )
+        .expect("transcript");
+        let context = HookContext {
+            root: temp.path().to_path_buf(),
+            store: WorkStore::new(temp.path()),
+            panel: "panel".into(),
+            owner: "owner".into(),
+            kind: PanelKind::Claude,
+            restored_session: None,
+        };
+        context
+            .store
+            .register_owner("panel", PanelKind::Claude, "owner", Some("s1"), temp.path())
+            .expect("register");
+        for (name, at) in [("UserPromptSubmit", 10), ("PermissionRequest", 20)] {
+            let payload = serde_json::to_vec(&serde_json::json!({
+                "session_id": "s1",
+                "prompt_id": "p1",
+                "hook_event_name": name,
+                "tool_name": "Bash",
+                "cwd": temp.path(),
+                "transcript_path": transcript,
+            }))
+            .expect("json");
+            context.process(payload.as_slice(), at).expect("hook succeeds");
+        }
+        let rec = context.store.read_report("panel").expect("read").expect("record");
+        assert_eq!(rec.ledger.state, TurnState::Blocked);
+        assert_eq!(rec.ledger.blocked_cause(), Some(BlockedCause::Permission));
     }
 }

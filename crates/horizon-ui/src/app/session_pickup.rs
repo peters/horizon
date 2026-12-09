@@ -84,7 +84,7 @@ pub(in crate::app) struct SessionPickup {
     version: u64,
     /// The read that a worker runs, so no frame reads a session store.
     pending: Option<Receiver<PickupAnswer>>,
-    /// Whether the first start page or Threads view already asked for its initial store read.
+    /// Whether the first start page or the activity-ordered sidebar already asked for its initial store read.
     asked: bool,
     /// Another read was requested while `pending` was still running.
     refresh_queued: bool,
@@ -114,11 +114,6 @@ impl SessionPickup {
         self.window_open
     }
 
-    /// Whether an initial background store read has already been requested.
-    pub(in crate::app) fn already_asked(&self) -> bool {
-        self.asked
-    }
-
     /// Whether a background store read is currently in flight.
     #[cfg(test)]
     pub(in crate::app) fn is_pending(&self) -> bool {
@@ -138,16 +133,6 @@ impl SessionPickup {
     /// Worker-resolved canonical identities for workspace folders.
     pub(in crate::app) fn resolved_workspaces(&self) -> &HashMap<WorkspaceId, (PathBuf, PathBuf)> {
         &self.resolved_workspaces
-    }
-
-    /// Current non-modal failure notice from the last session-open attempt, if any.
-    pub(in crate::app) fn notice(&self) -> Option<&str> {
-        self.notice.as_deref()
-    }
-
-    /// Clears any non-modal session-open notice.
-    pub(in crate::app) fn clear_notice(&mut self) {
-        self.notice = None;
     }
 
     /// The rows of the first start page: the newest session of each of at most
@@ -283,10 +268,8 @@ impl HorizonApp {
     /// starts a queued follow-up read when the board changed mid-scan.
     pub(in crate::app) fn poll_session_pickup(&mut self, ctx: &Context) -> bool {
         let sidebar_needs_pickup = self.sidebar_visible
-            && (self.template_config.features.sidebar_view == horizon_core::SidebarView::Threads
-                || (self.template_config.features.sidebar_view == horizon_core::SidebarView::Workspaces
-                    && self.template_config.features.sidebar_workspace_order
-                        == horizon_core::SidebarWorkspaceOrder::ByLastActivity));
+            && self.template_config.features.sidebar_workspace_order
+                == horizon_core::SidebarWorkspaceOrder::ByLastActivity;
         if !self.session_pickup.asked && (self.welcome_page_visible() || sidebar_needs_pickup) {
             self.session_pickup.asked = true;
             let _ = self.request_session_pickup(ctx);
@@ -475,7 +458,7 @@ impl HorizonApp {
     }
 
     /// Handles a pickup press made on the first start page, surfacing any
-    /// non-modal notice in the quiet notice pill/sidebar.
+    /// non-modal notice in the quiet notice pill.
     pub(in crate::app) fn apply_welcome_pickup_press(&mut self, ctx: &Context, press: &PickupPress) {
         self.apply_pickup_press(ctx, press);
         if !self.session_pickup.window_open

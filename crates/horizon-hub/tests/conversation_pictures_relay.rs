@@ -5,13 +5,13 @@ use std::time::{Duration, Instant};
 use horizon_hub::{HubConfig, HubHandle, build_bearer_ws_request, start_hub, unix_now_ms};
 use horizon_sync_protocol::{
     CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_PICTURES_V1, CAPABILITY_CONVERSATION_V1,
-    CONVERSATION_PICTURE_CHUNK_BYTES, CONVERSATION_PICTURE_MAX_IN_FLIGHT_PER_DEVICE,
+    CAPABILITY_REPO_CLONE_V1, CONVERSATION_PICTURE_CHUNK_BYTES, CONVERSATION_PICTURE_MAX_IN_FLIGHT_PER_DEVICE,
     CONVERSATION_PICTURE_MAX_REQUESTS_PER_WINDOW, ConversationFallbackReason, ConversationFull,
     ConversationPictureCancel, ConversationPictureChunk, ConversationPictureFormat, ConversationPictureOutcome,
     ConversationPictureRequest, ConversationSubscribe, ConversationUnsubscribe, DeviceRole, EnvelopePayload, Hello,
-    NodePublish, PROTOCOL_VERSION, PanelKind, PanelSummary, Ping, SyncEnvelope, Welcome, WorkspaceSummary,
-    conversation_picture_error_chunk, decode_and_sanitize_envelope, encode_envelope,
-    has_conversation_pictures_capabilities,
+    NodePublish, PROTOCOL_VERSION, PanelKind, PanelSummary, Ping, RepoSearchReply, RepoSearchRequest, RepoSearchRow,
+    RepoSearchStatus, SyncEnvelope, Welcome, WorkspaceSummary, conversation_picture_error_chunk,
+    decode_and_sanitize_envelope, encode_envelope, has_conversation_pictures_capabilities,
 };
 use tempfile::tempdir;
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
@@ -61,6 +61,9 @@ fn wait_for<T>(ws: &mut ClientWs, mut pred: impl FnMut(EnvelopePayload) -> Optio
                     return found;
                 }
             }
+            Ok(Message::Ping(_)) => {
+                let _ = ws.flush();
+            }
             Ok(_) => {}
             Err(tungstenite::Error::Io(ref e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
             Err(e) => panic!("unexpected ws error: {e}"),
@@ -103,7 +106,15 @@ fn connect_peer(
     (ws, welcome)
 }
 
-fn publish_panels(node_ws: &mut ClientWs, node_id: &str, catalog_rev: u64, panel_ids: &[&str]) {
+fn ping_pong_barrier(ws: &mut ClientWs, seq: u64) {
+    send_env(ws, EnvelopePayload::Ping(Ping { seq, sent_at_ms: 0 }));
+    wait_for(ws, |p| match p {
+        EnvelopePayload::Pong(pong) if pong.seq == seq => Some(()),
+        _ => None,
+    });
+}
+
+fn send_node_publish(node_ws: &mut ClientWs, node_id: &str, catalog_rev: u64, panel_ids: &[&str]) {
     send_env(
         node_ws,
         EnvelopePayload::NodePublish(NodePublish {
@@ -136,6 +147,20 @@ fn publish_panels(node_ws: &mut ClientWs, node_id: &str, catalog_rev: u64, panel
             pending_restart: None,
         }),
     );
+}
+
+fn publish_panels(node_ws: &mut ClientWs, node_id: &str, catalog_rev: u64, panel_ids: &[&str]) {
+    send_node_publish(node_ws, node_id, catalog_rev, panel_ids);
+    let _ = wait_for(node_ws, |p| match p {
+        EnvelopePayload::BoardSummary(b)
+            if panel_ids
+                .iter()
+                .all(|pid| b.panels.iter().any(|p| p.node_id == node_id && p.panel_id == *pid)) =>
+        {
+            Some(b)
+        }
+        _ => None,
+    });
 }
 
 fn publish_panel(node_ws: &mut ClientWs, node_id: &str, panel_id: &str) {
@@ -361,7 +386,7 @@ fn hub_enforces_conversation_picture_limits_direction_capabilities_and_cancel() 
 
     // 2. Capable home: enforce in-flight limit (4) and cancel forwarding.
     let (mut node_ws, _) = connect_peer(addr, &node_tok, "home-dev", "node-1", DeviceRole::Full, pic_caps());
-    publish_panel(&mut node_ws, "node-1", "panel-1");
+    send_node_publish(&mut node_ws, "node-1", 1, &["panel-1"]);
     let _ = wait_for(&mut node_ws, |p| match p {
         EnvelopePayload::ConversationSubscribe(s) => Some(s),
         _ => None,
@@ -455,6 +480,9 @@ fn hub_picture_chunks_and_errors_survive_full_away_control_queue() {
             5,
         ),
     );
+
+    // Ensure the hub has ingested both picture chunks before unpausing away outbound.
+    ping_pong_barrier(&mut node_ws, 1);
 
     // Resume away outbound and verify zero drops: both chunks in order plus NotAllowed for 101.
     assert_eq!(hub.set_device_outbound_paused("away-dev", false), 1);
@@ -601,7 +629,7 @@ fn hub_panel_close_cancels_in_flight_picture_frees_slot_and_sends_not_found() {
     }
 
     // Home closes panel-1 by publishing a catalog with only panel-2.
-    publish_panels(&mut node_ws, "node-1", 2, &["panel-2"]);
+    send_node_publish(&mut node_ws, "node-1", 2, &["panel-2"]);
 
     // Home must receive ConversationPictureCancel for all 4 relays of panel-1.
     let mut cancelled_ids = Vec::new();
@@ -781,7 +809,7 @@ fn hub_home_disconnect_ends_in_flight_picture_with_not_found_and_frees_slot() {
 
     // Home reconnects; away's slot was freed and a new request succeeds.
     let (mut node_ws2, _) = connect_peer(addr, &node_tok, "home-dev", "node-1", DeviceRole::Full, pic_caps());
-    publish_panel(&mut node_ws2, "node-1", "panel-1");
+    send_node_publish(&mut node_ws2, "node-1", 1, &["panel-1"]);
     let _ = wait_for(&mut node_ws2, |p| match p {
         EnvelopePayload::ConversationSubscribe(s) => Some(s),
         _ => None,
@@ -1026,4 +1054,115 @@ fn hub_enforces_conversation_picture_request_rate_limit() {
     });
     assert_eq!(busy.outcome, ConversationPictureOutcome::Busy as i32);
     assert!(busy.last);
+}
+
+fn recv_both_requests(node_ws: &mut ClientWs) -> (ConversationPictureRequest, RepoSearchRequest) {
+    let (mut fwd_pic, mut fwd_search) = (None, None);
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline && (fwd_pic.is_none() || fwd_search.is_none()) {
+        match wait_for(node_ws, |p| match p {
+            EnvelopePayload::ConversationPictureRequest(_) | EnvelopePayload::RepoSearchRequest(_) => Some(p),
+            _ => None,
+        }) {
+            EnvelopePayload::ConversationPictureRequest(req) => fwd_pic = Some(req),
+            EnvelopePayload::RepoSearchRequest(req) => fwd_search = Some(req),
+            _ => {}
+        }
+    }
+    (
+        fwd_pic.expect("home must receive picture request"),
+        fwd_search.expect("home must receive repo search request"),
+    )
+}
+
+#[test]
+fn hub_negotiates_and_routes_conversation_pictures_and_repo_clone_together() {
+    let dir = tempdir().expect("dir");
+    let mut cfg = HubConfig::loopback_default(dir.path().join("hub.sqlite"));
+    cfg.bind = SocketAddr::from(([127, 0, 0, 1], 0));
+    let hub = start_hub(&cfg).expect("start hub");
+    let addr = hub.local_addr();
+
+    let node_tok = issue_tok(&hub, "home-dev", "Home", DeviceRole::Full, "node-1");
+    let away_tok = issue_tok(&hub, "away-dev", "Away", DeviceRole::Full, "");
+    let mut both_caps = pic_caps();
+    both_caps.push(CAPABILITY_REPO_CLONE_V1.into());
+
+    let (mut node_ws, node_w) = connect_peer(
+        addr,
+        &node_tok,
+        "home-dev",
+        "node-1",
+        DeviceRole::Full,
+        both_caps.clone(),
+    );
+    assert!(has_conversation_pictures_capabilities(&node_w.capabilities));
+    assert!(node_w.capabilities.iter().any(|c| c == CAPABILITY_REPO_CLONE_V1));
+    publish_panel(&mut node_ws, "node-1", "panel-1");
+
+    let (mut away_ws, away_w) = connect_peer(addr, &away_tok, "away-dev", "", DeviceRole::Full, both_caps);
+    assert!(has_conversation_pictures_capabilities(&away_w.capabilities));
+    assert!(away_w.capabilities.iter().any(|c| c == CAPABILITY_REPO_CLONE_V1));
+    let _ = subscribe_panel(&mut away_ws, &mut node_ws, "panel-1");
+
+    send_env(&mut away_ws, pic_req(701));
+    send_env(
+        &mut away_ws,
+        EnvelopePayload::RepoSearchRequest(RepoSearchRequest {
+            node_id: "node-1".into(),
+            request_id: 702,
+            query: "tide-pool".into(),
+        }),
+    );
+    let (fwd_pic, fwd_search) = recv_both_requests(&mut node_ws);
+    assert_eq!(fwd_search.query, "tide-pool");
+
+    send_env(
+        &mut node_ws,
+        ok_chunk_for(
+            "panel-1",
+            fwd_pic.request_id,
+            fwd_pic.subscriber_id,
+            0,
+            true,
+            vec![10, 20, 30],
+            3,
+        ),
+    );
+    send_env(
+        &mut node_ws,
+        EnvelopePayload::RepoSearchReply(RepoSearchReply {
+            node_id: "node-1".into(),
+            request_id: fwd_search.request_id,
+            status: RepoSearchStatus::Ok as i32,
+            rows: vec![RepoSearchRow {
+                name_with_owner: "demo/tide-pool".into(),
+                description: "Tide pool demo project".into(),
+                is_private: false,
+                is_fork: false,
+                local_path: String::new(),
+            }],
+            truncated: false,
+        }),
+    );
+
+    let (mut got_pic, mut got_search) = (None, None);
+    let deadline = Instant::now() + TIMEOUT;
+    while Instant::now() < deadline && (got_pic.is_none() || got_search.is_none()) {
+        match wait_for(&mut away_ws, |p| match p {
+            EnvelopePayload::ConversationPictureChunk(_) | EnvelopePayload::RepoSearchReply(_) => Some(p),
+            _ => None,
+        }) {
+            EnvelopePayload::ConversationPictureChunk(c) if c.request_id == 701 => got_pic = Some(c),
+            EnvelopePayload::RepoSearchReply(r) if r.request_id == 702 => got_search = Some(r),
+            _ => {}
+        }
+    }
+    let got_pic = got_pic.expect("away must receive picture chunk");
+    assert_eq!(got_pic.outcome, ConversationPictureOutcome::Ok as i32);
+    assert_eq!(got_pic.data, vec![10, 20, 30]);
+    assert!(got_pic.last);
+    let got_search = got_search.expect("away must receive repo search reply");
+    assert_eq!(got_search.status, RepoSearchStatus::Ok as i32);
+    assert_eq!(got_search.rows[0].name_with_owner, "demo/tide-pool");
 }

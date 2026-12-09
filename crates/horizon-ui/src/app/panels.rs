@@ -558,6 +558,10 @@ impl HorizonApp {
                         let input_blocked = self.sync.is_mirror_input_blocked(panel_id);
                         let predictive_echo = self.mirror_predictive_echo_frame(panel_id, input_blocked);
                         let mut input_blocked_triggered = false;
+                        let route_pasted_paths = self.panel_routes_pasted_local_paths(panel_id);
+                        let mut pasted_path_out = crate::terminal_widget::PastedPathOut::default();
+                        let buffered_keyboard_events =
+                            self.take_panel_keyboard_events(panel_id, snapshot.is_focused, interactive);
                         let conversation_enabled = self.template_config.features.conversation_view;
                         let conversation_repaint =
                             conversation_enabled.then(|| self.ensure_conversation_repaint_hook(ui.ctx()));
@@ -618,7 +622,9 @@ impl HorizonApp {
                                 interactive,
                                 PanelBodyContext {
                                     pointer_blocked: pointer_in_drawer,
-                                    keyboard_events: &self.terminal_keyboard_events,
+                                    keyboard_events: buffered_keyboard_events
+                                        .as_deref()
+                                        .unwrap_or(&self.terminal_keyboard_events),
                                     browser_events,
                                     local_ssh_reconnect_enabled,
                                     primary_selection: &self.primary_selection,
@@ -638,6 +644,7 @@ impl HorizonApp {
                                     input_blocked,
                                     input_blocked_triggered: &mut input_blocked_triggered,
                                     predictive_echo,
+                                    pasted_path_out: route_pasted_paths.then_some(&mut pasted_path_out),
                                     conversation,
                                 },
                             ) {
@@ -647,6 +654,7 @@ impl HorizonApp {
                         if let Some(pending) = pending_composer_actions {
                             self.execute_composer_actions(ui.ctx(), panel_id, pending.actions, pending.agent_state);
                         }
+                        self.finish_terminal_pasted_path_out(ui.ctx(), panel_id, pasted_path_out);
                         if input_blocked_triggered {
                             self.sync.show_view_and_approve_notice();
                         }

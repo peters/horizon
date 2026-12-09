@@ -940,6 +940,7 @@ mod tests {
                 request_seq,
                 document: doc,
                 model_info: None,
+                input_field: horizon_conversation::AgentInputField::default(),
                 changed: true,
             })
             .expect("send worker outcome");

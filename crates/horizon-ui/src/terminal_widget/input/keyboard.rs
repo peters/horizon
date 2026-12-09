@@ -4,8 +4,8 @@ use alacritty_terminal::term::TermMode;
 use egui::Key;
 use horizon_core::{Panel, PanelKind, ShortcutBinding, ShortcutKey, ShortcutModifiers, SshConnectionStatus};
 
-use super::super::TerminalKeyboardContext;
 use super::super::ime::{prepare_terminal_keyboard_events, store_terminal_ime_enabled, terminal_ime_enabled};
+use super::super::{PendingTerminalPathPaste, TerminalKeyboardContext};
 use crate::app::shortcuts::shortcut_event_matches;
 use crate::input::{self, TerminalInputEvent};
 use crate::primary_selection::PrimarySelection;
@@ -42,8 +42,13 @@ pub(crate) fn handle_terminal_keyboard_input(
         keyboard,
     };
 
-    for event in &events {
-        dispatch.handle_event(event);
+    for (idx, event) in events.iter().enumerate() {
+        if dispatch.handle_event(event) {
+            if let Some(out) = dispatch.keyboard.pasted_path_out.as_deref_mut() {
+                out.deferred_events.extend(events[idx + 1..].iter().cloned());
+            }
+            break;
+        }
     }
 
     let emission = dispatch.forwarder.finish();
@@ -76,7 +81,10 @@ struct KeyboardDispatch<'a, 'b> {
 }
 
 impl KeyboardDispatch<'_, '_> {
-    fn handle_event(&mut self, event: &TerminalInputEvent) {
+    /// Processes one event. Returns `true` when a pasted-path candidate was
+    /// captured for off-UI-thread validation and remaining events in this frame
+    /// must be deferred to preserve input order.
+    fn handle_event(&mut self, event: &TerminalInputEvent) -> bool {
         match &event.event {
             // A non-empty preedit marks an active composition; an empty
             // preedit means the IME was dismissed.
@@ -94,18 +102,7 @@ impl KeyboardDispatch<'_, '_> {
                 self.record_predicted_text(text, &emission.bytes);
                 self.write_or_block(&emission.bytes);
             }
-            egui::Event::Paste(text) => {
-                if self.keyboard.input_blocked {
-                    if !text.is_empty() {
-                        *self.keyboard.input_blocked_triggered = true;
-                    }
-                } else {
-                    self.terminal.clear_selection();
-                    self.terminal.reset_mirror_predictor();
-                    let bytes = input::paste_bytes(text, self.mode, true);
-                    self.terminal.write_input(&bytes);
-                }
-            }
+            egui::Event::Paste(text) => return self.handle_paste(text),
             // A terminal takes text, so a clipboard image becomes a private PNG
             // file and its path is pasted when the worker has written it.
             egui::Event::PasteImage(image) => {
@@ -183,6 +180,31 @@ impl KeyboardDispatch<'_, '_> {
                 }
             }
         }
+        false
+    }
+
+    fn handle_paste(&mut self, text: &str) -> bool {
+        if self.keyboard.input_blocked {
+            if !text.is_empty() {
+                *self.keyboard.input_blocked_triggered = true;
+            }
+            return false;
+        }
+        if let Some(out) = self.keyboard.pasted_path_out.as_deref_mut()
+            && let Some(candidates) = horizon_core::parse_pasted_paths(text)
+        {
+            self.terminal.reset_mirror_predictor();
+            out.pasted = Some(PendingTerminalPathPaste {
+                text: text.to_owned(),
+                candidates,
+            });
+            return true;
+        }
+        self.terminal.clear_selection();
+        self.terminal.reset_mirror_predictor();
+        let bytes = input::paste_bytes(text, self.mode, true);
+        self.terminal.write_input(&bytes);
+        false
     }
 
     fn record_predicted_text(&mut self, text: &str, bytes: &[u8]) {
@@ -1112,6 +1134,7 @@ mod tests {
                     input_blocked: true,
                     input_blocked_triggered: &mut blocked_triggered,
                     predictive_echo_now: None,
+                    pasted_path_out: None,
                 };
                 handle_terminal_keyboard_input(ui, egui::Id::unique("blocked-mirror"), &mut panel, &mut keyboard);
             })
@@ -1128,6 +1151,71 @@ mod tests {
         assert!(
             panel.terminal().expect("mirror terminal").scrollback() > 0,
             "Shift+PageUp scrollback must still work when terminal input is blocked"
+        );
+    }
+
+    #[test]
+    fn remote_event_paste_captures_path_candidate_and_defers_trailing_keys() {
+        use std::sync::{Arc, Mutex};
+
+        use super::{Panel, PanelKind, PrimarySelection, TerminalKeyboardContext, handle_terminal_keyboard_input};
+        use crate::clipboard_image::ClipboardImages;
+        use crate::terminal_widget::PastedPathOut;
+        use crate::test_egui::DiscardTextures as _;
+        use horizon_core::{PanelContent, PanelId, Terminal, WorkspaceId};
+
+        let sent = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let sent_sink = Arc::clone(&sent);
+        let (term, handle) = Terminal::spawn_synced_mirror(24, 80, 100);
+        handle.set_input_sink(Some(Arc::new(move |bytes: &[u8]| {
+            sent_sink.lock().expect("sent lock").push(bytes.to_vec());
+        })));
+        let mut panel = Panel::from_content(
+            PanelId(2),
+            WorkspaceId(1),
+            PanelKind::Shell,
+            PanelContent::Terminal(term),
+        );
+
+        let ctx = egui::Context::default();
+        let primary_selection = PrimarySelection::default();
+        let clipboard_images = ClipboardImages::new();
+        let events = [
+            TerminalInputEvent {
+                event: Event::Paste("/tmp/shot.png".to_owned()),
+                key_without_modifiers_text: None,
+                observed_key: None,
+            },
+            key_event(Key::Enter, Some(Key::Enter), None, true, false, Modifiers::NONE),
+        ];
+
+        let mut out = PastedPathOut::default();
+        let _ = ctx
+            .run_ui(egui::RawInput::default(), |ui| {
+                let mut reconnect_requested = false;
+                let mut blocked_triggered = false;
+                let mut keyboard = TerminalKeyboardContext {
+                    keyboard_events: &events,
+                    primary_selection: &primary_selection,
+                    clipboard_images: &clipboard_images,
+                    local_ssh_reconnect_enabled: false,
+                    reconnect_requested: &mut reconnect_requested,
+                    input_blocked: false,
+                    input_blocked_triggered: &mut blocked_triggered,
+                    predictive_echo_now: None,
+                    pasted_path_out: Some(&mut out),
+                };
+                handle_terminal_keyboard_input(ui, egui::Id::unique("remote-paste"), &mut panel, &mut keyboard);
+            })
+            .discard_textures();
+
+        let captured = out.pasted.expect("candidate captured");
+        assert_eq!(captured.text, "/tmp/shot.png");
+        assert_eq!(captured.candidates.len(), 1);
+        assert_eq!(out.deferred_events.len(), 1, "trailing Enter must be deferred");
+        assert!(
+            sent.lock().expect("sent lock").is_empty(),
+            "neither the path nor trailing Enter may reach the PTY before the file check"
         );
     }
 }

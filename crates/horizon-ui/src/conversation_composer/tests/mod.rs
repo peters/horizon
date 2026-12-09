@@ -159,6 +159,7 @@ fn sample_question() -> Question {
         ],
         multi_select: false,
         tabs: Vec::new(),
+        active_tab: None,
         review: Vec::new(),
         allow_free_text: false,
     }
@@ -254,6 +255,142 @@ fn question_card_answers_with_digit_key_when_asking() {
     );
     assert_eq!(out.actions, vec![ComposerAction::AnswerQuestion { option: 1 }]);
     assert!(state.draft.text.is_empty(), "digit key must not leak into draft");
+}
+
+fn sample_mq_tab2_and_review() -> (Question, Question) {
+    use horizon_conversation::{QuestionReviewAnswer, QuestionTab};
+
+    let tab2 = Question {
+        title: "Sky?".to_owned(),
+        prompt: None,
+        options: vec![
+            QuestionOption {
+                label: "Clear".to_owned(),
+                description: None,
+                selected: true,
+            },
+            QuestionOption {
+                label: "Foggy".to_owned(),
+                description: None,
+                selected: false,
+            },
+        ],
+        multi_select: false,
+        tabs: vec![
+            QuestionTab {
+                title: "Tide time".to_owned(),
+                answered: true,
+            },
+            QuestionTab {
+                title: "Weather".to_owned(),
+                answered: false,
+            },
+        ],
+        active_tab: Some(1),
+        review: Vec::new(),
+        allow_free_text: true,
+    };
+    let review = Question {
+        title: "Review your answers".to_owned(),
+        prompt: None,
+        options: vec![
+            QuestionOption {
+                label: "Submit answers".to_owned(),
+                description: Some("Tide time: Evening Weather: Foggy".to_owned()),
+                selected: true,
+            },
+            QuestionOption {
+                label: "Cancel".to_owned(),
+                description: None,
+                selected: false,
+            },
+        ],
+        multi_select: false,
+        tabs: vec![
+            QuestionTab {
+                title: "Tide time".to_owned(),
+                answered: true,
+            },
+            QuestionTab {
+                title: "Weather".to_owned(),
+                answered: true,
+            },
+        ],
+        active_tab: Some(2),
+        review: vec![
+            QuestionReviewAnswer {
+                question: "Tide time".to_owned(),
+                answer: "Evening".to_owned(),
+            },
+            QuestionReviewAnswer {
+                question: "Weather".to_owned(),
+                answer: "Foggy".to_owned(),
+            },
+        ],
+        allow_free_text: false,
+    };
+    (tab2, review)
+}
+
+#[test]
+fn multi_question_review_after_option_two_keeps_terminal_cursor_and_blocks_uncertain_enter() {
+    use horizon_conversation::ForwardedKey;
+
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let (tab2, review) = sample_mq_tab2_and_review();
+
+    let mut props = ComposerProps::new("panel-mq-review");
+    props.agent_state = AgentState::Asking;
+    props.question = Some(&tab2);
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    let _ = run_frame(&ctx, RawInput::default(), &mut state, &props);
+    let ans = run_frame(
+        &ctx,
+        RawInput {
+            events: vec![key_event(Key::Num2, Modifiers::NONE), Event::Text("2".to_owned())],
+            ..RawInput::default()
+        },
+        &mut state,
+        &props,
+    );
+    assert_eq!(ans.actions, vec![ComposerAction::AnswerQuestion { option: 1 }]);
+
+    props.question = Some(&review);
+    let enter_out = run_frame(
+        &ctx,
+        RawInput {
+            events: vec![key_event(Key::Enter, Modifiers::NONE)],
+            ..RawInput::default()
+        },
+        &mut state,
+        &props,
+    );
+    assert_eq!(
+        enter_out.actions,
+        vec![ComposerAction::ForwardKey(ForwardedKey::Enter)],
+        "Enter on review with proved cursor must forward Enter"
+    );
+
+    let mut uncertain_review = review.clone();
+    for opt in &mut uncertain_review.options {
+        opt.selected = false;
+    }
+    props.question = Some(&uncertain_review);
+    let blocked_enter = run_frame(
+        &ctx,
+        RawInput {
+            events: vec![key_event(Key::Enter, Modifiers::NONE)],
+            ..RawInput::default()
+        },
+        &mut state,
+        &props,
+    );
+    assert!(
+        blocked_enter.actions.is_empty(),
+        "Enter must not be offered or forwarded when cursor row is uncertain: {:?}",
+        blocked_enter.actions
+    );
 }
 
 #[test]

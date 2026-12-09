@@ -52,6 +52,9 @@ pub(super) fn run_frame(
     doc: &ConversationDocument,
     options: ConversationViewOptions,
 ) -> ConversationViewOutput {
+    let _default_theme = crate::test_egui::theme_override()
+        .is_none()
+        .then(|| with_theme(ResolvedTheme::Dark));
     let mut output = ConversationViewOutput::default();
     let _ = ctx
         .run_ui(
@@ -231,6 +234,7 @@ fn full_showcase_document() -> ConversationDocument {
                 ],
                 multi_select: false,
                 tabs: Vec::new(),
+                active_tab: None,
                 review: Vec::new(),
                 allow_free_text: false,
             }),
@@ -320,21 +324,19 @@ fn layout_cache_enforces_capacity_bound_with_eviction() {
     let mut view = ConversationView::with_cache_capacity(3, 4);
     let options = ConversationViewOptions::default();
 
-    let doc = ConversationDocument {
-        has_conversation_form: true,
-        blocks: (0..12)
-            .map(|i| Block {
-                id: BlockId::new(i),
-                body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(&format!("Line {i}"))])]),
-            })
-            .collect(),
-        status: None,
-        revision: 1,
-        agent_sent_files: Vec::new(),
-        permission_prompt: None,
-    };
+    let blocks: Vec<Block> = (0..12)
+        .map(|i| Block {
+            id: BlockId::new(i),
+            body: BlockBody::Agent(vec![Node::Paragraph(vec![plain(&format!("Line {i}"))])]),
+        })
+        .collect();
+    let doc = ConversationDocument::from_parts(true, blocks.clone(), None, 1, Vec::new());
+    let out1 = run_frame(&ctx, Vec2::new(900.0, 900.0), &mut view, &doc, options);
+    assert_eq!(view.cached_block_count(), out1.visible_block_count);
+    assert_eq!(view.layout_stats().evictions, 0);
 
-    let _ = run_frame(&ctx, Vec2::new(900.0, 900.0), &mut view, &doc, options);
+    let small_doc = ConversationDocument::from_parts(true, blocks[..2].to_vec(), None, 2, Vec::new());
+    let _ = run_frame(&ctx, Vec2::new(900.0, 900.0), &mut view, &small_doc, options);
     assert!(view.cached_block_count() <= 4);
     assert!(view.layout_stats().evictions > 0);
 }
@@ -647,6 +649,7 @@ fn framed_block_samples() -> Vec<(&'static str, Block)> {
                     }],
                     multi_select: false,
                     tabs: Vec::new(),
+                    active_tab: None,
                     review: Vec::new(),
                     allow_free_text: false,
                 }),
@@ -972,7 +975,7 @@ fn divider_blocks_render_cleanly_in_dark_and_light() {
     let doc = builder.build();
 
     for resolved_theme in [ResolvedTheme::Dark, ResolvedTheme::Light] {
-        crate::theme::set_theme(resolved_theme);
+        let _theme = with_theme(resolved_theme);
         let ctx = test_ctx();
         let mut view = ConversationView::new(901);
         let options = ConversationViewOptions {

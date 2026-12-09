@@ -1621,6 +1621,106 @@ fn negative_multi_question_header_keeps_prose_and_lines_above_border() {
 }
 
 #[test]
+fn real_claude_mq_recordings_prove_cursor_selection_and_active_tab_and_preserve_main_fixtures() {
+    // 1. Every new real recording from Claude Code v2.1.340 proves exact cursor row and active tab.
+    struct MqCase<'a> {
+        fixture: &'a str,
+        active_tab: usize,
+        selected_idx: usize,
+        tabs: &'a [(&'a str, bool)],
+    }
+    let cases = [
+        MqCase {
+            fixture: "claude-question-mq-open.txt",
+            active_tab: 0,
+            selected_idx: 0,
+            tabs: &[("Tide time", false), ("Weather", false)],
+        },
+        MqCase {
+            fixture: "claude-question-mq-tab2.txt",
+            active_tab: 1,
+            selected_idx: 0,
+            tabs: &[("Tide time", true), ("Weather", false)],
+        },
+        MqCase {
+            fixture: "claude-question-mq-after-left.txt",
+            active_tab: 0,
+            selected_idx: 0,
+            tabs: &[("Tide time", true), ("Weather", false)],
+        },
+        MqCase {
+            fixture: "claude-question-mq-down-tab1.txt",
+            active_tab: 0,
+            selected_idx: 1,
+            tabs: &[("Tide time", true), ("Weather", false)],
+        },
+        MqCase {
+            fixture: "claude-question-mq-review.txt",
+            active_tab: 2,
+            selected_idx: 0,
+            tabs: &[("Tide time", true), ("Weather", true)],
+        },
+    ];
+
+    for case in &cases {
+        let doc = build_from_terminal_fixture(AgentKind::Claude, case.fixture);
+        let q = trailing_question(&doc);
+        assert_eq!(tab_states(q), case.tabs, "{}: tab states", case.fixture);
+        assert_eq!(q.active_tab, Some(case.active_tab), "{}: active_tab", case.fixture);
+        let selected: Vec<usize> = q
+            .options
+            .iter()
+            .enumerate()
+            .filter_map(|(i, o)| o.selected.then_some(i))
+            .collect();
+        assert_eq!(
+            selected,
+            vec![case.selected_idx],
+            "{}: selected option must equal terminal cursor row",
+            case.fixture
+        );
+    }
+
+    // 2. Negative: two cursors on review screen -> uncertain -> NO option selected.
+    let review_raw = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/terminal/claude-question-mq-review.txt"),
+    )
+    .expect("read claude-question-mq-review.txt")
+    .replace("\\x1b", "\x1b")
+    .replace("\\x20", " ");
+    let double_cursor = review_raw.replace(
+        "  \x1b[38;2;153;153;153m2. \x1b[39mCancel",
+        "\x1b[38;2;177;185;249m❯\x1b[39m \x1b[38;2;153;153;153m2. \x1b[39mCancel",
+    );
+    let double_doc = build_from_screen(AgentKind::Claude, &double_cursor);
+    let double_q = trailing_question(&double_doc);
+    assert!(
+        double_q.options.iter().all(|o| !o.selected),
+        "ambiguous double cursor must yield no selected option"
+    );
+
+    // 3. Differential check against main's existing question fixtures: every fixture keeps
+    //    its exact form kind and option count.
+    for (fixture, expect_options, expect_review) in [
+        ("q1-single-two-options.txt", 2usize, false),
+        ("q2-single-four-options.txt", 4, false),
+        ("q3-multi-select.txt", 4, false),
+        ("q4-two-questions.txt", 2, false),
+        ("q7-review.txt", 2, true),
+        ("q8-answered-tab.txt", 2, false),
+        ("claude-question-ask-open.txt", 3, false),
+        ("claude-question-multi-open.txt", 2, false),
+        ("claude-question-multi-next.txt", 2, false),
+        ("claude-question-multi-review.txt", 2, true),
+    ] {
+        let doc = build_from_terminal_fixture(AgentKind::Claude, fixture);
+        let q = trailing_question(&doc);
+        assert_eq!(q.options.len(), expect_options, "{fixture}: option count changed");
+        assert_eq!(!q.review.is_empty(), expect_review, "{fixture}: review flag changed");
+    }
+}
+
+#[test]
 fn real_codex_permission_separates_environment_and_reason_from_command() {
     let doc = build_from_terminal_fixture(AgentKind::Codex, "codex-perm-command-open.txt");
     let prompt = doc

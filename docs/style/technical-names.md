@@ -45,8 +45,6 @@ thing. Write a UI label exactly as the UI shows it, in bold, for example
 | Welcome start page | The four-tile page that Horizon shows on an empty board. | empty-state card, empty-board card |
 | workspace | A named group of panels on the board. | — |
 | Workspaces view | The sidebar view that groups panels under their workspaces. | workspace tab |
-| Threads view | The sidebar view that groups agent panels and local sessions by state. | thread tab |
-| thread row | One 46-point row of the Threads view, for an open agent panel or a session that is not open. | thread tile, thread card |
 | menu search field | The search control at the top of a menu. The **Move to Workspace** menu uses one. | search bar, default text frame |
 | zoom selector | The control of a panel that selects **Fit** or a zoom percentage from **25%** to **400%**. | zoom dropdown, zoom menu |
 | panel | One terminal, agent, browser or cloud area on the board. | window, pane, tile |

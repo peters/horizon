@@ -567,6 +567,7 @@ fn question_option_hit_test_separates_neighbors_and_gap() {
                 ],
                 multi_select: false,
                 tabs: Vec::new(),
+                active_tab: None,
                 review: Vec::new(),
                 allow_free_text: false,
             }),

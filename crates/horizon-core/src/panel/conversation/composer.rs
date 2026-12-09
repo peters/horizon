@@ -11,13 +11,18 @@
 //! fallthrough arms.
 
 use horizon_conversation::{
-    AgentKind, AgentState, AssetRef, BRACKETED_PASTE_END, BRACKETED_PASTE_START, BlockBody, ComposerAction,
-    ComposerError, ConversationDocument, DocumentLimits, ForwardedKey, PermissionPrompt, PermissionPromptForm,
-    PermissionPromptKind, Question, QuestionCardForm, StatusLine, TerminalWritePlan, model_command_for_agent,
-    plan_submit_bytes,
+    AgentInputField, AgentKind, AgentState, AssetRef, BRACKETED_PASTE_END, BRACKETED_PASTE_START, BlockBody,
+    ComposerAction, ComposerError, ConversationDocument, DocumentLimits, ForwardedKey, PermissionPrompt,
+    PermissionPromptForm, PermissionPromptKind, Question, QuestionCardForm, StatusLine, TerminalWritePlan,
+    model_command_for_agent, plan_submit_bytes,
 };
 
 pub use super::composer_keys::{ComposerKeyClass, ComposerKeyRule, ComposerKeyWrite, plan_composer_key_rule};
+pub use super::stop_recovery::{
+    MAX_CLEAR_PRESSES_PER_ROUND, MAX_CLEAR_ROUNDS, STOP_CLEAR_BYTE, STOP_CLEAR_OBSERVE_STEP,
+    STOP_RESTORE_OBSERVE_WINDOW, StopPromptRecovery, StopRecoveryStep, check_input_field_for_composer_send,
+    clear_bytes_for_lines, clear_presses_for_lines, field_text_is_sent_prefix, field_text_matches_sent,
+};
 pub use super::write_machine::{
     CheckedWriteSequence, CheckedWriteStep, DelayedTerminalWrites, DelayedWriteDecision, DueDelayedWrite,
     ExpectedPanelStates, StepAdvanceOutcome, validate_delayed_submit_write, validate_step,
@@ -318,7 +323,9 @@ const fn question_card_messages(
     has_non_whitespace_draft: bool,
 ) -> (Option<(&'static str, CardNoticeTone)>, Option<&'static str>) {
     match form {
-        QuestionCardForm::SingleSelect { .. } => {
+        QuestionCardForm::SingleSelect {
+            tab_count, has_cursor, ..
+        } => {
             if has_non_whitespace_draft {
                 let msg = if form.accepts_free_text() {
                     "Option keys off while draft has text · Enter sends · clear draft to use keys"
@@ -326,25 +333,26 @@ const fn question_card_messages(
                     "Option keys off while draft has text · clear draft to use keys or click an option"
                 };
                 (Some((msg, CardNoticeTone::Warning)), None)
-            } else if form.accepts_free_text() {
-                (
-                    Some((
-                        "Enter to select · ↑/↓ to navigate · Type to answer · Esc to cancel",
-                        CardNoticeTone::Subtle,
-                    )),
-                    None,
-                )
             } else {
-                (
-                    Some((
-                        "Enter to select · ↑/↓ to navigate · Esc to cancel",
-                        CardNoticeTone::Subtle,
-                    )),
-                    None,
-                )
+                let has_tabs = tab_count > 1;
+                let msg = match (has_cursor, has_tabs, form.accepts_free_text()) {
+                    (true, true, true) => {
+                        "Enter to select · ↑/↓ to navigate · ←/→ to switch · Type to answer · Esc to cancel"
+                    }
+                    (true, true, false) => "Enter to select · ↑/↓ to navigate · ←/→ to switch · Esc to cancel",
+                    (true, false, true) => "Enter to select · ↑/↓ to navigate · Type to answer · Esc to cancel",
+                    (true, false, false) => "Enter to select · ↑/↓ to navigate · Esc to cancel",
+                    (false, true, true) => "↑/↓ to navigate · ←/→ to switch · Type to answer · Esc to cancel",
+                    (false, true, false) => "↑/↓ to navigate · ←/→ to switch · Esc to cancel",
+                    (false, false, true) => "↑/↓ to navigate · Type to answer · Esc to cancel",
+                    (false, false, false) => "↑/↓ to navigate · Esc to cancel",
+                };
+                (Some((msg, CardNoticeTone::Subtle)), None)
             }
         }
-        QuestionCardForm::MultiSelect { .. } => {
+        QuestionCardForm::MultiSelect {
+            tab_count, has_cursor, ..
+        } => {
             if has_non_whitespace_draft {
                 let msg = if form.accepts_free_text() {
                     "Option keys off while draft has text · Enter sends · clear draft to use keys"
@@ -352,25 +360,32 @@ const fn question_card_messages(
                     "Option keys off while draft has text · clear draft to use keys or click an option"
                 };
                 (Some((msg, CardNoticeTone::Warning)), None)
-            } else if form.accepts_free_text() {
-                (
-                    Some((
-                        "Space to toggle · Enter to submit · ↑/↓ to navigate · Type to answer · Esc to cancel",
-                        CardNoticeTone::Subtle,
-                    )),
-                    None,
-                )
             } else {
-                (
-                    Some((
-                        "Space to toggle · Enter to submit · ↑/↓ to navigate · Esc to cancel",
-                        CardNoticeTone::Subtle,
-                    )),
-                    None,
-                )
+                let has_tabs = tab_count > 1;
+                let msg = match (has_cursor, has_tabs, form.accepts_free_text()) {
+                    (true, true, true) => {
+                        "Space to toggle · Enter to submit · ↑/↓ to navigate · ←/→ to switch · Type to answer · Esc to cancel"
+                    }
+                    (true, true, false) => {
+                        "Space to toggle · Enter to submit · ↑/↓ to navigate · ←/→ to switch · Esc to cancel"
+                    }
+                    (true, false, true) => {
+                        "Space to toggle · Enter to submit · ↑/↓ to navigate · Type to answer · Esc to cancel"
+                    }
+                    (true, false, false) => "Space to toggle · Enter to submit · ↑/↓ to navigate · Esc to cancel",
+                    (false, true, true) => {
+                        "Space to toggle · ↑/↓ to navigate · ←/→ to switch · Type to answer · Esc to cancel"
+                    }
+                    (false, true, false) => "Space to toggle · ↑/↓ to navigate · ←/→ to switch · Esc to cancel",
+                    (false, false, true) => "Space to toggle · ↑/↓ to navigate · Type to answer · Esc to cancel",
+                    (false, false, false) => "Space to toggle · ↑/↓ to navigate · Esc to cancel",
+                };
+                (Some((msg, CardNoticeTone::Subtle)), None)
             }
         }
-        QuestionCardForm::Review { .. } => {
+        QuestionCardForm::Review {
+            tab_count, has_cursor, ..
+        } => {
             if has_non_whitespace_draft {
                 (
                     Some((
@@ -380,13 +395,13 @@ const fn question_card_messages(
                     None,
                 )
             } else {
-                (
-                    Some((
-                        "Enter to select · ↑/↓ to navigate · Esc to cancel",
-                        CardNoticeTone::Subtle,
-                    )),
-                    None,
-                )
+                let msg = match (has_cursor, tab_count > 1) {
+                    (true, true) => "Enter to select · ↑/↓ to navigate · ←/→ to switch · Esc to cancel",
+                    (true, false) => "Enter to select · ↑/↓ to navigate · Esc to cancel",
+                    (false, true) => "↑/↓ to navigate · ←/→ to switch · Esc to cancel",
+                    (false, false) => "↑/↓ to navigate · Esc to cancel",
+                };
+                (Some((msg, CardNoticeTone::Subtle)), None)
             }
         }
         QuestionCardForm::Fallback => (None, Some("Open Terminal view to respond · Esc cancels")),
@@ -492,6 +507,34 @@ pub fn plan_panel_submit(
     state: PanelAgentState,
     bracketed_paste_enabled: bool,
 ) -> Result<TerminalWritePlan, ComposerError> {
+    plan_panel_submit_with_input_field(
+        text,
+        attachments,
+        state,
+        bracketed_paste_enabled,
+        &AgentInputField::Unavailable,
+        false,
+    )
+}
+
+/// Plan the exact terminal writes for a composer prompt submission, enforcing
+/// the shared non-empty terminal input-field guard via
+/// [`check_input_field_for_composer_send`].
+///
+/// # Errors
+///
+/// Returns [`ComposerError::StopClearInProgress`] or
+/// [`ComposerError::TerminalInputNotEmpty`] when the agent's terminal input
+/// field is non-empty or being cleared, or any state/validation error from
+/// [`plan_panel_submit`].
+pub fn plan_panel_submit_with_input_field(
+    text: &str,
+    attachments: &[AssetRef],
+    state: PanelAgentState,
+    bracketed_paste_enabled: bool,
+    input_field: &AgentInputField,
+    clearing_stopped_prompt: bool,
+) -> Result<TerminalWritePlan, ComposerError> {
     let prefix_digit = match state {
         PanelAgentState::Exited => return Err(ComposerError::AgentExited),
         PanelAgentState::Working => return Err(ComposerError::AgentBusy),
@@ -515,6 +558,8 @@ pub fn plan_panel_submit(
         PanelAgentState::OverlayOpen => return Err(ComposerError::OverlayRequiresTerminal),
     };
 
+    check_input_field_for_composer_send(state, input_field, clearing_stopped_prompt)?;
+
     let mut plan = plan_submit_bytes(text, attachments)?;
     if !bracketed_paste_enabled {
         plan.initial = strip_bracketed_paste(&plan.initial);
@@ -530,7 +575,10 @@ pub fn plan_panel_submit(
     Ok(plan)
 }
 
-fn strip_bracketed_paste(bytes: &[u8]) -> Vec<u8> {
+/// Strip outer bracketed-paste delimiters (`ESC[200~` .. `ESC[201~`) if
+/// present, returning the raw payload bytes.
+#[must_use]
+pub fn strip_bracketed_paste(bytes: &[u8]) -> Vec<u8> {
     let inner = bytes
         .strip_prefix(BRACKETED_PASTE_START)
         .and_then(|rest| rest.strip_suffix(BRACKETED_PASTE_END))
@@ -611,6 +659,45 @@ pub fn plan_question_skip_bytes(form: QuestionCardForm) -> Option<TerminalWriteP
         }
         QuestionCardForm::SingleSelect { .. } | QuestionCardForm::Review { .. } | QuestionCardForm::Fallback => None,
     }
+}
+
+/// Plan the terminal bytes (`Left` or `Right` arrow keys) for clicking tab
+/// `target` on an active multi-question card whose active tab is proved by the
+/// terminal's styling.
+#[must_use]
+pub fn plan_question_tab_switch_bytes(form: QuestionCardForm, target: usize) -> Option<TerminalWritePlan> {
+    let (tab_count, active_tab) = match form {
+        QuestionCardForm::SingleSelect {
+            tab_count, active_tab, ..
+        }
+        | QuestionCardForm::MultiSelect {
+            tab_count, active_tab, ..
+        }
+        | QuestionCardForm::Review {
+            tab_count, active_tab, ..
+        } => (tab_count, active_tab),
+        QuestionCardForm::Fallback => return None,
+    };
+    if tab_count <= 1 || target >= tab_count {
+        return None;
+    }
+    let current = active_tab?;
+    if current > tab_count || target == current {
+        return None;
+    }
+    let (step_bytes, steps) = if target < current {
+        (ForwardedKey::ArrowLeft.terminal_bytes(), current - target)
+    } else {
+        (ForwardedKey::ArrowRight.terminal_bytes(), target - current)
+    };
+    let mut initial = Vec::with_capacity(step_bytes.len() * steps);
+    for _ in 0..steps {
+        initial.extend_from_slice(step_bytes);
+    }
+    Some(TerminalWritePlan {
+        initial,
+        follow_up: None,
+    })
 }
 
 /// Plan the terminal bytes for forwarding an empty-field control key in `state`.
@@ -699,13 +786,42 @@ pub fn plan_composer_action_with_prompt(
     active_prompt: Option<&PermissionPrompt>,
     bracketed_paste_enabled: bool,
 ) -> ComposerWriteOutcome {
+    plan_composer_action_with_context(
+        action,
+        kind,
+        state,
+        active_prompt,
+        bracketed_paste_enabled,
+        &AgentInputField::Unavailable,
+        false,
+    )
+}
+
+/// Total decision function with the active [`PermissionPrompt`], the reader's
+/// live [`AgentInputField`], and whether a Stop restored-prompt clear is in
+/// progress.
+#[must_use]
+pub fn plan_composer_action_with_context(
+    action: &ComposerAction,
+    kind: AgentKind,
+    state: PanelAgentState,
+    active_prompt: Option<&PermissionPrompt>,
+    bracketed_paste_enabled: bool,
+    input_field: &AgentInputField,
+    clearing_stopped_prompt: bool,
+) -> ComposerWriteOutcome {
     match action {
-        ComposerAction::Submit { text, attachments } => {
-            match plan_panel_submit(text, attachments, state, bracketed_paste_enabled) {
-                Ok(plan) => ComposerWriteOutcome::Write(plan),
-                Err(err) => ComposerWriteOutcome::Refused(err),
-            }
-        }
+        ComposerAction::Submit { text, attachments } => match plan_panel_submit_with_input_field(
+            text,
+            attachments,
+            state,
+            bracketed_paste_enabled,
+            input_field,
+            clearing_stopped_prompt,
+        ) {
+            Ok(plan) => ComposerWriteOutcome::Write(plan),
+            Err(err) => ComposerWriteOutcome::Refused(err),
+        },
         ComposerAction::Interrupt => {
             let bytes = interrupt_bytes_for_agent(kind, state);
             if bytes.is_empty() {
@@ -769,6 +885,18 @@ pub fn plan_composer_action_with_prompt(
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
         },
+        ComposerAction::SwitchQuestionTab { tab } => match state {
+            PanelAgentState::QuestionOpen(form) => match plan_question_tab_switch_bytes(form, *tab) {
+                Some(plan) => ComposerWriteOutcome::Write(plan),
+                None => ComposerWriteOutcome::NoWrite,
+            },
+            PanelAgentState::PermissionOpen(_)
+            | PanelAgentState::OverlayOpen
+            | PanelAgentState::WaitingForInput
+            | PanelAgentState::Working
+            | PanelAgentState::Exited
+            | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
+        },
         ComposerAction::OpenModelPicker => plan_model_picker_write(kind, state, bracketed_paste_enabled),
         ComposerAction::SwitchToTerminal
         | ComposerAction::InsertNewline
@@ -812,11 +940,32 @@ pub const fn validate_remote_raw_bytes(
     state: PanelAgentState,
     kind: RemoteTerminalInputKind,
 ) -> Result<(), ComposerError> {
+    validate_remote_raw_bytes_with_input_field(state, kind, &AgentInputField::Unavailable, false)
+}
+
+/// Validate whether an away device may deliver `kind` to a home agent panel in
+/// `state`, enforcing the shared non-empty terminal input-field guard via
+/// [`check_input_field_for_composer_send`].
+///
+/// # Errors
+///
+/// Returns the matching [`ComposerError`] when `kind` is
+/// [`RemoteTerminalInputKind::ComposerSubmit`] and a permission prompt or
+/// overlay is open, a Stop clear pass is running, or the agent's terminal
+/// input field already contains text.
+pub const fn validate_remote_raw_bytes_with_input_field(
+    state: PanelAgentState,
+    kind: RemoteTerminalInputKind,
+    input_field: &AgentInputField,
+    clearing_stopped_prompt: bool,
+) -> Result<(), ComposerError> {
     match kind {
         RemoteTerminalInputKind::DirectTerminalInput => Ok(()),
         RemoteTerminalInputKind::ComposerSubmit => match state {
-            PanelAgentState::WaitingForInput
-            | PanelAgentState::Working
+            PanelAgentState::WaitingForInput => {
+                check_input_field_for_composer_send(state, input_field, clearing_stopped_prompt)
+            }
+            PanelAgentState::Working
             | PanelAgentState::QuestionOpen(_)
             | PanelAgentState::Exited
             | PanelAgentState::AlternateScreen => Ok(()),

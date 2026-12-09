@@ -244,7 +244,7 @@ impl HorizonApp {
             terminal_keyboard_events: Vec::new(),
             terminal_body_screen_rects: HashMap::new(),
             primary_selection: PrimarySelection::new(),
-            clipboard_images: crate::clipboard_image::ClipboardImages::new(),
+            clipboard_images: crate::clipboard_image::ClipboardImages::new(), pasted_path_checker: crate::pasted_path_check::PastedPathChecker::new(), deferred_paste_input: HashMap::new(),
             terminal_selection_drag: TerminalSelectionDragState::default(),
             config_last_mtime,
             config_last_check: None,

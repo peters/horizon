@@ -50,6 +50,7 @@
               "answered": false
             }
           ],
+          "active_tab": 1,
           "review": [],
           "allow_free_text": true
         }

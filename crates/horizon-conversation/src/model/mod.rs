@@ -176,6 +176,10 @@ pub struct Question {
     /// Optional multi-question tab headers shown above the card.
     #[serde(default)]
     pub tabs: Vec<QuestionTab>,
+    /// Zero-based active tab index when proved by terminal styling (`0..tabs.len()`
+    /// for a question tab, or `tabs.len()` for the `Submit` review tab).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_tab: Option<usize>,
     /// Optional confirmed question/answer pairs shown on a review card.
     #[serde(default)]
     pub review: Vec<QuestionReviewAnswer>,

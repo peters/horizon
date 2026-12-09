@@ -1445,6 +1445,61 @@
     ]
   },
   {
+    "file": "claude-question-mq-open.txt",
+    "expected": "claude-question-mq-open.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-31"
+    ]
+  },
+  {
+    "file": "claude-question-mq-tab2.txt",
+    "expected": "claude-question-mq-tab2.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-31"
+    ]
+  },
+  {
+    "file": "claude-question-mq-after-left.txt",
+    "expected": "claude-question-mq-after-left.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-31"
+    ]
+  },
+  {
+    "file": "claude-question-mq-down-tab1.txt",
+    "expected": "claude-question-mq-down-tab1.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-31"
+    ]
+  },
+  {
+    "file": "claude-question-mq-review.txt",
+    "expected": "claude-question-mq-review.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-31"
+    ]
+  },
+  {
     "file": "claude-perm-plan-approval.txt",
     "expected": "claude-perm-plan-approval.json",
     "agent_kind": "claude",
@@ -1640,6 +1695,72 @@
   {
     "file": "codex-streaming-busy.txt",
     "expected": "codex-streaming-busy.json",
+    "agent_kind": "codex",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-28"
+    ]
+  },
+  {
+    "file": "claude-stop-a-before-reply.txt",
+    "expected": "claude-stop-a-before-reply.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-28"
+    ]
+  },
+  {
+    "file": "claude-stop-b-streaming.txt",
+    "expected": "claude-stop-b-streaming.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-28"
+    ]
+  },
+  {
+    "file": "claude-stop-c-tool.txt",
+    "expected": "claude-stop-c-tool.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-28"
+    ]
+  },
+  {
+    "file": "claude-stop-d-queued.txt",
+    "expected": "claude-stop-d-queued.json",
+    "agent_kind": "claude",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-28"
+    ]
+  },
+  {
+    "file": "codex-stop-a-before-reply.txt",
+    "expected": "codex-stop-a-before-reply.json",
+    "agent_kind": "codex",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-28"
+    ]
+  },
+  {
+    "file": "codex-stop-a-next.txt",
+    "expected": "codex-stop-a-next.json",
     "agent_kind": "codex",
     "options": {
       "baseLineNo": 0

@@ -152,11 +152,43 @@ engine and the flow model for `WorkspaceFolder` and `NewWorkspace` pickers:
   records it in recent folders, and remembers its parent folder as the clone
   root for the run.
 
+### Picker flow model for a clone on a home
+
+`horizon_core::repo_clone::flow::remote` is the same model for a clone that
+runs on a home (Device Sync, `repo-clone-v1`). It runs no I/O. Each text from
+the home is untrusted. The model gives these guarantees:
+
+- At most 8 repository rows from one reply of the home. A row whose name does
+  not parse as `owner/repo` is dropped. A description is shown as one cleaned
+  line of at most 200 characters. A local path of a row is kept only when it
+  is absolute.
+- `~` is shortened and expanded only against the home folder that the home
+  reported. The model never reads the `HOME` variable of the local machine.
+- The clone step for a home starts in `AwaitingSuggestion` with an empty
+  destination. Only the first reply of the home (`RemoteDestinationProbed`
+  with `fill_destination`) can set the destination. An edit of the destination
+  ends that wait: a later suggestion is dropped, and a later reply applies
+  only when its folder is the current destination.
+- The states `ExistingOtherRepo` and `Error(String)` block the confirm action,
+  as `Occupied` and `Invalid` do.
+- `RemoteFailed` moves a running clone to `Failed` with the retry rule that
+  the caller gives. The detail text of a failure is kept only for the cause
+  `Other`, as one cleaned line of at most 200 characters.
+- Each search error, probe error, destination state, refusal and clone error
+  from a home maps to one fixed text.
+
 ## Remote clones through Device Sync
 
-A home node can run this clone engine on request of an away device with the
-Full access role over Device Sync capability `repo-clone-v1`. The home uses its
-own `gh` and `git` programs and credentials, continues the clone if the away
-device disconnects, and creates the workspace on the home when the clone ends.
-Read `docs/review/trust-boundaries/sync-repo-clone.md` for the wire contract
-and trust boundary.
+A home node runs this clone engine on request of an away device with the Full
+access role over Device Sync capability `repo-clone-v1` through
+`RepoCloneNodeService` (`crates/horizon-core/src/sync/repo_clone_node.rs`). The
+home advertises `repo-clone-v1` in its `Hello`, caches one `gh` repository list
+for 5 minutes on a worker thread, runs destination probes and pre-start checks
+on worker threads, runs up to 2 `CloneJob` instances at one time with
+rate-limited progress (at most 4 updates per second per clone), continues a
+clone if the away device disconnects, creates the workspace and records the
+recent folder through the same path as `CreateWorkspaceAction` on both desktop
+and headless homes, cancels a clone on `RepoCloneCancel` and sends `CANCELLED`
+after cleanup, and cancels running clones with a 2-second bounded wait when the
+home stops. Read `docs/review/trust-boundaries/sync-repo-clone.md` for the wire
+contract and trust boundary.
