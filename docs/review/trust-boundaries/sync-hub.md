@@ -549,10 +549,11 @@ messages in RAM only with zero SQLite writes.
 
 ## Conversation pictures relay (`conversation-pictures-v1`)
 
-`crates/horizon-hub/src/conversation/pictures.rs` relays
+`crates/horizon-hub/src/conversation/pictures.rs` and
+`crates/horizon-hub/src/conversation/picture_outbound.rs` relay
 `ConversationPictureRequest` (field `96`), `ConversationPictureChunk`
 (field `97`), and `ConversationPictureCancel` (field `98`) in RAM only with
-zero SQLite writes.
+zero SQLite writes (skipping `touch_node_seen` on `ConversationPictureChunk`).
 
 - **Access control, direction, and capability isolation.** Both
   `DeviceRole::Full` and `DeviceRole::ViewAndApprove` authenticated away
@@ -570,12 +571,35 @@ zero SQLite writes.
   (`4 MiB/s`) relayed to that device. Overflow returns a terminal
   `ConversationPictureChunk` with `outcome = Busy` without forwarding to the
   home.
-- **Request ID rewriting and cleanup on leave.** The hub rewrites each away
-  `request_id` to a unique `relay_request_id` and sets `subscriber_id` to the
-  away `conn_id`, mapping chunks back to the away `request_id` and clearing
-  `subscriber_id`. When an away device cancels a request, unsubscribes,
-  disconnects, or is revoked, the hub drops its active relays and sends
-  `ConversationPictureCancel` to the home node. On home node disconnect or
-  takeover, in-flight relays finish with `NotFound`.
+- **Explicit per-session outbound bounds and zero silent drops.** Each away
+  session holds a dedicated RAM-only `PictureOutboundQueue` separate from
+  `SessionSlot::control_queue`, so a full control queue never drops picture
+  chunks or error chunks. The data lane caps queued `Ok` chunks at
+  `MAX_PICTURE_OUTBOUND_DATA_CHUNKS` (`12`) and
+  `MAX_PICTURE_OUTBOUND_DATA_BYTES` (`3 MiB`). A relayed `Ok` chunk advances
+  `expected_seq` and `bytes_relayed` only after it is queued; if the data lane
+  cannot fit an inbound `Ok` chunk, the hub removes the relay, drops its unsent
+  data chunks, sends or defers `ConversationPictureCancel` to the home, and
+  queues a guaranteed `Busy` terminal chunk. Every accepted relay reserves one
+  slot against `MAX_PICTURE_TERMINAL_ERRORS_PER_SESSION` (`64`), so an active
+  relay's terminal error always fits. Immediately rejected requests use a
+  separate bounded reject lane (`MAX_PICTURE_REJECT_ERRORS_PER_SESSION = 64`);
+  overflow closes the away session rather than dropping an error silently.
+- **Request ID rewriting and complete teardown on leave.** The hub rewrites
+  each away `request_id` to a unique `relay_request_id` and sets
+  `subscriber_id` to the away `conn_id`, mapping chunks back to the away
+  `request_id` and clearing `subscriber_id`. Every active relay ends in one
+  terminal outcome: normal `last` delivery, a guaranteed terminal error chunk
+  to the away session, or a moot end on away cancel, unsubscribe, disconnect,
+  or revocation. Panel close (`prune_conversation_state`), stream epoch change,
+  and conversation fallback cancel active relays on the home and deliver
+  `NotFound` to the away session. Disconnecting an away session cancels its
+  active relays even when no subscriptions remain. Pending requests time out
+  after `15` s during periodic hub ticks (`Busy` to away, cancel to home).
+  When a home node's `control_queue` is full, outbound
+  `ConversationPictureCancel` frames are deferred (bounded to
+  `MAX_REGISTERED_DEVICES * 4`) and flushed when the home drains. On home node
+  disconnect or takeover, deferred cancels for that node clear and in-flight
+  relays finish with `NotFound`.
 - **Not guaranteed.** The hub does not decode image bytes or cache completed
   pictures.

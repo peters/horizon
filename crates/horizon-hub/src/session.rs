@@ -97,7 +97,7 @@ pub(crate) struct SessionSlot {
 }
 
 impl SessionSlot {
-    fn new(
+    pub(crate) fn new(
         auth: &AuthenticatedDevice,
         display_name: String,
         node_id: Option<String>,
@@ -734,6 +734,7 @@ fn handle_inbound_binary(ws: &mut WebSocket<TcpStream>, shared: &Arc<SharedHub>,
                     | EnvelopePayload::ConversationFull(_)
                     | EnvelopePayload::ConversationDelta(_)
                     | EnvelopePayload::ConversationFallback(_)
+                    | EnvelopePayload::ConversationPictureChunk(_)
             )
         {
             let _ = st.store.touch_node_seen(nid, now_ms);
@@ -938,9 +939,7 @@ fn unregister_session(shared: &Arc<SharedHub>, conn_id: u64) {
         on_folder_list_client_disconnect(&mut st, conn_id);
         on_network_share_client_disconnect(&mut st, conn_id);
         let convo_subs = slot.conversation.take_subscriptions();
-        if !convo_subs.is_empty() {
-            on_conversation_client_disconnect(&mut st, conn_id, &slot.device_id, convo_subs);
-        }
+        on_conversation_client_disconnect(&mut st, conn_id, &slot.device_id, convo_subs);
         let watched = slot.browser.watched_keys();
         if !watched.is_empty() {
             recompute_browser_demands(&mut st, watched);
