@@ -1258,6 +1258,163 @@ message ConversationPictureCancel {
   uint64 subscriber_id = 4;
 }
 
+// Delivery status carried on `RepoSearchReply`.
+enum RepoSearchStatus {
+  REPO_SEARCH_STATUS_UNSPECIFIED = 0;
+  REPO_SEARCH_STATUS_OK = 1;
+  REPO_SEARCH_STATUS_LOADING = 2;
+  REPO_SEARCH_STATUS_GH_MISSING = 3;
+  REPO_SEARCH_STATUS_GH_SIGNED_OUT = 4;
+  REPO_SEARCH_STATUS_GH_FAILED = 5;
+  REPO_SEARCH_STATUS_ROLE_DENIED = 6;
+  REPO_SEARCH_STATUS_UNAVAILABLE = 7;
+  REPO_SEARCH_STATUS_INVALID = 8;
+}
+
+// Away-device request to search GitHub repositories listed by `gh` on a home node.
+message RepoSearchRequest {
+  string node_id = 1;
+  uint64 request_id = 2;
+  // Empty means return the first ranked rows.
+  string query = 3;
+}
+
+// One GitHub repository entry returned in a `RepoSearchReply`.
+message RepoSearchRow {
+  string name_with_owner = 1;
+  string description = 2;
+  bool is_private = 3;
+  bool is_fork = 4;
+  // Empty, or the absolute path of an existing checkout of the same repository on the home.
+  string local_path = 5;
+}
+
+// Home-node or hub reply to a `RepoSearchRequest`.
+message RepoSearchReply {
+  string node_id = 1;
+  uint64 request_id = 2;
+  RepoSearchStatus status = 3;
+  repeated RepoSearchRow rows = 4;
+  bool truncated = 5;
+}
+
+// Delivery outcome carried on `RepoCloneProbeReply`.
+enum RepoCloneProbeOutcome {
+  REPO_CLONE_PROBE_OUTCOME_UNSPECIFIED = 0;
+  REPO_CLONE_PROBE_OUTCOME_OK = 1;
+  REPO_CLONE_PROBE_OUTCOME_INVALID_SOURCE = 2;
+  REPO_CLONE_PROBE_OUTCOME_ROLE_DENIED = 3;
+  REPO_CLONE_PROBE_OUTCOME_UNAVAILABLE = 4;
+  REPO_CLONE_PROBE_OUTCOME_INVALID = 5;
+}
+
+// State of a checked clone destination path on a home node.
+enum RepoCloneDestinationState {
+  REPO_CLONE_DESTINATION_STATE_UNSPECIFIED = 0;
+  REPO_CLONE_DESTINATION_STATE_FREE = 1;
+  REPO_CLONE_DESTINATION_STATE_EMPTY_FOLDER = 2;
+  REPO_CLONE_DESTINATION_STATE_EXISTING_SAME_REPO = 3;
+  REPO_CLONE_DESTINATION_STATE_EXISTING_OTHER_REPO = 4;
+  REPO_CLONE_DESTINATION_STATE_OCCUPIED = 5;
+  REPO_CLONE_DESTINATION_STATE_INVALID_PATH = 6;
+}
+
+// Away-device request to validate a clone source and inspect or suggest a destination on a home node.
+message RepoCloneProbeRequest {
+  string node_id = 1;
+  uint64 request_id = 2;
+  string source = 3;
+  // Empty asks the home to suggest a destination; otherwise an absolute path to inspect.
+  string destination = 4;
+}
+
+// Home-node or hub reply to a `RepoCloneProbeRequest`.
+message RepoCloneProbeReply {
+  string node_id = 1;
+  uint64 request_id = 2;
+  RepoCloneProbeOutcome outcome = 3;
+  string host = 4;
+  string name_with_owner = 5;
+  string destination = 6;
+  RepoCloneDestinationState destination_state = 7;
+}
+
+// Away-device request to start cloning a repository on a home node and open a workspace on completion.
+message RepoCloneStart {
+  string node_id = 1;
+  uint64 request_id = 2;
+  string source = 3;
+  string destination = 4;
+  string workspace_name = 5;
+  uint32 color_idx = 6;
+}
+
+// Lifecycle state carried on `RepoCloneEvent`.
+enum RepoCloneState {
+  REPO_CLONE_STATE_UNSPECIFIED = 0;
+  REPO_CLONE_STATE_STARTED = 1;
+  REPO_CLONE_STATE_PROGRESS = 2;
+  REPO_CLONE_STATE_DONE = 3;
+  REPO_CLONE_STATE_FAILED = 4;
+  REPO_CLONE_STATE_CANCELLED = 5;
+  REPO_CLONE_STATE_REFUSED = 6;
+}
+
+// Progress phase reported by `git clone --progress` inside `RepoCloneEvent`.
+enum RepoClonePhase {
+  REPO_CLONE_PHASE_UNSPECIFIED = 0;
+  REPO_CLONE_PHASE_COUNTING_OBJECTS = 1;
+  REPO_CLONE_PHASE_COMPRESSING_OBJECTS = 2;
+  REPO_CLONE_PHASE_RECEIVING_OBJECTS = 3;
+  REPO_CLONE_PHASE_RESOLVING_DELTAS = 4;
+  REPO_CLONE_PHASE_UPDATING_FILES = 5;
+}
+
+// Typed failure kind carried on a `FAILED` `RepoCloneEvent`.
+enum RepoCloneErrorKind {
+  REPO_CLONE_ERROR_KIND_UNSPECIFIED = 0;
+  REPO_CLONE_ERROR_KIND_AUTH_REQUIRED = 1;
+  REPO_CLONE_ERROR_KIND_NOT_FOUND = 2;
+  REPO_CLONE_ERROR_KIND_DESTINATION_EXISTS = 3;
+  REPO_CLONE_ERROR_KIND_NETWORK = 4;
+  REPO_CLONE_ERROR_KIND_OTHER = 5;
+}
+
+// Typed refusal reason carried on a `REFUSED` `RepoCloneEvent`.
+enum RepoCloneRefusal {
+  REPO_CLONE_REFUSAL_UNSPECIFIED = 0;
+  REPO_CLONE_REFUSAL_ROLE_DENIED = 1;
+  REPO_CLONE_REFUSAL_BUSY = 2;
+  REPO_CLONE_REFUSAL_INVALID_SOURCE = 3;
+  REPO_CLONE_REFUSAL_DESTINATION = 4;
+  REPO_CLONE_REFUSAL_UNAVAILABLE = 5;
+  REPO_CLONE_REFUSAL_INVALID = 6;
+}
+
+// Home-node or hub lifecycle event for a `RepoCloneStart` request.
+message RepoCloneEvent {
+  string node_id = 1;
+  uint64 request_id = 2;
+  RepoCloneState state = 3;
+  RepoClonePhase phase = 4;
+  optional uint32 percent = 5;
+  bool stalled = 6;
+  RepoCloneErrorKind error = 7;
+  // Untrusted single-line display detail carried only when `state` is `FAILED` and `error` is `OTHER`.
+  string error_detail = 8;
+  RepoCloneRefusal refusal = 9;
+  RepoCloneDestinationState destination_state = 10;
+  string destination = 11;
+  // Set on `DONE` when the home created the workspace.
+  string workspace_id = 12;
+}
+
+// Away-device (or hub on revoke) request to cancel a running repository clone.
+message RepoCloneCancel {
+  string node_id = 1;
+  uint64 request_id = 2;
+}
+
 // Top-level binary WebSocket frame envelope for Horizon Sync v2.
 message SyncEnvelope {
   oneof payload {
@@ -1321,5 +1478,13 @@ message SyncEnvelope {
     ConversationPictureRequest conversation_picture_request = 96;
     ConversationPictureChunk conversation_picture_chunk = 97;
     ConversationPictureCancel conversation_picture_cancel = 98;
+
+    RepoSearchRequest repo_search_request = 100;
+    RepoSearchReply repo_search_reply = 101;
+    RepoCloneProbeRequest repo_clone_probe_request = 102;
+    RepoCloneProbeReply repo_clone_probe_reply = 103;
+    RepoCloneStart repo_clone_start = 104;
+    RepoCloneEvent repo_clone_event = 105;
+    RepoCloneCancel repo_clone_cancel = 106;
   }
 }
