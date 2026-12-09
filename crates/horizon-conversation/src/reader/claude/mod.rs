@@ -1,6 +1,7 @@
 //! Claude Code terminal conversation reader.
 
 mod blank_marker;
+pub(crate) mod history;
 mod question;
 
 use crate::model::{AgentKind, PermissionPromptKind};
@@ -19,6 +20,10 @@ use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, R
 
 pub(crate) use blank_marker::is_known_tool_name;
 use blank_marker::{detect_blank_marker, find_blank_marker_index};
+use history::{
+    CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, ClaudeTurn,
+    dedup_claude_redraw_turns, is_compacted_notice_line, is_compacted_saved_path_line, preprocess_claude_history,
+};
 use question::extract_trailing_question;
 
 const MARKER_SEARCH_WINDOW: usize = 200;
@@ -105,6 +110,7 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
             line.clear();
         }
     }
+    let prepass = preprocess_claude_history(&mut plain_slice, body_end);
     hide_model_command_echoes(&mut plain_slice, body_end);
     strip_embedded_banners(&mut plain_slice, body_end);
     strip_embedded_prompt_menus(&mut plain_slice, body_end);
@@ -140,6 +146,7 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
             lines,
             body_end,
             window_base,
+            &prepass,
             trailing_question.as_ref(),
             colors,
             on_answer,
@@ -158,11 +165,13 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
 }
 
 struct ClaudeParserState {
-    blocks: Vec<RawBlock>,
+    turns: Vec<ClaudeTurn>,
+    block_count: usize,
     active: Option<ActiveBlock>,
     active_start_line: u64,
     latest_status: Option<RawStatus>,
     saw_marker: bool,
+    skip_compacted_saved_path: bool,
 }
 
 struct ClaudeBodyCtx<'a> {
@@ -174,24 +183,80 @@ struct ClaudeBodyCtx<'a> {
 impl ClaudeParserState {
     fn new(window_base: u64) -> Self {
         Self {
-            blocks: Vec::new(),
+            turns: Vec::new(),
+            block_count: 0,
             active: None,
             active_start_line: window_base,
             latest_status: None,
             saw_marker: false,
+            skip_compacted_saved_path: false,
         }
+    }
+
+    fn push_block(&mut self, block: RawBlock) {
+        if self.block_count >= ReaderLimits::MAX_BLOCKS {
+            return;
+        }
+        self.block_count += 1;
+        let is_person = matches!(block.content, RawBlockContent::Person { .. });
+        let is_boundary = matches!(
+            block.content,
+            RawBlockContent::Divider(_) | RawBlockContent::Question(_)
+        );
+        let starts_new_turn = is_person
+            || is_boundary
+            || self.turns.last().is_none_or(|last| {
+                last.is_boundary || (last.status.is_some() && matches!(block.content, RawBlockContent::Agent { .. }))
+            });
+        if starts_new_turn {
+            self.turns.push(ClaudeTurn {
+                blocks: vec![block],
+                status: None,
+                starts_with_person: is_person,
+                is_boundary,
+            });
+        } else if let Some(last) = self.turns.last_mut() {
+            last.blocks.push(block);
+        }
+    }
+
+    fn push_divider(&mut self, line_no: u64, label: &str) {
+        self.flush();
+        self.latest_status = None;
+        self.saw_marker = true;
+        self.push_block(RawBlock {
+            id: line_no,
+            content: RawBlockContent::Divider(label.to_owned()),
+        });
     }
 
     fn flush(&mut self) {
         if let Some(block) = self.active.take()
             && let Some(content) = block.finish()
-            && self.blocks.len() < ReaderLimits::MAX_BLOCKS
         {
-            self.blocks.push(RawBlock {
+            self.push_block(RawBlock {
                 id: self.active_start_line,
                 content,
             });
         }
+    }
+
+    fn finish_blocks(self, dedup: bool) -> Vec<RawBlock> {
+        let turns = if dedup {
+            dedup_claude_redraw_turns(self.turns)
+        } else {
+            self.turns
+        };
+        let mut blocks = Vec::with_capacity(self.block_count);
+        for turn in turns {
+            for block in turn.blocks {
+                if blocks.len() >= ReaderLimits::MAX_BLOCKS {
+                    return blocks;
+                }
+                blocks.push(block);
+            }
+        }
+        blocks
     }
 
     fn apply_marker(
@@ -224,6 +289,11 @@ impl ClaudeParserState {
         if let ClaudeMarker::Status { symbol, text } = marker {
             self.flush();
             let bounded_text = clamp_utf8(&text, ReaderLimits::MAX_STATUS_BYTES).to_owned();
+            if let Some(last) = self.turns.last_mut()
+                && !last.is_boundary
+            {
+                last.status = Some(bounded_text.clone());
+            }
             self.latest_status = Some(RawStatus {
                 symbol,
                 text: bounded_text,
@@ -388,28 +458,94 @@ impl ClaudeParserState {
             )]));
         }
     }
+    fn process_body_line(
+        &mut self,
+        idx: usize,
+        line_no: u64,
+        terminal_line: &TerminalLine,
+        blank_marker_idx: Option<usize>,
+        ctx: &ClaudeBodyCtx<'_>,
+        on_answer: &mut Option<&mut dyn FnMut(AnswerLine)>,
+    ) {
+        let plain = &ctx.plain_slice[idx];
+        if self.skip_compacted_saved_path {
+            self.skip_compacted_saved_path = false;
+            if is_compacted_saved_path_line(plain) {
+                return;
+            }
+        }
+        if plain.is_empty() {
+            if let Some(block) = self.active.as_mut() {
+                block.append_blank();
+            }
+            return;
+        }
+        if is_border(plain) || is_empty_prompt_line(plain) {
+            return;
+        }
+        let in_fence = self.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
+        if !in_fence && is_compacted_notice_line(plain) {
+            self.push_divider(line_no, CONVERSATION_COMPACTED_LABEL);
+            self.skip_compacted_saved_path = true;
+            return;
+        }
+        let detected = detect_marker(plain, !in_fence).filter(|marker| {
+            !matches!(marker, ClaudeMarker::Person(_))
+                || !is_prompt_option_line_in_list(ctx.plain_slice, idx, ctx.body_end, &['❯'])
+        });
+        if self.active.is_none() && is_hint_line(plain, detected.is_some()) {
+            return;
+        }
+        if self.latest_status.is_some() && plain.starts_with(' ') {
+            return;
+        }
+        let marker = detected.or_else(|| {
+            if Some(idx) == blank_marker_idx {
+                detect_blank_marker(plain, self.active.as_ref())
+            } else {
+                None
+            }
+        });
+        if let Some(marker) = marker {
+            self.apply_marker(marker, idx, line_no, terminal_line, ctx, on_answer);
+        } else {
+            self.apply_non_marker(idx, line_no, plain, terminal_line, ctx.colors, on_answer);
+        }
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn parse_claude_body(
     terminal_slice: &[TerminalLine],
     plain_slice: &[String],
     body_end: usize,
     window_base: u64,
+    prepass: &ClaudeHistoryPrepass,
     trailing_question: Option<&(usize, RawQuestionState)>,
     colors: &LayoutColors,
     mut on_answer: Option<&mut dyn FnMut(AnswerLine)>,
 ) -> RawDocument {
     let search_start = body_end.saturating_sub(MARKER_SEARCH_WINDOW);
-    let found_marker = trailing_question.is_some()
+    let found_marker = prepass.clear_divider_idx.is_some()
+        || prepass.fallback_compact_divider_idx.is_some()
+        || trailing_question.is_some()
         || (search_start..body_end).any(|i| {
             let line = &plain_slice[i];
-            !line.is_empty() && !is_input_box_line(line) && detect_marker(line, true).is_some()
+            !line.is_empty()
+                && !is_input_box_line(line)
+                && (detect_marker(line, true).is_some() || is_compacted_notice_line(line))
         });
     if !found_marker {
         return RawDocument::no_conversation_form();
     }
 
-    let body_start = skip_leading_banner(plain_slice, body_end, |line| detect_marker(line, false).is_some());
+    let body_start = if let Some(clear_idx) = prepass.clear_divider_idx {
+        (clear_idx + 1).min(body_end)
+    } else {
+        skip_leading_banner(plain_slice, body_end, |line| {
+            detect_marker(line, false).is_some() || is_compacted_notice_line(line)
+        })
+    };
     let blank_marker_idx = find_blank_marker_index(plain_slice, body_start, body_end);
     let ctx = ClaudeBodyCtx {
         plain_slice,
@@ -417,44 +553,17 @@ fn parse_claude_body(
         colors,
     };
     let mut state = ClaudeParserState::new(window_base);
+    if let Some(clear_idx) = prepass.clear_divider_idx {
+        state.push_divider(window_base.saturating_add(clear_idx as u64), CONVERSATION_CLEARED_LABEL);
+    }
 
-    for idx in body_start..body_end {
+    for (idx, terminal_line) in terminal_slice.iter().enumerate().take(body_end).skip(body_start) {
         let line_no = window_base.saturating_add(idx as u64);
-        let plain = &plain_slice[idx];
-        let terminal_line = &terminal_slice[idx];
-        if plain.is_empty() {
-            if let Some(block) = state.active.as_mut() {
-                block.append_blank();
-            }
+        if prepass.fallback_compact_divider_idx == Some(idx) {
+            state.push_divider(line_no, CONVERSATION_COMPACTED_LABEL);
             continue;
         }
-        if is_border(plain) || is_empty_prompt_line(plain) {
-            continue;
-        }
-        let allow_result = !state.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
-        let detected = detect_marker(plain, allow_result).filter(|marker| {
-            !matches!(marker, ClaudeMarker::Person(_))
-                || !is_prompt_option_line_in_list(plain_slice, idx, body_end, &['❯'])
-        });
-        if state.active.is_none() && is_hint_line(plain, detected.is_some()) {
-            continue;
-        }
-        if state.latest_status.is_some() && plain.starts_with(' ') {
-            continue;
-        }
-
-        let marker = detected.or_else(|| {
-            if Some(idx) == blank_marker_idx {
-                detect_blank_marker(plain, state.active.as_ref())
-            } else {
-                None
-            }
-        });
-        if let Some(marker) = marker {
-            state.apply_marker(marker, idx, line_no, terminal_line, &ctx, &mut on_answer);
-        } else {
-            state.apply_non_marker(idx, line_no, plain, terminal_line, colors, &mut on_answer);
-        }
+        state.process_body_line(idx, line_no, terminal_line, blank_marker_idx, &ctx, &mut on_answer);
     }
 
     state.flush();
@@ -462,21 +571,21 @@ fn parse_claude_body(
         && let Some((start_idx, q_state)) = trailing_question
     {
         state.latest_status = None;
-        if state.blocks.len() < ReaderLimits::MAX_BLOCKS {
-            state.blocks.push(RawBlock {
-                id: window_base.saturating_add(*start_idx as u64),
-                content: RawBlockContent::Question(q_state.clone()),
-            });
-        }
+        state.push_block(RawBlock {
+            id: window_base.saturating_add(*start_idx as u64),
+            content: RawBlockContent::Question(q_state.clone()),
+        });
     }
 
-    if state.blocks.is_empty() && state.latest_status.is_none() {
+    let latest_status = state.latest_status.clone();
+    let blocks = state.finish_blocks(on_answer.is_none());
+    if blocks.is_empty() && latest_status.is_none() {
         RawDocument::no_conversation_form()
     } else {
         RawDocument {
             has_conversation_form: true,
-            blocks: state.blocks,
-            status: state.latest_status,
+            blocks,
+            status: latest_status,
             permission_prompt: None,
         }
     }
@@ -572,8 +681,12 @@ fn drop_input_box_end(lines: &[String]) -> usize {
 }
 
 fn input_box_start(lines: &[String]) -> Option<usize> {
-    let min_lower = lines.len().saturating_sub(12);
-    let lower = (min_lower..lines.len()).rev().find(|&i| is_border(&lines[i]))?;
+    let mut non_empty_end = lines.len();
+    while non_empty_end > 0 && lines[non_empty_end - 1].is_empty() {
+        non_empty_end -= 1;
+    }
+    let min_lower = non_empty_end.saturating_sub(12);
+    let lower = (min_lower..non_empty_end).rev().find(|&i| is_border(&lines[i]))?;
     if lower < 2 {
         return None;
     }
@@ -637,11 +750,9 @@ mod tests {
             });
             state.flush();
         }
-        assert_eq!(state.blocks.len(), ReaderLimits::MAX_BLOCKS);
-        assert_eq!(state.blocks[0].id, 0);
-        assert_eq!(
-            state.blocks.last().map(|b| b.id),
-            Some((ReaderLimits::MAX_BLOCKS - 1) as u64)
-        );
+        let blocks = state.finish_blocks(false);
+        assert_eq!(blocks.len(), ReaderLimits::MAX_BLOCKS);
+        assert_eq!(blocks[0].id, 0);
+        assert_eq!(blocks.last().map(|b| b.id), Some((ReaderLimits::MAX_BLOCKS - 1) as u64));
     }
 }

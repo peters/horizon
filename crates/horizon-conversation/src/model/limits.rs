@@ -367,6 +367,10 @@ fn validate_block(block: &Block) -> Result<usize, DocumentError> {
             validate_question(question)?;
             Ok(0)
         }
+        BlockBody::Divider(label) => {
+            check_text_len("divider.label", label, DocumentLimits::MAX_STATUS_BYTES)?;
+            Ok(0)
+        }
     }
 }
 

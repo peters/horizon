@@ -538,7 +538,7 @@ fn merge_blocks_cloned(
 fn count_block_embeds(block: &Block) -> usize {
     match &block.body {
         BlockBody::Person(nodes) | BlockBody::Agent(nodes) => count_nodes_embeds(nodes),
-        BlockBody::ToolRun(_) | BlockBody::Question(_) => 0,
+        BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) => 0,
     }
 }
 

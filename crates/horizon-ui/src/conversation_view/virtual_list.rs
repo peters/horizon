@@ -353,6 +353,7 @@ fn estimate_block_height(body: &BlockBody, metrics: &ConversationMetrics) -> f32
             let opts = (q.options.len() as f32) * (metrics.question_option_min_height + 8.0 * metrics.zoom);
             header + opts
         }
+        BlockBody::Divider(_) => (metrics.body_line_height + 6.0 * metrics.zoom).max(20.0 * metrics.zoom),
     }
 }
 
