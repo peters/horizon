@@ -267,6 +267,8 @@ struct Panel {
     background_tasks: u32,
     blocked_cause: Option<BlockedCause>,
     blocked_kind: Option<BlockedKind>,
+    has_parallel_calls_while_blocked: bool,
+    open_tool_use_count: usize,
     title: TitleSource,
     working: bool,
     seen_at_millis: i64,
@@ -293,6 +295,8 @@ struct LedgerOutcome {
     background_tasks: u32,
     blocked_cause: Option<BlockedCause>,
     blocked_kind: Option<BlockedKind>,
+    has_parallel_calls_while_blocked: bool,
+    open_tool_use_count: usize,
 }
 
 impl Panel {
@@ -309,6 +313,8 @@ impl Panel {
             background_tasks: 0,
             blocked_cause: None,
             blocked_kind: None,
+            has_parallel_calls_while_blocked: false,
+            open_tool_use_count: 0,
             title: TitleSource::default(),
             working: false,
             seen_at_millis: now_millis,
@@ -382,6 +388,8 @@ impl Panel {
         self.background_tasks = 0;
         self.blocked_cause = None;
         self.blocked_kind = None;
+        self.has_parallel_calls_while_blocked = false;
+        self.open_tool_use_count = 0;
         self.reconciled_idle_at_millis = None;
         self.last_seen_interrupt_line = None;
         self.turn_baseline_interrupt_line = None;
@@ -417,6 +425,95 @@ impl Panel {
         self.blocked_kind = (outcome.state == TurnState::Blocked)
             .then_some(outcome.blocked_kind)
             .flatten();
+        self.has_parallel_calls_while_blocked =
+            outcome.state == TurnState::Blocked && outcome.has_parallel_calls_while_blocked;
+        self.open_tool_use_count = outcome.open_tool_use_count;
+    }
+
+    fn matches_terminal_reconcile(&mut self, observation: TerminalStateObservation) -> bool {
+        match self.state {
+            TurnState::Blocked => self.matches_blocked_reconcile(observation),
+            TurnState::Working => self.matches_working_reconcile(observation),
+            TurnState::Unknown | TurnState::Finished | TurnState::Interrupted | TurnState::Failed => {
+                self.clear_terminal_observations();
+                false
+            }
+        }
+    }
+
+    fn matches_blocked_reconcile(&mut self, observation: TerminalStateObservation) -> bool {
+        if self.has_parallel_calls_while_blocked {
+            self.idle_confirm = IdleConfirm::None;
+            return false;
+        }
+        let Some(required) = self.blocked_kind.and_then(clearable_blocker_screen) else {
+            self.idle_confirm = IdleConfirm::None;
+            return false;
+        };
+        match observation.panel_state {
+            PanelAgentState::QuestionOpen(_) => {
+                self.saw_question_screen = true;
+                self.idle_confirm = IdleConfirm::None;
+                false
+            }
+            PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed { .. }) => {
+                self.saw_permission_screen = true;
+                self.idle_confirm = IdleConfirm::None;
+                false
+            }
+            PanelAgentState::WaitingForInput
+                if observation.settled && !observation.terminal_working && !observation.title_working =>
+            {
+                let saw_matching = match required {
+                    ObservedBlockerScreen::Question => self.saw_question_screen,
+                    ObservedBlockerScreen::Permission => self.saw_permission_screen,
+                };
+                if !saw_matching {
+                    self.idle_confirm = IdleConfirm::None;
+                }
+                saw_matching
+            }
+            PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown)
+            | PanelAgentState::WaitingForInput
+            | PanelAgentState::Working
+            | PanelAgentState::OverlayOpen
+            | PanelAgentState::Exited
+            | PanelAgentState::AlternateScreen => {
+                self.idle_confirm = IdleConfirm::None;
+                false
+            }
+        }
+    }
+
+    fn matches_working_reconcile(&mut self, observation: TerminalStateObservation) -> bool {
+        let fresh_evidence = observation.interrupt_marker.filter(|marker| {
+            self.turn_baseline_interrupt_line
+                .is_none_or(|baseline| marker.line_id > baseline)
+        });
+        match (observation.panel_state, fresh_evidence) {
+            (PanelAgentState::WaitingForInput, Some(marker))
+                if observation.settled && !observation.terminal_working && !observation.title_working =>
+            {
+                match marker.kind {
+                    InterruptMarkerKind::ToolInterrupted
+                    | InterruptMarkerKind::StreamInterrupted
+                    | InterruptMarkerKind::QuestionDeclined => true,
+                }
+            }
+            (
+                PanelAgentState::WaitingForInput
+                | PanelAgentState::Working
+                | PanelAgentState::QuestionOpen(_)
+                | PanelAgentState::PermissionOpen(_)
+                | PanelAgentState::OverlayOpen
+                | PanelAgentState::Exited
+                | PanelAgentState::AlternateScreen,
+                _,
+            ) => {
+                self.idle_confirm = IdleConfirm::None;
+                false
+            }
+        }
     }
 }
 
@@ -437,6 +534,8 @@ impl AttentionBoard {
         if first || relaunched || ledger.updated_at_millis >= held.observed_at_millis {
             let next_blocked_kind = ledger.blocked_kind();
             let next_blocked_cause = ledger.blocked_cause();
+            let next_has_parallel_calls = ledger.has_parallel_calls_while_blocked();
+            let next_open_tool_use_count = ledger.open_tool_use_count();
             let ledger_advanced = first
                 || relaunched
                 || ledger.updated_at_millis > held.observed_at_millis
@@ -444,6 +543,8 @@ impl AttentionBoard {
                 || ledger.state != held.state
                 || next_blocked_kind != held.blocked_kind
                 || next_blocked_cause != held.blocked_cause
+                || next_has_parallel_calls != held.has_parallel_calls_while_blocked
+                || next_open_tool_use_count != held.open_tool_use_count
                 || ledger.background_tasks != held.background_tasks;
             if !first && !relaunched && held.reconciled_idle_at_millis.is_some() && !ledger_advanced {
                 return false;
@@ -587,80 +688,8 @@ impl AttentionBoard {
             held.clear_terminal_observations();
             return false;
         }
-        match held.state {
-            TurnState::Blocked => {
-                let Some(required) = held.blocked_kind.and_then(clearable_blocker_screen) else {
-                    held.idle_confirm = IdleConfirm::None;
-                    return false;
-                };
-                match observation.panel_state {
-                    PanelAgentState::QuestionOpen(_) => {
-                        held.saw_question_screen = true;
-                        held.idle_confirm = IdleConfirm::None;
-                        return false;
-                    }
-                    PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed { .. }) => {
-                        held.saw_permission_screen = true;
-                        held.idle_confirm = IdleConfirm::None;
-                        return false;
-                    }
-                    PanelAgentState::WaitingForInput
-                        if observation.settled && !observation.terminal_working && !observation.title_working =>
-                    {
-                        let saw_matching = match required {
-                            ObservedBlockerScreen::Question => held.saw_question_screen,
-                            ObservedBlockerScreen::Permission => held.saw_permission_screen,
-                        };
-                        if !saw_matching {
-                            held.idle_confirm = IdleConfirm::None;
-                            return false;
-                        }
-                    }
-                    PanelAgentState::PermissionOpen(PermissionPromptForm::Unknown)
-                    | PanelAgentState::WaitingForInput
-                    | PanelAgentState::Working
-                    | PanelAgentState::OverlayOpen
-                    | PanelAgentState::Exited
-                    | PanelAgentState::AlternateScreen => {
-                        held.idle_confirm = IdleConfirm::None;
-                        return false;
-                    }
-                }
-            }
-            TurnState::Working => {
-                let fresh_evidence = observation.interrupt_marker.filter(|marker| {
-                    held.turn_baseline_interrupt_line
-                        .is_none_or(|baseline| marker.line_id > baseline)
-                });
-                match (observation.panel_state, fresh_evidence) {
-                    (PanelAgentState::WaitingForInput, Some(marker))
-                        if observation.settled && !observation.terminal_working && !observation.title_working =>
-                    {
-                        match marker.kind {
-                            InterruptMarkerKind::ToolInterrupted
-                            | InterruptMarkerKind::StreamInterrupted
-                            | InterruptMarkerKind::QuestionDeclined => {}
-                        }
-                    }
-                    (
-                        PanelAgentState::WaitingForInput
-                        | PanelAgentState::Working
-                        | PanelAgentState::QuestionOpen(_)
-                        | PanelAgentState::PermissionOpen(_)
-                        | PanelAgentState::OverlayOpen
-                        | PanelAgentState::Exited
-                        | PanelAgentState::AlternateScreen,
-                        _,
-                    ) => {
-                        held.idle_confirm = IdleConfirm::None;
-                        return false;
-                    }
-                }
-            }
-            TurnState::Unknown | TurnState::Finished | TurnState::Interrupted | TurnState::Failed => {
-                held.clear_terminal_observations();
-                return false;
-            }
+        if !held.matches_terminal_reconcile(observation) {
+            return false;
         }
         match held.idle_confirm {
             IdleConfirm::None => {
@@ -873,6 +902,8 @@ fn ledger_outcome(ledger: &TurnLedger) -> LedgerOutcome {
         background_tasks: ledger.background_tasks,
         blocked_cause: ledger.blocked_cause(),
         blocked_kind: ledger.blocked_kind(),
+        has_parallel_calls_while_blocked: ledger.has_parallel_calls_while_blocked(),
+        open_tool_use_count: ledger.open_tool_use_count(),
     }
 }
 

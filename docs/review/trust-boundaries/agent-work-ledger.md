@@ -65,14 +65,39 @@ untrusted input.
   ignores unrelated `prompt_id` values and resets to `TurnState::Unknown` if time
   moves backward.
 - **A permission request without a tool ID follows the announced tool call.**
-  Claude Code sends `PermissionRequest` without `tool_use_id`, directly after
-  the `PreToolUse` event of the same tool. `TurnLedger` keeps the ID and tool
-  name of each announced call that has no `PostToolUse` event yet, at most
-  `MAX_OPEN_TOOL_USES` (`64`) calls. It uses an ID for the request only when
-  exactly one open call has the same tool name. When two calls of that tool run
-  at the same time, or no open call has that tool name, the request stays
-  uncorrelated and keeps the turn blocked until the turn ends. A permission step
-  of a question tool does not change the cause from question to permission.
+  Claude Code and Codex send `PermissionRequest` without `tool_use_id`, directly
+  after the `PreToolUse` event of the same tool. `TurnLedger` keeps the ID and
+  tool name of each announced call that has no `PostToolUse` event yet, at most
+  `MAX_OPEN_TOOL_USES` (`64`) calls, plus a compact 64-bit SHA-256 fingerprint
+  of `tool_input` (`open_tool_input_fingerprints`, bounded to `64` entries,
+  hashing `tool_input.command` when present or canonical JSON up to depth `32`,
+  never storing raw tool arguments). It uses an ID for the request when exactly
+  one open call has the same tool name, or when two or more open calls share the
+  tool name and exactly one matches the request's `tool_input` fingerprint. When
+  no open call matches uniquely, the request stays uncorrelated and keeps the
+  turn blocked until the turn ends. A permission step of a question tool does
+  not change the cause from question to permission.
+- **Codex automatic approval review reads bounded rollout metadata and falls
+  back to blocking.** The Codex JSONL rollout file at `transcript_path` is
+  agent-written and untrusted. In the hook process
+  (`crates/horizon-ui/src/agent_work_hook.rs`), for a `Codex`
+  `PermissionRequest` only, `codex_permission_reviewed_by_agent`
+  (`crates/horizon-core/src/agent_work/transcript.rs`) validates an absolute
+  regular file (`symlink_metadata`, `O_NOFOLLOW | O_NONBLOCK`, and `fstat`) and
+  scans backwards from the end of the file in 64 KiB chunks within
+  `MAX_CODEX_REVIEWER_SCAN_BYTES` (`32` MiB) and `MAX_CODEX_REVIEWER_LINE_BYTES`
+  (`64` KiB). It reads only top-level `type` and `payload.approvals_reviewer` of
+  the newest `turn_context` record, ignoring quoted strings inside other record
+  types. Only a non-empty `approvals_reviewer` value other than `"user"` (such
+  as `"auto_review"` or `"guardian_subagent"`) sets the skipped-from-stdin
+  `HookEvent::reviewed_by_agent` flag so `TurnLedger` stays `Working`. When a
+  line exceeds `MAX_CODEX_REVIEWER_LINE_BYTES`, the reverse scan keeps a
+  512-byte rolling window of its starting bytes and stops conservatively if that
+  prefix declares `"type":"turn_context"`, skipping oversized lines of other
+  record types. Every failure (missing file, non-regular file or symlink, no
+  `turn_context` within the byte bound, oversized `turn_context`, cut line at
+  the scan bound, malformed line, missing or `"user"` reviewer) falls back to
+  blocking.
 - **Live Claude registry entries are bounded and checked against the panel PTY.**
   `snapshot_live_claude_sessions_in`
   (`crates/horizon-core/src/runtime_state/claude_live_sessions.rs`) reads at most
@@ -133,7 +158,9 @@ untrusted input.
   triggered immediately via `AttentionJob::PollNow` on `AttentionWorker`), so
   reconciliation does not race with an already-written unread hook. For
   `TurnState::Blocked`, it clears toward `Attention::Idle` (or
-  `Attention::Background` when `background_tasks > 0`) only when
+  `Attention::Background` when `background_tasks > 0`) only when no parallel
+  call of the same turn is still blocked or open
+  (`TurnLedger::has_parallel_calls_while_blocked` is `false`),
   `TurnLedger::blocked_kind` matches an explicit clearable `BlockedKind`
   (`QuestionTool` or `PermissionRequest`, with no wildcard arm), the
   conversation reader positively observed that exact screen open after the

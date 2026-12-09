@@ -407,6 +407,38 @@ panel.
    Result: Startup recovery updates `session_binding` and `resume` to `s5` and
    starts the panel with `--resume s5`.
 
+### 6.8 A8: Codex automatic review and user approval
+
+1. Click `Beta` so the `Codex` panel in `Alpha` does not hold focus.
+
+   Result: `Beta` becomes the active workspace.
+
+2. Start `Codex` in `Alpha` with automatic review (`--approve-for-me` or
+   `approvals_reviewer = "auto_review"`).
+
+   Result: The `Codex` panel opens and records `approvals_reviewer` as
+   `auto_review` in its rollout file.
+
+3. Make the `Codex` panel run a command that needs escalation.
+
+   Result: The `Codex` panel row stays **Working**. It does not show
+   **Needs you** and shows no **Approve agent action?** bar.
+
+4. Start a `Codex` session in `Alpha` with `approvals_reviewer = "user"`.
+
+   Result: The `Codex` panel opens and records `approvals_reviewer` as `user`
+   in its rollout file.
+
+5. Make the `Codex` panel run a command that needs escalation.
+
+   Result: The `Codex` panel row shows **Needs you** and shows the
+   **Approve agent action?** bar.
+
+6. Click **Allow** on the prompt bar.
+
+   Result: The prompt bar closes and the `Codex` panel row returns to
+   **Working**.
+
 ## 7. Pass criteria
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
@@ -438,6 +470,9 @@ panel.
 - 6.7 reconciles `Claude` session bindings from `<private home>/.claude/sessions`
   without hooks, saves reconciled bindings on immediate exit, and repairs stale
   saved bindings from newer `agent-work` records at startup.
+- 6.8 keeps a `Codex` panel in **Working** during automatic approval review,
+  shows **Needs you** and **Approve agent action?** when `approvals_reviewer`
+  is `user`, and clears the prompt after **Allow**.
 
 ## 8. Cleanup
 

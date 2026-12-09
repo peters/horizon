@@ -42,7 +42,10 @@ pub use title::{
     MAX_STATE_TITLE_BYTES, TITLE_SETTLE_MILLIS, TitleClaim, TitleState, title_name, title_reports_state,
     title_shows_working_spinner, title_state,
 };
-pub use transcript::{TranscriptSnapshot, TurnState};
+pub use transcript::{
+    MAX_CODEX_REVIEWER_LINE_BYTES, MAX_CODEX_REVIEWER_SCAN_BYTES, TranscriptSnapshot, TurnState,
+    codex_permission_reviewed_by_agent, codex_turn_approvals_reviewer,
+};
 
 pub const WORK_ROOT_ENV: &str = "HORIZON_WORK_ROOT";
 pub const WORK_PANEL_ENV: &str = "HORIZON_WORK_PANEL";
