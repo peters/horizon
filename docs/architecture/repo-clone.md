@@ -33,8 +33,9 @@ UI thread.
   `MAX_REPO_LEN = 100`). The clone URL is rebuilt from the validated parts and
   never taken from raw input or `gh` JSON.
 - **Destination safety.** `check_destination` requires an absolute path with a
-  plain folder name, no `.git` path component in any letter case, and a parent that exists or is
-  creatable one level. Existing symlinks and non-directories are reported as
+  plain folder name, no `.git` path component in any letter case, and a parent that exists or
+  that the job can create: at most `MAX_NEW_PARENT_FOLDERS` (8) missing folders below the
+  nearest existing ancestor, which must be a directory. Existing symlinks and non-directories are reported as
   `Occupied`. Reading `.git/config` checks that both `.git` and `.git/config`
   are non-symlink directory and regular file entries, stops at 256 KiB, and
   validates the `[remote "origin"]` URL through `parse_clone_source`.
@@ -71,7 +72,10 @@ UI thread.
 - **Sanitized errors and safe cleanup.** Clone error text has escape sequences
   and control characters stripped, credentialed URLs redacted, and length
   capped. Cancel, drop, and mid-clone failure remove the destination folder
-  only when this job created it. The job makes the folder itself before it
+  only when this job created it. The job makes each missing parent folder with
+  `create_dir`, the topmost first, and records only the folders that it made.
+  Cleanup removes those folders with `remove_dir`, the deepest first, so a
+  parent folder that holds another file or is now a link stays. The job makes the folder itself before it
   starts the clone, with a call that fails if the folder exists, so two jobs or
   another process cannot both own one folder. A folder that existed before the
   job is never removed.
@@ -137,6 +141,12 @@ engine and the flow model for `WorkspaceFolder` and `NewWorkspace` pickers:
   list for 5 minutes and refreshes it on reopen after a clone.
 - `CheckDestination` runs on a worker thread (debounced when the person edits
   the destination field).
+- The destination field reads its text with `resolve_destination_input`: `~`
+  and `~/` expand against the home folder, an absolute path stays, and other
+  text such as `accesspad` or `team/accesspad` is a path below the folder of
+  the suggested destination. On a home, the folder of the destination that the
+  home suggested is that folder, and the home folder is used until the
+  suggestion arrives.
 - `StartClone` starts `CloneJob::start` on a worker thread, polled with
   `try_recv` while the step is in `Cloning`.
 - `CancelClone` calls `CloneJob::cancel` without blocking the UI thread.
@@ -190,5 +200,21 @@ clone if the away device disconnects, creates the workspace and records the
 recent folder through the same path as `CreateWorkspaceAction` on both desktop
 and headless homes, cancels a clone on `RepoCloneCancel` and sends `CANCELLED`
 after cleanup, and cancels running clones with a 2-second bounded wait when the
-home stops. Read `docs/review/trust-boundaries/sync-repo-clone.md` for the wire
-contract and trust boundary.
+home stops. The **New workspace on home** picker
+(`crates/horizon-ui/src/dir_picker/home.rs`, `home_clone.rs`, `clone_step.rs`,
+`clone_step_driver.rs`) reuses the same clone step view and pure flow model
+(`horizon_core::repo_clone::flow::remote`) behind a local/remote driver split
+to search repositories on the home, probe and edit destinations, stream
+progress, handle disconnect/reconnect probes, and select the created workspace
+on the mirrored board. After a reconnect, an `OCCUPIED` reply means that the
+clone still runs: the picker shows that and probes again each 3 seconds. When
+the clone is complete, **Open existing folder** selects the workspace that the
+home made for that folder (found by the folder in the board summary of the
+home) and makes a new one only if there is none. A search that a disconnect
+interrupted is sent again when the home is available again. The remote driver asks the home for a suggestion one
+time only, when the step opens. After that, an empty destination field sends
+no probe, shows the invalid text and cannot start a clone, and the reply of an
+edit applies to the folder that the person typed. A failed sign-in or a
+network failure shows a text that names the home. Read
+`docs/review/trust-boundaries/sync-repo-clone.md` for the wire contract and
+trust boundary.

@@ -8,6 +8,7 @@
 pub mod composer;
 pub mod diff;
 pub mod document;
+pub use document::IncrementalDocumentBuilder;
 pub mod embeds;
 pub mod highlight;
 pub mod links;
@@ -36,4 +37,7 @@ pub use model::{
     QuestionOption, QuestionReviewAnswer, QuestionTab, StatusLine, TokenClass, ToolCall, escape_untrusted_display_text,
     is_deceptive_display_char,
 };
-pub use reader::{AgentInputField, ModelInfo, extract_agent_input_field, extract_model_info};
+pub use reader::{
+    AgentInputField, InterruptMarker, InterruptMarkerKind, ModelInfo, extract_agent_input_field,
+    extract_interrupt_marker, extract_model_info,
+};

@@ -157,8 +157,9 @@ mod tests {
                             "start",
                             true,
                             Some(SimulatedLinkStatus {
-                                profile: ProfileName::Satellite,
+                                spec: horizon_core::sync::LinkSpec::Profile(ProfileName::Satellite),
                                 remaining: Duration::from_mins(30),
+                                schedule: None,
                             }),
                         ),
                     )

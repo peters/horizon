@@ -395,9 +395,189 @@ restarts, handles deleted folders, and renders cleanly in dark and light themes.
      **Create workspace**) still sends that path to the home, and `~` text is
      expanded with the home's home folder so `~` is never sent.
 
+### 6.17 NWP-17 - GITHUB section on a home and its status lines
+
+1. Connect a **Full access** away device to a home and hub that declare
+   `repo-clone-v1`. Open **New workspace on home** with no `gh` program on the
+   home.
+
+   Result: The **GITHUB** section appears below **RECENT** and **FOLDERS**. It
+   shows `Install GitHub CLI (gh) on the home to list repositories, or paste a
+   Git URL.`.
+
+2. Put a signed-out `gh` program on the home and open **New workspace on
+   home**.
+
+   Result: The **GITHUB** section shows `Sign in with \`gh auth login\` on the
+   home to list repositories, or paste a Git URL.`.
+
+3. Paste `https://github.com/acme/billing-api` into the field while `gh` is
+   missing or signed out on the home.
+
+   Result: The row `Clone acme/billing-api to the home` appears at the top of
+   the list.
+
+4. Sign in `gh` on the home with repositories `acme/parking-web` (already
+   checked out at `~/github/parking-web` on the home) and `acme/billing-api`.
+   Open **New workspace on home** and leave the field empty.
+
+   Result: While the home loads the list, the **GITHUB** section shows `Loading
+   GitHub repositories on the home...` and asks again after a short delay. When
+   rows arrive, the **GITHUB** section shows up to 8 rows. `acme/parking-web`
+   shows `~/github/parking-web`.
+
+5. Select `acme/parking-web` and push `Enter`.
+
+   Result: Horizon opens a workspace at `/home/demo/github/parking-web` on the
+   home and starts no clone.
+
+6. Connect with **View & approve** access, or connect to a hub or home without
+   `repo-clone-v1`. Open **New workspace on home** and paste
+   `https://github.com/acme/billing-api`.
+
+   Result: No **GITHUB** section and no clone row appear. When the cause is an
+   old home or hub, one dim line shows `This home cannot clone repositories
+   yet. Update the home.`. Folder browsing works as before.
+
+### 6.18 NWP-18 - Clone to a home, existing destination, and cancel
+
+1. On a **Full access** away device connected to a `repo-clone-v1` home, open
+   **New workspace on home**, select `acme/billing-api`, and push `Enter`.
+
+   Result: The modal card opens the clone confirm view `Clone
+   acme/billing-api`. The home probes and fills the suggested destination with
+   `~` (for example `~/github/billing-api`).
+
+2. Edit the destination to an occupied folder, a folder with another
+   repository, and an invalid path on the home.
+
+   Result: Each edit sends a debounced probe. Each blocked state shows the same
+   reason text as the local clone step, and the **Clone** button stays
+   disabled.
+
+3. Delete all text in the destination field.
+
+   Result: The reason line says `Folder name is not valid.`, the **Clone**
+   button stays disabled, and the field stays empty: the home does not fill a
+   suggestion again.
+
+4. Edit the destination to an existing checkout of `acme/billing-api` on the
+   home.
+
+   Result: The reason line tells you that this repository is already cloned
+   there. The primary button says **Open existing folder**, and `Enter` opens a
+   workspace at that folder without cloning.
+
+5. Open the clone confirm view again on a free folder and push `Enter`.
+
+   Result: The card shows `Cloning acme/billing-api` with phase, percentage,
+   and stalled text when idle. When the home sends `Done` with a workspace ID,
+   the picker closes and selects that workspace on the mirrored board.
+
+6. Start another clone to a free folder and push `Escape` while the clone runs.
+
+   Result: The card shows `Cancelling clone...`, sends a cancel request to the
+   home, and returns to the list when `Cancelled` arrives.
+
+7. Start another clone and click the backdrop to close the picker.
+
+   Result: The picker closes and sends no cancel request. The clone continues on
+   the home and creates the workspace there.
+
+8. Start a clone of a repository that does not exist, or that the home cannot
+   read.
+
+   Result: The card shows `Clone failed` with a reason that names the home.
+   For a failed sign-in the reason starts with `Authentication failed on the
+   home.` and tells you to sign in on the home. The card stays open with
+   **Back** and **Retry**.
+
+### 6.19 NWP-19 - Disconnect during a home clone
+
+1. Start a clone from **New workspace on home** on a **Full access** away
+   device.
+
+   Result: The card shows `Cloning acme/billing-api` with progress from the
+   home.
+
+2. Disconnect the away device from the hub while the clone runs on the home.
+
+   Result: The card stays open and shows `The connection to the home is lost.
+   The clone goes on at the home.`.
+
+3. Wait for the clone to finish on the home and reconnect the away device.
+
+   Result: After reconnect, the away client signals `needs_probe` and the
+   picker probes the destination on the home. When the home replies
+   `EXISTING_SAME_REPO`, the card shows `The clone finished while disconnected.
+   Open the existing folder.` and offers **Open existing folder**. If you
+   reconnect while the clone still runs, the card shows `The clone still runs
+   at the home.` and the picker probes again each 3 seconds until the clone
+   ends.
+
+4. Push `Enter` on **Open existing folder**.
+
+   Result: Horizon selects the workspace that the home made for the clone and
+   closes the picker. The board of the home has one workspace for that folder,
+   not two.
+
+5. Open the picker again. Let the **GITHUB** section show its rows. Disconnect
+   the away device for a short time and connect it again, with the picker
+   open.
+
+   Result: The **GITHUB** section shows its rows again after the reconnect,
+   for the same search text.
+
+### 6.20 NWP-20 - Folder name as the destination, and new parent folders
+
+1. Make sure that `$DEMO/work` does not exist. Open **New workspace**, type
+   `https://github.com/acme/billing-api`, and push `Enter`.
+
+   Result: The clone confirm view shows the destination
+   `$DEMO/github/billing-api`.
+
+2. Replace the destination text with `accesspad`.
+
+   Result: Horizon reads the text as the folder `$DEMO/github/accesspad`. No
+   reason line shows, because the folder does not exist yet, and **Clone** is
+   enabled. The field keeps the text that you typed.
+
+3. Replace the destination text with `team/accesspad`.
+
+   Result: Horizon reads the text as `$DEMO/github/team/accesspad`. **Clone** is
+   enabled, although `$DEMO/github/team` does not exist.
+
+4. Replace the destination text with `~/work/team/accesspad` and push `Enter`.
+
+   Result: The clone makes `$DEMO/work`, `$DEMO/work/team` and the destination,
+   then opens a new workspace in `$DEMO/work/team/accesspad`.
+
+5. Open the clone confirm view again. Replace the destination text with
+   `../outside`, then with nine new folder levels, for example
+   `a/b/c/d/e/f/g/h/i/repo`.
+
+   Result: For `../outside`, the reason line says `Folder name is not valid.`.
+   For the deep path, it says `Cannot create the folders above this folder.`.
+   **Clone** stays disabled for both.
+
+6. On a **Full access** away device, open **New workspace on home**, paste
+   `https://github.com/acme/billing-api`, and push `Enter`. When the home
+   suggests `~/github/billing-api`, replace the destination text with
+   `finter/accesspad` and push `Enter`.
+
+   Result: The away device sends `<home>/github/finter/accesspad` to the home.
+   The home makes `finter` and the destination, clones, and opens the workspace
+   on the home.
+
+7. Cancel a clone to a new nested folder, for example `~/work2/team/repo`, while
+   it runs.
+
+   Result: The clone stops, and `~/work2` does not exist after the cancel. A
+   parent folder that holds another file stays.
+
 ## 7. Pass criteria
 
-- Tasks `NWP-1` through `NWP-16` produce their expected results.
+- Tasks `NWP-1` through `NWP-20` produce their expected results.
 - **Select terminal directory** (`AddPanel`) keeps its previous heading and
   behavior.
 - No errors or panics appear in the Horizon log.

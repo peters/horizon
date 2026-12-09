@@ -2,8 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::repo_clone::{
-    CloneSource, CloneTransport, DestinationError, DestinationState, check_destination, default_destination,
-    suggest_clone_root,
+    CloneSource, CloneTransport, DestinationError, DestinationState, MAX_NEW_PARENT_FOLDERS, check_destination,
+    default_destination, suggest_clone_root,
 };
 
 #[test]
@@ -116,8 +116,31 @@ fn check_destination_refuses_invalid_paths_and_git_internal_paths() {
         Err(DestinationError::ParentNotDirectory)
     );
 
-    let too_deep = root.path().join("missing-a").join("missing-b").join("repo");
-    assert_eq!(check_destination(&too_deep), Err(DestinationError::ParentNotCreatable));
+    assert_eq!(
+        check_destination(&file_parent.join("missing").join("repo")),
+        Err(DestinationError::ParentNotCreatable)
+    );
+}
+
+#[test]
+fn check_destination_accepts_up_to_the_limit_of_new_parent_folders() {
+    let root = tempfile::tempdir().expect("temp root");
+
+    let two_new = root.path().join("work").join("team").join("repo");
+    assert_eq!(check_destination(&two_new), Ok(DestinationState::Free));
+    assert!(!root.path().join("work").exists(), "a check makes no folder");
+
+    let mut at_limit = root.path().to_path_buf();
+    for level in 0..MAX_NEW_PARENT_FOLDERS {
+        at_limit.push(format!("level-{level}"));
+    }
+    assert_eq!(check_destination(&at_limit.join("repo")), Ok(DestinationState::Free));
+
+    let over_limit = at_limit.join("one-more").join("repo");
+    assert_eq!(
+        check_destination(&over_limit),
+        Err(DestinationError::ParentNotCreatable)
+    );
 }
 
 #[cfg(unix)]

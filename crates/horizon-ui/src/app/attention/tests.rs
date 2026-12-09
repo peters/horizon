@@ -759,3 +759,236 @@ fn attached_ssh_panels_surface_remote_attention_in_workspace_rows_and_jump_attac
     app.go_to_next_attention(&ctx);
     assert_eq!(app.attention.active_notice(Instant::now()), Some(super::NOBODY_WAITS));
 }
+
+#[cfg(unix)]
+fn write_mock_claude_offscreen_script(
+    dir: &std::path::Path,
+) -> (
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+    std::path::PathBuf,
+) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let gate_stream_esc = dir.join("gate-stream-esc");
+    let gate_bash_esc = dir.join("gate-bash-esc");
+    let gate_q_open = dir.join("gate-q-open");
+    let gate_q_esc = dir.join("gate-q-esc");
+    let script = dir.join("mock-claude-offscreen.sh");
+    std::fs::write(
+        &script,
+        format!(
+            r"#!/bin/sh
+# Turn 1: streamed prose with idle-looking prompt and spinning title
+printf '\033]0;\342\227\220 Ready status check\007'
+printf '\033[38;2;153;153;153m\033[48;2;55;55;55m\342\235\257 \033[38;2;255;255;255mWrite an essay.\033[39m\033[49m\r\n\r\n'
+printf '\033[38;2;255;255;255m\342\227\217\033[39m 1. Tide pools form in rocky hollows.\r\n'
+printf '  2. Barnacles cling to the upper shore.\r\n\r\n'
+printf '\033[38;2;136;136;136m────────────────────────────────────────\033[39m\r\n'
+printf '\342\235\257\302\240\r\n'
+printf '\033[38;2;136;136;136m────────────────────────────────────────\033[39m\r\n'
+while [ ! -f '{gate_stream_esc}' ]; do sleep 0.02; done
+# Esc during streamed prose: print muted notice and stop title spinner
+printf '\033[2J\033[H'
+printf '\033[38;2;153;153;153m\033[48;2;55;55;55m\342\235\257 \033[38;2;255;255;255mWrite an essay.\033[39m\033[49m\r\n\r\n'
+printf '\033[38;2;255;255;255m\342\227\217\033[39m 1. Tide pools form in rocky hollows.\r\n\r\n'
+printf '\033[38;2;153;153;153m\342\210\267\033[39m \033[3m\033[38;2;153;153;153mInterrupted \302\267 What should Claude do instead?\033[0m\r\n\r\n'
+printf '\033[38;2;136;136;136m────────────────────────────────────────\033[39m\r\n'
+printf '\342\235\257\302\240\r\n'
+printf '\033[38;2;136;136;136m────────────────────────────────────────\033[39m\r\n'
+printf '\033]0;\342\234\263 Ready status check\007'
+while [ ! -f '{gate_bash_esc}' ]; do sleep 0.02; done
+# Turn 2: Esc on Bash tool
+printf '\033[2J\033[H'
+printf '\033[38;2;153;153;153m\033[48;2;55;55;55m\342\235\257 \033[38;2;255;255;255mRun sleep 15\033[39m\033[49m\r\n\r\n'
+printf '\033[38;2;255;107;128m\342\227\217\033[39m \033[1mBash\033[0m(sleep 15)\r\n'
+printf '\033[38;2;153;153;153m  \342\216\277 \302\240Interrupted \302\267 What should Claude do instead?\033[39m\r\n\r\n'
+printf '\033[38;2;136;136;136m────────────────────────────────────────\033[39m\r\n'
+printf '\342\235\257\302\240\r\n'
+printf '\033[38;2;136;136;136m────────────────────────────────────────\033[39m\r\n'
+printf '\033]0;\342\234\263 Ready status check\007'
+while [ ! -f '{gate_q_open}' ]; do sleep 0.02; done
+# Turn 3: AskUserQuestion open
+printf '\033[2J\033[H'
+printf '\033[38;2;153;153;153m\033[48;2;55;55;55m\342\235\257 \033[38;2;255;255;255mAsk tide zone.\033[39m\033[49m\r\n\r\n'
+printf '────────────────────────────────────────\r\n'
+printf '  \033[1mAsk\033[0m\033[38;2;153;153;153m \302\267\033[39m Tide zone\r\n\r\n'
+printf '  Which tide zone?\r\n'
+printf '  \342\235\257 1. High\r\n'
+printf '    2. Low\r\n\r\n'
+printf '  \342\206\221/\342\206\223 to navigate \302\267 Enter to select \302\267 Esc to cancel\r\n'
+while [ ! -f '{gate_q_esc}' ]; do sleep 0.02; done
+# Esc on AskUserQuestion
+printf '\033[2J\033[H'
+printf '\033[38;2;153;153;153m\033[48;2;55;55;55m\342\235\257 \033[38;2;255;255;255mAsk tide zone.\033[39m\033[49m\r\n\r\n'
+printf '\033[38;2;153;153;153m\342\227\217\033[39m Declined to answer Claude'\''s questions:\r\n'
+printf '\033[38;2;153;153;153m  \342\216\277 \302\240\302\267 Which tide zone? (High / Low)\033[39m\r\n\r\n'
+printf '\033[38;2;136;136;136m────────────────────────────────────────\033[39m\r\n'
+printf '\342\235\257\302\240\r\n'
+printf '\033[38;2;136;136;136m────────────────────────────────────────\033[39m\r\n'
+exec sleep 30
+",
+            gate_stream_esc = gate_stream_esc.display(),
+            gate_bash_esc = gate_bash_esc.display(),
+            gate_q_open = gate_q_open.display(),
+            gate_q_esc = gate_q_esc.display(),
+        ),
+    )
+    .expect("write mock claude");
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    (script, gate_stream_esc, gate_bash_esc, gate_q_open, gate_q_esc)
+}
+
+#[cfg(unix)]
+fn wait_offscreen_attention(
+    app: &mut crate::app::HorizonApp,
+    ctx: &egui::Context,
+    claude: PanelId,
+    local: &str,
+    expected: Attention,
+    label: &str,
+) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while app.panel_attention(local) != expected {
+        if Instant::now() >= deadline {
+            let p = app.board.panel(claude).expect("panel");
+            panic!(
+                "timed out waiting for {expected:?} ({label}); current={:?}, title={:?}, settled={}, has_doc={}, marker={:?}, status={:?}, exited={}",
+                app.panel_attention(local),
+                p.terminal_title,
+                p.conversation_is_settled(),
+                p.conversation().current().is_some(),
+                p.conversation().interrupt_marker(),
+                p.agent_status(),
+                p.child_exited(),
+            );
+        }
+        let _ = app.board.process_output();
+        app.refresh_attention(ctx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn offscreen_other_workspace_claude_keeps_working_while_streaming_and_clears_after_interrupt() {
+    let (temp, ctx, mut app) = test_app_with_config_and_startup(
+        &horizon_core::Config::default(),
+        horizon_core::StartupDecision::Ephemeral {
+            runtime_state: Box::new(horizon_core::RuntimeState::default()),
+        },
+    );
+    let alpha = app.board.create_workspace("Alpha");
+    let beta = app.board.create_workspace("Beta");
+    let (script, gate_stream_esc, gate_bash_esc, gate_q_open, gate_q_esc) =
+        write_mock_claude_offscreen_script(temp.path());
+
+    let claude = app
+        .board
+        .create_panel(
+            PanelOptions {
+                name: Some("Claude".to_owned()),
+                kind: PanelKind::Claude,
+                command: Some(script.display().to_string()),
+                args: Vec::new(),
+                ..PanelOptions::default()
+            },
+            alpha,
+        )
+        .expect("claude panel");
+    let beta_shell = app
+        .board
+        .create_panel(
+            PanelOptions {
+                name: Some("Beta Shell".to_owned()),
+                kind: PanelKind::Shell,
+                ..PanelOptions::default()
+            },
+            beta,
+        )
+        .expect("beta shell");
+    let local = local_id(&app, claude);
+    app.board.active_workspace = Some(beta);
+    app.board.focused = Some(beta_shell);
+
+    let store = WorkStore::new(app.session_store.home().root());
+    let transcript = temp.path().join("transcript.jsonl");
+    std::fs::write(&transcript, "{}\n").expect("transcript");
+    store
+        .register_owner(&local, PanelKind::Claude, "owner", Some("s-offscreen"), temp.path())
+        .expect("register owner");
+    let send_hook = |prompt: &str, name: &str, tool: Option<&str>, id: Option<&str>, ts: i64| {
+        let input: HookInput = serde_json::from_value(serde_json::json!({
+            "session_id": "s-offscreen",
+            "prompt_id": prompt,
+            "hook_event_name": name,
+            "tool_name": tool,
+            "tool_use_id": id,
+            "cwd": temp.path(),
+            "transcript_path": transcript,
+        }))
+        .expect("hook input");
+        store
+            .apply_hook(&local, PanelKind::Claude, "owner", &input, ts)
+            .expect("apply hook");
+    };
+
+    // 1. Streamed prose in off-screen Alpha stays Working.
+    send_hook("p1", "UserPromptSubmit", None, None, 1_000);
+    wait_offscreen_attention(&mut app, &ctx, claude, &local, Attention::Working, "turn 1 working");
+    let hold_until = Instant::now() + Duration::from_millis(650);
+    while Instant::now() < hold_until {
+        let _ = app.board.process_output();
+        app.refresh_attention(&ctx);
+        assert_eq!(app.panel_attention(&local), Attention::Working);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // 2. Esc during streamed prose clears off-screen Alpha from Working -> Idle.
+    std::fs::write(&gate_stream_esc, b"1").expect("gate_stream_esc");
+    wait_offscreen_attention(&mut app, &ctx, claude, &local, Attention::Idle, "stream esc cleared");
+    assert_eq!(
+        app.board.panel(claude).expect("panel").conversation().input_field(),
+        &horizon_conversation::AgentInputField::Empty,
+        "off-screen background worker must also compute the agent input field"
+    );
+
+    // 3. Esc on Bash tool clears off-screen Alpha from Working -> Idle.
+    send_hook("p2", "UserPromptSubmit", None, None, 2_000);
+    send_hook("p2", "PreToolUse", Some("Bash"), Some("b1"), 2_010);
+    wait_offscreen_attention(&mut app, &ctx, claude, &local, Attention::Working, "turn 2 working");
+    std::fs::write(&gate_bash_esc, b"1").expect("gate_bash_esc");
+    wait_offscreen_attention(&mut app, &ctx, claude, &local, Attention::Idle, "bash esc cleared");
+
+    // 4. Esc on AskUserQuestion clears off-screen Alpha from NeedsYou -> Idle.
+    send_hook("p3", "UserPromptSubmit", None, None, 3_000);
+    send_hook("p3", "PreToolUse", Some("AskUserQuestion"), Some("q1"), 3_010);
+    wait_offscreen_attention(&mut app, &ctx, claude, &local, Attention::NeedsYou, "turn 3 blocked");
+    std::fs::write(&gate_q_open, b"1").expect("gate_q_open");
+    wait_offscreen_question_open(&mut app, &ctx, claude);
+    assert_eq!(app.panel_attention(&local), Attention::NeedsYou);
+    std::fs::write(&gate_q_esc, b"1").expect("gate_q_esc");
+    wait_offscreen_attention(&mut app, &ctx, claude, &local, Attention::Idle, "question esc cleared");
+}
+
+#[cfg(unix)]
+fn wait_offscreen_question_open(app: &mut crate::app::HorizonApp, ctx: &egui::Context, claude: PanelId) {
+    let deadline = Instant::now() + PATIENCE;
+    while !matches!(
+        app.board
+            .panel(claude)
+            .and_then(|p| p.conversation().current())
+            .map(|doc| horizon_core::derive_agent_state(Some(&doc), true, false)),
+        Some(horizon_core::PanelAgentState::QuestionOpen(_))
+    ) {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for off-screen QuestionOpen"
+        );
+        let _ = app.board.process_output();
+        app.refresh_attention(ctx);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}

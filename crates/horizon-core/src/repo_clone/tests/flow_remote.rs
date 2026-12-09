@@ -5,9 +5,9 @@ use horizon_sync_protocol::{RepoCloneDestinationState, RepoCloneErrorKind, RepoC
 use crate::repo_clone::flow::{
     CloneEffect, CloneStep, CloneStepEvent, ConfirmAction, DestinationCheckState, HOME_TOO_OLD_CLONE_NOTICE,
     HomeRepoCloneAvailability, MAX_GITHUB_ROWS, abbreviate_remote_home, clone_error_line, destination_reason,
-    expand_remote_tilde, home_github_section_rows, home_github_status_line, home_pasted_clone_row,
-    home_pasted_old_home_notice, map_remote_clone_error, map_remote_destination_state, map_remote_probe_error,
-    map_remote_progress, remote_refusal_can_retry, remote_refusal_message, remote_workspace_name,
+    home_github_section_rows, home_github_status_line, home_pasted_clone_row, home_pasted_old_home_notice,
+    map_remote_clone_error, map_remote_destination_state, map_remote_probe_error, map_remote_progress,
+    remote_clone_error_line, remote_refusal_can_retry, remote_refusal_message, remote_workspace_name,
 };
 use crate::repo_clone::{CloneError, ClonePhase, CloneProgress, parse_clone_source};
 use crate::sync::{RepoCloneProbeError, RepoCloneRefusalReason, RepoSearchError, RepoSearchRow};
@@ -126,7 +126,7 @@ fn home_pasted_clone_row_and_old_home_notice_rules() {
 }
 
 #[test]
-fn remote_tilde_abbreviate_and_expand_use_only_known_home() {
+fn remote_tilde_abbreviation_uses_only_known_home() {
     assert_eq!(abbreviate_remote_home("/home/demo", Some("/home/demo")), "~");
     assert_eq!(
         abbreviate_remote_home("/home/demo/github/app", Some("/home/demo/")),
@@ -137,16 +137,6 @@ fn remote_tilde_abbreviate_and_expand_use_only_known_home() {
         "/home/demo2/github/app"
     );
     assert_eq!(abbreviate_remote_home("/srv/app", None), "/srv/app");
-
-    assert_eq!(
-        expand_remote_tilde("~", Some("/home/demo")),
-        PathBuf::from("/home/demo")
-    );
-    assert_eq!(
-        expand_remote_tilde("~/github/app", Some("/home/demo")),
-        PathBuf::from("/home/demo/github/app")
-    );
-    assert_eq!(expand_remote_tilde("~/github/app", None), PathBuf::from("~/github/app"));
 }
 
 fn confirm_destination(step: &CloneStep) -> (PathBuf, DestinationCheckState) {
@@ -254,6 +244,26 @@ fn remote_destination_states_and_probe_errors_map_cleanly() {
         map_remote_probe_error(RepoCloneProbeError::HomeTooOld).as_deref(),
         Some(HOME_TOO_OLD_CLONE_NOTICE)
     );
+}
+
+#[test]
+fn remote_clone_error_lines_name_the_home() {
+    assert_eq!(
+        remote_clone_error_line(&CloneError::AuthRequired),
+        "Authentication failed on the home. Sign in with `gh auth login` on the home, or check its Git credentials \
+         and SSH keys."
+    );
+    assert_eq!(
+        remote_clone_error_line(&CloneError::Network),
+        "The home could not reach the remote host. Check the network connection of the home."
+    );
+    for error in [
+        CloneError::NotFound,
+        CloneError::DestinationExists,
+        CloneError::Other("fatal: disk full".to_owned()),
+    ] {
+        assert_eq!(remote_clone_error_line(&error), clone_error_line(&error));
+    }
 }
 
 #[test]

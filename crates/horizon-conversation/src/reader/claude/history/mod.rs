@@ -9,6 +9,7 @@
 
 pub(super) mod banners;
 pub(super) mod dedup;
+pub(super) mod notices;
 
 use crate::reader::common::{parse_tool_call, trim_spaces};
 use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine};
@@ -16,10 +17,10 @@ use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine
 use super::is_result_hook;
 
 pub(crate) use banners::{
-    CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, is_banner_notice_line,
-    is_proved_compacted_saved_path_line, preprocess_claude_history,
+    CONVERSATION_CLEARED_LABEL, CONVERSATION_COMPACTED_LABEL, ClaudeHistoryPrepass, preprocess_claude_history,
 };
 pub(crate) use dedup::{ClaudeTurn, dedup_claude_redraw_turns};
+pub(crate) use notices::{claude_banner_notices_end, is_proved_compacted_saved_path_line};
 
 pub(super) fn starts_with_col0_claude_marker(plain: &str) -> bool {
     plain.starts_with("❯ ")
@@ -54,7 +55,7 @@ pub(super) fn is_block_drawing_char(ch: char) -> bool {
     ('\u{2580}'..='\u{259F}').contains(&ch)
 }
 
-pub(super) fn is_muted_fg(color: TerminalColor, attrs: CellAttributes) -> bool {
+pub(crate) fn is_muted_fg(color: TerminalColor, attrs: CellAttributes) -> bool {
     if attrs.contains(CellAttributes::DIM) {
         return true;
     }
@@ -65,13 +66,13 @@ pub(super) fn is_muted_fg(color: TerminalColor, attrs: CellAttributes) -> bool {
     }
 }
 
-pub(super) fn run_at_byte(line: &TerminalLine, byte_offset: usize) -> Option<&StyleRun> {
+pub(crate) fn run_at_byte(line: &TerminalLine, byte_offset: usize) -> Option<&StyleRun> {
     line.runs
         .iter()
         .find(|run| byte_offset >= run.start && byte_offset < run.end)
 }
 
-pub(super) fn all_visible_runs_match(
+pub(crate) fn all_visible_runs_match(
     line: &TerminalLine,
     start: usize,
     end: usize,

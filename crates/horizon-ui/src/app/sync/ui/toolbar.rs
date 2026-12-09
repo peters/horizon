@@ -48,7 +48,7 @@ pub(in crate::app) fn format_simulated_link_remaining(remaining: Duration) -> St
 pub(in crate::app) fn simulated_link_badge_text(status: SimulatedLinkStatus) -> String {
     format!(
         "Simulated: {} {}",
-        status.profile.as_str(),
+        status.label(),
         format_simulated_link_remaining(status.remaining)
     )
 }
@@ -314,20 +314,23 @@ mod tests {
     #[test]
     fn simulated_link_badge_formats_minutes_and_subminute_values() {
         let forty_two = SimulatedLinkStatus {
-            profile: ProfileName::Satellite,
+            spec: horizon_core::sync::LinkSpec::Profile(ProfileName::Satellite),
             remaining: Duration::from_secs(41 * 60 + 15),
+            schedule: None,
         };
         assert_eq!(simulated_link_badge_text(forty_two), "Simulated: satellite 42 min");
 
         let exact_min = SimulatedLinkStatus {
-            profile: ProfileName::MidHaul,
+            spec: horizon_core::sync::LinkSpec::Profile(ProfileName::MidHaul),
             remaining: Duration::from_secs(60),
+            schedule: None,
         };
         assert_eq!(simulated_link_badge_text(exact_min), "Simulated: mid-haul 1 min");
 
         let sub_min = SimulatedLinkStatus {
-            profile: ProfileName::Blackout,
+            spec: horizon_core::sync::LinkSpec::Profile(ProfileName::Blackout),
             remaining: Duration::from_secs(12),
+            schedule: None,
         };
         assert_eq!(simulated_link_badge_text(sub_min), "Simulated: blackout <1 min");
     }

@@ -23,6 +23,7 @@ pub(super) fn install(directory: &Path) -> io::Result<()> {
         "SessionEnd",
         "PreToolUse",
         "PostToolUse",
+        "PostToolUseFailure",
         "PermissionRequest",
         "Elicitation",
         "ElicitationResult",
@@ -52,7 +53,8 @@ mod tests {
         install(directory.path()).expect("install");
         let text = std::fs::read_to_string(directory.path().join("hooks/hooks.json")).expect("hooks");
         let value: serde_json::Value = serde_json::from_str(&text).expect("json");
-        assert_eq!(value["hooks"].as_object().expect("events").len(), 10);
+        assert_eq!(value["hooks"].as_object().expect("events").len(), 11);
+        assert!(value["hooks"].get("PostToolUseFailure").is_some());
         assert_eq!(value["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"], 3);
         assert!(!text.contains(directory.path().to_str().expect("path")));
         let extension = std::fs::read_to_string(directory.path().join(PI_EXTENSION_FILE)).expect("pi extension");

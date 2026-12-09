@@ -27,7 +27,7 @@ pub use lifecycle::{
 };
 pub(crate) use lifecycle::{WorkLaunch, WorkOwner, valid_observed_session_id};
 
-pub use ledger::{BlockedCause, HookEvent, TurnLedger};
+pub use ledger::{BlockedCause, BlockedKind, HookEvent, TurnLedger};
 pub use model_in_use::AgentModelInUse;
 pub use policy::{AskReason, RestartDecision, RestartEvidence, ResumePolicy, SuspendRecord};
 pub use prompt_detail::PromptDetail;
@@ -39,7 +39,8 @@ pub use repository::{
 };
 pub use store::{HookInput, StoredWork, WorkStore};
 pub use title::{
-    MAX_STATE_TITLE_BYTES, TITLE_SETTLE_MILLIS, TitleClaim, TitleState, title_name, title_reports_state, title_state,
+    MAX_STATE_TITLE_BYTES, TITLE_SETTLE_MILLIS, TitleClaim, TitleState, title_name, title_reports_state,
+    title_shows_working_spinner, title_state,
 };
 pub use transcript::{
     MAX_CODEX_REVIEWER_LINE_BYTES, MAX_CODEX_REVIEWER_SCAN_BYTES, TranscriptSnapshot, TurnState,

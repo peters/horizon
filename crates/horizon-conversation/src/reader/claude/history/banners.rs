@@ -1,19 +1,53 @@
 //! Claude Code startup/redrawn banner stripping, start-screen notice chrome
 //! removal, and `/clear` and `/compact` session dividers.
+//!
+//! # Redrawn banner proof when an earlier code fence is unclosed
+//!
+//! A long Claude Code session can leave an unclosed Markdown code fence in the
+//! parsed window (for example a fence opened in tool output, a fence truncated
+//! by scrollback eviction, or an unclosed ` ``` ` / `~~~` in an earlier answer).
+//! If the user then runs `/clear`, Claude Code redraws its 3-row startup banner
+//! and prints `❯ /clear`.
+//!
+//! To clear the old session without ever hiding a banner quoted inside a real
+//! fenced code block of an answer, a redrawn banner overrides an active
+//! `in_fence` state only when ALL of these structural proof signals hold:
+//! 1. **Complete 3-row logo form**: three consecutive rows (`idx..=idx + 2`)
+//!    inside `body_end`, each at column 0 or 1 (`leading_spaces <= 1`; answer
+//!    content under `●` is indented 2 spaces), none starting with a column-0
+//!    Claude conversation marker.
+//! 2. **Real terminal cell styling on every logo row**: each of the three rows
+//!    carries ANSI styling and its first block-drawing glyph (`U+2580..=U+259F`)
+//!    has a non-default foreground color.
+//! 3. **Versioned header on row 0**: row `idx` contains `Claude Code v<digit>`
+//!    (ASCII case-insensitive).
+//! 4. **Not inside a closed fenced block**: no matching closing fence for the
+//!    active fence appears within [`MAX_FENCED_BANNER_CLOSE_LOOKAHEAD`] lines
+//!    after the banner block before the next non-`/clear` conversation marker.
+//!
+//! When these four signals hold, the prepass resets `in_fence` at the proved
+//! banner, strips the banner and its bounded notices (see [`super::notices`]),
+//! and restarts fence state after a proved `/clear` divider.
 
 use crate::reader::common::{is_banner_line, parse_status, trim_spaces, update_fence};
-use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine};
+use crate::reader::input::{TerminalColor, TerminalLine};
 use crate::reader::layout::collapsed_tool;
 
-use super::{
-    all_visible_runs_match, is_block_drawing_char, is_muted_fg, leading_spaces, marker_opens_prose, run_at_byte,
-    starts_with_col0_claude_marker, starts_with_list_or_box,
-};
+use super::notices::{is_proved_compacted_notice_line, strip_banner_notices, strip_compact_echoes};
+use super::{is_block_drawing_char, leading_spaces, marker_opens_prose, run_at_byte, starts_with_col0_claude_marker};
 
 /// Label emitted for a `/clear` session boundary divider.
 pub(crate) const CONVERSATION_CLEARED_LABEL: &str = "Conversation cleared";
 /// Label emitted for a `/compact` session boundary divider.
 pub(crate) const CONVERSATION_COMPACTED_LABEL: &str = "Conversation compacted";
+
+/// Maximum lines scanned after a candidate redrawn banner while `in_fence` is
+/// active to check whether a closing fence proves the banner was quoted inside
+/// a closed fenced code block.
+const MAX_FENCED_BANNER_CLOSE_LOOKAHEAD: usize = 24;
+
+/// Maximum consecutive banner rows skipped before checking for a closing fence.
+const MAX_CONTIGUOUS_BANNER_ROWS: usize = 12;
 
 /// Result of pre-scanning Claude Code session chrome and `/clear` / `/compact`
 /// boundaries over `plain_slice[..body_end]`.
@@ -31,6 +65,20 @@ pub(crate) struct ClaudeHistoryPrepass {
     /// result should become a divider (only when no `∷ Conversation compacted`
     /// notice already appeared in the window).
     pub fallback_compact_divider_idx: Option<usize>,
+    /// Line index where an unclosed code fence opened during banner scanning
+    /// (if a fence remained open through `body_end`, after any `/clear`).
+    pub open_fence_start: Option<usize>,
+    /// Earliest line index of an open fence overridden by a proved redrawn
+    /// banner whose closing-fence lookahead still reaches `body_end` (so a
+    /// future closing fence appended after `body_end` could flip the override).
+    pub overridden_fence_start: Option<usize>,
+    /// Earliest line index of a stripped banner whose notice tail reached
+    /// `body_end` (with only blank lines after it), so a future `/clear` or
+    /// `∷ Conversation compacted` line could pair with it.
+    pub trailing_banner_start: Option<usize>,
+    /// Earliest `❯ /compact` line near `body_end` that could still pair with a
+    /// `⎿ Compacted...` line appended after `body_end`.
+    pub pending_compact_echo_start: Option<usize>,
 }
 
 impl ClaudeHistoryPrepass {
@@ -45,6 +93,14 @@ impl ClaudeHistoryPrepass {
     }
 }
 
+struct BannerStripResult {
+    banner_notice_end: Vec<bool>,
+    redrawn_banner_starts: Vec<usize>,
+    open_fence_start: Option<usize>,
+    overridden_fence_start: Option<usize>,
+    trailing_banner_start: Option<usize>,
+}
+
 /// Strip Claude Code startup/redrawn banners and their immediately following
 /// start-screen notices, locate any `/clear` or `/compact` boundaries paired
 /// with a startup banner, and hide proved `/compact` command echoes.
@@ -53,12 +109,12 @@ pub(crate) fn preprocess_claude_history(
     terminal_slice: &[TerminalLine],
     body_end: usize,
 ) -> ClaudeHistoryPrepass {
-    let (banner_notice_end, mut redrawn_banner_starts) =
-        strip_claude_banners_and_notices(plain_slice, terminal_slice, body_end);
+    let stripped = strip_claude_banners_and_notices(plain_slice, terminal_slice, body_end);
 
     // Locate the latest standalone `❯ /clear` at column 0 immediately preceded
     // by a stripped Claude Code startup banner (only blank lines between them).
-    let clear_divider_idx = find_latest_clear_after_banner(plain_slice, terminal_slice, body_end, &banner_notice_end);
+    let clear_divider_idx =
+        find_latest_clear_after_banner(plain_slice, terminal_slice, body_end, &stripped.banner_notice_end);
     if let Some(clear_idx) = clear_divider_idx {
         for line in &mut plain_slice[..=clear_idx] {
             line.clear();
@@ -66,21 +122,39 @@ pub(crate) fn preprocess_claude_history(
     }
 
     let start = clear_divider_idx.map_or(0, |i| i + 1);
+    let mut redrawn_banner_starts = stripped.redrawn_banner_starts;
     redrawn_banner_starts.retain(|&i| i >= start);
+    let open_fence_start = stripped.open_fence_start.filter(|&i| i >= start);
+    let trailing_banner_start = stripped.trailing_banner_start.filter(|&i| i >= start);
 
     // Locate proved `∷ Conversation compacted` notices (column 0, muted/italic
     // cells, immediately after a stripped redrawn banner).
-    let compacted_divider_indices =
-        find_compacted_dividers_after_banner(plain_slice, terminal_slice, start, body_end, &banner_notice_end);
+    let compacted_divider_indices = find_compacted_dividers_after_banner(
+        plain_slice,
+        terminal_slice,
+        start,
+        body_end,
+        &stripped.banner_notice_end,
+    );
     let has_compacted_notice = !compacted_divider_indices.is_empty();
-    let fallback_compact_divider_idx =
-        strip_compact_echoes(plain_slice, terminal_slice, start, body_end, has_compacted_notice);
+    let (fallback_compact_divider_idx, pending_compact_echo_start) = strip_compact_echoes(
+        plain_slice,
+        terminal_slice,
+        start,
+        body_end,
+        has_compacted_notice,
+        &stripped.banner_notice_end,
+    );
 
     ClaudeHistoryPrepass {
         clear_divider_idx,
         compacted_divider_indices,
         redrawn_banner_starts,
         fallback_compact_divider_idx,
+        open_fence_start,
+        overridden_fence_start: stripped.overridden_fence_start,
+        trailing_banner_start,
+        pending_compact_echo_start,
     }
 }
 
@@ -88,10 +162,13 @@ fn strip_claude_banners_and_notices(
     plain_slice: &mut [String],
     terminal_slice: &[TerminalLine],
     body_end: usize,
-) -> (Vec<bool>, Vec<usize>) {
+) -> BannerStripResult {
     let mut banner_notice_end = vec![false; body_end];
     let mut redrawn_banner_starts = Vec::new();
     let mut in_fence: Option<(char, usize)> = None;
+    let mut open_fence_start: Option<usize> = None;
+    let mut overridden_fence_start: Option<usize> = None;
+    let mut last_banner_span: Option<(usize, usize)> = None;
     let mut in_prose = false;
     let mut saw_conversation_marker = false;
     let mut idx = 0usize;
@@ -101,9 +178,27 @@ fn strip_claude_banners_and_notices(
         let trimmed = trim_spaces(plain);
         let fence_before = in_fence;
         update_fence(&mut in_fence, trimmed);
-        if in_fence != fence_before || in_fence.is_some() || trimmed.is_empty() {
+        if in_fence != fence_before {
+            open_fence_start = if in_fence.is_some() { Some(idx) } else { None };
             idx += 1;
             continue;
+        }
+        if trimmed.is_empty() {
+            idx += 1;
+            continue;
+        }
+        if let Some(active_fence) = in_fence {
+            let Some(lookahead_reaches_end) =
+                check_fenced_redrawn_claude_banner(plain_slice, terminal_slice, idx, body_end, active_fence)
+            else {
+                idx += 1;
+                continue;
+            };
+            if lookahead_reaches_end && let Some(fence_idx) = open_fence_start {
+                overridden_fence_start = Some(overridden_fence_start.map_or(fence_idx, |cur| cur.min(fence_idx)));
+            }
+            in_fence = None;
+            open_fence_start = None;
         }
         if starts_with_col0_claude_marker(plain) {
             saw_conversation_marker = true;
@@ -118,198 +213,210 @@ fn strip_claude_banners_and_notices(
             continue;
         }
 
-        // Boxed startup banner at column 0 (`╭...╮` or `┌...┐`).
-        if !in_prose
-            && (plain.starts_with('╭') || plain.starts_with('┌'))
-            && let Some(close) = find_claude_banner_box_close(plain_slice, idx, body_end)
-        {
+        if let Some(next_idx) = try_strip_banner_and_notices_at(
+            plain_slice,
+            terminal_slice,
+            idx,
+            body_end,
+            in_prose,
+            saw_conversation_marker,
+        ) {
             if saw_conversation_marker {
                 redrawn_banner_starts.push(idx);
             }
-            for line in &mut plain_slice[idx..=close] {
-                line.clear();
-            }
             in_prose = false;
-            idx = strip_banner_notices(plain_slice, terminal_slice, close + 1, body_end);
-            let mark = idx.saturating_sub(1);
+            let mark = next_idx.saturating_sub(1);
             if mark < body_end {
                 banner_notice_end[mark] = true;
+                last_banner_span = Some((idx, mark));
             }
+            idx = next_idx;
             continue;
         }
+        idx += 1;
+    }
 
-        if !is_proved_claude_banner_header(
-            plain,
+    let trailing_banner_start = last_banner_span.and_then(|(start_idx, mark)| {
+        let only_blanks_after = ((mark + 1)..body_end).all(|j| trim_spaces(&plain_slice[j]).is_empty());
+        only_blanks_after.then_some(start_idx)
+    });
+
+    BannerStripResult {
+        banner_notice_end,
+        redrawn_banner_starts,
+        open_fence_start,
+        overridden_fence_start,
+        trailing_banner_start,
+    }
+}
+
+fn try_strip_banner_and_notices_at(
+    plain_slice: &mut [String],
+    terminal_slice: &[TerminalLine],
+    idx: usize,
+    body_end: usize,
+    in_prose: bool,
+    saw_conversation_marker: bool,
+) -> Option<usize> {
+    let plain = &plain_slice[idx];
+
+    // Boxed startup banner at column 0 (`╭...╮` or `┌...┐`).
+    if !in_prose
+        && (plain.starts_with('╭') || plain.starts_with('┌'))
+        && let Some(close) = find_claude_banner_box_close(plain_slice, idx, body_end)
+    {
+        for line in &mut plain_slice[idx..=close] {
+            line.clear();
+        }
+        return Some(strip_banner_notices(plain_slice, terminal_slice, close + 1, body_end));
+    }
+
+    if !is_proved_claude_banner_header(
+        plain,
+        &terminal_slice[idx],
+        plain_slice.get(idx + 1).map(String::as_str),
+        !saw_conversation_marker,
+    ) {
+        return None;
+    }
+
+    // Clear the contiguous banner block (including consecutive redrawn
+    // banners such as after `/clear`) and its immediately following notices.
+    let after_banner = clear_plain_banner_run(plain_slice, terminal_slice, idx, body_end, !saw_conversation_marker);
+    Some(strip_banner_notices(
+        plain_slice,
+        terminal_slice,
+        after_banner,
+        body_end,
+    ))
+}
+
+/// Check whether `plain_slice[idx..]` begins a proved 3-row styled Claude Code
+/// redrawn startup banner that overrides an active `in_fence` state.
+///
+/// Returns `None` if the banner is not proved or is followed by a closing fence
+/// within [`MAX_FENCED_BANNER_CLOSE_LOOKAHEAD`] lines. Returns `Some(true)` if
+/// the lookahead reached `body_end` without seeing a non-`/clear` conversation
+/// marker (meaning a future appended closing fence could still flip the check),
+/// or `Some(false)` if the decision is already final.
+fn check_fenced_redrawn_claude_banner(
+    plain_slice: &[String],
+    terminal_slice: &[TerminalLine],
+    idx: usize,
+    body_end: usize,
+    active_fence: (char, usize),
+) -> Option<bool> {
+    if idx + 2 >= body_end {
+        return None;
+    }
+    if !contains_claude_code_version(trim_spaces(&plain_slice[idx])) {
+        return None;
+    }
+    for row in idx..=(idx + 2) {
+        if !is_styled_logo_row(&plain_slice[row], &terminal_slice[row]) {
+            return None;
+        }
+    }
+
+    // Skip past any consecutive redrawn banner rows (bounded).
+    let mut after_banner = idx + 3;
+    let banner_limit = body_end.min(after_banner + MAX_CONTIGUOUS_BANNER_ROWS);
+    while after_banner < banner_limit {
+        let next_plain = &plain_slice[after_banner];
+        let next_trimmed = trim_spaces(next_plain);
+        if next_trimmed.is_empty()
+            || starts_with_col0_claude_marker(next_plain)
+            || leading_spaces(next_plain) > 1
+            || !(is_styled_logo_row(next_plain, &terminal_slice[after_banner])
+                || is_banner_line(next_trimmed)
+                || next_trimmed.to_lowercase().starts_with("tip:"))
+        {
+            break;
+        }
+        after_banner += 1;
+    }
+
+    let lookahead_end = body_end.min(after_banner + MAX_FENCED_BANNER_CLOSE_LOOKAHEAD);
+    for scan in after_banner..lookahead_end {
+        let plain = &plain_slice[scan];
+        let trimmed = trim_spaces(plain);
+        if trimmed.is_empty() {
+            continue;
+        }
+        if closes_active_fence(active_fence, trimmed) {
+            return None;
+        }
+        if is_non_clear_conversation_marker(plain, &terminal_slice[scan]) {
+            return Some(false);
+        }
+    }
+    Some(after_banner + MAX_FENCED_BANNER_CLOSE_LOOKAHEAD > body_end)
+}
+
+fn is_styled_logo_row(plain: &str, terminal_line: &TerminalLine) -> bool {
+    if leading_spaces(plain) > 1 || starts_with_col0_claude_marker(plain) || !terminal_line.has_ansi() {
+        return false;
+    }
+    plain
+        .char_indices()
+        .find(|&(_, ch)| is_block_drawing_char(ch))
+        .and_then(|(byte_idx, _)| run_at_byte(terminal_line, byte_idx))
+        .is_some_and(|run| run.fg != TerminalColor::DefaultForeground)
+}
+
+fn contains_claude_code_version(trimmed: &str) -> bool {
+    const NEEDLE: &[u8] = b"claude code v";
+    let bytes = trimmed.as_bytes();
+    if bytes.len() <= NEEDLE.len() {
+        return false;
+    }
+    bytes
+        .windows(NEEDLE.len() + 1)
+        .any(|window| window[..NEEDLE.len()].eq_ignore_ascii_case(NEEDLE) && window[NEEDLE.len()].is_ascii_digit())
+}
+
+fn closes_active_fence((fence_ch, fence_len): (char, usize), trimmed: &str) -> bool {
+    let count = trimmed.bytes().take_while(|&b| b == fence_ch as u8).count();
+    count >= fence_len && trim_spaces(&trimmed[count..]).is_empty()
+}
+
+fn is_non_clear_conversation_marker(plain: &str, terminal_line: &TerminalLine) -> bool {
+    if starts_with_col0_claude_marker(plain) {
+        return !is_proved_standalone_clear_command(plain, terminal_line);
+    }
+    parse_status(plain).is_some() || collapsed_tool(plain).is_some()
+}
+
+fn clear_plain_banner_run(
+    plain_slice: &mut [String],
+    terminal_slice: &[TerminalLine],
+    mut idx: usize,
+    body_end: usize,
+    is_leading_preamble: bool,
+) -> usize {
+    plain_slice[idx].clear();
+    idx += 1;
+    while idx < body_end {
+        let next_plain = &plain_slice[idx];
+        let next = trim_spaces(next_plain);
+        if next.is_empty() || starts_with_col0_claude_marker(next_plain) || leading_spaces(next_plain) > 1 {
+            break;
+        }
+        if is_proved_claude_banner_header(
+            next_plain,
             &terminal_slice[idx],
             plain_slice.get(idx + 1).map(String::as_str),
-            !saw_conversation_marker,
-        ) {
+            is_leading_preamble,
+        ) || is_banner_line(next)
+            || next.to_lowercase().starts_with("tip:")
+        {
+            plain_slice[idx].clear();
             idx += 1;
-            continue;
-        }
-
-        // Clear the contiguous banner block (including consecutive redrawn
-        // banners such as after `/clear`).
-        if saw_conversation_marker {
-            redrawn_banner_starts.push(idx);
-        }
-        in_prose = false;
-        plain_slice[idx].clear();
-        idx += 1;
-        while idx < body_end {
-            let next_plain = &plain_slice[idx];
-            let next = trim_spaces(next_plain);
-            if next.is_empty() || starts_with_col0_claude_marker(next_plain) || leading_spaces(next_plain) > 1 {
-                break;
-            }
-            if is_proved_claude_banner_header(
-                next_plain,
-                &terminal_slice[idx],
-                plain_slice.get(idx + 1).map(String::as_str),
-                !saw_conversation_marker,
-            ) || is_banner_line(next)
-                || next.to_lowercase().starts_with("tip:")
-            {
-                plain_slice[idx].clear();
-                idx += 1;
-            } else {
-                break;
-            }
-        }
-
-        // Clear proved start-screen notice chrome immediately following the
-        // banner, before the first conversation marker.
-        idx = strip_banner_notices(plain_slice, terminal_slice, idx, body_end);
-        let mark = idx.saturating_sub(1);
-        if mark < body_end {
-            banner_notice_end[mark] = true;
+        } else {
+            break;
         }
     }
-
-    (banner_notice_end, redrawn_banner_starts)
-}
-
-/// Return `true` when `plain` + `terminal_line` match Claude Code's proved
-/// `∷ Conversation compacted` divider line: column 0, muted `∷` glyph, and
-/// italic muted body text.
-#[must_use]
-pub(crate) fn is_proved_compacted_notice_line(plain: &str, terminal_line: &TerminalLine) -> bool {
-    if !plain.starts_with("∷ Conversation compacted") {
-        return false;
-    }
-    let Some(glyph_run) = run_at_byte(terminal_line, 0) else {
-        return false;
-    };
-    if !is_muted_fg(glyph_run.fg, glyph_run.attributes) {
-        return false;
-    }
-    let body_start = "∷ ".len();
-    all_visible_runs_match(terminal_line, body_start, plain.len(), |run| {
-        run.attributes.contains(CellAttributes::ITALIC) && is_muted_fg(run.fg, run.attributes)
-    })
-}
-
-/// Return `true` when `plain` + `terminal_line` match the muted indented path
-/// continuation line right below a proved `∷ Conversation compacted` divider.
-#[must_use]
-pub(crate) fn is_proved_compacted_saved_path_line(plain: &str, terminal_line: &TerminalLine) -> bool {
-    if !plain.starts_with("  Earlier messages are saved in ") {
-        return false;
-    }
-    all_visible_runs_match(terminal_line, 2, plain.len(), |run| is_muted_fg(run.fg, run.attributes))
-}
-
-/// Return `true` when `trimmed` is a `<N> more notice[s] hidden (ctrl+o to expand)` line.
-#[must_use]
-pub(crate) fn is_hidden_notice_count_line(trimmed: &str) -> bool {
-    let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
-    if digits == 0 {
-        return false;
-    }
-    let rest = &trimmed[digits..];
-    rest == " more notice hidden (ctrl+o to expand)" || rest == " more notices hidden (ctrl+o to expand)"
-}
-
-/// Return `true` when `plain` + `terminal_line` match a proved banner-attached
-/// notice line (used by both history stripping and `model_info` banner-to-`/clear`
-/// adjacency checks).
-#[must_use]
-pub(crate) fn is_banner_notice_line(plain: &str, terminal_line: &TerminalLine) -> bool {
-    let trimmed = trim_spaces(plain);
-    if trimmed.is_empty() {
-        return false;
-    }
-    if is_proved_hidden_notice_count_line(plain, terminal_line) {
-        return true;
-    }
-    if is_proved_mcp_warning_notice(plain, terminal_line) {
-        return true;
-    }
-    if is_proved_auto_mode_notice_start(plain, terminal_line) {
-        return true;
-    }
-    is_proved_indented_update_notice(plain, terminal_line)
-}
-
-fn is_proved_hidden_notice_count_line(plain: &str, terminal_line: &TerminalLine) -> bool {
-    if leading_spaces(plain) != 2 {
-        return false;
-    }
-    let trimmed = &plain[2..];
-    if !is_hidden_notice_count_line(trimmed) {
-        return false;
-    }
-    all_visible_runs_match(terminal_line, 2, plain.len(), |run| is_muted_fg(run.fg, run.attributes))
-}
-
-fn is_proved_mcp_warning_notice(plain: &str, terminal_line: &TerminalLine) -> bool {
-    if !plain.starts_with("⚠ ") || !plain.contains("· run /") {
-        return false;
-    }
-    run_at_byte(terminal_line, 0).is_some_and(|run| run.fg != TerminalColor::DefaultForeground)
-}
-
-fn is_proved_auto_mode_notice_start(plain: &str, terminal_line: &TerminalLine) -> bool {
-    if !plain.starts_with("∷ ") || plain.starts_with("∷ Conversation compacted") {
-        return false;
-    }
-    let Some(glyph_run) = run_at_byte(terminal_line, 0) else {
-        return false;
-    };
-    if !is_muted_fg(glyph_run.fg, glyph_run.attributes) {
-        return false;
-    }
-    all_visible_runs_match(terminal_line, "∷ ".len(), plain.len(), |run| {
-        run.attributes.contains(CellAttributes::ITALIC) && is_muted_fg(run.fg, run.attributes)
-    })
-}
-
-fn is_proved_auto_mode_notice_cont(plain: &str, terminal_line: &TerminalLine) -> bool {
-    if leading_spaces(plain) != 2 || starts_with_col0_claude_marker(plain) {
-        return false;
-    }
-    all_visible_runs_match(terminal_line, 2, plain.len(), |run| {
-        run.attributes.contains(CellAttributes::ITALIC) && is_muted_fg(run.fg, run.attributes)
-    })
-}
-
-fn is_proved_indented_update_notice(plain: &str, terminal_line: &TerminalLine) -> bool {
-    if leading_spaces(plain) != 2 {
-        return false;
-    }
-    let trimmed = &plain[2..];
-    if starts_with_list_or_box(trimmed) {
-        return false;
-    }
-    let lower = trimmed.to_lowercase();
-    if lower.ends_with("switch with /model.") {
-        return !terminal_line.has_ansi()
-            || plain
-                .rfind("/model")
-                .and_then(|pos| run_at_byte(terminal_line, pos))
-                .is_some_and(|run| run.fg != TerminalColor::DefaultForeground);
-    }
-    lower.contains("of your weekly limit") || lower.contains("· run /mcp")
+    idx
 }
 
 fn is_proved_claude_banner_header(
@@ -330,15 +437,8 @@ fn is_proved_claude_banner_header(
 
     // Modern 3-line block-drawing logo banner (` ▐▛███▛█   Claude Code v...`).
     if trimmed.chars().any(is_block_drawing_char) && lower.contains("claude code") {
-        if terminal_line.has_ansi() {
-            let styled_logo = plain
-                .char_indices()
-                .find(|&(_, ch)| is_block_drawing_char(ch))
-                .and_then(|(byte_idx, _)| run_at_byte(terminal_line, byte_idx))
-                .is_some_and(|run| run.fg != TerminalColor::DefaultForeground);
-            if styled_logo {
-                return true;
-            }
+        if is_styled_logo_row(plain, terminal_line) {
+            return true;
         }
         // Plain-text (non-ANSI) leading banner capture (e.g. c21): require the
         // column-0 second logo row immediately below.
@@ -381,66 +481,6 @@ fn find_claude_banner_box_close(plain_slice: &[String], open_idx: usize, body_en
     has_header.then_some(close)
 }
 
-fn strip_banner_notices(
-    plain_slice: &mut [String],
-    terminal_slice: &[TerminalLine],
-    mut idx: usize,
-    body_end: usize,
-) -> usize {
-    let mut last_cleared = idx;
-    while idx < body_end {
-        let plain = &plain_slice[idx];
-        let trimmed = trim_spaces(plain);
-        if trimmed.is_empty() {
-            idx += 1;
-            continue;
-        }
-        if starts_with_col0_claude_marker(plain) || is_proved_compacted_notice_line(plain, &terminal_slice[idx]) {
-            break;
-        }
-        // `∷ Auto mode ...` system notice and its italic muted continuation lines.
-        if is_proved_auto_mode_notice_start(plain, &terminal_slice[idx]) {
-            plain_slice[idx].clear();
-            idx += 1;
-            last_cleared = idx;
-            while idx < body_end && is_proved_auto_mode_notice_cont(&plain_slice[idx], &terminal_slice[idx]) {
-                plain_slice[idx].clear();
-                idx += 1;
-                last_cleared = idx;
-            }
-            continue;
-        }
-        // `⚠ N MCP servers need authentication · run /mcp`
-        if is_proved_mcp_warning_notice(plain, &terminal_slice[idx]) {
-            plain_slice[idx].clear();
-            idx += 1;
-            last_cleared = idx;
-            continue;
-        }
-        // `<N> more notice(s) hidden (ctrl+o to expand)`
-        if is_proved_hidden_notice_count_line(plain, &terminal_slice[idx]) {
-            plain_slice[idx].clear();
-            idx += 1;
-            last_cleared = idx;
-            continue;
-        }
-        // Indented notice line immediately above `<N> more notice(s) hidden`
-        // or matching a recorded banner notice suffix.
-        if leading_spaces(plain) == 2 && !starts_with_list_or_box(trimmed) {
-            let followed_by_hidden = ((idx + 1)..body_end.min(idx + 3))
-                .any(|j| is_proved_hidden_notice_count_line(&plain_slice[j], &terminal_slice[j]));
-            if followed_by_hidden || is_proved_indented_update_notice(plain, &terminal_slice[idx]) {
-                plain_slice[idx].clear();
-                idx += 1;
-                last_cleared = idx;
-                continue;
-            }
-        }
-        break;
-    }
-    last_cleared
-}
-
 fn find_latest_clear_after_banner(
     plain_slice: &[String],
     terminal_slice: &[TerminalLine],
@@ -450,6 +490,10 @@ fn find_latest_clear_after_banner(
     let mut latest = None;
     let mut in_fence: Option<(char, usize)> = None;
     for idx in 0..body_end {
+        if banner_notice_end[idx] {
+            in_fence = None;
+            continue;
+        }
         let fence_before = in_fence;
         update_fence(&mut in_fence, trim_spaces(&plain_slice[idx]));
         if in_fence != fence_before
@@ -475,6 +519,10 @@ fn find_compacted_dividers_after_banner(
     let mut indices = Vec::new();
     let mut in_fence: Option<(char, usize)> = None;
     for idx in start..body_end {
+        if banner_notice_end[idx] {
+            in_fence = None;
+            continue;
+        }
         let fence_before = in_fence;
         update_fence(&mut in_fence, trim_spaces(&plain_slice[idx]));
         if in_fence != fence_before || in_fence.is_some() {
@@ -513,82 +561,4 @@ fn is_proved_standalone_clear_command(line: &str, terminal_line: &TerminalLine) 
     !terminal_line.has_ansi()
         || run_at_byte(terminal_line, 0)
             .is_some_and(|run| run.fg != TerminalColor::DefaultForeground || run.bg != TerminalColor::DefaultBackground)
-}
-
-fn strip_compact_echoes(
-    plain_slice: &mut [String],
-    terminal_slice: &[TerminalLine],
-    start: usize,
-    body_end: usize,
-    has_compacted_notice: bool,
-) -> Option<usize> {
-    let mut fallback_idx = None;
-    let mut in_fence: Option<(char, usize)> = None;
-    let mut idx = start;
-    while idx < body_end {
-        let fence_before = in_fence;
-        update_fence(&mut in_fence, trim_spaces(&plain_slice[idx]));
-        if in_fence != fence_before || in_fence.is_some() {
-            idx += 1;
-            continue;
-        }
-        let plain = &plain_slice[idx];
-        let is_compact_cmd = plain
-            .strip_prefix("❯ ")
-            .or_else(|| plain.strip_prefix("❯\u{00A0}"))
-            .is_some_and(|rest| trim_spaces(rest) == "/compact")
-            && run_at_byte(&terminal_slice[idx], 0).is_some_and(|run| {
-                run.fg != TerminalColor::DefaultForeground || run.bg != TerminalColor::DefaultBackground
-            });
-        if !is_compact_cmd {
-            idx += 1;
-            continue;
-        }
-        let next_non_empty = ((idx + 1)..body_end.min(idx + 3)).find(|&j| !trim_spaces(&plain_slice[j]).is_empty());
-        let Some(res_idx) = next_non_empty else {
-            idx += 1;
-            continue;
-        };
-        if !is_proved_compact_result_line(&plain_slice[res_idx], &terminal_slice[res_idx]) {
-            idx += 1;
-            continue;
-        }
-        plain_slice[idx].clear();
-        if !has_compacted_notice {
-            fallback_idx = Some(idx);
-        }
-        let mut scan = res_idx;
-        while scan < body_end && is_proved_compact_hook_line(&plain_slice[scan], &terminal_slice[scan]) {
-            plain_slice[scan].clear();
-            scan += 1;
-        }
-        idx = scan;
-    }
-    fallback_idx
-}
-
-fn is_proved_compact_hook_line(plain: &str, terminal_line: &TerminalLine) -> bool {
-    let indent = leading_spaces(plain);
-    if indent > 2 {
-        return false;
-    }
-    let rest = &plain[indent..];
-    if !rest.starts_with('⎿') {
-        return false;
-    }
-    run_at_byte(terminal_line, indent).is_some_and(|run| is_muted_fg(run.fg, run.attributes))
-}
-
-fn is_proved_compact_result_line(plain: &str, terminal_line: &TerminalLine) -> bool {
-    if !is_proved_compact_hook_line(plain, terminal_line) {
-        return false;
-    }
-    let Some(pos) = plain.find("Compacted") else {
-        return false;
-    };
-    let before = trim_spaces(&plain[leading_spaces(plain) + '⎿'.len_utf8()..pos]);
-    if !before.is_empty() {
-        return false;
-    }
-    run_at_byte(terminal_line, pos).is_some_and(|run| is_muted_fg(run.fg, run.attributes))
 }

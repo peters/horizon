@@ -1,8 +1,6 @@
 //! Pure, I/O-free model for the home-picker GITHUB section, pasted clone row,
 //! and remote clone-step text and state mappings.
 
-use std::path::PathBuf;
-
 use horizon_sync_protocol::{RepoCloneDestinationState, RepoCloneErrorKind, RepoClonePhase};
 
 use crate::sync::{RepoCloneProbeError, RepoCloneRefusalReason, RepoSearchError, RepoSearchRow};
@@ -11,7 +9,7 @@ use super::super::child::sanitize_untrusted_text;
 use super::super::destination::{DestinationError, DestinationState};
 use super::super::job::{CloneError, ClonePhase, CloneProgress};
 use super::super::source::{CloneSource, parse_clone_source_with_shorthand};
-use super::machine::DestinationCheckState;
+use super::machine::{DestinationCheckState, clone_error_line};
 use super::section::{MAX_GITHUB_ROWS, PastedCloneRow};
 
 const MAX_DISPLAY_TEXT_CHARS: usize = 200;
@@ -28,6 +26,9 @@ pub const HOME_CLONE_CONNECTION_LOST_NOTICE: &str =
 /// Notice shown after reconnecting when a destination probe confirms that the
 /// clone finished while disconnected.
 pub const HOME_CLONE_RECONNECT_DONE_NOTICE: &str = "The clone finished while disconnected. Open the existing folder.";
+
+/// Notice shown after reconnecting while the clone still runs at the home.
+pub const HOME_CLONE_STILL_RUNNING_NOTICE: &str = "The clone still runs at the home.";
 
 /// Notice shown while waiting for the home to confirm cancellation of a
 /// running clone.
@@ -166,22 +167,6 @@ pub fn abbreviate_remote_home(path: &str, known_home: Option<&str>) -> String {
     path.to_owned()
 }
 
-/// Expands a leading `~` or `~/` against the home's `known_home`. Never reads
-/// the local `$HOME` environment variable.
-#[must_use]
-pub fn expand_remote_tilde(raw: &str, known_home: Option<&str>) -> PathBuf {
-    let trimmed = raw.trim();
-    if let Some(home) = known_home.map(|h| h.trim_end_matches('/')).filter(|h| !h.is_empty()) {
-        if trimmed == "~" {
-            return PathBuf::from(home);
-        }
-        if let Some(rest) = trimmed.strip_prefix("~/") {
-            return PathBuf::from(format!("{home}/{rest}"));
-        }
-    }
-    PathBuf::from(trimmed)
-}
-
 /// Maps a wire [`RepoCloneDestinationState`] into the shared
 /// [`DestinationCheckState`] used by `CloneStep`.
 #[must_use]
@@ -271,6 +256,21 @@ pub fn map_remote_clone_error(kind: RepoCloneErrorKind, detail: Option<&str>) ->
             CloneError::Other(clean)
         }
         RepoCloneErrorKind::Unspecified => CloneError::Other(String::new()),
+    }
+}
+
+/// Returns the one-line user-facing message for a clone that failed on a
+/// home. The texts name the home, because the person must act there.
+#[must_use]
+pub fn remote_clone_error_line(error: &CloneError) -> String {
+    match error {
+        CloneError::AuthRequired => "Authentication failed on the home. Sign in with `gh auth login` on the home, \
+             or check its Git credentials and SSH keys."
+            .to_owned(),
+        CloneError::Network => {
+            "The home could not reach the remote host. Check the network connection of the home.".to_owned()
+        }
+        other => clone_error_line(other),
     }
 }
 

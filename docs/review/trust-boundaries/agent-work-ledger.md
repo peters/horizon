@@ -118,11 +118,85 @@ untrusted input.
   `SessionStart`, which starts a new conversation (`clear`). It reads only the
   conversation ID, the event name, `cwd`, `transcriptPath` and
   `terminationReason`, never `lastUserInput` or tool arguments.
-- **Title claims are bounded and store no text.** `title_state` applies only to
-  `PanelKind::Codex`, rejects titles longer than `MAX_STATE_TITLE_BYTES` (`512`
-  bytes), matches only a braille spinner frame at the start of the title or the
-  two `Action Required` prefixes, requires `TITLE_SETTLE_MILLIS` (`400` ms) of
-  plain title before it closes an open turn, and stores no request text on disk.
+- **Title claims are bounded and store no text.** `title_state` and
+  `title_reports_state` apply only to `PanelKind::Codex`, reject titles longer
+  than `MAX_STATE_TITLE_BYTES` (`512` bytes), match only a braille spinner frame
+  at the start of the title or the two `Action Required` prefixes, require
+  `TITLE_SETTLE_MILLIS` (`400` ms) of plain title before closing an open turn,
+  and store no request text on disk. `title_shows_working_spinner` in the same
+  module (`crates/horizon-core/src/agent_work/title.rs`) reuses the same
+  `MAX_STATE_TITLE_BYTES` bound and spinner-prefix rules to report whether a
+  `Codex` (braille spinner) or `Claude` (braille or half-circle `◐◑◒◓` spinner;
+  idle `✳` returns `false`) title is actively spinning, without enabling
+  `TitleClaim` for `Claude`.
+- **`PostToolUseFailure` closes an interrupted tool call without erasing other
+  questions.** Claude Code reports failed and interrupted tool calls through
+  `PostToolUseFailure` (`crates/horizon-ui/src/plugin_install/work_hooks.rs`).
+  `TurnLedger` removes the matching `tool_use_id` from `open_tool_uses` and
+  `pending_questions`. When `is_interrupt` is `true`, `TurnLedger` vetoes
+  automatic resume and closes the turn as `TurnState::Interrupted` only when no
+  other unresolved question remains; otherwise it keeps `TurnState::Blocked`.
+  When `is_interrupt` is `false` or absent, the turn stays open in
+  `TurnState::Working`. The separate `Interrupt` event keeps its suspend-race
+  rule: an `Interrupt` with a non-empty `pending_questions` list stays in
+  `TurnState::Blocked`.
+- **Terminal-state reconciliation clears only on positive interrupt or prompt
+  evidence, a non-spinning title, and a fresh ledger read.** Terminal text and
+  terminal titles are agent-controlled output.
+  `AttentionBoard::reconcile_terminal_state`
+  (`crates/horizon-core/src/attention.rs`) accepts only a typed
+  `TerminalStateObservation` derived from a parsed `ConversationDocument`, the
+  terminal working indicator, `title_shows_working_spinner`, and a typed
+  `Option<InterruptMarker>` extracted by `extract_interrupt_marker`
+  (`crates/horizon-conversation/src/reader/interrupt.rs`). It never clears
+  `Blocked` or `Working` by a timer, never changes acknowledgement state
+  (`seen_at_millis` or `marked_unread`), and never overwrites ledger-derived
+  fields (`state`, `blocked_cause`, `blocked_kind`, `state_since_millis`,
+  `ended_at_millis`). Before clearing, it requires one fresh ledger read started
+  strictly after the screen settled at `PanelAgentState::WaitingForInput`
+  (`AttentionBoard::begin_fresh_ledger_read` / `finish_fresh_ledger_read`,
+  triggered immediately via `AttentionJob::PollNow` on `AttentionWorker`), so
+  reconciliation does not race with an already-written unread hook. For
+  `TurnState::Blocked`, it clears toward `Attention::Idle` (or
+  `Attention::Background` when `background_tasks > 0`) only when no parallel
+  call of the same turn is still blocked or open
+  (`TurnLedger::has_parallel_calls_while_blocked` is `false`),
+  `TurnLedger::blocked_kind` matches an explicit clearable `BlockedKind`
+  (`QuestionTool` or `PermissionRequest`, with no wildcard arm), the
+  conversation reader positively observed that exact screen open after the
+  blocking hook (`PanelAgentState::QuestionOpen` or
+  `PanelAgentState::PermissionOpen(PermissionPromptForm::Parsed { .. })`), the
+  reader has now settled back at `PanelAgentState::WaitingForInput` with no
+  working indicator, and `title_working` is `false`. Every other blocker kind
+  (`BlockedKind::Elicitation`, `None` for unrecognised or mixed prompts, and
+  any future kind) stays `NeedsYou`. For `TurnState::Working`, seeing the
+  working line disappear and the prompt return is not evidence that work ended:
+  reconciliation clears `Working` only when `extract_interrupt_marker`
+  positively observed a trailing structural `InterruptMarkerKind`
+  (`ToolInterrupted`, `StreamInterrupted`, or `QuestionDeclined`, matched
+  exhaustively with no wildcard arm) at a monotonic logical line strictly after
+  the last ledger hook (`marker.line_id > turn_baseline_interrupt_line`), the
+  reader is settled at `PanelAgentState::WaitingForInput` with no working
+  indicator, and `title_working` is `false`. Each marker requires recorded
+  position, glyph, and muted ANSI style outside fenced code blocks (`  ⎿ `
+  under a tool row for `ToolInterrupted`, column-0 `∷ ` for
+  `StreamInterrupted`, and column-0 muted `● Declined to answer Claude's
+  questions:` followed by `  ⎿ ` for `QuestionDeclined`), so ordinary prose
+  mentioning "Interrupted" never matches. Because the fallback only clears
+  toward `Idle` (or `Background`), the worst case of a forged marker paired
+  with a stopped title spinner is a cleared `Working` badge; it can never raise
+  attention, approve a prompt, or alter the ledger. Off-screen hooked `Working`
+  or `Blocked` panels run bounded background conversation refreshes (at most
+  `MAX_BACKGROUND_RECONCILE_PARSES_PER_POLL = 8` panels per `500` ms poll, only
+  when the terminal content generation changed and `title_working` is `false`)
+  so stale badges clear in other workspaces without per-frame work for every
+  panel. Reconciliation stores only a non-destructive overlay: any ledger state
+  that arrives after reconciliation clears the overlay and is shown exactly as
+  if reconciliation had not happened (`Done`, `Failed`, `NeedsYou`,
+  `Background`, or `Working` with its original timestamps). Reconciliation
+  preserves `background_tasks`, never raises attention, never escalates
+  `Working` to `NeedsYou`, never marks `Done`, `Background`, or `Failed` work
+  as approved or seen, and never mutates the on-disk `WorkStore` ledger.
 
 ## Horizon guarantees
 
@@ -387,3 +461,18 @@ untrusted input.
   still reads its own configuration files and code from the repository, such as
   `.rsp`, `conftest.py`, `pytest.ini`, or `Cargo.toml`. The `prompt_harmless`
   flag does not cover repository contents.
+- **Terminal-state reconciliation does not change restart evidence and does not
+  clear unrecognised prompts, streamed prose, or quiet work.** When an agent is
+  interrupted with no closing hook, terminal-state reconciliation updates only
+  the in-memory `AttentionBoard` state (preserving any recorded
+  `background_tasks` count so background work stays `Background`). The on-disk
+  `WorkStore` ledger keeps the last hook record so untrusted terminal text
+  cannot alter restart or suspend decisions. Because the fallback never clears
+  by a timer and requires positive structural interrupt evidence plus a
+  non-spinning title to clear `Working`, an `Elicitation` form, an unrecognised
+  prompt, a question or permission card that the reader never observed open, a
+  streamed prose answer with the prompt visible, or a `Working` turn that emits
+  no interrupt marker stays in its hooked state until a closing hook arrives.
+  Conversely, an agent process that deliberately emits a forged muted interrupt
+  marker at the tail of its output while stopping its title spinner can only
+  clear its own `Working` badge to `Idle`.

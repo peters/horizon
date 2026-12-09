@@ -20,6 +20,10 @@ pub struct HookEvent {
     pub tool_name: Option<String>,
     #[serde(default, deserialize_with = "optional")]
     pub tool_use_id: Option<String>,
+    /// Whether a `PostToolUseFailure` event was caused by a user interrupt
+    /// (for example pressing `Esc` on an active tool or question).
+    #[serde(default, deserialize_with = "optional")]
+    pub is_interrupt: Option<bool>,
     /// Compact 64-bit fingerprint of `tool_input` (never raw arguments), used
     /// to match an id-less `PermissionRequest` when multiple calls of the same
     /// tool are open in parallel.
@@ -190,6 +194,24 @@ impl BlockedCause {
     }
 }
 
+/// The lifecycle hook source of an open [`TurnState::Blocked`] wait.
+///
+/// Terminal-state reconciliation checks this enum explicitly with no wildcard
+/// arm so only prompt kinds with a positive screen parser in the conversation
+/// reader can ever be cleared by the fallback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockedKind {
+    /// A tool permission prompt (`PermissionRequest` hook).
+    PermissionRequest,
+    /// An interactive question tool (`PreToolUse` for `AskUserQuestion` or
+    /// `request_user_input`).
+    QuestionTool,
+    /// An MCP elicitation form (`Elicitation` hook), which the conversation
+    /// reader does not parse.
+    Elicitation,
+}
+
 /// A matching Stop closes only its own prompt. Missing identifiers never
 /// establish an unfinished turn, even if the terminal shows a spinner.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -215,6 +237,10 @@ pub struct TurnLedger {
     /// permission or question lifecycle event.
     #[serde(default)]
     pub blocked_cause: Option<BlockedCause>,
+    /// Lifecycle source of the current [`TurnState::Blocked`] wait, when known
+    /// and unambiguous across all pending blockers.
+    #[serde(default)]
+    pub blocked_kind: Option<BlockedKind>,
     /// Sanitized Git branch last reported by a hook event in this session.
     #[serde(default)]
     pub branch: Option<String>,
@@ -227,6 +253,8 @@ pub struct TurnLedger {
     pub(super) pending_questions: Vec<String>,
     #[serde(default)]
     pub(super) pending_causes: Vec<(String, BlockedCause)>,
+    #[serde(default)]
+    pub(super) pending_kinds: Vec<(String, BlockedKind)>,
     pub(super) turn_closed: bool,
     /// The tool calls that `PreToolUse` announced in this turn and that have no
     /// `PostToolUse` yet, as `(tool_use_id, tool_name)`. Claude Code sends
@@ -295,6 +323,48 @@ impl TurnLedger {
         }
     }
 
+    /// Lifecycle source of the current [`TurnState::Blocked`] wait, or `None`
+    /// when not blocked, unknown, or when multiple blocker kinds are open at
+    /// once.
+    #[must_use]
+    pub fn blocked_kind(&self) -> Option<BlockedKind> {
+        if self.state != TurnState::Blocked {
+            return None;
+        }
+        if self.pending_kinds.is_empty() {
+            return self.blocked_kind;
+        }
+        let first = self.pending_kinds[0].1;
+        self.pending_kinds
+            .iter()
+            .all(|(_, kind)| *kind == first)
+            .then_some(first)
+    }
+
+    /// Whether this blocked turn has more than one pending blocker or another
+    /// open tool call running alongside the blocked call.
+    ///
+    /// Terminal-state reconciliation must not clear `Blocked` while another
+    /// call of the same turn is still blocked or running.
+    #[must_use]
+    pub fn has_parallel_calls_while_blocked(&self) -> bool {
+        if self.state != TurnState::Blocked {
+            return false;
+        }
+        if self.pending_questions.len() > 1 {
+            return true;
+        }
+        self.open_tool_uses
+            .iter()
+            .any(|(id, _)| !self.pending_questions.iter().any(|pending| pending == id))
+    }
+
+    /// Number of currently announced tool calls that have no `PostToolUse` yet.
+    #[must_use]
+    pub fn open_tool_use_count(&self) -> usize {
+        self.open_tool_uses.len()
+    }
+
     /// The single blocked tool call ID when this turn waits in
     /// [`TurnState::Blocked`] on one identified tool call.
     #[must_use]
@@ -338,7 +408,9 @@ impl TurnLedger {
             self.state = TurnState::Unknown;
             self.state_changed_at_millis = 0;
             self.blocked_cause = None;
+            self.blocked_kind = None;
             self.pending_causes.clear();
+            self.pending_kinds.clear();
             return;
         }
         let prev = (self.generation, self.state, self.background_tasks > 0);
@@ -355,24 +427,7 @@ impl TurnLedger {
                 let session_id = std::mem::take(&mut self.session_id);
                 self.reset_for_session(&session_id);
             }
-            "UserPromptSubmit" => {
-                self.prompt_id = event.prompt_id.clone().filter(|id| !id.is_empty());
-                self.state = if self.prompt_id.is_some() {
-                    TurnState::Working
-                } else {
-                    TurnState::Unknown
-                };
-                self.pending_questions.clear();
-                self.pending_causes.clear();
-                self.open_tool_uses.clear();
-                self.open_tool_input_fingerprints.clear();
-                self.blocked_cause = None;
-                self.ended_at_millis = None;
-                self.deliberate_exit = false;
-                self.turn_closed = false;
-                self.stop_review = StopReview::Clear;
-                self.background_tasks = 0;
-            }
+            "UserPromptSubmit" => self.begin_prompt(event.prompt_id.as_deref()),
             "SessionEnd" => {
                 self.ended_at_millis = Some(now_millis);
                 self.deliberate_exit |= event.reason.as_deref() != Some("other");
@@ -400,7 +455,8 @@ impl TurnLedger {
                     });
                 }
             }
-            "PreToolUse" | "PostToolUse" | "PermissionRequest" | "Elicitation" | "ElicitationResult"
+            "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionRequest" | "Elicitation"
+            | "ElicitationResult"
                 if self.state == TurnState::Finished =>
             {
                 // Another Stop hook may have continued the turn. Late events
@@ -410,9 +466,13 @@ impl TurnLedger {
                 }
             }
             _ if self.turn_closed => return,
-            "PermissionRequest" if event.reviewed_by_agent => return,
+            "PermissionRequest" if event.reviewed_by_agent => {}
             "PermissionRequest" => self.block_on_permission(event),
-            "Elicitation" => self.block_on(event.tool_use_id.as_deref(), BlockedCause::Question),
+            "Elicitation" => self.block_on(
+                event.tool_use_id.as_deref(),
+                BlockedCause::Question,
+                BlockedKind::Elicitation,
+            ),
             "PreToolUse"
                 if matches!(
                     event.tool_name.as_deref(),
@@ -420,17 +480,43 @@ impl TurnLedger {
                 ) =>
             {
                 self.remember_tool_use(event);
-                self.block_on(event.tool_use_id.as_deref(), BlockedCause::Question);
+                self.block_on(
+                    event.tool_use_id.as_deref(),
+                    BlockedCause::Question,
+                    BlockedKind::QuestionTool,
+                );
             }
             "PreToolUse" => {
                 self.remember_tool_use(event);
                 return;
             }
             "PostToolUse" | "ElicitationResult" => self.finish_tool_use(event),
+            "PostToolUseFailure" => self.fail_tool_use(event),
             _ => return,
         }
         self.apply_git_metadata(event);
         self.record_timestamp(prev, is_new_prompt, now_millis);
+    }
+
+    fn begin_prompt(&mut self, prompt_id: Option<&str>) {
+        self.prompt_id = prompt_id.filter(|id| !id.is_empty()).map(str::to_owned);
+        self.state = if self.prompt_id.is_some() {
+            TurnState::Working
+        } else {
+            TurnState::Unknown
+        };
+        self.pending_questions.clear();
+        self.pending_causes.clear();
+        self.pending_kinds.clear();
+        self.open_tool_uses.clear();
+        self.open_tool_input_fingerprints.clear();
+        self.blocked_cause = None;
+        self.blocked_kind = None;
+        self.ended_at_millis = None;
+        self.deliberate_exit = false;
+        self.turn_closed = false;
+        self.stop_review = StopReview::Clear;
+        self.background_tasks = 0;
     }
 
     fn apply_git_metadata(&mut self, event: &HookEvent) {
@@ -488,9 +574,21 @@ impl TurnLedger {
         self.resolve_blocker(event.tool_use_id.as_deref());
     }
 
+    fn fail_tool_use(&mut self, event: &HookEvent) {
+        self.finish_tool_use(event);
+        if event.is_interrupt == Some(true) {
+            self.stop_review = StopReview::Vetoed;
+            self.close_turn(if self.pending_questions.is_empty() {
+                TurnState::Interrupted
+            } else {
+                TurnState::Blocked
+            });
+        }
+    }
+
     fn block_on_permission(&mut self, event: &HookEvent) {
         let id = self.permission_target(event);
-        self.block_on(id.as_deref(), BlockedCause::Permission);
+        self.block_on(id.as_deref(), BlockedCause::Permission, BlockedKind::PermissionRequest);
     }
 
     /// The tool call that a `PermissionRequest` asks about: its own
@@ -530,11 +628,14 @@ impl TurnLedger {
         let was_blocked = !self.pending_questions.is_empty();
         self.pending_questions.retain(|pending| pending != id);
         self.pending_causes.retain(|(pending, _)| pending != id);
+        self.pending_kinds.retain(|(pending, _)| pending != id);
         if was_blocked && self.pending_questions.is_empty() && self.state == TurnState::Blocked {
             self.state = TurnState::Working;
             self.blocked_cause = None;
+            self.blocked_kind = None;
         } else if self.state == TurnState::Blocked {
             self.blocked_cause = self.pending_causes.first().map(|(_, cause)| *cause);
+            self.blocked_kind = self.unambiguous_pending_kind();
         }
     }
 
@@ -556,9 +657,11 @@ impl TurnLedger {
         self.prompt_id = None;
         self.pending_questions.clear();
         self.pending_causes.clear();
+        self.pending_kinds.clear();
         self.open_tool_uses.clear();
         self.open_tool_input_fingerprints.clear();
         self.blocked_cause = None;
+        self.blocked_kind = None;
         self.branch = None;
         self.pull_request = None;
         self.pull_request_branch = None;
@@ -576,11 +679,21 @@ impl TurnLedger {
         self.state = state;
         if state != TurnState::Blocked {
             self.pending_causes.clear();
+            self.pending_kinds.clear();
             self.blocked_cause = None;
+            self.blocked_kind = None;
         }
     }
 
-    fn block_on(&mut self, id: Option<&str>, cause: BlockedCause) {
+    fn unambiguous_pending_kind(&self) -> Option<BlockedKind> {
+        let first = self.pending_kinds.first()?.1;
+        self.pending_kinds
+            .iter()
+            .all(|(_, kind)| *kind == first)
+            .then_some(first)
+    }
+
+    fn block_on(&mut self, id: Option<&str>, cause: BlockedCause, kind: BlockedKind) {
         // An uncorrelated request remains blocked for the rest of the turn.
         let id = id.unwrap_or("").to_string();
         if !self.pending_questions.contains(&id) {
@@ -592,10 +705,18 @@ impl TurnLedger {
                 *existing = cause;
             }
         } else {
-            self.pending_causes.push((id, cause));
+            self.pending_causes.push((id.clone(), cause));
+        }
+        if let Some((_, existing)) = self.pending_kinds.iter_mut().find(|(pending, _)| pending == &id) {
+            if matches!(*existing, BlockedKind::PermissionRequest) {
+                *existing = kind;
+            }
+        } else {
+            self.pending_kinds.push((id, kind));
         }
         self.state = TurnState::Blocked;
         self.blocked_cause = self.pending_causes.first().map(|(_, c)| *c).or(Some(cause));
+        self.blocked_kind = self.unambiguous_pending_kind();
     }
 }
 
@@ -1015,23 +1136,35 @@ mod tests {
 
         ledger.apply(&with_id("PermissionRequest", "perm-1"), 2);
         assert_eq!(
-            (ledger.state, ledger.blocked_cause()),
-            (TurnState::Blocked, Some(BlockedCause::Permission))
+            (ledger.state, ledger.blocked_cause(), ledger.blocked_kind()),
+            (
+                TurnState::Blocked,
+                Some(BlockedCause::Permission),
+                Some(BlockedKind::PermissionRequest),
+            )
         );
         assert_eq!(BlockedCause::Permission.word(), "Permission");
 
         ledger.apply(&with_id("Elicitation", "ask-1"), 3);
         assert_eq!(ledger.blocked_cause(), Some(BlockedCause::Permission));
+        assert_eq!(ledger.blocked_kind(), None);
 
         ledger.apply(&with_id("PostToolUse", "perm-1"), 4);
         assert_eq!(
-            (ledger.state, ledger.blocked_cause()),
-            (TurnState::Blocked, Some(BlockedCause::Question))
+            (ledger.state, ledger.blocked_cause(), ledger.blocked_kind()),
+            (
+                TurnState::Blocked,
+                Some(BlockedCause::Question),
+                Some(BlockedKind::Elicitation),
+            )
         );
         assert_eq!(BlockedCause::Question.word(), "Question");
 
         ledger.apply(&with_id("ElicitationResult", "ask-1"), 5);
-        assert_eq!((ledger.state, ledger.blocked_cause()), (TurnState::Working, None));
+        assert_eq!(
+            (ledger.state, ledger.blocked_cause(), ledger.blocked_kind()),
+            (TurnState::Working, None, None)
+        );
 
         for (index, tool_name) in ["AskUserQuestion", "request_user_input"].into_iter().enumerate() {
             let at = 6 + i64::try_from(index).expect("index") * 2;
@@ -1039,8 +1172,10 @@ mod tests {
             ask_tool.tool_name = Some(tool_name.into());
             ledger.apply(&ask_tool, at);
             assert_eq!(ledger.blocked_cause(), Some(BlockedCause::Question), "{tool_name}");
+            assert_eq!(ledger.blocked_kind(), Some(BlockedKind::QuestionTool), "{tool_name}");
             ledger.apply(&with_id("PostToolUse", &format!("id-{tool_name}")), at + 1);
             assert_eq!(ledger.blocked_cause(), None);
+            assert_eq!(ledger.blocked_kind(), None);
         }
 
         ledger.apply(&event("StopFailure", Some("p")), 12);
@@ -1106,6 +1241,154 @@ mod tests {
         post2.tool_use_id = Some("tu-2".into());
         ledger.apply(&post2, 5);
         assert_eq!(ledger.blocked_tool_use_id(), None);
+    }
+
+    #[test]
+    fn post_tool_use_failure_interrupt_clears_cancelled_question_and_stopped_bash() {
+        // Case 1: AskUserQuestion cancelled with Esc emits PostToolUseFailure with is_interrupt: true.
+        let mut ledger = TurnLedger::default();
+        ledger.apply(&event("UserPromptSubmit", Some("p1")), 10);
+        let pre_ask: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p1",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "ask-1"
+        }))
+        .expect("pre ask");
+        ledger.apply(&pre_ask, 20);
+        assert_eq!(
+            (ledger.state, ledger.blocked_cause()),
+            (TurnState::Blocked, Some(BlockedCause::Question))
+        );
+
+        let fail_ask: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p1",
+            "hook_event_name": "PostToolUseFailure",
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "ask-1",
+            "is_interrupt": true
+        }))
+        .expect("fail ask");
+        ledger.apply(&fail_ask, 30);
+        assert_eq!((ledger.state, ledger.blocked_cause()), (TurnState::Interrupted, None));
+        assert_eq!(ledger.stop_review, StopReview::Vetoed);
+        assert!(ledger.pending_questions.is_empty());
+
+        // A new question after the cancelled one enters Blocked again.
+        ledger.apply(&event("UserPromptSubmit", Some("p2")), 40);
+        assert_eq!(ledger.state, TurnState::Working);
+        let pre_ask_2: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p2",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "ask-2"
+        }))
+        .expect("pre ask 2");
+        ledger.apply(&pre_ask_2, 50);
+        assert_eq!(
+            (ledger.state, ledger.blocked_cause()),
+            (TurnState::Blocked, Some(BlockedCause::Question))
+        );
+
+        // Case 2: Running Bash tool stopped with Esc emits PostToolUseFailure with is_interrupt: true.
+        let mut bash_ledger = TurnLedger::default();
+        bash_ledger.apply(&event("UserPromptSubmit", Some("p3")), 100);
+        let pre_bash: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p3",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "bash-1"
+        }))
+        .expect("pre bash");
+        bash_ledger.apply(&pre_bash, 110);
+        assert_eq!(bash_ledger.state, TurnState::Working);
+
+        let fail_bash: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p3",
+            "hook_event_name": "PostToolUseFailure",
+            "tool_name": "Bash",
+            "tool_use_id": "bash-1",
+            "is_interrupt": true
+        }))
+        .expect("fail bash");
+        bash_ledger.apply(&fail_bash, 120);
+        assert_eq!(bash_ledger.state, TurnState::Interrupted);
+        assert_eq!(bash_ledger.stop_review, StopReview::Vetoed);
+    }
+
+    #[test]
+    fn post_tool_use_failure_without_interrupt_keeps_turn_working_and_preserves_other_questions() {
+        // Normal tool error (is_interrupt: false) keeps the turn Working so the agent can recover.
+        let mut ledger = TurnLedger::default();
+        ledger.apply(&event("UserPromptSubmit", Some("p1")), 10);
+        let pre_bash: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p1",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_use_id": "bash-1"
+        }))
+        .expect("pre bash");
+        ledger.apply(&pre_bash, 20);
+        let perm: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p1",
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash"
+        }))
+        .expect("perm");
+        ledger.apply(&perm, 25);
+        assert_eq!(ledger.state, TurnState::Blocked);
+
+        let non_interrupt_fail: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p1",
+            "hook_event_name": "PostToolUseFailure",
+            "tool_name": "Bash",
+            "tool_use_id": "bash-1",
+            "is_interrupt": false
+        }))
+        .expect("non-interrupt fail");
+        ledger.apply(&non_interrupt_fail, 30);
+        assert_eq!(
+            (ledger.state, ledger.blocked_cause()),
+            (TurnState::Working, None),
+            "normal tool failure resolves its blocker and leaves the turn open"
+        );
+        assert!(!ledger.turn_closed);
+
+        // Interrupting one tool while another question is still open keeps Blocked.
+        let mut parallel = TurnLedger::default();
+        parallel.apply(&event("UserPromptSubmit", Some("p2")), 100);
+        let pre_q: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p2",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "AskUserQuestion",
+            "tool_use_id": "q-open"
+        }))
+        .expect("pre q");
+        parallel.apply(&pre_q, 110);
+        let fail_other: HookEvent = serde_json::from_value(serde_json::json!({
+            "session_id": "session",
+            "prompt_id": "p2",
+            "hook_event_name": "PostToolUseFailure",
+            "tool_name": "Bash",
+            "tool_use_id": "b-other",
+            "is_interrupt": true
+        }))
+        .expect("fail other");
+        parallel.apply(&fail_other, 120);
+        assert_eq!(
+            (parallel.state, parallel.blocked_cause()),
+            (TurnState::Blocked, Some(BlockedCause::Question)),
+            "another unresolved question must not be erased"
+        );
     }
 
     #[test]

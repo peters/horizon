@@ -55,14 +55,17 @@ pub mod window_wake;
 mod workspace;
 pub mod workspace_order;
 
-pub use agent_work::BlockedCause;
+pub use agent_work::{BlockedCause, BlockedKind};
 pub use agents::{
     AgentDefinition, AgentIntegrationKind, AgentPromptMode, AgentResumeMode, AgentSessionValidationMode, AgentStatus,
     WORKING_STALE_AFTER, agent_definition, all_agent_kinds, is_agent_working_line,
 };
 pub use alacritty_terminal::index::Side as TerminalSide;
 pub use alacritty_terminal::selection::SelectionType;
-pub use attention::{Attention, AttentionBoard, AttentionTarget, Waiting, current_unix_millis, next_attention_target};
+pub use attention::{
+    Attention, AttentionBoard, AttentionTarget, TerminalStateObservation, Waiting, current_unix_millis,
+    next_attention_target,
+};
 pub use board::{
     Board, BoardProcessOutput, ForcedBrowserShutdownStatus, MAX_PENDING_RECENT_FOLDER_EVENTS, OrphanedRemoteHold,
     RecentFolderEvent, ShutdownProgress, WorkspaceAlignment, WorkspaceDockSide, WorkspaceLayout, WorkspaceTidy,

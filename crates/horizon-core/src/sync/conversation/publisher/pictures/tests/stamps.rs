@@ -333,6 +333,7 @@ impl Home {
                 request_seq: self.request_seq,
                 document: doc,
                 model_info: None,
+                interrupt_marker: None,
                 input_field: horizon_conversation::AgentInputField::default(),
                 changed: true,
             })

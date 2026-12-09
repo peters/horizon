@@ -35,7 +35,7 @@ fn search_req(id: u64, query: &str) -> RepoSearchRequest {
     }
 }
 
-fn probe_req(id: u64, source: &str, destination: &str) -> RepoCloneProbeRequest {
+pub(super) fn probe_req(id: u64, source: &str, destination: &str) -> RepoCloneProbeRequest {
     RepoCloneProbeRequest {
         node_id: "home-1".into(),
         request_id: id,
@@ -412,7 +412,7 @@ fn sync_repo_clone_probe_suggests_destination_and_maps_all_states() {
         ),
         (
             7,
-            home.join("no/such/deep/parent/repo").to_string_lossy().into_owned(),
+            occupied.join("no/parent/repo").to_string_lossy().into_owned(),
             RepoCloneDestinationState::InvalidPath,
         ),
     ];

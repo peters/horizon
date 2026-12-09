@@ -19,6 +19,8 @@ mod tool_run;
 mod virtual_list;
 
 #[cfg(test)]
+mod chunk_key_tests;
+#[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
 mod details_tests;
@@ -51,7 +53,7 @@ use cache::{
 };
 use embed::paint_default_embed_placeholder;
 use inline::GalleyPool;
-use style::{ConversationMetrics, quantize_width_key, quantize_zoom_key};
+use style::ConversationMetrics;
 use virtual_list::VirtualListState;
 
 use crate::typeface::Weight;
@@ -431,11 +433,18 @@ impl ConversationView {
             0.0
         };
         let (scroll_rect, status_rect, column_width) = split_view_rects(full_rect, status_height, &metrics);
-        let width_px = quantize_width_key(column_width);
-        let zoom_key = quantize_zoom_key(metrics.zoom);
+        let viewport_inputs = block_layout_cache_key(
+            BlockId(0),
+            0,
+            column_width,
+            ui.ctx().pixels_per_point(),
+            false,
+            &metrics,
+        )
+        .inputs;
 
         self.virtual_list
-            .sync_document(doc, width_px, zoom_key, options.hide_trailing_question, &metrics);
+            .sync_document(doc, viewport_inputs, options.hide_trailing_question, &metrics);
 
         let mut actions = Vec::new();
         let mut visible_block_count = 0usize;

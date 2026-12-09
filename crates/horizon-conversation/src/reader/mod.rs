@@ -6,29 +6,40 @@ pub mod claude;
 pub(crate) mod common;
 pub mod input;
 pub mod input_field;
+pub mod interrupt;
 pub mod layout;
 pub mod line_format;
 pub mod model_info;
 pub(crate) mod permission;
 pub mod raw;
+pub(crate) mod stability;
 
 use crate::AgentKind;
 
 pub use input::{CellAttributes, ReaderLimits, StyleRun, TerminalCell, TerminalColor, TerminalLine, TerminalLines};
 pub use input_field::{AgentInputField, extract_agent_input_field};
+pub use interrupt::{InterruptMarker, InterruptMarkerKind, extract_interrupt_marker};
 pub use model_info::{MAX_EFFORT_BYTES, MAX_MODEL_NAME_BYTES, ModelInfo, extract_model_info};
 pub use raw::{
     RawBlock, RawBlockContent, RawDocument, RawInlineRun, RawParagraph, RawParagraphRow, RawQuestionForm,
     RawQuestionOption, RawQuestionReview, RawQuestionState, RawQuestionTab, RawReviewAnswer, RawStatus,
     parse_inline_markdown,
 };
+pub(crate) use stability::ReaderStability;
 
 /// Read terminal lines for `kind` into a [`RawDocument`].
 #[must_use]
 pub fn read(kind: AgentKind, input: &TerminalLines) -> RawDocument {
+    read_with_stability(kind, input).0
+}
+
+/// Read terminal lines for `kind` into a [`RawDocument`] together with the
+/// reader's [`ReaderStability`] metadata for incremental document construction.
+#[must_use]
+pub(crate) fn read_with_stability(kind: AgentKind, input: &TerminalLines) -> (RawDocument, ReaderStability) {
     match kind {
-        AgentKind::Claude => claude::read(input),
-        AgentKind::Codex | AgentKind::Agy | AgentKind::Grok => line_format::read(kind, input),
-        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => boxed::read(kind, input),
+        AgentKind::Claude => claude::read_with_stability(input),
+        AgentKind::Codex | AgentKind::Agy | AgentKind::Grok => line_format::read_with_stability(kind, input),
+        AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi => boxed::read_with_stability(kind, input),
     }
 }
