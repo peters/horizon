@@ -4,7 +4,7 @@
 //! text painter (`crate::mono_text`) with control/bidi characters
 //! rendered as visible escapes and never elides the middle of a command.
 
-use egui::scroll_area::ScrollSource;
+use egui::scroll_area::{ScrollBarVisibility, ScrollSource};
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
     Color32, CornerRadius, FontId, Key, Margin, Modifiers, PointerButton, Pos2, Rect, RichText, ScrollArea, Sense,
@@ -284,9 +284,16 @@ fn show_prompt_code_box(ui: &mut Ui, id_salt: &str, code: &PermissionPromptCode,
 
     box_frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ScrollArea::both()
+        let mut scroll = egui::style::ScrollStyle::solid();
+        scroll.bar_width = 6.0;
+        scroll.bar_inner_margin = 4.0;
+        scroll.bar_outer_margin = 0.0;
+        scroll.handle_min_length = 24.0;
+        ui.style_mut().spacing.scroll = scroll;
+        let scroll_out = ScrollArea::both()
             .id_salt((id_salt, "permission_prompt_code"))
             .max_height(MAX_CODE_BOX_HEIGHT)
+            .scroll_bar_visibility(ScrollBarVisibility::VisibleWhenNeeded)
             .scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL)
             .show(ui, |ui| {
                 let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
@@ -294,6 +301,26 @@ fn show_prompt_code_box(ui: &mut Ui, id_salt: &str, code: &PermissionPromptCode,
                     let _ = paint_mono_galley(ui, rect.min, galley, theme::FG());
                 }
             });
+        let inner = scroll_out.inner_rect;
+        if scroll_out.content_size.x > inner.width() + 1.0
+            && scroll_out.state.clamped_offset().x + inner.width() < scroll_out.content_size.x - 1.0
+        {
+            let fade_w = 20.0_f32.min(inner.width() * 0.25);
+            if fade_w > 2.0 {
+                let steps = 4u8;
+                let step_w = fade_w / f32::from(steps);
+                let bg = theme::BG();
+                let painter = ui.painter();
+                for step in 0..steps {
+                    let frac = (f32::from(step) + 1.0) / f32::from(steps);
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    let fill = theme::alpha(bg, (frac * frac * 215.0).round().clamp(0.0, 255.0) as u8);
+                    let x0 = inner.max.x - fade_w + f32::from(step) * step_w;
+                    let strip = Rect::from_min_max(pos2(x0, inner.min.y), pos2(x0 + step_w + 0.5, inner.max.y));
+                    painter.rect_filled(strip, 0.0, fill);
+                }
+            }
+        }
     });
 
     if code.truncated {

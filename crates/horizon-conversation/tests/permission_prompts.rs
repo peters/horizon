@@ -558,17 +558,21 @@ fn collect_nodes_text(nodes: &[horizon_conversation::Node]) -> String {
 }
 
 fn load_recorded_fixture(name: &str) -> horizon_conversation::ConversationDocument {
+    build_from_terminal_fixture(AgentKind::Claude, name)
+}
+
+fn build_from_terminal_fixture(kind: AgentKind, file: &str) -> horizon_conversation::ConversationDocument {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
         .join("terminal")
-        .join(name);
-    let raw_text = fs::read_to_string(&path).expect("fixture readable");
+        .join(file);
+    let raw_text = fs::read_to_string(&path).unwrap_or_else(|err| panic!("failed to read fixture {file}: {err}"));
     let unescaped = raw_text.replace("\\x1b", "\x1b").replace("\\x20", " ");
     let raw_lines: Vec<&str> = unescaped.split('\n').collect();
     let input = TerminalLines::from_raw_lines(0, raw_lines);
-    let doc = build(AgentKind::Claude, &input, None);
-    assert_eq!(doc.validate(), Ok(()), "built document for {name} must validate");
+    let doc = build(kind, &input, None);
+    assert_eq!(doc.validate(), Ok(()), "fixture {file} must produce a valid document");
     doc
 }
 
@@ -697,4 +701,148 @@ fn overlay_and_question_negative_cases_stay_safe() {
         q.options.is_empty(),
         "unrecorded question form without Type something must stay read-only fallback"
     );
+}
+
+#[test]
+fn real_claude_bash_permission_separates_description_above_dashed_rules_and_drops_rules() {
+    let doc = build_from_terminal_fixture(AgentKind::Claude, "c27-claude-perm-bash-open.txt");
+    assert!(doc.has_conversation_form);
+    let prompt = doc
+        .permission_prompt
+        .as_ref()
+        .expect("real Claude Bash permission prompt should be detected");
+    assert_eq!(prompt.kind, PermissionPromptKind::Command);
+    assert_eq!(prompt.target.as_deref(), Some("Bash command"));
+    assert_eq!(prompt.title, "Do you want to proceed?");
+    assert_eq!(
+        prompt.description.as_deref(),
+        Some("Write \"low tide\" into scratch.txt in the project directory")
+    );
+    let code = prompt.code.as_ref().expect("command code block");
+    assert_eq!(code.language.as_deref(), Some("bash"));
+    assert_eq!(code.text, "echo \"low tide\" > scratch.txt");
+    assert!(
+        !code.text.contains('╌') && !code.text.contains('┄'),
+        "dashed rules must be dropped from the command box: {:?}",
+        code.text
+    );
+    assert!(
+        !code.text.contains("Write \"low tide\""),
+        "agent description must not appear inside the command box: {:?}",
+        code.text
+    );
+    assert_eq!(prompt.options.len(), 4);
+    assert_eq!(prompt.default_option, Some(0));
+}
+
+#[test]
+fn real_claude_edit_permission_drops_dashed_rules_around_diff() {
+    let doc = build_from_terminal_fixture(AgentKind::Claude, "c28-claude-perm-edit-open.txt");
+    assert!(doc.has_conversation_form);
+    let prompt = doc
+        .permission_prompt
+        .as_ref()
+        .expect("real Claude Edit permission prompt should be detected");
+    assert_eq!(prompt.kind, PermissionPromptKind::Edit);
+    assert_eq!(prompt.target.as_deref(), Some("notes.txt"));
+    assert_eq!(prompt.title, "Do you want to make this edit to notes.txt?");
+    let code = prompt.code.as_ref().expect("diff code block");
+    assert_eq!(code.language.as_deref(), Some("diff"));
+    assert!(
+        !code.text.contains('╌') && !code.text.contains('┄'),
+        "dashed rules must be dropped from the diff box: {:?}",
+        code.text
+    );
+    assert!(code.text.contains("Low tide survey:"));
+    assert!(code.text.contains("High tide reaches the upper barnacle belt."));
+    assert_eq!(prompt.options.len(), 3);
+    assert_eq!(prompt.default_option, Some(0));
+}
+
+#[test]
+fn command_containing_dashed_chars_in_arguments_is_not_treated_as_separator_rule() {
+    let screen = "\
+❯ Print a banner.
+● Running echo.
+──────────────────────────────────────────────────────────
+ Bash command
+ Print a dashed divider line
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ printf '%s\\n' '╌╌╌╌╌╌╌╌'
+ echo 'done'
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ Esc to cancel";
+
+    let doc = build_from_screen(AgentKind::Claude, screen);
+    let prompt = doc.permission_prompt.as_ref().expect("command prompt");
+    assert_eq!(prompt.kind, PermissionPromptKind::Command);
+    assert_eq!(prompt.description.as_deref(), Some("Print a dashed divider line"));
+    let code = prompt.code.as_ref().expect("code");
+    assert_eq!(code.text, "printf '%s\\n' '╌╌╌╌╌╌╌╌'\necho 'done'");
+}
+
+#[test]
+fn command_with_interior_dashed_line_and_grey_trailing_comment_stays_intact() {
+    let heredoc_screen = "\
+❯ Write a banner file.
+● Running bash.
+──────────────────────────────────────────────────────────
+ Bash command
+ Write a banner with a dashed line
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ cat <<'EOF' > banner.txt
+╌╌╌╌╌╌╌╌╌╌╌╌
+ EOF
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ Esc to cancel";
+
+    let heredoc_doc = build_from_screen(AgentKind::Claude, heredoc_screen);
+    let heredoc_prompt = heredoc_doc.permission_prompt.as_ref().expect("heredoc prompt");
+    assert_eq!(heredoc_prompt.kind, PermissionPromptKind::Command);
+    assert_eq!(
+        heredoc_prompt.description.as_deref(),
+        Some("Write a banner with a dashed line")
+    );
+    let heredoc_code = heredoc_prompt.code.as_ref().expect("heredoc code");
+    assert!(
+        heredoc_code.text.contains("╌╌╌╌╌╌╌╌╌╌╌╌"),
+        "interior dashed line inside a bracketed command must stay intact: {:?}",
+        heredoc_code.text
+    );
+
+    let grey_comment_screen = "\
+❯ Run script.
+● Running bash.
+──────────────────────────────────────────────────────────
+ Bash command
+  echo 'start'
+  \x1b[38;2;153;153;153m# keep this trailing comment\x1b[39m
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ Esc to cancel";
+
+    let grey_doc = build_from_screen(AgentKind::Claude, grey_comment_screen);
+    let grey_prompt = grey_doc.permission_prompt.as_ref().expect("grey comment prompt");
+    assert_eq!(grey_prompt.kind, PermissionPromptKind::Command);
+    assert_eq!(
+        grey_prompt.description, None,
+        "RGB grey trailing shell comment without dashed rules must not be moved out of the command"
+    );
+    let grey_code = grey_prompt.code.as_ref().expect("grey code");
+    assert_eq!(grey_code.text, "echo 'start'\n# keep this trailing comment");
 }

@@ -1,0 +1,703 @@
+{
+  "blocks": [
+    {
+      "id": 4,
+      "isMonospace": true,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": null,
+          "text": "  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with /model."
+        }
+      ]
+    },
+    {
+      "argument": "more notice hidden",
+      "id": 5,
+      "kind": "tool",
+      "name": "1",
+      "preview": "more notice hidden"
+    },
+    {
+      "id": 12,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply in Markdown about tide pools with: one paragraph containing "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "bold"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 2,
+                  "text": "italics"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "inline_code"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", and a link [NOAA](https://example.com/tides); a 3-item bullet list; a 2-item numbered list; a 2-column 3-row table; and a 3-line fenced python code block. Do not run tools or edit files."
+                }
+              ]
+            }
+          ],
+          "text": "Reply in Markdown about tide pools with: one paragraph containing bold, italics, inline_code, and a link [NOAA](https://example.com/tides); a 3-item bullet list; a 2-item numbered list; a 2-column 3-row table; and a 3-line fenced python code block. Do not run tools or edit files."
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Tide pools are small, rocky ecosystems left behind on the shore when the tide retreats, and they support a surprising variety of life, from anemones and sea stars to hermit crabs. Their "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "biggest challenge is the daily swing"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " between submersion and exposure, which means their residents must tolerate changes in temperature, salinity, and oxygen; you can read the local tide schedule from sources like NOAA ("
+                },
+                {
+                  "linkURI": "https://example.com/tides",
+                  "style": 0,
+                  "text": "https://example.com/tides"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ") before you go exploring."
+                }
+              ]
+            }
+          ],
+          "text": "Tide pools are small, rocky ecosystems left behind on the shore when the tide retreats, and they support a surprising variety of life, from anemones and sea stars to hermit crabs. Their biggest challenge is the daily swing between submersion and exposure, which means their residents must tolerate changes in temperature, salinity, and oxygen; you can read the local tide schedule from sources like NOAA (https://example.com/tides) before you go exploring."
+        },
+        {
+          "rows": [
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Visit at low tide, ideally during a spring tide, when more of the pool is exposed."
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Move slowly and place rocks back exactly as you found them."
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Never remove animals from the pool, since many species are fragile and need their home intact."
+                }
+              ]
+            }
+          ],
+          "text": "- Visit at low tide, ideally during a spring tide, when more of the pool is exposed.\n- Move slowly and place rocks back exactly as you found them.\n- Never remove animals from the pool, since many species are fragile and need their home intact."
+        },
+        {
+          "rows": [
+            {
+              "marker": "1.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Check the tide chart and arrive about an hour before low tide."
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "2."
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Wear sturdy shoes, watch for slippery algae, and look under rocks gently."
+                }
+              ]
+            }
+          ],
+          "text": "1. Check the tide chart and arrive about an hour before low tide.\n2.\nWear sturdy shoes, watch for slippery algae, and look under rocks gently."
+        },
+        {
+          "rows": null,
+          "text": "|---|\n| Organism | Where you'll find it |\n|---|\n| Sea anemone | Shaded crevices and pool walls |\n|---|\n| Hermit crab | Sandy patches and among seaweed |\n|---|"
+        },
+        {
+          "rows": null,
+          "text": "⁣pools = {\"sea anemone\": \"crevices\", \"hermit crab\": \"sand and seaweed\"}\n⁣for animal, habitat in pools.items():\n⁣    print(f\"{animal.title()} lives in {habitat}.\")"
+        }
+      ]
+    },
+    {
+      "id": 43,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply in Markdown about tide pools with: one paragraph containing "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "bold"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 2,
+                  "text": "italics"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "inline_code"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", and a link [NOAA](https://example.com/tides); a 3-item bullet list; a 2-item numbered list; a 2-column 3-row table; and a 3-line fenced python code block. Do not run tools or edit files."
+                }
+              ]
+            }
+          ],
+          "text": "Reply in Markdown about tide pools with: one paragraph containing bold, italics, inline_code, and a link [NOAA](https://example.com/tides); a 3-item bullet list; a 2-item numbered list; a 2-column 3-row table; and a 3-line fenced python code block. Do not run tools or edit files."
+        }
+      ]
+    },
+    {
+      "id": 47,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Tide pools are small, rocky ecosystems left behind on the shore when the tide retreats, and they support a surprising variety of life, from anemones and sea stars to hermit crabs. Their "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "biggest challenge is the daily swing"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " between submersion and exposure, so their residents must tolerate changes in "
+                },
+                {
+                  "linkURI": null,
+                  "style": 2,
+                  "text": "temperature"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 2,
+                  "text": "salinity"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", and oxygen. You can check the local tide schedule on sources like NOAA ("
+                },
+                {
+                  "linkURI": "https://example.com/tides",
+                  "style": 0,
+                  "text": "https://example.com/tides"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ") before you go, and the "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "low tide"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " window is the best time to explore."
+                }
+              ]
+            }
+          ],
+          "text": "Tide pools are small, rocky ecosystems left behind on the shore when the tide retreats, and they support a surprising variety of life, from anemones and sea stars to hermit crabs. Their biggest challenge is the daily swing between submersion and exposure, so their residents must tolerate changes in temperature, salinity, and oxygen. You can check the local tide schedule on sources like NOAA (https://example.com/tides) before you go, and the low tide window is the best time to explore."
+        },
+        {
+          "rows": [
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Visit at low tide, ideally during a spring tide, when more of the pool is exposed."
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Move slowly and place rocks back exactly as you found them."
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Never remove animals from the pool, since many species are fragile and need their home intact."
+                }
+              ]
+            }
+          ],
+          "text": "- Visit at low tide, ideally during a spring tide, when more of the pool is exposed.\n- Move slowly and place rocks back exactly as you found them.\n- Never remove animals from the pool, since many species are fragile and need their home intact."
+        },
+        {
+          "rows": [
+            {
+              "marker": "1.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Check the tide chart and arrive about an hour before low tide."
+                }
+              ]
+            },
+            {
+              "marker": "2.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Wear sturdy shoes, watch for slippery algae, and look under rocks gently."
+                }
+              ]
+            }
+          ],
+          "text": "1. Check the tide chart and arrive about an hour before low tide.\n2. Wear sturdy shoes, watch for slippery algae, and look under rocks gently."
+        },
+        {
+          "rows": null,
+          "text": "|---|\n| Organism | Where you'll find it |\n|---|\n| Sea anemone | Shaded crevices and pool walls |\n|---|\n| Hermit crab | Sandy patches and among seaweed |\n|---|\n| Sea star | Under rocks and on the pool floor |\n|---|"
+        },
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "pools = {"
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "\"sea anemone\""
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ": "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "\"crevices\""
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "\"hermit crab\""
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ": "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "\"sand and seaweed\""
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "\"sea star\""
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ": "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "\"under rocks\""
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "}"
+                }
+              ]
+            }
+          ],
+          "text": "pools = {\"sea anemone\": \"crevices\", \"hermit crab\": \"sand and seaweed\", \"sea star\": \"under rocks\"}"
+        },
+        {
+          "rows": null,
+          "text": "|---|\n| Organism | Where you'll find it |\n|---|\n| Sea anemone | Shaded crevices and pool walls |\n|---|\n| Hermit crab | Sandy patches and among seaweed |\n|---|\n| Sea star | Under rocks and on the pool floor |\n|---|"
+        },
+        {
+          "rows": null,
+          "text": "⁣pools = {\"sea anemone\": \"crevices\", \"hermit crab\": \"sand and seaweed\", \"sea star\": \"under rocks\"}\n⁣for animal, habitat in pools.items():\n⁣    print(f\"{animal.title()} lives in {habitat}.\")"
+        }
+      ]
+    },
+    {
+      "id": 86,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Read notes.txt and run the shell command ls -la src, then summarize both in two short sentences."
+                }
+              ]
+            }
+          ],
+          "text": "Read notes.txt and run the shell command ls -la src, then summarize both in two short sentences."
+        }
+      ]
+    },
+    {
+      "argument": "1 file, listed 1 directory",
+      "id": 88,
+      "kind": "tool",
+      "name": "Read",
+      "preview": "1 file, listed 1 directory"
+    },
+    {
+      "id": 90,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "The notes.txt file is a low tide survey that records barnacles on the high rock, mussels in the mid-zone, and sea stars in the deep pools. The "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "src"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " directory holds three Rust files, "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "lib.rs"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "species.rs"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", and "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "zones.rs"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", each about 100 bytes, and no subdirectories."
+                }
+              ]
+            }
+          ],
+          "text": "The notes.txt file is a low tide survey that records barnacles on the high rock, mussels in the mid-zone, and sea stars in the deep pools. The src directory holds three Rust files, lib.rs, species.rs, and zones.rs, each about 100 bytes, and no subdirectories."
+        }
+      ]
+    },
+    {
+      "id": 96,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Run the shell command: echo \"low tide\" > scratch.txt"
+                }
+              ]
+            }
+          ],
+          "text": "Run the shell command: echo \"low tide\" > scratch.txt"
+        }
+      ]
+    },
+    {
+      "argument": "echo \"low tide\" > scratch.txt",
+      "id": 98,
+      "kind": "tool",
+      "name": "Bash",
+      "preview": "echo \"low tide\" > scratch.txt"
+    },
+    {
+      "id": 99,
+      "kind": "result",
+      "plainLines": [
+        " (No output)"
+      ],
+      "rawLines": [
+        "\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m\u001b[39m\u001b[38;2;153;153;153m (No\u001b[39m \u001b[38;2;153;153;153moutput)\u001b[39m"
+      ]
+    },
+    {
+      "id": 101,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "I ran "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "echo"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "\"low"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "tide\""
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": ">"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "scratch.txt"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", and it finished with no output. The command creates or overwrites "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "scratch.txt"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " in the working directory with the text \"low tide\"."
+                }
+              ]
+            }
+          ],
+          "text": "I ran echo \"low tide\" > scratch.txt, and it finished with no output. The command creates or overwrites scratch.txt in the working directory with the text \"low tide\"."
+        }
+      ]
+    },
+    {
+      "id": 106,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Edit notes.txt to append one line: High tide reaches the upper barnacle belt."
+                }
+              ]
+            }
+          ],
+          "text": "Edit notes.txt to append one line: High tide reaches the upper barnacle belt."
+        }
+      ]
+    },
+    {
+      "argument": "notes.txt",
+      "id": 108,
+      "kind": "tool",
+      "name": "Update",
+      "preview": "notes.txt"
+    }
+  ],
+  "hasConversationForm": true,
+  "status": null
+}

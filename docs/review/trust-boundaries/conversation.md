@@ -84,11 +84,17 @@ workstation. The receiver examines the block again.
 - **Composer bytes.** A message of more than one line is sent as a bracketed
   paste. The end marker of a bracketed paste and other control characters,
   except the line feed and the tab, are removed from the text first.
-- **Bounded chrome removal.** Tail trim stops at a complete composer box
-  (Claude Code, Codex, Agy, Grok, Pi) or at the `╹▀▀▀▀` bottom edge (`OpenCode`,
-  Kilo Code). Answer text above that box stays in the conversation. Inside the
-  body, fenced code blocks and quoted lines keep literal chrome text in
-  line-format and boxed-format readers. In Claude Code, footer hint lines drop
+- **Bounded chrome removal and redraw cleanup.** Tail trim stops at a complete
+  composer box (Claude Code, Codex, Agy, Grok, Pi) or at the `╹▀▀▀▀` bottom edge
+  (`OpenCode`, Kilo Code). Answer text above that box stays in the conversation.
+  Inside the body, fenced code blocks and quoted lines keep literal chrome text
+  in line-format and boxed-format readers. When an unlabeled code block carries
+  ANSI/SGR colors, those runs map to bounded `TokenClass` tokens capped at
+  `DocumentLimits::MAX_CODE_TOKENS` without changing code text. An unclosed
+  outer-bordered boxed table fragment that is immediately abutted (zero blank
+  lines) by a boxed table with the identical top border whose rows start with
+  the fragment's rows is dropped; blank-line separated tables and repeated code
+  lines are never dropped. In Claude Code, footer hint lines drop
   only when no block is active, not inside an active answer, quote, or code
   block. In Codex, an agent cannot hide arbitrary answer text with a dim style
   alone. A dropped Codex dim line must have `DIM` or `Ansi(8)` on every visible
@@ -365,7 +371,10 @@ until validated.
   elides the middle of a command or diff: when content exceeds a limit,
   `truncated` is set to `true` and the UI displays a truncation warning with an
   **Open terminal view** button. The command code block shows only the exact
-  command with all line breaks intact; any agent-supplied description is
+  command with all line breaks intact; outer column-0 dashed separator rules
+  (`╌`, `┄`, `┈`) bracketing a command or diff are dropped while interior lines
+  stay verbatim, and any agent-supplied description (whether above the opening
+  dashed rule or in `DIM`/`Ansi(8 | 240..=250)` style below the command) is
   separated into `PermissionPrompt::description` and rendered outside the code
   block in proportional prose style labelled as `Agent description:` so a
   command-like description can never read as part of the command. Before

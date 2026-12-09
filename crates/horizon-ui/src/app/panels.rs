@@ -498,6 +498,7 @@ impl HorizonApp {
                         fallback,
                         self.shortcuts.toggle_conversation_view,
                         panel_chrome_accent(snapshot.kind, snapshot.workspace_accent),
+                        head_layout.row2_inline_max_x(),
                         interactive,
                     )
                 {

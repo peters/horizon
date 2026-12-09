@@ -404,7 +404,78 @@
             "Code": {
               "language": null,
               "text": "creatures = [\"anemone\", \"hermit crab\", \"sea star\"]\nfor creature in creatures:\n    print(f\"Found a {creature} in the tide pool!\")",
-              "tokens": []
+              "tokens": [
+                {
+                  "range": {
+                    "start": 13,
+                    "end": 22
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 24,
+                    "end": 31
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 32,
+                    "end": 37
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 39,
+                    "end": 43
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 44,
+                    "end": 49
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 51,
+                    "end": 54
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 64,
+                    "end": 66
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 82,
+                    "end": 87
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 88,
+                    "end": 95
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 96,
+                    "end": 97
+                  },
+                  "class": "String"
+                }
+              ]
             }
           }
         ]

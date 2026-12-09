@@ -1,0 +1,818 @@
+{
+  "has_conversation_form": true,
+  "blocks": [
+    {
+      "id": 4,
+      "body": {
+        "Agent": [
+          {
+            "Code": {
+              "language": null,
+              "text": "  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with /model.",
+              "tokens": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "body": {
+        "ToolRun": [
+          {
+            "name": "1",
+            "argument": "more notice hidden",
+            "preview": []
+          }
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply in Markdown about tide pools with: one paragraph containing bold, italics, inline_code, and a link [NOAA](https://example.com/tides); a 3-item bullet list; a 2-item numbered list; a 2-column 3-row table; and a 3-line fenced python code block. Do not run tools or edit files.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 16,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Tide pools are small, rocky ecosystems left behind on the shore when the tide retreats, and they support a surprising variety of life, from anemones and sea stars to hermit crabs. Their ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "biggest challenge is the daily swing",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " between submersion and exposure, which means their residents must tolerate changes in temperature, salinity, and oxygen; you can read the local tide schedule from",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 20,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "sources",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "n",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "like",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "1",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "NOAA",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "↓",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "(",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "https://example.com/tides",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": ") before you go exploring.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "Paragraph": [
+              {
+                "text": "──",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "-",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "Visit",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "at",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "low",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "tide,",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "ideally",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "during",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "a",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "spring",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "tide,",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "when",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "more",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "of",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "the",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "pool",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "is",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": "exposed.",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "─────────────────────────────────────────────",
+                "style": 4,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Move slowly and place rocks back exactly as you found them.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Never remove animals from the pool, since many species are fragile and need their home intact.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Check the tide chart and arrive about an hour before low tide.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Wear sturdy shoes, watch for slippery algae, and look under rocks gently.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Organism",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Where you'll find it",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "Sea anemone",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Shaded crevices and pool walls",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Hermit crab",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Sandy patches and among seaweed",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "pools = {\"sea anemone\": \"crevices\", \"hermit crab\": \"sand and seaweed\"}\nfor animal, habitat in pools.items():\n    print(f\"{animal.title()} lives in {habitat}.\")",
+              "tokens": [
+                {
+                  "range": {
+                    "start": 9,
+                    "end": 22
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 24,
+                    "end": 34
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 36,
+                    "end": 49
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 51,
+                    "end": 69
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 71,
+                    "end": 74
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 91,
+                    "end": 93
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 113,
+                    "end": 118
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 119,
+                    "end": 121
+                  },
+                  "class": "String"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": 43,
+      "body": {
+        "Person": [
+          {
+            "Paragraph": [
+              {
+                "text": "Reply in Markdown about tide pools with: one paragraph containing bold, italics, inline_code, and a link [NOAA](https://example.com/tides); a 3-item bullet list; a 2-item numbered list; a 2-column 3-row table; and a 3-line fenced python code block. Do not run tools or edit files.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 47,
+      "body": {
+        "Agent": [
+          {
+            "Paragraph": [
+              {
+                "text": "Tide pools are small, rocky ecosystems left behind on the shore when the tide retreats, and they support a surprising variety of life, from anemones and sea stars to hermit crabs. Their ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "biggest challenge is the daily swing",
+                "style": 1,
+                "link": null
+              },
+              {
+                "text": " between submersion and exposure, so their residents must tolerate changes in ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "temperature",
+                "style": 2,
+                "link": null
+              },
+              {
+                "text": ", ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "salinity",
+                "style": 2,
+                "link": null
+              },
+              {
+                "text": ", and oxygen. You can check the local tide schedule on sources like NOAA (",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "https://example.com/tides",
+                "style": 0,
+                "link": "https://example.com/tides"
+              },
+              {
+                "text": ") before you go, and the ",
+                "style": 0,
+                "link": null
+              },
+              {
+                "text": "low tide",
+                "style": 4,
+                "link": null
+              },
+              {
+                "text": " window is the best time to explore.",
+                "style": 0,
+                "link": null
+              }
+            ]
+          },
+          {
+            "List": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Visit at low tide, ideally during a spring tide, when more of the pool is exposed.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Move slowly and place rocks back exactly as you found them.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Never remove animals from the pool, since many species are fragile and need their home intact.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "List": {
+              "ordered": true,
+              "start": 1,
+              "items": [
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Check the tide chart and arrive about an hour before low tide.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "task": null,
+                  "nodes": [
+                    {
+                      "Paragraph": [
+                        {
+                          "text": "Wear sturdy shoes, watch for slippery algae, and look under rocks gently.",
+                          "style": 0,
+                          "link": null
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "Table": {
+              "head": [
+                [
+                  {
+                    "text": "Organism",
+                    "style": 0,
+                    "link": null
+                  }
+                ],
+                [
+                  {
+                    "text": "Where you'll find it",
+                    "style": 0,
+                    "link": null
+                  }
+                ]
+              ],
+              "rows": [
+                [
+                  [
+                    {
+                      "text": "Sea anemone",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Shaded crevices and pool walls",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Hermit crab",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Sandy patches and among seaweed",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ],
+                [
+                  [
+                    {
+                      "text": "Sea star",
+                      "style": 0,
+                      "link": null
+                    }
+                  ],
+                  [
+                    {
+                      "text": "Under rocks and on the pool floor",
+                      "style": 0,
+                      "link": null
+                    }
+                  ]
+                ]
+              ]
+            }
+          },
+          {
+            "Code": {
+              "language": null,
+              "text": "pools = {\"sea anemone\": \"crevices\", \"hermit crab\": \"sand and seaweed\", \"sea star\": \"under rocks\"}\nfor animal, habitat in pools.items():\n    print(f\"{animal.title()} lives in {habitat}.\")",
+              "tokens": [
+                {
+                  "range": {
+                    "start": 9,
+                    "end": 22
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 24,
+                    "end": 34
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 36,
+                    "end": 49
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 51,
+                    "end": 69
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 71,
+                    "end": 81
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 83,
+                    "end": 96
+                  },
+                  "class": "String"
+                },
+                {
+                  "range": {
+                    "start": 98,
+                    "end": 101
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 118,
+                    "end": 120
+                  },
+                  "class": "Keyword"
+                },
+                {
+                  "range": {
+                    "start": 140,
+                    "end": 145
+                  },
+                  "class": "Function"
+                },
+                {
+                  "range": {
+                    "start": 146,
+                    "end": 148
+                  },
+                  "class": "String"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "status": {
+    "text": "Brewed for 2s · done 10:32 PM"
+  },
+  "revision": 1
+}

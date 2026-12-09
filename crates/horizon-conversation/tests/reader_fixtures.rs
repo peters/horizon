@@ -199,6 +199,7 @@ fn all_fixtures_match_expected_json() {
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", manifest_path.display()));
     let entries: Vec<ManifestEntry> = serde_json::from_str(&manifest_text).expect("manifest.json must be valid JSON");
 
+    let update = std::env::var_os("UPDATE_READER_SNAPSHOTS").is_some();
     let mut passed = 0usize;
     let mut failures: Vec<String> = Vec::new();
 
@@ -211,9 +212,11 @@ fn all_fixtures_match_expected_json() {
         let actual = serialize_document(&doc);
 
         let expected_path = fixtures_root().join("expected").join(&entry.expected);
-        if std::env::var_os("UPDATE_EXPECTED_FIXTURES").is_some() && !expected_path.exists() {
-            let actual_pretty = format!("{}\n", serde_json::to_string_pretty(&actual).expect("serialize actual"));
-            fs::write(&expected_path, actual_pretty).expect("write expected fixture");
+        if update || (std::env::var_os("UPDATE_EXPECTED_FIXTURES").is_some() && !expected_path.exists()) {
+            let mut pretty = serde_json::to_string_pretty(&actual).expect("serialize actual");
+            pretty.push('\n');
+            fs::write(&expected_path, pretty)
+                .unwrap_or_else(|err| panic!("failed to write {}: {err}", expected_path.display()));
             passed += 1;
             continue;
         }
@@ -273,7 +276,7 @@ fn all_fixture_result_blocks_keep_plain_and_raw_in_sync() {
                     checked_lines += 1;
                     // `mark_code` in the shared layout pass inserts the zero-width `CODE_MARK`
                     // sentinel on syntax-highlighted lines; strip it before comparing visible text.
-                    let plain_visible: String = plain.chars().filter(|&ch| ch != CODE_MARK).collect();
+                    let plain_visible = plain.replace(CODE_MARK, "");
                     let stripped_raw = TerminalLine::from_raw(raw)
                         .text
                         .trim_end_matches([' ', '\t', '\r', '\u{00A0}'])

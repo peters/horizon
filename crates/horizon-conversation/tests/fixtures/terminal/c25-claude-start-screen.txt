@@ -1,0 +1,16 @@
+\x1b[38;2;215;119;87m ▐\x1b[48;2;0;0;0m▛███▛█\x1b[39m\x1b[49m   \x1b[1mClaude\x1b[0m \x1b[1mCode\x1b[0m \x1b[38;2;153;153;153mv2.1.340\x1b[39m
+\x1b[38;2;215;119;87m▝▜\x1b[48;2;0;0;0m█████\x1b[49m█▀\x1b[39m  \x1b[38;2;153;153;153mHaiku\x1b[39m \x1b[38;2;153;153;153m5.5\x1b[39m \x1b[38;2;153;153;153m·\x1b[39m \x1b[38;2;153;153;153mClaude\x1b[39m \x1b[38;2;153;153;153mUltra\x1b[39m
+\x1b[38;2;215;119;87m ▝▝\x1b[39m   \x1b[38;2;215;119;87m▝▝\x1b[39m   \x1b[38;2;153;153;153m~/tide-pool\x1b[39m
+
+  Fable 5.2 is here for your longest and toughest coding tasks. It draws down usage faster than Opus 5.5. Switch with \x1b[38;2;177;185;249m/model\x1b[39m.
+  \x1b[38;2;153;153;153m1 more notice hidden\x1b[39m \x1b[38;2;153;153;153m(ctrl+o to expand)\x1b[39m
+
+\x1b[38;2;153;153;153m∷\x1b[39m \x1b[3m\x1b[38;2;153;153;153mAuto mode lets Claude handle permission prompts automatically — Claude checks each tool call for risky actions and prompt\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153minjection before executing. Actions Claude identifies as safe are executed, while actions Claude identifies as risky are\x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mblocked and Claude may try a different approach. Ideal for long-running tasks. Claude can make mistakes that allow \x1b[0m
+  \x1b[3m\x1b[38;2;153;153;153mharmful commands to run, it's recommended to only use in isolated environments. Shift+Tab to change mode.\x1b[0m
+
+\x1b[38;2;136;136;136m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+\x1b[39m❯ ^[P>|tmux 3.6^[\^[[?1;2;4c
+\x1b[38;2;136;136;136m───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+\x1b[39m  \x1b[38;2;255;193;7m⏵⏵\x1b[39m \x1b[38;2;255;193;7mauto\x1b[39m \x1b[38;2;255;193;7mmode\x1b[39m \x1b[38;2;255;193;7mon\x1b[38;2;153;153;153m (shift+tab\x1b[39m \x1b[38;2;153;153;153mto\x1b[39m \x1b[38;2;153;153;153mcycle)\x1b[39m                            \x1b[38;2;255;193;7mYou've used 79% of your weekly limit · resets Dec 14, 7am (UTC)\x1b[39m
