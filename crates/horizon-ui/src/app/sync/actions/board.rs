@@ -213,6 +213,11 @@ impl HorizonApp {
         ctx: &Context,
         a: &SyncCreateWorkspaceAction,
     ) -> (SyncInputOutcome, String) {
+        let _ = self.create_synced_workspace(ctx, a);
+        (SyncInputOutcome::Delivered, String::new())
+    }
+
+    pub(super) fn create_synced_workspace(&mut self, ctx: &Context, a: &SyncCreateWorkspaceAction) -> Option<String> {
         let name = if a.name.trim().is_empty() {
             format!("Workspace {}", self.board.workspaces.len() + 1)
         } else {
@@ -226,8 +231,9 @@ impl HorizonApp {
         }
         if !a.cwd.is_empty() {
             self.board.set_workspace_directory(ws_id, Some(Path::new(&a.cwd)));
+            self.flush_recent_folder_events();
         }
-        (SyncInputOutcome::Delivered, String::new())
+        self.board.workspace(ws_id).map(|ws| ws.local_id.clone())
     }
 
     pub(super) fn exec_close_panel(&mut self, a: &SyncClosePanelAction) -> (SyncInputOutcome, String) {

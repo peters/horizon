@@ -27,6 +27,7 @@ mod mirror_engine;
 mod model_switch;
 mod panel_restart;
 mod panel_width;
+mod repo_clone_workspace;
 
 fn sample_registered_host(name: &str) -> RemoteHost {
     RemoteHost {

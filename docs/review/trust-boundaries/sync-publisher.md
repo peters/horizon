@@ -669,18 +669,18 @@ home workstation off the UI thread.
 - **Not guaranteed.** The home does not send raw original files or animation
   frames beyond the first frame; re-encoded JPEG output is lossy.
 
-## Repository search and probe on the home (`repo-clone-v1`)
+## Repository clone on the home (`repo-clone-v1`)
 
 `crates/horizon-core/src/sync/repo_clone_node.rs` and
 `crates/horizon-core/src/sync/repo_clone_node/mapping.rs` handle
-`RepoSearchRequest` and `RepoCloneProbeRequest` on the home publisher off the
-UI thread and off the publisher loop. Until clone execution lands, the home
-does not advertise `repo-clone-v1` in `Hello`, answers any `RepoCloneStart`
-with `REFUSED` (`UNAVAILABLE`), and ignores `RepoCloneCancel`.
+`RepoSearchRequest`, `RepoCloneProbeRequest`, `RepoCloneStart`, and
+`RepoCloneCancel` on the home publisher off the UI thread and off the publisher
+loop.
 
 - **Same clone engine and trust boundary.** All source parsing, destination
-  checks, and `gh` listings go through `horizon_core::repo_clone`. Read
-  `docs/review/trust-boundaries/sync-repo-clone.md` and
-  `docs/review/trust-boundaries/repo-clone.md` for the full list of guarantees
-  and bounds (8 concurrent probes with a 3-second limit, 5-minute repository
-  list cache, bounded off-thread checkout index).
+  checks, `gh` listings, and `CloneJob` runs go through
+  `horizon_core::repo_clone`. Read `docs/review/trust-boundaries/sync-repo-clone.md`
+  and `docs/review/trust-boundaries/repo-clone.md` for the full list of
+  guarantees, bounds (`MAX_ACTIVE_CLONES = 2`, 8 concurrent probes, 4 progress
+  events per second per clone, 5-minute repository list cache), workspace
+  creation on `Done`, and bounded 2-second cancellation on home stop.
