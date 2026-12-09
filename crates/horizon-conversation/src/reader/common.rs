@@ -513,7 +513,7 @@ const LOCAL_ARG_COMMANDS: &[&str] = &["/model ", "/effort "];
 /// Recorded in real Claude Code 2.1.340 captures: `/model`, `/effort`,
 /// `/config`, `/status`.
 /// Inferred: `/rewind`, `/usage`, `/stats`, `/permissions`, `/mcp`, `/help`.
-const LOCAL_BARE_OVERLAY_COMMANDS: &[&str] = &[
+pub(crate) const LOCAL_BARE_OVERLAY_COMMANDS: &[&str] = &[
     "/model",
     "/effort",
     "/status",

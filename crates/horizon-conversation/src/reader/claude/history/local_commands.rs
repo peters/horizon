@@ -1,7 +1,23 @@
 //! Claude Code local slash-command echo and result proof, hiding, and orphan
 //! cleanup.
 //!
-//! # Proved local command pair rule
+//! # Single shared proof rule (transcript hiding and model chip)
+//!
+//! Both the transcript reader ([`hide_proved_claude_local_command_echoes`],
+//! [`strip_orphaned_local_command_results`]) and the model-info extractor
+//! ([`crate::reader::model_info::extract_model_info`]) consume the same two
+//! predicates in this module:
+//! - [`prove_claude_local_command_pair`] for a proved local command echo at
+//!   `echo_row` paired with a proved result row at `echo_row + 1`.
+//! - [`prove_claude_orphaned_model_result`] for an unpaired (orphaned)
+//!   accented model/effort confirmation row at `TurnBoundary` (for example
+//!   after the echo scrolled off the top of the parse window or was dropped at
+//!   an Ink redraw seam).
+//!
+//! Because both consumers share one definition, a row that is hidden as a
+//! model or effort change always updates the model chip (no silent loss), and
+//! quoted `Set model to ...` text inside agent prose, tool output, code
+//! fences, or person messages is neither hidden nor allowed to mutate the chip.
 //!
 //! Real Claude Code 2.1.340 recordings show that local commands do not all use
 //! an accent foreground on their result value:
@@ -9,23 +25,92 @@
 //! - `/effort`: `❯ /effort` + `  ⎿ \u{00A0}Cancelled` or
 //!   `  ⎿ \u{00A0}Set effort level to low ...` (plain default foreground)
 //! - `/config`: `❯ /config` + `  ⎿ \u{00A0}Config dialog dismissed` (default fg)
+//!   or `  ⎿ \u{00A0}Set model to <accent>Sonnet 5.5 ...`
 //! - `/status`: `❯ /status` + `  ⎿ \u{00A0}Settings dialog dismissed` (default fg)
+//!   or `  ⎿ \u{00A0}Set model to <accent>Sonnet 5.5 ...`
 //!
 //! Therefore, the value's foreground colour is NOT part of the proof for a
-//! paired local command. Instead, the proved pair requires:
+//! paired local command. Instead, a proved pair requires:
 //! 1. **Echo row**: `has_ansi()`, column-0 `❯ ` / `❯\u{00A0}` with a non-default
 //!    prompt background band (`RGB(55,55,55)`, `Ansi(237)`, or 16-color bg)
 //!    spanning every visible run on the row, muted/default foreground on `❯`,
 //!    and text containing only a known local command (`classify_local_command_echo`).
-//! 2. **Turn-structure position**: outside fenced code blocks, not under a
-//!    `● ToolName(...)` or collapsed tool header (`!in_tool_call`, which a local
-//!    command echo does not clear), and not inside an agent turn closed by a
+//! 2. **Turn-structure position**: both `echo_row` and `echo_row + 1` at
+//!    `TurnBoundary` (outside fenced code blocks, tool headers/results, agent
+//!    prose, and person messages), and not inside an agent turn closed by a
 //!    subsequent `✻ <status>` footer with no intervening `●` / `⏺` / `❯` marker.
-//! 3. **Result row directly below (`row + 1`)**: `has_ansi()`, exact
+//! 3. **Result row directly below (`echo_row + 1`)**: `has_ansi()`, exact
 //!    `"  ⎿ \u{00A0}"` prefix, muted `⎿` glyph at byte 2 with default background
 //!    and no bold/italic, and non-empty body on default background (any
 //!    foreground colour). Any immediately following wrapped continuation lines
-//!    at indent `>= 5` without a conversation marker belong to that result row.
+//!    at indent `>= 5` at `TurnBoundary` without a conversation marker belong to
+//!    that result row.
+//!
+//! # Behavior table (`LOCAL_BARE_OVERLAY_COMMANDS` x result row kind)
+//!
+//! For a styled Claude Code session at `TurnBoundary` (outside prose, code
+//! fences, tool calls/results, and person messages):
+//!
+//! | Command | Result row kind | Transcript | Model chip effect |
+//! |---|---|---|---|
+//! | `/model` | `Set model to <X>` | Hidden | Model -> `<X>`, effort -> `None` |
+//! | `/model` | `Kept model as <X>` | Hidden | Model -> `<X>`, effort -> `None` (cleared by `/model`) |
+//! | `/model` | `Set effort level to <L>` | Hidden | Neutral (`None`; `/model` cleared model) |
+//! | `/model` | Cancelled / dismissed overlay | Hidden | Neutral (`None`; `/model` cleared model & effort) |
+//! | `/model` | No result | Shown | Neutral (`None`; `/model` cleared model & effort) |
+//! | `/effort` | `Set model to <X>` | Hidden | Model -> `<X>`, effort -> `None` |
+//! | `/effort` | `Kept model as <X>` | Hidden | Model -> `<X>`, effort -> `None` (cleared by `/effort`) |
+//! | `/effort` | `Set effort level to <L>` | Hidden | Model unchanged, effort -> `<L>` |
+//! | `/effort` | Cancelled / dismissed overlay | Hidden | Model unchanged, effort -> `None` (cleared by `/effort`) |
+//! | `/effort` | No result | Shown | Model unchanged, effort -> `None` (cleared by `/effort`) |
+//! | `/status` | `Set model to <X>` | Hidden | Model -> `<X>`, effort -> `None` |
+//! | `/status` | `Kept model as <X>` | Hidden | Model -> `<X>`, effort unchanged |
+//! | `/status` | `Set effort level to <L>` | Hidden | Model unchanged, effort -> `<L>` |
+//! | `/status` | Cancelled / dismissed overlay | Hidden | Unchanged |
+//! | `/status` | No result | Shown | Unchanged |
+//! | `/config` | `Set model to <X>` | Hidden | Model -> `<X>`, effort -> `None` |
+//! | `/config` | `Kept model as <X>` | Hidden | Model -> `<X>`, effort unchanged |
+//! | `/config` | `Set effort level to <L>` | Hidden | Model unchanged, effort -> `<L>` |
+//! | `/config` | Cancelled / dismissed overlay | Hidden | Unchanged |
+//! | `/config` | No result | Shown | Unchanged |
+//! | `/rewind` | `Set model to <X>` | Hidden | Model -> `<X>`, effort -> `None` |
+//! | `/rewind` | `Kept model as <X>` | Hidden | Model -> `<X>`, effort unchanged |
+//! | `/rewind` | `Set effort level to <L>` | Hidden | Model unchanged, effort -> `<L>` |
+//! | `/rewind` | Cancelled / dismissed overlay | Hidden | Unchanged |
+//! | `/rewind` | No result | Shown | Unchanged |
+//! | `/usage` | `Set model to <X>` | Hidden | Model -> `<X>`, effort -> `None` |
+//! | `/usage` | `Kept model as <X>` | Hidden | Model -> `<X>`, effort unchanged |
+//! | `/usage` | `Set effort level to <L>` | Hidden | Model unchanged, effort -> `<L>` |
+//! | `/usage` | Cancelled / dismissed overlay | Hidden | Unchanged |
+//! | `/usage` | No result | Shown | Unchanged |
+//! | `/stats` | `Set model to <X>` | Hidden | Model -> `<X>`, effort -> `None` |
+//! | `/stats` | `Kept model as <X>` | Hidden | Model -> `<X>`, effort unchanged |
+//! | `/stats` | `Set effort level to <L>` | Hidden | Model unchanged, effort -> `<L>` |
+//! | `/stats` | Cancelled / dismissed overlay | Hidden | Unchanged |
+//! | `/stats` | No result | Shown | Unchanged |
+//! | `/permissions` | `Set model to <X>` | Hidden | Model -> `<X>`, effort -> `None` |
+//! | `/permissions` | `Kept model as <X>` | Hidden | Model -> `<X>`, effort unchanged |
+//! | `/permissions` | `Set effort level to <L>` | Hidden | Model unchanged, effort -> `<L>` |
+//! | `/permissions` | Cancelled / dismissed overlay | Hidden | Unchanged |
+//! | `/permissions` | No result | Shown | Unchanged |
+//! | `/mcp` | `Set model to <X>` | Hidden | Model -> `<X>`, effort -> `None` |
+//! | `/mcp` | `Kept model as <X>` | Hidden | Model -> `<X>`, effort unchanged |
+//! | `/mcp` | `Set effort level to <L>` | Hidden | Model unchanged, effort -> `<L>` |
+//! | `/mcp` | Cancelled / dismissed overlay | Hidden | Unchanged |
+//! | `/mcp` | No result | Shown | Unchanged |
+//! | `/help` | `Set model to <X>` | Hidden | Model -> `<X>`, effort -> `None` |
+//! | `/help` | `Kept model as <X>` | Hidden | Model -> `<X>`, effort unchanged |
+//! | `/help` | `Set effort level to <L>` | Hidden | Model unchanged, effort -> `<L>` |
+//! | `/help` | Cancelled / dismissed overlay | Hidden | Unchanged |
+//! | `/help` | No result | Shown | Unchanged |
+//!
+//! For an unpaired (orphaned) result row at `TurnBoundary`:
+//! - Proved accented `Set model to <X>`, `Kept model as <X>`, or
+//!   `Set effort level to <L>`: Hidden in transcript; updates chip identically.
+//! - Proved `Cancelled` or `<Name> dialog dismissed` followed by a proved `❯`
+//!   prompt: Hidden in transcript; chip unchanged.
+//! - Unproved or non-`TurnBoundary` row (for example quoted in an answer or
+//!   printed by a tool): Shown in transcript; chip unchanged.
 //!
 //! # Limits
 //!
@@ -38,9 +123,7 @@
 //!   indented by 2 spaces.
 //! - Paired local command echoes are ordinary flow and never mark a redraw seam.
 
-use crate::reader::common::{
-    LocalCommandEcho, classify_local_command_echo, match_local_command_model_result_prefix, parse_status, trim_spaces,
-};
+use crate::reader::common::{LocalCommandEcho, classify_local_command_echo, parse_status, trim_spaces};
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine};
 
 use super::position::ClaudeLinePositions;
@@ -50,10 +133,45 @@ use super::{
 };
 
 /// Exact recorded Claude Code result-hook prefix: 2 spaces, `⎿`, space, NBSP.
-pub(crate) const CLAUDE_LOCAL_HOOK_PREFIX: &str = "  ⎿ \u{00A0}";
+pub(super) const CLAUDE_LOCAL_HOOK_PREFIX: &str = "  ⎿ \u{00A0}";
+
+/// Recorded Claude Code model and effort result prefixes on `⎿` rows.
+const CLAUDE_MODEL_RESULT_PREFIXES: &[&str] = &["Set model to ", "Kept model as ", "Set effort level to "];
 
 /// Column indent of wrapped continuation lines under a `"  ⎿ \u{00A0}"` result row.
 const RESULT_CONTINUATION_INDENT: usize = 5;
+
+/// Classification of the result row directly below a proved Claude Code local
+/// command echo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProvedLocalCommandResultKind {
+    /// Model confirmation (`Set model to <name>...` or `Kept model as <name>`).
+    Model,
+    /// Effort confirmation (`Set effort level to <level>...`).
+    Effort,
+    /// Cancelled or dismissed overlay (`Cancelled`, `<Name> dialog dismissed`,
+    /// or another non-model, non-effort local command result).
+    OverlayDismissedOrOther,
+}
+
+/// A proved Claude Code local command echo paired with its immediate result
+/// row at `TurnBoundary`.
+///
+/// Returned by [`prove_claude_local_command_pair`] and consumed by both
+/// [`hide_proved_claude_local_command_echoes`] (transcript visibility) and
+/// [`crate::reader::model_info::extract_model_info`] (model chip updates).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ProvedClaudeLocalCommandPair<'a> {
+    /// Exclusive end row after the result row and any wrapped continuation lines.
+    pub end_row: usize,
+    /// Result row body text after the hook prefix.
+    pub result_body: &'a str,
+    /// Classification of the result row (model change, effort change, or other).
+    pub result_kind: ProvedLocalCommandResultKind,
+    /// Whether the `is_inside_claude_agent_turn` scan reached `body_end`
+    /// without seeing a `✻` status or next conversation marker.
+    pub turn_boundary_undecided: bool,
+}
 
 /// Return `true` when `plain` + `terminal_line` match a recorded Claude Code
 /// person input-echo row: column-0 `❯ ` with non-empty text and the prompt
@@ -96,6 +214,16 @@ pub(crate) fn is_proved_claude_local_command_echo(
     classify_local_command_echo(plain)
 }
 
+fn classify_claude_local_command_result_kind(body: &str) -> ProvedLocalCommandResultKind {
+    if body.starts_with("Set model to ") || body.starts_with("Kept model as ") {
+        ProvedLocalCommandResultKind::Model
+    } else if body.starts_with("Set effort level to ") {
+        ProvedLocalCommandResultKind::Effort
+    } else {
+        ProvedLocalCommandResultKind::OverlayDismissedOrOther
+    }
+}
+
 /// Return `true` when `plain` + `terminal_line` match a recorded Claude Code
 /// local-command result row directly below a proved command echo row.
 ///
@@ -105,7 +233,7 @@ pub(crate) fn is_proved_claude_local_command_echo(
 /// plain-foreground results (`/effort` `Cancelled` / `Set effort level to ...`,
 /// `/config`, `/status`) and accented results (`/model`) share one proof.
 #[must_use]
-pub(crate) fn is_proved_paired_local_command_result(plain: &str, terminal_line: &TerminalLine) -> bool {
+fn is_proved_paired_local_command_result(plain: &str, terminal_line: &TerminalLine) -> bool {
     if !terminal_line.has_ansi() {
         return false;
     }
@@ -121,6 +249,92 @@ pub(crate) fn is_proved_paired_local_command_result(plain: &str, terminal_line: 
     all_visible_runs_match(terminal_line, CLAUDE_LOCAL_HOOK_PREFIX.len(), plain.len(), |run| {
         run.bg == TerminalColor::DefaultBackground
     })
+}
+
+/// Prove a Claude Code local command echo at `echo_row` paired with its
+/// immediate result row at `echo_row + 1`.
+///
+/// Single shared predicate for both transcript hiding
+/// ([`hide_proved_claude_local_command_echoes`]) and model-chip updates
+/// ([`crate::reader::model_info::extract_model_info`]).
+#[must_use]
+pub(crate) fn prove_claude_local_command_pair<'a>(
+    plain_slice: &'a [String],
+    terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
+    echo_row: usize,
+    body_end: usize,
+    require_ansi: bool,
+) -> Option<ProvedClaudeLocalCommandPair<'a>> {
+    let result_row = echo_row + 1;
+    if result_row >= body_end || !positions.is_turn_boundary(echo_row) || !positions.is_turn_boundary(result_row) {
+        return None;
+    }
+    let echo_plain = &plain_slice[echo_row];
+    let echo_term = &terminal_slice[echo_row];
+    let result_plain = &plain_slice[result_row];
+    let result_term = &terminal_slice[result_row];
+
+    let result_body = if require_ansi {
+        is_proved_claude_local_command_echo(echo_plain, echo_term)?;
+        if !is_proved_paired_local_command_result(result_plain, result_term) {
+            return None;
+        }
+        result_plain.strip_prefix(CLAUDE_LOCAL_HOOK_PREFIX)?
+    } else {
+        if echo_plain.starts_with(' ') || classify_local_command_echo(echo_plain).is_none() {
+            return None;
+        }
+        let body = trim_spaces(result_plain.strip_prefix("  ⎿ ")?);
+        if body.is_empty() {
+            return None;
+        }
+        body
+    };
+
+    let mut end_row = result_row + 1;
+    while end_row < body_end
+        && positions.is_turn_boundary(end_row)
+        && is_result_continuation_line(&plain_slice[end_row])
+    {
+        end_row += 1;
+    }
+
+    let (inside_agent_turn, turn_boundary_undecided) = check_inside_claude_agent_turn(plain_slice, end_row, body_end);
+    if inside_agent_turn {
+        return None;
+    }
+
+    Some(ProvedClaudeLocalCommandPair {
+        end_row,
+        result_body,
+        result_kind: classify_claude_local_command_result_kind(result_body),
+        turn_boundary_undecided,
+    })
+}
+
+/// Prove an unpaired (orphaned) Claude Code model or effort result row at
+/// `row` (for example after the echo scrolled off the top of the parse window
+/// or was dropped at an Ink redraw seam).
+///
+/// Single shared predicate for both [`strip_orphaned_local_command_results`]
+/// and [`crate::reader::model_info::extract_model_info`].
+#[must_use]
+pub(crate) fn prove_claude_orphaned_model_result<'a>(
+    plain_slice: &'a [String],
+    terminal_slice: &[TerminalLine],
+    positions: &ClaudeLinePositions,
+    row: usize,
+) -> Option<&'a str> {
+    if !positions.is_turn_boundary(row) {
+        return None;
+    }
+    let plain = plain_slice.get(row)?;
+    let term = terminal_slice.get(row)?;
+    if !is_proved_orphaned_model_result(plain, term) {
+        return None;
+    }
+    plain.strip_prefix(CLAUDE_LOCAL_HOOK_PREFIX)
 }
 
 /// Check whether lines at `candidate_end..body_end` show a turn-completion
@@ -179,49 +393,41 @@ pub(crate) fn hide_proved_claude_local_command_echoes(
     let mut pending_start: Option<usize> = None;
     let mut row = start;
     while row < body_end {
-        if !positions.is_turn_boundary(row) {
-            row += 1;
-            continue;
-        }
-        let Some(cmd_kind) = is_proved_claude_local_command_echo(&plain_slice[row], &terminal_slice[row]) else {
-            row += 1;
-            continue;
-        };
-        let answer_row = (row + 1 < body_end
-            && positions.is_turn_boundary(row + 1)
-            && is_proved_paired_local_command_result(&plain_slice[row + 1], &terminal_slice[row + 1]))
-        .then_some(row + 1);
-
-        if matches!(cmd_kind, LocalCommandEcho::BareOverlay) && answer_row.is_none() {
-            if row + 1 >= body_end {
+        if let Some(pair) = prove_claude_local_command_pair(plain_slice, terminal_slice, positions, row, body_end, true)
+        {
+            let end_row = pair.end_row;
+            let undecided = pair.turn_boundary_undecided;
+            if end_row >= body_end || undecided {
                 pending_start = Some(pending_start.map_or(row, |cur| cur.min(row)));
             }
-            row += 1;
+            for line in &mut plain_slice[row..end_row] {
+                line.clear();
+            }
+            row = end_row;
             continue;
         }
 
-        let mut end_row = answer_row.map_or(row + 1, |idx| idx + 1);
-        if answer_row.is_some() {
-            while end_row < body_end
-                && positions.is_turn_boundary(end_row)
-                && is_result_continuation_line(&plain_slice[end_row])
-            {
-                end_row += 1;
+        if positions.is_turn_boundary(row)
+            && let Some(cmd_kind) = is_proved_claude_local_command_echo(&plain_slice[row], &terminal_slice[row])
+        {
+            if matches!(cmd_kind, LocalCommandEcho::BareOverlay) {
+                if row + 1 >= body_end {
+                    pending_start = Some(pending_start.map_or(row, |cur| cur.min(row)));
+                }
+                row += 1;
+                continue;
+            }
+
+            let end_row = row + 1;
+            let (inside_agent_turn, undecided) = check_inside_claude_agent_turn(plain_slice, end_row, body_end);
+            if end_row >= body_end || undecided {
+                pending_start = Some(pending_start.map_or(row, |cur| cur.min(row)));
+            }
+            if !inside_agent_turn {
+                plain_slice[row].clear();
             }
         }
-        let (inside_agent_turn, undecided) = check_inside_claude_agent_turn(plain_slice, end_row, body_end);
-        if end_row >= body_end || undecided {
-            pending_start = Some(pending_start.map_or(row, |cur| cur.min(row)));
-        }
-        if inside_agent_turn {
-            row += 1;
-            continue;
-        }
-
-        for line in &mut plain_slice[row..end_row] {
-            line.clear();
-        }
-        row = end_row;
+        row += 1;
     }
     pending_start
 }
@@ -260,7 +466,7 @@ pub(crate) fn strip_orphaned_local_command_results(
         if !positions.is_turn_boundary(idx) {
             continue;
         }
-        let is_model_orphan = is_proved_orphaned_model_result(&plain_slice[idx], &terminal_slice[idx]);
+        let is_model_orphan = prove_claude_orphaned_model_result(plain_slice, terminal_slice, positions, idx).is_some();
         let is_dismissed_orphan = !is_model_orphan
             && is_proved_orphaned_dismissed_or_cancelled_result(&plain_slice[idx], &terminal_slice[idx]);
         if !is_model_orphan && !is_dismissed_orphan {
@@ -317,7 +523,11 @@ fn is_proved_orphaned_model_result(plain: &str, terminal_line: &TerminalLine) ->
     if !has_proved_muted_hook_glyph(terminal_line) {
         return false;
     }
-    let Some(prefix) = match_local_command_model_result_prefix(body) else {
+    let Some(prefix) = CLAUDE_MODEL_RESULT_PREFIXES
+        .iter()
+        .copied()
+        .find(|p| body.starts_with(p))
+    else {
         return false;
     };
     let prefix_start = CLAUDE_LOCAL_HOOK_PREFIX.len();
@@ -369,4 +579,148 @@ fn is_proved_orphaned_dismissed_or_cancelled_result(plain: &str, terminal_line: 
             && run.bg == TerminalColor::DefaultBackground
             && run.attributes.is_empty()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::document::build;
+    use crate::model::{AgentKind, BlockBody, Node};
+    use crate::reader::common::LOCAL_BARE_OVERLAY_COMMANDS;
+    use crate::reader::input::TerminalLines;
+    use crate::reader::model_info::{ModelInfo, extract_model_info};
+
+    const BANNER_0: &str = " \x1b[38;2;215;119;87m▐▛███▛█\x1b[39m   Claude Code v2.1.340";
+    const BANNER_1: &str = "\x1b[38;2;215;119;87m▝▜██████▀\x1b[39m  Opus 5.5 with medium effort · Claude Ultra";
+    const BANNER_2: &str = " \x1b[38;2;215;119;87m▝▝   ▝▝\x1b[39m   /home/demo/tide-pool";
+    const PERSON_HI: &str = "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mhi\x1b[39m";
+    const AGENT_OK: &str = "\x1b[38;2;255;255;255m●\x1b[39m ok";
+    const STATUS_DONE: &str = "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:00 AM\x1b[39m";
+    const SET_MODEL_RESULT: &str = "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mSonnet 5.5\x1b[39m and saved as your default for new sessions";
+    const KEPT_MODEL_RESULT: &str =
+        "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mKept model as \x1b[38;2;177;185;249mHaiku 5.5\x1b[39m";
+    const SET_EFFORT_RESULT: &str = "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet effort level to low";
+    const CANCELLED_RESULT: &str = "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mCancelled";
+
+    fn styled_echo(cmd: &str) -> String {
+        format!("\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m{cmd}\x1b[39m")
+    }
+
+    fn doc_contains_text(doc: &crate::model::ConversationDocument, needle: &str) -> bool {
+        fn nodes_contain(nodes: &[Node], needle: &str) -> bool {
+            nodes.iter().any(|node| match node {
+                Node::Paragraph(inlines) | Node::Heading { text: inlines, .. } => inlines
+                    .iter()
+                    .map(|i| i.text.as_str())
+                    .collect::<String>()
+                    .contains(needle),
+                Node::List { items, .. } => items.iter().any(|item| nodes_contain(&item.nodes, needle)),
+                Node::Quote(children) => nodes_contain(children, needle),
+                Node::Code { text, .. } => text.contains(needle),
+                Node::Table { head, rows } => head.iter().chain(rows.iter().flatten()).any(|cell| {
+                    cell.iter()
+                        .map(|i| i.text.as_str())
+                        .collect::<String>()
+                        .contains(needle)
+                }),
+                Node::Embed(embed) => embed.asset.as_str().contains(needle),
+            })
+        }
+        doc.blocks.iter().any(|block| match &block.body {
+            BlockBody::Person(nodes) | BlockBody::Agent(nodes) => nodes_contain(nodes, needle),
+            BlockBody::Divider(label) => label.contains(needle),
+            BlockBody::Question(question) => question.prompt.as_deref().is_some_and(|p| p.contains(needle)),
+            BlockBody::ToolRun(calls) => calls.iter().any(|c| {
+                c.name.contains(needle) || c.argument.contains(needle) || c.preview.iter().any(|p| p.contains(needle))
+            }),
+        })
+    }
+
+    fn assert_pair_case(
+        cmd: &str,
+        result: Option<&str>,
+        result_needle: Option<&str>,
+        expected_chip: Option<&ModelInfo>,
+    ) {
+        let echo = styled_echo(cmd);
+        let mut raw = vec![BANNER_0, BANNER_1, BANNER_2, PERSON_HI, AGENT_OK, STATUS_DONE, &echo];
+        if let Some(res) = result {
+            raw.push(res);
+        }
+        let input = TerminalLines::from_raw_lines(0, raw);
+        let doc = build(AgentKind::Claude, &input, None);
+        let expect_hidden = result.is_some();
+        assert_eq!(
+            !doc_contains_text(&doc, cmd),
+            expect_hidden,
+            "{cmd} echo visibility mismatch (result={result:?})"
+        );
+        if let Some(needle) = result_needle {
+            assert!(
+                !doc_contains_text(&doc, needle),
+                "{cmd} + {needle} must be hidden in transcript"
+            );
+        }
+        assert_eq!(
+            extract_model_info(AgentKind::Claude, &input).as_ref(),
+            expected_chip,
+            "{cmd} chip effect mismatch (result={result:?})"
+        );
+    }
+
+    #[test]
+    fn every_bare_overlay_command_and_result_kind_agrees_between_transcript_and_model_info() {
+        let baseline = Some(ModelInfo {
+            model: "Opus 5.5".to_owned(),
+            effort: Some("medium".to_owned()),
+        });
+        let sonnet = ModelInfo {
+            model: "Sonnet 5.5".to_owned(),
+            effort: None,
+        };
+
+        for &cmd in LOCAL_BARE_OVERLAY_COMMANDS {
+            let expected_kept = ModelInfo {
+                model: "Haiku 5.5".to_owned(),
+                effort: (!matches!(cmd, "/model" | "/effort")).then(|| "medium".to_owned()),
+            };
+            let expected_effort_chip = (cmd != "/model").then(|| ModelInfo {
+                model: "Opus 5.5".to_owned(),
+                effort: Some("low".to_owned()),
+            });
+            let expected_cancel_chip = match cmd {
+                "/model" => None,
+                "/effort" => Some(ModelInfo {
+                    model: "Opus 5.5".to_owned(),
+                    effort: None,
+                }),
+                _ => baseline.clone(),
+            };
+
+            assert_pair_case(
+                cmd,
+                Some(SET_MODEL_RESULT),
+                Some("Set model to Sonnet 5.5"),
+                Some(&sonnet),
+            );
+            assert_pair_case(
+                cmd,
+                Some(KEPT_MODEL_RESULT),
+                Some("Kept model as Haiku 5.5"),
+                Some(&expected_kept),
+            );
+            assert_pair_case(
+                cmd,
+                Some(SET_EFFORT_RESULT),
+                Some("Set effort level to low"),
+                expected_effort_chip.as_ref(),
+            );
+            assert_pair_case(
+                cmd,
+                Some(CANCELLED_RESULT),
+                Some("Cancelled"),
+                expected_cancel_chip.as_ref(),
+            );
+            assert_pair_case(cmd, None, None, expected_cancel_chip.as_ref());
+        }
+    }
 }

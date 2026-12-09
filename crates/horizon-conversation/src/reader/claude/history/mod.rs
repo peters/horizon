@@ -22,8 +22,8 @@ pub(crate) use banners::{
 };
 pub(crate) use dedup::{ClaudeTurn, dedup_claude_redraw_turns};
 pub(crate) use local_commands::{
-    CLAUDE_LOCAL_HOOK_PREFIX, is_proved_claude_local_command_echo, is_proved_claude_person_prompt_line,
-    is_proved_paired_local_command_result,
+    ProvedLocalCommandResultKind, is_proved_claude_person_prompt_line, prove_claude_local_command_pair,
+    prove_claude_orphaned_model_result,
 };
 pub(crate) use notices::{claude_banner_preamble_end_after, is_proved_compacted_saved_path_line};
 pub(crate) use position::{ClaudeLinePosition, ClaudeLinePositions};

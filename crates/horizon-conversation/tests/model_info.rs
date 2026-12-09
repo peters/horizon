@@ -9,8 +9,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use horizon_conversation::document::build;
 use horizon_conversation::reader::{MAX_MODEL_NAME_BYTES, ReaderLimits, TerminalLine, TerminalLines};
-use horizon_conversation::{AgentKind, ModelInfo, extract_model_info};
+use horizon_conversation::{AgentKind, BlockBody, ConversationDocument, ModelInfo, Node, extract_model_info};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FixtureDir {
@@ -1662,5 +1663,242 @@ fn claude_truncated_bash_opening_fence_still_updates_model_chip_after_model_pair
             effort: None,
         }),
         "an opening code fence in truncated Bash output must not block a later proved /model update"
+    );
+}
+
+const ANSI_CONFIG_ECHO: &str =
+    "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/config\x1b[39m";
+const ANSI_STATUS_ECHO: &str =
+    "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/status\x1b[39m";
+const ANSI_SET_MODEL_RESULT: &str = "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mSonnet 5.5\x1b[39m and saved as your default for new sessions";
+
+fn document_contains_text(doc: &ConversationDocument, needle: &str) -> bool {
+    fn nodes_contain(nodes: &[Node], needle: &str) -> bool {
+        nodes.iter().any(|node| match node {
+            Node::Paragraph(inlines) | Node::Heading { text: inlines, .. } => inlines
+                .iter()
+                .map(|i| i.text.as_str())
+                .collect::<String>()
+                .contains(needle),
+            Node::List { items, .. } => items.iter().any(|item| nodes_contain(&item.nodes, needle)),
+            Node::Quote(children) => nodes_contain(children, needle),
+            Node::Code { text, .. } => text.contains(needle),
+            Node::Table { head, rows } => head.iter().chain(rows.iter().flatten()).any(|cell| {
+                cell.iter()
+                    .map(|i| i.text.as_str())
+                    .collect::<String>()
+                    .contains(needle)
+            }),
+            Node::Embed(embed) => embed.asset.as_str().contains(needle),
+        })
+    }
+    doc.blocks.iter().any(|block| match &block.body {
+        BlockBody::Person(nodes) | BlockBody::Agent(nodes) => nodes_contain(nodes, needle),
+        BlockBody::Divider(label) => label.contains(needle),
+        BlockBody::Question(question) => question.prompt.as_deref().is_some_and(|p| p.contains(needle)),
+        BlockBody::ToolRun(calls) => calls.iter().any(|call| {
+            call.name.contains(needle)
+                || call.argument.contains(needle)
+                || call.preview.iter().any(|line| line.contains(needle))
+        }),
+    })
+}
+
+#[test]
+fn claude_config_and_status_with_set_model_result_update_model_chip() {
+    let base = load_fixture(FixtureDir::Terminal, "c25-claude-start-screen.txt");
+    let expected_sonnet = Some(ModelInfo {
+        model: "Sonnet 5.5".to_owned(),
+        effort: None,
+    });
+
+    for (label, echo) in [("/config", ANSI_CONFIG_ECHO), ("/status", ANSI_STATUS_ECHO)] {
+        let switched = append_lines(base.clone(), &[echo, ANSI_SET_MODEL_RESULT]);
+        let doc = build(AgentKind::Claude, &switched, None);
+        assert!(
+            !document_contains_text(&doc, label) && !document_contains_text(&doc, "Set model to Sonnet 5.5"),
+            "{label} + Set model to Sonnet 5.5 must be hidden from the transcript"
+        );
+        assert_eq!(
+            extract_model_info(AgentKind::Claude, &switched),
+            expected_sonnet,
+            "{label} + Set model to Sonnet 5.5 must update the model chip to Sonnet 5.5"
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+enum OverlayResultKind {
+    SetModel,
+    KeptModel,
+    SetEffort,
+    Cancelled,
+    Dismissed,
+    None,
+}
+
+fn expected_overlay_chip(cmd: &str, kind: OverlayResultKind) -> Option<ModelInfo> {
+    let baseline = Some(ModelInfo {
+        model: "Opus 5.5".to_owned(),
+        effort: Some("medium".to_owned()),
+    });
+    match (cmd, kind) {
+        (_, OverlayResultKind::SetModel) => Some(ModelInfo {
+            model: "Sonnet 5.5".to_owned(),
+            effort: None,
+        }),
+        ("/model" | "/effort", OverlayResultKind::KeptModel) => Some(ModelInfo {
+            model: "Haiku 5.5".to_owned(),
+            effort: None,
+        }),
+        (_, OverlayResultKind::KeptModel) => Some(ModelInfo {
+            model: "Haiku 5.5".to_owned(),
+            effort: Some("medium".to_owned()),
+        }),
+        (
+            "/model",
+            OverlayResultKind::SetEffort
+            | OverlayResultKind::Cancelled
+            | OverlayResultKind::Dismissed
+            | OverlayResultKind::None,
+        ) => None,
+        (_, OverlayResultKind::SetEffort) => Some(ModelInfo {
+            model: "Opus 5.5".to_owned(),
+            effort: Some("low".to_owned()),
+        }),
+        ("/effort", OverlayResultKind::Cancelled | OverlayResultKind::Dismissed | OverlayResultKind::None) => {
+            Some(ModelInfo {
+                model: "Opus 5.5".to_owned(),
+                effort: None,
+            })
+        }
+        (_, OverlayResultKind::Cancelled | OverlayResultKind::Dismissed | OverlayResultKind::None) => baseline,
+    }
+}
+
+fn overlay_result_spec(kind: OverlayResultKind) -> (Option<&'static str>, Option<&'static str>, bool) {
+    match kind {
+        OverlayResultKind::SetModel => (Some(ANSI_SET_MODEL_RESULT), Some("Set model to Sonnet 5.5"), true),
+        OverlayResultKind::KeptModel => (
+            Some("\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mKept model as \x1b[38;2;177;185;249mHaiku 5.5\x1b[39m"),
+            Some("Kept model as Haiku 5.5"),
+            true,
+        ),
+        OverlayResultKind::SetEffort => (
+            Some("\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mSet effort level to low"),
+            Some("Set effort level to low"),
+            true,
+        ),
+        OverlayResultKind::Cancelled => (
+            Some("\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mCancelled"),
+            Some("Cancelled"),
+            true,
+        ),
+        OverlayResultKind::Dismissed => (
+            Some("\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39mConfig dialog dismissed"),
+            Some("Config dialog dismissed"),
+            true,
+        ),
+        OverlayResultKind::None => (None, None, false),
+    }
+}
+
+#[test]
+fn claude_local_overlay_table_and_hidden_model_change_property() {
+    const COMMANDS: &[&str] = &[
+        "/model",
+        "/effort",
+        "/status",
+        "/config",
+        "/rewind",
+        "/usage",
+        "/stats",
+        "/permissions",
+        "/mcp",
+        "/help",
+    ];
+    const RESULT_KINDS: &[OverlayResultKind] = &[
+        OverlayResultKind::SetModel,
+        OverlayResultKind::KeptModel,
+        OverlayResultKind::SetEffort,
+        OverlayResultKind::Cancelled,
+        OverlayResultKind::Dismissed,
+        OverlayResultKind::None,
+    ];
+
+    let banner = [
+        " \x1b[38;2;215;119;87m▐▛███▛█\x1b[39m   Claude Code v2.1.340",
+        "\x1b[38;2;215;119;87m▝▜██████▀\x1b[39m  Opus 5.5 with medium effort · Claude Ultra",
+        " \x1b[38;2;215;119;87m▝▝   ▝▝\x1b[39m   /home/demo/tide-pool",
+        "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mhello\x1b[39m",
+        "\x1b[38;2;255;255;255m●\x1b[39m Ready.",
+        "\x1b[38;2;153;153;153m✻ Worked for 1s · done 10:00 AM\x1b[39m",
+    ];
+
+    for &cmd in COMMANDS {
+        let echo = format!("\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m{cmd}\x1b[39m");
+        for &kind in RESULT_KINDS {
+            let (result_line, result_needle, expect_hidden) = overlay_result_spec(kind);
+            let mut raw: Vec<&str> = banner.to_vec();
+            raw.push(&echo);
+            if let Some(res) = result_line {
+                raw.push(res);
+            }
+            let input = TerminalLines::from_raw_lines(0, raw);
+            let doc = build(AgentKind::Claude, &input, None);
+            let chip = extract_model_info(AgentKind::Claude, &input);
+
+            assert_eq!(
+                !document_contains_text(&doc, cmd),
+                expect_hidden,
+                "{cmd} transcript visibility mismatch"
+            );
+            let result_hidden = result_needle.is_some_and(|needle| !document_contains_text(&doc, needle));
+            if let Some(needle) = result_needle {
+                assert_eq!(
+                    result_hidden, expect_hidden,
+                    "{cmd} + {needle} result visibility mismatch"
+                );
+            }
+            assert_eq!(chip, expected_overlay_chip(cmd, kind), "{cmd} chip effect mismatch");
+
+            if matches!(kind, OverlayResultKind::SetModel | OverlayResultKind::KeptModel) && result_hidden {
+                let expected_model = if matches!(kind, OverlayResultKind::SetModel) {
+                    "Sonnet 5.5"
+                } else {
+                    "Haiku 5.5"
+                };
+                assert_eq!(
+                    chip.as_ref().map(|m| m.model.as_str()),
+                    Some(expected_model),
+                    "property violated for {cmd}: model change hidden from transcript but chip did not update"
+                );
+            }
+        }
+    }
+
+    // Orphaned proved model confirmation at line 0 (echo scrolled off parse window):
+    // hidden from transcript AND updates the model chip (no silent loss).
+    let orphaned = TerminalLines::from_raw_lines(
+        0,
+        [
+            ANSI_SET_MODEL_RESULT,
+            "",
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mhello\x1b[39m",
+            "\x1b[38;2;255;255;255m●\x1b[39m Ready.",
+        ],
+    );
+    let orphaned_doc = build(AgentKind::Claude, &orphaned, None);
+    assert!(
+        !document_contains_text(&orphaned_doc, "Set model to Sonnet 5.5"),
+        "orphaned proved model result at line 0 must be hidden"
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &orphaned),
+        Some(ModelInfo {
+            model: "Sonnet 5.5".to_owned(),
+            effort: None,
+        }),
+        "orphaned proved model result hidden at line 0 must update the model chip"
     );
 }

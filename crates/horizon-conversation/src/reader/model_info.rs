@@ -67,12 +67,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{AgentKind, is_deceptive_display_char};
 use crate::reader::claude::history::{
-    CLAUDE_LOCAL_HOOK_PREFIX, ClaudeLinePosition, ClaudeLinePositions, claude_banner_preamble_end_after,
-    is_proved_claude_local_command_echo, is_proved_claude_person_prompt_line, is_proved_paired_local_command_result,
+    ClaudeLinePosition, ClaudeLinePositions, ProvedLocalCommandResultKind, claude_banner_preamble_end_after,
+    is_proved_claude_person_prompt_line, prove_claude_local_command_pair, prove_claude_orphaned_model_result,
 };
 use crate::reader::common::{
-    classify_local_command_echo, is_banner_line, is_border, parse_status, parse_tool_call, trim_right, trim_spaces,
-    update_fence,
+    is_banner_line, is_border, parse_status, parse_tool_call, trim_right, trim_spaces, update_fence,
 };
 use crate::reader::input::{ReaderLimits, TerminalColor, TerminalLine, TerminalLines, clamp_utf8, is_zero_width};
 
@@ -511,10 +510,16 @@ fn parse_proved_confirmation_line(
     }
 }
 
-/// Accept a Claude Code model/effort confirmation ONLY when it is the result
-/// row directly below a proved `/model` or `/effort` local command echo row at
-/// a turn boundary (never inside an agent turn, tool result, code fence, or
-/// person message).
+/// Accept a Claude Code model/effort confirmation ONLY through the single
+/// shared proof in [`prove_claude_local_command_pair`] (paired with any proved
+/// local command echo at `TurnBoundary`) or
+/// [`prove_claude_orphaned_model_result`] (orphaned accented model/effort row
+/// at `TurnBoundary`).
+///
+/// Because the transcript reader uses the exact same predicates to decide what
+/// is hidden, any row hidden as a model or effort change updates the chip and
+/// quoted text inside agent prose, tool output, code fences, or person
+/// messages is always rejected.
 fn parse_proved_claude_confirmation(
     plain: &[String],
     windowed: &[TerminalLine],
@@ -522,36 +527,20 @@ fn parse_proved_claude_confirmation(
     any_ansi: bool,
     claude_positions: Option<&ClaudeLinePositions>,
 ) -> Option<ConfirmationEvidence> {
-    if idx == 0 || !claude_positions.is_some_and(|pos| pos.is_turn_boundary(idx) && pos.is_turn_boundary(idx - 1)) {
-        return None;
+    let positions = claude_positions?;
+    if idx > 0
+        && let Some(pair) = prove_claude_local_command_pair(plain, windowed, positions, idx - 1, plain.len(), any_ansi)
+        && matches!(
+            pair.result_kind,
+            ProvedLocalCommandResultKind::Model | ProvedLocalCommandResultKind::Effort
+        )
+    {
+        return parse_claude_confirmation(pair.result_body);
     }
-    let echo_plain = &plain[idx - 1];
-    let echo_raw = &windowed[idx - 1];
-    let result_plain = &plain[idx];
-    let result_raw = &windowed[idx];
-
-    let is_model_or_effort_cmd = extract_user_slash_command(trim_spaces(echo_plain))
-        .is_some_and(|cmd| cmd.eq_ignore_ascii_case("/model") || cmd.eq_ignore_ascii_case("/effort"));
-    if !is_model_or_effort_cmd {
-        return None;
+    if any_ansi && let Some(body) = prove_claude_orphaned_model_result(plain, windowed, positions, idx) {
+        return parse_claude_confirmation(body);
     }
-
-    let body = if any_ansi {
-        if is_proved_claude_local_command_echo(echo_plain, echo_raw).is_none()
-            || !is_proved_paired_local_command_result(result_plain, result_raw)
-        {
-            return None;
-        }
-        result_plain.strip_prefix(CLAUDE_LOCAL_HOOK_PREFIX)?
-    } else {
-        if echo_plain.starts_with(' ') || classify_local_command_echo(echo_plain).is_none() {
-            return None;
-        }
-        let after_hook = result_plain.strip_prefix("  ⎿ ")?;
-        trim_spaces(after_hook)
-    };
-
-    parse_claude_confirmation(body)
+    None
 }
 
 fn parse_claude_confirmation(body: &str) -> Option<ConfirmationEvidence> {
