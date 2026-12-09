@@ -35,7 +35,7 @@ fn search_req(id: u64, query: &str) -> RepoSearchRequest {
     }
 }
 
-fn probe_req(id: u64, source: &str, destination: &str) -> RepoCloneProbeRequest {
+pub(super) fn probe_req(id: u64, source: &str, destination: &str) -> RepoCloneProbeRequest {
     RepoCloneProbeRequest {
         node_id: "home-1".into(),
         request_id: id,

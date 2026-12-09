@@ -88,10 +88,11 @@ devices or files outside the build directory.
    cargo nextest run --locked -p horizon-core -- sync_repo_clone_mapping_covers_gh_and_destination sync_repo_clone_search_ sync_repo_clone_probe_
    ```
 
-   Result: All four tests pass. They prove `gh` status and error mapping,
+   Result: All five tests pass. They prove `gh` status and error mapping,
    `LOADING` then `OK` with 5-minute refresh, local ranking with the 50-row
-   cap and `local_path`, and destination suggestion and every
-   `DestinationState`.
+   cap and `local_path`, destination suggestion and every
+   `DestinationState`, and that the folder of a running clone gives
+   `OCCUPIED`, also through a symlink.
 
 ### 6.4 REPO-CLONE-04: Home repository clone execution checks
 
