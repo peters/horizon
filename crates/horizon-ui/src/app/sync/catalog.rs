@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use horizon_core::agent_work::{AgentBrief, BlockedCause, PromptDetail};
 
 use horizon_core::browser::manifest::live_host;
+use horizon_core::conversation_assets::PanelConversationAssetSource;
 use horizon_core::sync::{
     SyncMachineSummary, SyncNodeCatalog, SyncPanelRegistration, SyncWorkspaceSummary, validate_sync_id,
 };
@@ -278,6 +279,7 @@ impl HorizonApp {
                 )
                     .hash(&mut h);
                 p.launch_cwd.hash(&mut h);
+                p.attached_files_version().hash(&mut h);
                 (p.is_starting(), p.launched_at_millis).hash(&mut h);
                 let (att, since_ms) = self.panel_attention_and_since(p);
                 let cause = self.attention.board().needs_you_cause(&p.local_id);
@@ -587,6 +589,7 @@ fn build_sync_panel_registration(
         let kind = Config::to_sync_panel_kind(p.kind);
         let th = p.terminal().map(horizon_core::Terminal::sync_handle);
         let mut reg = SyncPanelRegistration::new(&p.local_id, ws_id, &title, kind, th);
+        reg.conversation_assets = PanelConversationAssetSource::from_panel(p);
         if let Some(term) = p.terminal() {
             if p.kind != PanelKind::Ssh && p.remote_workspace().is_none() && p.machine().is_none() && !exited {
                 reg.file_working_dir = Some(p.launch_cwd.clone().unwrap_or_else(|| std::path::PathBuf::from(".")));

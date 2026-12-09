@@ -1,8 +1,9 @@
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    ConversationSubscribe, EnvelopePayload, LineLogBatch, MAX_COORDINATE_MAGNITUDE, MAX_LABEL_CHARS, Ping,
-    ScreenSnapshot, sanitize_label,
+    ConversationPictureRequest, ConversationSubscribe, EnvelopePayload, LineLogBatch, MAX_COORDINATE_MAGNITUDE,
+    MAX_LABEL_CHARS, Ping, ScreenSnapshot, sanitize_label,
 };
 
 use super::super::device_video::{VideoCapabilities, video_capabilities_are_stale};
@@ -186,6 +187,16 @@ pub(super) fn handle_conversation_subscribe(ctx: &mut SessionCtx<'_>, sub: &Conv
         }
         None => ctx.rt.conversation.defer_subscribe(&ctx.cfg.node_id, sub),
     };
+    immediate.into_iter().all(|p| send_payload(ctx.ws, p).is_ok())
+}
+
+pub(super) fn handle_conversation_picture_request(ctx: &mut SessionCtx<'_>, req: &ConversationPictureRequest) -> bool {
+    let cat = ctx.slot.catalog_lock().clone();
+    let panels = cat.as_ref().map(super::clamp_panels).unwrap_or_default();
+    let immediate =
+        ctx.rt
+            .conversation
+            .handle_picture_request(&ctx.cfg.node_id, req, &panels, Some(Arc::clone(ctx.sync_wake)));
     immediate.into_iter().all(|p| send_payload(ctx.ws, p).is_ok())
 }
 
