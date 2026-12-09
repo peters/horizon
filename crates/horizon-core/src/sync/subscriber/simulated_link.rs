@@ -404,14 +404,6 @@ impl SimulatedLinkState {
             .as_ref()
             .map(|link| link.step_expires_at.min(link.total_expires_at))
     }
-
-    pub(super) fn expire_if_due(&mut self, now: Instant) -> bool {
-        self.advance_if_due(now)
-    }
-
-    pub(super) fn active_expires_at(&self) -> Option<Instant> {
-        self.active_next_deadline()
-    }
 }
 
 fn build_running_simulation(req: SimulatedLinkRequest, now: Instant, clamp: bool) -> Option<RunningSimulation> {
