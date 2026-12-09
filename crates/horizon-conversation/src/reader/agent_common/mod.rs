@@ -376,11 +376,7 @@ pub(crate) fn parse_agent_status(plain: &str) -> Option<RawStatus> {
             .iter()
             .any(|prefix| t.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix)));
     let prefix_window = &t.as_bytes()[..t.len().min(256)];
-    let bullet_is_parenthesized_status = !matches!(first, '•' | '●')
-        || prefix_window
-            .iter()
-            .position(|&b| b == b'(')
-            .is_some_and(|p| contains_ascii_icase(&prefix_window[p..], b"esc to interrupt"));
+    let bullet_is_parenthesized_status = !matches!(first, '•' | '●') || is_bullet_parenthesized_status(t, first);
     if (is_spinner_or_bullet || is_status_word)
         && bullet_is_parenthesized_status
         && contains_ascii_icase(prefix_window, b"esc to interrupt")
@@ -410,6 +406,30 @@ pub(crate) fn parse_agent_status(plain: &str) -> Option<RawStatus> {
         }
     }
     None
+}
+
+fn is_bullet_parenthesized_status(trimmed: &str, bullet: char) -> bool {
+    let after_bullet = trim_spaces(&trimmed[bullet.len_utf8()..]);
+    let Some((label, after_open)) = after_bullet.split_once('(') else {
+        return false;
+    };
+    let Some((inside, after_close)) = after_open.split_once(')') else {
+        return false;
+    };
+    let label = trim_spaces(label);
+    if label.is_empty()
+        || label.split_whitespace().count() > 3
+        || label.chars().any(|c| matches!(c, '.' | ',' | ';' | ':' | '!' | '?'))
+    {
+        return false;
+    }
+    let after_close = trim_spaces(after_close);
+    if !after_close.is_empty()
+        && (after_close.split_whitespace().count() > 1 || after_close.chars().any(|c| matches!(c, '.' | '!' | '?')))
+    {
+        return false;
+    }
+    contains_ascii_icase(inside.as_bytes(), b"esc to interrupt")
 }
 
 fn contains_ascii_icase(haystack: &[u8], needle: &[u8]) -> bool {

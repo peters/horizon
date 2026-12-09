@@ -1224,13 +1224,19 @@ fn codex_live_footer_reads_fresh_model_and_rejects_prose_negatives() {
     let unconfirmed = append_lines(confirmed, &["› /model"]);
     assert_eq!(extract_model_info(AgentKind::Codex, &unconfirmed), None);
 
-    // Negative cases: prose lines containing `· /path` must not spoof a Codex model footer.
+    // Negative cases: prose lines containing `· /path` (including indented continuations
+    // with qualifier words like `default` or `high` and inline-code path coloring) must
+    // not spoof a Codex model footer.
     let prose_only = TerminalLines {
         base_line: 0,
         lines: vec![
             TerminalLine::from_raw("› Show workspace info."),
             TerminalLine::from_raw("• Note default · /home/demo/tide-pool"),
-            TerminalLine::from_raw("  See docs · /home/demo/tide-pool"),
+            TerminalLine::from_raw("  Cache default · /home/demo/tide-pool"),
+            TerminalLine::from_raw("  Profile high · ~/projects/app"),
+            TerminalLine::from_raw("  See docs · \x1b[38;2;166;227;161m/home/demo/tide-pool\x1b[39m"),
+            TerminalLine::from_raw(""),
+            TerminalLine::from_raw("  Cache default · \x1b[38;2;166;227;161m/home/demo/tide-pool\x1b[39m"),
             TerminalLine::from_raw("  ← for agents · ? for shortcuts"),
         ],
     };

@@ -91,7 +91,6 @@ fn is_not_code_head(ch: char) -> bool {
             | '-'
             | '*'
             | '⎿'
-            | '└'
             | '│'
             | '┃'
             | '▎'
@@ -110,6 +109,17 @@ fn is_not_code_head(ch: char) -> bool {
             | '╭'
             | '╰'
     )
+}
+
+fn is_preceded_by_codex_bullet(lines: &[String], idx: usize) -> bool {
+    let start = idx.saturating_sub(2);
+    (start..idx)
+        .rev()
+        .find(|&j| !lines[j].trim().is_empty())
+        .is_some_and(|prev| {
+            let trimmed = lines[prev].trim_start_matches(' ');
+            trimmed.starts_with("• ") || trimmed.starts_with("● ")
+        })
 }
 
 struct CodeRunItem {
@@ -166,7 +176,7 @@ fn mark_code(
             continue;
         };
 
-        if head == '└' && line_indent > 0 && line_indent <= 4 {
+        if body.starts_with("└ ") && line_indent > 0 && line_indent <= 4 && is_preceded_by_codex_bullet(&out, i) {
             after_codex_hook_indent = Some(line_indent);
             close_run(&mut run, &mut out, &mut in_code);
             continue;

@@ -618,6 +618,11 @@ pub(super) fn extract_codex_permission_metadata(lines: &[String]) -> (Option<Str
         break;
     }
 
+    let next_is_command = lines.get(idx).is_some_and(|line| trim_spaces(line).starts_with("$ "));
+    if !next_is_command {
+        return (None, None, lines.to_vec());
+    }
+
     let remaining_refs: Vec<&str> = lines[idx..].iter().map(String::as_str).collect();
     let remaining = trim_outer_blank_lines(&remaining_refs);
     let reason = (!reason_parts.is_empty()).then(|| reason_parts.join(" "));

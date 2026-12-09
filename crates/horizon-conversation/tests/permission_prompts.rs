@@ -1000,6 +1000,57 @@ fn real_codex_model_and_effort_pickers_classify_as_agent_overlay_without_leaking
         neg_text.contains("enter select · esc back"),
         "ordinary prose mentioning picker footer must be kept: {neg_text}"
     );
+
+    // Negative test: an agent reply ending with a bullet heading, a cursor-marked
+    // numbered list, and a prose line mentioning `enter` and `esc back` (or even
+    // quoting `enter select · esc back`) must stay prose and not open an overlay.
+    let trailing_prose_screen = "\
+› Show how a picker list looks.
+
+• Example picker layout:
+› 1. First option
+  2. Second option
+  Press enter to select and esc back to return to the previous list.";
+    let trailing_prose_doc = build_from_screen(AgentKind::Codex, trailing_prose_screen);
+    assert_ne!(
+        trailing_prose_doc.permission_prompt.as_ref().map(|p| p.kind),
+        Some(PermissionPromptKind::AgentOverlay),
+        "agent prose ending with a numbered list and enter/esc-back sentence must not open an AgentOverlay"
+    );
+    let trailing_prose_text: String = trailing_prose_doc
+        .blocks
+        .iter()
+        .map(|b| collect_block_text(&b.body))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        trailing_prose_text.contains("Press enter to select and esc back"),
+        "trailing picker-like prose must be kept: {trailing_prose_text}"
+    );
+
+    let quoted_footer_screen = "\
+› Quote the picker footer.
+
+• Example picker layout:
+› 1. First option
+  2. Second option
+  enter select · esc back";
+    let quoted_footer_doc = build_from_screen(AgentKind::Codex, quoted_footer_screen);
+    assert_ne!(
+        quoted_footer_doc.permission_prompt.as_ref().map(|p| p.kind),
+        Some(PermissionPromptKind::AgentOverlay),
+        "agent reply with bullet heading and quoted picker footer must not open an AgentOverlay"
+    );
+    let quoted_footer_text: String = quoted_footer_doc
+        .blocks
+        .iter()
+        .map(|b| collect_block_text(&b.body))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        quoted_footer_text.contains("enter select · esc back"),
+        "quoted picker footer in agent prose must be kept: {quoted_footer_text}"
+    );
 }
 
 #[test]
@@ -1482,5 +1533,35 @@ fn real_codex_permission_separates_environment_and_reason_from_command() {
     assert_eq!(
         literal_prompt.code.as_ref().map(|c| c.text.as_str()),
         Some("printf 'Environment: local\\nReason: test\\n'")
+    );
+
+    // Negative test: an Edit permission prompt whose diff starts with unchanged
+    // YAML/config context lines `Environment:` and `Reason:` (no `$ ` command line)
+    // must keep those lines verbatim inside the diff box.
+    let yaml_edit_screen = "\
+› Update the sync timeout.
+• Updating config.yaml.
+
+  Would you like to make the following edits?
+
+  Environment: production
+  Reason: nightly-sync
+  -timeout: 10
+  +timeout: 30
+
+› 1. Yes, proceed
+  2. No, and tell Codex what to do differently
+
+  Press enter to confirm or esc to cancel";
+    let yaml_doc = build_from_screen(AgentKind::Codex, yaml_edit_screen);
+    let yaml_prompt = yaml_doc.permission_prompt.as_ref().expect("yaml edit prompt");
+    assert_eq!(yaml_prompt.kind, PermissionPromptKind::Edit);
+    assert_eq!(yaml_prompt.environment, None);
+    assert_eq!(yaml_prompt.description, None);
+    let yaml_code = yaml_prompt.code.as_ref().expect("yaml diff code");
+    assert!(
+        yaml_code.text.contains("Environment: production") && yaml_code.text.contains("Reason: nightly-sync"),
+        "unchanged diff context lines starting with Environment:/Reason: must stay in the diff: {:?}",
+        yaml_code.text
     );
 }

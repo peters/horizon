@@ -560,15 +560,26 @@ fn has_claude_plan_options(options: &[NumberedOption]) -> bool {
 
 fn parse_codex_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPrompt)> {
     let last_idx = tail.iter().rposition(|l| !l.trim().is_empty() && !is_border(l))?;
-    let last_lower = trim_spaces(&tail[last_idx]).to_lowercase();
+    let last_trimmed = trim_spaces(&tail[last_idx]);
+    if ["• ", "● ", "› ", "❯ ", "└", "⎿"]
+        .iter()
+        .any(|p| last_trimmed.starts_with(p))
+    {
+        return None;
+    }
+    let last_lower = last_trimmed.to_lowercase();
 
     // Recorded Codex picker footers (`codex-model-picker-open.txt`, `codex-effort-picker-open.txt`):
     //   `enter select · esc back`
     //   `enter default · s session · esc back`
-    let is_overlay_footer = (last_lower.contains("esc back") || last_lower.contains("esc to close"))
-        && last_lower.contains("enter ")
+    let is_overlay_footer = last_lower.starts_with("enter ")
+        && (last_lower.ends_with("· esc back") || last_lower.ends_with("· esc to close"))
         && !last_lower.contains("press enter to confirm")
-        && !last_lower.contains("esc to cancel");
+        && !last_lower.contains("esc to cancel")
+        && last_lower.split('·').all(|seg| {
+            let s = trim_spaces(seg);
+            !s.is_empty() && !s.ends_with('.') && s.split_whitespace().count() <= 4
+        });
     if !is_overlay_footer {
         return None;
     }
@@ -578,13 +589,33 @@ fn parse_codex_agent_overlay(tail: &[String]) -> Option<(usize, PermissionPrompt
         return None;
     }
 
+    let last_opt_idx = options.last()?.line_idx;
+    if tail[last_opt_idx + 1..last_idx]
+        .iter()
+        .any(|l| !trim_spaces(l).is_empty() && !is_border(l))
+    {
+        return None;
+    }
+
     let first_opt_idx = options[0].line_idx;
     let title_idx = tail[..first_opt_idx]
         .iter()
         .rposition(|l| !l.trim().is_empty() && !is_border(l))?;
     let raw_title = trim_spaces(&tail[title_idx]);
+    if !tail[title_idx].starts_with("  ")
+        || ["• ", "● ", "› ", "❯ ", "└", "⎿"]
+            .iter()
+            .any(|p| raw_title.starts_with(p))
+    {
+        return None;
+    }
     let title_lower = raw_title.to_lowercase();
-    if title_lower.ends_with('?') || title_lower.contains("would you like to") || title_lower.contains("approve") {
+    if title_lower.ends_with('?')
+        || title_lower.ends_with(':')
+        || title_lower.ends_with('.')
+        || title_lower.contains("would you like to")
+        || title_lower.contains("approve")
+    {
         return None;
     }
 

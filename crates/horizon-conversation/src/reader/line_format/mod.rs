@@ -572,7 +572,7 @@ fn parse_line_bullet(
             let has_result_hook = ((idx + 1)..body_end.min(idx + 3))
                 .find(|&j| !plain_slice[j].is_empty())
                 .is_some_and(|next| parse_result_hook(&plain_slice[next]).is_some());
-            if has_result_hook || codex_bullet_verb_is_bold(terminal_line, &verb, arg.is_empty()) {
+            if has_result_hook || is_codex_styled_tool_header(terminal_line, &verb, &arg) {
                 return Some(LineBullet {
                     tool_name: Some(verb),
                     text: arg,
@@ -648,36 +648,73 @@ const fn is_person_active(active: Option<&ActiveBlock>) -> bool {
 }
 
 fn has_codex_interrupt_footer(tail: &[String]) -> bool {
-    tail.iter().any(|line| {
-        let trimmed = trim_spaces(line);
-        if trimmed.is_empty()
-            || ["• ", "● ", "› ", "❯ ", "└", "⎿"]
+    let scan_start = tail
+        .iter()
+        .rposition(|line| {
+            let t = trim_spaces(line);
+            t == "›" || t.starts_with("› ") || t.starts_with("›\u{00A0}")
+        })
+        .map_or(0, |prompt_idx| {
+            tail[prompt_idx + 1..]
                 .iter()
-                .any(|prefix| trimmed.starts_with(prefix))
-        {
-            return false;
-        }
-        let lower = trimmed.to_lowercase();
-        lower.contains("esc to interrupt") && !lower.contains("? for shortcuts")
-    })
-}
+                .position(|line| trim_spaces(line).is_empty() || is_border(line))
+                .map_or(tail.len(), |sep| prompt_idx + 1 + sep + 1)
+        });
 
-/// Return `true` when a Codex bullet line styles its tool verb token in bold
-/// while keeping any trailing argument non-bold (the recorded form of
-/// `• Explored`, `• Ran ...`, `• Running ...`, `• Edited ...`).
-///
-/// Ordinary prose starting with a verb word (for example `• Created scratch.txt...`)
-/// is unbolded, and an all-bold prose sentence has bold text after the verb, so
-/// neither is misclassified as a tool call.
-fn codex_bullet_verb_is_bold(line: &TerminalLine, verb: &str, arg_empty: bool) -> bool {
-    if !line.has_ansi() || verb.is_empty() {
+    let footer_lines = &tail[scan_start..];
+    if footer_lines
+        .iter()
+        .any(|line| is_codex_footer_segment(line, "? for shortcuts"))
+    {
         return false;
     }
-    let after_bullet = line.text.strip_prefix("• ").or_else(|| line.text.strip_prefix("● "));
-    let Some(rest) = after_bullet else {
+    footer_lines
+        .iter()
+        .any(|line| is_codex_footer_segment(line, "esc to interrupt"))
+}
+
+fn is_codex_footer_segment(line: &str, expected: &str) -> bool {
+    let trimmed = trim_spaces(line);
+    if trimmed.is_empty()
+        || ["• ", "● ", "› ", "❯ ", "└", "⎿"]
+            .iter()
+            .any(|prefix| trimmed.starts_with(prefix))
+    {
+        return false;
+    }
+    trimmed
+        .split("  ")
+        .flat_map(|col| col.split('·'))
+        .any(|seg| trim_spaces(seg).eq_ignore_ascii_case(expected))
+}
+
+/// Return `true` when a hookless Codex bullet line matches the recorded styled
+/// tool-header form (for example `• Running echo "low tide" > scratch.txt` in
+/// `codex-perm-command-open.txt` and `• Ran ...` in `codex-tool-rows.txt`):
+///
+/// 1. The bullet glyph (`•` / `●`) is a non-dim, explicitly colored status dot
+///    (green, red, or bright active foreground), never the dim default-fg prose
+///    bullet (`\x1b[2m• \x1b[0m`).
+/// 2. The tool verb token is bold with default foreground (and not dim/italic),
+///    never colored markdown bold.
+/// 3. The trailing argument is non-empty, non-bold, and syntax-highlighted with
+///    at least one explicit foreground color.
+///
+/// Ordinary prose starting with a bold verb (such as `• **Updated** the config...`)
+/// fails these checks and stays agent prose.
+fn is_codex_styled_tool_header(line: &TerminalLine, verb: &str, arg: &str) -> bool {
+    if !line.has_ansi() || verb.is_empty() || arg.is_empty() {
+        return false;
+    }
+    let bullet_len = if line.text.starts_with("• ") {
+        '•'.len_utf8()
+    } else if line.text.starts_with("● ") {
+        '●'.len_utf8()
+    } else {
         return false;
     };
-    let rest_offset = line.text.len() - rest.len();
+    let rest_offset = bullet_len + 1;
+    let rest = &line.text[rest_offset..];
     let trimmed_rest = rest.trim_start_matches(' ');
     let verb_start = rest_offset + (rest.len() - trimmed_rest.len());
     let verb_end = verb_start + verb.len();
@@ -685,30 +722,39 @@ fn codex_bullet_verb_is_bold(line: &TerminalLine, verb: &str, arg_empty: bool) -
         return false;
     }
 
-    let mut verb_covered_bold = false;
-    let mut has_non_space_after_verb = false;
-    let mut after_verb_all_bold = true;
+    let mut bullet_colored_non_dim = false;
+    let mut verb_covered_default_bold = false;
+    let mut arg_has_color = false;
     for run in &line.runs {
-        if run.end > verb_start && run.start < verb_end {
-            if !run.attributes.contains(CellAttributes::BOLD) {
+        if run.end > 0 && run.start < bullet_len {
+            if run.attributes.contains(CellAttributes::DIM) || run.fg == TerminalColor::DefaultForeground {
                 return false;
             }
-            verb_covered_bold = true;
+            bullet_colored_non_dim = true;
+        }
+        if run.end > verb_start && run.start < verb_end {
+            if !run.attributes.contains(CellAttributes::BOLD)
+                || run.attributes.contains(CellAttributes::DIM)
+                || run.attributes.contains(CellAttributes::ITALIC)
+                || run.fg != TerminalColor::DefaultForeground
+            {
+                return false;
+            }
+            verb_covered_default_bold = true;
         }
         if run.end > verb_end {
             let slice_start = run.start.max(verb_end);
             if let Some(slice) = line.text.get(slice_start..run.end)
                 && slice.chars().any(|ch| !ch.is_whitespace() && !is_zero_width(ch))
             {
-                has_non_space_after_verb = true;
-                if !run.attributes.contains(CellAttributes::BOLD) {
-                    after_verb_all_bold = false;
+                if run.attributes.contains(CellAttributes::BOLD) {
+                    return false;
+                }
+                if run.fg != TerminalColor::DefaultForeground {
+                    arg_has_color = true;
                 }
             }
         }
     }
-    if !verb_covered_bold {
-        return false;
-    }
-    arg_empty || !has_non_space_after_verb || !after_verb_all_bold
+    bullet_colored_non_dim && verb_covered_default_bold && arg_has_color
 }

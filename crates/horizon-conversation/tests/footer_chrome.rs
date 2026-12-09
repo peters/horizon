@@ -1599,6 +1599,60 @@ fn real_codex_streaming_busy_footer_and_idle_prose_negative() {
         texts.iter().any(|t| t.contains("← for agents · esc to interrupt")),
         "prose quoting interrupt hint must be preserved: {texts:?}"
     );
+
+    // Negative test: a wrapped user draft in the composer mentioning `esc to interrupt`
+    // must not trigger busy mode.
+    let wrapped_draft_screen = [
+        "› What does the footer say?",
+        "",
+        "• It shows a shortcut hint.",
+        "",
+        "› Explain what",
+        "  esc to interrupt does in Codex",
+        "",
+        "  GPT-6.2-Sol default · /home/demo/tide-pool",
+        "  ← for agents · ? for shortcuts",
+    ];
+    let draft_doc = build_from_lines(AgentKind::Codex, &wrapped_draft_screen);
+    assert!(
+        draft_doc.status.is_none(),
+        "wrapped user draft mentioning esc to interrupt must not trigger busy mode: {:?}",
+        draft_doc.status
+    );
+
+    // Negative test: agent prose containing parenthesized `(esc to interrupt)` inside
+    // a sentence or after a long lead-in must stay prose and not become a status line.
+    let paren_prose_screen = [
+        "› How do I stop a stuck command?",
+        "",
+        "• Press Esc (esc to interrupt) if a long command stalls.",
+        "",
+        "• While streaming, the status shows Working (4s • esc to interrupt)",
+        "",
+        "› ",
+        "",
+        "  GPT-6.2-Sol default · /home/demo/tide-pool",
+        "  ← for agents · ? for shortcuts",
+    ];
+    let paren_doc = build_from_lines(AgentKind::Codex, &paren_prose_screen);
+    assert!(
+        paren_doc.status.is_none(),
+        "prose mentioning parenthesized esc to interrupt must not set active status: {:?}",
+        paren_doc.status
+    );
+    let paren_texts = collect_document_texts(&paren_doc);
+    assert!(
+        paren_texts
+            .iter()
+            .any(|t| t.contains("Press Esc (esc to interrupt) if a long command stalls.")),
+        "prose with parenthesized esc to interrupt must be preserved: {paren_texts:?}"
+    );
+    assert!(
+        paren_texts
+            .iter()
+            .any(|t| t.contains("While streaming, the status shows Working (4s • esc to interrupt)")),
+        "prose quoting Working status line must be preserved: {paren_texts:?}"
+    );
 }
 
 #[test]
@@ -1646,21 +1700,35 @@ fn real_codex_explored_and_bold_tool_rows_with_prose_negatives() {
             }
         }
     }
+}
 
-    // Positive + negative test for bold tool verbs vs ordinary prose:
-    // - `• \x1b[1mEdited\x1b[0m src/lib.rs` -> tool call
-    // - `• \x1b[0mCreated \x1b[38;2;166;227;161mscratch.txt\x1b[39m containing low tide.` -> prose (kept!)
-    // - `• \x1b[1mRead the whole guide carefully.\x1b[0m` -> all-bold prose (kept!)
+#[test]
+fn codex_bold_verb_prose_replies_stay_prose() {
+    // Positive + negative test for styled tool headers vs ordinary prose:
+    // - real Codex styled tool headers (colored non-dim bullet + default-fg bold verb + colored arg) -> tool calls
+    // - `• **Updated** the config...` (Codex markdown bold verb, colored or monochrome) -> prose (kept!)
+    // - `• **Created** `notes.txt`...` (markdown bold verb + colored inline code) -> prose (kept!)
+    // - `• Created scratch.txt containing low tide.` -> unbolded prose (kept!)
+    // - `• **Read the whole guide carefully.**` -> all-bold prose (kept!)
     let mixed_screen = [
         "› Update the files.",
         "",
-        "\x1b[2m•\x1b[0m \x1b[1mEdited\x1b[0m src/lib.rs",
+        "\x1b[1m\x1b[38;2;224;230;241m•\x1b[0m \x1b[1mRunning\x1b[0m \x1b[38;2;137;180;250mecho\x1b[38;2;205;214;244m \x1b[38;2;166;227;161m\"ok\"\x1b[39m",
+        "",
+        "\x1b[1m\x1b[38;5;2m•\x1b[0m \x1b[1mEdited\x1b[0m \x1b[38;2;137;180;250msrc/lib.rs\x1b[39m",
+        "",
+        "\x1b[2m• \x1b[0m\x1b[1m\x1b[38;2;243;139;168mUpdated\x1b[0m the config to use the new default.",
+        "",
+        "\x1b[2m• \x1b[0m\x1b[1mUpdated\x1b[0m the parser settings for the workspace.",
+        "",
+        "\x1b[2m• \x1b[0m\x1b[1m\x1b[38;2;243;139;168mCreated\x1b[0m \x1b[38;2;166;227;161mnotes.txt\x1b[39m with the tide table.",
         "",
         "\x1b[2m• \x1b[0mCreated \x1b[38;2;166;227;161mscratch.txt\x1b[39m containing low tide.",
         "",
         "\x1b[2m• \x1b[0m\x1b[1mRead the whole guide carefully.\x1b[0m",
         "",
         "› ",
+        "",
         "  GPT-6.2-Sol default · /home/demo/tide-pool",
         "  ← for agents · ? for shortcuts",
     ];
@@ -1674,9 +1742,27 @@ fn real_codex_explored_and_bold_tool_rows_with_prose_negatives() {
         })
         .flatten()
         .collect();
-    assert_eq!(mixed_tools, vec!["Edited"]);
+    assert_eq!(mixed_tools, vec!["Running", "Edited"]);
 
     let mixed_texts = collect_document_texts(&mixed_doc);
+    assert!(
+        mixed_texts
+            .iter()
+            .any(|t| t.contains("Updated the config to use the new default.")),
+        "Codex reply starting with colored markdown bold verb must stay agent prose: {mixed_texts:?}"
+    );
+    assert!(
+        mixed_texts
+            .iter()
+            .any(|t| t.contains("Updated the parser settings for the workspace.")),
+        "Codex reply starting with monochrome bold verb must stay agent prose: {mixed_texts:?}"
+    );
+    assert!(
+        mixed_texts
+            .iter()
+            .any(|t| t.contains("Created notes.txt with the tide table.")),
+        "Codex reply with bold verb and colored inline code must stay agent prose: {mixed_texts:?}"
+    );
     assert!(
         mixed_texts
             .iter()
@@ -1688,5 +1774,45 @@ fn real_codex_explored_and_bold_tool_rows_with_prose_negatives() {
             .iter()
             .any(|t| t.contains("Read the whole guide carefully.")),
         "all-bold prose sentence starting with a tool verb must stay agent prose: {mixed_texts:?}"
+    );
+}
+
+#[test]
+fn codex_colored_tree_code_block_is_not_treated_as_result_hook() {
+    // Negative test for `└` code-block exclusion: a syntax-colored directory tree
+    // inside an agent reply (`├──` / `└──`) must stay a code block, not be treated
+    // as a Codex tool result hook.
+    let tree_code_screen = [
+        "› Show the layout.",
+        "",
+        "\x1b[2m• \x1b[0mHere is the directory tree:",
+        "",
+        "  \x1b[38;2;137;180;250m├──\x1b[39m \x1b[38;2;166;227;161msrc/\x1b[39m",
+        "  \x1b[38;2;137;180;250m└──\x1b[39m \x1b[38;2;166;227;161mmain.rs\x1b[39m",
+        "    \x1b[38;2;203;166;247mfn\x1b[39m \x1b[38;2;137;180;250mmain\x1b[39m()",
+        "",
+        "› ",
+        "",
+        "  GPT-6.2-Sol default · /home/demo/tide-pool",
+        "  ← for agents · ? for shortcuts",
+    ];
+    let tree_doc = build_from_lines(AgentKind::Codex, &tree_code_screen);
+    let code_blocks: Vec<&str> = tree_doc
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::Agent(nodes) => Some(nodes.iter().filter_map(|n| match n {
+                Node::Code { text, .. } => Some(text.as_str()),
+                _ => None,
+            })),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(
+        code_blocks
+            .iter()
+            .any(|c| c.contains("└── main.rs") && c.contains("fn main()")),
+        "colored code block containing └── tree glyph must stay a code block: {code_blocks:?}"
     );
 }

@@ -68,7 +68,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::{AgentKind, is_deceptive_display_char};
 use crate::reader::claude::history::is_banner_notice_line;
 use crate::reader::common::{is_banner_line, is_border, trim_right, trim_spaces};
-use crate::reader::input::{ReaderLimits, TerminalLines, clamp_utf8};
+use crate::reader::input::{ReaderLimits, TerminalColor, TerminalLine, TerminalLines, clamp_utf8, is_zero_width};
 
 /// Maximum byte length of a parsed model display name.
 pub const MAX_MODEL_NAME_BYTES: usize = 128;
@@ -200,7 +200,7 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
         }
 
         if idx >= footer_start
-            && let Some(info) = parse_live_footer_line(kind, line)
+            && let Some(info) = parse_live_footer_line(kind, line, raw_line, &plain, idx)
         {
             current_model = Some(info.model);
             current_effort = info.effort;
@@ -471,10 +471,16 @@ fn parse_agy_confirmation(body: &str) -> Option<ConfirmationEvidence> {
     (!model.is_empty()).then_some(ConfirmationEvidence::ModelClearingEffort(model))
 }
 
-fn parse_live_footer_line(kind: AgentKind, line: &str) -> Option<ModelInfo> {
+fn parse_live_footer_line(
+    kind: AgentKind,
+    line: &str,
+    terminal_line: &TerminalLine,
+    plain: &[String],
+    idx: usize,
+) -> Option<ModelInfo> {
     match kind {
         AgentKind::Claude => None,
-        AgentKind::Codex => parse_codex_status_line(line),
+        AgentKind::Codex => parse_codex_status_line(line, terminal_line, plain, idx),
         AgentKind::Agy => parse_agy_status_line(line),
         AgentKind::OpenCode => parse_boxed_footer_line(line, "Build", &["OpenCode Zen", "OpenCode"]),
         AgentKind::KiloCode => parse_boxed_footer_line(line, "Code", &["Kilo Gateway", "Kilo"]),
@@ -540,7 +546,12 @@ fn parse_parenthesized_effort_model(text: &str) -> Option<ModelInfo> {
     })
 }
 
-fn parse_codex_status_line(line: &str) -> Option<ModelInfo> {
+fn parse_codex_status_line(
+    line: &str,
+    terminal_line: &TerminalLine,
+    plain: &[String],
+    idx: usize,
+) -> Option<ModelInfo> {
     // Recorded forms:
     // - `c20-codex-layout.txt`:
     //   `  GPT-6.2-Astra max ultrafast · Context 93% left · /home/demo/codex ·`
@@ -559,6 +570,19 @@ fn parse_codex_status_line(line: &str) -> Option<ModelInfo> {
     let has_path = second.starts_with('/') || second.starts_with("~/");
     if !has_context && !has_path {
         return None;
+    }
+    if !has_context {
+        let separated_above = idx == 0 || trim_spaces(&plain[idx - 1]).is_empty() || is_border(&plain[idx - 1]);
+        let has_turn_below = plain[idx + 1..]
+            .iter()
+            .any(|l| starts_with_prompt_or_reply_marker(trim_spaces(l)));
+        if !line.starts_with("  ")
+            || !separated_above
+            || has_turn_below
+            || !codex_status_segments_have_distinct_colors(terminal_line, first, second)
+        {
+            return None;
+        }
     }
 
     let first_lower = first.to_lowercase();
@@ -600,6 +624,56 @@ fn parse_codex_status_line(line: &str) -> Option<ModelInfo> {
         .map(|w| sanitize_bounded(&w.to_ascii_lowercase(), MAX_EFFORT_BYTES));
     let model = sanitize_bounded(&model_raw, MAX_MODEL_NAME_BYTES);
     (!model.is_empty()).then_some(ModelInfo { model, effort })
+}
+
+fn codex_status_segments_have_distinct_colors(line: &TerminalLine, first: &str, second: &str) -> bool {
+    if !line.has_ansi() {
+        return false;
+    }
+    let Some(first_start) = line.text.find(first) else {
+        return false;
+    };
+    let first_end = first_start + first.len();
+    let Some(second_rel) = line.text[first_end..].find(second) else {
+        return false;
+    };
+    let second_start = first_end + second_rel;
+    let second_end = second_start + second.len();
+
+    let Some(first_fg) = uniform_explicit_fg(line, first_start, first_end) else {
+        return false;
+    };
+    let Some(second_fg) = uniform_explicit_fg(line, second_start, second_end) else {
+        return false;
+    };
+    first_fg != second_fg
+}
+
+fn uniform_explicit_fg(line: &TerminalLine, start: usize, end: usize) -> Option<TerminalColor> {
+    let mut fg: Option<TerminalColor> = None;
+    for run in &line.runs {
+        if run.end <= start || run.start >= end {
+            continue;
+        }
+        let slice_start = run.start.max(start);
+        let slice_end = run.end.min(end);
+        let Some(slice) = line.text.get(slice_start..slice_end) else {
+            continue;
+        };
+        if slice.chars().any(|ch| !ch.is_whitespace() && !is_zero_width(ch)) {
+            if run.fg == TerminalColor::DefaultForeground {
+                return None;
+            }
+            if let Some(prev) = fg {
+                if prev != run.fg {
+                    return None;
+                }
+            } else {
+                fg = Some(run.fg);
+            }
+        }
+    }
+    fg
 }
 
 fn parse_agy_status_line(line: &str) -> Option<ModelInfo> {
