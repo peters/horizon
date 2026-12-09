@@ -239,6 +239,18 @@ const INTENDED_DIFFS_FROM_MAIN: &[(&str, &str)] = &[
         "claude-stop-d-queued.json",
         "Deduplicates Turn 1 prompt redraw separated by a hidden-notice seam instead of keeping the stale copy with leaked notice chrome",
     ),
+    (
+        "claude-effort-confirm-and-dismiss.json",
+        "Hides /effort cancelled and confirmed paired local command echoes with plain default foreground result rows alongside /config and /status",
+    ),
+    (
+        "claude-bash-model-spoof.json",
+        "Hides paired /effort, /config, /status, and /model echoes while keeping both SAME_MSG_TWICE turns and the Bash tool + quoted Set model to gpt-4o reply intact",
+    ),
+    (
+        "claude-resize-repaint-seam.json",
+        "Hides paired /effort (including wrapped continuation) and strips orphaned dismissed/cancelled hook remnants at the resize seam so existing multi-turn replay dedup matches shared completion statuses and the cut-off Bash turn",
+    ),
 ];
 
 /// Standard FIPS 180-4 SHA-256 digest formatted as lowercase hex, used to compare

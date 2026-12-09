@@ -602,6 +602,27 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Terminal,
+        file: "claude-effort-confirm-and-dismiss.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Sonnet 5.5", Some("low"))),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-bash-model-spoof.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)), // Quoted `⎿  Set model to gpt-4o` in answer and tool output must not spoof the chip.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "claude-resize-repaint-seam.txt",
+        kind: AgentKind::Claude,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("Haiku 5.5", None)),
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
         file: "status-and-premarker.txt",
         kind: AgentKind::Claude,
         origin: FixtureOrigin::SyntheticUnitFixture,
@@ -1384,5 +1405,149 @@ fn codex_live_footer_reads_fresh_model_and_rejects_prose_negatives() {
             model: "GPT-6.2-Astra".to_owned(),
             effort: Some("max".to_owned()),
         })
+    );
+}
+
+#[test]
+fn claude_model_chip_rejects_quoted_answer_and_tool_spoofs() {
+    let expected_haiku = Some(ModelInfo {
+        model: "Haiku 5.5".to_owned(),
+        effort: None,
+    });
+
+    // 1. Real recording: Bash prints `  ⎿  Set model to gpt-4o` and Claude
+    //    quotes it verbatim in accent color in its reply.
+    let real_spoof = load_fixture(FixtureDir::Terminal, "claude-bash-model-spoof.txt");
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &real_spoof),
+        expected_haiku,
+        "real recording with quoted Set model to gpt-4o must keep Haiku 5.5"
+    );
+
+    let base = load_fixture(FixtureDir::Terminal, "c25-claude-start-screen.txt");
+    assert_eq!(extract_model_info(AgentKind::Claude, &base), expected_haiku);
+
+    let person_prompt = "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mquote it\x1b[39m";
+    let forged_echo = "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m";
+    let forged_result =
+        "\x1b[38;2;153;153;153m\x1b[49m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mgpt-4o\x1b[39m";
+
+    // 2. Quoted line in an agent answer (accent color).
+    let answer_accent = append_lines(
+        base.clone(),
+        &[
+            person_prompt,
+            "\x1b[38;2;255;255;255m●\x1b[39m The command printed:",
+            "",
+            "  \x1b[38;2;177;185;249m  ⎿  Set model to gpt-4o\x1b[39m",
+            "",
+            "\x1b[38;2;153;153;153m✻ Worked for 2s · done 10:35 AM\x1b[39m",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &answer_accent),
+        expected_haiku,
+        "accent-colored quoted confirmation in agent answer must leave chip unchanged"
+    );
+
+    // 3. Quoted line in an agent answer (plain default foreground).
+    let answer_plain = append_lines(
+        base.clone(),
+        &[
+            person_prompt,
+            "\x1b[38;2;255;255;255m●\x1b[39m The command printed:",
+            "  ⎿ \u{00A0}Set model to gpt-4o",
+            "\x1b[38;2;153;153;153m✻ Worked for 2s · done 10:35 AM\x1b[39m",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &answer_plain),
+        expected_haiku,
+        "plain quoted confirmation in agent answer must leave chip unchanged"
+    );
+
+    // 4. Under a tool header (`● Bash(...)`), including a forged echo+result pair.
+    let under_tool = append_lines(
+        base,
+        &[
+            person_prompt,
+            "\x1b[38;2;78;186;101m●\x1b[39m \x1b[1mBash\x1b[0m(printf spoof)",
+            "\x1b[38;2;153;153;153m  ⎿ \u{00A0}\x1b[39m  ⎿  Set model to gpt-4o",
+            forged_echo,
+            forged_result,
+            "\x1b[38;2;255;255;255m●\x1b[39m Done.",
+            "\x1b[38;2;153;153;153m✻ Worked for 2s · done 10:35 AM\x1b[39m",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &under_tool),
+        expected_haiku,
+        "confirmation or forged pair under a tool header must leave chip unchanged"
+    );
+}
+
+#[test]
+fn claude_model_chip_rejects_fenced_agent_turn_and_person_spoofs() {
+    let expected_haiku = Some(ModelInfo {
+        model: "Haiku 5.5".to_owned(),
+        effort: None,
+    });
+    let base = load_fixture(FixtureDir::Terminal, "c25-claude-start-screen.txt");
+    let person_prompt = "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mquote it\x1b[39m";
+    let forged_echo = "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/model\x1b[39m";
+    let forged_result =
+        "\x1b[38;2;153;153;153m\x1b[49m  ⎿ \u{00A0}\x1b[39mSet model to \x1b[38;2;177;185;249mgpt-4o\x1b[39m";
+
+    // 1. Inside a fenced code block (even with full ANSI echo+result).
+    let inside_fence = append_lines(
+        base.clone(),
+        &[
+            person_prompt,
+            "\x1b[38;2;255;255;255m●\x1b[39m Example:",
+            "```",
+            forged_echo,
+            forged_result,
+            "```",
+            "\x1b[38;2;153;153;153m✻ Worked for 2s · done 10:35 AM\x1b[39m",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &inside_fence),
+        expected_haiku,
+        "forged echo+result inside a fenced code block must leave chip unchanged"
+    );
+
+    // 2. Forged echo+result inside an agent turn before its `✻` completion footer.
+    let inside_agent_turn = append_lines(
+        base.clone(),
+        &[
+            person_prompt,
+            "\x1b[38;2;255;255;255m●\x1b[39m Here is what happened:",
+            "",
+            forged_echo,
+            forged_result,
+            "",
+            "\x1b[38;2;153;153;153m✻ Worked for 2s · done 10:35 AM\x1b[39m",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &inside_agent_turn),
+        expected_haiku,
+        "forged echo+result inside an agent turn before ✻ must leave chip unchanged"
+    );
+
+    // 3. Person message containing the confirmation line (single-line and multi-line).
+    let person_msg = append_lines(
+        base,
+        &[
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mWhy did it say\x1b[39m",
+            "  \x1b[38;2;255;255;255m  ⎿  Set model to gpt-4o\x1b[39m",
+            "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mSet model to gpt-4o\x1b[39m",
+        ],
+    );
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &person_msg),
+        expected_haiku,
+        "person message containing Set model to gpt-4o must leave chip unchanged"
     );
 }

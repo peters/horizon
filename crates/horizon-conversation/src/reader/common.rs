@@ -506,13 +506,15 @@ const LOCAL_ARG_COMMANDS: &[&str] = &["/model ", "/effort "];
 /// Bare local slash commands that open a TUI overlay and emit a local result
 /// row on close.
 ///
-/// Recorded in real Claude Code 2.1.340 captures: `/model`, `/status`.
-/// Inferred: `/effort`, `/config`, `/usage`, `/stats`, `/permissions`, `/mcp`, `/help`.
+/// Recorded in real Claude Code 2.1.340 captures: `/model`, `/effort`,
+/// `/config`, `/status`.
+/// Inferred: `/rewind`, `/usage`, `/stats`, `/permissions`, `/mcp`, `/help`.
 const LOCAL_BARE_OVERLAY_COMMANDS: &[&str] = &[
     "/model",
     "/effort",
     "/status",
     "/config",
+    "/rewind",
     "/usage",
     "/stats",
     "/permissions",

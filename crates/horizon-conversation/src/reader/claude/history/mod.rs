@@ -9,6 +9,7 @@
 
 pub(super) mod banners;
 pub(super) mod dedup;
+pub(super) mod local_commands;
 
 use crate::reader::common::{parse_tool_call, trim_spaces};
 use crate::reader::input::{CellAttributes, StyleRun, TerminalColor, TerminalLine};
@@ -20,6 +21,10 @@ pub(crate) use banners::{
     is_proved_compacted_saved_path_line, preprocess_claude_history,
 };
 pub(crate) use dedup::{ClaudeTurn, dedup_claude_redraw_turns};
+pub(crate) use local_commands::{
+    CLAUDE_LOCAL_HOOK_PREFIX, is_inside_claude_agent_turn, is_proved_claude_local_command_echo,
+    is_proved_claude_person_prompt_line, is_proved_paired_local_command_result, update_claude_tool_call_state,
+};
 
 pub(super) fn starts_with_col0_claude_marker(plain: &str) -> bool {
     plain.starts_with("❯ ")

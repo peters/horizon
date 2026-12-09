@@ -2,16 +2,16 @@
 //! removal, `/clear` and `/compact` session dividers, and local command echo /
 //! orphaned result cleanup.
 
-use crate::reader::common::{
-    LocalCommandEcho, classify_local_command_echo, is_banner_line, match_local_command_model_result_prefix,
-    parse_status, parse_tool_call, trim_spaces, update_fence,
-};
+use crate::reader::common::{is_banner_line, parse_status, trim_spaces, update_fence};
 use crate::reader::input::{CellAttributes, TerminalColor, TerminalLine};
 use crate::reader::layout::collapsed_tool;
 
+use super::local_commands::{
+    hide_proved_claude_local_command_echoes, is_proved_claude_person_prompt_line, strip_orphaned_local_command_results,
+};
 use super::{
-    all_visible_runs_match, is_block_drawing_char, is_claude_accent_fg, is_muted_fg, leading_spaces,
-    marker_opens_prose, run_at_byte, starts_with_col0_claude_marker, starts_with_list_or_box,
+    all_visible_runs_match, is_block_drawing_char, is_muted_fg, leading_spaces, marker_opens_prose, run_at_byte,
+    starts_with_col0_claude_marker, starts_with_list_or_box,
 };
 
 /// Label emitted for a `/clear` session boundary divider.
@@ -314,103 +314,6 @@ fn next_non_empty_is_proved_person_prompt(
         return false;
     };
     is_proved_claude_person_prompt_line(&plain_slice[next_idx], &terminal_slice[next_idx])
-}
-
-/// Return `true` when `plain` + `terminal_line` match a recorded Claude Code
-/// person input-echo row: column-0 `❯ ` with non-empty text and the prompt
-/// echo background band (`bg != DefaultBackground`, recorded as `RGB(55,55,55)`
-/// or `Ansi(237)`), with muted or default foreground on `❯`.
-fn is_proved_claude_person_prompt_line(plain: &str, terminal_line: &TerminalLine) -> bool {
-    if !terminal_line.has_ansi() {
-        return false;
-    }
-    let Some(rest) = plain.strip_prefix("❯ ").or_else(|| plain.strip_prefix("❯\u{00A0}")) else {
-        return false;
-    };
-    if trim_spaces(rest).is_empty() {
-        return false;
-    }
-    run_at_byte(terminal_line, 0).is_some_and(|run| {
-        run.bg != TerminalColor::DefaultBackground
-            && (run.fg == TerminalColor::DefaultForeground || is_muted_fg(run.fg, run.attributes))
-    })
-}
-
-fn is_proved_claude_local_command_echo(plain: &str, terminal_line: &TerminalLine) -> Option<LocalCommandEcho> {
-    if !is_proved_claude_person_prompt_line(plain, terminal_line) {
-        return None;
-    }
-    classify_local_command_echo(plain)
-}
-
-fn update_tool_call_state(in_tool_call: &mut bool, plain: &str) {
-    if plain.starts_with("❯ ") || plain.starts_with("❯\u{00A0}") || parse_status(plain).is_some() {
-        *in_tool_call = false;
-        return;
-    }
-    if let Some(rest) = plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ ")) {
-        *in_tool_call = parse_tool_call(rest).is_some();
-        return;
-    }
-    if collapsed_tool(plain).is_some() {
-        *in_tool_call = true;
-    }
-}
-
-/// Hide paired Claude Code local command echoes (`❯ /model`, `❯ /status`, etc.)
-/// and their immediate proved result rows.
-///
-/// Requires the full recorded ANSI style signature on both the command echo row
-/// (column-0 `❯` with prompt-echo background band) and the result row directly
-/// below, with no tool header between. Plain (unstyled) recordings are left
-/// untouched, and paired echoes never mark a redraw seam.
-fn hide_proved_claude_local_command_echoes(
-    plain_slice: &mut [String],
-    terminal_slice: &[TerminalLine],
-    start: usize,
-    body_end: usize,
-) {
-    let mut in_fence: Option<(char, usize)> = None;
-    let mut in_tool_call = false;
-    let mut row = start;
-    while row < body_end {
-        let fence_before = in_fence;
-        update_fence(&mut in_fence, trim_spaces(&plain_slice[row]));
-        if in_fence != fence_before || in_fence.is_some() {
-            row += 1;
-            continue;
-        }
-        update_tool_call_state(&mut in_tool_call, &plain_slice[row]);
-        if in_tool_call {
-            row += 1;
-            continue;
-        }
-        let Some(cmd_kind) = is_proved_claude_local_command_echo(&plain_slice[row], &terminal_slice[row]) else {
-            row += 1;
-            continue;
-        };
-        let search_start = row + 1;
-        let search_end = body_end.min(search_start + 2);
-        let answer_row = (search_start..search_end)
-            .find(|&i| !trim_spaces(&plain_slice[i]).is_empty())
-            .filter(|&i| {
-                is_proved_local_command_result(&plain_slice[i], &terminal_slice[i])
-                    || is_proved_local_command_dismissed_result(&plain_slice[i], &terminal_slice[i])
-            });
-
-        if matches!(cmd_kind, LocalCommandEcho::BareOverlay) && answer_row.is_none() {
-            row += 1;
-            continue;
-        }
-
-        plain_slice[row].clear();
-        row = search_start;
-        let Some(answer_row) = answer_row else {
-            continue;
-        };
-        plain_slice[answer_row].clear();
-        row = answer_row + 1;
-    }
 }
 
 /// Return `true` when `plain` + `terminal_line` match Claude Code's proved
@@ -805,146 +708,6 @@ fn strip_compact_echoes(
         idx = scan;
     }
     fallback_idx
-}
-
-/// Strip proved unpaired local command result rows (`  ⎿  Kept model as ...`,
-/// `  ⎿  Set model to ...`, `  ⎿  Set effort level to ...`) that remain after
-/// paired local command echo hiding.
-///
-/// Rows inside code fences, rows under a tool header (`● ToolName(...)`), and
-/// plain (unstyled) rows are never stripped. A stripped row is recorded as a
-/// redraw seam only when it appeared *after* earlier non-empty body content in
-/// the parse window AND the next non-empty line in the original terminal slice
-/// is a proved Claude person prompt row (column-0 `❯` with prompt-echo
-/// background band, which neither agent prose nor tool output can produce).
-fn strip_orphaned_local_command_results(
-    plain_slice: &mut [String],
-    terminal_slice: &[TerminalLine],
-    start: usize,
-    body_end: usize,
-    first_non_empty_before_echo_hide: Option<usize>,
-) -> Vec<usize> {
-    let mut cleared_seams = Vec::new();
-    let mut in_fence: Option<(char, usize)> = None;
-    let mut in_tool_call = false;
-    for idx in start..body_end {
-        let fence_before = in_fence;
-        update_fence(&mut in_fence, trim_spaces(&plain_slice[idx]));
-        if in_fence != fence_before || in_fence.is_some() {
-            continue;
-        }
-        update_tool_call_state(&mut in_tool_call, &plain_slice[idx]);
-        if in_tool_call || !is_proved_local_command_result(&plain_slice[idx], &terminal_slice[idx]) {
-            continue;
-        }
-        plain_slice[idx].clear();
-        let followed_by_person_prompt = ((idx + 1)..body_end)
-            .find(|&j| !trim_spaces(&terminal_slice[j].text).is_empty())
-            .is_some_and(|j| {
-                let raw_plain = terminal_slice[j].text.trim_end_matches([' ', '\t', '\r', '\u{00A0}']);
-                is_proved_claude_person_prompt_line(raw_plain, &terminal_slice[j])
-            });
-        if first_non_empty_before_echo_hide.is_some_and(|first| first < idx) && followed_by_person_prompt {
-            cleared_seams.push(idx);
-        }
-    }
-    cleared_seams
-}
-
-/// Positively match the full recorded Claude Code style signature for a local
-/// command model/effort confirmation row across color depths (truecolor,
-/// 256-color, and 16-color):
-/// - `terminal_line.has_ansi()` is true (plain recordings never match)
-/// - exact `"  ⎿ \u{00A0}"` prefix (2 leading spaces, `⎿`, space, NBSP)
-/// - `⎿` at byte 2 has muted foreground (`RGB(153,153,153)`, `Ansi(246)` /
-///   `240..=250`, or `Ansi(8)` / `DIM`), default bg, no bold/italic
-/// - prefix (`Set model to `, `Kept model as `, `Set effort level to `) has every
-///   visible run in `DefaultForeground`, default bg, empty attributes
-/// - value immediately after prefix starts with a chromatic non-muted accent
-///   foreground (`RGB(177,185,249)`, non-grey 256-color cube index such as
-///   `Ansi(153)`, or chromatic 16-color index `1..=6 | 9..=14`), default bg,
-///   empty attributes
-/// - all remaining visible runs use either `DefaultForeground` or accent
-///   foreground, default bg, and empty attributes.
-fn is_proved_local_command_result(plain: &str, terminal_line: &TerminalLine) -> bool {
-    const HOOK_PREFIX: &str = "  ⎿ \u{00A0}";
-    if !terminal_line.has_ansi() {
-        return false;
-    }
-    let Some(body) = plain.strip_prefix(HOOK_PREFIX) else {
-        return false;
-    };
-    let Some(hook_run) = run_at_byte(terminal_line, 2) else {
-        return false;
-    };
-    if !is_muted_fg(hook_run.fg, hook_run.attributes)
-        || hook_run.bg != TerminalColor::DefaultBackground
-        || hook_run
-            .attributes
-            .intersects(CellAttributes::BOLD | CellAttributes::ITALIC)
-    {
-        return false;
-    }
-    let Some(prefix) = match_local_command_model_result_prefix(body) else {
-        return false;
-    };
-    let prefix_start = HOOK_PREFIX.len();
-    let value_start = prefix_start + prefix.len();
-    if value_start >= plain.len() {
-        return false;
-    }
-    if !all_visible_runs_match(terminal_line, prefix_start, value_start, |run| {
-        run.fg == TerminalColor::DefaultForeground
-            && run.bg == TerminalColor::DefaultBackground
-            && run.attributes.is_empty()
-    }) {
-        return false;
-    }
-    let Some(value_run) = run_at_byte(terminal_line, value_start) else {
-        return false;
-    };
-    if !is_claude_accent_fg(value_run.fg)
-        || value_run.bg != TerminalColor::DefaultBackground
-        || !value_run.attributes.is_empty()
-    {
-        return false;
-    }
-    all_visible_runs_match(terminal_line, value_start, plain.len(), |run| {
-        run.bg == TerminalColor::DefaultBackground
-            && run.attributes.is_empty()
-            && (run.fg == TerminalColor::DefaultForeground || is_claude_accent_fg(run.fg))
-    })
-}
-
-/// Positively match the full recorded Claude Code style signature for a
-/// `<Name> dialog dismissed` local command result row.
-fn is_proved_local_command_dismissed_result(plain: &str, terminal_line: &TerminalLine) -> bool {
-    const HOOK_PREFIX: &str = "  ⎿ \u{00A0}";
-    if !terminal_line.has_ansi() {
-        return false;
-    }
-    let Some(body) = plain.strip_prefix(HOOK_PREFIX) else {
-        return false;
-    };
-    if !body.to_lowercase().ends_with("dialog dismissed") {
-        return false;
-    }
-    let Some(hook_run) = run_at_byte(terminal_line, 2) else {
-        return false;
-    };
-    if !is_muted_fg(hook_run.fg, hook_run.attributes)
-        || hook_run.bg != TerminalColor::DefaultBackground
-        || hook_run
-            .attributes
-            .intersects(CellAttributes::BOLD | CellAttributes::ITALIC)
-    {
-        return false;
-    }
-    all_visible_runs_match(terminal_line, HOOK_PREFIX.len(), plain.len(), |run| {
-        run.fg == TerminalColor::DefaultForeground
-            && run.bg == TerminalColor::DefaultBackground
-            && run.attributes.is_empty()
-    })
 }
 
 fn is_proved_compact_hook_line(plain: &str, terminal_line: &TerminalLine) -> bool {

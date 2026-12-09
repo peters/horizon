@@ -66,8 +66,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::model::{AgentKind, is_deceptive_display_char};
-use crate::reader::claude::history::is_banner_notice_line;
-use crate::reader::common::{is_banner_line, is_border, trim_right, trim_spaces};
+use crate::reader::claude::history::{
+    CLAUDE_LOCAL_HOOK_PREFIX, is_banner_notice_line, is_inside_claude_agent_turn, is_proved_claude_local_command_echo,
+    is_proved_claude_person_prompt_line, is_proved_paired_local_command_result, update_claude_tool_call_state,
+};
+use crate::reader::common::{
+    classify_local_command_echo, is_banner_line, is_border, parse_status, parse_tool_call, trim_right, trim_spaces,
+    update_fence,
+};
 use crate::reader::input::{ReaderLimits, TerminalColor, TerminalLine, TerminalLines, clamp_utf8, is_zero_width};
 
 /// Maximum byte length of a parsed model display name.
@@ -133,9 +139,12 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
     let plain: Vec<String> = windowed.iter().map(|line| trim_right(&line.text)).collect();
 
     let footer_start = footer_window_start(kind, &plain);
+    let any_ansi = windowed.iter().any(TerminalLine::has_ansi);
     let mut current_model: Option<String> = None;
     let mut current_effort: Option<String> = None;
     let mut in_claude_banner_preamble = false;
+    let mut in_fence: Option<(char, usize)> = None;
+    let mut in_tool_call = false;
 
     for (idx, (line, raw_line)) in plain.iter().zip(windowed.iter()).enumerate() {
         let trimmed = trim_spaces(line);
@@ -143,9 +152,30 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
             continue;
         }
 
+        if idx >= footer_start
+            && let Some(info) = parse_live_footer_line(kind, line, raw_line, &plain, idx)
+        {
+            current_model = Some(info.model);
+            current_effort = info.effort;
+            continue;
+        }
+
+        let fence_before = in_fence;
+        update_fence(&mut in_fence, trimmed);
+        if in_fence != fence_before || in_fence.is_some() {
+            continue;
+        }
+
+        if kind == AgentKind::Claude {
+            update_claude_tool_call_state(&mut in_tool_call, line, raw_line);
+        } else {
+            update_non_claude_tool_call_state(&mut in_tool_call, line);
+        }
+
         if is_session_start_or_restart(kind, line) {
             current_model = None;
             current_effort = None;
+            in_tool_call = false;
             if let Some(info) = parse_banner_after_header(kind, &plain, idx) {
                 current_model = Some(info.model);
                 current_effort = info.effort;
@@ -166,7 +196,11 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
             }
         }
 
-        if let Some(invalidation) = detect_invalidation(kind, line) {
+        if in_tool_call {
+            continue;
+        }
+
+        if let Some(invalidation) = detect_invalidation(kind, &plain, windowed, idx, any_ansi) {
             match invalidation {
                 Invalidation::ModelAndEffort => {
                     current_model = None;
@@ -179,7 +213,7 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
             continue;
         }
 
-        if let Some(confirm) = parse_confirmation_line(kind, line) {
+        if let Some(confirm) = parse_proved_confirmation_line(kind, &plain, windowed, idx, any_ansi) {
             match confirm {
                 ConfirmationEvidence::ModelClearingEffort(model) => {
                     current_model = Some(model);
@@ -196,14 +230,6 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
                     current_effort = Some(effort);
                 }
             }
-            continue;
-        }
-
-        if idx >= footer_start
-            && let Some(info) = parse_live_footer_line(kind, line, raw_line, &plain, idx)
-        {
-            current_model = Some(info.model);
-            current_effort = info.effort;
         }
     }
 
@@ -211,6 +237,23 @@ pub fn extract_model_info(kind: AgentKind, input: &TerminalLines) -> Option<Mode
         model,
         effort: current_effort,
     })
+}
+
+fn update_non_claude_tool_call_state(in_tool_call: &mut bool, plain: &str) {
+    if parse_status(plain).is_some()
+        || plain.starts_with("› ")
+        || plain.starts_with("> ")
+        || plain.starts_with("❯ ")
+        || plain.starts_with("┃ ")
+    {
+        *in_tool_call = false;
+        return;
+    }
+    if let Some(rest) = plain.strip_prefix("● ").or_else(|| plain.strip_prefix("⏺ ")) {
+        *in_tool_call = parse_tool_call(rest).is_some();
+    } else if plain.starts_with("• ") {
+        *in_tool_call = false;
+    }
 }
 
 fn footer_window_start(kind: AgentKind, lines: &[String]) -> usize {
@@ -286,17 +329,32 @@ fn parse_banner_after_header(kind: AgentKind, lines: &[String], header_idx: usiz
     None
 }
 
-fn detect_invalidation(kind: AgentKind, line: &str) -> Option<Invalidation> {
+fn detect_invalidation(
+    kind: AgentKind,
+    plain: &[String],
+    windowed: &[TerminalLine],
+    idx: usize,
+    any_ansi: bool,
+) -> Option<Invalidation> {
+    let line = &plain[idx];
     let trimmed = trim_spaces(line);
     if let Some(cmd) = extract_user_slash_command(trimmed) {
-        if cmd.eq_ignore_ascii_case("/model")
-            || cmd.eq_ignore_ascii_case("/resume")
-            || cmd.eq_ignore_ascii_case("/clear")
-        {
-            return Some(Invalidation::ModelAndEffort);
-        }
-        if cmd.eq_ignore_ascii_case("/effort") {
-            return Some(Invalidation::EffortOnly);
+        let valid_slash_position = if kind == AgentKind::Claude {
+            !is_inside_claude_agent_turn(plain, idx + 1, plain.len())
+                && (!any_ansi || is_proved_claude_person_prompt_line(line, &windowed[idx]))
+        } else {
+            !line.starts_with(' ')
+        };
+        if valid_slash_position {
+            if cmd.eq_ignore_ascii_case("/model")
+                || cmd.eq_ignore_ascii_case("/resume")
+                || cmd.eq_ignore_ascii_case("/clear")
+            {
+                return Some(Invalidation::ModelAndEffort);
+            }
+            if cmd.eq_ignore_ascii_case("/effort") {
+                return Some(Invalidation::EffortOnly);
+            }
         }
     }
 
@@ -365,19 +423,77 @@ fn is_resume_notice(trimmed: &str) -> bool {
         || body.starts_with("Continuing conversation")
 }
 
-fn parse_confirmation_line(kind: AgentKind, line: &str) -> Option<ConfirmationEvidence> {
+fn parse_proved_confirmation_line(
+    kind: AgentKind,
+    plain: &[String],
+    windowed: &[TerminalLine],
+    idx: usize,
+    any_ansi: bool,
+) -> Option<ConfirmationEvidence> {
+    let line = &plain[idx];
     let trimmed = trim_spaces(line);
     if trimmed.is_empty() || starts_with_user_prompt_marker(trimmed) {
         return None;
     }
-    let body = strip_agent_reply_prefix(trimmed);
 
     match kind {
-        AgentKind::Claude => parse_claude_confirmation(body),
-        AgentKind::Codex => parse_codex_confirmation(body),
-        AgentKind::Agy => parse_agy_confirmation(body),
+        AgentKind::Claude => parse_proved_claude_confirmation(plain, windowed, idx, any_ansi),
+        AgentKind::Codex => {
+            if line.starts_with(' ') {
+                return None;
+            }
+            parse_codex_confirmation(strip_agent_reply_prefix(trimmed))
+        }
+        AgentKind::Agy => {
+            if line.starts_with(' ') {
+                return None;
+            }
+            parse_agy_confirmation(strip_agent_reply_prefix(trimmed))
+        }
         AgentKind::OpenCode | AgentKind::KiloCode | AgentKind::Pi | AgentKind::Grok => None,
     }
+}
+
+/// Accept a Claude Code model/effort confirmation ONLY when it is the result
+/// row directly below a proved `/model` or `/effort` local command echo row at
+/// a turn boundary (never inside an agent turn, tool result, code fence, or
+/// person message).
+fn parse_proved_claude_confirmation(
+    plain: &[String],
+    windowed: &[TerminalLine],
+    idx: usize,
+    any_ansi: bool,
+) -> Option<ConfirmationEvidence> {
+    if idx == 0 || is_inside_claude_agent_turn(plain, idx + 1, plain.len()) {
+        return None;
+    }
+    let echo_plain = &plain[idx - 1];
+    let echo_raw = &windowed[idx - 1];
+    let result_plain = &plain[idx];
+    let result_raw = &windowed[idx];
+
+    let is_model_or_effort_cmd = extract_user_slash_command(trim_spaces(echo_plain))
+        .is_some_and(|cmd| cmd.eq_ignore_ascii_case("/model") || cmd.eq_ignore_ascii_case("/effort"));
+    if !is_model_or_effort_cmd {
+        return None;
+    }
+
+    let body = if any_ansi {
+        if is_proved_claude_local_command_echo(echo_plain, echo_raw).is_none()
+            || !is_proved_paired_local_command_result(result_plain, result_raw)
+        {
+            return None;
+        }
+        result_plain.strip_prefix(CLAUDE_LOCAL_HOOK_PREFIX)?
+    } else {
+        if echo_plain.starts_with(' ') || classify_local_command_echo(echo_plain).is_none() {
+            return None;
+        }
+        let after_hook = result_plain.strip_prefix("  ⎿ ")?;
+        trim_spaces(after_hook)
+    };
+
+    parse_claude_confirmation(body)
 }
 
 fn parse_claude_confirmation(body: &str) -> Option<ConfirmationEvidence> {

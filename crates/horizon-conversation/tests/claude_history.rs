@@ -153,6 +153,9 @@ fn property_every_real_claude_recording_has_no_banner_chrome_or_doubled_prompts(
         "claude-model-session-only.txt",
         "claude-rewind-overlay.txt",
         "claude-long-60turns.txt",
+        "claude-effort-confirm-and-dismiss.txt",
+        "claude-bash-model-spoof.txt",
+        "claude-resize-repaint-seam.txt",
     ];
 
     for file in recordings {
@@ -207,6 +210,8 @@ fn property_every_real_claude_recording_has_no_banner_chrome_or_doubled_prompts(
             "claude-question-ask-open.txt",
             "claude-question-ask-after.txt",
             "claude-status-overlay.txt",
+            "claude-bash-model-spoof.txt",
+            "claude-resize-repaint-seam.txt",
         ];
         if !genuine_repeat_fixtures.contains(&file) {
             let prompts = person_prompts(&doc);
@@ -706,6 +711,7 @@ fn terminal_unique_prompt_first_lines(input: &TerminalLines) -> Vec<String> {
         "/effort",
         "/status",
         "/config",
+        "/rewind",
         "/usage",
         "/stats",
         "/permissions",
@@ -747,6 +753,7 @@ fn terminal_unique_prompt_first_lines(input: &TerminalLines) -> Vec<String> {
                     t.contains("Set model to ")
                         || t.contains("Kept model as ")
                         || t.contains("Set effort level to ")
+                        || t.ends_with("Cancelled")
                         || t.to_lowercase().ends_with("dialog dismissed")
                 });
             if is_hidden_arg_cmd || body == "/clear" || body == "/compact" || has_result_below {
@@ -810,6 +817,7 @@ fn property_every_real_claude_recording_person_prompts_equal_terminal_history_in
         "claude-model-session-only.txt",
         "claude-rewind-overlay.txt",
         "claude-long-60turns.txt",
+        "claude-effort-confirm-and-dismiss.txt",
     ];
 
     for file in recordings {
@@ -1651,8 +1659,7 @@ fn local_command_model_switch_hides_echo_and_result_across_color_depths() {
 }
 
 #[test]
-fn negative_non_accent_colors_rejected_for_local_command_result_across_color_depths() {
-    let prompt_256 = "\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231m/model\x1b[39m\x1b[49m";
+fn negative_non_accent_colors_rejected_for_orphaned_local_command_result_across_color_depths() {
     let hook_256 = "\x1b[38;5;246m  ⎿ \u{00A0}\x1b[39mSet model to ";
 
     let mut rejected_sgrs: Vec<(String, String)> = vec![
@@ -1693,21 +1700,152 @@ fn negative_non_accent_colors_rejected_for_local_command_result_across_color_dep
     }
 
     for (label, sgr) in &rejected_sgrs {
+        // Without a paired local command echo row above it, an orphaned result
+        // row with a non-accent value color must NOT be stripped.
         let result_row = format!("{hook_256}{sgr}Haiku 5.5\x1b[0m");
         let (_, doc) = build_claude(&[
             "\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231mhi\x1b[39m\x1b[49m",
             "● hello",
-            prompt_256,
             &result_row,
             "\x1b[38;5;246m\x1b[48;5;237m❯ \x1b[38;5;231mnext\x1b[39m\x1b[49m",
             "● done",
         ]);
-        assert_eq!(
-            person_prompts(&doc),
-            vec!["hi", "/model", "next"],
-            "{label}: non-accent value color must be rejected so bare /model is NOT stripped"
+        let has_result_preview = doc.blocks.iter().any(|b| match &b.body {
+            BlockBody::ToolRun(calls) => calls
+                .iter()
+                .any(|c| c.preview.iter().any(|l| l.contains("Set model to Haiku 5.5"))),
+            BlockBody::Agent(nodes) => {
+                let mut text = String::new();
+                flatten_nodes_text(nodes, &mut text);
+                text.contains("Set model to Haiku 5.5")
+            }
+            _ => false,
+        });
+        assert!(
+            has_result_preview,
+            "{label}: orphaned non-accent result row without a paired echo must NOT be stripped"
         );
     }
+}
+
+#[test]
+fn real_claude_effort_cancelled_and_confirmed_hide_cleanly_with_plain_fg_results() {
+    let (input, doc) = load_claude_fixture("claude-effort-confirm-and-dismiss.txt");
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &input),
+        Some(ModelInfo {
+            model: "Sonnet 5.5".to_owned(),
+            effort: Some("low".to_owned()),
+        })
+    );
+    let prompts = person_prompts(&doc);
+    assert_eq!(
+        prompts,
+        vec![
+            "Reply with only: T1_ALPHA",
+            "Reply with only: T2_BRAVO\n●PT2_BRAVO",
+            "Reply with only: T3_CHARLIE",
+            "Reply with only: T4_DELTA",
+            "Reply with only: T5_ECHO",
+            "Reply with only: T6_FOXTROT",
+            "Reply with only: T7_GOLF",
+        ],
+        "/effort cancelled/confirmed, /config, /status, and /model must never leak as person turns"
+    );
+    assert!(
+        !doc.blocks.iter().any(|b| matches!(b.body, BlockBody::ToolRun(_))),
+        "/effort cancelled/confirmed must not leak a phantom '1 tool call' block"
+    );
+}
+
+#[test]
+fn real_claude_bash_model_spoof_preserves_turns_tool_output_and_model_chip() {
+    let (input, doc) = load_claude_fixture("claude-bash-model-spoof.txt");
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &input),
+        Some(ModelInfo {
+            model: "Haiku 5.5".to_owned(),
+            effort: None,
+        }),
+        "quoted `⎿  Set model to gpt-4o` in answer and Bash tool output must never spoof the model chip"
+    );
+    let prompts = person_prompts(&doc);
+    assert_eq!(prompts.len(), 10);
+    assert_eq!(prompts[7], "Reply with only: SAME_MSG_TWICE");
+    assert_eq!(prompts[8], "Reply with only: SAME_MSG_TWICE");
+    assert!(prompts[9].starts_with("Run this exact Bash command:"));
+    assert!(
+        agent_texts(&doc)
+            .iter()
+            .any(|text| text.contains("Set model to gpt-4o")),
+        "quoted Set model to gpt-4o in assistant reply must stay visible"
+    );
+}
+
+#[test]
+fn real_claude_resize_repaint_seam_deduplicates_with_existing_rules_after_seam_remnant_fix() {
+    let (input, doc) = load_claude_fixture("claude-resize-repaint-seam.txt");
+    assert_eq!(
+        extract_model_info(AgentKind::Claude, &input),
+        Some(ModelInfo {
+            model: "Haiku 5.5".to_owned(),
+            effort: None,
+        })
+    );
+    let prompts = person_prompts(&doc);
+    assert_eq!(
+        prompts.len(),
+        10,
+        "after hiding wrapped /effort and stripping orphaned dismissed/cancelled seam remnants, existing multi-turn replay dedup (shared completion status + cut-off Bash turn) must keep all 10 real turns once, got: {prompts:?}"
+    );
+    assert_eq!(prompts[7], "Reply with only: SAME_MSG_TWICE");
+    assert_eq!(prompts[8], "Reply with only: SAME_MSG_TWICE");
+    assert!(prompts[9].starts_with("Run this exact Bash command:"));
+}
+
+#[test]
+fn negative_forged_local_command_echo_inside_tool_or_agent_turn_is_rejected() {
+    let person_prompt = "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255mrun script\x1b[39m";
+    let forged_effort_echo = "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯\x1b[39m \x1b[38;2;255;255;255m/effort\x1b[39m";
+    let forged_effort_result = "\x1b[38;2;153;153;153m\x1b[49m  ⎿ \u{00A0}\x1b[39mSet effort level to low";
+
+    // 1. Inside an agent turn closed by `✻ Worked for 2s`: forged `/effort` + result is NOT stripped.
+    let (_, doc_in_agent) = build_claude(&[
+        person_prompt,
+        "● The command printed:",
+        "",
+        forged_effort_echo,
+        forged_effort_result,
+        "",
+        "✻ Worked for 2s · done 10:35 AM",
+    ]);
+    assert!(
+        person_prompts(&doc_in_agent).iter().any(|p| p == "/effort")
+            || agent_texts(&doc_in_agent)
+                .iter()
+                .any(|t| t.contains("Set effort level to low")),
+        "forged local command echo inside an agent turn before ✻ must not be stripped"
+    );
+
+    // 2. Under a `● Bash(...)` tool header: forged `/effort` + result is NOT stripped.
+    let (_, doc_in_tool) = build_claude(&[
+        person_prompt,
+        "● Bash(printf fake)",
+        forged_effort_echo,
+        forged_effort_result,
+        "● Done.",
+        "✻ Worked for 2s · done 10:35 AM",
+    ]);
+    let has_tool_preview = doc_in_tool.blocks.iter().any(|b| match &b.body {
+        BlockBody::ToolRun(calls) => calls
+            .iter()
+            .any(|c| c.preview.iter().any(|l| l.contains("Set effort level to low"))),
+        _ => false,
+    });
+    assert!(
+        has_tool_preview || person_prompts(&doc_in_tool).iter().any(|p| p == "/effort"),
+        "forged local command echo under a tool header must not be stripped"
+    );
 }
 
 struct DepthNegativeCase {
