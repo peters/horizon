@@ -91,9 +91,10 @@ workstation. The receiver examines the block again.
   in line-format and boxed-format readers. When an unlabeled code block carries
   ANSI/SGR colors, those runs map to bounded `TokenClass` tokens capped at
   `DocumentLimits::MAX_CODE_TOKENS` without changing code text. An unclosed
-  boxed table fragment whose rows are an exact prefix of the immediately
-  following boxed table is dropped, and a standalone duplicate of the last code
-  line after one blank line is dropped. In Claude Code, footer hint lines drop
+  outer-bordered boxed table fragment that is immediately abutted (zero blank
+  lines) by a boxed table with the identical top border whose rows start with
+  the fragment's rows is dropped; blank-line separated tables and repeated code
+  lines are never dropped. In Claude Code, footer hint lines drop
   only when no block is active, not inside an active answer, quote, or code
   block. In Codex, an agent cannot hide arbitrary answer text with a dim style
   alone. A dropped Codex dim line must have `DIM` or `Ansi(8)` on every visible
@@ -370,12 +371,13 @@ until validated.
   elides the middle of a command or diff: when content exceeds a limit,
   `truncated` is set to `true` and the UI displays a truncation warning with an
   **Open terminal view** button. The command code block shows only the exact
-  command with all line breaks intact; dashed separator rules (`╌`, `┄`, `┈`)
-  around a command or diff are dropped, and any agent-supplied description
-  (whether above the opening dashed rule or in dim/muted style below the
-  command) is separated into `PermissionPrompt::description` and rendered outside
-  the code block in proportional prose style labelled as `Agent description:` so
-  a command-like description can never read as part of the command. Before
+  command with all line breaks intact; outer column-0 dashed separator rules
+  (`╌`, `┄`, `┈`) bracketing a command or diff are dropped while interior lines
+  stay verbatim, and any agent-supplied description (whether above the opening
+  dashed rule or in `DIM`/`Ansi(8 | 240..=250)` style below the command) is
+  separated into `PermissionPrompt::description` and rendered outside the code
+  block in proportional prose style labelled as `Agent description:` so a
+  command-like description can never read as part of the command. Before
   painting any permission prompt text, `escape_untrusted_display_text` renders
   C0, DEL, C1, bidi override/isolate, and invisible format characters as visible
   escapes (`\xNN` or `\u{NNNN}`) so hidden characters cannot disguise a command

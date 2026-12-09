@@ -786,3 +786,63 @@ fn command_containing_dashed_chars_in_arguments_is_not_treated_as_separator_rule
     let code = prompt.code.as_ref().expect("code");
     assert_eq!(code.text, "printf '%s\\n' '╌╌╌╌╌╌╌╌'\necho 'done'");
 }
+
+#[test]
+fn command_with_interior_dashed_line_and_grey_trailing_comment_stays_intact() {
+    let heredoc_screen = "\
+❯ Write a banner file.
+● Running bash.
+──────────────────────────────────────────────────────────
+ Bash command
+ Write a banner with a dashed line
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ cat <<'EOF' > banner.txt
+╌╌╌╌╌╌╌╌╌╌╌╌
+ EOF
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ Esc to cancel";
+
+    let heredoc_doc = build_from_screen(AgentKind::Claude, heredoc_screen);
+    let heredoc_prompt = heredoc_doc.permission_prompt.as_ref().expect("heredoc prompt");
+    assert_eq!(heredoc_prompt.kind, PermissionPromptKind::Command);
+    assert_eq!(
+        heredoc_prompt.description.as_deref(),
+        Some("Write a banner with a dashed line")
+    );
+    let heredoc_code = heredoc_prompt.code.as_ref().expect("heredoc code");
+    assert!(
+        heredoc_code.text.contains("╌╌╌╌╌╌╌╌╌╌╌╌"),
+        "interior dashed line inside a bracketed command must stay intact: {:?}",
+        heredoc_code.text
+    );
+
+    let grey_comment_screen = "\
+❯ Run script.
+● Running bash.
+──────────────────────────────────────────────────────────
+ Bash command
+  echo 'start'
+  \x1b[38;2;153;153;153m# keep this trailing comment\x1b[39m
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+ Esc to cancel";
+
+    let grey_doc = build_from_screen(AgentKind::Claude, grey_comment_screen);
+    let grey_prompt = grey_doc.permission_prompt.as_ref().expect("grey comment prompt");
+    assert_eq!(grey_prompt.kind, PermissionPromptKind::Command);
+    assert_eq!(
+        grey_prompt.description, None,
+        "RGB grey trailing shell comment without dashed rules must not be moved out of the command"
+    );
+    let grey_code = grey_prompt.code.as_ref().expect("grey code");
+    assert_eq!(grey_code.text, "echo 'start'\n# keep this trailing comment");
+}

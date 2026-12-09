@@ -1340,8 +1340,84 @@ fn negative_two_complete_tables_and_repeated_code_lines_inside_block_are_preserv
         })
         .expect("code block");
     assert_eq!(
-        code_text.lines().count(),
+        code_text, "print(\"ping\")\nprint(\"ping\")\n\nprint(\"ping\")",
+        "identical code lines both inside a block and after a blank line must stay intact"
+    );
+}
+
+#[test]
+fn real_code_with_equal_line_after_blank_and_unfinished_table_prefix_are_preserved() {
+    let screen = "\
+❯ Show a Python entry point and two tables where the first is an unfinished draft.
+
+● Here is the draft table and the final table:
+
+  ┌───────┬───────┐
+  │ Name  │ Value │
+  ├───────┼───────┤
+  │ Alpha │ 1     │
+
+  ┌───────┬───────┐
+  │ Name  │ Value │
+  ├───────┼───────┤
+  │ Alpha │ 1     │
+  │ Beta  │ 2     │
+  └───────┴───────┘
+
+  \x1b[94mdef\x1b[39m \x1b[36mrun\x1b[39m():
+      \x1b[36mmain\x1b[39m(\x1b[31m\"go\"\x1b[39m)
+
+  \x1b[36mmain\x1b[39m(\x1b[31m\"go\"\x1b[39m)
+
+  \x1b[94mdef\x1b[39m \x1b[36mrun_plain\x1b[39m():
+      \x1b[36mmain\x1b[39m()
+
+  \x1b[36mmain\x1b[39m()
+";
+    let input = TerminalLines::from_raw_lines(0, screen.split('\n').collect::<Vec<_>>());
+    let doc = build(AgentKind::Claude, &input, None);
+    assert_eq!(doc.validate(), Ok(()));
+
+    let agent_nodes = doc
+        .blocks
+        .iter()
+        .find_map(|b| match &b.body {
+            BlockBody::Agent(nodes) => Some(nodes),
+            _ => None,
+        })
+        .expect("agent block");
+
+    let tables: Vec<_> = agent_nodes.iter().filter(|n| matches!(n, Node::Table { .. })).collect();
+    assert_eq!(
+        tables.len(),
         2,
-        "identical lines inside the same code block must stay; standalone duplicate after blank line is dropped"
+        "an unfinished table separated by a blank line from a matching table must stay intact"
+    );
+
+    let code_blocks: Vec<&str> = agent_nodes
+        .iter()
+        .filter_map(|n| match n {
+            Node::Code { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let joined_code = code_blocks.join("\n\n");
+    assert!(
+        joined_code.contains("def run():\n    main(\"go\")\n\nmain(\"go\")"),
+        "trailing two-color call after a blank line must stay in the code block and Copy output: {joined_code:?}"
+    );
+    let all_text: String = agent_nodes
+        .iter()
+        .map(|n| match n {
+            Node::Code { text, .. } => text.clone(),
+            Node::Paragraph(inlines) => inlines.iter().map(|i| i.text.as_str()).collect(),
+            _ => String::new(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        all_text.matches("main()").count(),
+        2,
+        "trailing one-color main() after a blank line must never be dropped: {all_text:?}"
     );
 }

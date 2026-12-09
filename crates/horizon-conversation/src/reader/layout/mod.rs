@@ -130,27 +130,8 @@ fn mark_code(
         .max()
         .unwrap_or(0);
 
-    let mut last_code_tail: Option<(usize, String)> = None;
     let mut run: Vec<CodeRunItem> = Vec::new();
-    let close_run = |run: &mut Vec<CodeRunItem>,
-                     out: &mut [String],
-                     in_code: &mut HashSet<usize>,
-                     last_code_tail: &mut Option<(usize, String)>| {
-        if run.len() == 1
-            && let Some((tail_idx, tail_text)) = last_code_tail.as_ref()
-        {
-            let dup_idx = run[0].idx;
-            let between_blank = dup_idx > *tail_idx
-                && dup_idx <= tail_idx.saturating_add(2)
-                && out[(*tail_idx + 1)..dup_idx].iter().all(String::is_empty);
-            if between_blank && !tail_text.is_empty() && trim_spaces(&out[dup_idx]) == tail_text {
-                out[dup_idx].clear();
-                in_code.insert(dup_idx);
-                *last_code_tail = None;
-                run.clear();
-                return;
-            }
-        }
+    let close_run = |run: &mut Vec<CodeRunItem>, out: &mut [String], in_code: &mut HashSet<usize>| {
         let should_mark = run.len() >= 2 || run.iter().any(|item| item.color_count >= 2 && item.prose_words < 3);
         if should_mark {
             let indent = run
@@ -158,9 +139,6 @@ fn mark_code(
                 .map(|item| out[item.idx].bytes().take_while(|&b| b == b' ').count())
                 .min()
                 .unwrap_or(0);
-            if let Some(last) = run.last() {
-                *last_code_tail = Some((last.idx, trim_spaces(&out[last.idx]).to_owned()));
-            }
             for item in run.iter() {
                 in_code.insert(item.idx);
                 let rest = &out[item.idx][indent..];
@@ -172,8 +150,6 @@ fn mark_code(
                 marked.push_str(rest);
                 out[item.idx] = marked;
             }
-        } else if !run.is_empty() {
-            *last_code_tail = None;
         }
         run.clear();
     };
@@ -182,7 +158,7 @@ fn mark_code(
         let line = &out[i];
         let body = line.trim_start_matches(' ');
         let Some(head) = body.chars().next() else {
-            close_run(&mut run, &mut out, &mut in_code, &mut last_code_tail);
+            close_run(&mut run, &mut out, &mut in_code);
             continue;
         };
 
@@ -193,7 +169,7 @@ fn mark_code(
             || (head.is_numeric() && body.chars().skip(1).find(|c| !c.is_numeric()) == Some('.'))
             || trim_spaces(line).ends_with("(ctrl+o to expand)")
         {
-            close_run(&mut run, &mut out, &mut in_code, &mut last_code_tail);
+            close_run(&mut run, &mut out, &mut in_code);
             continue;
         }
 
@@ -203,19 +179,19 @@ fn mark_code(
             previous.chars().count() + 1 + first_word <= width
         };
         if !is_hard {
-            close_run(&mut run, &mut out, &mut in_code, &mut last_code_tail);
+            close_run(&mut run, &mut out, &mut in_code);
             continue;
         }
 
         let summary = inspect_line_runs(&terminal_lines[i], 260, prose_color);
         if summary.is_full_row_band {
-            close_run(&mut run, &mut out, &mut in_code, &mut last_code_tail);
+            close_run(&mut run, &mut out, &mut in_code);
             continue;
         }
         let count = summary.extra_color_count;
         let prose_words = summary.prose_words.max(summary.default_words);
         if count == 0 {
-            close_run(&mut run, &mut out, &mut in_code, &mut last_code_tail);
+            close_run(&mut run, &mut out, &mut in_code);
         } else {
             run.push(CodeRunItem {
                 idx: i,
@@ -224,7 +200,7 @@ fn mark_code(
             });
         }
     }
-    close_run(&mut run, &mut out, &mut in_code, &mut last_code_tail);
+    close_run(&mut run, &mut out, &mut in_code);
     (out, in_code)
 }
 

@@ -77,10 +77,15 @@ It has no dependency on the UI and does no I/O.
    from the same tokens. When an agent omits the fence language, the reader maps
    terminal SGR colors on those lines to the same bounded `TokenClass` tokens so
    colors stay intact across dark and light themes and over Device Sync.
-5. **Scrollback redraw cleanup.** An unclosed boxed table fragment whose data
-   rows are an exact prefix of the immediately following boxed table is dropped.
-   A standalone duplicate of the last code line separated by one blank line is
-   dropped. Complete tables and repeated lines inside one code block stay intact.
+5. **Scrollback redraw cleanup.** An unclosed outer-bordered boxed table
+   fragment that starts with a top border and is immediately abutted (with zero
+   blank lines) by a second boxed table with the identical top border whose data
+   rows start with the fragment's rows is dropped. Complete tables, blank-line
+   separated tables (even unfinished ones), and repeated code lines stay intact.
+   Known limit: a redraw leftover outside an immediately abutted boxed table
+   (for example a single code line left in scrollback during a terminal redraw)
+   stays visible rather than being heuristically removed, so real code is never
+   dropped.
 
 Each reader removes agent chrome so UI hints do not appear as blocks:
 

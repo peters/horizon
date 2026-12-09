@@ -96,13 +96,16 @@ fn data_rows_texts(rows: &[Option<Vec<RawParagraph>>]) -> Vec<Vec<&str>> {
 }
 
 fn is_superseded_redraw_table(prev: &PendingTable, next: &PendingTable, lines: &[String]) -> bool {
-    if !prev.outer_bordered || prev.has_bottom || !next.outer_bordered || !next.has_top {
+    // Only collapse an unclosed outer-bordered box immediately abutted (zero blank
+    // lines) by a second box with the identical top border whose rows start with
+    // the exact prefix rows of the first (terminal scrollback redraw collision).
+    if !prev.outer_bordered || !prev.has_top || prev.has_bottom || !next.outer_bordered || !next.has_top {
         return false;
     }
-    if next.lo <= prev.hi {
+    if next.lo != prev.hi + 1 {
         return false;
     }
-    if lines[(prev.hi + 1)..next.lo].iter().any(|l| !l.trim().is_empty()) {
+    if lines[prev.lo] != lines[next.lo] {
         return false;
     }
     let prev_rows = data_rows_texts(&prev.rows);
