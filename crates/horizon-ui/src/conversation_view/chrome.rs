@@ -22,22 +22,93 @@ pub(super) const JUMP_TO_LIVE_LABEL: &str = "Jump to live";
 /// `Jump to live` control so it never overlaps the last visible transcript line.
 pub(super) const JUMP_TO_LIVE_STRIP_HEIGHT: f32 = 36.0;
 
-/// Return `true` when the pointer is over `scroll_rect` (in layer-local
-/// coordinates, respecting canvas zoom transforms) and this frame carries a
-/// fresh plain upward wheel or trackpad event.
-pub(super) fn has_upward_scroll_over_rect(ui: &Ui, scroll_rect: Rect) -> bool {
+/// Classification of egui's frame scroll delta (`InputState::smooth_scroll_delta`)
+/// over the conversation transcript viewport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TranscriptScrollIntent {
+    /// No upward vertical scroll applies to the transcript this frame.
+    None,
+    /// Horizontal component dominates or equals vertical (`|x| >= |y|` with `y != 0`).
+    /// The caller suppresses `smooth_scroll_delta.y` before the outer vertical
+    /// `ScrollArea` finishes so sideways touchpad swipes do not drift vertically
+    /// or release follow mode while nested horizontal areas still receive `x`.
+    HorizontalDominant,
+    /// Real upward vertical scroll (`delta.y > 0.0 && delta.y > delta.x.abs()`)
+    /// that egui's `ScrollArea::vertical()` will apply when the transcript can
+    /// move up and no nested scroll area consumes the vertical delta.
+    UpwardVertical,
+}
+
+/// Classify the scroll delta that egui will actually apply this frame over
+/// `scroll_rect` (in layer-local coordinates, respecting canvas zoom transforms).
+///
+/// Decides directly from `ui.input(|input| input.smooth_scroll_delta())`, the
+/// same quantity consumed by `egui::ScrollArea`, instead of re-interpreting raw
+/// `Event::MouseWheel` events. In egui 0.37 (`InputState::begin_pass` and
+/// `WheelState::on_wheel_event` / `after_events`), `smooth_scroll_delta` has
+/// already applied:
+/// - `MouseWheelUnit::Point` (direct when `InTouch` or `delta.length() < 8.0`,
+///   eased otherwise), `MouseWheelUnit::Line` (`line_scroll_speed * delta`), and
+///   `MouseWheelUnit::Page` (`viewport_rect.height() * delta`).
+/// - `InputOptions::horizontal_scroll_modifier` (`Shift`): remaps `(dx, dy)` to
+///   `(dx + dy, 0.0)` on Linux and Windows (macOS already emits horizontal
+///   events when Shift is held), leaving `smooth_scroll_delta.y == 0.0`.
+/// - `InputOptions::vertical_scroll_modifier` (`Alt`): remaps `(dx, dy)` to
+///   `(0.0, dx + dy)`.
+/// - `InputOptions::zoom_modifier` (`Ctrl` / `Cmd` / `Command`): routes the
+///   delta to `zoom_factor_delta` and leaves `smooth_scroll_delta == Vec2::ZERO`.
+/// - `Event::Touch`: tracked in `touch_states`, leaving `smooth_scroll_delta`
+///   at `Vec2::ZERO` (`ConversationView` enables `SCROLL_BAR | MOUSE_WHEEL` and
+///   not `DRAG`).
+///
+/// After visible blocks render, [`super::ConversationView`] also checks whether
+/// a nested horizontal `ScrollArea` (code block or table) consumed the vertical
+/// delta before the outer vertical `ScrollArea` runs, and cancels follow-mode
+/// release when `smooth_scroll_delta().y <= 0.0`.
+///
+/// Input decision table (`modifier x axis dominance x unit x nested horizontal
+/// area x can scroll up -> releases follow mode`):
+///
+/// | Modifier | Axis dominance | Unit | Pointer over nested horizontal area | Can scroll up | Releases follow |
+/// |---|---|---|---|---|---|
+/// | None | Vertical up (`y > 0, x = 0`) | Point | No | Yes | Yes |
+/// | None | Vertical up (`y > 0, x = 0`) | Line | No | Yes | Yes |
+/// | None | Vertical up (`y > 0, x = 0`) | Page | No | Yes | Yes |
+/// | None | Vertical-dominant diagonal (`y > \|x\| > 0`) | Point | No | Yes | Yes |
+/// | None | Horizontal-dominant diagonal (`\|x\| >= y > 0`) | Point | No | Yes | No |
+/// | None | Pure horizontal (`x != 0, y = 0`) | Point | No | Yes | No |
+/// | None | Vertical down (`y < 0, x = 0`) | Point / Line | No | Yes | No |
+/// | Shift | Remapped to horizontal (`smooth.y = 0`) | Line / Point | No | Yes | No |
+/// | Shift | Remapped to horizontal (`smooth.y = 0`) | Line / Point | Yes (can scroll sideways) | Yes | No |
+/// | Alt | Remapped to vertical up (`smooth.y > 0, x = 0`) | Line / Point | No | Yes | Yes |
+/// | Ctrl / Cmd | Zoom (`smooth = (0, 0)`) | Line / Point | No | Yes | No |
+/// | Touch | `Event::Touch` (`smooth = (0, 0)`) | N/A | No | Yes | No |
+/// | None | Vertical up (`y > 0, x = 0`) | Point | Yes (nested does not consume `y`) | Yes | Yes |
+/// | None | Vertical up (`y > 0, x = 0`) | Point | Yes (nested consumes event) | Yes | No |
+/// | None | Horizontal-dominant diagonal (`\|x\| >= y > 0`) | Point | Yes (can scroll sideways) | Yes | No |
+/// | None | Pure horizontal (`x != 0, y = 0`) | Point | Yes (can scroll sideways) | Yes | No |
+/// | None | Vertical up (`y > 0, x = 0`) | Point / Line / Page | No | No (content fits) | No |
+/// | None | Vertical up (`y > 0, x = 0`) | Point / Line | No | No (already at top) | No |
+pub(super) fn classify_transcript_scroll_intent(
+    ui: &Ui,
+    scroll_rect: Rect,
+    can_scroll_up: bool,
+) -> TranscriptScrollIntent {
     if !ui.rect_contains_pointer(scroll_rect) {
-        return false;
+        return TranscriptScrollIntent::None;
     }
-    ui.input(|input| {
-        input.events.iter().any(|event| {
-            matches!(
-                event,
-                egui::Event::MouseWheel { delta, modifiers, .. }
-                    if delta.y > 0.0 && !modifiers.ctrl && !modifiers.command
-            )
-        })
-    })
+    let delta = ui.input(egui::InputState::smooth_scroll_delta);
+    if delta.y == 0.0 {
+        return TranscriptScrollIntent::None;
+    }
+    if delta.x.abs() >= delta.y.abs() {
+        return TranscriptScrollIntent::HorizontalDominant;
+    }
+    if can_scroll_up && delta.y > 0.0 {
+        TranscriptScrollIntent::UpwardVertical
+    } else {
+        TranscriptScrollIntent::None
+    }
 }
 
 /// Paint the non-overlapping `Jump to live` strip and return `(clicked, pill_rect)`.

@@ -5,8 +5,8 @@
 
 use egui::emath::TSTransform;
 use egui::{
-    Align, Context, Event, Layout, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, RawInput, Rect, TouchPhase,
-    UiBuilder, Vec2, pos2,
+    Align, Context, Event, Layout, Modifiers, MouseWheelSource, MouseWheelUnit, Pos2, RawInput, Rect, TouchDeviceId,
+    TouchId, TouchPhase, UiBuilder, Vec2, pos2,
 };
 use horizon_conversation::{Block, BlockBody, BlockId, ConversationDocument, ConversationDocumentBuilder, Node};
 
@@ -63,13 +63,37 @@ fn run_frame(
 }
 
 fn wheel_event(unit: MouseWheelUnit, delta_y: f32, source: MouseWheelSource) -> Event {
+    wheel_event_with(unit, Vec2::new(0.0, delta_y), source, Modifiers::NONE)
+}
+
+fn wheel_event_with(unit: MouseWheelUnit, delta: Vec2, source: MouseWheelSource, modifiers: Modifiers) -> Event {
     Event::MouseWheel {
         source,
         unit,
-        delta: Vec2::new(0.0, delta_y),
+        delta,
         phase: TouchPhase::Move,
-        modifiers: Modifiers::NONE,
+        modifiers,
     }
+}
+
+fn make_wide_code_doc(count: u64, revision: u64) -> ConversationDocument {
+    let mut builder = ConversationDocumentBuilder::new(revision).has_conversation_form(true);
+    for i in 0..count {
+        let wide_code = format!(
+            "fn compute_tidal_harmonic_correction_for_coastal_station_{i:03}(samples: &[f64], baseline_offset_mm: f64, temperature_c: f64) -> f64 {{\n    samples.iter().sum::<f64>() + baseline_offset_mm - temperature_c\n}}"
+        );
+        builder
+            .push_block(Block {
+                id: BlockId::new(i * 4 + 1),
+                body: BlockBody::Agent(vec![Node::Code {
+                    language: Some("rust".to_owned()),
+                    text: wide_code,
+                    tokens: Vec::new(),
+                }]),
+            })
+            .expect("valid code block");
+    }
+    builder.build()
 }
 
 #[test]
@@ -330,23 +354,7 @@ fn wheel_over_zoomed_canvas_layer_scrolls_transcript() {
 fn vertical_wheel_over_nested_code_block_scrolls_transcript() {
     let ctx = Context::default();
     let size = Vec2::new(620.0, 360.0);
-    let mut builder = ConversationDocumentBuilder::new(1).has_conversation_form(true);
-    for i in 0..25_u64 {
-        let wide_code = format!(
-            "fn compute_tidal_harmonic_correction_for_coastal_station_{i:03}(samples: &[f64], baseline_offset_mm: f64, temperature_c: f64) -> f64 {{\n    samples.iter().sum::<f64>() + baseline_offset_mm - temperature_c\n}}"
-        );
-        builder
-            .push_block(Block {
-                id: BlockId::new(i * 4 + 1),
-                body: BlockBody::Agent(vec![Node::Code {
-                    language: Some("rust".to_owned()),
-                    text: wide_code,
-                    tokens: Vec::new(),
-                }]),
-            })
-            .expect("valid code block");
-    }
-    let doc = builder.build();
+    let doc = make_wide_code_doc(25, 1);
     let options = ConversationViewOptions::default();
     let mut view = ConversationView::new(106);
 
@@ -411,4 +419,577 @@ fn jump_to_live_strip_never_overlaps_scroll_rect() {
         "Jump to live pill ({jump_rect:?}) must sit strictly below scroll_rect ({:?}) so no text shows through",
         layout.scroll_rect
     );
+}
+
+#[test]
+fn shift_wheel_at_tail_keeps_follow_tail() {
+    for (idx, (unit, delta)) in [
+        (MouseWheelUnit::Line, Vec2::new(0.0, 1.0)),
+        (MouseWheelUnit::Point, Vec2::new(0.0, 24.0)),
+        (MouseWheelUnit::Page, Vec2::new(0.0, 1.0)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ctx = Context::default();
+        let size = Vec2::new(760.0, 420.0);
+        let doc = make_long_doc(1, 50, 1);
+        let options = ConversationViewOptions::default();
+        let mut view = ConversationView::new(200 + idx as u64);
+
+        for _ in 0..3 {
+            run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+        }
+        assert!(view.is_following_tail());
+        let bottom_y = view.scroll_offset_y();
+        let center = view.last_layout().scroll_rect.center();
+
+        run_frame(
+            &ctx,
+            size,
+            vec![
+                Event::PointerMoved(center),
+                wheel_event_with(unit, delta, MouseWheelSource::Unknown, Modifiers::SHIFT),
+            ],
+            1.0 / 60.0,
+            &mut view,
+            &doc,
+            options,
+        );
+        for _ in 0..5 {
+            run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+        }
+
+        assert!(
+            view.is_following_tail(),
+            "Shift+wheel ({unit:?}) is horizontal and must keep follow_tail enabled"
+        );
+        assert!(
+            (view.scroll_offset_y() - bottom_y).abs() <= 0.5,
+            "Shift+wheel ({unit:?}) must not move transcript vertically: bottom={bottom_y}, got={}",
+            view.scroll_offset_y()
+        );
+    }
+}
+
+#[test]
+fn horizontal_dominant_diagonal_and_pure_horizontal_touchpad_keep_follow_tail() {
+    for (idx, delta) in [
+        Vec2::new(-30.0, 4.0),
+        Vec2::new(30.0, 4.0),
+        Vec2::new(-10.0, 10.0),
+        Vec2::new(-40.0, 0.0),
+        Vec2::new(40.0, 0.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ctx = Context::default();
+        let size = Vec2::new(760.0, 420.0);
+        let doc = make_long_doc(1, 50, 1);
+        let options = ConversationViewOptions::default();
+        let mut view = ConversationView::new(210 + idx as u64);
+
+        for _ in 0..3 {
+            run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+        }
+        assert!(view.is_following_tail());
+        let bottom_y = view.scroll_offset_y();
+        let center = view.last_layout().scroll_rect.center();
+
+        for _ in 0..4 {
+            run_frame(
+                &ctx,
+                size,
+                vec![
+                    Event::PointerMoved(center),
+                    wheel_event_with(
+                        MouseWheelUnit::Point,
+                        delta,
+                        MouseWheelSource::Trackpad,
+                        Modifiers::NONE,
+                    ),
+                ],
+                1.0 / 60.0,
+                &mut view,
+                &doc,
+                options,
+            );
+        }
+        run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+
+        assert!(
+            view.is_following_tail(),
+            "horizontal/diagonal touchpad delta {delta:?} must keep follow_tail enabled"
+        );
+        assert!(
+            (view.scroll_offset_y() - bottom_y).abs() <= 0.5,
+            "horizontal/diagonal touchpad delta {delta:?} must not drift vertically: bottom={bottom_y}, got={}",
+            view.scroll_offset_y()
+        );
+    }
+}
+
+#[test]
+fn vertical_dominant_diagonal_touchpad_releases_follow_tail() {
+    let ctx = Context::default();
+    let size = Vec2::new(760.0, 420.0);
+    let doc = make_long_doc(1, 50, 1);
+    let options = ConversationViewOptions::default();
+    let mut view = ConversationView::new(220);
+
+    for _ in 0..3 {
+        run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+    }
+    let bottom_y = view.scroll_offset_y();
+    let center = view.last_layout().scroll_rect.center();
+
+    run_frame(
+        &ctx,
+        size,
+        vec![
+            Event::PointerMoved(center),
+            wheel_event_with(
+                MouseWheelUnit::Point,
+                Vec2::new(-4.0, 30.0),
+                MouseWheelSource::Trackpad,
+                Modifiers::NONE,
+            ),
+        ],
+        1.0 / 60.0,
+        &mut view,
+        &doc,
+        options,
+    );
+    for _ in 0..5 {
+        run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+    }
+
+    assert!(!view.is_following_tail());
+    assert!(view.scroll_offset_y() < bottom_y - 10.0);
+}
+
+#[test]
+fn downward_wheel_at_tail_keeps_follow_tail() {
+    let ctx = Context::default();
+    let size = Vec2::new(760.0, 420.0);
+    let doc = make_long_doc(1, 50, 1);
+    let options = ConversationViewOptions::default();
+    let mut view = ConversationView::new(221);
+
+    for _ in 0..3 {
+        run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+    }
+    let bottom_y = view.scroll_offset_y();
+    let center = view.last_layout().scroll_rect.center();
+
+    run_frame(
+        &ctx,
+        size,
+        vec![
+            Event::PointerMoved(center),
+            wheel_event(MouseWheelUnit::Line, -2.0, MouseWheelSource::Unknown),
+        ],
+        1.0 / 60.0,
+        &mut view,
+        &doc,
+        options,
+    );
+    run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+
+    assert!(view.is_following_tail());
+    assert!((view.scroll_offset_y() - bottom_y).abs() <= 0.5);
+}
+
+#[test]
+fn page_unit_upward_wheel_releases_follow_tail() {
+    let ctx = Context::default();
+    let size = Vec2::new(760.0, 420.0);
+    let doc = make_long_doc(1, 50, 1);
+    let options = ConversationViewOptions::default();
+    let mut view = ConversationView::new(222);
+
+    for _ in 0..3 {
+        run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+    }
+    let bottom_y = view.scroll_offset_y();
+    let center = view.last_layout().scroll_rect.center();
+
+    run_frame(
+        &ctx,
+        size,
+        vec![
+            Event::PointerMoved(center),
+            wheel_event(MouseWheelUnit::Page, 1.0, MouseWheelSource::Unknown),
+        ],
+        1.0 / 60.0,
+        &mut view,
+        &doc,
+        options,
+    );
+    assert!(!view.is_following_tail());
+
+    for _ in 0..10 {
+        run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+    }
+    assert!(!view.is_following_tail());
+    assert!(
+        view.scroll_offset_y() < bottom_y - 100.0,
+        "Page wheel must scroll transcript up substantially: bottom={bottom_y}, got={}",
+        view.scroll_offset_y()
+    );
+}
+
+#[test]
+fn alt_wheel_remapped_to_vertical_releases_follow_tail() {
+    let ctx = Context::default();
+    let size = Vec2::new(760.0, 420.0);
+    let doc = make_long_doc(1, 50, 1);
+    let options = ConversationViewOptions::default();
+    let mut view = ConversationView::new(223);
+
+    for _ in 0..3 {
+        run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+    }
+    let bottom_y = view.scroll_offset_y();
+    let center = view.last_layout().scroll_rect.center();
+
+    // egui maps Alt + horizontal wheel to vertical scroll (`vec2(0.0, delta.x + delta.y)`).
+    run_frame(
+        &ctx,
+        size,
+        vec![
+            Event::PointerMoved(center),
+            wheel_event_with(
+                MouseWheelUnit::Line,
+                Vec2::new(1.0, 0.0),
+                MouseWheelSource::Unknown,
+                Modifiers::ALT,
+            ),
+        ],
+        1.0 / 60.0,
+        &mut view,
+        &doc,
+        options,
+    );
+    for _ in 0..10 {
+        run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+    }
+
+    assert!(!view.is_following_tail());
+    assert!(view.scroll_offset_y() < bottom_y - 10.0);
+}
+
+#[test]
+fn zoom_modifier_wheel_at_tail_keeps_follow_tail() {
+    for (idx, modifiers) in [Modifiers::CTRL, Modifiers::COMMAND, Modifiers::MAC_CMD]
+        .into_iter()
+        .enumerate()
+    {
+        let ctx = Context::default();
+        let size = Vec2::new(760.0, 420.0);
+        let doc = make_long_doc(1, 50, 1);
+        let options = ConversationViewOptions::default();
+        let mut view = ConversationView::new(230 + idx as u64);
+
+        for _ in 0..6 {
+            run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+        }
+        let bottom_y = view.scroll_offset_y();
+        let center = view.last_layout().scroll_rect.center();
+
+        run_frame(
+            &ctx,
+            size,
+            vec![
+                Event::PointerMoved(center),
+                wheel_event_with(
+                    MouseWheelUnit::Line,
+                    Vec2::new(0.0, 2.0),
+                    MouseWheelSource::Unknown,
+                    modifiers,
+                ),
+            ],
+            1.0 / 60.0,
+            &mut view,
+            &doc,
+            options,
+        );
+        run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+
+        assert!(
+            view.is_following_tail(),
+            "zoom modifier {modifiers:?} + wheel must keep follow_tail enabled"
+        );
+        assert!((view.scroll_offset_y() - bottom_y).abs() <= 0.5);
+    }
+}
+
+#[test]
+fn touch_event_at_tail_keeps_follow_tail() {
+    let ctx = Context::default();
+    let size = Vec2::new(760.0, 420.0);
+    let doc = make_long_doc(1, 50, 1);
+    let options = ConversationViewOptions::default();
+    let mut view = ConversationView::new(240);
+
+    for _ in 0..3 {
+        run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+    }
+    let bottom_y = view.scroll_offset_y();
+    let center = view.last_layout().scroll_rect.center();
+
+    run_frame(
+        &ctx,
+        size,
+        vec![
+            Event::Touch {
+                device_id: TouchDeviceId(1),
+                id: TouchId(1),
+                phase: TouchPhase::Start,
+                pos: center,
+                force: None,
+            },
+            Event::Touch {
+                device_id: TouchDeviceId(1),
+                id: TouchId(1),
+                phase: TouchPhase::Move,
+                pos: pos2(center.x, center.y + 40.0),
+                force: None,
+            },
+            Event::Touch {
+                device_id: TouchDeviceId(1),
+                id: TouchId(1),
+                phase: TouchPhase::End,
+                pos: pos2(center.x, center.y + 40.0),
+                force: None,
+            },
+        ],
+        1.0 / 60.0,
+        &mut view,
+        &doc,
+        options,
+    );
+
+    assert!(view.is_following_tail());
+    assert!((view.scroll_offset_y() - bottom_y).abs() <= 0.5);
+}
+
+#[test]
+fn nested_wide_code_block_horizontal_wheel_keeps_follow_tail() {
+    // Shift+wheel, pure horizontal, and horizontal-dominant diagonal over a wide code block
+    // that can still scroll sideways must keep follow_tail enabled.
+    for (idx, (unit, delta, modifiers, source)) in [
+        (
+            MouseWheelUnit::Line,
+            Vec2::new(0.0, -1.0),
+            Modifiers::SHIFT,
+            MouseWheelSource::Unknown,
+        ),
+        (
+            MouseWheelUnit::Line,
+            Vec2::new(0.0, 1.0),
+            Modifiers::SHIFT,
+            MouseWheelSource::Unknown,
+        ),
+        (
+            MouseWheelUnit::Point,
+            Vec2::new(-40.0, 0.0),
+            Modifiers::NONE,
+            MouseWheelSource::Trackpad,
+        ),
+        (
+            MouseWheelUnit::Point,
+            Vec2::new(-30.0, 4.0),
+            Modifiers::NONE,
+            MouseWheelSource::Trackpad,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ctx = Context::default();
+        let size = Vec2::new(620.0, 360.0);
+        let doc = make_wide_code_doc(25, 1);
+        let options = ConversationViewOptions::default();
+        let mut view = ConversationView::new(250 + idx as u64);
+
+        for _ in 0..6 {
+            run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+        }
+        let bottom_y = view.scroll_offset_y();
+        let center = view.last_layout().scroll_rect.center();
+
+        run_frame(
+            &ctx,
+            size,
+            vec![
+                Event::PointerMoved(center),
+                wheel_event_with(unit, delta, source, modifiers),
+            ],
+            1.0 / 60.0,
+            &mut view,
+            &doc,
+            options,
+        );
+        for _ in 0..5 {
+            run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+        }
+
+        assert!(
+            view.is_following_tail(),
+            "case {idx} over wide code block must keep follow_tail enabled"
+        );
+        assert!(
+            view.scroll_offset_y() >= bottom_y - 0.5,
+            "case {idx} over wide code block must not move upward: bottom={bottom_y}, got={}",
+            view.scroll_offset_y()
+        );
+    }
+}
+
+#[test]
+fn nested_wide_code_block_consumed_vertical_wheel_keeps_follow_tail() {
+    // When egui's `always_scroll_the_only_direction` is enabled, the nested horizontal
+    // code block consumes vertical wheel directly (`smooth_scroll_delta = Vec2::ZERO`);
+    // the transcript does not move vertically and follow_tail must stay enabled.
+    let ctx = Context::default();
+    ctx.global_style_mut(|style| {
+        style.always_scroll_the_only_direction = true;
+    });
+    let size = Vec2::new(620.0, 360.0);
+    let doc = make_wide_code_doc(25, 1);
+    let options = ConversationViewOptions::default();
+    let mut view = ConversationView::new(260);
+
+    for _ in 0..3 {
+        run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+    }
+    let bottom_y = view.scroll_offset_y();
+    let center = view.last_layout().scroll_rect.center();
+
+    // First scroll sideways to the right (negative delta) so the code block has horizontal room
+    // to scroll back left on a positive vertical delta.
+    run_frame(
+        &ctx,
+        size,
+        vec![
+            Event::PointerMoved(center),
+            wheel_event_with(
+                MouseWheelUnit::Point,
+                Vec2::new(-80.0, 0.0),
+                MouseWheelSource::Trackpad,
+                Modifiers::NONE,
+            ),
+        ],
+        1.0 / 60.0,
+        &mut view,
+        &doc,
+        options,
+    );
+    assert!(view.is_following_tail());
+
+    run_frame(
+        &ctx,
+        size,
+        vec![
+            Event::PointerMoved(center),
+            wheel_event_with(
+                MouseWheelUnit::Point,
+                Vec2::new(0.0, 30.0),
+                MouseWheelSource::Trackpad,
+                Modifiers::NONE,
+            ),
+        ],
+        1.0 / 60.0,
+        &mut view,
+        &doc,
+        options,
+    );
+    run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+
+    assert!(
+        view.is_following_tail(),
+        "vertical wheel consumed by nested horizontal code block must keep follow_tail enabled"
+    );
+    assert!(
+        view.scroll_offset_y() >= bottom_y - 0.5,
+        "transcript must not move upward when nested code block consumed the wheel: bottom={bottom_y}, got={}",
+        view.scroll_offset_y()
+    );
+}
+
+#[test]
+fn upward_wheel_when_content_fits_or_already_at_top_does_not_release_or_move() {
+    // 1. Content fits in viewport: upward wheel (Point, Line, Page) must keep follow_tail on.
+    for (idx, (unit, delta_y)) in [
+        (MouseWheelUnit::Point, 40.0),
+        (MouseWheelUnit::Line, 1.0),
+        (MouseWheelUnit::Page, 1.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ctx = Context::default();
+        let size = Vec2::new(760.0, 420.0);
+        let doc = make_long_doc(1, 2, 1);
+        let options = ConversationViewOptions::default();
+        let mut view = ConversationView::new(270 + idx as u64);
+
+        for _ in 0..3 {
+            run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+        }
+        assert!(view.is_following_tail());
+        assert!(view.scroll_offset_y() <= 0.5);
+        let center = view.last_layout().scroll_rect.center();
+
+        run_frame(
+            &ctx,
+            size,
+            vec![
+                Event::PointerMoved(center),
+                wheel_event(unit, delta_y, MouseWheelSource::Unknown),
+            ],
+            1.0 / 60.0,
+            &mut view,
+            &doc,
+            options,
+        );
+        assert!(
+            view.is_following_tail(),
+            "upward wheel ({unit:?}) when content fits must keep follow_tail enabled"
+        );
+        assert!(view.last_layout().jump_to_live_rect.is_none());
+    }
+
+    // 2. Overflowing content already scrolled to the top: upward wheel stays pinned at 0.0.
+    let ctx = Context::default();
+    let size = Vec2::new(760.0, 420.0);
+    let doc = make_long_doc(1, 50, 1);
+    let options = ConversationViewOptions::default();
+    let mut view = ConversationView::new(280);
+
+    for _ in 0..3 {
+        run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+    }
+    view.set_scroll_offset_y(0.0);
+    run_frame(&ctx, size, Vec::new(), 1.0 / 60.0, &mut view, &doc, options);
+    assert!(!view.is_following_tail());
+    assert!(view.scroll_offset_y() <= 0.5);
+
+    let center = view.last_layout().scroll_rect.center();
+    run_frame(
+        &ctx,
+        size,
+        vec![
+            Event::PointerMoved(center),
+            wheel_event(MouseWheelUnit::Point, 40.0, MouseWheelSource::Trackpad),
+        ],
+        1.0 / 60.0,
+        &mut view,
+        &doc,
+        options,
+    );
+    assert!(!view.is_following_tail());
+    assert!(view.scroll_offset_y() <= 0.5);
 }

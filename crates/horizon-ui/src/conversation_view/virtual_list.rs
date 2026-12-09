@@ -32,6 +32,7 @@ pub struct VirtualListState {
     scroll_offset_y: f32,
     pending_scroll_offset: Option<f32>,
     pending_scroll_to_bottom: bool,
+    pending_explicit_jump: bool,
     applied_scroll_to_bottom_this_frame: bool,
     user_scrolled_up_this_frame: bool,
     offsets_dirty: bool,
@@ -51,6 +52,7 @@ impl Default for VirtualListState {
             scroll_offset_y: 0.0,
             pending_scroll_offset: None,
             pending_scroll_to_bottom: false,
+            pending_explicit_jump: false,
             applied_scroll_to_bottom_this_frame: false,
             user_scrolled_up_this_frame: false,
             offsets_dirty: false,
@@ -89,8 +91,14 @@ impl VirtualListState {
     pub fn jump_to_latest(&mut self) {
         self.follow_tail = true;
         self.pending_scroll_to_bottom = true;
+        self.pending_explicit_jump = true;
         self.pending_scroll_offset = None;
         self.user_scrolled_up_this_frame = false;
+    }
+
+    /// Consume the pending explicit jump-to-latest flag for the current frame.
+    pub fn take_pending_explicit_jump(&mut self) -> bool {
+        std::mem::take(&mut self.pending_explicit_jump)
     }
 
     /// Release follow-the-tail immediately when the person scrolls upward
@@ -100,6 +108,16 @@ impl VirtualListState {
         self.follow_tail = false;
         self.pending_scroll_to_bottom = false;
         self.user_scrolled_up_this_frame = true;
+    }
+
+    /// Revert a speculative [`Self::on_user_scroll_up`] call when a nested
+    /// scroll area consumed the vertical scroll delta before the outer
+    /// transcript `ScrollArea` ran.
+    pub fn cancel_user_scroll_up(&mut self, restore_follow_tail: bool) {
+        self.user_scrolled_up_this_frame = false;
+        if restore_follow_tail {
+            self.follow_tail = true;
+        }
     }
 
     /// Explicitly set the vertical scroll offset (used by tests or programmatic jumps).

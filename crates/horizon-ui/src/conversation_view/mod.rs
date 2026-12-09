@@ -58,7 +58,10 @@ use cache::{
 use chrome::JUMP_TO_LIVE_LABEL;
 #[cfg(test)]
 pub(super) use chrome::lookup_or_layout_status_galley;
-use chrome::{JUMP_TO_LIVE_STRIP_HEIGHT, has_upward_scroll_over_rect, paint_jump_to_live_strip, paint_status_line};
+use chrome::{
+    JUMP_TO_LIVE_STRIP_HEIGHT, TranscriptScrollIntent, classify_transcript_scroll_intent, paint_jump_to_live_strip,
+    paint_status_line,
+};
 use embed::paint_default_embed_placeholder;
 use inline::GalleyPool;
 use style::ConversationMetrics;
@@ -174,6 +177,9 @@ struct FrameRects {
     jump_strip_rect: Option<Rect>,
     status_rect: Rect,
     column_width: f32,
+    scroll_intent: TranscriptScrollIntent,
+    was_following_tail: bool,
+    executing_explicit_jump: bool,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -475,6 +481,7 @@ impl ConversationView {
                     visible_block_count = count;
                     above_height_delta = delta;
                     first_column_rect = col_rect;
+                    self.reconcile_post_viewport_scroll_intent(ui, &rects);
                 })
             },
         );
@@ -518,6 +525,29 @@ impl ConversationView {
         }
     }
 
+    fn reconcile_post_viewport_scroll_intent(&mut self, ui: &Ui, rects: &FrameRects) {
+        if rects.executing_explicit_jump {
+            ui.input_mut(|input| {
+                input.smooth_scroll_delta.y = 0.0;
+            });
+            return;
+        }
+        match rects.scroll_intent {
+            TranscriptScrollIntent::HorizontalDominant => {
+                ui.input_mut(|input| {
+                    input.smooth_scroll_delta.y = 0.0;
+                });
+            }
+            TranscriptScrollIntent::UpwardVertical => {
+                let remaining_y = ui.input(egui::InputState::smooth_scroll_delta).y;
+                if remaining_y <= 0.0 {
+                    self.virtual_list.cancel_user_scroll_up(rects.was_following_tail);
+                }
+            }
+            TranscriptScrollIntent::None => {}
+        }
+    }
+
     fn prepare_frame_rects(
         &mut self,
         ui: &Ui,
@@ -536,7 +566,17 @@ impl ConversationView {
             full_rect.min,
             pos2(full_rect.max.x, (full_rect.max.y - status_height).max(full_rect.min.y)),
         );
-        if options.pointer_interactive && has_upward_scroll_over_rect(ui, base_scroll_rect) {
+        let was_following_tail = self.virtual_list.is_following_tail();
+        let executing_explicit_jump = self.virtual_list.take_pending_explicit_jump();
+        let current_max_scroll =
+            (self.virtual_list.total_height() + content_pad_y - base_scroll_rect.height().max(1.0)).max(0.0);
+        let can_scroll_up = current_max_scroll > 1.0 && self.virtual_list.scroll_offset_y() > 0.5;
+        let scroll_intent = if options.pointer_interactive && !executing_explicit_jump {
+            classify_transcript_scroll_intent(ui, base_scroll_rect, can_scroll_up)
+        } else {
+            TranscriptScrollIntent::None
+        };
+        if scroll_intent == TranscriptScrollIntent::UpwardVertical {
             self.virtual_list.on_user_scroll_up();
         }
         let inner_width = (base_scroll_rect.width() - metrics.scroll_pad_x * 2.0).max(80.0);
@@ -560,6 +600,9 @@ impl ConversationView {
             jump_strip_rect,
             status_rect,
             column_width,
+            scroll_intent,
+            was_following_tail,
+            executing_explicit_jump,
         }
     }
 
