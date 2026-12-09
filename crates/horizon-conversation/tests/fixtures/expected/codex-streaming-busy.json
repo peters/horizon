@@ -1,0 +1,1381 @@
+{
+  "blocks": [
+    {
+      "id": 8,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with markdown only (no tools): a sentence with "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "bold"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 2,
+                  "text": "italics"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "inline_code"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", and "
+                },
+                {
+                  "linkURI": "https://example.com/tides",
+                  "style": 4,
+                  "text": "https://example.com/tides"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "; a 2-item bullet list; a 2-item numbered list; a 2-column markdown table of 2 tide-pool animals; and a fenced python code block with a 4-line function."
+                }
+              ]
+            }
+          ],
+          "text": "Reply with markdown only (no tools): a sentence with bold, italics, inline_code, and https://example.com/tides; a 2-item bullet list; a 2-item numbered list; a 2-column markdown table of 2 tide-pool animals; and a fenced python code block with a 4-line function."
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "The "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "tide pool"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " is "
+                },
+                {
+                  "linkURI": null,
+                  "style": 2,
+                  "text": "shallow"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " at low tide, and "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "water_depth"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " tracks its depth ("
+                },
+                {
+                  "linkURI": "https://example.com/tides",
+                  "style": 4,
+                  "text": "tide guide"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " ("
+                },
+                {
+                  "linkURI": "https://example.com/tides",
+                  "style": 4,
+                  "text": "https://example.com/tides"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "))."
+                }
+              ]
+            }
+          ],
+          "text": "The tide pool is shallow at low tide, and water_depth tracks its depth (tide guide (https://example.com/tides))."
+        },
+        {
+          "rows": [
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Look for barnacles on exposed rocks."
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Watch for hermit crabs under ledges."
+                }
+              ]
+            }
+          ],
+          "text": "• Look for barnacles on exposed rocks.\n• Watch for hermit crabs under ledges."
+        },
+        {
+          "rows": [
+            {
+              "marker": "1.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Check when the tide will be lowest."
+                }
+              ]
+            },
+            {
+              "marker": "2.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Observe animals from a stable spot."
+                }
+              ]
+            }
+          ],
+          "text": "1. Check when the tide will be lowest.\n2. Observe animals from a stable spot."
+        },
+        {
+          "rows": null,
+          "text": "| Animal | Where to look |\n|---|\n| Sea anemone | Rocky crevices |\n|---|\n| Hermit crab | Shallow pools |"
+        },
+        {
+          "rows": null,
+          "text": "⁣def count_animals(sightings):\n⁣    \"\"\"Return the total number of animals observed.\"\"\"\n⁣    total = sum(sightings.values())\n⁣    return total"
+        }
+      ]
+    },
+    {
+      "id": 35,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Read README.md and run ls -la in this directory, then summarize in one sentence."
+                }
+              ]
+            }
+          ],
+          "text": "Read README.md and run ls -la in this directory, then summarize in one sentence."
+        }
+      ]
+    },
+    {
+      "id": 38,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "I’ll read the README and list the directory, then summarize both in one sentence."
+                }
+              ]
+            }
+          ],
+          "text": "I’ll read the README and list the directory, then summarize both in one sentence."
+        }
+      ]
+    },
+    {
+      "argument": "",
+      "id": 40,
+      "kind": "tool",
+      "name": "Explored",
+      "preview": ""
+    },
+    {
+      "id": 41,
+      "kind": "result",
+      "plainLines": [
+        "Read README.md (exit 1)",
+        "List ls -la (exit 1)"
+      ],
+      "rawLines": [
+        "\u001b[2m\u001b[0m\u001b[38;2;99;168;248mRead\u001b[39m README.md\u001b[38;5;1m (exit 1)\u001b[39m",
+        "\u001b[38;2;99;168;248mList\u001b[39m ls -la\u001b[38;5;1m (exit 1)\u001b[39m"
+      ]
+    },
+    {
+      "argument": "ls -la && cat README.md",
+      "id": 44,
+      "kind": "tool",
+      "name": "Ran",
+      "preview": "ls -la && cat README.md"
+    },
+    {
+      "id": 45,
+      "kind": "result",
+      "plainLines": [
+        "total 12",
+        "drwxr-xr-x 3 demo demo  89 Dec  9 00:58 .",
+        "drwxr-xr-x 3 demo demo  23 Dec  9 00:58 ..",
+        "+12 lines (^t to view transcript)"
+      ],
+      "rawLines": [
+        "\u001b[2mtotal 12\u001b[0m",
+        "\u001b[2mdrwxr-xr-x 3 demo demo  89 Dec  9 00:58 .\u001b[0m",
+        "\u001b[2mdrwxr-xr-x 3 demo demo  23 Dec  9 00:58 ..\u001b[0m",
+        "\u001b[2m+12 lines (^t to view transcript)\u001b[0m"
+      ]
+    },
+    {
+      "id": 50,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Tide Pool is a small synthetic fixture for verifying Horizon’s conversation view, with a "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "README.md"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " describing three intertidal zones alongside "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "notes.txt"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "sample.png"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", and "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "src/"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "."
+                }
+              ]
+            }
+          ],
+          "text": "Tide Pool is a small synthetic fixture for verifying Horizon’s conversation view, with a README.md describing three intertidal zones alongside notes.txt, sample.png, and src/."
+        }
+      ]
+    },
+    {
+      "id": 55,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Model changed to gpt-6-luna medium"
+                }
+              ]
+            }
+          ],
+          "text": "Model changed to gpt-6-luna medium"
+        }
+      ]
+    },
+    {
+      "id": 57,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Permission selection requested: Read Only"
+                }
+              ]
+            }
+          ],
+          "text": "Permission selection requested: Read Only"
+        }
+      ]
+    },
+    {
+      "id": 60,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Run the shell command: echo \"low tide\" > scratch.txt"
+                }
+              ]
+            }
+          ],
+          "text": "Run the shell command: echo \"low tide\" > scratch.txt"
+        }
+      ]
+    },
+    {
+      "id": 63,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "I’ll create "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "scratch.txt"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " with the requested text."
+                }
+              ]
+            }
+          ],
+          "text": "I’ll create scratch.txt with the requested text."
+        },
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "✔ "
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "You "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "approved"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " codex to run echo \"low tide\" > scratch.txt"
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": " this time"
+                }
+              ]
+            }
+          ],
+          "text": "✔ You approved codex to run echo \"low tide\" > scratch.txt this time"
+        }
+      ]
+    },
+    {
+      "argument": "echo \"low tide\" > scratch.txt",
+      "id": 67,
+      "kind": "tool",
+      "name": "Ran",
+      "preview": "echo \"low tide\" > scratch.txt"
+    },
+    {
+      "id": 68,
+      "kind": "result",
+      "plainLines": [
+        "(no output)"
+      ],
+      "rawLines": [
+        "\u001b[2m(no output)\u001b[0m"
+      ]
+    },
+    {
+      "id": 70,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Created "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "scratch.txt"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " containing "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "low tide"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "."
+                }
+              ]
+            }
+          ],
+          "text": "Created scratch.txt containing low tide."
+        }
+      ]
+    },
+    {
+      "id": 75,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Append \"- Station C: kelp bed\" to notes.txt."
+                }
+              ]
+            }
+          ],
+          "text": "Append \"- Station C: kelp bed\" to notes.txt."
+        }
+      ]
+    },
+    {
+      "id": 78,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "I’ll append the station entry to "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "notes.txt"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "."
+                }
+              ]
+            }
+          ],
+          "text": "I’ll append the station entry to notes.txt."
+        },
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "✔ "
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "You "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "approved"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " codex to run printf '%s\\n' '- Station C: kelp bed' >> notes.txt"
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": " this time"
+                }
+              ]
+            }
+          ],
+          "text": "✔ You approved codex to run printf '%s\\n' '- Station C: kelp bed' >> notes.txt this time"
+        }
+      ]
+    },
+    {
+      "argument": "printf '%s\\n' '- Station C: kelp bed' >> notes.txt",
+      "id": 82,
+      "kind": "tool",
+      "name": "Ran",
+      "preview": "printf '%s\\n' '- Station C: kelp bed' >> notes.txt"
+    },
+    {
+      "id": 83,
+      "kind": "result",
+      "plainLines": [
+        "(no output)"
+      ],
+      "rawLines": [
+        "\u001b[2m(no output)\u001b[0m"
+      ]
+    },
+    {
+      "id": 85,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Appended "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "- Station C: kelp bed"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " to "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "notes.txt"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "."
+                }
+              ]
+            }
+          ],
+          "text": "Appended - Station C: kelp bed to notes.txt."
+        }
+      ]
+    },
+    {
+      "id": 89,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Permission selection requested: Approve for me"
+                }
+              ]
+            }
+          ],
+          "text": "Permission selection requested: Approve for me"
+        }
+      ]
+    },
+    {
+      "id": 92,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Copy sample.png to tide_chart.png using cp, then reply mentioning both sample.png and tide_chart.png."
+                }
+              ]
+            }
+          ],
+          "text": "Copy sample.png to tide_chart.png using cp, then reply mentioning both sample.png and tide_chart.png."
+        }
+      ]
+    },
+    {
+      "id": 95,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "I’ll copy the image with "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "cp"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", then confirm both filenames."
+                }
+              ]
+            }
+          ],
+          "text": "I’ll copy the image with cp, then confirm both filenames."
+        }
+      ]
+    },
+    {
+      "argument": "cp sample.png tide_chart.png",
+      "id": 97,
+      "kind": "tool",
+      "name": "Ran",
+      "preview": "cp sample.png tide_chart.png"
+    },
+    {
+      "id": 98,
+      "kind": "result",
+      "plainLines": [
+        "bwrap: No permissions to create a new namespace, likely because the kernel does not allow non-privileged user namespaces. See",
+        "<https://deb.li/bubblewrap> or <file:///usr/share/doc/bubblewrap/README.Debian.gz>."
+      ],
+      "rawLines": [
+        "\u001b[2mbwrap: No permissions to create a new namespace, likely because the kernel does not allow non-privileged user namespaces. See\u001b[0m",
+        "\u001b[2m<https://deb.li/bubblewrap> or <file:///usr/share/doc/bubblewrap/README.Debian.gz>.\u001b[0m"
+      ]
+    },
+    {
+      "id": 101,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "The sandbox could not start the command, so I’m retrying the same copy with workspace approval."
+                }
+              ]
+            }
+          ],
+          "text": "The sandbox could not start the command, so I’m retrying the same copy with workspace approval."
+        }
+      ]
+    },
+    {
+      "argument": "cp sample.png tide_chart.png",
+      "id": 103,
+      "kind": "tool",
+      "name": "Ran",
+      "preview": "cp sample.png tide_chart.png"
+    },
+    {
+      "id": 104,
+      "kind": "result",
+      "plainLines": [
+        "(no output)"
+      ],
+      "rawLines": [
+        "\u001b[2m(no output)\u001b[0m"
+      ]
+    },
+    {
+      "id": 106,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Copied "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "sample.png"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " to "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "tide_chart.png"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "."
+                }
+              ]
+            }
+          ],
+          "text": "Copied sample.png to tide_chart.png."
+        }
+      ]
+    },
+    {
+      "id": 111,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Write a numbered list of 35 tide-pool facts, one short sentence per item, no tools."
+                }
+              ]
+            }
+          ],
+          "text": "Write a numbered list of 35 tide-pool facts, one short sentence per item, no tools."
+        }
+      ]
+    },
+    {
+      "id": 114,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": "1.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Tide pools form when the ocean tide recedes."
+                }
+              ]
+            },
+            {
+              "marker": "2.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "They often occur on rocky shores."
+                }
+              ]
+            },
+            {
+              "marker": "3.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Pool depth varies with the shore’s shape."
+                }
+              ]
+            },
+            {
+              "marker": "4.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Water temperature can change quickly."
+                }
+              ]
+            },
+            {
+              "marker": "5.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Salinity can rise as water evaporates."
+                }
+              ]
+            },
+            {
+              "marker": "6.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Rain can lower a pool’s salinity."
+                }
+              ]
+            },
+            {
+              "marker": "7.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Waves occasionally refresh pool water."
+                }
+              ]
+            },
+            {
+              "marker": "8.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Rocks provide shelter from waves."
+                }
+              ]
+            },
+            {
+              "marker": "9.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Barnacles attach firmly to hard surfaces."
+                }
+              ]
+            },
+            {
+              "marker": "10.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Periwinkles graze on algae."
+                }
+              ]
+            },
+            {
+              "marker": "11.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Mussels anchor themselves with strong threads."
+                }
+              ]
+            },
+            {
+              "marker": "12.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Sea anemones use stinging cells to catch prey."
+                }
+              ]
+            },
+            {
+              "marker": "13.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Sea stars can move using tiny tube feet."
+                }
+              ]
+            },
+            {
+              "marker": "14.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Sea urchins graze on algae."
+                }
+              ]
+            },
+            {
+              "marker": "15.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Crabs often hide beneath rocks."
+                }
+              ]
+            },
+            {
+              "marker": "16.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Hermit crabs live in borrowed shells."
+                }
+              ]
+            },
+            {
+              "marker": "17.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Limpets cling tightly to rocks."
+                }
+              ]
+            },
+            {
+              "marker": "18.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Chitons graze with a toothed tongue."
+                }
+              ]
+            },
+            {
+              "marker": "19.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Small fish may shelter in deeper pools."
+                }
+              ]
+            },
+            {
+              "marker": "20.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Kelp provides food and shelter."
+                }
+              ]
+            },
+            {
+              "marker": "21.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Algae use sunlight to make food."
+                }
+              ]
+            },
+            {
+              "marker": "22.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Some animals tolerate brief exposure to air."
+                }
+              ]
+            },
+            {
+              "marker": "23.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Moist crevices help prevent drying."
+                }
+              ]
+            },
+            {
+              "marker": "24.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Shade can keep pools cooler."
+                }
+              ]
+            },
+            {
+              "marker": "25.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Deep pools usually change temperature more slowly."
+                }
+              ]
+            },
+            {
+              "marker": "26.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Water movement carries oxygen into pools."
+                }
+              ]
+            },
+            {
+              "marker": "27.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Predators and prey share limited space."
+                }
+              ]
+            },
+            {
+              "marker": "28.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Some animals compete for rocky surfaces."
+                }
+              ]
+            },
+            {
+              "marker": "29.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Tide pools can host many species close together."
+                }
+              ]
+            },
+            {
+              "marker": "30.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Low tide makes pools easier to observe."
+                }
+              ]
+            },
+            {
+              "marker": "31.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Incoming tides reconnect pools with the sea."
+                }
+              ]
+            },
+            {
+              "marker": "32.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Waves can dislodge poorly attached organisms."
+                }
+              ]
+            },
+            {
+              "marker": "33.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Shells can reduce water loss for some animals."
+                }
+              ]
+            },
+            {
+              "marker": "34.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Many tide-pool animals are adapted to changing conditions."
+                }
+              ]
+            },
+            {
+              "marker": "35.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Observing without touching helps protect fragile life."
+                }
+              ]
+            }
+          ],
+          "text": "1. Tide pools form when the ocean tide recedes.\n2. They often occur on rocky shores.\n3. Pool depth varies with the shore’s shape.\n4. Water temperature can change quickly.\n5. Salinity can rise as water evaporates.\n6. Rain can lower a pool’s salinity.\n7. Waves occasionally refresh pool water.\n8. Rocks provide shelter from waves.\n9. Barnacles attach firmly to hard surfaces.\n10. Periwinkles graze on algae.\n11. Mussels anchor themselves with strong threads.\n12. Sea anemones use stinging cells to catch prey.\n13. Sea stars can move using tiny tube feet.\n14. Sea urchins graze on algae.\n15. Crabs often hide beneath rocks.\n16. Hermit crabs live in borrowed shells.\n17. Limpets cling tightly to rocks.\n18. Chitons graze with a toothed tongue.\n19. Small fish may shelter in deeper pools.\n20. Kelp provides food and shelter.\n21. Algae use sunlight to make food.\n22. Some animals tolerate brief exposure to air.\n23. Moist crevices help prevent drying.\n24. Shade can keep pools cooler.\n25. Deep pools usually change temperature more slowly.\n26. Water movement carries oxygen into pools.\n27. Predators and prey share limited space.\n28. Some animals compete for rocky surfaces.\n29. Tide pools can host many species close together.\n30. Low tide makes pools easier to observe.\n31. Incoming tides reconnect pools with the sea.\n32. Waves can dislodge poorly attached organisms.\n33. Shells can reduce water loss for some animals.\n34. Many tide-pool animals are adapted to changing conditions.\n35. Observing without touching helps protect fragile life."
+        }
+      ]
+    },
+    {
+      "id": 153,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Write a 60-line poem about every barnacle on the coast, no tools."
+                }
+              ]
+            }
+          ],
+          "text": "Write a 60-line poem about every barnacle on the coast, no tools."
+        }
+      ]
+    },
+    {
+      "id": 156,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Every barnacle on the coast wakes with the tide, A tiny stone door against the turning sea."
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Salt writes its bright alphabet outside, And waves read every letter patiently."
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "At dawn, the rocks wear silver at their feet, The gulls lean close to hear the water speak."
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "A barnacle holds fast through foam and heat, A small, shut lantern on the shoreline’s cheek."
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "When water rises, hidden plates unfold, Feathered limbs sift breakfast from the blue."
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Each passing current brings a tale untold, Each grain of drifting life comes passing through."
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "The tide withdraws, the sun climbs overhead, And shells close tight beneath the open sky."
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "A bead of seawater crowns each ridged head, While clouds of salt wind wander slowly by."
+                }
+              ]
+            },
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Along the headlands, in the harbor’s shade,"
+                }
+              ]
+            }
+          ],
+          "text": "Every barnacle on the coast wakes with the tide, A tiny stone door against the turning sea.\nSalt writes its bright alphabet outside, And waves read every letter patiently.\nAt dawn, the rocks wear silver at their feet, The gulls lean close to hear the water speak.\nA barnacle holds fast through foam and heat, A small, shut lantern on the shoreline’s cheek.\nWhen water rises, hidden plates unfold, Feathered limbs sift breakfast from the blue.\nEach passing current brings a tale untold, Each grain of drifting life comes passing through.\nThe tide withdraws, the sun climbs overhead, And shells close tight beneath the open sky.\nA bead of seawater crowns each ridged head, While clouds of salt wind wander slowly by.\nAlong the headlands, in the harbor’s shade,"
+        },
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "On pilings dark with rain"
+                }
+              ]
+            }
+          ],
+          "text": "On pilings dark with rain"
+        }
+      ]
+    }
+  ],
+  "hasConversationForm": true,
+  "status": {
+    "symbol": "•",
+    "text": "Working…"
+  }
+}

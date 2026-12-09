@@ -238,11 +238,17 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   read-only fallback card with **Open terminal view**, no duplicate bottom
   reply bar shows, and your answer arrives at the agent.
 - **CV-39g** In Claude Code, open `/model`, expand `More models`, open `/status`,
-  and dismiss each overlay. Result: each open overlay shows a neutral **Agent
-  menu** card with **Open terminal view** (not a permission confirmation card
-  and not inside the person bubble), submitting text while an overlay is open
-  refuses without writing bytes, the refusal clears automatically when the
-  overlay closes, and dismissed overlays leave no unnamed tool-call rows.
+  and dismiss each overlay. In Codex, open `/model` (`Select Model and Effort`)
+  and the effort picker (`Select Reasoning Level`), check that a fresh Codex
+  footer sets the model chip, check that `Explored`, `Ran`, and `Running` rows
+  fold as tool rows, check that Codex permission cards separate `Environment:`
+  and `Reason:` from the command box, and check that a streaming Codex answer
+  with `esc to interrupt` in its footer shows the Stop button (`\x1b`). Result:
+  each open overlay shows a neutral **Agent menu** card with **Open terminal
+  view** (not a permission confirmation card and not inside the person bubble),
+  submitting text while an overlay is open refuses without writing bytes, the
+  refusal clears automatically when the overlay closes, and dismissed overlays
+  leave no unnamed tool-call rows.
 - **CV-39h** Start a synthetic agent script that enables DECSET 1004
   (`\x1b[?1004h`) and logs each received byte with a timestamp. Focus the
   panel, click the composer, and wait 4 seconds without input. Result: the

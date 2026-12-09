@@ -1544,5 +1544,86 @@
       "CONV-27",
       "CONV-44"
     ]
+  },
+  {
+    "file": "codex-start-screen.txt",
+    "expected": "codex-start-screen.json",
+    "agent_kind": "codex",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-06",
+      "CONV-27"
+    ]
+  },
+  {
+    "file": "codex-tool-rows.txt",
+    "expected": "codex-tool-rows.json",
+    "agent_kind": "codex",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-07",
+      "CONV-27"
+    ]
+  },
+  {
+    "file": "codex-perm-command-open.txt",
+    "expected": "codex-perm-command-open.json",
+    "agent_kind": "codex",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-30"
+    ]
+  },
+  {
+    "file": "codex-model-picker-open.txt",
+    "expected": "codex-model-picker-open.json",
+    "agent_kind": "codex",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-30",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "codex-effort-picker-open.txt",
+    "expected": "codex-effort-picker-open.json",
+    "agent_kind": "codex",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-30",
+      "CONV-44"
+    ]
+  },
+  {
+    "file": "codex-model-confirmed.txt",
+    "expected": "codex-model-confirmed.json",
+    "agent_kind": "codex",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-27"
+    ]
+  },
+  {
+    "file": "codex-streaming-busy.txt",
+    "expected": "codex-streaming-busy.json",
+    "agent_kind": "codex",
+    "options": {
+      "baseLineNo": 0
+    },
+    "checks": [
+      "CONV-28"
+    ]
   }
 ]

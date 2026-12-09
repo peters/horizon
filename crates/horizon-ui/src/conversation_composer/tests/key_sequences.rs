@@ -39,6 +39,7 @@ fn sample_parsed_prompt() -> PermissionPrompt {
         kind: PermissionPromptKind::Command,
         title: "Do you want to proceed?".to_owned(),
         target: Some("Bash command".to_owned()),
+        environment: None,
         description: None,
         fields: Vec::new(),
         code: Some(PermissionPromptCode {
@@ -69,6 +70,7 @@ fn sample_unknown_prompt() -> PermissionPrompt {
         kind: PermissionPromptKind::Unknown,
         title: "Unrecognized prompt".to_owned(),
         target: None,
+        environment: None,
         description: None,
         fields: Vec::new(),
         code: Some(PermissionPromptCode {

@@ -740,6 +740,96 @@ const ALL_FIXTURES: &[FixtureCase] = &[
         forbidden_chrome: &["Worked for 6s • 22:55"],
         expected_status: None,
     },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-start-screen.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealStartScreen,
+        forbidden_chrome: &[
+            "OpenAI Codex (v0.174.0)",
+            "GPT-6.2-Sol default",
+            "? for shortcuts",
+            "2 warnings · f2 to view",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-tool-rows.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "OpenAI Codex (v0.174.0)",
+            "Worked for 4s • 01:02",
+            "Worked for 10s • 01:02",
+            "Ask Codex to do anything",
+            "GPT-6.2-Sol default",
+            "? for shortcuts",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-perm-command-open.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "OpenAI Codex (v0.174.0)",
+            "Worked for 10s • 01:02",
+            "Press enter to confirm or esc to cancel",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-model-picker-open.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "OpenAI Codex (v0.174.0)",
+            "Select Model and Effort",
+            "enter select · esc back",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-effort-picker-open.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "OpenAI Codex (v0.174.0)",
+            "Select Reasoning Level for GPT-6-Luna",
+            "enter default · s session · esc back",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-model-confirmed.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "OpenAI Codex (v0.174.0)",
+            "Ask Codex to do anything",
+            "GPT-6-Luna medium",
+            "? for shortcuts",
+        ],
+        expected_status: None,
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-streaming-busy.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        forbidden_chrome: &[
+            "OpenAI Codex (v0.174.0)",
+            "Ask Codex to do anything",
+            "GPT-6-Luna medium",
+            "← for agents · esc to interrupt",
+        ],
+        expected_status: Some("Working…"),
+    },
     // --- Agy: real recordings ---
     FixtureCase {
         dir: FixtureDir::Terminal,
@@ -1474,4 +1564,129 @@ fn other_agent_footer_text_stays_inside_code_quote_and_prose() {
             .any(|t| t.contains("Prose mentioning ctrl+p commands stays."))
     );
     assert!(!opencode_texts.iter().any(|t| t.contains("22.3K (11%)")));
+}
+
+#[test]
+fn real_codex_streaming_busy_footer_and_idle_prose_negative() {
+    let busy_input = load_fixture(FixtureDir::Terminal, "codex-streaming-busy.txt");
+    let busy_doc = build(AgentKind::Codex, &busy_input, None);
+    let status = busy_doc
+        .status
+        .as_ref()
+        .expect("streaming Codex recording must report active busy status");
+    assert_eq!(status.text, "Working…");
+    assert!(status.is_active_work());
+
+    // Negative test: an idle Codex answer whose prose literally quotes
+    // `← for agents · esc to interrupt` must keep that text and stay idle.
+    let idle_prose_screen = [
+        "› What does the Codex footer say while busy?",
+        "",
+        "• While streaming, the footer reads ← for agents · esc to interrupt.",
+        "",
+        "› ",
+        "  GPT-6.2-Sol default · /home/demo/tide-pool",
+        "  ← for agents · ? for shortcuts",
+    ];
+    let idle_doc = build_from_lines(AgentKind::Codex, &idle_prose_screen);
+    assert!(
+        idle_doc.status.is_none(),
+        "idle Codex session quoting interrupt hint in prose must not be busy: {:?}",
+        idle_doc.status
+    );
+    let texts = collect_document_texts(&idle_doc);
+    assert!(
+        texts.iter().any(|t| t.contains("← for agents · esc to interrupt")),
+        "prose quoting interrupt hint must be preserved: {texts:?}"
+    );
+}
+
+#[test]
+fn real_codex_explored_and_bold_tool_rows_with_prose_negatives() {
+    let input = load_fixture(FixtureDir::Terminal, "codex-tool-rows.txt");
+    let doc = build(AgentKind::Codex, &input, None);
+
+    let tool_calls: Vec<(String, Vec<String>)> = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::ToolRun(calls) => Some(
+                calls
+                    .iter()
+                    .map(|c| (c.name.clone(), c.preview.clone()))
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert!(
+        tool_calls.iter().any(|(name, preview)| {
+            name == "Explored"
+                && preview.iter().any(|p| p.contains("Read README.md"))
+                && preview.iter().any(|p| p.contains("List ls -la"))
+        }),
+        "Explored group with Read/List lines must be parsed as a tool row: {tool_calls:?}"
+    );
+    assert!(
+        tool_calls.iter().any(|(name, _)| name == "Ran"),
+        "Ran command must be parsed as a tool row: {tool_calls:?}"
+    );
+
+    // Ensure Explored's `└ Read` / `List` lines never turned into a code block in agent prose.
+    for block in &doc.blocks {
+        if let BlockBody::Agent(nodes) = &block.body {
+            for node in nodes {
+                if let Node::Code { text, .. } = node {
+                    assert!(
+                        !text.contains("Read README.md") && !text.contains("List ls -la"),
+                        "Explored tool rows must not leak as a code block: {text:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    // Positive + negative test for bold tool verbs vs ordinary prose:
+    // - `• \x1b[1mEdited\x1b[0m src/lib.rs` -> tool call
+    // - `• \x1b[0mCreated \x1b[38;2;166;227;161mscratch.txt\x1b[39m containing low tide.` -> prose (kept!)
+    // - `• \x1b[1mRead the whole guide carefully.\x1b[0m` -> all-bold prose (kept!)
+    let mixed_screen = [
+        "› Update the files.",
+        "",
+        "\x1b[2m•\x1b[0m \x1b[1mEdited\x1b[0m src/lib.rs",
+        "",
+        "\x1b[2m• \x1b[0mCreated \x1b[38;2;166;227;161mscratch.txt\x1b[39m containing low tide.",
+        "",
+        "\x1b[2m• \x1b[0m\x1b[1mRead the whole guide carefully.\x1b[0m",
+        "",
+        "› ",
+        "  GPT-6.2-Sol default · /home/demo/tide-pool",
+        "  ← for agents · ? for shortcuts",
+    ];
+    let mixed_doc = build_from_lines(AgentKind::Codex, &mixed_screen);
+    let mixed_tools: Vec<&str> = mixed_doc
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.body {
+            BlockBody::ToolRun(calls) => Some(calls.iter().map(|c| c.name.as_str()).collect::<Vec<_>>()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(mixed_tools, vec!["Edited"]);
+
+    let mixed_texts = collect_document_texts(&mixed_doc);
+    assert!(
+        mixed_texts
+            .iter()
+            .any(|t| t.contains("Created scratch.txt containing low tide.")),
+        "unbolded prose starting with a tool verb must stay agent prose: {mixed_texts:?}"
+    );
+    assert!(
+        mixed_texts
+            .iter()
+            .any(|t| t.contains("Read the whole guide carefully.")),
+        "all-bold prose sentence starting with a tool verb must stay agent prose: {mixed_texts:?}"
+    );
 }

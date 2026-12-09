@@ -566,6 +566,69 @@ fn split_webfetch_field_line(trimmed: &str) -> Option<(&str, &str)> {
     Some((key, trim_spaces(after)))
 }
 
+/// Separate leading Codex `Environment:` and `Reason:` metadata fields from
+/// the command or diff lines that follow them.
+///
+/// Scanning stops as soon as a command (`$ ...`) or any non-metadata line is
+/// reached so commands that print literal `Environment:` or `Reason:` text stay
+/// verbatim inside the command box.
+pub(super) fn extract_codex_permission_metadata(lines: &[String]) -> (Option<String>, Option<String>, Vec<String>) {
+    let mut environment: Option<String> = None;
+    let mut reason_parts: Vec<String> = Vec::new();
+    let mut idx = 0usize;
+
+    while idx < lines.len() {
+        let trimmed = trim_spaces(&lines[idx]);
+        if trimmed.is_empty() {
+            idx += 1;
+            continue;
+        }
+        if trimmed.starts_with("$ ") {
+            break;
+        }
+        if let Some(rest) = strip_ascii_prefix_ignore_case(trimmed, "environment:") {
+            let val = trim_spaces(rest);
+            if !val.is_empty() {
+                environment = Some(val.to_owned());
+            }
+            idx += 1;
+            continue;
+        }
+        if let Some(rest) = strip_ascii_prefix_ignore_case(trimmed, "reason:") {
+            let first = trim_spaces(rest);
+            if !first.is_empty() {
+                reason_parts.push(first.to_owned());
+            }
+            idx += 1;
+            while idx < lines.len() {
+                let cont = trim_spaces(&lines[idx]);
+                if cont.is_empty()
+                    || cont.starts_with("$ ")
+                    || strip_ascii_prefix_ignore_case(cont, "environment:").is_some()
+                    || strip_ascii_prefix_ignore_case(cont, "reason:").is_some()
+                    || looks_like_diff_line(cont)
+                {
+                    break;
+                }
+                reason_parts.push(cont.to_owned());
+                idx += 1;
+            }
+            continue;
+        }
+        break;
+    }
+
+    let remaining_refs: Vec<&str> = lines[idx..].iter().map(String::as_str).collect();
+    let remaining = trim_outer_blank_lines(&remaining_refs);
+    let reason = (!reason_parts.is_empty()).then(|| reason_parts.join(" "));
+    (environment, reason, remaining)
+}
+
+fn strip_ascii_prefix_ignore_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = text.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then_some(&text[prefix.len()..])
+}
+
 pub(super) fn build_bounded_code(language: Option<&str>, lines: &[String]) -> Option<PermissionPromptCode> {
     if lines.is_empty() {
         return None;

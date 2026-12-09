@@ -531,6 +531,7 @@ fn sample_parsed_permission_prompt() -> PermissionPrompt {
         kind: PermissionPromptKind::Command,
         title: "Do you want to proceed?".to_owned(),
         target: Some("Bash command".to_owned()),
+        environment: None,
         description: None,
         fields: Vec::new(),
         code: None,

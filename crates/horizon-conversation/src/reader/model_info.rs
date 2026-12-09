@@ -541,32 +541,64 @@ fn parse_parenthesized_effort_model(text: &str) -> Option<ModelInfo> {
 }
 
 fn parse_codex_status_line(line: &str) -> Option<ModelInfo> {
-    // Recorded form (`c20-codex-layout.txt`):
-    // `  GPT-6.2-Astra max ultrafast · Context 93% left · /home/demo/codex ·`
+    // Recorded forms:
+    // - `c20-codex-layout.txt`:
+    //   `  GPT-6.2-Astra max ultrafast · Context 93% left · /home/demo/codex ·`
+    // - `codex-start-screen.txt` / `codex-tool-rows.txt` / `codex-model-confirmed.txt`:
+    //   `  GPT-6.2-Sol default · /home/demo/tide-pool`
+    //   `  GPT-6-Luna medium · /home/demo/tide-pool · Reply with markdown...`
     let t = trim_spaces(line);
-    if !t.contains(" · ") || !t.to_lowercase().contains("context") {
+    if starts_with_prompt_or_reply_marker(t) || t.starts_with('✔') || !t.contains(" · ") {
         return None;
     }
-    let first = trim_spaces(t.split('·').next()?);
+    let mut segments = t.split(" · ").map(trim_spaces);
+    let first = segments.next()?;
+    let second = segments.next()?;
+    let second_lower = second.to_lowercase();
+    let has_context = second_lower.contains("context");
+    let has_path = second.starts_with('/') || second.starts_with("~/");
+    if !has_context && !has_path {
+        return None;
+    }
+
     let first_lower = first.to_lowercase();
     if first.is_empty()
         || first.starts_with('?')
+        || first.starts_with('←')
+        || first.starts_with('⚠')
         || first_lower.contains("shortcuts")
+        || first_lower.contains("for agents")
+        || first_lower.contains("warnings")
         || first_lower.contains('%')
         || first_lower.starts_with("weekly ")
         || first_lower.starts_with("daily ")
     {
         return None;
     }
-    let mut words = first.split_whitespace();
-    let model_tok = words.next()?;
-    if !model_tok.chars().any(char::is_alphabetic) {
+    let words: Vec<&str> = first.split_whitespace().collect();
+    if words.is_empty() || words.len() > 4 {
         return None;
     }
-    let effort = words
-        .find(|w| is_effort_word(&w.to_lowercase()))
-        .map(|w| sanitize_bounded(w, MAX_EFFORT_BYTES));
-    let model = sanitize_bounded(model_tok, MAX_MODEL_NAME_BYTES);
+    if !words[0].chars().any(char::is_alphabetic) {
+        return None;
+    }
+
+    let is_codex_qualifier = |w: &str| {
+        let lower = w.to_ascii_lowercase();
+        is_effort_word(&lower) || matches!(lower.as_str(), "default" | "ultrafast" | "fast")
+    };
+    let first_qualifier_idx = words.iter().skip(1).position(|w| is_codex_qualifier(w)).map(|i| i + 1);
+    if !has_context && first_qualifier_idx.is_none() {
+        return None;
+    }
+
+    let model_end = first_qualifier_idx.unwrap_or(1);
+    let model_raw = words[..model_end].join(" ");
+    let effort = words[model_end..]
+        .iter()
+        .find(|w| is_effort_word(&w.to_ascii_lowercase()))
+        .map(|w| sanitize_bounded(&w.to_ascii_lowercase(), MAX_EFFORT_BYTES));
+    let model = sanitize_bounded(&model_raw, MAX_MODEL_NAME_BYTES);
     (!model.is_empty()).then_some(ModelInfo { model, effort })
 }
 

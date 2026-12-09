@@ -555,6 +555,55 @@ const ALL_FIXTURES: &[FixtureCase] = &[
     },
     FixtureCase {
         dir: FixtureDir::Terminal,
+        file: "codex-start-screen.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("GPT-6.2-Sol", None)), // Footer: `GPT-6.2-Sol default · /home/demo/tide-pool`.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-tool-rows.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("GPT-6.2-Sol", None)), // Footer: `GPT-6.2-Sol default · /home/demo/tide-pool · ...`.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-perm-command-open.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("gpt-6-luna", Some("medium"))), // Confirmation: `• Model changed to gpt-6-luna medium`.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-model-picker-open.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: None, // /model picker replaced footer; no confirmation yet.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-effort-picker-open.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: None, // Effort picker replaced footer; no confirmation yet.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-model-confirmed.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("GPT-6-Luna", Some("medium"))), // Footer: `GPT-6-Luna medium · /home/demo/tide-pool · ...`.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
+        file: "codex-streaming-busy.txt",
+        kind: AgentKind::Codex,
+        origin: FixtureOrigin::RealRecording,
+        expected: Some(("GPT-6-Luna", Some("medium"))), // Footer: `GPT-6-Luna medium · /home/demo/tide-pool · ...`.
+    },
+    FixtureCase {
+        dir: FixtureDir::Terminal,
         file: "c23-codex-inline.txt",
         kind: AgentKind::Codex,
         origin: FixtureOrigin::RealRecording,
@@ -1150,4 +1199,40 @@ fn claude_banner_notice_before_clear_keeps_model_beyond_max_parsed_lines() {
         }),
         "styled banner notices before /clear past MAX_PARSED_LINES must read styling from the windowed slice"
     );
+}
+
+#[test]
+fn codex_live_footer_reads_fresh_model_and_rejects_prose_negatives() {
+    let fresh = load_fixture(FixtureDir::Terminal, "codex-start-screen.txt");
+    assert_eq!(
+        extract_model_info(AgentKind::Codex, &fresh),
+        Some(ModelInfo {
+            model: "GPT-6.2-Sol".to_owned(),
+            effort: None,
+        })
+    );
+
+    let confirmed = load_fixture(FixtureDir::Terminal, "codex-model-confirmed.txt");
+    assert_eq!(
+        extract_model_info(AgentKind::Codex, &confirmed),
+        Some(ModelInfo {
+            model: "GPT-6-Luna".to_owned(),
+            effort: Some("medium".to_owned()),
+        })
+    );
+
+    let unconfirmed = append_lines(confirmed, &["› /model"]);
+    assert_eq!(extract_model_info(AgentKind::Codex, &unconfirmed), None);
+
+    // Negative cases: prose lines containing `· /path` must not spoof a Codex model footer.
+    let prose_only = TerminalLines {
+        base_line: 0,
+        lines: vec![
+            TerminalLine::from_raw("› Show workspace info."),
+            TerminalLine::from_raw("• Note default · /home/demo/tide-pool"),
+            TerminalLine::from_raw("  See docs · /home/demo/tide-pool"),
+            TerminalLine::from_raw("  ← for agents · ? for shortcuts"),
+        ],
+    };
+    assert_eq!(extract_model_info(AgentKind::Codex, &prose_only), None);
 }

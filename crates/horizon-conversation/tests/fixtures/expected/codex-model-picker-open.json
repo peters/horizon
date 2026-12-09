@@ -1,0 +1,344 @@
+{
+  "blocks": [
+    {
+      "id": 8,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Reply with markdown only (no tools): a sentence with "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "bold"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 2,
+                  "text": "italics"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "inline_code"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", and "
+                },
+                {
+                  "linkURI": "ht^[[?1;2;4c^[[3;1Rtps://example.com/tides",
+                  "style": 4,
+                  "text": "https://example.com/tides"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "; a 2-item bullet list; a 2-item numbered list; a 2-column markdown table of 2 tide-pool animals; and a fenced python code block with a 4-line function."
+                }
+              ]
+            }
+          ],
+          "text": "Reply with markdown only (no tools): a sentence with bold, italics, inline_code, and https://example.com/tides; a 2-item bullet list; a 2-item numbered list; a 2-column markdown table of 2 tide-pool animals; and a fenced python code block with a 4-line function."
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "The "
+                },
+                {
+                  "linkURI": null,
+                  "style": 1,
+                  "text": "tide pool"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " is "
+                },
+                {
+                  "linkURI": null,
+                  "style": 2,
+                  "text": "shallow"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " at low tide, and "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "water_depth"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " tracks its depth ("
+                },
+                {
+                  "linkURI": "https://example.com/tides",
+                  "style": 4,
+                  "text": "tide guide"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " ("
+                },
+                {
+                  "linkURI": "https://example.com/tides",
+                  "style": 4,
+                  "text": "https://example.com/tides"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "))."
+                }
+              ]
+            }
+          ],
+          "text": "The tide pool is shallow at low tide, and water_depth tracks its depth (tide guide (https://example.com/tides))."
+        },
+        {
+          "rows": [
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Look for barnacles on exposed rocks."
+                }
+              ]
+            },
+            {
+              "marker": "•",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Watch for hermit crabs under ledges."
+                }
+              ]
+            }
+          ],
+          "text": "• Look for barnacles on exposed rocks.\n• Watch for hermit crabs under ledges."
+        },
+        {
+          "rows": [
+            {
+              "marker": "1.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Check when the tide will be lowest."
+                }
+              ]
+            },
+            {
+              "marker": "2.",
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Observe animals from a stable spot."
+                }
+              ]
+            }
+          ],
+          "text": "1. Check when the tide will be lowest.\n2. Observe animals from a stable spot."
+        },
+        {
+          "rows": null,
+          "text": "| Animal | Where to look |\n|---|\n| Sea anemone | Rocky crevices |\n|---|\n| Hermit crab | Shallow pools |"
+        },
+        {
+          "rows": null,
+          "text": "⁣def count_animals(sightings):\n⁣    \"\"\"Return the total number of animals observed.\"\"\"\n⁣    total = sum(sightings.values())\n⁣    return total"
+        }
+      ]
+    },
+    {
+      "id": 35,
+      "kind": "person",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Read README.md and run ls -la in this directory, then summarize in one sentence."
+                }
+              ]
+            }
+          ],
+          "text": "Read README.md and run ls -la in this directory, then summarize in one sentence."
+        }
+      ]
+    },
+    {
+      "id": 38,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "I’ll read the README and list the directory, then summarize both in one sentence."
+                }
+              ]
+            }
+          ],
+          "text": "I’ll read the README and list the directory, then summarize both in one sentence."
+        }
+      ]
+    },
+    {
+      "argument": "",
+      "id": 40,
+      "kind": "tool",
+      "name": "Explored",
+      "preview": ""
+    },
+    {
+      "id": 41,
+      "kind": "result",
+      "plainLines": [
+        "Read README.md (exit 1)",
+        "List ls -la (exit 1)"
+      ],
+      "rawLines": [
+        "\u001b[2m\u001b[0m\u001b[38;2;99;168;248mRead\u001b[39m README.md\u001b[38;5;1m (exit 1)\u001b[39m",
+        "\u001b[38;2;99;168;248mList\u001b[39m ls -la\u001b[38;5;1m (exit 1)\u001b[39m"
+      ]
+    },
+    {
+      "argument": "ls -la && cat README.md",
+      "id": 44,
+      "kind": "tool",
+      "name": "Ran",
+      "preview": "ls -la && cat README.md"
+    },
+    {
+      "id": 45,
+      "kind": "result",
+      "plainLines": [
+        "total 12",
+        "drwxr-xr-x 3 demo demo  89 Dec  9 00:58 .",
+        "drwxr-xr-x 3 demo demo  23 Dec  9 00:58 ..",
+        "+12 lines (^t to view transcript)"
+      ],
+      "rawLines": [
+        "\u001b[2mtotal 12\u001b[0m",
+        "\u001b[2mdrwxr-xr-x 3 demo demo  89 Dec  9 00:58 .\u001b[0m",
+        "\u001b[2mdrwxr-xr-x 3 demo demo  23 Dec  9 00:58 ..\u001b[0m",
+        "\u001b[2m+12 lines (^t to view transcript)\u001b[0m"
+      ]
+    },
+    {
+      "id": 50,
+      "isMonospace": false,
+      "kind": "agent",
+      "paragraphs": [
+        {
+          "rows": [
+            {
+              "marker": null,
+              "runs": [
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "Tide Pool is a small synthetic fixture for verifying Horizon’s conversation view, with a "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "README.md"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": " describing three intertidal zones alongside "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "notes.txt"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "sample.png"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": ", and "
+                },
+                {
+                  "linkURI": null,
+                  "style": 4,
+                  "text": "src/"
+                },
+                {
+                  "linkURI": null,
+                  "style": 0,
+                  "text": "."
+                }
+              ]
+            }
+          ],
+          "text": "Tide Pool is a small synthetic fixture for verifying Horizon’s conversation view, with a README.md describing three intertidal zones alongside notes.txt, sample.png, and src/."
+        }
+      ]
+    }
+  ],
+  "hasConversationForm": true,
+  "status": null
+}

@@ -16,7 +16,7 @@ use crate::reader::layout::{AnswerLine, LayoutColors, collapsed_tool, mark_layou
 use crate::reader::permission::{
     extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus,
 };
-use crate::reader::raw::RawDocument;
+use crate::reader::raw::{RawDocument, RawStatus};
 
 const LINE_RESULT_CONTINUATION_PREFIX: PrefixKind<'static> = PrefixKind::Padding { max_spaces: 4 };
 
@@ -60,6 +60,10 @@ pub(crate) fn read(kind: AgentKind, input: &TerminalLines) -> RawDocument {
         return RawDocument::no_conversation_form();
     }
 
+    let codex_tail_busy = kind == AgentKind::Codex
+        && trailing_permission.is_none()
+        && has_codex_interrupt_footer(&plain_slice[body_end..]);
+
     if kind == AgentKind::Agy {
         strip_agy_dismiss_tips(&mut plain_slice, body_end);
     }
@@ -70,6 +74,12 @@ pub(crate) fn read(kind: AgentKind, input: &TerminalLines) -> RawDocument {
     let mut doc = mark_layout(plain_slice, terminal_slice, body_end, |lines, colors, on_answer| {
         parse_line_format(terminal_slice, lines, body_end, window_base, kind, colors, on_answer)
     });
+    if codex_tail_busy && doc.has_conversation_form && doc.status.is_none() {
+        doc.status = Some(RawStatus {
+            symbol: "•".to_owned(),
+            text: "Working…".to_owned(),
+        });
+    }
     if let Some((_, prompt)) = trailing_permission {
         let recognized = prompt.kind != PermissionPromptKind::Unknown;
         if recognized || doc.has_conversation_form {
@@ -183,7 +193,7 @@ impl<'a, 'b> LineFormatState<'a, 'b> {
             self.builder.start_prose(true, &body, terminal_line, false, line_no);
             return;
         }
-        if let Some(bullet) = parse_line_bullet(plain, plain_slice, idx, body_end, self.kind) {
+        if let Some(bullet) = parse_line_bullet(plain, terminal_line, plain_slice, idx, body_end, self.kind) {
             self.tool_has_rail = bullet.has_rail;
             if let Some(name) = bullet.tool_name {
                 self.builder.start_tool(name, bullet.text, bullet.closed, line_no);
@@ -315,7 +325,15 @@ fn parse_line_format(
             kind,
         )
         .is_some()
-            || parse_line_bullet(&plain_slice[idx], plain_slice, idx, body_end, kind).is_some()
+            || parse_line_bullet(
+                &plain_slice[idx],
+                &terminal_slice[idx],
+                plain_slice,
+                idx,
+                body_end,
+                kind,
+            )
+            .is_some()
             || (kind == AgentKind::Codex && parse_agent_status(&plain_slice[idx]).is_some())
     });
     if !has_marker {
@@ -330,7 +348,10 @@ fn parse_line_format(
                 || p.starts_with("● ")
                 || parse_agent_status(p).is_some()
         }
-        AgentKind::Agy => is_agy_person_start(p) || parse_line_bullet(p, &[], 0, 0, AgentKind::Agy).is_some(),
+        AgentKind::Agy => {
+            is_agy_person_start(p)
+                || parse_line_bullet(p, &TerminalLine::from_raw(""), &[], 0, 0, AgentKind::Agy).is_some()
+        }
         _ => {
             let lead = strip_left(p, MAX_RAIL_INDENT);
             lead.starts_with("❯ ") || parse_grok_tool(p).is_some() || p.starts_with("> ")
@@ -494,6 +515,7 @@ fn parse_line_person(
 
 fn parse_line_bullet(
     plain: &str,
+    terminal_line: &TerminalLine,
     plain_slice: &[String],
     idx: usize,
     body_end: usize,
@@ -546,16 +568,18 @@ fn parse_line_bullet(
                 has_rail: false,
             });
         }
-        if let Some((verb, arg)) = split_verb_arg(rest, AGENT_TOOL_VERBS, false)
-            && let Some(next) = ((idx + 1)..body_end.min(idx + 3)).find(|&j| !plain_slice[j].is_empty())
-            && parse_result_hook(&plain_slice[next]).is_some()
-        {
-            return Some(LineBullet {
-                tool_name: Some(verb),
-                text: arg,
-                closed: true,
-                has_rail: false,
-            });
+        if let Some((verb, arg)) = split_verb_arg(rest, AGENT_TOOL_VERBS, false) {
+            let has_result_hook = ((idx + 1)..body_end.min(idx + 3))
+                .find(|&j| !plain_slice[j].is_empty())
+                .is_some_and(|next| parse_result_hook(&plain_slice[next]).is_some());
+            if has_result_hook || codex_bullet_verb_is_bold(terminal_line, &verb, arg.is_empty()) {
+                return Some(LineBullet {
+                    tool_name: Some(verb),
+                    text: arg,
+                    closed: true,
+                    has_rail: false,
+                });
+            }
         }
         return Some(LineBullet {
             tool_name: None,
@@ -621,4 +645,70 @@ fn is_agy_person_start(plain: &str) -> bool {
 
 const fn is_person_active(active: Option<&ActiveBlock>) -> bool {
     matches!(active, Some(ActiveBlock::Prose { is_person: true, .. }))
+}
+
+fn has_codex_interrupt_footer(tail: &[String]) -> bool {
+    tail.iter().any(|line| {
+        let trimmed = trim_spaces(line);
+        if trimmed.is_empty()
+            || ["• ", "● ", "› ", "❯ ", "└", "⎿"]
+                .iter()
+                .any(|prefix| trimmed.starts_with(prefix))
+        {
+            return false;
+        }
+        let lower = trimmed.to_lowercase();
+        lower.contains("esc to interrupt") && !lower.contains("? for shortcuts")
+    })
+}
+
+/// Return `true` when a Codex bullet line styles its tool verb token in bold
+/// while keeping any trailing argument non-bold (the recorded form of
+/// `• Explored`, `• Ran ...`, `• Running ...`, `• Edited ...`).
+///
+/// Ordinary prose starting with a verb word (for example `• Created scratch.txt...`)
+/// is unbolded, and an all-bold prose sentence has bold text after the verb, so
+/// neither is misclassified as a tool call.
+fn codex_bullet_verb_is_bold(line: &TerminalLine, verb: &str, arg_empty: bool) -> bool {
+    if !line.has_ansi() || verb.is_empty() {
+        return false;
+    }
+    let after_bullet = line.text.strip_prefix("• ").or_else(|| line.text.strip_prefix("● "));
+    let Some(rest) = after_bullet else {
+        return false;
+    };
+    let rest_offset = line.text.len() - rest.len();
+    let trimmed_rest = rest.trim_start_matches(' ');
+    let verb_start = rest_offset + (rest.len() - trimmed_rest.len());
+    let verb_end = verb_start + verb.len();
+    if line.text.get(verb_start..verb_end) != Some(verb) {
+        return false;
+    }
+
+    let mut verb_covered_bold = false;
+    let mut has_non_space_after_verb = false;
+    let mut after_verb_all_bold = true;
+    for run in &line.runs {
+        if run.end > verb_start && run.start < verb_end {
+            if !run.attributes.contains(CellAttributes::BOLD) {
+                return false;
+            }
+            verb_covered_bold = true;
+        }
+        if run.end > verb_end {
+            let slice_start = run.start.max(verb_end);
+            if let Some(slice) = line.text.get(slice_start..run.end)
+                && slice.chars().any(|ch| !ch.is_whitespace() && !is_zero_width(ch))
+            {
+                has_non_space_after_verb = true;
+                if !run.attributes.contains(CellAttributes::BOLD) {
+                    after_verb_all_bold = false;
+                }
+            }
+        }
+    }
+    if !verb_covered_bold {
+        return false;
+    }
+    arg_empty || !has_non_space_after_verb || !after_verb_all_bold
 }

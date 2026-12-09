@@ -1609,6 +1609,7 @@ fn conversation_wire_refuses_document_with_active_permission_prompt() {
         kind: PermissionPromptKind::Command,
         title: "Do you want to proceed?".into(),
         target: Some("Bash command".into()),
+        environment: None,
         description: None,
         fields: Vec::new(),
         code: None,

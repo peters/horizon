@@ -91,6 +91,7 @@ fn is_not_code_head(ch: char) -> bool {
             | '-'
             | '*'
             | '⎿'
+            | '└'
             | '│'
             | '┃'
             | '▎'
@@ -131,6 +132,7 @@ fn mark_code(
         .unwrap_or(0);
 
     let mut run: Vec<CodeRunItem> = Vec::new();
+    let mut after_codex_hook_indent: Option<usize> = None;
     let close_run = |run: &mut Vec<CodeRunItem>, out: &mut [String], in_code: &mut HashSet<usize>| {
         let should_mark = run.len() >= 2 || run.iter().any(|item| item.color_count >= 2 && item.prose_words < 3);
         if should_mark {
@@ -157,10 +159,25 @@ fn mark_code(
     for i in 0..end {
         let line = &out[i];
         let body = line.trim_start_matches(' ');
+        let line_indent = line.len() - body.len();
         let Some(head) = body.chars().next() else {
+            after_codex_hook_indent = None;
             close_run(&mut run, &mut out, &mut in_code);
             continue;
         };
+
+        if head == '└' && line_indent > 0 && line_indent <= 4 {
+            after_codex_hook_indent = Some(line_indent);
+            close_run(&mut run, &mut out, &mut in_code);
+            continue;
+        }
+        if let Some(hook_indent) = after_codex_hook_indent {
+            if line_indent > hook_indent {
+                close_run(&mut run, &mut out, &mut in_code);
+                continue;
+            }
+            after_codex_hook_indent = None;
+        }
 
         if body.len() == line.len()
             || skip.contains(&i)

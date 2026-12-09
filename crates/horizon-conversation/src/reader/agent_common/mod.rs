@@ -376,7 +376,15 @@ pub(crate) fn parse_agent_status(plain: &str) -> Option<RawStatus> {
             .iter()
             .any(|prefix| t.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix)));
     let prefix_window = &t.as_bytes()[..t.len().min(256)];
-    if (is_spinner_or_bullet || is_status_word) && contains_ascii_icase(prefix_window, b"esc to interrupt") {
+    let bullet_is_parenthesized_status = !matches!(first, '•' | '●')
+        || prefix_window
+            .iter()
+            .position(|&b| b == b'(')
+            .is_some_and(|p| contains_ascii_icase(&prefix_window[p..], b"esc to interrupt"));
+    if (is_spinner_or_bullet || is_status_word)
+        && bullet_is_parenthesized_status
+        && contains_ascii_icase(prefix_window, b"esc to interrupt")
+    {
         if is_spinner_or_bullet {
             let text = trim_spaces(&t[first.len_utf8()..]);
             if !text.is_empty() {
