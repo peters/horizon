@@ -68,7 +68,7 @@ pub fn extract_interrupt_marker(kind: AgentKind, input: &TerminalLines) -> Optio
     let window_base = input.base_line.saturating_add(slice_start as u64);
     let terminal_slice = &input.lines[slice_start..];
     let plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
-    let body_end = drop_input_box_end(&plain_slice);
+    let body_end = drop_input_box_end(&plain_slice, terminal_slice);
     if body_end == 0 {
         return None;
     }
@@ -453,5 +453,71 @@ mod tests {
             ),
         );
         assert_eq!(extract_interrupt_marker(AgentKind::Claude, &older_turn), None);
+    }
+
+    #[test]
+    fn extracts_interrupt_marker_when_input_field_holds_restored_text() {
+        use crate::reader::{AgentInputField, extract_agent_input_field};
+
+        let border = "\x1b[38;2;136;136;136m────────────────────────────────────────";
+        let footer = "\x1b[39m  \x1b[38;2;72;150;140m⏸ plan mode on\x1b[38;2;153;153;153m (shift+tab to cycle)\x1b[39m";
+
+        let tool_with_restored = TerminalLines::from_raw_lines(
+            10,
+            [
+                "\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m❯ \x1b[38;2;255;255;255mRun bash command: sleep 15\x1b[39m",
+                "",
+                "\x1b[38;2;255;107;128m\x1b[49m●\x1b[39m \x1b[1mBash\x1b[0m(sleep 15)",
+                "\x1b[38;2;153;153;153m  ⎿ \u{00A0}Interrupted · What should Claude do instead?\x1b[39m",
+                "",
+                border,
+                "\x1b[39m❯\u{00A0}Write a 50-line essay about coastal kelp forests.",
+                border,
+                footer,
+            ],
+        );
+        assert_eq!(
+            extract_agent_input_field(AgentKind::Claude, &tool_with_restored),
+            AgentInputField::NonEmpty {
+                text: "Write a 50-line essay about coastal kelp forests.".to_owned(),
+                line_count: 1,
+            }
+        );
+        assert_eq!(
+            extract_interrupt_marker(AgentKind::Claude, &tool_with_restored),
+            Some(InterruptMarker {
+                kind: InterruptMarkerKind::ToolInterrupted,
+                line_id: 13,
+            })
+        );
+
+        let stream_with_multiline_restored = TerminalLines::from_raw_lines(
+            30,
+            [
+                "\x1b[38;2;255;255;255m●\x1b[39m Tide pools shelter mussels along the shore",
+                "",
+                "\x1b[38;2;153;153;153m∷\x1b[39m \x1b[3m\x1b[38;2;153;153;153mInterrupted · What should Claude do instead?\x1b[0m",
+                "",
+                border,
+                "\x1b[39m❯\u{00A0}First restored line",
+                "  Second restored line",
+                border,
+                footer,
+            ],
+        );
+        assert_eq!(
+            extract_agent_input_field(AgentKind::Claude, &stream_with_multiline_restored),
+            AgentInputField::NonEmpty {
+                text: "First restored line\nSecond restored line".to_owned(),
+                line_count: 2,
+            }
+        );
+        assert_eq!(
+            extract_interrupt_marker(AgentKind::Claude, &stream_with_multiline_restored),
+            Some(InterruptMarker {
+                kind: InterruptMarkerKind::StreamInterrupted,
+                line_id: 32,
+            })
+        );
     }
 }

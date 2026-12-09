@@ -387,20 +387,6 @@ untrusted input.
   gives no output and never changes the work record or health marker.
   `prune_health` removes earlier `.restored` markers on the next launch, and
   `WorkStore::forget` removes them when the panel closes.
-- **A session of a headless home gets a fixed host context.** `horizon home run`
-  calls `mark_process_as_home` (`crates/horizon-core/src/host_role.rs`) before
-  the first panel starts. `agent_env_for_panel`
-  (`crates/horizon-core/src/panel/spawn.rs`) then sets `HORIZON_HOST_ROLE` to
-  `home` or `desktop` for each agent, `Shell` and `Command` panel that runs on
-  this computer, and to an empty string for every other panel, so a nested
-  launch cannot inherit the value. `HookContext::host_context`
-  (`crates/horizon-ui/src/agent_work_hook.rs`) gives the fixed ASCII
-  `HOME_SESSION_CONTEXT` for each `SessionStart` of a `Claude` or `Codex`
-  panel when the value is `home`. The text holds no input of the agent, no
-  host name and no path. The hook reads only `hook_event_name` for it, reads
-  no store and changes no work record. The variable is a hint for the agent
-  and not an access control: a program of the same user can set it, and the
-  only result is one more or one less context text in its own session.
 - **No UI-thread file I/O.** `AttentionWorker` in
   `crates/horizon-ui/src/app/attention.rs` runs `poll_watched_agent_panels` at
   most every `500` ms, runs pre-restart session checks, and runs

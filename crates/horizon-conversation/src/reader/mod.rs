@@ -5,6 +5,7 @@ pub mod boxed;
 pub mod claude;
 pub(crate) mod common;
 pub mod input;
+pub mod input_field;
 pub mod interrupt;
 pub mod layout;
 pub mod line_format;
@@ -15,6 +16,7 @@ pub mod raw;
 use crate::AgentKind;
 
 pub use input::{CellAttributes, ReaderLimits, StyleRun, TerminalCell, TerminalColor, TerminalLine, TerminalLines};
+pub use input_field::{AgentInputField, extract_agent_input_field};
 pub use interrupt::{InterruptMarker, InterruptMarkerKind, extract_interrupt_marker};
 pub use model_info::{MAX_EFFORT_BYTES, MAX_MODEL_NAME_BYTES, ModelInfo, extract_model_info};
 pub use raw::{

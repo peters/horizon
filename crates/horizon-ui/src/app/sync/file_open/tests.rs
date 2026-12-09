@@ -370,7 +370,7 @@ fn sync_file_preview_keeps_the_file_private_and_shows_a_card_for_a_file_without_
     assert!(
         large
             .picture
-            .is_some_and(|picture| (picture.file_size, picture.image.resolution()) == ([64, 16], [32, 8]))
+            .is_some_and(|picture| (picture.file_size, picture.image.size) == ([64, 16], [32, 8]))
     );
 
     let unknown = prepare(

@@ -447,9 +447,12 @@ impl Drop for CloneStepController {
 
 fn reason_text_color(state: &DestinationCheckState, action: Option<ConfirmAction>) -> Color32 {
     match state {
-        DestinationCheckState::Checking => theme::FG_DIM(),
+        DestinationCheckState::Checking | DestinationCheckState::AwaitingSuggestion => theme::FG_DIM(),
         DestinationCheckState::Checked(_) if action.is_some() => theme::FG_SOFT(),
-        DestinationCheckState::Checked(_) | DestinationCheckState::Invalid(_) => theme::PALETTE_RED(),
+        DestinationCheckState::Checked(_)
+        | DestinationCheckState::ExistingOtherRepo
+        | DestinationCheckState::Invalid(_)
+        | DestinationCheckState::Error(_) => theme::PALETTE_RED(),
     }
 }
 

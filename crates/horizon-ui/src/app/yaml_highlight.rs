@@ -100,14 +100,15 @@ fn highlight_value(job: &mut LayoutJob, offset: usize, value: &str, font_id: &Fo
 }
 
 fn push(job: &mut LayoutJob, byte_offset: usize, len: usize, color: Color32, font_id: &FontId) {
-    job.sections.push(LayoutSection::new(
-        ByteIndex(byte_offset)..ByteIndex(byte_offset + len),
-        TextFormat {
+    job.sections.push(LayoutSection {
+        leading_space: 0.0,
+        byte_range: ByteIndex(byte_offset)..ByteIndex(byte_offset + len),
+        format: TextFormat {
             font_id: font_id.clone(),
             color,
             ..Default::default()
         },
-    ));
+    });
 }
 
 /// Return the byte offset of `sub` within `full`.
