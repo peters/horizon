@@ -18,6 +18,7 @@ simulate slow and unstable links repeatably between a home and an away device.
 ## 2. Applicability
 
 - Candidate: builds that change `crates/horizon-netsim/**`,
+  `crates/horizon-core/src/sync/subscriber/simulated_link.rs`,
   `crates/horizon-core/tests/sync_netem_qualification.rs`,
   `scripts/netsim-profiles.sh`, `scripts/netsim-shape.sh`, or
   `scripts/qualify-sync-netem.sh`.
@@ -52,9 +53,9 @@ simulate slow and unstable links repeatably between a home and an away device.
    horizon-netsim profiles
    ```
 
-   Result: The table lists `clean`, `mid-haul`, `long-haul`, `satellite`,
-   `lossy-mobile`, and `blackout` with delay, loss, rate, gap, and RTO stall
-   columns.
+   Result: The table lists all nine canonical profiles (`clean`, `mid-haul`,
+   `long-haul`, `satellite`, `lossy-mobile`, `blackout`, `train`, `weak-cell`,
+   and `geo-satellite`) with delay, loss, rate, gap, and RTO stall columns.
 
 2. Print the `tc netem` arguments for `lossy-mobile` in both directions:
 
@@ -141,6 +142,17 @@ simulate slow and unstable links repeatably between a home and an away device.
 
    Result: All four integration tests pass with zero lost or duplicated
    keystrokes and full terminal convergence.
+
+3. Run the subscriber simulated-link unit tests:
+
+   ```bash
+   cargo nextest run -p horizon-core -- simulated_link
+   ```
+
+   Result: All tests pass. The tests cover custom `LinkSpec` runs, schedules of
+   1 to 16 steps with a clamped total, and reconnects at each step. They also
+   cover one shared `LinkMetrics` collector across steps and the `stop`,
+   `report`, and `reset` methods.
 
 ### 6.4 NETSIM-04: Dry-run and root kernel netem paths with automatic clear
 

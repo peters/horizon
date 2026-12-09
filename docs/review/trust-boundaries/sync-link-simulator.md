@@ -41,9 +41,18 @@ untrusted until validated.
   `ProxyConfig::with_single_connection()`. `LinkProxy` binds loopback only,
   accepts one TCP connection, closes its listening socket immediately before
   forwarding so no other local process can connect, and stops and severs the
-  socket when the session drops the proxy handle. The simulated link stays in
-  memory only (never written to disk), clamps durations to `1` minute through
-  `8` hours (default `1` hour), and reconnects directly on clear or expiry.
+  socket when the session drops the proxy handle. `SimulatedLinkRequest`
+  accepts a canonical profile, a validated custom `LinkSpec`, or a schedule of
+  `1` to `16` steps (`MAX_SCHEDULE_STEPS = 16`). Each step is at least `1`
+  second, and the total duration clamps to `1` minute through `8` hours
+  (default `1` hour). The subscriber keeps state in memory only (never on disk)
+  and reconnects on set, step change, clear, stop, or expiry. One bounded
+  `Arc<LinkMetrics>` collector stays shared across reconnects and schedule
+  steps; a replacement starts a fresh collector. `simulated_link` reads status
+  with no histogram scan. `simulated_link_report` and
+  `reset_simulated_link_measurements` snapshot and reset the active collector.
+  `stop_simulated_link` stops the run, clears `blackout_in_progress`, and
+  returns the final snapshot.
 - **MCP requests validate profile and duration bounds before host dispatch.**
   `sync_simulated_link` (`crates/horizon-core/src/browser/manifest/sync_sim.rs`,
   `crates/horizon-ui/src/mcp/sync_sim_dispatch.rs`,
