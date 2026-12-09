@@ -10,18 +10,21 @@
 use crate::model::{
     AgentKind, Block, BlockBody, ConversationDocument, ConversationDocumentBuilder, DocumentLimits, Node,
 };
-use crate::reader::{ReaderLimits, TerminalColor, TerminalLine, TerminalLines};
+use crate::reader::{ReaderLimits, ReaderStability, TerminalColor, TerminalLine, TerminalLines};
 
-use super::build;
-
-/// Minimum number of unchanged lines kept before the first modified line so
-/// trailing chrome, permission prompts, questions, and scrollback redraw
-/// cleanup never interact across the splice boundary.
-const SAFE_TAIL_LINES: u64 = 16;
+use super::build_with_stability;
 
 /// Maximum number of lines re-parsed at the top when the trailing parse window
 /// slides forward; larger head shifts fall back to a full build.
 const MAX_INCREMENTAL_HEAD_LINES: usize = 256;
+
+struct ResolvedHead {
+    blocks: Vec<Block>,
+    embeds: Vec<usize>,
+    stability: Option<ReaderStability>,
+    head_end_abs: u64,
+    middle_start_idx: usize,
+}
 
 /// Stateful per-panel incremental builder for [`ConversationDocument`].
 ///
@@ -33,6 +36,7 @@ pub struct IncrementalDocumentBuilder {
     prev_base_line: u64,
     prev_line_hashes: Vec<u64>,
     prev_doc: Option<ConversationDocument>,
+    prev_stability: Option<ReaderStability>,
     prev_block_embeds: Vec<usize>,
     last_was_incremental: bool,
 }
@@ -46,6 +50,7 @@ impl IncrementalDocumentBuilder {
             prev_base_line: 0,
             prev_line_hashes: Vec::new(),
             prev_doc: None,
+            prev_stability: None,
             prev_block_embeds: Vec::new(),
             last_was_incremental: false,
         }
@@ -72,18 +77,20 @@ impl IncrementalDocumentBuilder {
         let slice = &input.lines[slice_start..];
         let new_hashes: Vec<u64> = slice.iter().map(hash_terminal_line).collect();
 
-        if let Some((doc, embeds)) = self.try_incremental(window_base, slice, &new_hashes) {
+        if let Some((doc, stability, embeds)) = self.try_incremental(window_base, slice, &new_hashes) {
             self.prev_base_line = window_base;
             self.prev_line_hashes = new_hashes;
             self.prev_doc = Some(doc);
+            self.prev_stability = Some(stability);
             self.prev_block_embeds = embeds;
             self.last_was_incremental = true;
         } else {
-            let doc = build(self.kind, input, self.prev_doc.as_ref());
+            let (doc, stability) = build_with_stability(self.kind, input, self.prev_doc.as_ref());
             let embeds = doc.blocks.iter().map(count_block_embeds).collect();
             self.prev_base_line = window_base;
             self.prev_line_hashes = new_hashes;
             self.prev_doc = Some(doc);
+            self.prev_stability = Some(stability);
             self.prev_block_embeds = embeds;
             self.last_was_incremental = false;
         }
@@ -97,8 +104,9 @@ impl IncrementalDocumentBuilder {
         window_base: u64,
         slice: &[TerminalLine],
         new_hashes: &[u64],
-    ) -> Option<(ConversationDocument, Vec<usize>)> {
+    ) -> Option<(ConversationDocument, ReaderStability, Vec<usize>)> {
         let prev_doc = self.prev_doc.as_ref()?;
+        let prev_stability = self.prev_stability.as_ref()?;
         if !prev_doc.has_conversation_form
             || prev_doc.blocks.len() < 4
             || prev_doc.blocks.len() >= DocumentLimits::MAX_BLOCKS
@@ -114,20 +122,21 @@ impl IncrementalDocumentBuilder {
         }
 
         if window_base == self.prev_base_line && new_hashes == self.prev_line_hashes.as_slice() {
-            return Some((prev_doc.clone(), self.prev_block_embeds.clone()));
+            return Some((prev_doc.clone(), prev_stability.clone(), self.prev_block_embeds.clone()));
         }
 
+        let stable_before = prev_stability.stable_before_line()?;
         let first_changed_rel =
             find_first_changed_rel(window_base, self.prev_base_line, &self.prev_line_hashes, new_hashes);
-        let tail_cutoff = window_base
-            .saturating_add(first_changed_rel as u64)
-            .saturating_sub(SAFE_TAIL_LINES);
+        let first_changed_abs = window_base.saturating_add(first_changed_rel as u64);
+        let tail_cutoff = stable_before.min(first_changed_abs);
 
         let tail_blk_idx = prev_doc.blocks.iter().enumerate().rev().find_map(|(idx, block)| {
             (idx > 0
                 && matches!(block.body, BlockBody::Person(_))
                 && block.id.line() >= window_base
-                && block.id.line() <= tail_cutoff)
+                && block.id.line() <= tail_cutoff
+                && block.id.line() < first_changed_abs)
                 .then_some(idx)
         })?;
         let tail_abs_line = prev_doc.blocks[tail_blk_idx].id.line();
@@ -136,9 +145,9 @@ impl IncrementalDocumentBuilder {
             return None;
         }
 
-        let (head_blocks, head_embeds, middle_start_idx) =
-            self.resolve_incremental_head(prev_doc, window_base, slice, tail_blk_idx, tail_rel)?;
-        if middle_start_idx >= tail_blk_idx {
+        let resolved_head =
+            self.resolve_incremental_head(prev_doc, prev_stability, window_base, slice, tail_blk_idx, tail_rel)?;
+        if resolved_head.middle_start_idx >= tail_blk_idx {
             return None;
         }
 
@@ -146,34 +155,50 @@ impl IncrementalDocumentBuilder {
             base_line: tail_abs_line,
             lines: slice[tail_rel..].to_vec(),
         };
-        let tail_doc = build(self.kind, &tail_input, None);
+        let (tail_doc, tail_stability) = build_with_stability(self.kind, &tail_input, None);
         if !tail_doc.has_conversation_form
             || !tail_doc.agent_sent_files.is_empty()
+            || !matches!(tail_doc.blocks.first().map(|b| &b.body), Some(BlockBody::Person(_)))
             || tail_doc.blocks.first().map(|b| b.id.line()) != Some(tail_abs_line)
+            || !prev_stability.can_splice_tail(tail_abs_line, window_base, self.prev_base_line, &tail_stability)
         {
             return None;
         }
 
-        self.assemble_spliced_document(
+        let (doc, embeds) = self.assemble_spliced_document(
             prev_doc,
-            head_blocks,
-            head_embeds,
-            middle_start_idx,
+            resolved_head.blocks,
+            resolved_head.embeds,
+            resolved_head.middle_start_idx,
             tail_blk_idx,
             tail_doc,
-        )
+        )?;
+        let merged_stability = prev_stability.merge_after_splice(
+            resolved_head.stability.as_ref(),
+            resolved_head.head_end_abs,
+            tail_abs_line,
+            &tail_stability,
+        );
+        Some((doc, merged_stability, embeds))
     }
 
     fn resolve_incremental_head(
         &self,
         prev_doc: &ConversationDocument,
+        prev_stability: &ReaderStability,
         window_base: u64,
         slice: &[TerminalLine],
         tail_blk_idx: usize,
         tail_rel: usize,
-    ) -> Option<(Vec<Block>, Vec<usize>, usize)> {
+    ) -> Option<ResolvedHead> {
         if window_base == self.prev_base_line {
-            return Some((Vec::new(), Vec::new(), 0));
+            return Some(ResolvedHead {
+                blocks: Vec::new(),
+                embeds: Vec::new(),
+                stability: None,
+                head_end_abs: window_base,
+                middle_start_idx: 0,
+            });
         }
         let first_sync_idx = prev_doc.blocks[..tail_blk_idx]
             .iter()
@@ -187,20 +212,36 @@ impl IncrementalDocumentBuilder {
             return None;
         }
         if head_rel == 0 {
-            return Some((Vec::new(), Vec::new(), first_sync_idx));
+            return Some(ResolvedHead {
+                blocks: Vec::new(),
+                embeds: Vec::new(),
+                stability: None,
+                head_end_abs,
+                middle_start_idx: first_sync_idx,
+            });
         }
         let head_end_excl = head_rel.saturating_add(1).min(slice.len());
         let head_input = TerminalLines {
             base_line: window_base,
             lines: slice[..head_end_excl].to_vec(),
         };
-        let mut head_doc = build(self.kind, &head_input, None);
-        if !head_doc.agent_sent_files.is_empty() || head_doc.blocks.last().map(|b| b.id.line()) != Some(head_end_abs) {
+        let (mut head_doc, head_stability) = build_with_stability(self.kind, &head_input, None);
+        if !head_doc.agent_sent_files.is_empty()
+            || !matches!(head_doc.blocks.last().map(|b| &b.body), Some(BlockBody::Person(_)))
+            || head_doc.blocks.last().map(|b| b.id.line()) != Some(head_end_abs)
+            || !prev_stability.can_splice_head(head_end_abs, &head_stability)
+        {
             return None;
         }
         head_doc.blocks.pop();
         let embeds: Vec<usize> = head_doc.blocks.iter().map(count_block_embeds).collect();
-        Some((head_doc.blocks, embeds, first_sync_idx))
+        Some(ResolvedHead {
+            blocks: head_doc.blocks,
+            embeds,
+            stability: Some(head_stability),
+            head_end_abs,
+            middle_start_idx: first_sync_idx,
+        })
     }
 
     fn assemble_spliced_document(
@@ -217,7 +258,7 @@ impl IncrementalDocumentBuilder {
         let tail_embeds: Vec<usize> = tail_doc.blocks.iter().map(count_block_embeds).collect();
 
         let total_blocks = head_blocks.len() + middle_blocks.len() + tail_doc.blocks.len();
-        if total_blocks > DocumentLimits::MAX_BLOCKS {
+        if total_blocks >= DocumentLimits::MAX_BLOCKS {
             return None;
         }
         let total_embeds: usize = head_embeds
@@ -226,7 +267,7 @@ impl IncrementalDocumentBuilder {
             .chain(tail_embeds.iter())
             .copied()
             .sum();
-        if total_embeds > DocumentLimits::MAX_EMBEDS_PER_DOCUMENT {
+        if total_embeds >= DocumentLimits::MAX_EMBEDS_PER_DOCUMENT {
             return None;
         }
         if let (Some(h_last), Some(m_first)) = (head_blocks.last(), middle_blocks.first())
@@ -240,9 +281,9 @@ impl IncrementalDocumentBuilder {
             return None;
         }
 
-        let unchanged = middle_start_idx == 0
-            && head_blocks.is_empty()
+        let unchanged = head_blocks.len() == middle_start_idx
             && prev_doc.blocks.len() == total_blocks
+            && prev_doc.blocks[..middle_start_idx] == head_blocks[..]
             && prev_doc.blocks[tail_blk_idx..] == tail_doc.blocks[..]
             && prev_doc.status == tail_doc.status
             && prev_doc.permission_prompt == tail_doc.permission_prompt;
@@ -358,6 +399,7 @@ fn hash_color(h: &mut u64, color: TerminalColor, prime: u64) {
 mod tests {
     use std::fmt::Write as _;
 
+    use super::super::build;
     use super::*;
 
     fn synthetic_claude_lines(turns: usize) -> Vec<TerminalLine> {

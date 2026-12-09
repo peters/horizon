@@ -296,17 +296,20 @@ fn find_box_close(lines: &[String], start: usize, end: usize) -> Option<usize> {
 
 /// Strip startup banners that reappear mid-history (for example after a full
 /// screen redraw or agent restart) so they never turn into agent prose.
-pub(crate) fn strip_embedded_banners(lines: &mut [String], body_end: usize) {
-    let mut in_fence = false;
+///
+/// Returns the line index where an unclosed code fence opened if the fence
+/// stayed open through `body_end`.
+pub(crate) fn strip_embedded_banners(lines: &mut [String], body_end: usize) -> Option<usize> {
+    let mut open_fence_start: Option<usize> = None;
     let mut idx = 0;
     while idx < body_end {
         let trimmed = trim_spaces(&lines[idx]);
         if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            in_fence = !in_fence;
+            open_fence_start = if open_fence_start.is_some() { None } else { Some(idx) };
             idx += 1;
             continue;
         }
-        if in_fence || trimmed.is_empty() || starts_with_conversation_marker(trimmed) {
+        if open_fence_start.is_some() || trimmed.is_empty() || starts_with_conversation_marker(trimmed) {
             idx += 1;
             continue;
         }
@@ -339,6 +342,7 @@ pub(crate) fn strip_embedded_banners(lines: &mut [String], body_end: usize) {
         }
         idx += 1;
     }
+    open_fence_start
 }
 
 fn starts_with_conversation_marker(trimmed: &str) -> bool {
@@ -486,7 +490,10 @@ pub(crate) fn strip_raw_prefix_matching(raw: &str, visible_prefix: &str) -> Stri
 
 /// Blank `/model`, `/effort`, and dismissed overlay command echoes along with
 /// their immediate confirmation or dismissal result lines in `plain[..end]`.
-pub(crate) fn hide_model_command_echoes(plain: &mut [String], end: usize) {
+///
+/// Returns the earliest command line index near `end` whose pairing or
+/// indented continuation could still be affected by newly appended lines.
+pub(crate) fn hide_model_command_echoes(plain: &mut [String], end: usize) -> Option<usize> {
     const ARG_COMMANDS: &[&str] = &["/model ", "/effort "];
     const BARE_OVERLAY_COMMANDS: &[&str] = &[
         "/model",
@@ -546,6 +553,7 @@ pub(crate) fn hide_model_command_echoes(plain: &mut [String], end: usize) {
         }
     };
 
+    let mut pending_tail_idx: Option<usize> = None;
     let mut row = 0;
     while row < end {
         let Some(cmd_kind) = classify_command(&plain[row]) else {
@@ -559,13 +567,20 @@ pub(crate) fn hide_model_command_echoes(plain: &mut [String], end: usize) {
             .filter(|&i| is_overlay_result_line(&plain[i]));
 
         if matches!(cmd_kind, EchoCmd::BareOverlay) && answer_row.is_none() {
+            if search_start + 2 > end {
+                pending_tail_idx = Some(pending_tail_idx.map_or(row, |cur| cur.min(row)));
+            }
             row += 1;
             continue;
         }
 
         plain[row].clear();
+        let cmd_row = row;
         row = search_start;
         let Some(answer_row) = answer_row else {
+            if search_start + 2 > end {
+                pending_tail_idx = Some(pending_tail_idx.map_or(cmd_row, |cur| cur.min(cmd_row)));
+            }
             continue;
         };
         let indent = plain[answer_row].bytes().take_while(|&b| b == b' ').count();
@@ -578,7 +593,11 @@ pub(crate) fn hide_model_command_echoes(plain: &mut [String], end: usize) {
             plain[row].clear();
             row += 1;
         }
+        if row >= end {
+            pending_tail_idx = Some(pending_tail_idx.map_or(cmd_row, |cur| cur.min(cmd_row)));
+        }
     }
+    pending_tail_idx
 }
 
 /// Callback receiving cleaned non-person prose lines during dry-run layout passes.

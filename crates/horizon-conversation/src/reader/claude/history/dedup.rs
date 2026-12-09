@@ -2,6 +2,7 @@
 
 use crate::reader::common::trim_spaces;
 use crate::reader::raw::{RawBlock, RawBlockContent};
+use crate::reader::stability::{TurnDedupKey, fnv64_str};
 
 /// One parsed Claude turn (or standalone boundary/preamble block) with its
 /// optional completion status line (`✻ <Verb> for <dur> · done <clock>`).
@@ -19,6 +20,20 @@ pub(crate) struct ClaudeTurn {
 }
 
 impl ClaudeTurn {
+    /// Extract the deduplication fingerprint for this turn.
+    #[must_use]
+    pub(crate) fn dedup_key(&self) -> Option<TurnDedupKey> {
+        let start_line = self.blocks.first()?.id;
+        let person_hash = self.person_text().map(|text| fnv64_str(&text));
+        let status_hash = self.status.as_deref().map(fnv64_str);
+        Some(TurnDedupKey {
+            start_line,
+            person_hash,
+            status_hash,
+            had_redraw_seam_before: self.had_redraw_seam_before,
+        })
+    }
+
     fn person_text(&self) -> Option<String> {
         let first = self.blocks.first()?;
         let RawBlockContent::Person { paragraphs } = &first.content else {

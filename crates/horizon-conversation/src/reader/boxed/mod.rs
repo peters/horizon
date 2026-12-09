@@ -18,6 +18,7 @@ use crate::reader::input::{
 use crate::reader::layout::{AnswerLine, LayoutColors, mark_layout};
 use crate::reader::permission::{extract_trailing_permission, strip_embedded_prompt_menus};
 use crate::reader::raw::RawDocument;
+use crate::reader::stability::ReaderStability;
 
 /// Maximum leading spaces before an `OpenCode`/Kilo Code inline tool or footer marker.
 const MAX_OPEN_CODE_MARGIN: usize = 5;
@@ -57,22 +58,24 @@ struct BoxSpan {
     rows: Vec<(usize, String, String)>,
 }
 
-/// Parse an `OpenCode`, Kilo Code, or Pi terminal snapshot into a [`RawDocument`].
+/// Parse an `OpenCode`, Kilo Code, or Pi terminal snapshot into a [`RawDocument`]
+/// together with its [`ReaderStability`] metadata.
 #[must_use]
-pub(crate) fn read(kind: AgentKind, input: &TerminalLines) -> RawDocument {
+pub(crate) fn read_with_stability(kind: AgentKind, input: &TerminalLines) -> (RawDocument, ReaderStability) {
     if input.lines.is_empty() {
-        return RawDocument::no_conversation_form();
+        return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
     let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
     let window_base = input.base_line.saturating_add(slice_start as u64);
     let borrowed_slice: &[TerminalLine] = &input.lines[slice_start..];
 
-    let cropped_storage: Option<Vec<TerminalLine>> = if matches!(kind, AgentKind::OpenCode | AgentKind::KiloCode) {
+    let sidebar_col = if matches!(kind, AgentKind::OpenCode | AgentKind::KiloCode) {
         detect_sidebar_column(borrowed_slice)
-            .map(|crop| borrowed_slice.iter().map(|line| line.crop_to_cols(crop)).collect())
     } else {
         None
     };
+    let cropped_storage: Option<Vec<TerminalLine>> =
+        sidebar_col.map(|crop| borrowed_slice.iter().map(|line| line.crop_to_cols(crop)).collect());
 
     let terminal_slice: &[TerminalLine] = cropped_storage.as_deref().unwrap_or(borrowed_slice);
     let mut plain_slice: Vec<String> = terminal_slice.iter().map(|line| trim_right(&line.text)).collect();
@@ -80,26 +83,66 @@ pub(crate) fn read(kind: AgentKind, input: &TerminalLines) -> RawDocument {
     let trailing_permission = extract_trailing_permission(kind, terminal_slice, &plain_slice);
     let body_end = drop_agent_tail(terminal_slice, &plain_slice, kind);
     if body_end == 0 {
-        return RawDocument::no_conversation_form();
+        return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
 
-    hide_model_command_echoes(&mut plain_slice, body_end);
-    strip_embedded_banners(&mut plain_slice, body_end);
-    strip_embedded_prompt_menus(&mut plain_slice, body_end);
+    let pending_model_echo = hide_model_command_echoes(&mut plain_slice, body_end);
+    let banner_open_fence = strip_embedded_banners(&mut plain_slice, body_end);
+    let unstripped_menu_start = strip_embedded_prompt_menus(&mut plain_slice, body_end);
 
-    let mut doc = mark_layout(plain_slice, terminal_slice, body_end, |lines, colors, on_answer| {
-        parse_boxed_format(terminal_slice, lines, body_end, window_base, kind, colors, on_answer)
-    });
+    let (mut body_out, layout) = mark_layout(
+        plain_slice,
+        terminal_slice,
+        body_end,
+        window_base,
+        |lines, colors, on_answer| {
+            parse_boxed_format(terminal_slice, lines, body_end, window_base, kind, colors, on_answer)
+        },
+    );
+    let perm_start = trailing_permission.as_ref().map(|(s, _)| *s);
     if let Some((_, prompt)) = trailing_permission {
         let recognized = prompt.kind != PermissionPromptKind::Unknown;
-        if recognized || doc.has_conversation_form {
+        if recognized || body_out.doc.has_conversation_form {
             if recognized {
-                doc.has_conversation_form = true;
+                body_out.doc.has_conversation_form = true;
             }
-            doc.permission_prompt = Some(prompt);
+            body_out.doc.permission_prompt = Some(prompt);
         }
     }
-    doc
+
+    // `permission_tail_start` scans up to 80 lines without stopping at markers
+    // for OpenCode/KiloCode/Pi, and `detect_sidebar_column` inspects the last 80
+    // lines of the window.
+    let mut stability = ReaderStability {
+        stable_before_line: Some(window_base.saturating_add(body_end.saturating_sub(80) as u64)),
+        layout,
+        invalidates_prefix: sidebar_col.is_some(),
+        has_open_fence: banner_open_fence.is_some() || body_out.box_open_fence.is_some() || body_out.has_open_fence,
+        sidebar_col,
+        pi_user_band_bg: body_out.pi_user_band_bg,
+        turn_keys: Vec::new(),
+        pre_dedup_turn_keys: Vec::new(),
+    };
+    for idx in [
+        pending_model_echo,
+        banner_open_fence,
+        unstripped_menu_start,
+        body_out.box_open_fence,
+        body_out.trailing_box_start,
+        perm_start,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        stability.clamp_stable_before(window_base.saturating_add(idx as u64));
+    }
+    if let Some(line) = body_out.last_active_start_line {
+        stability.clamp_stable_before(line);
+    }
+    if let Some(line) = stability.layout.unstable_from_line {
+        stability.clamp_stable_before(line);
+    }
+    (body_out.doc, stability)
 }
 
 fn detect_sidebar_column(terminal_slice: &[TerminalLine]) -> Option<usize> {
@@ -215,7 +258,7 @@ fn collect_boxes(
     body_end: usize,
     is_pi: bool,
     skip_raw: bool,
-) -> HashMap<usize, BoxSpan> {
+) -> (HashMap<usize, BoxSpan>, Option<usize>, Option<usize>) {
     let mut boxes = HashMap::new();
     let band_bgs: Vec<Option<TerminalColor>> = if is_pi {
         (0..body_end).map(|i| full_row_band_bg(&terminal_slice[i])).collect()
@@ -224,6 +267,8 @@ fn collect_boxes(
     };
 
     let mut in_fence: Option<(char, usize)> = None;
+    let mut open_fence_start: Option<usize> = None;
+    let mut trailing_box_start: Option<usize> = None;
     let mut scan = 0usize;
     while scan < body_end {
         if is_pi {
@@ -234,6 +279,9 @@ fn collect_boxes(
             let mut end = scan;
             while end + 1 < body_end && band_bgs[end + 1] == Some(bg) {
                 end += 1;
+            }
+            if end + 1 >= body_end {
+                trailing_box_start = Some(trailing_box_start.map_or(scan, |cur| cur.min(scan)));
             }
             if end > scan
                 && (scan..=end).any(|i| plain_slice[i].is_empty())
@@ -263,6 +311,9 @@ fn collect_boxes(
             while end + 1 < body_end && is_heavy_rail(&plain_slice[end + 1]) {
                 end += 1;
             }
+            if end + 1 >= body_end {
+                trailing_box_start = Some(trailing_box_start.map_or(scan, |cur| cur.min(scan)));
+            }
             let stripped: Vec<PrefixCut<'_>> = (scan..=end).map(|i| strip_heavy_border(&plain_slice[i])).collect();
             let rows = if let (Some(lo), Some(hi)) = (
                 stripped.iter().position(|cut| !trim_spaces(cut.body).is_empty()),
@@ -282,11 +333,24 @@ fn collect_boxes(
             boxes.insert(scan, BoxSpan { end, bg: None, rows });
             scan = end + 1;
         } else {
+            let fence_before = in_fence;
             update_fence(&mut in_fence, trim_spaces(&plain_slice[scan]));
+            if in_fence != fence_before {
+                open_fence_start = if in_fence.is_some() { Some(scan) } else { None };
+            }
             scan += 1;
         }
     }
-    boxes
+    (boxes, open_fence_start, trailing_box_start)
+}
+
+struct BoxedBodyOutput {
+    doc: RawDocument,
+    last_active_start_line: Option<u64>,
+    has_open_fence: bool,
+    box_open_fence: Option<usize>,
+    trailing_box_start: Option<usize>,
+    pi_user_band_bg: Option<TerminalColor>,
 }
 
 fn parse_boxed_format(
@@ -297,10 +361,11 @@ fn parse_boxed_format(
     kind: AgentKind,
     colors: &LayoutColors,
     on_answer: Option<&mut dyn FnMut(AnswerLine)>,
-) -> RawDocument {
+) -> BoxedBodyOutput {
     let is_pi = kind == AgentKind::Pi;
     let skip_raw = on_answer.is_some();
-    let boxes = collect_boxes(terminal_slice, plain_slice, body_end, is_pi, skip_raw);
+    let (boxes, box_open_fence, trailing_box_start) =
+        collect_boxes(terminal_slice, plain_slice, body_end, is_pi, skip_raw);
     let search_start = body_end.saturating_sub(MARKER_SEARCH_WINDOW);
     let has_marker = boxes.values().any(|span| span.end >= search_start)
         || (!is_pi
@@ -308,7 +373,14 @@ fn parse_boxed_format(
                 is_open_code_footer(&plain_slice[idx]) || parse_open_code_inline_tool(&plain_slice[idx]).is_some()
             }));
     if !has_marker {
-        return RawDocument::no_conversation_form();
+        return BoxedBodyOutput {
+            doc: RawDocument::no_conversation_form(),
+            last_active_start_line: None,
+            has_open_fence: false,
+            box_open_fence,
+            trailing_box_start,
+            pi_user_band_bg: None,
+        };
     }
 
     let mut builder = TranscriptBuilder::new(window_base, colors, on_answer);
@@ -383,7 +455,16 @@ fn parse_boxed_format(
         }
     }
 
-    builder.finish()
+    let has_open_fence = builder.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
+    let last_active_start_line = builder.active_start_line();
+    BoxedBodyOutput {
+        doc: builder.finish(),
+        last_active_start_line,
+        has_open_fence,
+        box_open_fence,
+        trailing_box_start,
+        pi_user_band_bg: user_band_bg,
+    }
 }
 
 fn parse_open_code_box_tool(header: &str) -> Option<(String, String)> {

@@ -17,6 +17,7 @@ use crate::reader::permission::{
     extract_trailing_permission, is_prompt_option_line_in_list, strip_embedded_prompt_menus,
 };
 use crate::reader::raw::{RawBlock, RawBlockContent, RawDocument, RawParagraph, RawQuestionState, RawStatus};
+use crate::reader::stability::{ReaderStability, TurnDedupKey};
 
 pub(crate) use blank_marker::is_known_tool_name;
 use blank_marker::{detect_blank_marker, find_blank_marker_index};
@@ -57,11 +58,12 @@ pub(crate) fn is_result_hook(plain: &str) -> bool {
     parse_result_hook(plain).is_some()
 }
 
-/// Parse a Claude Code terminal snapshot into a [`RawDocument`].
+/// Parse a Claude Code terminal snapshot into a [`RawDocument`] together with
+/// its [`ReaderStability`] metadata.
 #[must_use]
-pub(crate) fn read(input: &TerminalLines) -> RawDocument {
+pub(crate) fn read_with_stability(input: &TerminalLines) -> (RawDocument, ReaderStability) {
     if input.lines.is_empty() {
-        return RawDocument::no_conversation_form();
+        return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
     let slice_start = input.lines.len().saturating_sub(ReaderLimits::MAX_PARSED_LINES);
     let window_base = input.base_line.saturating_add(slice_start as u64);
@@ -100,7 +102,7 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
     };
 
     if body_end == 0 && trailing_question.is_none() && trailing_permission.is_none() {
-        return RawDocument::no_conversation_form();
+        return (RawDocument::no_conversation_form(), ReaderStability::default());
     }
 
     for line in plain_slice.iter_mut().take(body_end) {
@@ -111,9 +113,56 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
         }
     }
     let prepass = preprocess_claude_history(&mut plain_slice, terminal_slice, body_end);
-    let model_echo_cleared = hide_model_echoes_and_track(&mut plain_slice, body_end);
-    strip_embedded_prompt_menus(&mut plain_slice, body_end);
+    let (model_echo_cleared, pending_model_echo) = hide_model_echoes_and_track(&mut plain_slice, body_end);
+    let unstripped_menu_start = strip_embedded_prompt_menus(&mut plain_slice, body_end);
+    promote_indented_tool_calls(&mut plain_slice, body_end);
 
+    let (mut body_out, layout) = mark_layout(
+        plain_slice,
+        terminal_slice,
+        body_end,
+        window_base,
+        |lines, colors, on_answer| {
+            parse_claude_body(
+                terminal_slice,
+                lines,
+                body_end,
+                window_base,
+                &prepass,
+                &model_echo_cleared,
+                trailing_question.as_ref(),
+                colors,
+                on_answer,
+            )
+        },
+    );
+    let perm_start = trailing_permission.as_ref().map(|(start, _)| *start);
+    if let Some((_, prompt)) = trailing_permission {
+        let recognized = prompt.kind != PermissionPromptKind::Unknown;
+        if recognized || body_out.doc.has_conversation_form {
+            if recognized {
+                body_out.doc.has_conversation_form = true;
+            }
+            body_out.doc.permission_prompt = Some(prompt);
+        }
+    }
+
+    let stability = build_claude_stability(
+        window_base,
+        body_end,
+        &prepass,
+        &model_echo_cleared,
+        pending_model_echo,
+        unstripped_menu_start,
+        trailing_question.as_ref().map(|(s, _)| *s),
+        perm_start,
+        &mut body_out,
+        layout,
+    );
+    (body_out.doc, stability)
+}
+
+fn promote_indented_tool_calls(plain_slice: &mut [String], body_end: usize) {
     for i in 1..body_end.max(1) {
         if i >= body_end {
             break;
@@ -138,30 +187,59 @@ pub(crate) fn read(input: &TerminalLines) -> RawDocument {
             }
         }
     }
+}
 
-    let mut doc = mark_layout(plain_slice, terminal_slice, body_end, |lines, colors, on_answer| {
-        parse_claude_body(
-            terminal_slice,
-            lines,
-            body_end,
-            window_base,
-            &prepass,
-            &model_echo_cleared,
-            trailing_question.as_ref(),
-            colors,
-            on_answer,
-        )
-    });
-    if let Some((_, prompt)) = trailing_permission {
-        let recognized = prompt.kind != PermissionPromptKind::Unknown;
-        if recognized || doc.has_conversation_form {
-            if recognized {
-                doc.has_conversation_form = true;
-            }
-            doc.permission_prompt = Some(prompt);
-        }
+#[allow(clippy::too_many_arguments)]
+fn build_claude_stability(
+    window_base: u64,
+    body_end: usize,
+    prepass: &ClaudeHistoryPrepass,
+    model_echo_cleared: &[bool],
+    pending_model_echo: Option<usize>,
+    unstripped_menu_start: Option<usize>,
+    question_start: Option<usize>,
+    perm_start: Option<usize>,
+    body_out: &mut ClaudeBodyOutput,
+    layout: crate::reader::stability::LayoutStability,
+) -> ReaderStability {
+    let mut stability = ReaderStability {
+        stable_before_line: Some(window_base.saturating_add(body_end.saturating_sub(16) as u64)),
+        layout,
+        invalidates_prefix: prepass.clear_divider_idx.is_some()
+            || !prepass.compacted_divider_indices.is_empty()
+            || prepass.fallback_compact_divider_idx.is_some()
+            || !prepass.redrawn_banner_starts.is_empty()
+            || model_echo_cleared.iter().any(|&cleared| cleared)
+            || body_out.has_early_option_lookback,
+        has_open_fence: prepass.open_fence_start.is_some() || body_out.has_open_fence,
+        sidebar_col: None,
+        pi_user_band_bg: None,
+        turn_keys: std::mem::take(&mut body_out.post_dedup_turn_keys),
+        pre_dedup_turn_keys: std::mem::take(&mut body_out.pre_dedup_turn_keys),
+    };
+    for idx in [
+        prepass.open_fence_start,
+        prepass.trailing_banner_start,
+        prepass.fallback_compact_divider_idx,
+        prepass.pending_compact_echo_start,
+        pending_model_echo,
+        unstripped_menu_start,
+        body_out.blank_marker_idx,
+        question_start,
+        perm_start,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        stability.clamp_stable_before(window_base.saturating_add(idx as u64));
     }
-    doc
+    if let Some(line) = body_out.last_active_start_line {
+        stability.clamp_stable_before(line);
+    }
+    if let Some(line) = stability.layout.unstable_from_line {
+        stability.clamp_stable_before(line);
+    }
+    stability
 }
 
 struct ClaudeParserState {
@@ -246,22 +324,37 @@ impl ClaudeParserState {
         }
     }
 
-    fn finish_blocks(self, dedup: bool) -> Vec<RawBlock> {
+    fn finish_blocks_and_keys(self, dedup: bool) -> (Vec<RawBlock>, Vec<TurnDedupKey>, Vec<TurnDedupKey>) {
+        let pre_keys: Vec<TurnDedupKey> = if dedup {
+            self.turns.iter().filter_map(ClaudeTurn::dedup_key).collect()
+        } else {
+            Vec::new()
+        };
         let turns = if dedup {
             dedup_claude_redraw_turns(self.turns)
         } else {
             self.turns
         };
+        let post_keys: Vec<TurnDedupKey> = if dedup {
+            turns.iter().filter_map(ClaudeTurn::dedup_key).collect()
+        } else {
+            Vec::new()
+        };
         let mut blocks = Vec::with_capacity(self.block_count);
         for turn in turns {
             for block in turn.blocks {
                 if blocks.len() >= ReaderLimits::MAX_BLOCKS {
-                    return blocks;
+                    return (blocks, pre_keys, post_keys);
                 }
                 blocks.push(block);
             }
         }
-        blocks
+        (blocks, pre_keys, post_keys)
+    }
+
+    #[cfg(test)]
+    fn finish_blocks(self, dedup: bool) -> Vec<RawBlock> {
+        self.finish_blocks_and_keys(dedup).0
     }
 
     fn apply_marker(
@@ -520,6 +613,16 @@ impl ClaudeParserState {
     }
 }
 
+struct ClaudeBodyOutput {
+    doc: RawDocument,
+    pre_dedup_turn_keys: Vec<TurnDedupKey>,
+    post_dedup_turn_keys: Vec<TurnDedupKey>,
+    blank_marker_idx: Option<usize>,
+    last_active_start_line: Option<u64>,
+    has_open_fence: bool,
+    has_early_option_lookback: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn parse_claude_body(
     terminal_slice: &[TerminalLine],
@@ -531,7 +634,7 @@ fn parse_claude_body(
     trailing_question: Option<&(usize, RawQuestionState)>,
     colors: &LayoutColors,
     mut on_answer: Option<&mut dyn FnMut(AnswerLine)>,
-) -> RawDocument {
+) -> ClaudeBodyOutput {
     let search_start = body_end.saturating_sub(MARKER_SEARCH_WINDOW);
     let found_marker = prepass.clear_divider_idx.is_some()
         || !prepass.compacted_divider_indices.is_empty()
@@ -542,7 +645,15 @@ fn parse_claude_body(
             !line.is_empty() && !is_input_box_line(line) && detect_marker(line, true).is_some()
         });
     if !found_marker {
-        return RawDocument::no_conversation_form();
+        return ClaudeBodyOutput {
+            doc: RawDocument::no_conversation_form(),
+            pre_dedup_turn_keys: Vec::new(),
+            post_dedup_turn_keys: Vec::new(),
+            blank_marker_idx: None,
+            last_active_start_line: None,
+            has_open_fence: false,
+            has_early_option_lookback: false,
+        };
     }
 
     let body_start = if let Some(clear_idx) = prepass.clear_divider_idx {
@@ -553,6 +664,15 @@ fn parse_claude_body(
         first_compacted.map_or(leading, |idx| leading.min(idx))
     };
     let blank_marker_idx = find_blank_marker_index(plain_slice, body_start, body_end);
+    let has_early_option_lookback = (body_start..body_end.min(6)).any(|i| {
+        plain_slice[i]
+            .trim_start_matches(' ')
+            .strip_prefix('❯')
+            .is_some_and(|rest| {
+                let after = trim_spaces(rest);
+                after.starts_with(['▸', '▾']) || after.chars().next().is_some_and(|c| c.is_ascii_digit() && c != '1')
+            })
+    });
     let ctx = ClaudeBodyCtx {
         plain_slice,
         body_end,
@@ -580,6 +700,8 @@ fn parse_claude_body(
         state.process_body_line(idx, line_no, terminal_line, blank_marker_idx, &ctx, &mut on_answer);
     }
 
+    let has_open_fence = state.active.as_ref().is_some_and(ActiveBlock::is_in_fence);
+    let last_active_start_line = state.active.as_ref().map(|_| state.active_start_line);
     state.flush();
     if on_answer.is_none()
         && let Some((start_idx, q_state)) = trailing_question
@@ -592,8 +714,8 @@ fn parse_claude_body(
     }
 
     let latest_status = state.latest_status.clone();
-    let blocks = state.finish_blocks(on_answer.is_none());
-    if blocks.is_empty() && latest_status.is_none() {
+    let (blocks, pre_dedup_turn_keys, post_dedup_turn_keys) = state.finish_blocks_and_keys(on_answer.is_none());
+    let doc = if blocks.is_empty() && latest_status.is_none() {
         RawDocument::no_conversation_form()
     } else {
         RawDocument {
@@ -602,6 +724,15 @@ fn parse_claude_body(
             status: latest_status,
             permission_prompt: None,
         }
+    };
+    ClaudeBodyOutput {
+        doc,
+        pre_dedup_turn_keys,
+        post_dedup_turn_keys,
+        blank_marker_idx,
+        last_active_start_line,
+        has_open_fence,
+        has_early_option_lookback,
     }
 }
 
@@ -635,14 +766,15 @@ pub(crate) fn detect_marker(plain: &str, allow_result: bool) -> Option<ClaudeMar
     parse_status(plain).map(|(symbol, text)| ClaudeMarker::Status { symbol, text })
 }
 
-fn hide_model_echoes_and_track(plain_slice: &mut [String], body_end: usize) -> Vec<bool> {
+fn hide_model_echoes_and_track(plain_slice: &mut [String], body_end: usize) -> (Vec<bool>, Option<usize>) {
     let non_empty_before: Vec<bool> = plain_slice.iter().take(body_end).map(|l| !l.is_empty()).collect();
-    hide_model_command_echoes(plain_slice, body_end);
-    non_empty_before
+    let pending = hide_model_command_echoes(plain_slice, body_end);
+    let cleared = non_empty_before
         .into_iter()
         .enumerate()
         .map(|(i, was_non_empty)| was_non_empty && plain_slice[i].is_empty())
-        .collect()
+        .collect();
+    (cleared, pending)
 }
 
 fn is_input_box_line(plain: &str) -> bool {
