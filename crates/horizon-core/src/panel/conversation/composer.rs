@@ -898,7 +898,8 @@ pub fn plan_composer_action_with_context(
             | PanelAgentState::AlternateScreen => ComposerWriteOutcome::NoWrite,
         },
         ComposerAction::OpenModelPicker => plan_model_picker_write(kind, state, bracketed_paste_enabled),
-        ComposerAction::SwitchToTerminal
+        ComposerAction::SelectModel { .. }
+        | ComposerAction::SwitchToTerminal
         | ComposerAction::InsertNewline
         | ComposerAction::AttachImage(_)
         | ComposerAction::RemoveAttachment { .. }

@@ -1,5 +1,6 @@
 mod drops;
 mod key_sequences;
+mod model_picker;
 mod prompt_card;
 mod prompt_messages_and_combo;
 mod shortcuts;

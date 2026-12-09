@@ -10,6 +10,7 @@ use egui::{
 use horizon_conversation::{AgentState, ComposerAction, ComposerAttachment, Question};
 use horizon_core::CardNoticeTone;
 
+use super::model_picker_rules::ModelChipState;
 use crate::theme;
 use crate::typeface::{Weight, format as typeface_format};
 
@@ -518,6 +519,7 @@ pub(super) struct ActionRowProps<'a> {
     pub(super) enabled: bool,
     pub(super) slash_enabled: bool,
     pub(super) model_label: Option<&'a str>,
+    pub(super) model_chip: Option<&'a ModelChipState>,
     pub(super) model_supported: bool,
     pub(super) model_enabled: bool,
     pub(super) hint: Option<&'a str>,
@@ -576,13 +578,20 @@ pub(super) fn show_action_row(
             *insert_slash = true;
         }
 
-        let chip_label = match props.model_label.filter(|label| !label.is_empty()) {
-            Some(label) => Some(label),
-            None if props.model_supported => Some("Model"),
-            None => None,
-        };
-        if let Some(model) = chip_label {
-            let (clicked, rect) = paint_model_chip(ui, model, props.model_supported, props.model_enabled);
+        let fallback_chip = props
+            .model_label
+            .filter(|label| !label.is_empty())
+            .map(parse_fallback_chip);
+        let chip_display = props.model_chip.or(fallback_chip.as_ref());
+        let show_neutral_chip = chip_display.is_none() && props.model_supported;
+        if let Some(chip) = chip_display {
+            let (clicked, rect) = paint_model_chip(ui, Some(chip), props.model_supported, props.model_enabled);
+            model_chip_rect = Some(rect);
+            if clicked {
+                model_clicked = true;
+            }
+        } else if show_neutral_chip {
+            let (clicked, rect) = paint_model_chip(ui, None, props.model_supported, props.model_enabled);
             model_chip_rect = Some(rect);
             if clicked {
                 model_clicked = true;
@@ -654,14 +663,71 @@ fn paint_icon_square_button(
     (clicked, rect)
 }
 
-fn paint_model_chip(ui: &mut Ui, label: &str, clickable: bool, enabled: bool) -> (bool, Rect) {
+fn parse_fallback_chip(label: &str) -> ModelChipState {
+    if let Some((model, effort)) = label.split_once(" · ") {
+        ModelChipState {
+            model: model.trim().to_owned(),
+            effort: (!effort.trim().is_empty()).then(|| effort.trim().to_owned()),
+            is_pending: false,
+            is_failed: false,
+        }
+    } else {
+        ModelChipState {
+            model: label.to_owned(),
+            effort: None,
+            is_pending: false,
+            is_failed: false,
+        }
+    }
+}
+
+fn paint_model_chip(ui: &mut Ui, chip: Option<&ModelChipState>, clickable: bool, enabled: bool) -> (bool, Rect) {
     let interactive = clickable && enabled;
-    let color = if enabled { theme::FG_SOFT() } else { theme::FG_DIM() };
+    let is_neutral = chip.is_none();
+    let model_text = chip.map_or("Model", |c| c.model.as_str());
+    let effort_text = chip.and_then(|c| c.effort.as_deref()).filter(|e| !e.is_empty());
+    let is_pending = chip.is_some_and(|c| c.is_pending);
+    let is_failed = chip.is_some_and(|c| c.is_failed);
+
+    let model_color = if !enabled {
+        theme::FG_DIM()
+    } else if is_failed {
+        theme::PALETTE_RED()
+    } else if is_neutral {
+        theme::FG_SOFT()
+    } else {
+        theme::FG()
+    };
+    let effort_color = if enabled { theme::FG_SOFT() } else { theme::FG_DIM() };
+
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        model_text,
+        0.0,
+        typeface_format(
+            &FontId::proportional(12.0),
+            model_color,
+            if is_neutral { Weight::Regular } else { Weight::Medium },
+        ),
+    );
+    if let Some(effort) = effort_text {
+        job.append(
+            &format!("  {effort}"),
+            0.0,
+            typeface_format(&FontId::proportional(12.0), effort_color, Weight::Regular),
+        );
+    }
+    if is_pending {
+        job.append(
+            " …",
+            0.0,
+            typeface_format(&FontId::proportional(12.0), theme::ACCENT(), Weight::Regular),
+        );
+    }
+
     let extra_w = if clickable { 30.0 } else { 18.0 };
     let max_chip_w = (ui.available_width() - SEND_WIDTH - 12.0).max(48.0);
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), FontId::proportional(12.0), color);
+    let galley = ui.painter().layout_job(job);
     let width = (galley.size().x + extra_w).min(max_chip_w);
     let sense = if interactive { Sense::click() } else { Sense::hover() };
     let (rect, response) = ui.allocate_exact_size(vec2(width, CTRL_SIZE), sense);
@@ -691,17 +757,22 @@ fn paint_model_chip(ui: &mut Ui, label: &str, clickable: bool, enabled: bool) ->
         painter.with_clip_rect(ui.clip_rect().intersect(text_clip)).galley(
             pos2(rect.left() + 9.0, rect.center().y - galley.size().y * 0.5),
             galley,
-            color,
+            model_color,
         );
         if clickable {
-            paint_down_chevron(painter, pos2(rect.right() - 12.0, rect.center().y), color);
+            paint_down_chevron(painter, pos2(rect.right() - 12.0, rect.center().y), effort_color);
         }
     }
     let clicked = interactive && response.clicked();
     let tooltip = if clickable {
-        "Change model (/model)"
+        "Choose model and effort"
     } else {
         "Current model (use Terminal view to change)"
+    };
+    let response = if interactive {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
     };
     response.on_hover_text(tooltip);
     (clicked, rect)

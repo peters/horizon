@@ -116,6 +116,9 @@ pub(super) struct SyncController {
     away: AwayUiController,
     home_fit_leases: HashMap<PanelId, actions::HomeFitLease>,
     model_switches: Vec<actions::ModelSwitchJob>,
+    local_agent_models: Option<horizon_core::sync::AgentModelCache>,
+    pub(in crate::app) local_model_changes:
+        HashMap<PanelId, crate::conversation_composer::model_picker_rules::ModelChangeState>,
     file_opens: file_open::MirrorFileOpens,
     file_uploads: file_upload::MirrorFileUploads,
     #[cfg(test)]
@@ -141,8 +144,19 @@ impl SyncController {
         self.available_browser_engines = Some(engines);
     }
 
+    /// Start the background local agent model catalog reader when Device Sync
+    /// home mode is not active.
+    pub(in crate::app) fn ensure_local_agent_models(&mut self) {
+        #[cfg(not(test))]
+        if self.home_service.is_none() && self.local_agent_models.is_none() {
+            self.local_agent_models = Some(horizon_core::sync::AgentModelCache::start());
+        }
+        #[cfg(test)]
+        let _ = self;
+    }
+
     /// The model catalog of one agent kind that this home publishes.
-    fn agent_model_catalog(
+    pub(in crate::app) fn agent_model_catalog(
         &self,
         kind: horizon_core::sync::SyncPanelKind,
     ) -> Option<horizon_core::sync::SyncAgentModelCatalog> {
@@ -153,6 +167,7 @@ impl SyncController {
         self.home_service
             .as_ref()
             .and_then(|home| home.try_lock().ok()?.agent_model_catalog(kind))
+            .or_else(|| self.local_agent_models.as_ref()?.catalog(kind))
     }
 
     pub(in crate::app) fn remote_workspace_key(&self, ws_id: WorkspaceId) -> Option<PanelKey> {

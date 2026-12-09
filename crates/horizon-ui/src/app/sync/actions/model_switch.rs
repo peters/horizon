@@ -14,6 +14,7 @@ use horizon_core::sync::{
 use horizon_core::{AgentStatus, Config, PanelId};
 
 use crate::app::HorizonApp;
+use crate::conversation_composer::model_picker_rules::ModelChangeState;
 
 const SCREEN_LINES: usize = 40;
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(5);
@@ -23,6 +24,8 @@ pub(in crate::app::sync) struct ModelSwitchJob {
     device_id: String,
     input_seq: u64,
     panel_id: PanelId,
+    /// Present for local desktop picker switches (`(model_id, effort)`); `None` for remote sync actions.
+    local_request: Option<(String, String)>,
     /// The settings file that the job puts back; one job at a time may hold it.
     settings_path: Option<PathBuf>,
     steps: std::vec::IntoIter<SwitchStep>,
@@ -70,6 +73,15 @@ enum Progress {
     Done(SyncInputOutcome, String),
 }
 
+struct FinishedModelSwitch {
+    device_id: String,
+    input_seq: u64,
+    panel_id: PanelId,
+    local_request: Option<(String, String)>,
+    outcome: SyncInputOutcome,
+    detail: String,
+}
+
 impl ModelSwitchJob {
     /// A job that waits for a confirmation, with the settings that it must put back.
     #[cfg(test)]
@@ -83,6 +95,7 @@ impl ModelSwitchJob {
             device_id: "away-1".into(),
             input_seq: 1,
             panel_id,
+            local_request: None,
             settings_path: None,
             steps: Vec::new().into_iter(),
             baselines: Some(VecDeque::new()),
@@ -98,6 +111,46 @@ impl ModelSwitchJob {
 }
 
 impl HorizonApp {
+    /// Start a local desktop model change initiated from the conversation composer picker.
+    pub(in crate::app) fn start_local_model_switch(
+        &mut self,
+        ctx: &Context,
+        panel_id: PanelId,
+        model_id: &str,
+        effort: &str,
+    ) {
+        let refusal = self.enqueue_model_switch(
+            String::new(),
+            0,
+            panel_id,
+            model_id,
+            effort,
+            Some((model_id.to_owned(), effort.to_owned())),
+        );
+        if let Some((_, detail)) = refusal {
+            self.sync.local_model_changes.insert(
+                panel_id,
+                ModelChangeState::Failed {
+                    detail: detail.clone(),
+                    failed_at: Instant::now(),
+                },
+            );
+            if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&panel_id) {
+                composer.set_submit_error(detail);
+            }
+        } else {
+            self.sync.local_model_changes.insert(
+                panel_id,
+                ModelChangeState::Pending {
+                    model_id: model_id.to_owned(),
+                    effort: effort.to_owned(),
+                },
+            );
+            self.advance_model_switches(ctx);
+        }
+        ctx.request_repaint();
+    }
+
     /// Start a model change, or return the refusal outcome at once.
     pub(super) fn start_model_switch(
         &mut self,
@@ -105,10 +158,29 @@ impl HorizonApp {
         input_seq: u64,
         action: &SyncSetAgentModelAction,
     ) -> Option<(SyncInputOutcome, String)> {
-        let refuse = |detail: &str| Some((SyncInputOutcome::Refused, detail.to_string()));
         let Some(panel_id) = self.resolve_local_home_panel(&action.panel_id) else {
             return Some((SyncInputOutcome::TargetMissing, "panel not found on home".into()));
         };
+        self.enqueue_model_switch(
+            device_id.to_string(),
+            input_seq,
+            panel_id,
+            &action.model_id,
+            &action.effort,
+            None,
+        )
+    }
+
+    fn enqueue_model_switch(
+        &mut self,
+        device_id: String,
+        input_seq: u64,
+        panel_id: PanelId,
+        model_id: &str,
+        effort: &str,
+        local_request: Option<(String, String)>,
+    ) -> Option<(SyncInputOutcome, String)> {
+        let refuse = |detail: &str| Some((SyncInputOutcome::Refused, detail.to_string()));
         if self.sync.model_switches.iter().any(|job| job.panel_id == panel_id) {
             return refuse("a model change for this agent is still running");
         }
@@ -120,7 +192,7 @@ impl HorizonApp {
         }
         let kind = Config::to_sync_panel_kind(panel.kind);
         let catalog = self.sync.agent_model_catalog(kind);
-        let plan = match plan_model_switch(kind, catalog.as_ref(), &action.model_id, &action.effort) {
+        let plan = match plan_model_switch(kind, catalog.as_ref(), model_id, effort) {
             Ok(plan) => plan,
             Err(refusal) => return refuse(refusal.detail()),
         };
@@ -152,9 +224,10 @@ impl HorizonApp {
             None => JobState::Ready(None),
         };
         self.sync.model_switches.push(ModelSwitchJob {
-            device_id: device_id.to_string(),
+            device_id,
             input_seq,
             panel_id,
+            local_request,
             settings_path,
             steps: plan.steps.into_iter(),
             baselines: None,
@@ -164,29 +237,74 @@ impl HorizonApp {
     }
 
     /// Advance each running model change by the steps whose time has come. Returns whether a job finished.
-    pub(super) fn advance_model_switches(&mut self, ctx: &Context) -> bool {
+    pub(in crate::app) fn advance_model_switches(&mut self, ctx: &Context) -> bool {
         if self.sync.model_switches.is_empty() {
             return false;
         }
-        let finished = self.step_model_switches(Instant::now());
+        let finished = self.step_model_switches_internal(Instant::now());
         if !self.sync.model_switches.is_empty() {
             ctx.request_repaint_after(TICK);
         }
         let any = !finished.is_empty();
-        for (device_id, input_seq, outcome, detail) in finished {
-            self.complete_inbound_board_action(device_id, input_seq, outcome, detail);
+        let now = Instant::now();
+        for item in finished {
+            if let Some((model_id, effort)) = item.local_request {
+                if item.outcome == SyncInputOutcome::Delivered {
+                    self.sync.local_model_changes.insert(
+                        item.panel_id,
+                        ModelChangeState::Done {
+                            model_id,
+                            effort,
+                            finished_at: now,
+                        },
+                    );
+                } else {
+                    let detail = if item.detail.is_empty() {
+                        "Model change was refused.".to_owned()
+                    } else {
+                        item.detail
+                    };
+                    self.sync.local_model_changes.insert(
+                        item.panel_id,
+                        ModelChangeState::Failed {
+                            detail: detail.clone(),
+                            failed_at: now,
+                        },
+                    );
+                    if let Some(composer) = self.panel_render_caches.conversation_composers.get_mut(&item.panel_id) {
+                        composer.set_submit_error(detail);
+                    }
+                }
+            } else {
+                self.complete_inbound_board_action(item.device_id, item.input_seq, item.outcome, item.detail);
+            }
         }
         any
     }
 
     /// Advance each job to `now` and return the jobs that finished, with their outcome.
+    #[cfg(test)]
     pub(super) fn step_model_switches(&mut self, now: Instant) -> Vec<(String, u64, SyncInputOutcome, String)> {
+        self.step_model_switches_internal(now)
+            .into_iter()
+            .map(|item| (item.device_id, item.input_seq, item.outcome, item.detail))
+            .collect()
+    }
+
+    fn step_model_switches_internal(&mut self, now: Instant) -> Vec<FinishedModelSwitch> {
         let mut finished = Vec::new();
         let mut jobs = std::mem::take(&mut self.sync.model_switches);
         jobs.retain_mut(|job| match self.advance_job(job, now) {
             Progress::Waiting => true,
             Progress::Done(outcome, detail) => {
-                finished.push((job.device_id.clone(), job.input_seq, outcome, detail));
+                finished.push(FinishedModelSwitch {
+                    device_id: job.device_id.clone(),
+                    input_seq: job.input_seq,
+                    panel_id: job.panel_id,
+                    local_request: job.local_request.take(),
+                    outcome,
+                    detail,
+                });
                 false
             }
         });

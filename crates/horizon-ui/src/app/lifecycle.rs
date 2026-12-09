@@ -97,6 +97,10 @@ impl HorizonApp {
         self.poll_reconnects(ctx, Instant::now());
         self.poll_pending_prompt_submits(ctx);
         self.poll_delayed_composer_writes(ctx);
+        if self.template_config.features.conversation_view {
+            self.sync.ensure_local_agent_models();
+        }
+        self.advance_model_switches(ctx);
         self.poll_composer_attachments();
         self.apply_clipboard_image_pastes(ctx);
         self.apply_pasted_path_checks(ctx);

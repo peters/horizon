@@ -352,3 +352,63 @@ fn char_to_byte_index(text: &str, char_idx: usize) -> usize {
         .nth(char_idx)
         .map_or(text.len(), |(byte_idx, _)| byte_idx)
 }
+
+/// Half-period of the composer caret blink (~1.9 toggles/s while focused).
+const CARET_BLINK_HALF_CYCLE_SECS: f64 = 0.53;
+/// Lead margin above egui's predicted frame subtraction (~16.7 ms) so a
+/// scheduled caret blink never collapses into an immediate-repaint burst.
+const CARET_BLINK_LEAD_SECS: f64 = 0.035;
+
+pub(super) fn collect_clipboard_image_pastes(
+    ui: &egui::Ui,
+    state: &mut ComposerWidgetState,
+    props: &super::ComposerProps<'_>,
+    actions: &mut Vec<horizon_conversation::ComposerAction>,
+) {
+    let mut remaining_slots = ComposerLimits::MAX_ATTACHMENTS.saturating_sub(state.draft.attachments.len());
+
+    for image in take_pasted_images(ui.ctx()) {
+        if remaining_slots > 0 {
+            remaining_slots -= 1;
+            actions.push(horizon_conversation::ComposerAction::AttachImage(image));
+        } else {
+            state.submit_error = Some(
+                ComposerError::TooManyAttachments {
+                    count: state.draft.attachments.len() + 1,
+                    max: ComposerLimits::MAX_ATTACHMENTS,
+                }
+                .to_string(),
+            );
+            break;
+        }
+    }
+    if let Some(pasted) = &props.pasted_image {
+        if remaining_slots > 0 {
+            actions.push(horizon_conversation::ComposerAction::AttachImage(pasted.clone()));
+        } else {
+            state.submit_error = Some(
+                ComposerError::TooManyAttachments {
+                    count: state.draft.attachments.len() + 1,
+                    max: ComposerLimits::MAX_ATTACHMENTS,
+                }
+                .to_string(),
+            );
+        }
+    }
+}
+
+pub(super) fn caret_blink_schedule(now: f64, last_interaction: f64) -> (bool, std::time::Duration) {
+    let elapsed = (now - last_interaction).max(0.0);
+    let full_cycle = 2.0 * CARET_BLINK_HALF_CYCLE_SECS;
+    let phase = (elapsed + CARET_BLINK_LEAD_SECS) % full_cycle;
+    let visible = phase < CARET_BLINK_HALF_CYCLE_SECS;
+    let remaining = if visible {
+        CARET_BLINK_HALF_CYCLE_SECS - phase
+    } else {
+        full_cycle - phase
+    };
+    (
+        visible,
+        std::time::Duration::from_secs_f64(remaining + CARET_BLINK_LEAD_SECS),
+    )
+}

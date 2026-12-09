@@ -18,13 +18,18 @@ use std::time::Instant;
 
 use egui::{Align, Layout, PointerButton, Rect, Ui, UiBuilder, pos2};
 use horizon_conversation::{ComposerAction, ConversationDocument, ModelInfo};
+use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::{ConversationImageWorker, panel_conversation_asset_roots};
+use horizon_core::sync::SyncAgentModelCatalog;
 use horizon_core::{
     ConversationWorker, Panel, PanelAgentState, PanelId, PanelView, RepaintHook, active_permission, active_question,
     derive_agent_state,
 };
 
 use super::super::HorizonApp;
+use crate::conversation_composer::model_picker_rules::{
+    ModelChangeState, chip_state, current_label, effective_selection,
+};
 use crate::conversation_composer::{self, ComposerProps, ComposerWidgetState};
 use crate::conversation_view::image_cache::ConversationImageCache;
 use crate::conversation_view::{ConversationAction, ConversationView, ConversationViewOptions};
@@ -233,6 +238,9 @@ pub(super) fn show_conversation_body(
     conversation_view: &mut ConversationView,
     composer: &mut ComposerWidgetState,
     file_drop_hovered: bool,
+    model_catalog: Option<&SyncAgentModelCatalog>,
+    model_in_use: Option<&AgentModelInUse>,
+    model_change: Option<&ModelChangeState>,
     worker: &ConversationWorker,
     image_caches: &mut HashMap<PanelId, PanelConversationImageCache>,
     image_worker: &ConversationImageWorker,
@@ -334,7 +342,13 @@ pub(super) fn show_conversation_body(
     let id_salt = format!("panel_{}", panel.id.0);
     let composer_kbd_id = ui.make_persistent_id((&id_salt, "conversation_composer_input"));
     let composer_wanted_focus = composer.wants_focus();
-    let model_label = panel.conversation().model_info().map(ModelInfo::display_label);
+    let now = Instant::now();
+    let screen_model_label = panel.conversation().model_info().map(ModelInfo::display_label);
+    let combined_model_label = current_label(screen_model_label.as_deref(), model_in_use, model_catalog);
+    let model_chip = chip_state(combined_model_label.as_deref(), model_change, model_catalog, now);
+    let model_selection =
+        model_catalog.map(|cat| effective_selection(combined_model_label.as_deref(), model_change, cat, now));
+    let model_change_pending = model_change.is_some_and(ModelChangeState::is_pending);
     let composer_props = ComposerProps {
         id_salt: &id_salt,
         agent_kind: panel.kind.conversation_agent_kind(),
@@ -344,7 +358,11 @@ pub(super) fn show_conversation_body(
         alternate_screen: agent_state == PanelAgentState::AlternateScreen,
         active: is_focused && interactive,
         placeholder: None,
-        model_label: model_label.as_deref(),
+        model_label: combined_model_label.as_deref(),
+        model_chip: model_chip.as_ref(),
+        model_catalog,
+        model_selection: model_selection.as_ref(),
+        model_change_pending,
         question: question.as_ref(),
         permission_prompt: permission_prompt.as_ref(),
         pasted_image: None,

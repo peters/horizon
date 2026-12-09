@@ -3,13 +3,16 @@ use std::sync::Arc;
 
 use egui::{Align, Layout, UiBuilder};
 use horizon_conversation::ComposerAction;
+use horizon_core::agent_work::AgentModelInUse;
 use horizon_core::conversation_assets::ConversationImageWorker;
+use horizon_core::sync::SyncAgentModelCatalog;
 use horizon_core::{
-    AppShortcuts, ConversationWorker, Panel, PanelAgentState, PanelId, PanelKind, PanelView, RepaintHook,
+    AppShortcuts, Config, ConversationWorker, Panel, PanelAgentState, PanelId, PanelKind, PanelView, RepaintHook,
     ShortcutBinding, Terminal,
 };
 
 use crate::conversation_composer::ComposerWidgetState;
+use crate::conversation_composer::model_picker_rules::ModelChangeState;
 use crate::conversation_view::ConversationView;
 use crate::input::TerminalInputEvent;
 use crate::primary_selection::PrimarySelection;
@@ -66,6 +69,9 @@ pub(super) struct ConversationBodyContext<'a> {
     pub(super) view: &'a mut ConversationView,
     pub(super) composer: &'a mut ComposerWidgetState,
     pub(super) file_drop_hovered: bool,
+    pub(super) model_catalog: Option<SyncAgentModelCatalog>,
+    pub(super) model_in_use: Option<AgentModelInUse>,
+    pub(super) model_change: Option<ModelChangeState>,
     pub(super) worker: &'a ConversationWorker,
     pub(super) image_caches: &'a mut HashMap<PanelId, PanelConversationImageCache>,
     pub(super) image_worker: &'a ConversationImageWorker,
@@ -151,6 +157,9 @@ pub(super) fn show_panel_body_contents(
                     conv.view,
                     conv.composer,
                     conv.file_drop_hovered,
+                    conv.model_catalog.as_ref(),
+                    conv.model_in_use.as_ref(),
+                    conv.model_change.as_ref(),
                     conv.worker,
                     conv.image_caches,
                     conv.image_worker,
@@ -330,6 +339,9 @@ impl HorizonApp {
                         let mut pasted_path_out = PastedPathOut::default();
                         let buffered_keyboard_events = self.take_panel_keyboard_events(panel_id, true, interactive);
                         let conversation_enabled = self.template_config.features.conversation_view;
+                        if conversation_enabled {
+                            self.sync.ensure_local_agent_models();
+                        }
                         let conversation_repaint =
                             conversation_enabled.then(|| self.ensure_conversation_repaint_hook(ui.ctx()));
                         let file_drop_hovered = self.file_drop_highlight
@@ -353,6 +365,13 @@ impl HorizonApp {
                             let conversation_embed_opener = &self.conversation_embed_opener;
                             let conversation = conversation_repaint.as_ref().and_then(|repaint_hook| {
                                 (panel.effective_view(true) == PanelView::Conversation).then(|| {
+                                    let model_catalog =
+                                        self.sync.agent_model_catalog(Config::to_sync_panel_kind(panel.kind));
+                                    let model_in_use = self
+                                        .attention
+                                        .git_facts(&panel.local_id)
+                                        .and_then(|facts| facts.model_in_use.clone());
+                                    let model_change = self.sync.local_model_changes.get(&panel_id).cloned();
                                     ConversationBodyContext {
                                         view: self
                                             .panel_render_caches
@@ -365,6 +384,9 @@ impl HorizonApp {
                                             .entry(panel_id)
                                             .or_default(),
                                         file_drop_hovered,
+                                        model_catalog,
+                                        model_in_use,
+                                        model_change,
                                         worker: &self.conversation_worker,
                                         image_caches: conversation_image_caches,
                                         image_worker: conversation_image_worker,

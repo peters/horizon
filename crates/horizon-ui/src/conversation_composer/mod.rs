@@ -31,6 +31,8 @@
 mod drops;
 mod input;
 mod key_dispatch;
+mod model_picker;
+pub mod model_picker_rules;
 mod paint;
 mod prompt_card;
 mod prompt_plan;
@@ -39,24 +41,25 @@ mod slash_popup;
 #[cfg(test)]
 mod tests;
 
-use std::time::Duration;
-
 use egui::{CornerRadius, Event, FontId, Id, ImeEvent, Margin, Rect, ScrollArea, TextEdit, Ui};
 use horizon_conversation::{
     AgentKind, AgentState, ComposerAction, ComposerDraft, ComposerError, ComposerLimits, ImageAttachmentData,
     PermissionPrompt, PermissionPromptForm, PermissionPromptKind, PromptHistory, Question, QuestionCardForm,
     model_command_for_agent,
 };
+use horizon_core::sync::SyncAgentModelCatalog;
 use horizon_core::{PanelAgentState, plan_composer_messages};
 
 use self::drops::validate_dropped_files;
 pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
+use self::model_picker::{ModelPickerOutcome, ModelPickerState, handle_model_picker_keys, show_model_picker_popup};
+pub use self::model_picker_rules::{ModelChipState, ModelSelection};
 pub use self::recovery::RecoveryStash;
 use self::recovery::{RecoveryEvent, RecoveryState, transition_recovery};
 
 use crate::theme;
 
-use self::input::{ByteLimitedBuffer, COMPOSER_EVENT_FILTER, take_pasted_images};
+use self::input::{ByteLimitedBuffer, COMPOSER_EVENT_FILTER, caret_blink_schedule, collect_clipboard_image_pastes};
 use self::key_dispatch::handle_keyboard_events;
 use self::paint::{
     ActionRowProps, COMPOSER_MARGIN, COMPOSER_RADIUS, FIELD_FONT_SIZE, FIELD_LINE_HEIGHT, MAX_FIELD_HEIGHT,
@@ -65,12 +68,6 @@ use self::paint::{
 };
 use self::prompt_card::show_permission_card;
 use self::slash_popup::{SlashPopupState, handle_slash_popup_keys, show_floating_slash_popup};
-
-/// Half-period of the composer caret blink (~1.9 toggles/s while focused).
-const CARET_BLINK_HALF_CYCLE_SECS: f64 = 0.53;
-/// Lead margin above egui's predicted frame subtraction (~16.7 ms) so a
-/// scheduled caret blink never collapses into an immediate-repaint burst.
-const CARET_BLINK_LEAD_SECS: f64 = 0.035;
 
 /// Persistent per-panel UI state for the conversation composer widget.
 #[derive(Clone, Debug)]
@@ -103,6 +100,8 @@ pub struct ComposerWidgetState {
     accepts_input: bool,
     last_caret_activity: Option<f64>,
     slash: SlashPopupState,
+    model_picker: ModelPickerState,
+    last_model_chip_rect: Option<Rect>,
 }
 
 impl Default for ComposerWidgetState {
@@ -130,6 +129,8 @@ impl ComposerWidgetState {
             accepts_input: true,
             last_caret_activity: None,
             slash: SlashPopupState::new(),
+            model_picker: ModelPickerState::new(),
+            last_model_chip_rect: None,
         }
     }
 
@@ -331,6 +332,15 @@ impl ComposerWidgetState {
             ctx.memory_mut(|mem| mem.surrender_focus(id));
         }
     }
+    #[cfg(test)]
+    pub(crate) const fn model_picker_open(&self) -> bool {
+        self.model_picker.is_open()
+    }
+
+    #[cfg(test)]
+    pub(crate) const fn model_picker_rect(&self) -> Option<Rect> {
+        self.model_picker.last_popup_rect()
+    }
 }
 
 /// Frame inputs for [`show`].
@@ -353,6 +363,14 @@ pub struct ComposerProps<'a> {
     pub placeholder: Option<&'a str>,
     /// Optional model and effort chip label (for example `"Opus 5.5 · high"`).
     pub model_label: Option<&'a str>,
+    /// Optional structured model chip state from the home-driven catalog.
+    pub model_chip: Option<&'a ModelChipState>,
+    /// Optional home-driven model catalog for the anchored model picker popup.
+    pub model_catalog: Option<&'a SyncAgentModelCatalog>,
+    /// Optional effective model and effort selection for the picker popup.
+    pub model_selection: Option<&'a ModelSelection>,
+    /// Whether a model change is currently in flight for this panel.
+    pub model_change_pending: bool,
     /// Active question card shown above the composer when [`Self::agent_state`] is [`AgentState::Asking`].
     pub question: Option<&'a Question>,
     /// Active permission or approval prompt shown above the composer when present.
@@ -379,6 +397,10 @@ impl<'a> ComposerProps<'a> {
             active: true,
             placeholder: None,
             model_label: None,
+            model_chip: None,
+            model_catalog: None,
+            model_selection: None,
+            model_change_pending: false,
             question: None,
             permission_prompt: None,
             pasted_image: None,
@@ -437,13 +459,29 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
 
     let panel_state = panel_agent_state(props);
     state.sync_panel_state_transition(panel_state);
-    let slash_blocked = !props.slash_popup_allowed || !panel_state.allows_slash_popup();
+    if !enabled || !panel_state.allows_model_control() {
+        state.model_picker.close();
+    }
+    let default_selection = ModelSelection::default();
+    let effective_selection = props.model_selection.unwrap_or(&default_selection);
+    if state.model_picker.is_open()
+        && let Some(outcome) = handle_model_picker_keys(
+            ui.ctx(),
+            &mut state.model_picker,
+            props.model_catalog,
+            effective_selection,
+            props.model_change_pending,
+        )
+    {
+        apply_model_picker_outcome(ui.ctx(), text_edit_id, outcome, &mut output.actions);
+    }
+    let slash_blocked = !props.slash_popup_allowed || !panel_state.allows_slash_popup() || state.model_picker.is_open();
     state
         .slash
         .sync_commands(props.agent_kind, &state.draft.text, slash_blocked);
 
     let was_focused = ui.memory(|mem| mem.has_focus(text_edit_id));
-    if enabled && was_focused {
+    if enabled && was_focused && !state.model_picker.is_open() {
         update_ime_state(ui.ctx(), &mut state.ime_composing);
         lock_composer_focus(ui, text_edit_id);
         let popup_handled =
@@ -477,6 +515,65 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
         show_composer_frame(ui, state, props, text_edit_id, placeholder, enabled, &mut output);
     });
     let composer_rect = vertical_resp.response.rect;
+    show_floating_popups(
+        ui,
+        state,
+        props,
+        text_edit_id,
+        composer_rect,
+        effective_selection,
+        question_open,
+        enabled,
+        &mut output.actions,
+    );
+    state.last_drop_rect = Some(composer_rect);
+    output.drop_rect = Some(composer_rect);
+
+    output.has_focus = ui.memory(|mem| mem.has_focus(text_edit_id));
+    if enabled && props.active && output.has_focus {
+        collect_clipboard_image_pastes(ui, state, props, &mut output.actions);
+    }
+
+    if enabled && output.has_focus {
+        let focus_lock_ready = ui.memory(|mem| mem.had_focus_last_frame(text_edit_id));
+        lock_composer_focus(ui, text_edit_id);
+        if !focus_lock_ready {
+            ui.ctx().request_repaint();
+        }
+    }
+    output.submit_error.clone_from(&state.submit_error);
+    output
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "floating popup helper renders anchored model picker and slash command popups"
+)]
+fn show_floating_popups(
+    ui: &mut Ui,
+    state: &mut ComposerWidgetState,
+    props: &ComposerProps<'_>,
+    text_edit_id: Id,
+    composer_rect: Rect,
+    effective_selection: &ModelSelection,
+    question_open: bool,
+    enabled: bool,
+    actions: &mut Vec<ComposerAction>,
+) {
+    if state.model_picker.is_open()
+        && let Some(chip_rect) = state.last_model_chip_rect
+        && let Some(outcome) = show_model_picker_popup(
+            ui,
+            props.id_salt,
+            chip_rect,
+            &mut state.model_picker,
+            props.model_catalog,
+            effective_selection,
+            props.model_change_pending,
+        )
+    {
+        apply_model_picker_outcome(ui.ctx(), text_edit_id, outcome, actions);
+    }
     if !question_open && props.permission_prompt.is_none() && !state.slash.commands().is_empty() {
         let mut selected_index = state.slash.selected_index;
         let chosen = show_floating_slash_popup(
@@ -496,23 +593,6 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
             ui.memory_mut(|mem| mem.request_focus(text_edit_id));
         }
     }
-    state.last_drop_rect = Some(composer_rect);
-    output.drop_rect = Some(composer_rect);
-
-    output.has_focus = ui.memory(|mem| mem.has_focus(text_edit_id));
-    if enabled && props.active && output.has_focus {
-        collect_clipboard_image_pastes(ui, state, props, &mut output.actions);
-    }
-
-    if enabled && output.has_focus {
-        let focus_lock_ready = ui.memory(|mem| mem.had_focus_last_frame(text_edit_id));
-        lock_composer_focus(ui, text_edit_id);
-        if !focus_lock_ready {
-            ui.ctx().request_repaint();
-        }
-    }
-    output.submit_error.clone_from(&state.submit_error);
-    output
 }
 
 fn show_active_card(
@@ -606,9 +686,10 @@ fn show_composer_frame(
         let mut insert_slash = false;
         let send_allowed = panel_state.can_send();
         let slash_enabled = enabled && props.slash_popup_allowed && panel_state.allows_slash_popup();
-        let model_supported = props
-            .agent_kind
-            .is_some_and(|kind| model_command_for_agent(kind).is_some());
+        let model_supported = props.model_catalog.is_some()
+            || props
+                .agent_kind
+                .is_some_and(|kind| model_command_for_agent(kind).is_some());
         let model_enabled = enabled && panel_state.allows_model_control();
         let row_props = ActionRowProps {
             agent_state: props.agent_state,
@@ -616,11 +697,13 @@ fn show_composer_frame(
             enabled,
             slash_enabled,
             model_label: props.model_label,
+            model_chip: props.model_chip,
             model_supported,
             model_enabled,
             hint: frame_messages.action_row_hint,
         };
         let row_result = show_action_row(ui, &row_props, &mut output.actions, &mut insert_slash);
+        state.last_model_chip_rect = row_result.model_chip_rect;
         output.stop_button_visible = row_result.stop_visible;
         #[cfg(test)]
         {
@@ -641,6 +724,7 @@ fn show_composer_frame(
             text_edit_id,
             &row_props,
             &row_result,
+            props.model_catalog.is_some(),
             insert_slash,
             &mut output.actions,
         );
@@ -658,6 +742,7 @@ fn handle_action_row_clicks(
     text_edit_id: Id,
     row_props: &ActionRowProps<'_>,
     row_result: &paint::ActionRowResult,
+    has_model_catalog: bool,
     insert_slash: bool,
     actions: &mut Vec<ComposerAction>,
 ) {
@@ -682,7 +767,11 @@ fn handle_action_row_clicks(
         }
     }
     if row_result.model_clicked && row_props.model_enabled {
-        actions.push(ComposerAction::OpenModelPicker);
+        if has_model_catalog {
+            state.model_picker.toggle();
+        } else {
+            actions.push(ComposerAction::OpenModelPicker);
+        }
     }
     if insert_slash && row_props.slash_enabled {
         state.slash.reopen();
@@ -699,6 +788,23 @@ fn handle_action_row_clicks(
             Err(err) => state.submit_error = Some(err.to_string()),
         }
         ui.memory_mut(|mem| mem.request_focus(text_edit_id));
+    }
+}
+
+fn apply_model_picker_outcome(
+    ctx: &egui::Context,
+    text_edit_id: Id,
+    outcome: ModelPickerOutcome,
+    actions: &mut Vec<ComposerAction>,
+) {
+    match outcome {
+        ModelPickerOutcome::Select { model_id, effort } => {
+            actions.push(ComposerAction::SelectModel { model_id, effort });
+            ctx.memory_mut(|mem| mem.request_focus(text_edit_id));
+        }
+        ModelPickerOutcome::Closed => {
+            ctx.memory_mut(|mem| mem.request_focus(text_edit_id));
+        }
     }
 }
 
@@ -858,57 +964,6 @@ fn show_multiline_field(
     }
 
     (field_height, is_scrolling, scroll_output.state.clamped_offset().y)
-}
-
-fn collect_clipboard_image_pastes(
-    ui: &Ui,
-    state: &mut ComposerWidgetState,
-    props: &ComposerProps<'_>,
-    actions: &mut Vec<ComposerAction>,
-) {
-    let mut remaining_slots = ComposerLimits::MAX_ATTACHMENTS.saturating_sub(state.draft.attachments.len());
-
-    for image in take_pasted_images(ui.ctx()) {
-        if remaining_slots > 0 {
-            remaining_slots -= 1;
-            actions.push(ComposerAction::AttachImage(image));
-        } else {
-            state.submit_error = Some(
-                ComposerError::TooManyAttachments {
-                    count: state.draft.attachments.len() + 1,
-                    max: ComposerLimits::MAX_ATTACHMENTS,
-                }
-                .to_string(),
-            );
-            break;
-        }
-    }
-    if let Some(pasted) = &props.pasted_image {
-        if remaining_slots > 0 {
-            actions.push(ComposerAction::AttachImage(pasted.clone()));
-        } else {
-            state.submit_error = Some(
-                ComposerError::TooManyAttachments {
-                    count: state.draft.attachments.len() + 1,
-                    max: ComposerLimits::MAX_ATTACHMENTS,
-                }
-                .to_string(),
-            );
-        }
-    }
-}
-
-fn caret_blink_schedule(now: f64, last_interaction: f64) -> (bool, Duration) {
-    let elapsed = (now - last_interaction).max(0.0);
-    let full_cycle = 2.0 * CARET_BLINK_HALF_CYCLE_SECS;
-    let phase = (elapsed + CARET_BLINK_LEAD_SECS) % full_cycle;
-    let visible = phase < CARET_BLINK_HALF_CYCLE_SECS;
-    let remaining = if visible {
-        CARET_BLINK_HALF_CYCLE_SECS - phase
-    } else {
-        full_cycle - phase
-    };
-    (visible, Duration::from_secs_f64(remaining + CARET_BLINK_LEAD_SECS))
 }
 
 /// Expose the maximum composer text-field height (8 lines) for callers and layout.

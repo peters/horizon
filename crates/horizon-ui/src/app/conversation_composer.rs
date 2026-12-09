@@ -278,6 +278,9 @@ impl HorizonApp {
                     self.sync_composer_focus_for_view(ctx, panel_id, PanelView::Terminal);
                     ctx.request_repaint();
                 }
+                ComposerAction::SelectModel { model_id, effort } => {
+                    self.start_local_model_switch(ctx, panel_id, &model_id, &effort);
+                }
                 ComposerAction::InsertNewline | ComposerAction::HistoryPrev | ComposerAction::HistoryNext => {}
                 other => {
                     self.execute_pty_composer_action(ctx, panel_id, &other, agent_state, now);
