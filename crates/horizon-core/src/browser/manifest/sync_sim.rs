@@ -391,16 +391,23 @@ impl SimulatedLinkOutcome {
         status: Option<SimulatedLinkStatus>,
         measurements: Option<LinkMeasurements>,
     ) -> Self {
+        let active = status.is_some();
+        let measurements = measurements.map(|mut m| {
+            if !active {
+                m.blackout_in_progress = false;
+            }
+            SimulatedLinkMeasurementsDto::from(m)
+        });
         Self {
             operation: operation.into(),
             ok: true,
             away_connected,
-            active: status.is_some(),
+            active,
             profile: status.map(|s| s.label().to_owned()),
             custom: status.and_then(|s| s.spec.custom_params().map(CustomLinkInput::from_params)),
             remaining_secs: status.map(|s| s.remaining.as_secs()),
             schedule: status.and_then(|s| s.schedule.map(ScheduleStatusDto::from)),
-            measurements: measurements.map(SimulatedLinkMeasurementsDto::from),
+            measurements,
             code: None,
             message: None,
         }
@@ -769,5 +776,25 @@ mod tests {
         let got = take_result_at(root.path(), &req).expect("take").expect("outcome");
         assert_eq!(got, expected);
         assert!(take_result_at(root.path(), &req).expect("second take").is_none());
+    }
+
+    #[test]
+    fn inactive_outcome_clears_blackout_in_progress() {
+        let stopped = SimulatedLinkOutcome::succeeded(
+            "stop",
+            true,
+            None,
+            Some(LinkMeasurements {
+                blackout_count: 1,
+                blackout_total_ms: 2_500,
+                blackout_in_progress: true,
+                ..LinkMeasurements::default()
+            }),
+        );
+        assert!(!stopped.active);
+        let meas = stopped.measurements.expect("stop measurements");
+        assert_eq!(meas.blackout_count, 1);
+        assert_eq!(meas.blackout_total_ms, 2_500);
+        assert!(!meas.blackout_in_progress);
     }
 }
