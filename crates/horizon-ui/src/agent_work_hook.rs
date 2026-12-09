@@ -870,13 +870,11 @@ mod tests {
         );
 
         let not_restored = HookContext {
-            root: temp.path().to_path_buf(),
             store: WorkStore::new(temp.path()),
             panel: "panel-2".into(),
             owner: "owner-2".into(),
-            kind: PanelKind::Claude,
             restored_session: None,
-            host_role: HostRole::Desktop,
+            ..restored
         };
         not_restored
             .store
