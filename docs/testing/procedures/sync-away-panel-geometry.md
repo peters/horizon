@@ -14,8 +14,11 @@ owner: peters
 
 This procedure proves that a person on an away device can drag and resize a
 home panel, that the home keeps the new layout, and that a headless home gives
-the terminal the rows and columns of the new panel size (`SYNC-74`,
-`SYNC-75`).
+a shell terminal the rows and columns of the new panel size (`SYNC-74`,
+`SYNC-75`). With `features.conversation_pty_width` set to `fixed` and
+`features.conversation_view` on, an agent panel that entered Conversation view
+keeps at least 120 columns by 30 rows instead; see
+[conversation-pty-width](conversation-pty-width.md).
 
 ## 2. Applicability
 

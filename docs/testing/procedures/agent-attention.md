@@ -439,6 +439,67 @@ panel.
    Result: The prompt bar closes and the `Codex` panel row returns to
    **Working**.
 
+### 6.9 A9: Codex interrupt on denied prompt and Claude sub-agent after Stop
+
+1. Click `Beta` so the `Codex` panel in `Alpha` does not hold focus.
+
+   Result: `Beta` becomes the active workspace.
+
+2. Start a `Codex` command that needs user approval on the `Codex` panel.
+
+   Result: The `Codex` panel row shows **Needs you**.
+
+3. Press `3` on the `Codex` panel to deny the permission prompt.
+
+   Result: After `Interrupt`, the work record shows `interrupted` and
+   `turn_closed` with no open blockers, and the row shows **Done** or **Idle**,
+   not **Needs you**.
+
+4. Start a second `Codex` command that needs user approval.
+
+   Result: The `Codex` panel row shows **Needs you**.
+
+5. Press `Esc` on the `Codex` panel to deny the permission prompt.
+
+   Result: After `Interrupt`, the work record shows `interrupted` and
+   `turn_closed` with no open blockers, and **Needs you** clears.
+
+6. Start a `Codex` turn that calls `request_user_input`.
+
+   Result: The `Codex` panel row shows **Needs you**.
+
+7. Press `Esc` on the `Codex` panel to decline the question.
+
+   Result: After `Interrupt`, the work record shows `interrupted` and
+   `turn_closed` with no open blockers, and **Needs you** clears.
+
+8. Allow one `Codex` permission prompt.
+
+   Result: The work record moves from `blocked` to `working` to `finished`, and
+   the row moves from **Needs you** to **Working** to **Done** or **Idle**.
+
+9. Start two parallel `Codex` permission prompts.
+
+   Result: The work record holds two open blockers, and the row shows
+   **Needs you**.
+
+10. Allow both prompts on the `Codex` panel.
+
+    Result: The work record moves from `blocked` to `working` to `finished`,
+    and the row shows **Done** or **Idle**.
+
+11. Click `Beta`.
+
+    Result: `Beta` becomes the active workspace.
+
+12. Start a `Claude` turn whose background sub-agent runs a tool after main
+    `Stop`.
+
+    Result: After main `Stop`, the work record shows `finished` with
+    `stop_review` set to `clear`, and the row shows **Background**. After the
+    sub-agent tool hook runs, `stop_review` stays `clear`. When the sub-agent
+    ends and wakes the main turn, the row changes to **Done**.
+
 ## 7. Pass criteria
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
@@ -473,6 +534,11 @@ panel.
 - 6.8 keeps a `Codex` panel in **Working** during automatic approval review,
   shows **Needs you** and **Approve agent action?** when `approvals_reviewer`
   is `user`, and clears the prompt after **Allow**.
+- 6.9 closes a `Codex` turn as `interrupted` with no open blockers when the
+  operator denies a permission prompt by key or `Esc` or declines
+  `request_user_input`, keeps the single and parallel allow paths unchanged,
+  and keeps `stop_review` at `clear` when a `Claude` background sub-agent runs
+  a tool after main `Stop`.
 
 ## 8. Cleanup
 
