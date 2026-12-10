@@ -464,7 +464,7 @@ impl ConversationView {
                 .layout(Layout::top_down(Align::Min)),
             |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(scroll_rect));
-                let scroll = build_vertical_scroll_area(self.id_salt, options.pointer_interactive, scroll_override);
+                let scroll = build_vertical_scroll_area(ui, self.id_salt, options.pointer_interactive, scroll_override);
                 scroll.show_viewport(ui, |ui, viewport| {
                     let (count, delta, col_rect) = self.render_visible_viewport(
                         ui,
@@ -846,7 +846,13 @@ fn block_layout_cache_key(
     }
 }
 
-fn build_vertical_scroll_area(id_salt: u64, pointer_interactive: bool, scroll_override: Option<f32>) -> ScrollArea {
+fn build_vertical_scroll_area(
+    ui: &mut Ui,
+    id_salt: u64,
+    pointer_interactive: bool,
+    scroll_override: Option<f32>,
+) -> ScrollArea {
+    ui.spacing_mut().scroll.kinetic.rubber_band = false;
     let scroll_source = if pointer_interactive {
         ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL
     } else {
