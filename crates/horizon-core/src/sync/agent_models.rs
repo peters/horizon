@@ -46,13 +46,14 @@ pub(crate) struct AgentModelSnapshot {
 }
 
 /// Reads the catalogs at start and then every few hours, until it is dropped.
-pub(crate) struct AgentModelCache {
+pub struct AgentModelCache {
     shared: Arc<Mutex<AgentModelSnapshot>>,
     stop: Arc<AtomicBool>,
 }
 
 impl AgentModelCache {
-    pub(crate) fn start() -> Self {
+    #[must_use]
+    pub fn start() -> Self {
         let shared = Arc::new(Mutex::new(AgentModelSnapshot::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let (worker_shared, worker_stop) = (Arc::clone(&shared), Arc::clone(&stop));
@@ -67,6 +68,18 @@ impl AgentModelCache {
 
     pub(crate) fn snapshot(&self) -> AgentModelSnapshot {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Latest cached catalog for `kind`, if one has been read.
+    #[must_use]
+    pub fn catalog(&self, kind: SyncPanelKind) -> Option<AgentModelCatalog> {
+        self.shared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .catalogs
+            .iter()
+            .find(|catalog| catalog.kind == kind as i32)
+            .cloned()
     }
 }
 

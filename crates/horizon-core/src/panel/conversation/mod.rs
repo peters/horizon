@@ -12,6 +12,7 @@ pub mod composer_keys;
 pub mod composer_messages;
 mod extract;
 mod grid_copy;
+pub mod model_picker;
 mod scroll_tracker;
 pub mod stop_guard;
 pub mod stop_recovery;
@@ -256,6 +257,13 @@ pub use extract::{
     CONVERSATION_MAX_LINKS_PER_SNAPSHOT, CONVERSATION_MAX_LOCK_CELLS, CONVERSATION_MAX_SNAPSHOT_ROWS,
     CONVERSATION_PARSE_WINDOW, GridSnapshot, conversation_lock_row_budget, extract_grid_snapshot,
     extract_grid_snapshot_from_term, extract_terminal_lines,
+};
+pub use model_picker::{
+    EffortChoice, MODEL_CHANGE_FAILURE_WINDOW, MODEL_CHANGE_SETTLE_WINDOW, ModelChangeState, ModelChipState,
+    ModelPickerRequest, ModelRowAction, ModelSelection, ModelSwitchDecision, ModelSwitchInput, ModelSwitchRefusal,
+    chip_state, current_label, decide_model_switch, effective_selection, effort_choices, effort_for_model_change,
+    effort_name, main_models, match_current_label, model_switch_state_refusal, model_switch_step_state_allowed,
+    more_models, option_name, plain_effort_name, row_action,
 };
 pub use scroll_tracker::ConversationScrollTracker;
 pub use stop_guard::{

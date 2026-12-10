@@ -242,6 +242,34 @@ pub fn plan_model_switch(
     Ok(plan)
 }
 
+/// Plan a Claude Code effort-only change on the already-active `model_id` without
+/// re-sending `/model <model_id>` (which could trigger `Kept model as` or a
+/// needless prompt-cache confirmation dialog).
+///
+/// # Errors
+/// Returns [`SwitchRefusal::UnknownModel`] when `model_id` is not in the Claude
+/// catalog or [`SwitchRefusal::UnknownEffort`] when `effort` is empty or not
+/// offered by `model_id`.
+pub fn plan_claude_effort_switch(
+    catalog: Option<&AgentModelCatalog>,
+    model_id: &str,
+    effort: &str,
+) -> Result<ModelSwitchPlan, SwitchRefusal> {
+    let model = catalog
+        .filter(|c| c.kind == SyncPanelKind::Claude as i32)
+        .and_then(|c| c.models.iter().find(|m| m.id == model_id))
+        .ok_or(SwitchRefusal::UnknownModel)?;
+    if effort.is_empty() || !model.efforts.iter().any(|e| e == effort) {
+        return Err(SwitchRefusal::UnknownEffort);
+    }
+    let mut steps = command_steps(&format!("/effort {effort}"));
+    steps.push(confirm("Set effort level to", effort));
+    Ok(ModelSwitchPlan {
+        steps,
+        settings: claude_settings_path().map(|path| AgentSettingsFile::new(path, CLAUDE_SETTINGS_KEYS)),
+    })
+}
+
 /// Clear the input line, type `command`, close the completion list that the agent opens for it, then press Enter.
 fn command_steps(command: &str) -> Vec<SwitchStep> {
     vec![

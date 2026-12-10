@@ -46,8 +46,9 @@ use std::time::{Duration, Instant};
 
 pub use self::agent_model_switch::{
     AgentQuestion, AgentSettingsFile, Confirmation, ModelSwitchPlan, Rejection, SavedSettings, ScreenTally,
-    SwitchRefusal, SwitchStep, plan_model_switch,
+    SwitchRefusal, SwitchStep, plan_claude_effort_switch, plan_model_switch,
 };
+pub use self::agent_models::AgentModelCache;
 pub use self::agent_models::MODEL_SWITCH_KINDS;
 pub use self::away_pair::{
     AwayPairEndpoint, AwayPairError, AwayPairProgress, AwayPairRequest, AwayPairTarget, AwaySubscriberTiming,
@@ -141,20 +142,20 @@ pub use crate::terminal::{SyncMirrorHandle, SyncMirrorInputSink};
 pub use horizon_netsim::{CustomLinkParams, DirectionMeasurement, LinkMeasurements, LinkSpec};
 pub use horizon_netsim::{NetworkProfile, ProfileName};
 pub use horizon_sync_protocol::{
-    AgentModelCatalog as SyncAgentModelCatalog, AgentModelOption as SyncAgentModelOption,
-    ArrangeWorkspaceAction as SyncArrangeWorkspaceAction, Attention as SyncAttention, BROWSER_ACTION_MAX_TTL_MS,
-    BoardAction as SyncBoardAction, BoardActionKind as SyncBoardActionKind, BoardSummary as SyncBoardSummary,
-    BrowserAction as SyncBrowserAction, BrowserActionKind as SyncBrowserActionKind, BrowserEngine as SyncBrowserEngine,
-    BrowserFrame as SyncBrowserFrame, BrowserFrameFormat as SyncBrowserFrameFormat,
-    BrowserHostRef as SyncBrowserHostRef, BrowserPanelMeta as SyncBrowserPanelMeta,
-    BrowserViewportControl as SyncBrowserViewportControl, BrowserWatchTarget as SyncBrowserWatchTarget,
-    CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
-    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_CONVERSATION_EPOCH_V1,
-    CAPABILITY_CONVERSATION_PICTURES_V1, CAPABILITY_CONVERSATION_V1, CAPABILITY_DEVICE_FRAMES_V1,
-    CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
-    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
-    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1, CAPABILITY_REPO_CLONE_V1,
-    CONVERSATION_PICTURE_MAX_SIDE, ClosePanelAction as SyncClosePanelAction,
+    AgentEffortOption as SyncAgentEffortOption, AgentModelCatalog as SyncAgentModelCatalog,
+    AgentModelOption as SyncAgentModelOption, ArrangeWorkspaceAction as SyncArrangeWorkspaceAction,
+    Attention as SyncAttention, BROWSER_ACTION_MAX_TTL_MS, BoardAction as SyncBoardAction,
+    BoardActionKind as SyncBoardActionKind, BoardSummary as SyncBoardSummary, BrowserAction as SyncBrowserAction,
+    BrowserActionKind as SyncBrowserActionKind, BrowserEngine as SyncBrowserEngine, BrowserFrame as SyncBrowserFrame,
+    BrowserFrameFormat as SyncBrowserFrameFormat, BrowserHostRef as SyncBrowserHostRef,
+    BrowserPanelMeta as SyncBrowserPanelMeta, BrowserViewportControl as SyncBrowserViewportControl,
+    BrowserWatchTarget as SyncBrowserWatchTarget, CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1,
+    CAPABILITY_BROWSER_FRAMES_V1, CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1,
+    CAPABILITY_CONVERSATION_EPOCH_V1, CAPABILITY_CONVERSATION_PICTURES_V1, CAPABILITY_CONVERSATION_V1,
+    CAPABILITY_DEVICE_FRAMES_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1,
+    CAPABILITY_NODE_PUBLISH_GRANT_V1, CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1,
+    CAPABILITY_PANEL_FILE_TRANSFER_V1, CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1,
+    CAPABILITY_REPO_CLONE_V1, CONVERSATION_PICTURE_MAX_SIDE, ClosePanelAction as SyncClosePanelAction,
     CloseWorkspaceAction as SyncCloseWorkspaceAction, ConversationFallbackReason as SyncConversationFallbackReason,
     ConversationPictureFormat as SyncConversationPictureFormat,
     ConversationPictureOutcome as SyncConversationPictureOutcome, CreatePanelAction as SyncCreatePanelAction,
