@@ -744,15 +744,10 @@ fn non_ascii_sample_catalog() -> SyncAgentModelCatalog {
     }
 }
 
-#[test]
-fn model_picker_non_ascii_model_and_effort_chip_text_and_narrow_truncation() {
-    let catalog = non_ascii_sample_catalog();
-    let now = Instant::now();
-
-    // 1. Wide layout: core label matching drives exact non-ASCII chip text and popup sub-pages.
-    let combined = current_label(Some("İstambul ⚡\u{fe0f} Café · İleri مرحبا"), None, Some(&catalog));
-    let selection = effective_selection(combined.as_deref(), None, &catalog, now);
-    let chip = chip_state(combined.as_deref(), None, Some(&catalog), now).expect("non-ASCII chip");
+fn assert_non_ascii_wide_chip_and_subpage(catalog: &SyncAgentModelCatalog, now: Instant) {
+    let combined = current_label(Some("İstambul ⚡\u{fe0f} Café · İleri مرحبا"), None, Some(catalog));
+    let selection = effective_selection(combined.as_deref(), None, catalog, now);
+    let chip = chip_state(combined.as_deref(), None, Some(catalog), now).expect("non-ASCII chip");
     assert_eq!(selection.model_id.as_deref(), Some("claude-opus-5-5"));
     assert_eq!(selection.effort.as_deref(), Some("deep"));
     assert_eq!(chip.model, "İstambul ⚡\u{fe0f} Café");
@@ -762,7 +757,7 @@ fn model_picker_non_ascii_model_and_effort_chip_text_and_narrow_truncation() {
     let mut state = ComposerWidgetState::new();
     let mut props = ComposerProps::new("unicode_wide");
     props.agent_kind = Some(AgentKind::Claude);
-    props.model_catalog = Some(&catalog);
+    props.model_catalog = Some(catalog);
     props.model_selection = Some(&selection);
     props.model_chip = Some(&chip);
 
@@ -777,7 +772,6 @@ fn model_picker_non_ascii_model_and_effort_chip_text_and_narrow_truncation() {
     assert_eq!(chip_text.rows, 1);
     assert!(!chip_text.elided, "wide chip must not truncate");
 
-    // Open popup, navigate into Effort sub-page, and choose the non-ASCII effort option.
     let _ = run_with_painted_text(
         &ctx,
         click_at(chip_rect.center()),
@@ -821,14 +815,15 @@ fn model_picker_non_ascii_model_and_effort_chip_text_and_narrow_truncation() {
             effort: "fast".into(),
         }]
     );
+}
 
-    // 2. Narrow layout: long non-ASCII model + effort labels truncate cleanly with ellipsis.
+fn assert_non_ascii_narrow_truncation(catalog: &SyncAgentModelCatalog, now: Instant) {
     let long_model_label = "日本語モデル名 · Très Long Modèle Européen Étendu Café 5.5";
     let long_effort_label = "İleri مرحبا · Très Long Effort Étendu Café";
     let long_screen = format!("{long_model_label} · {long_effort_label}");
-    let long_combined = current_label(Some(&long_screen), None, Some(&catalog));
-    let long_selection = effective_selection(long_combined.as_deref(), None, &catalog, now);
-    let long_chip = chip_state(long_combined.as_deref(), None, Some(&catalog), now).expect("long non-ASCII chip");
+    let long_combined = current_label(Some(&long_screen), None, Some(catalog));
+    let long_selection = effective_selection(long_combined.as_deref(), None, catalog, now);
+    let long_chip = chip_state(long_combined.as_deref(), None, Some(catalog), now).expect("long non-ASCII chip");
     assert_eq!(long_selection.model_id.as_deref(), Some("claude-sonnet-5-5"));
     assert_eq!(long_selection.effort.as_deref(), Some("deep"));
     assert_eq!(long_chip.model, long_model_label);
@@ -839,7 +834,7 @@ fn model_picker_non_ascii_model_and_effort_chip_text_and_narrow_truncation() {
     let mut narrow_state = ComposerWidgetState::new();
     let mut narrow_props = ComposerProps::new("unicode_narrow");
     narrow_props.agent_kind = Some(AgentKind::Claude);
-    narrow_props.model_catalog = Some(&catalog);
+    narrow_props.model_catalog = Some(catalog);
     narrow_props.model_selection = Some(&long_selection);
     narrow_props.model_chip = Some(&long_chip);
 
@@ -870,23 +865,10 @@ fn model_picker_non_ascii_model_and_effort_chip_text_and_narrow_truncation() {
         format!("{long_model_label}  {long_effort_label}")
     );
     assert_eq!(narrow_chip_text.rows, 1);
-    assert!(
-        narrow_chip_text.elided,
-        "long non-ASCII chip text must elide in narrow layout"
-    );
-    assert_eq!(
-        narrow_chip_text.last_glyph,
-        Some('…'),
-        "elided chip text must end with an ellipsis glyph on a UTF-8 boundary"
-    );
-    assert!(
-        narrow_chip_text.width <= narrow_chip_rect.width() - 20.0 + 1.0,
-        "elided chip galley width ({}) must fit inside chip text region ({})",
-        narrow_chip_text.width,
-        narrow_chip_rect.width() - 20.0
-    );
+    assert!(narrow_chip_text.elided, "long non-ASCII chip text must elide");
+    assert_eq!(narrow_chip_text.last_glyph, Some('…'));
+    assert!(narrow_chip_text.width <= narrow_chip_rect.width() - 20.0 + 1.0);
 
-    // Open popup in narrow layout: long non-ASCII row title and effort value elide cleanly inside bounds.
     let _ = run_with_painted_text(
         &narrow_ctx,
         click_at_in(narrow_chip_rect.center(), narrow_vp),
@@ -905,22 +887,18 @@ fn model_picker_non_ascii_model_and_effort_chip_text_and_narrow_truncation() {
     );
     let popup_rect = narrow_state.model_picker_rect().expect("narrow popup rect");
     assert!(popup_rect.left() >= 0.0 && popup_rect.right() <= narrow_vp[0] + 1.0);
-    let long_row = popup_texts
-        .iter()
-        .find(|t| t.text == long_model_label)
-        .expect("long model row in narrow popup");
-    assert_eq!(long_row.rows, 1);
-    assert!(long_row.elided);
-    assert_eq!(long_row.last_glyph, Some('…'));
-    let long_effort_val = popup_texts
-        .iter()
-        .find(|t| t.text == long_effort_label)
-        .expect("effort link value in narrow popup");
-    assert_eq!(long_effort_val.rows, 1);
-    assert!(long_effort_val.elided);
-    assert_eq!(long_effort_val.last_glyph, Some('…'));
+    for expected in [long_model_label, long_effort_label] {
+        let info = popup_texts
+            .iter()
+            .find(|t| t.text == expected)
+            .expect("narrow popup non-ASCII text");
+        assert_eq!(info.rows, 1);
+        assert!(info.elided);
+        assert_eq!(info.last_glyph, Some('…'));
+    }
+}
 
-    // 3. Fallback chip (no catalog) preserves interior middle dot in model label and elides cleanly when narrow.
+fn assert_non_ascii_fallback_chip() {
     let fb_ctx = egui::Context::default();
     let mut fb_state = ComposerWidgetState::new();
     let mut fb_props = ComposerProps::new("unicode_fallback");
@@ -958,4 +936,13 @@ fn model_picker_non_ascii_model_and_effort_chip_text_and_narrow_truncation() {
     assert_eq!(fb_narrow_text.rows, 1);
     assert!(fb_narrow_text.elided);
     assert_eq!(fb_narrow_text.last_glyph, Some('…'));
+}
+
+#[test]
+fn model_picker_non_ascii_model_and_effort_chip_text_and_narrow_truncation() {
+    let catalog = non_ascii_sample_catalog();
+    let now = Instant::now();
+    assert_non_ascii_wide_chip_and_subpage(&catalog, now);
+    assert_non_ascii_narrow_truncation(&catalog, now);
+    assert_non_ascii_fallback_chip();
 }
