@@ -17,7 +17,7 @@ use super::inline::{
     split_inlines_into_line_chunks,
 };
 use super::question::render_question_card;
-use super::style::{ConversationMetrics, MAX_RENDER_DEPTH};
+use super::style::{ConversationMetrics, MAX_RENDER_DEPTH, muted_text};
 use super::table::render_table;
 use super::tool_run::render_tool_run;
 use super::{ConversationAction, EmbedPainter};
@@ -90,38 +90,107 @@ fn render_divider(ui: &mut Ui, label: &str, ctx: &mut BlockRenderCtx<'_, '_>) {
 }
 
 fn render_person_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, '_>) {
-    let max_bubble_width = (ctx.column_width * ctx.metrics.person_max_width_ratio).max(80.0);
+    let max_bubble_width = (ctx.column_width * ctx.metrics.person_max_width_ratio)
+        .max(80.0)
+        .min(ctx.column_width);
     let pad_x = f32::from(ctx.metrics.bubble_pad_x) * 2.0;
-    let inner_max_width = (max_bubble_width - pad_x - 2.0).max(40.0);
+    let inner_max_width = (max_bubble_width - pad_x).max(40.0);
+    let node_layout = NodeLayoutCtx {
+        wrap_width: inner_max_width,
+        text_color: theme::FG(),
+        line_height: ctx.metrics.person_line_height,
+        indent: 0.0,
+        marker_width: 0.0,
+        depth: 0,
+    };
 
-    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-        ui.set_max_width(ctx.column_width);
-        let frame = Frame::new()
-            .fill(ConversationMetrics::person_bubble_fill())
-            .stroke(ConversationMetrics::person_bubble_border())
-            .corner_radius(ctx.metrics.bubble_corner_radius())
-            .inner_margin(ctx.metrics.person_bubble_margin());
+    let only_text_nodes = nodes
+        .iter()
+        .all(|node| matches!(node, Node::Paragraph(_) | Node::Heading { .. }));
 
+    let frame = Frame::new()
+        .fill(ConversationMetrics::person_bubble_fill())
+        .corner_radius(ctx.metrics.bubble_corner_radius())
+        .inner_margin(ctx.metrics.person_bubble_margin());
+
+    if only_text_nodes {
+        if let Some(hit_width) = ctx.pool.hit_remaining_max_width() {
+            let content_width = hit_width.min(inner_max_width);
+            paint_person_bubble_frame(ui, frame, pad_x, content_width, nodes, node_layout, ctx);
+        } else {
+            let start_idx = ctx.pool.miss_len();
+            preshape_person_text_nodes(ui, nodes, node_layout, ctx);
+            let shaped = ctx.pool.miss_slice_from(start_idx).unwrap_or(&[]);
+            let content_width = shaped
+                .iter()
+                .map(|entry| entry.galley.size().x)
+                .fold(0.0_f32, f32::max)
+                .min(inner_max_width);
+            let mut hit_pool = GalleyPool::hit(shaped);
+            let mut replay_ctx = BlockRenderCtx {
+                block_id: ctx.block_id,
+                column_width: ctx.column_width,
+                metrics: ctx.metrics,
+                tool_expanded: ctx.tool_expanded,
+                pool: &mut hit_pool,
+                embed_painter: ctx.embed_painter,
+                actions: ctx.actions,
+            };
+            paint_person_bubble_frame(ui, frame, pad_x, content_width, nodes, node_layout, &mut replay_ctx);
+        }
+    } else {
+        paint_person_bubble_frame(ui, frame, pad_x, inner_max_width, nodes, node_layout, ctx);
+    }
+}
+
+fn paint_person_bubble_frame(
+    ui: &mut Ui,
+    frame: Frame,
+    pad_x: f32,
+    content_width: f32,
+    nodes: &[Node],
+    node_layout: NodeLayoutCtx,
+    ctx: &mut BlockRenderCtx<'_, '_>,
+) {
+    let bubble_width = (content_width + pad_x).min(ctx.column_width);
+    let left_space = (ctx.column_width - bubble_width).max(0.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::ZERO;
+        if left_space > 0.0 {
+            ui.add_space(left_space);
+        }
         frame.show(ui, |ui| {
-            ui.set_max_width(inner_max_width);
+            ui.set_width(content_width);
             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(0.0, ctx.metrics.node_gap);
-                render_nodes(
-                    ui,
-                    nodes,
-                    NodeLayoutCtx {
-                        wrap_width: inner_max_width,
-                        text_color: theme::FG(),
-                        line_height: ctx.metrics.person_line_height,
-                        indent: 0.0,
-                        marker_width: 0.0,
-                        depth: 0,
-                    },
-                    ctx,
-                );
+                render_nodes(ui, nodes, node_layout, ctx);
             });
         });
     });
+}
+
+fn preshape_person_text_nodes(ui: &Ui, nodes: &[Node], layout: NodeLayoutCtx, ctx: &mut BlockRenderCtx<'_, '_>) {
+    let body_font = ctx.metrics.body_font();
+    for node in nodes {
+        match node {
+            Node::Paragraph(inlines) => {
+                if count_inline_newlines(inlines) > PARAGRAPH_CHUNK_LINES {
+                    let chunks = split_inlines_into_line_chunks(inlines, PARAGRAPH_CHUNK_LINES);
+                    let start_idx = ctx.pool.miss_len();
+                    for chunk in &chunks {
+                        let _ = shape_paragraph_chunk(ui, chunk, &body_font, layout, ctx);
+                    }
+                    ctx.pool.set_chunk_count_at(start_idx, chunks.len());
+                } else {
+                    let _ = shape_paragraph_chunk(ui, inlines, &body_font, layout, ctx);
+                }
+            }
+            Node::Heading { level, text } => {
+                let _ = shape_heading(ui, *level, text, layout, ctx);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn render_agent_block(ui: &mut Ui, nodes: &[Node], ctx: &mut BlockRenderCtx<'_, '_>) {
@@ -261,15 +330,15 @@ fn render_paragraph(
     }
 }
 
-fn render_paragraph_chunk(
-    ui: &mut Ui,
+fn shape_paragraph_chunk(
+    ui: &Ui,
     inlines: &[horizon_conversation::Inline],
     font: &egui::FontId,
     layout: NodeLayoutCtx,
     ctx: &mut BlockRenderCtx<'_, '_>,
-) {
+) -> super::cache::CachedTextGalley {
     let pixels_per_point = ui.ctx().pixels_per_point();
-    let cached = ctx.pool.next_or_layout_keyed(
+    ctx.pool.next_or_layout_keyed(
         ui,
         || {
             LayoutInputs::from_params(LayoutKeyParams {
@@ -299,26 +368,36 @@ fn render_paragraph_chunk(
                 ctx.metrics,
             )
         },
-    );
+    )
+}
+
+fn render_paragraph_chunk(
+    ui: &mut Ui,
+    inlines: &[horizon_conversation::Inline],
+    font: &egui::FontId,
+    layout: NodeLayoutCtx,
+    ctx: &mut BlockRenderCtx<'_, '_>,
+) {
+    let cached = shape_paragraph_chunk(ui, inlines, font, layout, ctx);
     let (_, clicked) = paint_selectable_galley(ui, &cached);
     if let Some(url) = clicked {
         ctx.actions.push(ConversationAction::LinkClicked(url));
     }
 }
 
-fn render_heading(
-    ui: &mut Ui,
+fn shape_heading(
+    ui: &Ui,
     level: u8,
     text: &[horizon_conversation::Inline],
     layout: NodeLayoutCtx,
     ctx: &mut BlockRenderCtx<'_, '_>,
-) {
+) -> super::cache::CachedTextGalley {
     let font = ctx.metrics.heading_font(level);
     let color = ConversationMetrics::heading_color(level);
     let weight = if level <= 3 { Weight::Bold } else { Weight::Semibold };
     let heading_lh = font.size * 1.3;
     let pixels_per_point = ui.ctx().pixels_per_point();
-    let cached = ctx.pool.next_or_layout_keyed(
+    ctx.pool.next_or_layout_keyed(
         ui,
         || {
             LayoutInputs::from_params(LayoutKeyParams {
@@ -338,7 +417,17 @@ fn render_heading(
             })
         },
         || build_inlines_job(text, &font, color, weight, heading_lh, layout.wrap_width, ctx.metrics),
-    );
+    )
+}
+
+fn render_heading(
+    ui: &mut Ui,
+    level: u8,
+    text: &[horizon_conversation::Inline],
+    layout: NodeLayoutCtx,
+    ctx: &mut BlockRenderCtx<'_, '_>,
+) {
+    let cached = shape_heading(ui, level, text, layout, ctx);
     let (_, clicked) = paint_selectable_galley(ui, &cached);
     if let Some(url) = clicked {
         ctx.actions.push(ConversationAction::LinkClicked(url));
@@ -444,7 +533,7 @@ fn paint_list_marker(
     ctx: &mut BlockRenderCtx<'_, '_>,
 ) {
     let font = ctx.metrics.body_font();
-    let marker_color = theme::FG_SOFT();
+    let marker_color = muted_text(ctx.metrics.theme);
     let pixels_per_point = ui.ctx().pixels_per_point();
     let cached_marker = ctx.pool.next_or_layout_keyed(
         ui,
@@ -530,7 +619,7 @@ fn ordered_marker_col_width_cached(
 ) -> f32 {
     let max_num = start.saturating_add(item_count.saturating_sub(1) as u64);
     let font = metrics.body_font();
-    let marker_color = theme::FG_SOFT();
+    let marker_color = muted_text(metrics.theme);
     let pixels_per_point = ui.ctx().pixels_per_point();
     let max_g = pool.next_or_layout_keyed(
         ui,

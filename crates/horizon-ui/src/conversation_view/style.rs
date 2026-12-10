@@ -167,11 +167,6 @@ impl ConversationMetrics {
     }
 
     #[must_use]
-    pub fn person_bubble_border() -> Stroke {
-        Stroke::new(1.0, theme::blend(theme::BORDER_SUBTLE(), theme::ACCENT(), 0.26))
-    }
-
-    #[must_use]
     pub fn person_bubble_margin(&self) -> Margin {
         Margin::symmetric(self.bubble_pad_x, self.bubble_pad_y)
     }
@@ -272,6 +267,16 @@ impl ConversationMetrics {
     }
 }
 
+/// Small readable labels. Passes 4.5:1 on `PANEL_BG`, `BG_ELEVATED`, and `PANEL_BG_ALT` in both themes.
+#[must_use]
+pub fn muted_text(resolved_theme: ResolvedTheme) -> Color32 {
+    let t = match resolved_theme {
+        ResolvedTheme::Dark => 0.40,
+        ResolvedTheme::Light => 0.66,
+    };
+    theme::blend(theme::FG_DIM(), theme::FG_SOFT(), t)
+}
+
 /// Clamp `zoom` to a finite, supported range.
 #[must_use]
 pub fn clamp_zoom(zoom: f32) -> f32 {
@@ -295,5 +300,32 @@ pub fn scale_i8(base: f32, zoom: f32) -> i8 {
     #[allow(clippy::cast_possible_truncation)]
     {
         (base * zoom).round().clamp(1.0, f32::from(i8::MAX)) as i8
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::muted_text;
+    use crate::test_egui::with_theme;
+    use crate::theme::{self, ResolvedTheme};
+
+    #[test]
+    fn muted_text_meets_wcag_aa_contrast_on_all_surfaces_in_both_themes() {
+        for resolved in [ResolvedTheme::Dark, ResolvedTheme::Light] {
+            let _guard = with_theme(resolved);
+            let fg = muted_text(resolved);
+            let surfaces = [
+                ("PANEL_BG", theme::PANEL_BG()),
+                ("BG_ELEVATED", theme::BG_ELEVATED()),
+                ("PANEL_BG_ALT", theme::PANEL_BG_ALT()),
+            ];
+            for (name, bg) in surfaces {
+                let ratio = theme::contrast_ratio(fg, bg);
+                assert!(
+                    ratio >= 4.5,
+                    "muted_text ({fg:?}) on {name} ({bg:?}) in {resolved:?} has contrast {ratio:.2}:1 (< 4.5:1)"
+                );
+            }
+        }
     }
 }

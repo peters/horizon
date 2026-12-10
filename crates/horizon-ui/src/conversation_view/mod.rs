@@ -38,6 +38,8 @@ mod image_cache_tests;
 #[cfg(test)]
 mod perf_tests;
 #[cfg(test)]
+mod quiet_blocks_tests;
+#[cfg(test)]
 mod scroll_input_tests;
 #[cfg(test)]
 mod tests;
