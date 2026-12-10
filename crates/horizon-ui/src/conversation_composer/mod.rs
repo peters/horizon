@@ -51,6 +51,8 @@ use horizon_core::{PanelAgentState, plan_composer_messages};
 
 use self::drops::validate_dropped_files;
 pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
+#[cfg(test)]
+pub(crate) use self::input::copy_event_forwards_ctrl_c;
 pub use self::recovery::RecoveryStash;
 use self::recovery::{RecoveryEvent, RecoveryState, transition_recovery};
 

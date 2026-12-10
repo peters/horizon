@@ -10,6 +10,7 @@ use horizon_conversation::{AgentKind, ComposerAction, ForwardedKey, PermissionPr
 use horizon_core::{PanelAgentState, PanelKind, PanelView, STOP_POST_COOLDOWN};
 
 use super::{add_capturing_panel, app_with_flag, frame, key_press, take_writes, wait_for_doc};
+use crate::conversation_composer::copy_event_forwards_ctrl_c;
 use crate::terminal_widget::set_test_stop_guard_now;
 
 const ALL_AGENT_KINDS: [AgentKind; 7] = [
@@ -178,7 +179,21 @@ fn set_kitty_mode(app: &mut crate::app::HorizonApp, panel_id: horizon_core::Pane
         .feed_static_bytes(seq);
 }
 
-fn expected_pty_bytes(kind: AgentKind, path: AuditPath, key: InterruptKey, phase: TimingPhase) -> Vec<u8> {
+fn expected_ctrl_c_copy_event_bytes(copy_event_is_ctrl_c: bool) -> Vec<u8> {
+    if copy_event_is_ctrl_c {
+        b"\x03".to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
+fn expected_pty_bytes(
+    kind: AgentKind,
+    path: AuditPath,
+    key: InterruptKey,
+    phase: TimingPhase,
+    copy_event_is_ctrl_c: bool,
+) -> Vec<u8> {
     match phase {
         TimingPhase::InsideWindow => match path {
             AuditPath::ComposerKeyDispatch
@@ -188,9 +203,8 @@ fn expected_pty_bytes(kind: AgentKind, path: AuditPath, key: InterruptKey, phase
             AuditPath::QuestionCardOpen | AuditPath::PermissionOrOverlayOpen => match key {
                 InterruptKey::StopControl => expected_stop_control_bytes(kind, PanelAgentState::OverlayOpen).to_vec(),
                 InterruptKey::EscLegacy | InterruptKey::EscKittyPressRelease => b"\x1b".to_vec(),
-                InterruptKey::CtrlCLegacy | InterruptKey::CtrlCKittyPressRelease | InterruptKey::CtrlCCopyEvent => {
-                    b"\x03".to_vec()
-                }
+                InterruptKey::CtrlCLegacy | InterruptKey::CtrlCKittyPressRelease => b"\x03".to_vec(),
+                InterruptKey::CtrlCCopyEvent => expected_ctrl_c_copy_event_bytes(copy_event_is_ctrl_c),
             },
         },
         TimingPhase::AfterWindow => match path {
@@ -201,9 +215,8 @@ fn expected_pty_bytes(kind: AgentKind, path: AuditPath, key: InterruptKey, phase
                 match key {
                     InterruptKey::StopControl => Vec::new(),
                     InterruptKey::EscLegacy | InterruptKey::EscKittyPressRelease => b"\x1b".to_vec(),
-                    InterruptKey::CtrlCLegacy | InterruptKey::CtrlCKittyPressRelease | InterruptKey::CtrlCCopyEvent => {
-                        b"\x03".to_vec()
-                    }
+                    InterruptKey::CtrlCLegacy | InterruptKey::CtrlCKittyPressRelease => b"\x03".to_vec(),
+                    InterruptKey::CtrlCCopyEvent => expected_ctrl_c_copy_event_bytes(copy_event_is_ctrl_c),
                 }
             }
             AuditPath::ConversationTerminalHandler | AuditPath::TerminalViewHandler => match key {
@@ -221,16 +234,14 @@ fn expected_pty_bytes(kind: AgentKind, path: AuditPath, key: InterruptKey, phase
                 InterruptKey::EscLegacy | InterruptKey::EscKittyPressRelease => {
                     expected_stop_control_bytes(kind, PanelAgentState::Working).to_vec()
                 }
-                InterruptKey::CtrlCLegacy | InterruptKey::CtrlCKittyPressRelease | InterruptKey::CtrlCCopyEvent => {
-                    b"\x03".to_vec()
-                }
+                InterruptKey::CtrlCLegacy | InterruptKey::CtrlCKittyPressRelease => b"\x03".to_vec(),
+                InterruptKey::CtrlCCopyEvent => expected_ctrl_c_copy_event_bytes(copy_event_is_ctrl_c),
             },
             AuditPath::QuestionCardOpen | AuditPath::PermissionOrOverlayOpen => match key {
                 InterruptKey::StopControl => Vec::new(),
                 InterruptKey::EscLegacy | InterruptKey::EscKittyPressRelease => b"\x1b".to_vec(),
-                InterruptKey::CtrlCLegacy | InterruptKey::CtrlCKittyPressRelease | InterruptKey::CtrlCCopyEvent => {
-                    b"\x03".to_vec()
-                }
+                InterruptKey::CtrlCLegacy | InterruptKey::CtrlCKittyPressRelease => b"\x03".to_vec(),
+                InterruptKey::CtrlCCopyEvent => expected_ctrl_c_copy_event_bytes(copy_event_is_ctrl_c),
             },
             AuditPath::ConversationTerminalHandler | AuditPath::TerminalViewHandler => match key {
                 InterruptKey::StopControl | InterruptKey::CtrlCCopyEvent => Vec::new(),
@@ -278,7 +289,13 @@ fn dispatch_composer_key_cell(
             let action = match key {
                 InterruptKey::StopControl => return,
                 InterruptKey::EscLegacy | InterruptKey::EscKittyPressRelease => ComposerAction::Interrupt,
-                InterruptKey::CtrlCLegacy | InterruptKey::CtrlCKittyPressRelease | InterruptKey::CtrlCCopyEvent => {
+                InterruptKey::CtrlCLegacy | InterruptKey::CtrlCKittyPressRelease => {
+                    ComposerAction::ForwardKey(ForwardedKey::CtrlC)
+                }
+                InterruptKey::CtrlCCopyEvent => {
+                    if !copy_event_forwards_ctrl_c(ctx.os()) {
+                        return;
+                    }
                     ComposerAction::ForwardKey(ForwardedKey::CtrlC)
                 }
             };
@@ -297,7 +314,13 @@ fn dispatch_card_or_overlay_cell(
     let action = match key {
         InterruptKey::StopControl => return,
         InterruptKey::EscLegacy | InterruptKey::EscKittyPressRelease => ComposerAction::ForwardKey(ForwardedKey::Esc),
-        InterruptKey::CtrlCLegacy | InterruptKey::CtrlCKittyPressRelease | InterruptKey::CtrlCCopyEvent => {
+        InterruptKey::CtrlCLegacy | InterruptKey::CtrlCKittyPressRelease => {
+            ComposerAction::ForwardKey(ForwardedKey::CtrlC)
+        }
+        InterruptKey::CtrlCCopyEvent => {
+            if !copy_event_forwards_ctrl_c(ctx.os()) {
+                return;
+            }
             ComposerAction::ForwardKey(ForwardedKey::CtrlC)
         }
     };
@@ -457,7 +480,7 @@ fn all_seven_agent_kinds_x_audit_paths_x_interrupt_keys_match_stop_guard_matrix(
 
                     dispatch_cell(&ctx, &mut app, panel_id, path, key, phase);
                     let actual: Vec<u8> = take_writes(&writes).into_iter().flatten().collect();
-                    let expected = expected_pty_bytes(kind, path, key, phase);
+                    let expected = expected_pty_bytes(kind, path, key, phase, copy_event_forwards_ctrl_c(ctx.os()));
                     assert_eq!(
                         actual, expected,
                         "mismatch for kind={kind:?} path={path:?} key={key:?} phase={phase:?}"
@@ -501,14 +524,39 @@ fn ctrl_c_outside_window_copies_selection_and_forwards_when_empty_for_all_seven_
         );
 
         // 2. Outside the window with text and a selection in the composer:
-        //    Ctrl+C copies locally and writes 0 bytes to the PTY.
+        //    the platform copy shortcut copies locally and writes 0 bytes, and
+        //    plain Ctrl+C with a selection also writes 0 bytes to the PTY.
+        let copy_event_is_ctrl_c = copy_event_forwards_ctrl_c(ctx.os());
+        let select_all_mods = if copy_event_is_ctrl_c {
+            Modifiers::CTRL | Modifiers::COMMAND
+        } else {
+            Modifiers::MAC_CMD | Modifiers::COMMAND
+        };
         let _ = frame(&ctx, &mut app, vec![Event::Text("tide table".to_owned())]);
-        let _ = frame(&ctx, &mut app, vec![key_press(Key::A, Modifiers::CTRL)]);
+        let _ = frame(&ctx, &mut app, vec![key_press(Key::A, select_all_mods)]);
         let _ = take_writes(&writes);
-        let _ = frame(&ctx, &mut app, plain_ctrl_c_copy_events());
+        let copy_events = if copy_event_is_ctrl_c {
+            plain_ctrl_c_copy_events()
+        } else {
+            vec![Event::ModifiersChanged(select_all_mods), Event::Copy]
+        };
+        let copy_output = frame(&ctx, &mut app, copy_events);
         assert!(
             take_writes(&writes).is_empty(),
-            "{kind:?}: Ctrl+C with a composer selection outside window must copy locally and write 0 bytes"
+            "{kind:?}: copy with a composer selection outside window must copy locally and write 0 bytes"
+        );
+        assert!(
+            copy_output
+                .platform_output
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, egui::OutputCommand::CopyText(text) if text == "tide table")),
+            "{kind:?}: copy with a composer selection outside window must copy the selected text"
+        );
+        let _ = frame(&ctx, &mut app, vec![key_press(Key::C, Modifiers::CTRL)]);
+        assert!(
+            take_writes(&writes).is_empty(),
+            "{kind:?}: Ctrl+C with a composer selection outside window must write 0 bytes"
         );
     }
 
