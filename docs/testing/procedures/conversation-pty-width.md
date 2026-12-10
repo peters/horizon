@@ -13,20 +13,20 @@ owner: peters
 ## 1. Purpose
 
 This procedure proves the policy, lifecycle wiring, scaled Terminal view,
-horizontal scroll, and input-armed cursor follow for
-`features.conversation_pty_width` (`CONV-45`, `CONV-46`, `CONV-53` through
-`CONV-57`).
+horizontal and short-panel vertical scroll, and cursor follow for
+`features.conversation_pty_width` (`CONV-45` through `CONV-47`, `CONV-53`
+through `CONV-57`, `CONV-59`).
 
 ## 2. Applicability
 
 - Candidate: a source build of Horizon with `features.conversation_pty_width`
-  wired through `crates/horizon-ui/src/terminal_widget/pty_size.rs` and
-  `crates/horizon-ui/src/terminal_widget/grid_viewport.rs`.
+  wired through `crates/horizon-ui/src/terminal_widget/pty_size.rs`,
+  `crates/horizon-ui/src/terminal_widget/grid_viewport.rs`, and
+  `crates/horizon-ui/src/terminal_widget/scroll_state.rs`.
 - Platforms: Linux with an isolated desktop (`Xvfb` and `openbox`) and macOS
   unit/widget tests.
-- This procedure does not test: short-panel vertical viewport scroll (`CPW-09`,
-  part C) or the **Settings > Agents** control and default flip (`CPW-11`,
-  part D).
+- This procedure does not test the **Settings > Agents** control and default
+  flip (`CPW-11`, part D).
 
 ## 3. Safety
 
@@ -266,7 +266,52 @@ horizontal scroll, and input-armed cursor follow for
    Result: copied text matches the grid slice across scrolled-out columns, and
    both clicks hit the exact cell under the pointer.
 
-### 6.9 CPW-10: Board zoom and detached window
+### 6.9 CPW-09: Short-panel vertical scroll, combined range, and narrow+short interplay
+
+1. Run the short-panel vertical scroll, combined range, scrollbar, trace-replay,
+   and interplay tests:
+
+   ```sh
+   RUSTFLAGS="-D warnings" cargo nextest run --locked -p horizon-ui -- \
+     combined_vertical_position_table \
+     vertical_follow_rules \
+     trace_replay_vertical_follow_keeps_input_and_output_visible \
+     vertical_scrollbar_thumb_size_and_position_over_combined_range \
+     height_drag_below_30_rows_sends_zero_sigwinch_and_keeps_base_cell_size \
+     short_panel_wheel_and_keys_follow_section_35_including_alt_screen_and_mouse_mode \
+     selection_and_copy_span_rows_scrolled_out_at_bottom_and_top \
+     hit_testing_link_file_and_mouse_report_with_vertical_horizontal_and_scale \
+     ime_rect_tracks_scaled_vertical_and_horizontal_offset_and_falls_back_when_offscreen \
+     search_jump_reveals_row_in_short_panel_and_holds_against_follow \
+     short_panel_manual_scroll_holds_during_streaming_and_key_returns_to_input \
+     shell_never_entered_and_follow_panel_stay_exact_when_short \
+     narrow_and_short_panel_interplay_bars_diagonal_wheel_and_scrollbar_drag \
+     vertical_overflow_exhaustion_and_sixty_idle_frames_with_short_panels
+   ```
+
+   Result: all 14 tests pass with exit code `0`.
+
+2. On the isolated desktop with `fixed` set, open a fixed-width agent panel in
+   Terminal view and shorten it to `12` visible rows.
+
+   Result: rows scroll through one vertical scrollbar and do not clip, the PTY
+   stays at `30x120` with `0` `SIGWINCH` signals, and the input box stays
+   visible.
+
+3. Stream multi-line output, then scroll up by hand while output continues, then
+   press a key.
+
+   Result: the viewport follows the streamed tail with zero backward jumps,
+   holds its position after the manual scroll, and returns to the live input
+   box on the key press.
+
+4. Narrow the same `12`-row panel below `60` columns (for example `40` columns).
+
+   Result: both vertical and horizontal scrollbars appear clear of the resize
+   grip, diagonal wheel input moves both axes, and PTY dimensions remain
+   `30x120` with `0` `SIGWINCH` signals.
+
+### 6.10 CPW-10: Board zoom and detached window
 
 1. Run the resize-grip clearance test across zoom factors:
 
@@ -284,7 +329,7 @@ horizontal scroll, and input-armed cursor follow for
    Result: the horizontal scrollbar stays clear of the resize grip at each zoom
    factor, and the detached window keeps `30x120` with `0` `SIGWINCH` signals.
 
-### 6.10 CPW-12: Real agent verification in fixed mode
+### 6.11 CPW-12: Real agent verification in fixed mode
 
 > **CAUTION:** DO NOT PRINT, LOG, OR COPY API KEYS. Pass each key only as an
 > environment variable of the agent process, scan produced files for key
@@ -302,17 +347,22 @@ horizontal scroll, and input-armed cursor follow for
      bar.
    - At `40` columns wide, the horizontal bar appears; a long typed line follows
      the caret, and streamed output causes zero sideways jumps.
+   - In a `12`-row-high panel and in a `40`-column-wide by `12`-row-high panel:
+     the input box stays visible while you type and after you send a prompt, the
+     last output stays visible while output streams, manual scroll up holds
+     while output streams, and a key press returns to the input box.
    - Switch between Conversation view and Terminal view `10` times and drag the
-     width `20` times: `0` `SIGWINCH` signals, and Conversation view shows the
-     same blocks as the transcript with zero duplicates or gaps.
-   - Click a file path and a link in the scaled, scrolled view.
-   - Select and copy text across the scaled, scrolled view.
-   - Answer a permission prompt in the scaled Terminal view.
+     width or height `20` times: `0` `SIGWINCH` signals, and Conversation view
+     shows the same blocks as the transcript with zero duplicates or gaps.
+   - Click a file path and a link in the scaled, vertically and horizontally
+     scrolled view.
+   - Select and copy text across scrolled-out rows and columns.
+   - Answer a permission prompt in the short and narrow Terminal view.
 
    Result: both programs pass every item, and a secret scan of logs finds `0`
    matches.
 
-### 6.11 CPW-13: Profiling comparison against main
+### 6.12 CPW-13: Profiling comparison against main
 
 1. Build `main` and the candidate with
    `cargo build --profile profiling --features trace-profiling` and freeze both
@@ -321,19 +371,19 @@ horizontal scroll, and input-armed cursor follow for
    Result: both frozen candidates build with recorded SHA-256 hashes.
 
 2. Run workload-matched traces (`HORIZON_TRACE_SPANS=1 RUST_LOG=info`) on the
-   isolated desktop for: idle scaled panels (plus one typed character to check
-   echo plus one quiet frame then stop), pointer move over a scaled terminal and
-   empty board, scroll, typing, streaming output at the floor, and a width drag
-   from `40` to `119` to `40` columns.
+   isolated desktop for: idle scaled and short panels, pointer move over a
+   short fixed terminal and empty board, vertical scroll in a short fixed panel,
+   text input, output stream in a short fixed panel, and a width or height drag
+   inside the floor.
 
    Result: normalized per-call `avg_us` for key UI spans shows no regression
-   above noise, idle scaled panels request zero extra repaints, and the width
-   drag keeps `0` PTY resizes and `0` glyph-atlas epoch resets.
+   above noise, idle panels request zero extra repaints, and floor drags keep
+   `0` PTY resizes and `0` glyph-atlas epoch resets.
 
 ## 7. Pass criteria
 
-- `CPW-01` through `CPW-03`, `CPW-05` through `CPW-08`, and `CPW-10` automated
-  checks pass with exit code `0` on Linux and macOS.
+- `CPW-01` through `CPW-03`, `CPW-05` through `CPW-10` automated checks pass
+  with exit code `0` on Linux and macOS.
 - `CPW-04`, `CPW-12`, and `CPW-13` pass on the isolated desktop with recorded
   candidate SHA-256, `SIGWINCH` counts, real-agent results, and span `avg_us`
   comparisons.

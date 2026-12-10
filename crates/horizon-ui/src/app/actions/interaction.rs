@@ -569,18 +569,21 @@ impl HorizonApp {
         let scroll_state = self.panel_render_caches.terminal_scroll_state.get(&panel);
         let cell_size = crate::terminal_widget::wheel_cell_size_for_state(base_cell_size, scroll_state);
         let max_col0 = scroll_state.map_or(0, crate::terminal_widget::TerminalScrollState::last_max_col0);
+        let max_row0 = scroll_state.map_or(0, crate::terminal_widget::TerminalScrollState::last_max_row0);
         let has_h = max_col0 > 0;
         let mode = terminal.mode();
         let mouse_mode = mode.intersects(TermMode::MOUSE_MODE);
         let alt_scroll = mode.contains(TermMode::ALT_SCREEN | TermMode::ALTERNATE_SCROLL);
 
         let history = terminal.history_size();
+        let vertical_limit = history.saturating_add(usize::from(max_row0));
         let (position, col0) = pending.filter(|state| state.panel == panel).map_or_else(
             || {
-                (
-                    terminal.scrollback(),
-                    scroll_state.map_or(0, |s| s.col0().min(max_col0)),
-                )
+                let vertical = scroll_state.map_or_else(
+                    || terminal.scrollback(),
+                    |state| state.combined_vertical_position(terminal.scrollback(), history),
+                );
+                (vertical, scroll_state.map_or(0, |s| s.col0().min(max_col0)))
             },
             |state| (state.scrollback, state.col0),
         );
@@ -602,7 +605,7 @@ impl HorizonApp {
                 col0 >= max_col0
             }
         } else {
-            let v_can = (step.delta.y > 0.0 && position < history) || (step.delta.y < 0.0 && position > 0);
+            let v_can = (step.delta.y > 0.0 && position < vertical_limit) || (step.delta.y < 0.0 && position > 0);
             let h_can = has_h && ((step.delta.x > 0.0 && col0 > 0) || (step.delta.x < 0.0 && col0 < max_col0));
             !(v_can || h_can)
         };
@@ -621,8 +624,8 @@ impl HorizonApp {
             let moved_v = i64::try_from(position)
                 .unwrap_or(i64::MAX)
                 .saturating_add(i64::from(lines));
-            let history_i64 = i64::try_from(history).unwrap_or(i64::MAX);
-            let next_scrollback = usize::try_from(moved_v.clamp(0, history_i64)).unwrap_or(0);
+            let limit_i64 = i64::try_from(vertical_limit).unwrap_or(i64::MAX);
+            let next_scrollback = usize::try_from(moved_v.clamp(0, limit_i64)).unwrap_or(0);
             let moved_h = i32::from(col0).saturating_add(col_delta).clamp(0, i32::from(max_col0));
             let next_col0 = u16::try_from(moved_h).unwrap_or(0);
             *pending = Some(PendingTerminalScroll {

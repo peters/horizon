@@ -627,13 +627,17 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   `GridViewport`, `GridFit::{Exact, FitBoth, FitWidthThenScroll}`) shared by
   rendering, pointer hit-testing, selection, IME cursor placement, and
   scrollbar layout; `terminal_widget/scroll_state.rs` owns per-panel horizontal
-  scroll offsets, pure input-armed follow transitions (`follow_step`,
-  `band_move`), and the two-slot measured cell cache stored in
+  and vertical viewport scroll offsets (`col0`, `row0`), combined scrollback
+  plus `row0` navigation (`scroll_rows`, `set_rows`,
+  `reset_scrollback_for_input`, `scroll_terminal_to_search_match`), pure cursor
+  follow transitions (`follow_step`, `vertical_follow_step`, `band_move`), and
+  the two-slot measured cell cache stored in
   `PanelRenderCaches::terminal_scroll_state` as a sibling of
-  `terminal_grid_cache`; the source guard in
-  `app/panels/conversation_pty_width_tests.rs` prevents other production
+  `terminal_grid_cache`; the source guard in `terminal_widget/grid_viewport.rs`
+  and `app/panels/conversation_pty_width_tests.rs` prevents other production
   modules under `terminal_widget/` or `app/` from performing direct
-  cell-to-pixel arithmetic. Browser-widget input keeps frame-level
+  cell-to-pixel arithmetic or bypassing `scroll_state.rs` for vertical
+  scrollback writes. Browser-widget input keeps frame-level
   coordination in `browser_widget/input.rs`, with independent keyboard/IME and
   pointer-capture state machines in `browser_widget/input/keyboard.rs` and
   `browser_widget/input/pointer.rs`.
