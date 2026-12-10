@@ -292,6 +292,7 @@ pub(in crate::panel) fn apply_panel_start(panel: &mut Panel, mut start: super::P
         new_terminal.write_input(&buffered_input);
     }
     panel.content = PanelContent::Terminal(new_terminal);
+    panel.conversation.reset_generation_tracking();
     if start.session_binding.is_some() {
         panel.session_binding = start.session_binding.take();
     }
@@ -711,6 +712,7 @@ fn build_terminal_panel(
         starting: false,
         conversation: super::super::conversation::ConversationSource::new(id, kind),
         view_override,
+        conversation_view_entered: false,
     }
 }
 
@@ -747,4 +749,54 @@ pub(super) fn prepare_transcript_restore(
     };
 
     (transcript, replay_bytes, had_persisted_state)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::{apply_panel_start, waiting_terminal_panel};
+    use crate::panel::conversation::ConversationWorker;
+    use crate::panel::spawn::PanelStart;
+    use crate::panel::{PanelId, PanelKind, PanelOptions};
+    use crate::terminal::Terminal;
+    use crate::workspace::WorkspaceId;
+
+    #[test]
+    fn apply_panel_start_resets_conversation_generation_tracking_on_same_size_swap() {
+        let opts = PanelOptions {
+            kind: PanelKind::Claude,
+            rows: 30,
+            cols: 120,
+            ..PanelOptions::default()
+        };
+        let mut panel = waiting_terminal_panel(PanelId(1), WorkspaceId(1), "p-1".to_string(), opts);
+        let worker = ConversationWorker::new();
+        let now = Instant::now();
+
+        // Populate last_submitted_generation on the placeholder terminal (generation 0).
+        panel.update_conversation_at(&worker, true, true, now);
+        assert_eq!(panel.terminal().expect("placeholder terminal").content_generation(), 0);
+
+        // Swap in a fresh terminal already sized to the exact same 30x120 grid
+        // (so resize_immediately does not bump its generation from 0).
+        let live_terminal = Terminal::new_static(30, 120, 100, false, "❯ hello\r\n● hi\r\n".as_bytes(), false);
+        assert_eq!(live_terminal.content_generation(), 0);
+        let applied = apply_panel_start(
+            &mut panel,
+            PanelStart {
+                terminal: Some(live_terminal),
+                session_binding: None,
+                ssh_status: None,
+                error: None,
+            },
+        );
+        assert!(applied);
+        assert!(
+            !panel
+                .conversation()
+                .is_settled(panel.terminal().expect("live terminal")),
+            "terminal swap must clear stale generation tracking so live content is not skipped"
+        );
+    }
 }

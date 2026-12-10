@@ -259,6 +259,7 @@ impl Terminal {
             pending_clipboard: PendingClipboard::default(),
             pending_pty_resize: None,
             pty_resized: false,
+            pty_resize_count: 0,
             child_exited: false,
             child_exit_status: None,
             answered_query: false,
