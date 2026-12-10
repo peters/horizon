@@ -248,6 +248,10 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   across new revision, prepend, eviction, first measurement, streaming growth,
   picture probe or failure, tool-run expand or collapse, width and zoom
   `within_fraction` restore, and viewport or composer height change. The
+  table-driven embed-convergence test proves zero frame-2 off-screen
+  re-measures, probe-to-paint height agreement within `OFFSET_EPSILON`, and
+  zero idle repaint requests across every container kind, depth cutoff, and
+  zoom (`1.0`, `1.5`, and `3.0`). The
   randomized property test passes across mixed document and layout sequences,
   tail-follow stays at the bottom across every cause, `scroll_to_block` returns
   `Scheduled` or `NotLoaded` on the same pin, 24,000 lines at high zoom stay

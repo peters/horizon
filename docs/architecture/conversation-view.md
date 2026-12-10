@@ -329,9 +329,14 @@ conversation renderer:
 - **Same-frame convergence.** Before the `ScrollArea` paints,
   `premeasure::converge_visible_heights_before_paint` measures any unmeasured
   or embed-changed visible and overscan blocks off-screen in bounded passes
-  (at most `MAX_PREMEASURE_PASSES = 4`) and resolves the active pin. On a
-  steady frame where all visible and overscan slots are already measured and no
-  embed height changed, the pre-measure step returns at once. If a visible or
+  (at most `MAX_PREMEASURE_PASSES = 4`) and resolves the active pin. The
+  embed-height probe calls the same pure width helpers and `MAX_RENDER_DEPTH`
+  cutoff in `blocks.rs` as the paint path (person bubble, quote inset, list
+  marker columns for plain, task, and ordered items, and depth cutoff), so the
+  probe sum matches the painted sum for every container kind. On a steady frame
+  where all visible and overscan slots are already measured and no embed height
+  changed, the pre-measure step returns at once with zero off-screen
+  re-measures. If a visible or
   overscan block still changes height during paint, pass 0 records the exact
   height, restores the anchor, and calls `ctx.request_discard` once so the
   same frame settles before presentation.

@@ -8,10 +8,14 @@
 use egui::{Align, Layout, Pos2, Rect, Sense, Ui, Vec2};
 use horizon_conversation::{BlockBody, BlockId, ConversationDocument, Embed, Node};
 
-use super::blocks::{BlockRenderCtx, render_block};
+use super::blocks::{
+    BlockRenderCtx, ListMarkerInputs, block_node_root, can_descend_container, can_render_nodes,
+    list_item_marker_col_width, list_item_wrap_width, list_ordered_marker_col_width, quote_horizontal_metrics,
+    render_block,
+};
 use super::cache::CachedBlockLayout;
 use super::inline::GalleyPool;
-use super::style::{ConversationMetrics, MAX_RENDER_DEPTH};
+use super::style::ConversationMetrics;
 use super::viewport::block_layout_cache_key;
 use super::virtual_list::{AnchorRestoreMode, ScrollAnchor, VirtualListState};
 use super::{ConversationAction, ConversationView, ConversationViewOptions, EmbedPainter};
@@ -20,7 +24,7 @@ use super::{ConversationAction, ConversationView, ConversationViewOptions, Embed
 const MAX_PREMEASURE_PASSES: usize = 4;
 
 /// Minimum offset change (logical points) that requires updating the scroll override.
-const OFFSET_EPSILON: f32 = 0.01;
+pub(super) const OFFSET_EPSILON: f32 = 0.01;
 
 struct SizingEmbedPainter<'a> {
     inner: &'a dyn EmbedPainter,
@@ -392,6 +396,10 @@ impl ConversationView {
     ) -> Option<(f32, f32)> {
         let block = doc.blocks.get(idx)?;
         let slot = self.virtual_list.slots().get(idx).copied()?;
+        #[cfg(test)]
+        {
+            self.last_frame_offscreen_premeasures = self.last_frame_offscreen_premeasures.saturating_add(1);
+        }
 
         if matches!(block.body, BlockBody::Divider(_)) {
             let height = (metrics.body_line_height + 6.0 * metrics.zoom).max(20.0 * metrics.zoom);
@@ -491,25 +499,17 @@ fn visible_range_at(
     list.visible_range(adj_min, adj_max, overscan)
 }
 
-fn measure_block_embed_heights(
+pub(super) fn measure_block_embed_heights(
     ui: &mut Ui,
     body: &BlockBody,
     column_width: f32,
     metrics: &ConversationMetrics,
     embed_painter: &dyn EmbedPainter,
 ) -> Option<f32> {
-    match body {
-        BlockBody::Person(nodes) => {
-            let max_bubble_width = (column_width * metrics.person_max_width_ratio)
-                .max(80.0)
-                .min(column_width);
-            let pad_x = f32::from(metrics.bubble_pad_x) * 2.0;
-            let inner_max_width = (max_bubble_width - pad_x).max(40.0);
-            measure_nodes_embed_heights(ui, nodes, inner_max_width, 0, metrics, embed_painter)
-        }
-        BlockBody::Agent(nodes) => measure_nodes_embed_heights(ui, nodes, column_width, 0, metrics, embed_painter),
-        BlockBody::ToolRun(_) | BlockBody::Question(_) | BlockBody::Divider(_) => Some(0.0),
-    }
+    let Some((nodes, root_width)) = block_node_root(body, column_width, metrics) else {
+        return Some(0.0);
+    };
+    measure_nodes_embed_heights(ui, nodes, root_width, 0, metrics, embed_painter)
 }
 
 fn measure_nodes_embed_heights(
@@ -520,7 +520,7 @@ fn measure_nodes_embed_heights(
     metrics: &ConversationMetrics,
     embed_painter: &dyn EmbedPainter,
 ) -> Option<f32> {
-    if depth > MAX_RENDER_DEPTH {
+    if !can_render_nodes(depth) {
         return Some(0.0);
     }
     let mut total = 0.0_f32;
@@ -530,13 +530,31 @@ fn measure_nodes_embed_heights(
                 total += embed_painter.measure_embed_height(ui, embed, wrap_width, metrics)?;
             }
             Node::Quote(children) => {
-                let indent = metrics.quote_bar_width + metrics.quote_pad_left;
-                let inner_w = (wrap_width - indent).max(40.0);
+                if !can_descend_container(depth) {
+                    continue;
+                }
+                let (_, inner_w) = quote_horizontal_metrics(wrap_width, metrics);
                 total += measure_nodes_embed_heights(ui, children, inner_w, depth + 1, metrics, embed_painter)?;
             }
-            Node::List { items, .. } => {
-                let item_w = (wrap_width - metrics.list_indent).max(40.0);
+            Node::List { ordered, start, items } => {
+                if !can_descend_container(depth) {
+                    continue;
+                }
+                let ordered_marker_col = list_ordered_marker_col_width(
+                    ui,
+                    ListMarkerInputs {
+                        ordered: *ordered,
+                        start: *start,
+                        item_count: items.len(),
+                        wrap_width,
+                        indent: 0.0,
+                    },
+                    metrics,
+                    None,
+                );
                 for item in items {
+                    let marker_col = list_item_marker_col_width(item, *ordered, ordered_marker_col, metrics);
+                    let item_w = list_item_wrap_width(wrap_width, marker_col);
                     total += measure_nodes_embed_heights(ui, &item.nodes, item_w, depth + 1, metrics, embed_painter)?;
                 }
             }

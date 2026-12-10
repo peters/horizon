@@ -4,6 +4,7 @@
 //! and zero idle repaint requests.
 
 mod causes;
+mod embed_convergence;
 mod layout_and_property;
 
 use std::fmt::Write as _;
@@ -166,6 +167,11 @@ pub(super) fn assert_idle_zero_repaints(
         assert!(
             !view.virtual_list.has_pending_scroll(),
             "{label}: idle step {step} armed a pending scroll"
+        );
+        assert_eq!(
+            view.last_frame_offscreen_premeasures(),
+            0,
+            "{label}: idle step {step} unexpectedly ran offscreen pre-measures"
         );
         assert_eq!(
             cap.repaint_delay,

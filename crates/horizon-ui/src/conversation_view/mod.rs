@@ -264,6 +264,8 @@ pub struct ConversationView {
     #[cfg(test)]
     last_frame_shaped_galleys: usize,
     #[cfg(test)]
+    last_frame_offscreen_premeasures: usize,
+    #[cfg(test)]
     last_layout: LastLayoutSnapshot,
 }
 
@@ -311,6 +313,8 @@ impl ConversationView {
             last_doc_has_embeds: false,
             #[cfg(test)]
             last_frame_shaped_galleys: 0,
+            #[cfg(test)]
+            last_frame_offscreen_premeasures: 0,
             #[cfg(test)]
             last_layout: LastLayoutSnapshot::default(),
         }
@@ -396,6 +400,12 @@ impl ConversationView {
 
     #[cfg(test)]
     #[must_use]
+    pub const fn last_frame_offscreen_premeasures(&self) -> usize {
+        self.last_frame_offscreen_premeasures
+    }
+
+    #[cfg(test)]
+    #[must_use]
     pub(super) fn cached_block_galleys(&self, block_id: BlockId) -> Option<Arc<CachedBlockLayout>> {
         self.cache.peek(block_id)
     }
@@ -476,6 +486,7 @@ impl ConversationView {
             #[cfg(test)]
             {
                 self.last_frame_shaped_galleys = 0;
+                self.last_frame_offscreen_premeasures = 0;
             }
         }
         let frame = self.frame_counter;
