@@ -305,7 +305,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   search bar keeps its keys. Terminal view still forwards all eight keys to the
   PTY unchanged, `StopGuard` handling of `Escape` stays unchanged, and every
   automated test passes with zero idle repaints.
-- **CV-69** Start a real agent (Claude Code and Codex) in Conversation view on
+- **CV-71** Start a real agent (Claude Code and Codex) in Conversation view on
   an isolated desktop and produce a multi-turn transcript of at least 20 screens
   with an active streaming turn at the bottom. Scroll 20 or more screens up to
   the top while output streams, start a 60 frames per second capture, and click
