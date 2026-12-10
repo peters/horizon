@@ -3,6 +3,7 @@
 
 mod brief;
 mod command;
+mod context_use;
 mod discovery;
 mod ledger;
 mod lifecycle;
@@ -21,6 +22,7 @@ pub(crate) use startup::{RestoreBudget, WorkContinuation, append_seed, configure
 
 pub use crate::runtime_state::live_claude_session_ids_for_horizon_root;
 pub use brief::{AgentBrief, MAX_BRIEF_HEAD_BYTES, MAX_BRIEF_HEAD_LINE_BYTES, MAX_BRIEF_HEAD_LINES};
+pub use context_use::{AgentContextUse, MAX_CONTEXT_TOKENS};
 pub use lifecycle::{
     ReconciledPanelSession, ResolvedSessionFacts, SessionFactsCache, WatchedAgentPanel, WatchedAgentPoll,
     WatchedPanelGitTarget, poll_watched_agent_panels, user_home_for_horizon_root, watched_panel_git_targets,

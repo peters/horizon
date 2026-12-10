@@ -5,7 +5,7 @@ use super::super::HorizonApp;
 use super::super::panel_chrome::details::PreparedDetailsDrawer;
 use super::super::panel_chrome::{
     COPIED_FEEDBACK_SECS, DetailsCollectInput, HeadLayout, PanelHead, collect_panel_details, paint_details_drawer,
-    prepare_details_drawer, show_details_tool,
+    prepare_details_drawer, show_details_tool, unix_now_ms,
 };
 use super::{PanelSnapshot, PanelUiOutcome};
 
@@ -196,6 +196,10 @@ impl HorizonApp {
             .flatten();
         let home_dir = horizon_core::user_home_dir();
         let title = panel.display_title();
+        let context = self
+            .attention
+            .context_readout(&panel.local_id)
+            .map(|readout| readout.details_value(unix_now_ms()));
         let pairs = collect_panel_details(&DetailsCollectInput {
             title: title.as_ref(),
             kind: panel.kind,
@@ -208,6 +212,7 @@ impl HorizonApp {
             copied_active,
             history_size: ctx.snapshot.history_size,
             scrollback_limit: ctx.snapshot.scrollback_limit,
+            context: context.as_deref(),
         });
         Some(prepare_details_drawer(
             ui.painter(),

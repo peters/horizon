@@ -13,6 +13,7 @@ use super::super::RenameEditAction;
 use super::super::util::short_session_id;
 use super::PanelChrome;
 use super::badges::paint_history_text;
+use super::context::{CONTEXT_FONT_SIZE, ContextChip, context_color};
 use super::head::{ACCENT_DOT_RADIUS, HeadLayout, SESSION_ID_GAP};
 use super::status::{paint_attention_status, paint_ssh_status};
 
@@ -32,6 +33,7 @@ pub(super) fn paint_titlebar_contents(
     chrome: &PanelChrome<'_>,
     layout: &HeadLayout,
     history_text: Option<&str>,
+    context: Option<(ContextChip<'_>, f32)>,
     accent: Color32,
 ) {
     let row1_cy = layout.head.row1.center().y;
@@ -64,6 +66,15 @@ pub(super) fn paint_titlebar_contents(
             FontId::monospace(SESSION_ID_FONT_SIZE),
             theme::FG_DIM(),
         );
+        if let Some((chip, offset)) = context {
+            painter.text(
+                pos2(sid_x + offset, row1_cy),
+                Align2::LEFT_CENTER,
+                chip.text,
+                FontId::monospace(CONTEXT_FONT_SIZE),
+                context_color(chip.cold),
+            );
+        }
     }
 
     if let Some(rect) = layout.attention_rect {
