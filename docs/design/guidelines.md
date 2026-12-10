@@ -271,6 +271,7 @@ resulting hex values below are computed from the token values above.
 | Unfocused panel border | `BORDER_SUBTLE` | `#273042` | `#DBD4C7` |
 | Terminal selection | `alpha(ACCENT, 76)` over `PANEL_BG`, text `FG` | | |
 | Checked checkbox fill (dialog) | solid `ACCENT`, `BG` check mark | `#6A90FF` | `#3A56D4` |
+| Conversation muted text (`muted_text`) | `blend(FG_DIM, FG_SOFT, 0.40)` dark; `blend(FG_DIM, FG_SOFT, 0.66)` light | `#8995AC` | `#5F6874` |
 
 Accent-tint amounts follow a ladder: about 0.05-0.10 for a resting tint
 (workspace label, panel titlebar unfocused at 0.10), 0.12-0.22 for a hover or

@@ -946,15 +946,11 @@ fn hub_stores_and_replays_stream_epoch_with_last_revision_on_home_reconnect() {
     assert_eq!(replayed.last_revision, 40);
 }
 
-#[test]
-fn hub_isolates_v1_only_peer_without_epoch_capability() {
-    let dir = tempdir().expect("tempdir");
-    let hub = start_hub(&test_hub_config(dir.path().join("hub.sqlite"))).expect("start hub");
+fn verify_v1_only_home_is_isolated(dir: &std::path::Path) {
+    let hub = start_hub(&test_hub_config(dir.join("hub-v1-home.sqlite"))).expect("start hub");
     let tok_home = issue_tok(&hub, "dev-home", "Home", DeviceRole::Full, "node-home");
     let tok_away_new = issue_tok(&hub, "dev-away-new", "Away New", DeviceRole::Full, "");
-    let tok_away_v1 = issue_tok(&hub, "dev-away-v1", "Away V1", DeviceRole::Full, "");
 
-    // 1. Home with only `conversation-v1` (no `conversation-epoch-v1`): hub returns Unavailable and never forwards.
     let (mut home_v1, _) = connect_peer(
         hub.local_addr(),
         &tok_home,
@@ -1001,10 +997,13 @@ fn hub_isolates_v1_only_peer_without_epoch_capability() {
             "v1-only home without epoch capability must never receive ConversationSubscribe"
         );
     });
-    drop(home_v1);
-    drop(away_new);
+}
 
-    // 2. Away with only `conversation-v1` (no `conversation-epoch-v1`): hub ignores subscribe and never forwards.
+fn verify_v1_only_away_is_isolated(dir: &std::path::Path) {
+    let hub = start_hub(&test_hub_config(dir.join("hub-v1-away.sqlite"))).expect("start hub");
+    let tok_home = issue_tok(&hub, "dev-home", "Home", DeviceRole::Full, "node-home");
+    let tok_away_v1 = issue_tok(&hub, "dev-away-v1", "Away V1", DeviceRole::Full, "");
+
     let (mut home_new, _) = connect_peer(
         hub.local_addr(),
         &tok_home,
@@ -1037,10 +1036,31 @@ fn hub_isolates_v1_only_peer_without_epoch_capability() {
             stream_epoch: 0,
         }),
     );
-    ping_pong_barrier(&mut home_new, 2, |p| {
+    // Drain away_v1 first so the hub is guaranteed to have processed its subscribe before checking home_new.
+    ping_pong_barrier(&mut away_v1, 2, |p| {
+        assert!(
+            !matches!(
+                p,
+                EnvelopePayload::ConversationFull(_)
+                    | EnvelopePayload::ConversationDelta(_)
+                    | EnvelopePayload::ConversationFallback(_)
+            ),
+            "v1-only away must receive no conversation frames"
+        );
+    });
+    ping_pong_barrier(&mut home_new, 3, |p| {
         assert!(
             !matches!(p, EnvelopePayload::ConversationSubscribe(_)),
             "home must never receive ConversationSubscribe from v1-only away"
         );
     });
+}
+
+#[test]
+fn hub_isolates_v1_only_peer_without_epoch_capability() {
+    let dir = tempdir().expect("tempdir");
+    // Run the two isolation cases on separate hubs so the capable away session from
+    // the v1-only home check cannot race with the upgraded home connecting in case 2.
+    verify_v1_only_home_is_isolated(dir.path());
+    verify_v1_only_away_is_isolated(dir.path());
 }

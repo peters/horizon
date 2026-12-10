@@ -99,6 +99,31 @@ impl<'a> GalleyPool<'a> {
         }
     }
 
+    /// Maximum galley width among the remaining cached galleys on a cache hit.
+    #[must_use]
+    pub fn hit_remaining_max_width(&self) -> Option<f32> {
+        match self {
+            Self::Hit { galleys, cursor } => Some(
+                galleys
+                    .get(*cursor..)
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|entry| entry.galley.size().x)
+                    .fold(0.0_f32, f32::max),
+            ),
+            Self::Miss { .. } => None,
+        }
+    }
+
+    /// Slice of galleys recorded in a miss pool starting at `start`.
+    #[must_use]
+    pub fn miss_slice_from(&self, start: usize) -> Option<&[CachedTextGalley]> {
+        match self {
+            Self::Hit { .. } => None,
+            Self::Miss { galleys, .. } => Some(galleys.get(start..).unwrap_or(&[])),
+        }
+    }
+
     /// Record the total chunk count on the first galley of a split paragraph
     /// in a miss pool so subsequent cache-hit frames skip rescanning the text.
     pub fn set_chunk_count_at(&mut self, index: usize, count: usize) {
@@ -329,11 +354,7 @@ fn text_format_for_inline(
     } else {
         base_font.clone()
     };
-    let color = if is_link || style.is_code() {
-        theme::ACCENT()
-    } else {
-        base_color
-    };
+    let color = if is_link { theme::ACCENT() } else { base_color };
 
     let mut fmt = typeface::format(&font_id, color, weight);
     fmt.line_height = Some(line_height);
@@ -341,7 +362,7 @@ fn text_format_for_inline(
         fmt.italics = true;
     }
     if style.is_code() {
-        fmt.background = theme::PANEL_BG_ALT();
+        fmt.background = theme::alpha(theme::FG_SOFT(), 28);
     }
     if style.is_strikethrough() {
         fmt.strikethrough = Stroke::new(1.0, color);

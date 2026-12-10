@@ -4,7 +4,7 @@ use egui::{Pos2, Rect};
 use horizon_core::{Panel, SelectionType, TerminalSide};
 
 use super::super::grid_viewport::GridViewport;
-use super::super::scroll_state::TerminalScrollState;
+use super::super::scroll_state::{TerminalScrollState, scroll_rows};
 use super::PointerContext;
 
 pub(super) const SELECTION_AUTO_SCROLL_INTERVAL: Duration = Duration::from_millis(16);
@@ -14,22 +14,22 @@ pub(super) fn handle_pointer_selection_drag(
     pos: Pos2,
     body_rect: Rect,
     viewport: &mut GridViewport,
-    scroll_state: Option<&mut TerminalScrollState>,
+    mut scroll_state: Option<&mut TerminalScrollState>,
 ) -> bool {
     let mut scrolled = false;
 
     if pos.y < body_rect.min.y {
-        let scrollback_before = panel.terminal().map_or(0, horizon_core::Terminal::scrollback);
         let overshoot = body_rect.min.y - pos.y;
         let lines = viewport.overshoot_rows(overshoot);
-        panel.scroll_scrollback_by(lines);
-        scrolled |= panel.terminal().map_or(0, horizon_core::Terminal::scrollback) != scrollback_before;
+        if let Some(terminal) = panel.terminal_mut() {
+            scrolled |= scroll_rows(terminal, scroll_state.as_deref_mut(), viewport, lines);
+        }
     } else if pos.y > body_rect.max.y {
-        let scrollback_before = panel.terminal().map_or(0, horizon_core::Terminal::scrollback);
         let overshoot = pos.y - body_rect.max.y;
         let lines = viewport.overshoot_rows(overshoot);
-        panel.scroll_scrollback_by(-lines);
-        scrolled |= panel.terminal().map_or(0, horizon_core::Terminal::scrollback) != scrollback_before;
+        if let Some(terminal) = panel.terminal_mut() {
+            scrolled |= scroll_rows(terminal, scroll_state.as_deref_mut(), viewport, -lines);
+        }
     }
 
     if viewport.max_col0 > 0

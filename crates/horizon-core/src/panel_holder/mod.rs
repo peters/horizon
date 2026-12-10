@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 
 use horizon_pty_tap::frames;
 use sha2::{Digest, Sha256};
+use socket2::{Domain, SockAddr, Socket, Type};
 
 use crate::util::spawn_stand_in;
 use crate::{HorizonHome, HorizonHomeError};
@@ -69,8 +70,8 @@ const SOCKET_MODE: u32 = 0o600;
 const MAX_SOCKET_PATH: usize = 100;
 /// The time that a start waits for the hello of its holder.
 const START_BOUND: Duration = Duration::from_secs(5);
-/// The time that a probe waits for the answer of a holder.
-const READ_BOUND: Duration = Duration::from_secs(2);
+/// The time that a probe or attach waits for the answer of a holder.
+pub(crate) const READ_BOUND: Duration = Duration::from_secs(2);
 /// The time that a holder has to end its link after a `Close`: `panel/termination.rs`.
 const END_BOUND: Duration = Duration::from_secs(6);
 /// The pause between two probes of a start.
@@ -332,6 +333,45 @@ fn wait_for_holder(child: &mut Child, home: &HorizonHome, local_id: &str) -> Res
     }
 }
 
+/// Connects to a holder Unix socket with `SO_RCVTIMEO` already configured.
+///
+/// Configuring the read timeout before `connect` prevents a macOS/BSD race
+/// where `setsockopt(SO_RCVTIMEO)` returns `EINVAL` if the peer writes its
+/// reply (such as `Frame::Refusal` or `Frame::Hello` and `Frame::Replay`) and
+/// closes before the client sets the timeout.
+pub(crate) fn connect_with_read_timeout(path: &Path, timeout: Duration) -> io::Result<UnixStream> {
+    let socket = Socket::new(Domain::UNIX, Type::STREAM, None)?;
+    socket.set_read_timeout(Some(timeout))?;
+    socket.connect(&SockAddr::unix(path)?)?;
+    Ok(UnixStream::from(std::os::fd::OwnedFd::from(socket)))
+}
+
+/// Applies `SO_RCVTIMEO` to an already-connected holder socket unless it is
+/// already set or the peer has already disconnected.
+///
+/// On macOS/BSD, `setsockopt(SO_RCVTIMEO)` and `getpeername` both return
+/// `EINVAL` (or `ENOTCONN`) on a peer-closed `AF_UNIX` stream even while
+/// buffered bytes remain readable. Once the peer has closed, reads drain the
+/// kernel buffer and reach EOF without blocking, so proceeding is bounded.
+pub(crate) fn apply_read_timeout(socket: &UnixStream, timeout: Duration) -> io::Result<()> {
+    if socket.read_timeout().ok().flatten() == Some(timeout) {
+        return Ok(());
+    }
+    match socket.set_read_timeout(Some(timeout)) {
+        Ok(()) => Ok(()),
+        Err(error)
+            if error.kind() == io::ErrorKind::InvalidInput
+                && matches!(
+                    socket.peer_addr().err().map(|peer_err| peer_err.kind()),
+                    Some(io::ErrorKind::InvalidInput | io::ErrorKind::NotConnected)
+                ) =>
+        {
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Answers the hello of the live holder of `local_id`, or `None` when no holder
 /// listens on its socket.
 ///
@@ -344,10 +384,9 @@ fn wait_for_holder(child: &mut Child, home: &HorizonHome, local_id: &str) -> Res
 /// Returns why the socket cannot be reached, or that the answer is no hello.
 pub fn probe(home: &HorizonHome, local_id: &str) -> Result<Option<Hello>, HolderError> {
     let paths = Paths::of(home, local_id)?;
-    let Ok(mut stream) = UnixStream::connect(paths.socket()) else {
+    let Ok(mut stream) = connect_with_read_timeout(paths.socket(), READ_BOUND) else {
         return Ok(None);
     };
-    stream.set_read_timeout(Some(READ_BOUND))?;
     match frames::read_one(&mut stream)? {
         frames::Frame::Hello(hello) => Ok(Some(hello)),
         frames::Frame::Refusal => Err(HolderError::Busy),
@@ -368,7 +407,7 @@ pub fn probe(home: &HorizonHome, local_id: &str) -> Result<Option<Hello>, Holder
 pub fn linked(home: &HorizonHome, local_id: &str) -> Result<Option<Linked>, HolderError> {
     let deadline = Instant::now() + READ_BOUND;
     loop {
-        let mut socket = match UnixStream::connect(Paths::of(home, local_id)?.socket()) {
+        let mut socket = match connect_with_read_timeout(Paths::of(home, local_id)?.socket(), READ_BOUND) {
             Ok(socket) => socket,
             Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => {
                 return Ok(None);
@@ -439,11 +478,10 @@ pub fn close_unshown(home: &HorizonHome, shown: &BTreeSet<String>) -> Result<Uns
 fn end_holder(path: &Path) -> Option<bool> {
     let deadline = Instant::now() + READ_BOUND;
     loop {
-        let Ok(mut stream) = UnixStream::connect(path) else {
+        let Ok(mut stream) = connect_with_read_timeout(path, READ_BOUND) else {
             let _ = fs::remove_file(path);
             return None;
         };
-        let _ = stream.set_read_timeout(Some(READ_BOUND));
         match frames::read_one(&mut stream) {
             Ok(frames::Frame::Hello(_)) if frames::write(&mut stream, &frames::Frame::Close).is_ok() => {
                 return Some(link_ended(stream) && UnixStream::connect(path).is_err());

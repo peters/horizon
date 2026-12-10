@@ -10,8 +10,7 @@ use super::{
 };
 
 /// The time that an attach waits for the hello of its holder.
-#[allow(dead_code)] // Used by holder_hello in follow-up PR.
-const HELLO_BOUND: Duration = Duration::from_secs(2);
+const HELLO_BOUND: Duration = crate::panel_holder::READ_BOUND;
 
 /// The size of the terminal that `options` names.
 fn window_size_of(options: &TerminalSpawnOptions) -> WindowSize {
@@ -31,8 +30,7 @@ fn window_size_of(options: &TerminalSpawnOptions) -> WindowSize {
 /// Returns why the holder answers no hello, or no replay that its hello names.
 #[allow(dead_code)] // Used by panel_holder in follow-up PR.
 pub(crate) fn holder_hello(socket: &mut UnixStream) -> Result<(Hello, Vec<u8>)> {
-    socket
-        .set_read_timeout(Some(HELLO_BOUND))
+    crate::panel_holder::apply_read_timeout(socket, HELLO_BOUND)
         .map_err(|error| Error::Pty(format!("the link of the holder takes no bound: {error}")))?;
     let answered =
         frames::read_one(socket).map_err(|error| Error::Pty(format!("the holder answered no hello: {error}")))?;

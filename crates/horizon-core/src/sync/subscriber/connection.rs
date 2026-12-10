@@ -736,9 +736,59 @@ mod tests {
         })
     }
 
-    fn send_env(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) {
+    fn ws_server_binary_frame_len(payload_len: usize) -> usize {
+        let header_len = if payload_len < 126 {
+            2
+        } else if u16::try_from(payload_len).is_ok() {
+            4
+        } else {
+            10
+        };
+        header_len + payload_len
+    }
+
+    fn send_env_wire_len(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) -> usize {
         let bytes = encode_envelope(&SyncEnvelope { payload: Some(payload) }).expect("encode");
+        let wire_len = ws_server_binary_frame_len(bytes.len());
         ws.send(Message::Binary(bytes.into())).expect("send ws");
+        wire_len
+    }
+
+    fn send_env(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayload) {
+        let _ = send_env_wire_len(ws, payload);
+    }
+
+    /// Sends all `payloads` on `server_ws` and waits until every frame byte has
+    /// reached `client_ws`'s kernel receive buffer, so non-blocking reads in the
+    /// test do not race loopback TCP delivery.
+    fn send_and_wait_readable(
+        server_ws: &mut WebSocket<TcpStream>,
+        client_ws: &WebSocket<TcpStream>,
+        payloads: impl IntoIterator<Item = EnvelopePayload>,
+    ) {
+        let mut ws_poll = WsPoll::new(client_ws).expect("ws poll");
+        let mut expected_bytes = 0usize;
+        for payload in payloads {
+            expected_bytes += send_env_wire_len(server_ws, payload);
+        }
+        let mut probe = vec![0u8; expected_bytes];
+        let deadline = Instant::now() + Duration::from_secs(5);
+        WsPoll::prepare_read(client_ws);
+        loop {
+            match client_ws.get_ref().peek(&mut probe) {
+                Ok(n) if n >= expected_bytes => break,
+                Ok(_) => {}
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {}
+                Err(e) => panic!("unexpected peek error waiting for {expected_bytes} bytes: {e}"),
+            }
+            let rem = deadline.saturating_duration_since(Instant::now());
+            assert!(
+                !rem.is_zero(),
+                "timed out waiting for {expected_bytes} bytes on loopback socket"
+            );
+            ws_poll.wait(Some(rem.min(Duration::from_millis(5))));
+        }
+        WsPoll::restore_blocking(client_ws);
     }
 
     fn recv_env(ws: &mut WebSocket<TcpStream>) -> EnvelopePayload {
@@ -879,9 +929,11 @@ mod tests {
         let (mut client_ws, mut server_ws) = loopback_ws_pair();
         let (mut cache, shared, video_rt, session) = test_sub_ctx(dir.path());
 
-        for idx in 0..QUEUED_PAYLOADS {
-            send_env(&mut server_ws, single_line_batch(idx, &format!("catchup-{idx:02}")));
-        }
+        send_and_wait_readable(
+            &mut server_ws,
+            &client_ws,
+            (0..QUEUED_PAYLOADS).map(|idx| single_line_batch(idx, &format!("catchup-{idx:02}"))),
+        );
         assert!(enqueue_mem_raw_chunks(&shared, ("home-a", "p-1"), b"k", DEFAULT_INPUT_TTL_MS).is_ok());
         assert!(shared.is_input_pending());
 
@@ -950,9 +1002,11 @@ mod tests {
         let (mut client_ws, mut server_ws) = loopback_ws_pair();
         let (mut cache, shared, video_rt, session) = test_sub_ctx(dir.path());
 
-        for idx in 0..QUEUED_PAYLOADS {
-            send_env(&mut server_ws, single_line_batch(idx, &format!("stream-{idx:02}")));
-        }
+        send_and_wait_readable(
+            &mut server_ws,
+            &client_ws,
+            (0..QUEUED_PAYLOADS).map(|idx| single_line_batch(idx, &format!("stream-{idx:02}"))),
+        );
 
         let (mut rx, mut last_sweep) = (Instant::now(), Instant::now());
         let mut ctx = (&mut client_ws, &mut cache, shared.as_ref(), session);

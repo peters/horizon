@@ -188,8 +188,7 @@ struct Client {
 
 impl Client {
     fn attach(socket: &Path) -> Self {
-        let stream = UnixStream::connect(socket).expect("the socket of the holder");
-        stream.set_read_timeout(Some(TEST_BOUND)).expect("a read bound");
+        let stream = super::connect_with_read_timeout(socket, TEST_BOUND).expect("the socket of the holder");
         Self { stream }
     }
 
@@ -941,4 +940,41 @@ fn a_socket_that_nobody_listens_on_is_removed_at_start() {
         "a socket that nobody listens on ends no program"
     );
     assert!(!socket.socket().exists(), "the start removed the stale socket");
+}
+
+/// On macOS/BSD, `setsockopt(SO_RCVTIMEO)` returns `EINVAL` once the peer
+/// closes an `AF_UNIX` stream. Connecting with the timeout pre-configured and
+/// applying it through `apply_read_timeout` preserves buffered frames even when
+/// the holder closes synchronously before the client reads.
+#[test]
+fn connect_with_read_timeout_reads_buffered_refusal_after_peer_closes() {
+    let (_folder, home) = temp_home();
+    let paths = Paths::of(&home, "refusal-peer-closed").expect("the socket of the holder");
+    paths.prepare().expect("the folder of the sockets");
+    let listener = paths.bind().expect("bind listener");
+    let (closed_tx, closed_rx) = mpsc::channel();
+
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().expect("accept client");
+        frames::write(&mut stream, &Frame::Refusal).expect("write refusal");
+        drop(stream);
+        drop(listener);
+        closed_tx.send(()).expect("signal peer closed");
+    });
+
+    let mut stream =
+        super::connect_with_read_timeout(paths.socket(), super::READ_BOUND).expect("connect with read timeout");
+    closed_rx
+        .recv_timeout(TEST_BOUND)
+        .expect("peer closed before client read");
+    assert_eq!(
+        stream.read_timeout().expect("read_timeout stays readable"),
+        Some(super::READ_BOUND)
+    );
+    super::apply_read_timeout(&stream, super::READ_BOUND).expect("apply_read_timeout succeeds on peer-closed socket");
+    assert_eq!(
+        frames::read_one(&mut stream).expect("buffered refusal must still be read after peer closes"),
+        Frame::Refusal
+    );
+    server.join().expect("server thread");
 }
