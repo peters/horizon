@@ -243,6 +243,38 @@ fn agents_tile_creates_workspace_then_panel_when_summary_arrives() {
 }
 
 #[test]
+fn a_second_tile_press_while_a_start_waits_sends_nothing() {
+    let (_tmp, ctx, mut app) = setup_empty_home(SyncDeviceRole::Full, true);
+    app.start_welcome_tile(&ctx, WelcomeTile::Agents);
+    app.start_welcome_tile(&ctx, WelcomeTile::Browser);
+    app.start_welcome_tile(&ctx, WelcomeTile::Agents);
+    assert_eq!(app.sync.test_input_record_count(), 1, "only one CreateWorkspace sent");
+
+    let with_ws = summary_with_workspace("home-studio", "Studio", "ws-1", "Workspace 1");
+    app.reconcile_summary_for_test(&ctx, "away-1", &with_ws);
+    assert_eq!(app.sync.test_input_record_count(), 2, "one CreatePanel sent");
+}
+
+#[test]
+fn a_start_finds_its_workspace_after_the_user_leaves_the_home_board() {
+    let (_tmp, ctx, mut app) = setup_empty_home(SyncDeviceRole::Full, true);
+    app.start_welcome_tile(&ctx, WelcomeTile::Agents);
+    assert_eq!(app.sync.test_input_record_count(), 1, "CreateWorkspace sent");
+
+    app.switch_board_view_mode(&ctx, BoardViewMode::Local);
+    let with_ws = summary_with_workspace("home-studio", "Studio", "ws-1", "Workspace 1");
+    app.reconcile_summary_for_test(&ctx, "away-1", &with_ws);
+
+    assert_eq!(
+        app.sync.test_input_record_count(),
+        2,
+        "CreatePanel sent although the window shows Local"
+    );
+    assert!(!app.sync.pending_home_start.is_pending());
+    assert!(app.sync_notice_text_for_test().is_none());
+}
+
+#[test]
 fn browser_tile_timeout_sets_sync_notice_and_sends_no_panel() {
     let (_tmp, ctx, mut app) = setup_empty_home(SyncDeviceRole::Full, true);
     app.start_welcome_tile(&ctx, WelcomeTile::Browser);

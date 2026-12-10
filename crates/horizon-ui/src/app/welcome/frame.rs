@@ -69,6 +69,11 @@ impl HorizonApp {
     }
 
     fn start_home_workspace_then_panel(&mut self, ctx: &Context, node_id: &str, home_name: &str, preset: PresetConfig) {
+        // One start at a time: a second press would create a second workspace
+        // with the same name, and the panel could land in either of them.
+        if self.sync.pending_home_start.is_pending() {
+            return;
+        }
         let Some(workspace_name) = self.create_workspace_on_home(node_id, None) else {
             return;
         };

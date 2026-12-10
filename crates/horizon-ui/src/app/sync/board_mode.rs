@@ -590,6 +590,9 @@ impl HorizonApp {
     }
 
     pub(super) fn sync_board_mode_after_reconcile(&mut self, ctx: &Context, local_nid: &str, sum: &SyncBoardSummary) {
+        // Before the early returns: a home start must find its workspace also
+        // when the user left the home board while it waited.
+        self.advance_pending_home_start(ctx, std::time::Instant::now(), Some(sum));
         if let Some(awaiting_id) = self.sync.board_mode.awaiting_home.clone() {
             if let Some(target_node) = self.resolve_awaiting_home_node(local_nid, sum, &awaiting_id) {
                 self.switch_board_view_mode(ctx, BoardViewMode::RemoteNode(target_node));
@@ -614,7 +617,6 @@ impl HorizonApp {
         let has_node_ws = self.sync.ws_owners.values().any(|(owner, _)| owner == &node_id);
         if !has_node_ws {
             self.sync.board_mode.pending_remote_restore = Some(node_id);
-            self.advance_pending_home_start(ctx, std::time::Instant::now(), Some(sum));
             return;
         }
         let needs_restore = self.sync.board_mode.pending_remote_restore.as_deref() == Some(node_id.as_str());
@@ -683,7 +685,6 @@ impl HorizonApp {
                 }
             }
         }
-        self.advance_pending_home_start(ctx, std::time::Instant::now(), Some(sum));
         self.capture_current_board_mode_view();
     }
 
