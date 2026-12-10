@@ -339,7 +339,8 @@ fn open_pending(
 }
 
 fn commit_pending(pending: &mut Pending) -> Result<String, PanelFileOutcome> {
-    pending.file.sync_all().map_err(|_| PanelFileOutcome::Unavailable)?;
+    // No `sync_all`: this runs on the publisher thread, and a flush of a 2 GiB upload would stall typing and
+    // terminal export for seconds. An upload is a cache file; after a power loss the panel can find no file there.
     linkat(
         &pending.dir,
         pending.tmp_name.as_str(),
