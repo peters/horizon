@@ -42,6 +42,7 @@ impl HorizonApp {
             _ => None,
         };
 
+        let allow_any = self.panel_upload_allows_any();
         egui::Area::new(egui::Id::unique("file_drop_highlight"))
             .order(Order::Foreground)
             .fixed_pos(rect.min)
@@ -49,7 +50,7 @@ impl HorizonApp {
                 let (_, painter) = ui.allocate_painter(rect.size(), egui::Sense::hover());
                 let local_rect = painter.clip_rect();
                 if let Some(body) = home_hint {
-                    paint_drop_hint(&painter, body);
+                    paint_drop_hint(&painter, body, allow_any);
                     return;
                 }
                 let fill = theme::alpha(theme::blend(theme::PANEL_BG(), accent, 0.22), 48);

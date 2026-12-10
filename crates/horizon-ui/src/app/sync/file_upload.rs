@@ -46,6 +46,8 @@ const PATHS_TYPED: &str = "The paths on the home are typed into the panel.";
 
 const HOME_OFFLINE: &str = "The home of this panel is offline, so Horizon cannot send files to it now.";
 const HOME_TOO_OLD: &str = "The home runs an older Horizon that cannot receive files. Update Horizon on the home.";
+const HOME_TOO_OLD_ANY: &str =
+    "The home runs an older Horizon that accepts only images and PDF files of up to 20 MB. Update Horizon on the home.";
 const TOO_MANY_FILES: &str = "Drop at most 8 files on a home panel at one time.";
 const READER_FAILED: &str = "Horizon could not read the dropped files.";
 
@@ -196,6 +198,15 @@ impl HorizonApp {
         }
     }
 
+    /// Whether the connected home accepts any regular file of up to 2 GiB on a panel upload.
+    pub(in crate::app) fn panel_upload_allows_any(&self) -> bool {
+        self.sync
+            .pub_sub
+            .1
+            .as_ref()
+            .is_some_and(SyncSubscriber::supports_panel_file_upload_any)
+    }
+
     fn start_mirror_file_upload(
         &mut self,
         panel_id: PanelId,
@@ -222,12 +233,13 @@ impl HorizonApp {
         if dropped.len() > MAX_FILES_PER_DROP {
             return Err(TOO_MANY_FILES);
         }
+        let allow_any = self.panel_upload_allows_any();
         let paths: Vec<PathBuf> = dropped.iter().map(|file| file.path().to_path_buf()).collect();
         let rows = paths.iter().map(|path| FileRow::new(path)).collect();
         let (tx, files) = sync_channel(1);
         std::thread::Builder::new()
             .name("sync-file-upload-read".into())
-            .spawn(move || read_files(&paths, &tx))
+            .spawn(move || read_files(&paths, allow_any, &tx))
             .map_err(|_| READER_FAILED)?;
         self.sync.file_uploads.jobs.push_back(UploadJob {
             panel_id,
@@ -467,20 +479,20 @@ fn megabytes(bytes: u64) -> String {
 fn file_fault(error: &PanelFileUploadError) -> Option<&'static str> {
     use PanelFileUploadError as E;
     match error {
-        E::UnsupportedType => Some("Only images and PDF"),
-        E::TooLarge => Some("Larger than 20 MB"),
+        E::TooLarge => Some("Larger than 2 GB"),
         E::Empty => Some("Empty file"),
+        E::FileChanged => Some("File changed"),
         E::InvalidRequest(_) | E::Unreadable => Some("Cannot be read"),
         _ => None,
     }
 }
 
-/// Check each file before the first send, so that a drop with a wrong file sends nothing. Then read the files in
-/// order, one at a time: the channel holds one file while the frame loop sends the file before it.
-fn read_files(paths: &[PathBuf], tx: &SyncSender<ReadResult>) {
+/// Check each file before the first send, so that a drop with a wrong file sends nothing. Then open the files in
+/// order, one at a time: the channel holds one open handle while the frame loop sends the file before it.
+fn read_files(paths: &[PathBuf], allow_any: bool, tx: &SyncSender<ReadResult>) {
     let mut sizes = Vec::with_capacity(paths.len());
     for (index, path) in paths.iter().enumerate() {
-        if let Err(error) = PanelUploadFile::probe(path) {
+        if let Err(error) = PanelUploadFile::probe(path, allow_any) {
             let _ = tx.send(ReadResult::File(index, Err(error)));
             return;
         }
@@ -490,7 +502,7 @@ fn read_files(paths: &[PathBuf], tx: &SyncSender<ReadResult>) {
         return;
     }
     for (index, path) in paths.iter().enumerate() {
-        let result = PanelUploadFile::read(path);
+        let result = PanelUploadFile::open(path, allow_any);
         let failed = result.is_err();
         if tx.send(ReadResult::File(index, result)).is_err() || failed {
             return;
@@ -529,6 +541,7 @@ fn failure_message(name: &str, error: &PanelFileUploadError) -> String {
     use PanelFileUploadError as E;
     match error {
         E::Unsupported => HOME_TOO_OLD.to_owned(),
+        E::HomeTooOld => HOME_TOO_OLD_ANY.to_owned(),
         E::RoleDenied => VIEW_AND_APPROVE_NOTICE.to_owned(),
         E::Offline | E::Disconnected => {
             format!("The connection to the home stopped, so Horizon did not send {name}. Drop the files again.")
@@ -536,9 +549,9 @@ fn failure_message(name: &str, error: &PanelFileUploadError) -> String {
         E::Busy => "Another file transfer with the home is in progress. Drop the files again when it is done.".into(),
         E::InvalidRequest(_) | E::Unreadable => format!("Horizon could not read {name}, so it sent no path."),
         E::Empty => format!("{name} is empty, so Horizon did not send it."),
-        E::TooLarge => format!("{name} is larger than 20 MiB. A home panel accepts files of up to 20 MiB."),
-        E::UnsupportedType => {
-            format!("{name} is not an image or a PDF. A home panel accepts PNG, JPEG, GIF, WebP and PDF files.")
+        E::TooLarge => format!("{name} is larger than 2 GB."),
+        E::FileChanged => {
+            format!("{name} changed while it was being sent, so Horizon stopped the upload. Drop the files again.")
         }
         E::Refused => format!(
             "The home refused {name}. It accepts files only for a terminal or agent panel that runs on the home itself."
@@ -551,8 +564,8 @@ fn failure_message(name: &str, error: &PanelFileUploadError) -> String {
         }
         E::RateLimited => format!(
             "The home accepted no more files, so Horizon did not send {name}. Wait one minute. If it fails again, \
-             the folder of this panel on the home is full (2 GiB). The home removes a file after 7 days and all \
-             files when the panel closes."
+             the folder of this panel on the home is full (4 GiB) or the disk is low on free space. The home removes \
+             a file after 7 days and all files when the panel closes."
         ),
         E::TimedOut => {
             format!("The home did not answer in time, so Horizon did not send {name}. Drop the files again.")
