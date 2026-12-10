@@ -286,8 +286,13 @@ fn no_production_ui_path_bypasses_single_pty_grid_helper() {
     files.sort();
     assert!(!files.is_empty());
 
-    let (mut resolve_callers, mut size_to_panel_callers, mut direct_resize_callers, mut viewport_callers) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (
+        mut resolve_callers,
+        mut size_to_panel_callers,
+        mut direct_resize_callers,
+        mut viewport_callers,
+        mut direct_grid_mappings,
+    ) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
 
     for path in files {
         let rel = path
@@ -299,6 +304,7 @@ fn no_production_ui_path_bypasses_single_pty_grid_helper() {
             continue;
         }
         let prod = production_prefix(&std::fs::read_to_string(&path).expect("read source"));
+        direct_grid_mappings.extend(crate::terminal_widget::forbidden_grid_mapping_lines(&rel, &prod));
         for (idx, line) in prod.lines().enumerate() {
             if line.trim().starts_with("//") {
                 continue;
@@ -355,6 +361,10 @@ fn no_production_ui_path_bypasses_single_pty_grid_helper() {
             .iter()
             .all(|loc| allowed_viewport_files.iter().any(|prefix| loc.starts_with(prefix))),
         "unexpected panel-pixels-to-cells conversion outside audited call sites: {viewport_callers:?}"
+    );
+    assert!(
+        direct_grid_mappings.is_empty(),
+        "production code in terminal_widget/ or app/ outside grid_viewport.rs must not map cells/pixels directly; found: {direct_grid_mappings:?}"
     );
 }
 

@@ -1,3 +1,5 @@
+#[cfg(test)]
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use horizon_sync_protocol::{
@@ -7,7 +9,9 @@ use horizon_sync_protocol::{
     effective_client_input_ttl_ms, sanitize_ansi_sgr_line,
 };
 use prost::Message as _;
-use rusqlite::{Connection, OptionalExtension as _, params};
+#[cfg(test)]
+use rusqlite::StatementStatus;
+use rusqlite::{Connection, OptionalExtension as _, Params, Row, params};
 
 use crate::store::{HubStore, decode_blobs, from_i64, query_vec, sql_i64, verr};
 use crate::{MAX_HUB_INPUT_TTL_MS, Result};
@@ -94,10 +98,13 @@ impl HubStore {
         let Ok(mut snap) = ScreenSnapshot::decode(bytes.as_slice()) else {
             return Ok(None);
         };
-        if let Some((lep, base, tail)) = read_log_meta(&self.conn, node_id, panel_id)?
-            && lep == snap.epoch
+        if let Some(meta) = read_log_meta(&self.conn, node_id, panel_id)?
+            && meta.epoch == snap.epoch
         {
-            (snap.base_line_no, snap.tail_line_no) = (snap.base_line_no.max(base), snap.tail_line_no.max(tail));
+            (snap.base_line_no, snap.tail_line_no) = (
+                snap.base_line_no.max(meta.base_line_no),
+                snap.tail_line_no.max(meta.tail_line_no),
+            );
         }
         Ok(Some(snap))
     }
@@ -109,9 +116,10 @@ impl HubStore {
         include_screen: bool,
     ) -> Result<(Vec<LineLogBatch>, Option<ScreenSnapshot>, PanelSyncCursor)> {
         let (mut next, mut batches) = (cur.clone(), Vec::new());
-        if let Some((ep, base, tail)) = read_log_meta(&self.conn, &cur.node_id, &cur.panel_id)?
-            && ep >= cur.epoch
+        if let Some(meta) = read_log_meta(&self.conn, &cur.node_id, &cur.panel_id)?
+            && meta.epoch >= cur.epoch
         {
+            let (ep, base, tail) = (meta.epoch, meta.base_line_no, meta.tail_line_no);
             let capped = (cur.epoch != ep || cur.acked_line_no == 0) && cur.max_catchup_lines > 0;
             let start = if capped {
                 tail.saturating_sub(u64::from(cur.max_catchup_lines)).max(base)
@@ -167,9 +175,10 @@ impl HubStore {
     /// Returns [`HubError`] on SQLite or range failure.
     pub fn page_scrollback(&self, req: &ScrollbackPageRequest) -> Result<Option<ScrollbackPageResponse>> {
         let _ = sql_i64(req.epoch)?;
-        let Some((ep, base, tail)) = read_log_meta(&self.conn, &req.node_id, &req.panel_id)? else {
+        let Some(meta) = read_log_meta(&self.conn, &req.node_id, &req.panel_id)? else {
             return Ok(None);
         };
+        let (ep, base, tail) = (meta.epoch, meta.base_line_no, meta.tail_line_no);
         if req.epoch != ep {
             return Ok(None);
         }
@@ -379,30 +388,122 @@ fn cap_batch_bytes(raw: Vec<String>) -> Vec<String> {
     out
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PanelLogMeta {
+    epoch: u64,
+    base_line_no: u64,
+    tail_line_no: u64,
+    total_bytes: usize,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct StmtStats {
+    statements: usize,
+    vm_steps: u64,
+    fullscan_steps: u64,
+}
+
+#[cfg(test)]
+thread_local! {
+    static STMT_STATS: Cell<Option<StmtStats>> = const { Cell::new(None) };
+}
+
+#[cfg(test)]
+fn record_stmt_status(stmt: &rusqlite::Statement<'_>) {
+    STMT_STATS.with(|slot| {
+        if let Some(mut stats) = slot.get() {
+            let vm = u64::try_from(stmt.reset_status(StatementStatus::VmStep)).unwrap_or(0);
+            let fullscan = u64::try_from(stmt.reset_status(StatementStatus::FullscanStep)).unwrap_or(0);
+            stats.statements = stats.statements.saturating_add(1);
+            stats.vm_steps = stats.vm_steps.saturating_add(vm);
+            stats.fullscan_steps = stats.fullscan_steps.saturating_add(fullscan);
+            slot.set(Some(stats));
+        }
+    });
+}
+
+fn exec_cached(conn: &Connection, sql: &str, params: impl Params) -> Result<usize> {
+    let mut stmt = conn.prepare_cached(sql)?;
+    #[cfg(test)]
+    let _ = stmt.reset_status(StatementStatus::VmStep);
+    #[cfg(test)]
+    let _ = stmt.reset_status(StatementStatus::FullscanStep);
+    let changed = stmt.execute(params)?;
+    #[cfg(test)]
+    record_stmt_status(&stmt);
+    Ok(changed)
+}
+
+fn query_row_opt<T>(
+    conn: &Connection,
+    sql: &str,
+    params: impl Params,
+    f: impl FnOnce(&Row<'_>) -> rusqlite::Result<T>,
+) -> Result<Option<T>> {
+    let mut stmt = conn.prepare_cached(sql)?;
+    #[cfg(test)]
+    let _ = stmt.reset_status(StatementStatus::VmStep);
+    #[cfg(test)]
+    let _ = stmt.reset_status(StatementStatus::FullscanStep);
+    let row = stmt.query_row(params, f).optional()?;
+    #[cfg(test)]
+    record_stmt_status(&stmt);
+    Ok(row)
+}
+
 fn panel_exists(conn: &Connection, node_id: &str, panel_id: &str) -> Result<bool> {
-    Ok(conn
-        .query_row(
-            "SELECT 1 FROM panels WHERE node_id = ?1 AND panel_id = ?2",
-            params![node_id, panel_id],
-            |r| r.get::<_, i32>(0),
-        )
-        .optional()?
-        .is_some())
+    Ok(query_row_opt(
+        conn,
+        "SELECT 1 FROM panels WHERE node_id = ?1 AND panel_id = ?2",
+        params![node_id, panel_id],
+        |r| r.get::<_, i32>(0),
+    )?
+    .is_some())
 }
 
-fn read_log_meta(conn: &Connection, node_id: &str, panel_id: &str) -> Result<Option<(u64, u64, u64)>> {
-    let sql = "SELECT epoch, base_line_no, tail_line_no FROM panel_logs WHERE node_id = ?1 AND panel_id = ?2";
-    conn.query_row(sql, params![node_id, panel_id], |r| {
-        Ok((from_i64(r.get(0)?), from_i64(r.get(1)?), from_i64(r.get(2)?)))
-    })
-    .optional()
-    .map_err(Into::into)
-}
-
-fn sum_panel_bytes(tx: &Connection, node_id: &str, panel_id: &str, ep_i: i64) -> Result<usize> {
+fn read_log_meta(conn: &Connection, node_id: &str, panel_id: &str) -> Result<Option<PanelLogMeta>> {
     let sql =
-        "SELECT COALESCE(SUM(byte_len), 0) FROM scrollback_lines WHERE node_id = ?1 AND panel_id = ?2 AND epoch = ?3";
-    Ok(usize::try_from(tx.query_row(sql, params![node_id, panel_id, ep_i], |r| r.get::<_, i64>(0))?).unwrap_or(0))
+        "SELECT epoch, base_line_no, tail_line_no, total_bytes FROM panel_logs WHERE node_id = ?1 AND panel_id = ?2";
+    query_row_opt(conn, sql, params![node_id, panel_id], |r| {
+        Ok(PanelLogMeta {
+            epoch: from_i64(r.get(0)?),
+            base_line_no: from_i64(r.get(1)?),
+            tail_line_no: from_i64(r.get(2)?),
+            total_bytes: usize::try_from(r.get::<_, i64>(3)?).unwrap_or(0),
+        })
+    })
+}
+
+fn delete_lines_below(tx: &Connection, node_id: &str, panel_id: &str, ep_i: i64, floor_i: i64) -> Result<usize> {
+    let sum_sql = "SELECT COALESCE(SUM(byte_len), 0) FROM scrollback_lines WHERE node_id = ?1 AND panel_id = ?2 AND epoch = ?3 AND line_no < ?4";
+    let removed = query_row_opt(tx, sum_sql, params![node_id, panel_id, ep_i, floor_i], |r| {
+        r.get::<_, i64>(0)
+    })?
+    .and_then(|v| usize::try_from(v).ok())
+    .unwrap_or(0);
+    exec_cached(
+        tx,
+        "DELETE FROM scrollback_lines WHERE node_id = ?1 AND panel_id = ?2 AND epoch = ?3 AND line_no < ?4",
+        params![node_id, panel_id, ep_i, floor_i],
+    )?;
+    Ok(removed)
+}
+
+fn delete_single_line(tx: &Connection, node_id: &str, panel_id: &str, ep_i: i64, line_i: i64) -> Result<usize> {
+    let sel_sql =
+        "SELECT byte_len FROM scrollback_lines WHERE node_id = ?1 AND panel_id = ?2 AND epoch = ?3 AND line_no = ?4";
+    let removed = query_row_opt(tx, sel_sql, params![node_id, panel_id, ep_i, line_i], |r| {
+        r.get::<_, i64>(0)
+    })?
+    .and_then(|v| usize::try_from(v).ok())
+    .unwrap_or(0);
+    exec_cached(
+        tx,
+        "DELETE FROM scrollback_lines WHERE node_id = ?1 AND panel_id = ?2 AND epoch = ?3 AND line_no = ?4",
+        params![node_id, panel_id, ep_i, line_i],
+    )?;
+    Ok(removed)
 }
 
 fn apply_batch_tx(tx: &Connection, b: &LineLogBatch, ret: RetentionPolicy) -> Result<Option<PanelSyncCursor>> {
@@ -413,23 +514,24 @@ fn apply_batch_tx(tx: &Connection, b: &LineLogBatch, ret: RetentionPolicy) -> Re
         return Ok(None);
     };
     let (_, _, _) = (sql_i64(b.epoch)?, sql_i64(b.base_line_no)?, sql_i64(batch_end)?);
-    let (mut ep, mut base, mut tail) = read_log_meta(tx, &b.node_id, &b.panel_id)?.unwrap_or((0, 0, 0));
+    let meta = read_log_meta(tx, &b.node_id, &b.panel_id)?.unwrap_or_default();
+    let (mut ep, mut base, mut tail, mut total_bytes) =
+        (meta.epoch, meta.base_line_no, meta.tail_line_no, meta.total_bytes);
     if b.epoch < ep {
         return Ok(None);
     }
     if b.epoch > ep {
-        tx.execute(
+        exec_cached(
+            tx,
             "DELETE FROM scrollback_lines WHERE node_id = ?1 AND panel_id = ?2 AND epoch < ?3",
             params![b.node_id, b.panel_id, sql_i64(b.epoch)?],
         )?;
-        (ep, base, tail) = (b.epoch, b.base_line_no, b.base_line_no);
+        (ep, base, tail, total_bytes) = (b.epoch, b.base_line_no, b.base_line_no, 0);
     }
     let ep_i = sql_i64(ep)?;
     if b.base_line_no > base {
-        tx.execute(
-            "DELETE FROM scrollback_lines WHERE node_id = ?1 AND panel_id = ?2 AND epoch = ?3 AND line_no < ?4",
-            params![b.node_id, b.panel_id, ep_i, sql_i64(b.base_line_no)?],
-        )?;
+        let removed = delete_lines_below(tx, &b.node_id, &b.panel_id, ep_i, sql_i64(b.base_line_no)?)?;
+        total_bytes = total_bytes.saturating_sub(removed);
         (base, tail) = (b.base_line_no, tail.max(b.base_line_no));
     }
     if b.start_line_no <= tail && batch_end > tail {
@@ -442,31 +544,32 @@ fn apply_batch_tx(tx: &Connection, b: &LineLogBatch, ret: RetentionPolicy) -> Re
                 break;
             };
             let clean = sanitize_ansi_sgr_line(raw);
-            tx.execute(
+            let byte_len = clean.len();
+            let inserted = exec_cached(
+                tx,
                 ins_sql,
-                params![b.node_id, b.panel_id, ep_i, tail_i, clean, sql_i64(clean.len() as u64)?],
+                params![b.node_id, b.panel_id, ep_i, tail_i, clean, sql_i64(byte_len as u64)?],
             )?;
+            if inserted == 1 {
+                total_bytes = total_bytes.saturating_add(byte_len);
+            }
             tail = next_tail;
         }
         let line_floor = tail.saturating_sub(ret.max_lines as u64).max(base);
         if line_floor > base {
-            tx.execute(
-                "DELETE FROM scrollback_lines WHERE node_id = ?1 AND panel_id = ?2 AND epoch = ?3 AND line_no < ?4",
-                params![b.node_id, b.panel_id, ep_i, sql_i64(line_floor)?],
-            )?;
+            let removed = delete_lines_below(tx, &b.node_id, &b.panel_id, ep_i, sql_i64(line_floor)?)?;
+            total_bytes = total_bytes.saturating_sub(removed);
             base = line_floor;
         }
-        while tail.saturating_sub(base) > 1 && sum_panel_bytes(tx, &b.node_id, &b.panel_id, ep_i)? > ret.max_bytes {
-            tx.execute(
-                "DELETE FROM scrollback_lines WHERE node_id = ?1 AND panel_id = ?2 AND epoch = ?3 AND line_no = ?4",
-                params![b.node_id, b.panel_id, ep_i, sql_i64(base)?],
-            )?;
+        while tail.saturating_sub(base) > 1 && total_bytes > ret.max_bytes {
+            let removed = delete_single_line(tx, &b.node_id, &b.panel_id, ep_i, sql_i64(base)?)?;
+            total_bytes = total_bytes.saturating_sub(removed);
             base = base.saturating_add(1);
         }
     }
-    let total_bytes = sum_panel_bytes(tx, &b.node_id, &b.panel_id, ep_i)?;
     let log_sql = "INSERT OR REPLACE INTO panel_logs (node_id, panel_id, epoch, base_line_no, tail_line_no, total_bytes) VALUES (?1, ?2, ?3, ?4, ?5, ?6)";
-    tx.execute(
+    exec_cached(
+        tx,
         log_sql,
         params![
             b.node_id,
@@ -506,3 +609,6 @@ fn apply_screen_tx(tx: &Connection, node_id: &str, panel_id: &str, snap: &Screen
     tx.execute(up, params![node_id, panel_id, ep_i, rev_i, snap.encode_to_vec()])?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

@@ -28,14 +28,13 @@ use self::viewport_scroll::{
     SELECTION_AUTO_SCROLL_INTERVAL, handle_pointer_selection_drag, start_local_selection_at,
     update_pointer_selection_endpoint,
 };
-use super::layout::{GridMetrics, TerminalInteraction, grid_point_from_position};
+use super::grid_viewport::GridViewport;
+use super::layout::TerminalInteraction;
 use super::open_target::open_terminal_target;
 use super::scrollbar::{scrollbar_pointer_to_scrollback, scrollbar_thumb_height};
 
 pub(super) struct PointerSupport<'a> {
-    pub metrics: &'a GridMetrics,
-    pub visible_rows: u16,
-    pub visible_cols: u16,
+    pub viewport: &'a GridViewport,
     pub primary_selection: &'a PrimarySelection,
     pub selection_drag: &'a mut TerminalSelectionDragState,
     pub input_blocked: bool,
@@ -44,9 +43,7 @@ pub(super) struct PointerSupport<'a> {
 
 struct PointerContext<'a> {
     interaction: &'a TerminalInteraction,
-    metrics: &'a GridMetrics,
-    visible_rows: u16,
-    visible_cols: u16,
+    viewport: &'a GridViewport,
     terminal_mode: TermMode,
     pointer_buttons: input::PointerButtons,
     current_modifiers: egui::Modifiers,
@@ -67,9 +64,7 @@ pub(super) fn handle_terminal_pointer_input(
 ) {
     let panel_id = panel.id;
     let PointerSupport {
-        metrics,
-        visible_rows,
-        visible_cols,
+        viewport,
         primary_selection,
         selection_drag,
         input_blocked,
@@ -112,14 +107,10 @@ pub(super) fn handle_terminal_pointer_input(
         .body
         .hover_pos()
         .filter(|position| interaction.body_hit_rect().contains(*position))
-        .and_then(|position| {
-            grid_point_from_position(interaction.layout.body, position, metrics, visible_rows, visible_cols)
-        });
+        .and_then(|position| viewport.cell_at(interaction.layout.body, position));
     let pointer_context = PointerContext {
         interaction,
-        metrics,
-        visible_rows,
-        visible_cols,
+        viewport,
         terminal_mode,
         pointer_buttons,
         current_modifiers,
@@ -158,7 +149,7 @@ pub(super) fn handle_terminal_pointer_input(
         selection_outcome.copy_completed_selection,
     );
 
-    handle_scrollbar_drag(ui, panel, interaction, visible_rows);
+    handle_scrollbar_drag(ui, panel, interaction, viewport);
     update_hyperlink_hover_cursor(ui, panel, &pointer_context);
 }
 
@@ -200,14 +191,7 @@ fn update_active_selection_after_scrollback(
             .active_pointer_pos
             .or_else(|| response_pointer_pos(&pointer.interaction.body))
     {
-        update_pointer_selection_endpoint(
-            panel,
-            pos,
-            pointer.interaction.layout.body,
-            pointer.metrics,
-            pointer.visible_rows,
-            pointer.visible_cols,
-        );
+        update_pointer_selection_endpoint(panel, pos, pointer.interaction.layout.body, pointer.viewport);
     }
 }
 
@@ -285,14 +269,7 @@ fn handle_pointer_events(
                     if *pressed && local_scrollback_changed {
                         start_local_selection_at(panel, pointer, pos);
                     } else if local_scrollback_changed && selection_outcome.release_replay_index == Some(index) {
-                        update_pointer_selection_endpoint(
-                            panel,
-                            pos,
-                            body,
-                            pointer.metrics,
-                            pointer.visible_rows,
-                            pointer.visible_cols,
-                        );
+                        update_pointer_selection_endpoint(panel, pos, body, pointer.viewport);
                         local_scrollback_changed = false;
                     }
                     continue;
@@ -331,7 +308,7 @@ fn handle_pointer_events(
                     && let Some(action) = input::wheel_action(
                         *delta,
                         *unit,
-                        Vec2::new(pointer.metrics.char_width, pointer.metrics.line_height),
+                        pointer.viewport.cell,
                         *modifiers,
                         pointer.terminal_mode,
                         point,
@@ -379,14 +356,8 @@ fn finish_captured_primary_gesture(
     if pointer.input_blocked {
         return;
     }
-    let body = pointer.interaction.layout.body;
-    if let Some(point) = grid_point_from_position(
-        body,
-        body.clamp(pos),
-        pointer.metrics,
-        pointer.visible_rows,
-        pointer.visible_cols,
-    ) && let Some(bytes) = input::mouse_button_report(PointerButton::Primary, false, modifiers, terminal_mode, point)
+    let point = pointer.viewport.cell_at_clamped(pointer.interaction.layout.body, pos);
+    if let Some(bytes) = input::mouse_button_report(PointerButton::Primary, false, modifiers, terminal_mode, point)
         && !bytes.is_empty()
     {
         panel.write_input(&bytes);
@@ -419,13 +390,7 @@ fn handle_pointer_motion(
     let pos = transform_pos(pointer.from_global, pos);
     if pointer.interaction.body_hit_rect().contains(pos)
         && pointer_motion_routes_to_pty_mouse(terminal_mode, pointer_buttons, modifiers)
-        && let Some(point) = grid_point_from_position(
-            pointer.interaction.layout.body,
-            pos,
-            pointer.metrics,
-            pointer.visible_rows,
-            pointer.visible_cols,
-        )
+        && let Some(point) = pointer.viewport.cell_at(pointer.interaction.layout.body, pos)
         && let Some(bytes) = input::mouse_motion_report(pointer_buttons, modifiers, terminal_mode, point)
         && !bytes.is_empty()
         && let Some(terminal) = panel.terminal()
@@ -588,40 +553,19 @@ fn update_active_selection_drag(
     let outside_body = pos.y < body_rect.min.y || pos.y > body_rect.max.y;
     if !outside_body {
         selection_drag.clear_auto_scroll_cadence(panel.id);
-        update_pointer_selection_endpoint(
-            panel,
-            pos,
-            body_rect,
-            pointer.metrics,
-            pointer.visible_rows,
-            pointer.visible_cols,
-        );
+        update_pointer_selection_endpoint(panel, pos, body_rect, pointer.viewport);
         return;
     }
 
     if let Some(AutoScrollCadence::Waiting(wait)) = selection_drag.auto_scroll_cadence(panel.id, pointer.frame_time) {
-        update_pointer_selection_endpoint(
-            panel,
-            pos,
-            body_rect,
-            pointer.metrics,
-            pointer.visible_rows,
-            pointer.visible_cols,
-        );
+        update_pointer_selection_endpoint(panel, pos, body_rect, pointer.viewport);
         if schedule_continuation {
             pointer.ui_ctx.request_repaint_after(wait);
         }
         return;
     }
 
-    let auto_scrolled = handle_pointer_selection_drag(
-        panel,
-        pos,
-        body_rect,
-        pointer.metrics,
-        pointer.visible_rows,
-        pointer.visible_cols,
-    );
+    let auto_scrolled = handle_pointer_selection_drag(panel, pos, body_rect, pointer.viewport);
     if auto_scrolled {
         selection_drag.record_auto_scroll(panel.id, pointer.frame_time, SELECTION_AUTO_SCROLL_INTERVAL);
         if schedule_continuation {
@@ -648,13 +592,7 @@ fn handle_pointer_button(
     if (modifiers.ctrl || modifiers.command)
         && button == egui::PointerButton::Primary
         && pressed
-        && let Some(point) = grid_point_from_position(
-            pointer.interaction.layout.body,
-            pos,
-            pointer.metrics,
-            pointer.visible_rows,
-            pointer.visible_cols,
-        )
+        && let Some(point) = pointer.viewport.cell_at(pointer.interaction.layout.body, pos)
         && let Some(terminal) = panel.terminal()
         && let Some(target) = terminal.clickable_at_point(point.line, point.column)
     {
@@ -674,13 +612,7 @@ fn handle_pointer_button(
         start_local_selection_at(panel, pointer, pos);
     } else if !pointer.input_blocked
         && pointer_button_routes_to_pty_mouse(pointer.terminal_mode, button, modifiers)
-        && let Some(point) = grid_point_from_position(
-            pointer.interaction.layout.body,
-            pos,
-            pointer.metrics,
-            pointer.visible_rows,
-            pointer.visible_cols,
-        )
+        && let Some(point) = pointer.viewport.cell_at(pointer.interaction.layout.body, pos)
         && let Some(bytes) = input::mouse_button_report(button, pressed, modifiers, pointer.terminal_mode, point)
         && !bytes.is_empty()
     {
@@ -726,13 +658,7 @@ fn replay_osc8_press(
 }
 
 fn osc8_hyperlink_at(panel: &Panel, pointer: &PointerContext<'_>, pos: Pos2) -> Option<String> {
-    let point = grid_point_from_position(
-        pointer.interaction.layout.body,
-        pos,
-        pointer.metrics,
-        pointer.visible_rows,
-        pointer.visible_cols,
-    )?;
+    let point = pointer.viewport.cell_at(pointer.interaction.layout.body, pos)?;
     panel.terminal()?.hyperlink_at_point(point.line, point.column)
 }
 
@@ -767,7 +693,12 @@ fn should_request_primary_paste(button: egui::PointerButton, pressed: bool, modi
         && !modifiers.command
 }
 
-fn handle_scrollbar_drag(ui: &mut egui::Ui, panel: &mut Panel, interaction: &TerminalInteraction, visible_rows: u16) {
+fn handle_scrollbar_drag(
+    ui: &mut egui::Ui,
+    panel: &mut Panel,
+    interaction: &TerminalInteraction,
+    viewport: &GridViewport,
+) {
     let from_global = ui.ctx().layer_transform_from_global(ui.layer_id());
     if (interaction.scrollbar.dragged() || interaction.scrollbar.clicked())
         && let Some(pointer_position) = ui
@@ -775,11 +706,16 @@ fn handle_scrollbar_drag(ui: &mut egui::Ui, panel: &mut Panel, interaction: &Ter
             .map(|position| transform_pos(from_global, position))
     {
         let history_size = panel.terminal().map_or(0, horizon_core::Terminal::history_size);
+        let scroll_limit = viewport.vertical_scroll_limit(history_size);
         let target_scrollback = scrollbar_pointer_to_scrollback(
             pointer_position,
             interaction.scrollbar.rect.shrink2(Vec2::new(2.0, 2.0)),
-            scrollbar_thumb_height(interaction.scrollbar.rect.height() - 4.0, visible_rows, history_size),
-            history_size,
+            scrollbar_thumb_height(
+                interaction.scrollbar.rect.height() - 4.0,
+                viewport.visible.rows,
+                scroll_limit,
+            ),
+            scroll_limit,
         );
         panel.set_scrollback(target_scrollback);
     }

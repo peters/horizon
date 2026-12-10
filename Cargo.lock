@@ -2287,6 +2287,7 @@ version = "0.2.7"
 dependencies = [
  "horizon-sync-protocol",
  "mio",
+ "proptest",
  "prost",
  "rusqlite",
  "sha2 0.11.3",

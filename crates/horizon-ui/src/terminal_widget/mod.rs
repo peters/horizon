@@ -1,4 +1,5 @@
 mod clipboard_paste;
+mod grid_viewport;
 mod ime;
 mod input;
 mod layout;
@@ -14,6 +15,9 @@ use alacritty_terminal::index::{Column, Line, Point};
 use egui::{Context, FontId, Vec2};
 use horizon_core::{Panel, TerminalGridSize};
 
+#[cfg(test)]
+pub(crate) use self::grid_viewport::forbidden_grid_mapping_lines;
+use self::grid_viewport::{CellMetrics, GridFit, GridOffsets, GridViewport, GridViewportInput, grid_viewport};
 use self::ime::{clear_terminal_ime_state, publish_terminal_ime_output};
 pub(crate) use self::input::SSH_RECONNECT_SHORTCUT;
 pub(crate) use self::input::TerminalSelectionDragState;
@@ -24,10 +28,7 @@ use self::input::{
     PointerSupport, handle_terminal_keyboard_input, handle_terminal_pointer_input, terminal_may_claim_tab,
 };
 pub(crate) use self::layout::terminal_viewport_size;
-use self::layout::{
-    GridMetrics, mirror_body_size, quantize_mirror_font_size, scaled_grid_metrics, terminal_interaction,
-    terminal_layout,
-};
+use self::layout::{mirror_body_size, terminal_interaction, terminal_layout};
 #[cfg(test)]
 pub(crate) use self::open_target::put_home_file_click_for_test;
 pub(crate) use self::open_target::{is_file_url, open_terminal_target, take_home_file_click};
@@ -43,8 +44,8 @@ use self::resize_budget::resize_within_frame_budget;
 use self::scrollbar::render_scrollbar;
 use super::primary_selection::PrimarySelection;
 
-const FONT_SIZE: f32 = 13.0;
-const LINE_HEIGHT_FACTOR: f32 = 1.3;
+pub(super) const FONT_SIZE: f32 = 13.0;
+pub(super) const LINE_HEIGHT_FACTOR: f32 = 1.3;
 // JetBrains Mono uses a 600-unit advance on a 1000-unit em.
 const TERMINAL_CELL_WIDTH: f32 = 600.0 * (FONT_SIZE / 1000.0);
 
@@ -167,13 +168,8 @@ impl<'a> TerminalView<'a> {
     ) -> bool {
         clipboard_paste::keep_frames(ui.ctx());
         let available = ui.available_size();
-        let (metrics, visible_rows, visible_cols) = self.resolve_viewport(ui.ctx(), available);
-        let layout = terminal_layout(
-            available,
-            metrics.char_width,
-            metrics.line_height,
-            self.scrollbar_bottom_clearance,
-        );
+        let viewport = self.resolve_viewport(ui.ctx(), available);
+        let layout = terminal_layout(available, viewport.cell, self.scrollbar_bottom_clearance);
 
         let pointer_interactive = interactive && !self.pointer_blocked;
         let interaction = terminal_interaction(ui, layout, self.panel.id.0, pointer_interactive);
@@ -186,9 +182,7 @@ impl<'a> TerminalView<'a> {
                 self.panel,
                 &interaction,
                 PointerSupport {
-                    metrics: &metrics,
-                    visible_rows,
-                    visible_cols,
+                    viewport: &viewport,
                     primary_selection: keyboard.primary_selection,
                     selection_drag,
                     input_blocked: keyboard.input_blocked,
@@ -229,7 +223,6 @@ impl<'a> TerminalView<'a> {
             if !focus_lock_ready {
                 ui.ctx().request_repaint();
             }
-            publish_terminal_ime_output(ui, self.panel, &interaction, &metrics);
         } else {
             clear_terminal_ime_state(ui, interaction.body.id);
         }
@@ -255,6 +248,7 @@ impl<'a> TerminalView<'a> {
             let reconnect_requested =
                 handle_terminal_keyboard_input(ui, interaction.body.id, self.panel, &mut keyboard);
             *keyboard.reconnect_requested |= reconnect_requested;
+            publish_terminal_ime_output(ui, self.panel, &interaction, &viewport);
         }
 
         if ui.is_rect_visible(interaction.layout.outer)
@@ -274,22 +268,16 @@ impl<'a> TerminalView<'a> {
                     ui,
                     interaction.layout.body,
                     content,
-                    &metrics,
+                    &viewport,
                     mirror_revision,
                     grid_cache.as_deref_mut(),
                     allow_grid_cache,
                 );
                 if predictive_echo.is_some() {
                     terminal.with_mirror_visible_predictions(|predictions| {
-                        if let Some((pred_row, pred_col)) = render_predictions(
-                            ui,
-                            interaction.layout.body,
-                            predictions,
-                            display_offset,
-                            usize::from(visible_rows),
-                            usize::from(visible_cols),
-                            &metrics,
-                        ) && let Ok(line) = i32::try_from(pred_row)
+                        if let Some((pred_row, pred_col)) =
+                            render_predictions(ui, interaction.layout.body, predictions, display_offset, &viewport)
+                            && let Ok(line) = i32::try_from(pred_row)
                         {
                             cursor.point = Point::new(Line(line), Column(pred_col));
                         }
@@ -300,15 +288,15 @@ impl<'a> TerminalView<'a> {
                     interaction.layout.body,
                     cursor,
                     display_offset,
-                    &metrics,
+                    &viewport,
                     has_terminal_focus,
                 );
                 render_scrollbar(
                     ui,
                     interaction.layout.scrollbar,
                     display_offset,
-                    usize::from(visible_rows),
-                    history_size,
+                    usize::from(viewport.visible.rows),
+                    viewport.vertical_scroll_limit(history_size),
                     scrollbar_highlighted,
                 );
             });
@@ -412,104 +400,82 @@ impl<'a> TerminalView<'a> {
         }
     }
 
-    fn resolve_viewport(&mut self, ctx: &Context, available: Vec2) -> (GridMetrics, u16, u16) {
-        let metrics = grid_metrics(ctx);
-        let viewport = terminal_viewport_size(available, metrics.char_width, metrics.line_height);
+    fn resolve_viewport(&mut self, ctx: &Context, available: Vec2) -> GridViewport {
+        let base = grid_metrics(ctx);
+        let pty_viewport = terminal_viewport_size(available, base.char_width, base.line_height);
         let action = resolve_panel_pty_grid(
             self.panel,
-            TerminalGridSize::new(viewport.rows, viewport.cols),
+            TerminalGridSize::new(pty_viewport.rows, pty_viewport.cols),
             self.conversation_pty_policy,
             self.resize_locked,
         );
-        let target = match action {
-            PanelPtyGridAction::Mirrored(size) | PanelPtyGridAction::RemoteFitLease(size) => {
-                let scaled = mirror_grid_metrics_from_base(ctx, &metrics, available, size.rows, size.cols);
-                return (scaled, size.rows, size.cols);
+        let (grid, fit) = match action {
+            PanelPtyGridAction::Mirrored(size) | PanelPtyGridAction::RemoteFitLease(size) => (size, GridFit::FitBoth),
+            PanelPtyGridAction::Local(target) => {
+                let current = self.panel.terminal().map(|t| (t.rows(), t.cols()));
+                let grid_changes = current.is_some_and(|grid| grid != (target.rows, target.cols));
+                if !grid_changes {
+                    let _ = apply_panel_pty_resize(
+                        self.panel,
+                        action,
+                        pty_viewport.cell_width,
+                        pty_viewport.cell_height,
+                        false,
+                        PanelPtyResizeOrigin::Viewport,
+                    );
+                    (target, GridFit::Exact)
+                } else if !resize_within_frame_budget(ctx, || {
+                    let _ = apply_panel_pty_resize(
+                        self.panel,
+                        action,
+                        pty_viewport.cell_width,
+                        pty_viewport.cell_height,
+                        false,
+                        PanelPtyResizeOrigin::Viewport,
+                    );
+                }) && let Some((rows, cols)) = current
+                {
+                    (TerminalGridSize::new(rows, cols), GridFit::FitBoth)
+                } else {
+                    (target, GridFit::Exact)
+                }
             }
-            PanelPtyGridAction::Local(target) => target,
         };
-
-        let current = self.panel.terminal().map(|t| (t.rows(), t.cols()));
-        let grid_changes = current.is_some_and(|grid| grid != (target.rows, target.cols));
-        if !grid_changes {
-            let _ = apply_panel_pty_resize(
-                self.panel,
-                action,
-                viewport.cell_width,
-                viewport.cell_height,
-                false,
-                PanelPtyResizeOrigin::Viewport,
-            );
-        } else if !resize_within_frame_budget(ctx, || {
-            let _ = apply_panel_pty_resize(
-                self.panel,
-                action,
-                viewport.cell_width,
-                viewport.cell_height,
-                false,
-                PanelPtyResizeOrigin::Viewport,
-            );
-        }) && let Some((rows, cols)) = current
-        {
-            return (
-                mirror_grid_metrics_from_base(ctx, &metrics, available, rows, cols),
-                rows,
-                cols,
-            );
-        }
-        (metrics, target.rows, target.cols)
+        let input = GridViewportInput {
+            body: mirror_body_size(available),
+            base,
+            grid,
+            fit,
+            offsets: GridOffsets::default(),
+        };
+        grid_viewport(&input, |font_size| measure_cell(ctx, font_size))
     }
 }
 
-fn grid_metrics(ctx: &Context) -> GridMetrics {
-    let font_id = FontId::monospace(FONT_SIZE);
-    let char_width = ctx.fonts_mut(|fonts| fonts.glyph_width(&font_id, 'M'));
-    let line_height = FONT_SIZE * LINE_HEIGHT_FACTOR;
-
-    GridMetrics {
-        char_width,
-        line_height,
-        font_id,
-    }
+fn measure_cell(ctx: &Context, font_size: f32) -> Vec2 {
+    let font_id = FontId::monospace(font_size);
+    let advance = ctx.fonts_mut(|fonts| fonts.glyph_width(&font_id, 'M'));
+    Vec2::new(advance, font_size * LINE_HEIGHT_FACTOR)
 }
 
-fn mirror_grid_metrics_from_base(
-    ctx: &Context,
-    base: &GridMetrics,
-    available: Vec2,
-    rows: u16,
-    cols: u16,
-) -> GridMetrics {
-    let body_size = mirror_body_size(available);
-    let mut metrics = scaled_grid_metrics(base, body_size, rows, cols);
-    if metrics.font_id.size < base.font_id.size {
-        let max_char_width = body_size.x / f32::from(cols.max(2));
-        let max_line_height = body_size.y / f32::from(rows.max(1));
-        let mut font_id = metrics.font_id.clone();
-        let mut measured_width = ctx.fonts_mut(|fonts| fonts.glyph_width(&font_id, 'M'));
-        if measured_width > max_char_width && measured_width > f32::EPSILON {
-            let adjusted = quantize_mirror_font_size(font_id.size * (max_char_width / measured_width));
-            font_id = FontId::monospace(adjusted);
-            measured_width = ctx.fonts_mut(|fonts| fonts.glyph_width(&font_id, 'M'));
-        }
-        metrics.char_width = measured_width.min(max_char_width).max(f32::EPSILON);
-        metrics.line_height = (font_id.size * LINE_HEIGHT_FACTOR)
-            .min(max_line_height)
-            .max(f32::EPSILON);
-        metrics.font_id = font_id;
+fn grid_metrics(ctx: &Context) -> CellMetrics {
+    let cell = measure_cell(ctx, FONT_SIZE);
+    CellMetrics {
+        font_size: FONT_SIZE,
+        char_width: cell.x,
+        line_height: cell.y,
     }
-    metrics
 }
 
 /// The cell size the terminal widget converts wheel deltas into lines with.
 pub(crate) fn wheel_cell_size(ctx: &Context) -> Vec2 {
-    let metrics = grid_metrics(ctx);
-    Vec2::new(metrics.char_width, metrics.line_height)
+    let base = grid_metrics(ctx);
+    Vec2::new(base.char_width, base.line_height)
 }
 
 pub(crate) fn viewport_for_available_space(ctx: &Context, available: Vec2) -> layout::TerminalViewportSize {
-    let metrics = grid_metrics(ctx);
-    terminal_viewport_size(available, metrics.char_width, metrics.line_height)
+    let base = grid_metrics(ctx);
+    terminal_viewport_size(available, base.char_width, base.line_height)
 }
 
 /// A headless home can size a PTY before egui has initialized a font atlas.
@@ -521,17 +487,8 @@ pub(crate) fn initial_viewport_for_available_space(available: Vec2) -> layout::T
 /// terminal that leaves `scrollbar_bottom_clearance` free at its bottom.
 #[cfg(test)]
 pub(crate) fn scrollbar_hit_rect(available: Vec2, scrollbar_bottom_clearance: f32) -> egui::Rect {
-    let metrics = GridMetrics {
-        char_width: FONT_SIZE * 0.6,
-        line_height: FONT_SIZE * LINE_HEIGHT_FACTOR,
-        font_id: FontId::monospace(FONT_SIZE),
-    };
-    let layout = terminal_layout(
-        available,
-        metrics.char_width,
-        metrics.line_height,
-        scrollbar_bottom_clearance,
-    );
+    let cell = Vec2::new(TERMINAL_CELL_WIDTH, FONT_SIZE * LINE_HEIGHT_FACTOR);
+    let layout = terminal_layout(available, cell, scrollbar_bottom_clearance);
     layout.scrollbar.expand2(Vec2::splat(layout::SCROLLBAR_HIT_PADDING))
 }
 

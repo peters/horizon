@@ -2,12 +2,13 @@ use super::frame_events::{pointer_button_event_any_pos, pointer_button_event_pos
 use super::selection_drag::AutoScrollCadence;
 use super::{PointerSupport, TerminalSelectionDragState, handle_pointer_selection_drag, handle_terminal_pointer_input};
 use crate::primary_selection::PrimarySelection;
-use crate::terminal_widget::layout::{GridMetrics, terminal_interaction, terminal_layout};
-use crate::test_egui::DiscardTextures;
-use egui::{
-    Context, Event, FontId, Id, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Vec2, ViewportId,
+use crate::terminal_widget::grid_viewport::{
+    CellMetrics, GridFit, GridOffsets, GridViewport, GridViewportInput, grid_viewport,
 };
-use horizon_core::{Panel, PanelId, PanelKind, PanelOptions, WorkspaceId};
+use crate::terminal_widget::layout::{mirror_body_size, terminal_interaction, terminal_layout};
+use crate::test_egui::DiscardTextures;
+use egui::{Context, Event, Id, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, Vec2, ViewportId};
+use horizon_core::{Panel, PanelId, PanelKind, PanelOptions, TerminalGridSize, WorkspaceId};
 use std::fmt::Write as _;
 use std::time::Duration;
 
@@ -95,8 +96,8 @@ impl PointerHarness {
                 if let Some(clip) = self.clip_rect {
                     ui.set_clip_rect(ui.clip_rect().intersect(clip));
                 }
-                let metrics = grid_metrics();
-                let layout = terminal_layout(TEST_PANEL_SIZE, CHAR_WIDTH, LINE_HEIGHT, 0.0);
+                let viewport = test_viewport();
+                let layout = terminal_layout(TEST_PANEL_SIZE, viewport.cell, 0.0);
                 let interaction = terminal_interaction(ui, layout, self.panel.id.0, true);
                 body_rect = interaction.layout.body;
                 handle_terminal_pointer_input(
@@ -104,9 +105,7 @@ impl PointerHarness {
                     &mut self.panel,
                     &interaction,
                     PointerSupport {
-                        metrics: &metrics,
-                        visible_rows: VISIBLE_ROWS,
-                        visible_cols: VISIBLE_COLS,
+                        viewport: &viewport,
                         primary_selection: &self.primary_selection,
                         selection_drag: &mut self.selection_drag,
                         input_blocked: false,
@@ -172,23 +171,25 @@ impl PointerHarness {
     }
 
     fn selection_drag_at(&mut self, position: Pos2, body_rect: Rect) -> bool {
-        handle_pointer_selection_drag(
-            &mut self.panel,
-            position,
-            body_rect,
-            &grid_metrics(),
-            VISIBLE_ROWS,
-            VISIBLE_COLS,
-        )
+        handle_pointer_selection_drag(&mut self.panel, position, body_rect, &test_viewport())
     }
 }
 
-fn grid_metrics() -> GridMetrics {
-    GridMetrics {
-        char_width: CHAR_WIDTH,
-        line_height: LINE_HEIGHT,
-        font_id: FontId::monospace(13.0),
-    }
+fn test_viewport() -> GridViewport {
+    grid_viewport(
+        &GridViewportInput {
+            body: mirror_body_size(TEST_PANEL_SIZE),
+            base: CellMetrics {
+                font_size: 13.0,
+                char_width: CHAR_WIDTH,
+                line_height: LINE_HEIGHT,
+            },
+            grid: TerminalGridSize::new(VISIBLE_ROWS, VISIBLE_COLS),
+            fit: GridFit::Exact,
+            offsets: GridOffsets::default(),
+        },
+        |size| Vec2::new(size * 0.6, size * 1.3),
+    )
 }
 
 fn cell_position(body_rect: Rect, row: u16, column: u16, horizontal_fraction: f32) -> Pos2 {
