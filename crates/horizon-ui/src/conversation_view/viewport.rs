@@ -18,6 +18,7 @@ impl ConversationView {
         &mut self,
         ui: &mut Ui,
         viewport: Rect,
+        scroll_rect_min_y: f32,
         full_w: f32,
         column_width: f32,
         frame: u64,
@@ -26,11 +27,9 @@ impl ConversationView {
         metrics: &ConversationMetrics,
         embed_painter: &mut dyn EmbedPainter,
         actions: &mut Vec<ConversationAction>,
-    ) -> (usize, f32, Option<Rect>) {
+    ) -> (usize, bool, Option<Rect>) {
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let total_height = self.virtual_list.total_height();
-        ui.allocate_exact_size(Vec2::new(full_w, metrics.scroll_pad_top), Sense::hover());
-
         let adj_min_y = (viewport.min.y - metrics.scroll_pad_top).max(0.0);
         let adj_max_y = (viewport.max.y - metrics.scroll_pad_top).max(adj_min_y);
         let visible = self.virtual_list.visible_range(adj_min_y, adj_max_y, metrics.overscan);
@@ -41,13 +40,17 @@ impl ConversationView {
             .slots()
             .get(visible.start)
             .map_or(0.0, |slot| slot.y_start);
-        if top_spacer > 0.0 {
-            ui.allocate_exact_size(Vec2::new(full_w, top_spacer), Sense::hover());
+
+        let (combined_top, pad_bottom) =
+            combined_vertical_padding(ui, scroll_rect_min_y, viewport.min.y, top_spacer, metrics);
+        if combined_top > 0.0 {
+            ui.allocate_exact_size(Vec2::new(full_w, combined_top), Sense::hover());
         }
 
         let side_margin = ((full_w - column_width) * 0.5).max(metrics.scroll_pad_x);
-        let mut rendered_bottom = top_spacer;
-        let mut above_height_delta = 0.0_f32;
+        let mut rendered_any = false;
+        let mut rendered_slot_bottom = top_spacer;
+        let mut any_height_changed = false;
         let mut first_column_rect: Option<Rect> = None;
 
         let pixels_per_point = ui.ctx().pixels_per_point();
@@ -63,10 +66,10 @@ impl ConversationView {
                 && idx + 1 == doc.blocks.len()
                 && matches!(block.body, horizon_conversation::BlockBody::Question(_))
             {
-                rendered_bottom = slot.y_start;
+                rendered_slot_bottom = slot.y_start;
                 continue;
             }
-            if idx > 0 && rendered_bottom > top_spacer {
+            if rendered_any {
                 ui.allocate_exact_size(Vec2::new(full_w, metrics.block_gap), Sense::hover());
             }
 
@@ -125,19 +128,43 @@ impl ConversationView {
             }
 
             let measured_h = block_resp.response.rect.height();
-            above_height_delta += self.virtual_list.record_measured_height(idx, measured_h, adj_min_y);
-            rendered_bottom = slot.y_start + measured_h;
+            any_height_changed |= self.virtual_list.record_slot_height(idx, measured_h);
+            rendered_any = true;
+            rendered_slot_bottom = slot.y_start + slot.height;
         }
 
         self.cache.trim_to_budget(frame);
 
-        let remaining = (total_height - rendered_bottom).max(0.0) + metrics.scroll_pad_bottom;
+        let remaining = (total_height - rendered_slot_bottom).max(0.0) + pad_bottom;
         if remaining > 0.0 {
             ui.allocate_exact_size(Vec2::new(full_w, remaining), Sense::hover());
         }
 
-        (visible_count, above_height_delta, first_column_rect)
+        (visible_count, any_height_changed, first_column_rect)
     }
+}
+
+/// `ScrollArea::begin` rounds `scroll_rect.min.y - state.offset.y` to physical
+/// pixels, and `allocate_exact_size` quantizes each call to `GUI_ROUNDING`
+/// (1/32 pt). Combine top padding, the sub-pixel residual, and `top_spacer`
+/// in `f64` into one allocation so fractional height changes above the
+/// viewport cancel out before rounding and total content height stays exact.
+fn combined_vertical_padding(
+    ui: &Ui,
+    scroll_rect_min_y: f32,
+    viewport_min_y: f32,
+    top_spacer: f32,
+    metrics: &ConversationMetrics,
+) -> (f32, f32) {
+    let actual_origin_y = ui.min_rect().min.y;
+    let max_residual = f64::from((1.0 / ui.ctx().pixels_per_point().max(1.0)).min(metrics.scroll_pad_top * 0.5));
+    let subpixel_residual = (f64::from(scroll_rect_min_y) - f64::from(viewport_min_y) - f64::from(actual_origin_y))
+        .clamp(-max_residual, max_residual);
+    #[allow(clippy::cast_possible_truncation)]
+    let combined_top = (f64::from(metrics.scroll_pad_top) + subpixel_residual + f64::from(top_spacer)).max(0.0) as f32;
+    #[allow(clippy::cast_possible_truncation)]
+    let pad_bottom = (f64::from(metrics.scroll_pad_bottom) - subpixel_residual).max(0.0) as f32;
+    (combined_top, pad_bottom)
 }
 
 pub(super) fn block_layout_cache_key(

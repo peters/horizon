@@ -3,14 +3,20 @@ use std::ops::Range;
 
 use horizon_conversation::{BlockBody, BlockId, ConversationDocument};
 
-use super::super::cache::{LayoutInputs, hash_block_body};
+use super::super::cache::{LayoutInputs, hash_block_body_meta};
 use super::super::style::ConversationMetrics;
 use super::estimate::estimate_block_height;
-use super::{BlockSlot, VirtualListState};
+use super::{AnchorRestoreMode, BlockSlot, ScrollPin, VirtualListState};
+
+/// Height delta threshold (in logical points) below which an already-measured
+/// slot ignores floating-point jitter. Unmeasured slots always accept their
+/// exact first measurement (`0.0` deadband).
+const MEASURED_HEIGHT_EPSILON: f32 = 0.01;
 
 impl VirtualListState {
     /// Synchronize slot metadata with `doc`, reusing existing hashes and measured
-    /// heights whenever `(revision, block_count, layout_inputs, hide_trailing_question)` are unchanged.
+    /// heights whenever `(revision, block_count, layout_inputs, hide_trailing_question)`
+    /// are unchanged.
     pub fn sync_document(
         &mut self,
         doc: &ConversationDocument,
@@ -35,52 +41,178 @@ impl VirtualListState {
 
         let prev_total = self.total_height;
         let prev_len = self.slots.len();
-        let anchor_before_sync = if !self.follow_tail && !self.slots.is_empty() {
-            let idx = self
-                .slots
-                .partition_point(|slot| slot.y_start + slot.height <= self.scroll_offset_y)
-                .min(self.slots.len() - 1);
-            let slot = self.slots[idx];
-            let within = self.scroll_offset_y - slot.y_start;
-            Some((slot.id, slot.y_start, within))
+        let prev_scroll_pad_top = if self.last_layout_inputs.is_some() {
+            self.last_scroll_pad_top
         } else {
+            metrics.scroll_pad_top
+        };
+        let pin_before_sync = if self.follow_tail || self.slots.is_empty() {
             None
+        } else {
+            match self.active_pin {
+                Some(ScrollPin::Block { block_id, align }) => Some(ScrollPin::Block { block_id, align }),
+                Some(ScrollPin::Anchor { anchor, mode }) => Some(ScrollPin::Anchor {
+                    anchor,
+                    mode: if geometry_changed {
+                        AnchorRestoreMode::Fraction
+                    } else {
+                        mode
+                    },
+                }),
+                None => self
+                    .capture_anchor(prev_scroll_pad_top)
+                    .map(|anchor| ScrollPin::Anchor {
+                        anchor,
+                        mode: if geometry_changed {
+                            AnchorRestoreMode::Fraction
+                        } else {
+                            AnchorRestoreMode::ExactPx
+                        },
+                    }),
+            }
         };
 
         let tail_changed = self.rebuild_slots(doc, geometry_changed, hide_changed, hide_trailing_question, metrics);
         self.synced_revision = Some(doc.revision);
         self.last_layout_inputs = Some(layout_inputs);
+        self.last_scroll_pad_top = metrics.scroll_pad_top;
         self.last_hide_trailing_question = hide_trailing_question;
         self.recompute_offsets(metrics.block_gap);
 
-        let grew = self.slots.len() > prev_len || self.total_height > prev_total + 0.5 || tail_changed;
-        if self.follow_tail && (grew || geometry_changed || hide_changed) {
-            self.pending_scroll_to_bottom = true;
-        } else if let Some((anchor_id, old_y_start, raw_within)) = anchor_before_sync {
-            if let Some(slot) = self.find_slot(anchor_id) {
-                if (slot.y_start - old_y_start).abs() > 0.5 || geometry_changed {
-                    let within = if geometry_changed {
-                        raw_within.clamp(0.0, slot.height)
-                    } else {
-                        raw_within
-                    };
-                    let target = (slot.y_start + within).max(0.0);
-                    self.scroll_offset_y = target;
-                    self.pending_scroll_offset = Some(target);
+        let changed_extent =
+            self.slots.len() != prev_len || (self.total_height - prev_total).abs() > MEASURED_HEIGHT_EPSILON;
+        if self.follow_tail {
+            if changed_extent || tail_changed || geometry_changed || hide_changed {
+                self.pending_scroll_to_bottom = true;
+            }
+        } else if let Some(pin) = pin_before_sync {
+            self.apply_pin_after_sync(pin, geometry_changed, metrics.scroll_pad_top);
+        }
+    }
+
+    fn apply_pin_after_sync(&mut self, pin: ScrollPin, geometry_changed: bool, scroll_pad_top: f32) {
+        match pin {
+            ScrollPin::Block { block_id, align } => {
+                if self.find_slot(block_id).is_some() {
+                    self.active_pin = Some(ScrollPin::Block { block_id, align });
+                } else {
+                    self.active_pin = None;
+                    if !self.slots.is_empty() {
+                        self.scroll_offset_y = 0.0;
+                        self.pending_scroll_offset = Some(0.0);
+                    }
                 }
-            } else if !self.slots.is_empty() {
-                // Anchored block was evicted from the top of the sliding parse window.
-                self.scroll_offset_y = 0.0;
-                self.pending_scroll_offset = Some(0.0);
+            }
+            ScrollPin::Anchor { anchor, mode } => {
+                if self.find_slot(anchor.block_id).is_some() {
+                    let target = self.restore_anchor(anchor, scroll_pad_top, mode);
+                    self.active_pin = Some(ScrollPin::Anchor { anchor, mode });
+                    if (target - self.scroll_offset_y).abs() > MEASURED_HEIGHT_EPSILON || geometry_changed {
+                        self.scroll_offset_y = target;
+                        self.pending_scroll_offset = Some(target);
+                    }
+                } else {
+                    // Anchored block was evicted from the top of the sliding parse window.
+                    self.active_pin = None;
+                    if !self.slots.is_empty() {
+                        self.scroll_offset_y = 0.0;
+                        self.pending_scroll_offset = Some(0.0);
+                    }
+                }
             }
         }
     }
 
-    fn find_slot(&self, block_id: BlockId) -> Option<BlockSlot> {
-        if let Ok(idx) = self.slots.binary_search_by_key(&block_id, |slot| slot.id) {
-            return Some(self.slots[idx]);
+    /// Invalidate tool-run slots when `expand_tool_runs_by_default` changes so
+    /// pre-measurement measures their new expanded or collapsed heights in the same frame.
+    pub fn sync_expand_tool_runs_by_default(&mut self, doc: &ConversationDocument, expand: bool, scroll_pad_top: f32) {
+        if self.last_expand_tool_runs_by_default == expand {
+            return;
         }
-        self.slots.iter().copied().find(|slot| slot.id == block_id)
+        self.last_expand_tool_runs_by_default = expand;
+        let mut any_tool = false;
+        for (slot, block) in self.slots.iter_mut().zip(doc.blocks.iter()) {
+            if matches!(block.body, BlockBody::ToolRun(_)) {
+                slot.measured = false;
+                any_tool = true;
+            }
+        }
+        if !any_tool {
+            return;
+        }
+        if self.follow_tail {
+            self.pending_scroll_to_bottom = true;
+        } else if self.active_pin.is_none()
+            && let Some(anchor) = self.capture_anchor(scroll_pad_top)
+        {
+            self.active_pin = Some(ScrollPin::Anchor {
+                anchor,
+                mode: AnchorRestoreMode::ExactPx,
+            });
+        }
+    }
+
+    /// Mark one block slot unmeasured (for example after a tool-run toggle) so
+    /// the next render pre-measures it and preserves the anchor in the same frame.
+    pub fn invalidate_block_height(&mut self, block_id: BlockId, scroll_pad_top: f32) {
+        let Some(idx) = self.find_slot_index(block_id) else {
+            return;
+        };
+        if !self.follow_tail
+            && self.active_pin.is_none()
+            && let Some(anchor) = self.capture_anchor(scroll_pad_top)
+        {
+            self.active_pin = Some(ScrollPin::Anchor {
+                anchor,
+                mode: AnchorRestoreMode::ExactPx,
+            });
+        }
+        self.slots[idx].measured = false;
+        if self.follow_tail {
+            self.pending_scroll_to_bottom = true;
+        }
+    }
+
+    /// Mark every non-hidden slot unmeasured after a font-atlas reset while
+    /// pinning the current anchor in fraction mode.
+    pub fn invalidate_all_measured(&mut self, scroll_pad_top: f32) {
+        if self.slots.is_empty() {
+            return;
+        }
+        if self.follow_tail {
+            self.pending_scroll_to_bottom = true;
+        } else {
+            let pin = match self.active_pin {
+                Some(ScrollPin::Block { block_id, align }) => Some(ScrollPin::Block { block_id, align }),
+                Some(ScrollPin::Anchor { anchor, .. }) => Some(ScrollPin::Anchor {
+                    anchor,
+                    mode: AnchorRestoreMode::Fraction,
+                }),
+                None => self.capture_anchor(scroll_pad_top).map(|anchor| ScrollPin::Anchor {
+                    anchor,
+                    mode: AnchorRestoreMode::Fraction,
+                }),
+            };
+            self.active_pin = pin;
+        }
+        for slot in &mut self.slots {
+            if slot.height > 0.0 {
+                slot.measured = false;
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn find_slot(&self, block_id: BlockId) -> Option<BlockSlot> {
+        self.find_slot_index(block_id).map(|idx| self.slots[idx])
+    }
+
+    #[must_use]
+    pub fn find_slot_index(&self, block_id: BlockId) -> Option<usize> {
+        if let Ok(idx) = self.slots.binary_search_by_key(&block_id, |slot| slot.id) {
+            return Some(idx);
+        }
+        self.slots.iter().position(|slot| slot.id == block_id)
     }
 
     fn rebuild_slots(
@@ -105,7 +237,7 @@ impl VirtualListState {
         let mut tail_changed = false;
 
         for (idx, block) in doc.blocks.iter().enumerate() {
-            let content_hash = hash_block_body(&block.body);
+            let (content_hash, has_embed) = hash_block_body_meta(&block.body);
             let hidden_trailing_question =
                 hide_trailing_question && idx + 1 == doc.blocks.len() && matches!(block.body, BlockBody::Question(_));
             let prev_slot = if geometry_changed {
@@ -132,12 +264,14 @@ impl VirtualListState {
                     y_start: 0.0,
                     height: 0.0,
                     measured: true,
+                    has_embed: false,
+                    embed_height_sum: 0.0,
                 });
             } else if let Some(prev) = prev_slot
                 && prev.content_hash == content_hash
                 && (!hide_changed || prev.height > 0.0)
             {
-                next_slots.push(prev);
+                next_slots.push(BlockSlot { has_embed, ..prev });
             } else {
                 let height = estimate_block_height(&block.body, metrics);
                 if idx + 1 >= doc.blocks.len() {
@@ -149,6 +283,8 @@ impl VirtualListState {
                     y_start: 0.0,
                     height,
                     measured: false,
+                    has_embed,
+                    embed_height_sum: 0.0,
                 });
             }
         }
@@ -176,13 +312,24 @@ impl VirtualListState {
         clamped_first..clamped_end
     }
 
+    /// Record an offscreen pre-measured block height and embed height fingerprint.
+    ///
+    /// Returns `true` when the slot's height changed and offsets must be flushed.
+    pub fn record_premeasured_height(&mut self, index: usize, measured_height: f32, embed_height_sum: f32) -> bool {
+        let Some(slot) = self.slots.get_mut(index) else {
+            return false;
+        };
+        slot.embed_height_sum = embed_height_sum;
+        self.record_slot_height(index, measured_height)
+    }
+
     /// Record the actual rendered height of block `index`.
     ///
-    /// Returns the height delta if the block sits above `viewport_min_y`, so the
-    /// caller can compensate the scroll offset to prevent content jumping.
-    pub fn record_measured_height(&mut self, index: usize, measured_height: f32, viewport_min_y: f32) -> f32 {
+    /// Returns `true` when the slot's height changed beyond the floating-point
+    /// epsilon and cumulative offsets must be recomputed.
+    pub fn record_slot_height(&mut self, index: usize, measured_height: f32) -> bool {
         let Some(slot) = self.slots.get_mut(index) else {
-            return 0.0;
+            return false;
         };
         let sanitized = measured_height.max(1.0);
         let old_height = slot.height;
@@ -191,17 +338,30 @@ impl VirtualListState {
         slot.measured = true;
 
         // Replace heuristic estimates with exact first-pass measurements so
-        // sub-0.5 pt per-block errors cannot accumulate across visible rows
-        // into a permanent scroll-target mismatch.
-        let deadband = if was_measured { 0.5 } else { 0.0 };
+        // sub-pixel errors cannot accumulate across visible rows.
+        let deadband = if was_measured { MEASURED_HEIGHT_EPSILON } else { 0.0 };
         if delta.abs() <= deadband {
-            return 0.0;
+            return false;
         }
 
-        let above_viewport = slot.y_start + old_height <= viewport_min_y + 1.0;
         slot.height = sanitized;
         self.offsets_dirty = true;
+        true
+    }
 
+    /// Record the actual rendered height of block `index`, returning the height
+    /// delta if the block sits above `viewport_min_y`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn record_measured_height(&mut self, index: usize, measured_height: f32, viewport_min_y: f32) -> f32 {
+        let Some(slot) = self.slots.get(index).copied() else {
+            return 0.0;
+        };
+        let old_height = slot.height;
+        let above_viewport = slot.y_start + old_height <= viewport_min_y + 1.0;
+        if !self.record_slot_height(index, measured_height) {
+            return 0.0;
+        }
+        let delta = self.slots[index].height - old_height;
         if above_viewport { delta } else { 0.0 }
     }
 
@@ -210,22 +370,40 @@ impl VirtualListState {
         if self.offsets_dirty {
             let prev_total = self.total_height;
             self.recompute_offsets(block_gap);
-            if self.follow_tail && self.total_height > prev_total + 0.5 {
+            if self.follow_tail && (self.total_height - prev_total).abs() > MEASURED_HEIGHT_EPSILON {
                 self.pending_scroll_to_bottom = true;
             }
         }
     }
 
     fn recompute_offsets(&mut self, block_gap: f32) {
-        let mut y = 0.0_f32;
-        for (idx, slot) in self.slots.iter_mut().enumerate() {
-            if idx > 0 && slot.height > 0.0 {
-                y += block_gap;
+        // Accumulate prefix sums in `f64` so 24,000-line high-zoom transcripts
+        // do not drift from repeated `f32` rounding errors.
+        let mut y = 0.0_f64;
+        let gap = f64::from(block_gap);
+        let mut has_prev_visible = false;
+        for slot in &mut self.slots {
+            if slot.height > 0.0 {
+                if has_prev_visible {
+                    y += gap;
+                }
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    slot.y_start = y as f32;
+                }
+                y += f64::from(slot.height);
+                has_prev_visible = true;
+            } else {
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    slot.y_start = y as f32;
+                }
             }
-            slot.y_start = y;
-            y += slot.height;
         }
-        self.total_height = y;
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            self.total_height = y as f32;
+        }
         self.offsets_dirty = false;
     }
 }

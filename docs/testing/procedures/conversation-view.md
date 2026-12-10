@@ -230,6 +230,32 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
 - **CV-25e** Scroll up so **Jump to live** appears, then click **Jump to
   live**. Result: **Jump to live** sits in its own strip below the transcript
   with no text behind it, and clicking it returns to the bottom.
+- **CV-64** Start a real agent in Conversation view with
+  `features.conversation_pty_width: fixed` and ask for a 400-line reply with
+  code blocks and Markdown tables. While the agent streams, scroll up into the
+  middle of the reply and record 10 seconds at 60 frames per second. Click the
+  composer to grow it, shrink the panel height, narrow the panel width, and
+  then click **Jump to live**. Result: while scrolled up during streaming, the
+  visible line stays at the same screen pixel (zero pixels of drift across all
+  frames). Composer growth and panel height resize keep the visible line fixed
+  at zero pixels of shift. Narrowing keeps the anchored block in view with zero
+  post-layout drift. Clicking **Jump to live** returns to the live bottom with
+  nothing covered.
+- **CV-65** In the checkout, run
+  `cargo test --locked -p horizon-ui conversation_view::anchor_tests` and
+  `cargo test --locked -p horizon-ui scroll_anchor_idle`. Result: all tests
+  pass. Every layout-snapshot test asserts exact zero-pixel screen-Y equality
+  across new revision, prepend, eviction, first measurement, streaming growth,
+  picture probe or failure, tool-run expand or collapse, width and zoom
+  `within_fraction` restore, and viewport or composer height change. The
+  table-driven embed-convergence test proves zero frame-2 off-screen
+  re-measures, probe-to-paint height agreement within `OFFSET_EPSILON`, and
+  zero idle repaint requests across every container kind, depth cutoff, and
+  zoom (`1.0`, `1.5`, and `3.0`). The
+  randomized property test passes across mixed document and layout sequences,
+  tail-follow stays at the bottom across every cause, `scroll_to_block` returns
+  `Scheduled` or `NotLoaded` on the same pin, 24,000 lines at high zoom stay
+  within 0.5 points, and idle transitions request zero repaints.
 - **CV-26** Select text from one block into the next and copy it. Click
   **Copy** on a code block. Result: the clipboard has the selected text, then
   the code only.

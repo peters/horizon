@@ -351,12 +351,15 @@ impl BlockLayoutCache {
     }
 
     /// Drop cached galleys if the underlying font atlas has been reset since
-    /// the last frame.
-    pub fn sync_atlas_epoch(&mut self, epoch: u64) {
+    /// the last frame. Returns `true` when existing cached entries were cleared.
+    pub fn sync_atlas_epoch(&mut self, epoch: u64) -> bool {
         if self.atlas_epoch != epoch {
+            let had_entries = !self.entries.is_empty();
             self.clear();
             self.atlas_epoch = epoch;
+            return had_entries;
         }
+        false
     }
 
     #[allow(dead_code)]
@@ -407,12 +410,18 @@ impl BlockLayoutCache {
     }
 
     /// Look up a cached block layout, touching its LRU frame counter on hit.
+    ///
+    /// A lookup in the same frame that already inserted or hit this entry
+    /// (for example pre-measurement followed by viewport paint) returns the
+    /// cached layout without double-counting `stats.hits`.
     pub fn get(&mut self, key: &LayoutCacheKey, frame: u64) -> Option<Arc<CachedBlockLayout>> {
         if let Some(entry) = self.entries.get_mut(&key.block_id)
             && entry.key == *key
         {
-            entry.last_used_frame = frame;
-            self.stats.hits = self.stats.hits.saturating_add(1);
+            if entry.last_used_frame < frame {
+                entry.last_used_frame = frame;
+                self.stats.hits = self.stats.hits.saturating_add(1);
+            }
             return Some(Arc::clone(&entry.layout));
         }
         None
@@ -572,8 +581,16 @@ pub fn hash_tagged_u64(tag: u8, value: u64) -> u64 {
 }
 
 /// Compute a fast, deterministic 64-bit hash of a [`BlockBody`].
+#[cfg(test)]
 #[must_use]
 pub fn hash_block_body(body: &BlockBody) -> u64 {
+    hash_block_body_meta(body).0
+}
+
+/// Compute a fast, deterministic 64-bit hash of a [`BlockBody`] together with
+/// whether the block contains any [`Embed`] node, in a single pass.
+#[must_use]
+pub fn hash_block_body_meta(body: &BlockBody) -> (u64, bool) {
     let mut hasher = Fnv64::new();
     match body {
         BlockBody::Person(nodes) => {
@@ -600,7 +617,8 @@ pub fn hash_block_body(body: &BlockBody) -> u64 {
             hasher.write_str(label);
         }
     }
-    hasher.finish_content()
+    let has_embed = hasher.has_embed;
+    (hasher.finish_content(), has_embed)
 }
 
 fn hash_nodes(h: &mut Fnv64, nodes: &[Node]) {
@@ -658,6 +676,7 @@ fn hash_node(h: &mut Fnv64, node: &Node) {
             }
         }
         Node::Embed(embed) => {
+            h.has_embed = true;
             h.write_u8(16);
             hash_embed(h, embed);
         }
@@ -758,6 +777,7 @@ fn hash_opt_str(h: &mut Fnv64, value: Option<&str>) {
 
 struct Fnv64 {
     state: u64,
+    has_embed: bool,
     #[cfg(test)]
     bytes_written: u64,
 }
@@ -770,6 +790,7 @@ impl Fnv64 {
     const fn new() -> Self {
         Self {
             state: Self::OFFSET_BASIS,
+            has_embed: false,
             #[cfg(test)]
             bytes_written: 0,
         }
