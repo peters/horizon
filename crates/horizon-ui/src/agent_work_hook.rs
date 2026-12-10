@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use horizon_core::PanelKind;
 use horizon_core::agent_work::{
     ForeignSession, HookInput, WORK_KIND_ENV, WORK_OWNER_ENV, WORK_PANEL_ENV, WORK_RESTORED_SESSION_ENV, WORK_ROOT_ENV,
-    WorkStore, codex_permission_reviewed_by_agent,
+    WorkStore, codex_permission_reviewed_by_agent, codex_session_is_interactive,
 };
 use horizon_core::restart_drain::{NoticeStore, RESTART_CONTEXT};
 
@@ -259,6 +259,16 @@ impl HookContext {
         } else {
             serde_json::from_slice(&bytes).map_err(|_| invalid())?
         };
+        if matches!(
+            input.event.hook_event_name.as_str(),
+            "SessionStart" | "UserPromptSubmit"
+        ) {
+            input.event.from_interactive_session = match self.kind {
+                PanelKind::Codex => codex_session_is_interactive(&input.transcript_path, &input.event.session_id),
+                PanelKind::Claude | PanelKind::Pi => true,
+                _ => false,
+            };
+        }
         if self.kind == PanelKind::Codex
             && input.event.hook_event_name == "PermissionRequest"
             && codex_permission_reviewed_by_agent(&input.transcript_path)
@@ -1279,8 +1289,16 @@ mod tests {
         let t2 = "01a25da4-ea2c-7613-97b9-fdb82c97801a";
         let r1 = temp.path().join("rollout-s1.jsonl");
         let r2 = temp.path().join("rollout-s2.jsonl");
-        std::fs::write(&r1, "{}\n").expect("r1");
-        std::fs::write(&r2, "{}\n").expect("r2");
+        std::fs::write(
+            &r1,
+            format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{s1}\",\"source\":\"cli\"}}}}\n"),
+        )
+        .expect("r1");
+        std::fs::write(
+            &r2,
+            format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{s2}\",\"source\":\"cli\"}}}}\n"),
+        )
+        .expect("r2");
 
         let events = [
             (
@@ -1338,5 +1356,193 @@ mod tests {
         assert_eq!(record.ledger.state, TurnState::Finished);
         assert_eq!(record.ledger.generation, gen_after_s1 + 1);
         assert_eq!(record.transcript_path, r2);
+    }
+
+    fn invalid_codex_rollout_paths(root: &std::path::Path, s1: &str, s_nested: &str) -> Vec<serde_json::Value> {
+        let exec_rollout = root.join("rollout-exec.jsonl");
+        std::fs::write(
+            &exec_rollout,
+            format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{s_nested}\",\"source\":\"exec\"}}}}\n"),
+        )
+        .expect("exec rollout");
+        let truncated_rollout = root.join("truncated-rollout.jsonl");
+        std::fs::write(
+            &truncated_rollout,
+            format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{s_nested}\",\"source\":\"cli\"}}}}"),
+        )
+        .expect("truncated");
+        let oversized_rollout = root.join("oversized-rollout.jsonl");
+        std::fs::write(
+            &oversized_rollout,
+            format!(
+                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{s_nested}\",\"source\":\"cli\",\"pad\":\"{}\"}}}}\n",
+                "x".repeat(1024 * 1024 + 64),
+            ),
+        )
+        .expect("oversized");
+        let wrong_id_rollout = root.join("wrong-id-rollout.jsonl");
+        std::fs::write(
+            &wrong_id_rollout,
+            format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{s1}\",\"source\":\"cli\"}}}}\n"),
+        )
+        .expect("wrong id");
+        let mut paths = vec![
+            serde_json::json!(exec_rollout),
+            serde_json::json!(root.join("missing-rollout.jsonl")),
+            serde_json::json!(null),
+            serde_json::json!(truncated_rollout),
+            serde_json::json!(oversized_rollout),
+            serde_json::json!(wrong_id_rollout),
+        ];
+        #[cfg(unix)]
+        {
+            let cli_target = root.join("cli-target.jsonl");
+            std::fs::write(
+                &cli_target,
+                format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{s_nested}\",\"source\":\"cli\"}}}}\n"),
+            )
+            .expect("cli target");
+            let link = root.join("symlink-rollout.jsonl");
+            std::os::unix::fs::symlink(&cli_target, &link).expect("symlink");
+            paths.push(serde_json::json!(link));
+        }
+        paths
+    }
+
+    #[test]
+    fn codex_idle_panel_refuses_exec_and_invalid_rollouts_quietly() {
+        use horizon_core::agent_work::TurnState;
+
+        let temp = tempfile::tempdir().expect("fixture");
+        let codex = HookContext {
+            root: temp.path().to_path_buf(),
+            store: WorkStore::new(temp.path()),
+            panel: "panel-codex".into(),
+            owner: "owner-codex".into(),
+            kind: PanelKind::Codex,
+            restored_session: None,
+        };
+        codex
+            .store
+            .register_owner("panel-codex", PanelKind::Codex, "owner-codex", None, temp.path())
+            .expect("register codex");
+
+        let s1 = "01a25da4-0a94-73f1-8042-c669a64111f9";
+        let s_nested = "01a25e71-2000-79b1-b7bb-19df6fb875a7";
+        let r1 = temp.path().join("rollout-s1.jsonl");
+        std::fs::write(
+            &r1,
+            format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{s1}\",\"source\":\"cli\"}}}}\n"),
+        )
+        .expect("r1");
+        for (at, payload) in [
+            (
+                10,
+                serde_json::json!({"session_id": s1, "hook_event_name": "SessionStart", "source": "startup", "cwd": temp.path(), "transcript_path": r1}),
+            ),
+            (
+                20,
+                serde_json::json!({"session_id": s1, "turn_id": "t1", "hook_event_name": "UserPromptSubmit", "cwd": temp.path(), "transcript_path": r1}),
+            ),
+            (
+                30,
+                serde_json::json!({"session_id": s1, "turn_id": "t1", "hook_event_name": "Stop", "cwd": temp.path(), "transcript_path": r1}),
+            ),
+        ] {
+            let bytes = serde_json::to_vec(&payload).expect("json");
+            assert_eq!(codex.process(bytes.as_slice(), at).expect("s1 ok"), None);
+        }
+        let gen_before = codex
+            .store
+            .read("panel-codex")
+            .expect("healthy")
+            .expect("record")
+            .ledger
+            .generation;
+
+        let mut clock = 40;
+        for tp in invalid_codex_rollout_paths(temp.path(), s1, s_nested) {
+            for (name, extra) in [
+                (
+                    "SessionStart",
+                    serde_json::json!({"source": "startup", "from_interactive_session": true}),
+                ),
+                (
+                    "UserPromptSubmit",
+                    serde_json::json!({"turn_id": "tn", "from_interactive_session": true}),
+                ),
+            ] {
+                let mut payload = serde_json::json!({
+                    "session_id": s_nested,
+                    "hook_event_name": name,
+                    "cwd": temp.path(),
+                    "transcript_path": tp,
+                });
+                if let (Some(map), Some(extra)) = (payload.as_object_mut(), extra.as_object()) {
+                    map.extend(extra.clone());
+                }
+                let bytes = serde_json::to_vec(&payload).expect("json");
+                let err = codex
+                    .process(bytes.as_slice(), clock)
+                    .expect_err("non-interactive or invalid rollout must be refused");
+                assert!(
+                    matches!(err, HookError::ForeignSession),
+                    "expected ForeignSession for {name} / {tp}, got {err:?}"
+                );
+                assert_eq!(pending_markers(temp.path()), Vec::<String>::new());
+                clock += 5;
+            }
+        }
+        let kept = codex.store.read_report("panel-codex").expect("report").expect("record");
+        assert_eq!(kept.ledger.session_id, s1);
+        assert_eq!(kept.ledger.generation, gen_before);
+        assert_eq!(kept.ledger.state, TurnState::Finished);
+        assert!(
+            codex.store.read("panel-codex").is_err(),
+            "health marker stays truncated"
+        );
+    }
+
+    #[test]
+    fn claude_and_pi_idle_panels_adopt_new_sessions_without_codex_rollout() {
+        use horizon_core::agent_work::TurnState;
+
+        let temp = tempfile::tempdir().expect("fixture");
+        for (panel, kind) in [("panel-claude", PanelKind::Claude), ("panel-pi", PanelKind::Pi)] {
+            let ctx = HookContext {
+                root: temp.path().to_path_buf(),
+                store: WorkStore::new(temp.path()),
+                panel: panel.into(),
+                owner: "owner".into(),
+                kind,
+                restored_session: None,
+            };
+            ctx.store
+                .register_owner(panel, kind, "owner", Some("s1"), temp.path())
+                .expect("register");
+            let t2 = temp.path().join(format!("{panel}-s2.jsonl"));
+            std::fs::write(&t2, "{}\n").expect("t2");
+            let start = serde_json::to_vec(&serde_json::json!({
+                "session_id": "s2",
+                "hook_event_name": "SessionStart",
+                "source": "startup",
+                "cwd": temp.path(),
+                "transcript_path": t2,
+            }))
+            .expect("json");
+            assert_eq!(ctx.process(start.as_slice(), 10).expect("adopt s2"), None);
+            let prompt = serde_json::to_vec(&serde_json::json!({
+                "session_id": "s3",
+                "prompt_id": "p3",
+                "hook_event_name": "UserPromptSubmit",
+                "cwd": temp.path(),
+                "transcript_path": t2,
+            }))
+            .expect("json");
+            assert_eq!(ctx.process(prompt.as_slice(), 20).expect("adopt s3"), None);
+            let rec = ctx.store.read(panel).expect("healthy").expect("record");
+            assert_eq!(rec.ledger.session_id, "s3");
+            assert_eq!(rec.ledger.state, TurnState::Working);
+        }
     }
 }

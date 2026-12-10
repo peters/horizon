@@ -35,6 +35,14 @@ fn json_bytes(value: &serde_json::Value) -> Vec<u8> {
     serde_json::to_vec(value).expect("serialize hook payload")
 }
 
+fn write_rollout(path: &Path, session_id: &str, source: &str) {
+    fs::write(
+        path,
+        format!("{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"{session_id}\",\"source\":\"{source}\"}}}}\n"),
+    )
+    .expect("write rollout");
+}
+
 #[test]
 fn hook_entry_point_accepts_new_session_and_refuses_foreign_session_quietly() {
     let temp = tempfile::tempdir().expect("fixture");
@@ -42,8 +50,8 @@ fn hook_entry_point_accepts_new_session_and_refuses_foreign_session_quietly() {
     let store = WorkStore::new(root);
     let r1 = root.join("rollout-1.jsonl");
     let r2 = root.join("rollout-2.jsonl");
-    fs::write(&r1, "{}\n").expect("r1");
-    fs::write(&r2, "{}\n").expect("r2");
+    write_rollout(&r1, "s1", "cli");
+    write_rollout(&r2, "s2", "cli");
 
     store
         .register_owner("panel-codex", PanelKind::Codex, "owner-1", None, root)
@@ -179,4 +187,116 @@ fn hook_entry_point_exits_nonzero_for_malformed_owner_kind_io_and_invalidation_e
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("could not be invalidated"));
     drop(lock_file);
+}
+
+fn bad_rollout_paths(root: &Path) -> Vec<serde_json::Value> {
+    let r_truncated = root.join("rollout-truncated.jsonl");
+    fs::write(
+        &r_truncated,
+        "{\"type\":\"session_meta\",\"payload\":{\"id\":\"s-bad\",\"source\":\"cli\"}}",
+    )
+    .expect("truncated");
+    let r_oversized = root.join("rollout-oversized.jsonl");
+    fs::write(
+        &r_oversized,
+        format!(
+            "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"s-bad\",\"source\":\"cli\",\"pad\":\"{}\"}}}}\n",
+            "x".repeat(1024 * 1024 + 64),
+        ),
+    )
+    .expect("oversized");
+    let mut paths = vec![
+        serde_json::json!(root.join("missing.jsonl")),
+        serde_json::json!(null),
+        serde_json::json!(r_truncated),
+        serde_json::json!(r_oversized),
+    ];
+    #[cfg(unix)]
+    {
+        let r_target = root.join("rollout-target.jsonl");
+        write_rollout(&r_target, "s-bad", "cli");
+        let r_link = root.join("rollout-link.jsonl");
+        std::os::unix::fs::symlink(&r_target, &r_link).expect("symlink");
+        paths.push(serde_json::json!(r_link));
+    }
+    paths
+}
+
+#[test]
+fn hook_entry_point_refuses_nested_exec_and_bad_rollouts_on_idle_codex_panel_quietly() {
+    let temp = tempfile::tempdir().expect("fixture");
+    let root = temp.path();
+    let store = WorkStore::new(root);
+    let r1 = root.join("rollout-s1.jsonl");
+    let r_exec = root.join("rollout-exec.jsonl");
+    let r2 = root.join("rollout-s2.jsonl");
+    write_rollout(&r1, "s1", "cli");
+    write_rollout(&r_exec, "s-nested", "exec");
+    write_rollout(&r2, "s2", "cli");
+
+    store
+        .register_owner("panel-idle", PanelKind::Codex, "owner-idle", None, root)
+        .expect("register codex");
+    for payload in [
+        serde_json::json!({"session_id": "s1", "hook_event_name": "SessionStart", "source": "startup", "cwd": root, "transcript_path": r1}),
+        serde_json::json!({"session_id": "s1", "turn_id": "t1", "hook_event_name": "UserPromptSubmit", "cwd": root, "transcript_path": r1}),
+        serde_json::json!({"session_id": "s1", "turn_id": "t1", "hook_event_name": "Stop", "cwd": root, "transcript_path": r1}),
+    ] {
+        let out = run_hook(root, "panel-idle", "owner-idle", "codex", &json_bytes(&payload));
+        assert_eq!(out.status.code(), Some(0));
+        assert!(out.stdout.is_empty());
+        assert!(out.stderr.is_empty());
+    }
+    let gen_before = store
+        .read("panel-idle")
+        .expect("healthy")
+        .expect("record")
+        .ledger
+        .generation;
+
+    // Replay nested `codex exec` sequence while idle: exit 0, empty stdout/stderr, ledger untouched.
+    for payload in [
+        serde_json::json!({"session_id": "s-nested", "hook_event_name": "SessionStart", "source": "startup", "cwd": root, "transcript_path": r_exec, "from_interactive_session": true}),
+        serde_json::json!({"session_id": "s-nested", "turn_id": "tn", "hook_event_name": "UserPromptSubmit", "cwd": root, "transcript_path": r_exec, "from_interactive_session": true}),
+        serde_json::json!({"session_id": "s-nested", "turn_id": "tn", "hook_event_name": "Stop", "cwd": root, "transcript_path": r_exec}),
+        serde_json::json!({"session_id": "s-nested", "hook_event_name": "SessionEnd", "reason": "other", "cwd": root, "transcript_path": r_exec}),
+    ] {
+        let out = run_hook(root, "panel-idle", "owner-idle", "codex", &json_bytes(&payload));
+        assert_eq!(out.status.code(), Some(0), "nested exec must exit 0 quietly");
+        assert!(out.stdout.is_empty(), "nested exec stdout must stay empty");
+        assert!(out.stderr.is_empty(), "nested exec stderr must stay empty");
+    }
+
+    // Missing, truncated, oversized, directory (null transcript_path), and symlinked rollouts also refuse quietly.
+    for tp in bad_rollout_paths(root) {
+        let payload = serde_json::json!({"session_id": "s-bad", "hook_event_name": "SessionStart", "source": "startup", "cwd": root, "transcript_path": tp});
+        let out = run_hook(root, "panel-idle", "owner-idle", "codex", &json_bytes(&payload));
+        assert_eq!(out.status.code(), Some(0), "bad rollout {tp} must exit 0 quietly");
+        assert!(out.stdout.is_empty());
+        assert!(out.stderr.is_empty());
+    }
+
+    assert!(
+        store.read("panel-idle").is_err(),
+        "refused nested events still truncate the launch health marker"
+    );
+    let kept = store.read_report("panel-idle").expect("report").expect("record");
+    assert_eq!(kept.ledger.session_id, "s1");
+    assert_eq!(kept.ledger.generation, gen_before);
+    assert_eq!(kept.ledger.state, TurnState::Finished);
+
+    // Genuine interactive `/new` replay still adopts s2 cleanly.
+    for payload in [
+        serde_json::json!({"session_id": "s2", "hook_event_name": "SessionStart", "source": "startup", "cwd": root, "transcript_path": r2}),
+        serde_json::json!({"session_id": "s2", "turn_id": "t2", "hook_event_name": "UserPromptSubmit", "cwd": root, "transcript_path": r2}),
+    ] {
+        let out = run_hook(root, "panel-idle", "owner-idle", "codex", &json_bytes(&payload));
+        assert_eq!(out.status.code(), Some(0));
+        assert!(out.stdout.is_empty());
+        assert!(out.stderr.is_empty());
+    }
+    let adopted = store.read_report("panel-idle").expect("report").expect("record");
+    assert_eq!(adopted.ledger.session_id, "s2");
+    assert_eq!(adopted.ledger.generation, gen_before + 1);
+    assert_eq!(adopted.ledger.state, TurnState::Working);
 }

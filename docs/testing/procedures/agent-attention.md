@@ -550,12 +550,31 @@ panel.
    stays on the parent session during the open turn, and the parent turn closes
    as `finished`.
 
-8. On a `Claude` panel in `Alpha`, run one turn, run `/clear`, run a second
-   turn, run `/compact`, and restart the candidate on the saved session.
+8. On the `Alpha` `Codex` panel, run a turn whose tool starts a detached nested
+   `codex exec` process that runs after the parent turn ends. Wait until the
+   nested process exits, then close and start the candidate again before any
+   new prompt.
 
-   Result: Every hook call exits `0`, `/clear` moves the work record to the new
-   session as in 6.6, the row moves from **Working** to **Done**, and restart
-   resumes the post-`/clear` session.
+   Result: Every hook of the nested `codex exec` exits `0` with no output. The
+   work record stays on the parent session with `generation` unchanged, the
+   launch health marker truncates to `0` bytes, and the saved binding and
+   `PanelResume::Session` stay on the parent session. After restart, the
+   candidate launches `Codex` with `resume` for the parent session, not the
+   nested session.
+
+9. Click the `Codex` panel in `Alpha`, run `/new`, send no prompt, and close
+   and start the candidate again on the same saved session.
+
+   Result: Codex runs no `SessionStart` hook before the first prompt of the new
+   thread. The saved binding stays on the previous session, and after restart
+   the candidate launches `Codex` with `resume` for that previous session.
+
+10. On a `Claude` panel in `Alpha`, run one turn, run `/clear`, run a second
+    turn, run `/compact`, and restart the candidate on the saved session.
+
+    Result: Every hook call exits `0`, `/clear` moves the work record to the
+    new session as in 6.6, the row moves from **Working** to **Done**, and
+    restart resumes the post-`/clear` session.
 
 ## 7. Pass criteria
 
@@ -599,9 +618,11 @@ panel.
 - 6.10 adopts a new `Codex` session after `/new` from a closed or interrupted
   turn with exit `0` hooks, no `Hook failed` lines, working **Working** and
   **Done** badges, and a saved session binding that resumes the new session
-  after restart; refuses a foreign session while a turn is open quietly with
-  exit `0` and health invalidation; keeps a manual `Shell` `Codex` isolated
-  and a nested `Codex` from moving an open turn; and keeps `Claude` `/clear`,
+  after restart; keeps the previous session on restart if `/new` has no prompt
+  yet; refuses a foreign session while a turn is open or a detached nested
+  `codex exec` on an idle panel quietly with exit `0` and health invalidation
+  while keeping the parent ledger, binding, and restart resume target intact;
+  keeps a manual `Shell` `Codex` isolated; and keeps `Claude` `/clear`,
   `/compact`, and restart unchanged.
 
 ## 8. Cleanup

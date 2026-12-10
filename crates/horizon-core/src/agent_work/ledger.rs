@@ -34,6 +34,13 @@ pub struct HookEvent {
     /// never deserialized from untrusted hook stdin.
     #[serde(skip)]
     pub reviewed_by_agent: bool,
+    /// Whether this `SessionStart` or `UserPromptSubmit` event has positive
+    /// interactive-session provenance (for Codex, a matching `session_meta`
+    /// record with `source == "cli"` in the rollout file; for Claude Code and
+    /// Pi, launch-scoped hooks). Set by the hook process; never deserialized
+    /// from untrusted hook stdin.
+    #[serde(skip)]
+    pub from_interactive_session: bool,
     /// Whether this lifecycle event came from a sub-agent (`agent_id` present
     /// and non-null). The identifier itself is not stored.
     #[serde(default, rename = "agent_id", deserialize_with = "present_non_null")]
@@ -410,9 +417,9 @@ impl TurnLedger {
             "SessionStart" => {
                 matches!(event.source.as_deref(), Some("clear" | "compact" | "resume"))
                     || self.ended_at_millis.is_some()
-                    || !self.has_open_turn()
+                    || (!self.has_open_turn() && event.from_interactive_session)
             }
-            "UserPromptSubmit" => self.deliberate_exit || !self.has_open_turn(),
+            "UserPromptSubmit" => self.deliberate_exit || (!self.has_open_turn() && event.from_interactive_session),
             "SessionEnd" => self.deliberate_exit,
             _ => false,
         }

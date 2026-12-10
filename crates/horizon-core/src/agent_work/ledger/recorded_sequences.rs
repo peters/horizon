@@ -364,7 +364,9 @@ const P1: Option<&str> = Some("p1");
 const P2: Option<&str> = Some("p2");
 const PN: Option<&str> = None;
 
-// Total transition table: 6 states x 12 events x 2 sessions x 3 id relations = 432 cells.
+// Total transition table: 6 states x 12 events x 2 sessions x 2 interactive flags x 3 id relations = 864 cells.
+// Base rows below give `from_interactive_session = false`; `INTERACTIVE_FOREIGN_IDLE_ROWS` gives the
+// 8 rows that differ when `from_interactive_session = true`.
 // Array order per row is [IdRel::Same, IdRel::Other, IdRel::Missing].
 #[rustfmt::skip]
 const TRANSITION_TABLE: &[TableRow] = {
@@ -389,8 +391,8 @@ const TRANSITION_TABLE: &[TableRow] = {
         (U, Perm,     Own,     [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
         (U, Elic,     Own,     [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
         (U, ElicRes,  Own,     [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
-        (U, Start,    Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
-        (U, Ups,      Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
+        (U, Start,    Foreign, [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
+        (U, Ups,      Foreign, [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
         (U, End,      Foreign, [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
         (U, Stop,     Foreign, [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
         (U, StopFail, Foreign, [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
@@ -464,8 +466,8 @@ const TRANSITION_TABLE: &[TableRow] = {
         (F, Perm,     Own,     [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
         (F, Elic,     Own,     [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
         (F, ElicRes,  Own,     [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
-        (F, Start,    Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
-        (F, Ups,      Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
+        (F, Start,    Foreign, [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
+        (F, Ups,      Foreign, [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
         (F, End,      Foreign, [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
         (F, Stop,     Foreign, [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
         (F, StopFail, Foreign, [s1(F, P1, true),  s1(F, P1, true),  s1(F, P1, true)]),
@@ -489,8 +491,8 @@ const TRANSITION_TABLE: &[TableRow] = {
         (I, Perm,     Own,     [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
         (I, Elic,     Own,     [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
         (I, ElicRes,  Own,     [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
-        (I, Start,    Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
-        (I, Ups,      Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
+        (I, Start,    Foreign, [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
+        (I, Ups,      Foreign, [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
         (I, End,      Foreign, [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
         (I, Stop,     Foreign, [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
         (I, StopFail, Foreign, [s1(I, P1, true),  s1(I, P1, true),  s1(I, P1, true)]),
@@ -514,8 +516,8 @@ const TRANSITION_TABLE: &[TableRow] = {
         (X, Perm,     Own,     [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
         (X, Elic,     Own,     [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
         (X, ElicRes,  Own,     [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
-        (X, Start,    Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
-        (X, Ups,      Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
+        (X, Start,    Foreign, [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
+        (X, Ups,      Foreign, [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
         (X, End,      Foreign, [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
         (X, Stop,     Foreign, [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
         (X, StopFail, Foreign, [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
@@ -526,6 +528,23 @@ const TRANSITION_TABLE: &[TableRow] = {
         (X, Perm,     Foreign, [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
         (X, Elic,     Foreign, [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
         (X, ElicRes,  Foreign, [s1(X, P1, true),  s1(X, P1, true),  s1(X, P1, true)]),
+    ]
+};
+
+#[rustfmt::skip]
+const INTERACTIVE_FOREIGN_IDLE_ROWS: &[TableRow] = {
+    use SessRel::Other as Foreign;
+    use TableEvent::{SessionStart as Start, UserPromptSubmit as Ups};
+    use TurnState::{Failed as X, Finished as F, Interrupted as I, Unknown as U, Working as W};
+    &[
+        (U, Start, Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
+        (U, Ups,   Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
+        (F, Start, Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
+        (F, Ups,   Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
+        (I, Start, Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
+        (I, Ups,   Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
+        (X, Start, Foreign, [s2(U, PN, false), s2(U, PN, false), s2(U, PN, false)]),
+        (X, Ups,   Foreign, [s2(W, P1, false), s2(W, P2, false), s2(U, PN, false)]),
     ]
 };
 
@@ -597,44 +616,54 @@ fn transition_table_is_total() {
     let expected_rows = 6 * TableEvent::ALL.len() * 2;
     assert_eq!(TRANSITION_TABLE.len(), expected_rows, "every row must be listed");
     let mut seen = Vec::with_capacity(expected_rows);
-    for &(state, event, sess_rel, outcomes) in TRANSITION_TABLE {
+    for &(state, event, sess_rel, base_outcomes) in TRANSITION_TABLE {
         assert!(
             !seen.contains(&(state, event, sess_rel)),
             "duplicate ({state:?}, {event:?}, {sess_rel:?})"
         );
         seen.push((state, event, sess_rel));
-        for (id_rel, expected) in [
-            (IdRel::Same, outcomes[0]),
-            (IdRel::Other, outcomes[1]),
-            (IdRel::Missing, outcomes[2]),
-        ] {
-            let mut ledger = ledger_in_state(state);
-            let ev = table_event(event, id_rel, sess_rel);
-            let expected_accepted = sess_rel == SessRel::Same || expected.session_id == "s2";
-            assert_eq!(
-                ledger.accepts_session(&ev),
-                expected_accepted,
-                "accepts_session mismatch for ({state:?}, {event:?}, {id_rel:?}, {sess_rel:?})"
-            );
-            ledger.apply(&ev, 100);
-            assert_eq!(
-                (
-                    ledger.state,
-                    ledger.session_id.as_str(),
-                    ledger.prompt_id.as_deref(),
-                    ledger.turn_closed
-                ),
-                (
-                    expected.state,
-                    expected.session_id,
-                    expected.prompt_id,
-                    expected.turn_closed
-                ),
-                "mismatch for ({state:?}, {event:?}, {id_rel:?}, {sess_rel:?})"
-            );
+        let interactive_outcomes = INTERACTIVE_FOREIGN_IDLE_ROWS
+            .iter()
+            .find(|&&(s, e, r, _)| s == state && e == event && r == sess_rel)
+            .map_or(base_outcomes, |&(_, _, _, outcomes)| outcomes);
+        for (interactive, outcomes) in [(false, base_outcomes), (true, interactive_outcomes)] {
+            for (id_rel, expected) in [
+                (IdRel::Same, outcomes[0]),
+                (IdRel::Other, outcomes[1]),
+                (IdRel::Missing, outcomes[2]),
+            ] {
+                let mut ledger = ledger_in_state(state);
+                let mut ev = table_event(event, id_rel, sess_rel);
+                ev.from_interactive_session = interactive;
+                let expected_accepted = sess_rel == SessRel::Same || expected.session_id == "s2";
+                assert_eq!(
+                    ledger.accepts_session(&ev),
+                    expected_accepted,
+                    "accepts_session mismatch for ({state:?}, {event:?}, {id_rel:?}, {sess_rel:?}, interactive={interactive})"
+                );
+                ledger.apply(&ev, 100);
+                assert_eq!(
+                    (
+                        ledger.state,
+                        ledger.session_id.as_str(),
+                        ledger.prompt_id.as_deref(),
+                        ledger.turn_closed
+                    ),
+                    (
+                        expected.state,
+                        expected.session_id,
+                        expected.prompt_id,
+                        expected.turn_closed
+                    ),
+                    "mismatch for ({state:?}, {event:?}, {id_rel:?}, {sess_rel:?}, interactive={interactive})"
+                );
+            }
         }
     }
     assert_eq!(seen.len(), expected_rows);
+    for &(state, event, sess_rel, _) in INTERACTIVE_FOREIGN_IDLE_ROWS {
+        assert!(seen.contains(&(state, event, sess_rel)));
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -670,6 +699,7 @@ struct ModeledTurn {
     steps: Vec<TurnStep>,
     end: TurnEnd,
     post_stop_subagent_events: Vec<u8>,
+    idle_nested_events: Vec<HookEvent>,
     rollover_after: Rollover,
 }
 
@@ -703,14 +733,18 @@ fn modeled_turn_strategy() -> impl Strategy<Value = ModeledTurn> {
         prop::collection::vec(turn_step_strategy(), 0..=10),
         end,
         prop::collection::vec(0u8..6, 0..=4),
+        prop::collection::vec(foreign_event_strategy(false), 0..=4),
         rollover,
     )
-        .prop_map(|(steps, end, post_stop_subagent_events, rollover_after)| ModeledTurn {
-            steps,
-            end,
-            post_stop_subagent_events,
-            rollover_after,
-        })
+        .prop_map(
+            |(steps, end, post_stop_subagent_events, idle_nested_events, rollover_after)| ModeledTurn {
+                steps,
+                end,
+                post_stop_subagent_events,
+                idle_nested_events,
+                rollover_after,
+            },
+        )
 }
 
 fn apply_turn_step(ledger: &mut TurnLedger, sid: &str, pid: &str, step: &TurnStep, now: i64) {
@@ -756,11 +790,12 @@ fn check_modeled_turn(
 ) -> Result<(), TestCaseError> {
     let pid = format!("prompt-{turn_idx}");
     *clock += 10;
-    apply_ev(
-        ledger,
-        *clock,
+    let mut prompt: HookEvent = serde_json::from_value(
         json!({"session_id": sid.as_str(), "prompt_id": pid, "hook_event_name": "UserPromptSubmit"}),
-    );
+    )
+    .expect("prompt");
+    prompt.from_interactive_session = true;
+    ledger.apply(&prompt, *clock);
     for step in &turn.steps {
         *clock += 10;
         apply_turn_step(ledger, sid, &pid, step, *clock);
@@ -811,6 +846,15 @@ fn check_modeled_turn(
         prop_assert_eq!(&*ledger, &post_end);
         prop_assert!(!ledger.needs_stop_review());
     }
+    for nested in &turn.idle_nested_events {
+        let mut foreign = nested.clone();
+        foreign.session_id = format!("nested-{turn_idx}");
+        foreign.from_interactive_session = false;
+        prop_assert!(!ledger.accepts_session(&foreign));
+        *clock += 10;
+        ledger.apply(&foreign, *clock);
+        prop_assert_eq!(&*ledger, &post_end);
+    }
     match turn.rollover_after {
         Rollover::None => {}
         Rollover::Clear | Rollover::CodexNew => {
@@ -822,11 +866,12 @@ fn check_modeled_turn(
             } else {
                 "startup"
             };
-            apply_ev(
-                ledger,
-                *clock,
+            let mut start: HookEvent = serde_json::from_value(
                 json!({"session_id": sid.as_str(), "hook_event_name": "SessionStart", "source": source}),
-            );
+            )
+            .expect("rollover start");
+            start.from_interactive_session = matches!(turn.rollover_after, Rollover::CodexNew);
+            ledger.apply(&start, *clock);
             prop_assert_eq!(ledger.session_id.as_str(), sid.as_str());
         }
         Rollover::PromptOnly => {
@@ -837,21 +882,27 @@ fn check_modeled_turn(
     Ok(())
 }
 
-fn foreign_event_strategy() -> impl Strategy<Value = HookEvent> {
+fn foreign_event_strategy(allow_interactive: bool) -> impl Strategy<Value = HookEvent> {
     let id_rel = prop_oneof![Just(IdRel::Same), Just(IdRel::Other), Just(IdRel::Missing)];
     let source = prop_oneof![
         Just(None),
         Just(Some("startup".to_owned())),
         Just(Some("other".to_owned()))
     ];
+    let interactive = if allow_interactive {
+        any::<bool>().boxed()
+    } else {
+        Just(false).boxed()
+    };
     (
         0usize..TableEvent::ALL.len(),
         id_rel,
         source,
         any::<bool>(),
         any::<bool>(),
+        interactive,
     )
-        .prop_map(|(idx, id_rel, source, from_subagent, is_interrupt)| {
+        .prop_map(|(idx, id_rel, source, from_subagent, is_interrupt, from_interactive)| {
             let kind = TableEvent::ALL[idx];
             let mut ev = table_event(kind, id_rel, SessRel::Other);
             if kind == TableEvent::SessionStart {
@@ -861,6 +912,7 @@ fn foreign_event_strategy() -> impl Strategy<Value = HookEvent> {
                 ev.is_interrupt = Some(is_interrupt);
             }
             ev.from_subagent = from_subagent;
+            ev.from_interactive_session = from_interactive;
             ev
         })
 }
@@ -902,7 +954,7 @@ proptest! {
     #[test]
     fn events_of_another_session_never_move_an_open_turn(
         own_steps in prop::collection::vec(turn_step_strategy(), 0..=8),
-        foreign_events in prop::collection::vec(foreign_event_strategy(), 1..=12),
+        foreign_events in prop::collection::vec(foreign_event_strategy(true), 1..=12),
     ) {
         let mut ledger = TurnLedger::default();
         let mut clock = 10i64;

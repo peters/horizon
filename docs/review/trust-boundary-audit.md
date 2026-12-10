@@ -94,7 +94,9 @@ guarantee that the code gives, and what the code does not guarantee.
   - Guarantees: launch tokens and `1..=128` ASCII IDs gate per-panel records
     capped at `262_144` bytes (`0700` dirs, `0600` atomic files) with metadata
     only; `TurnLedger` enforces session, in-launch session rollover (`clear`,
-    `compact`, `resume`, `SessionEnd`, `deliberate_exit`), prompt, generation,
+    `compact`, `resume`, `SessionEnd`, `deliberate_exit`, and idle interactive
+    `SessionStart`/`UserPromptSubmit` gated by `from_interactive_session` and
+    bounded `1` MiB `codex_session_is_interactive` checks), prompt, generation,
     and monotonic-time checks, and drops stale `handoff` records;
     `HookContext::process` invalidates launch health before it removes
     `.pending.` markers on error, and `WorkStore::reconcile_live_session` keeps
@@ -115,9 +117,12 @@ guarantee that the code gives, and what the code does not guarantee.
     `400` ms plain-title settle window; `AttentionWorker` keeps all `WorkStore`
     and live-registry reads and closed-panel deletes off the UI thread.
   - Does not guarantee: protection against another process of the same OS user,
-    hook or registry read latency below 500 ms during steady operation, separate
-    sidebar words for blocked and failed turns, or hook or title state inside
-    plain `Shell` panels.
+    protection against a nested interactive Codex session or a nested
+    `resume`/`clear`/`compact` start moving the ledger, binding, and restart
+    session (or health-marker truncation on refused nested events), hook or
+    registry read latency below 500 ms during steady operation, separate sidebar
+    words for blocked and failed turns, or hook or title state inside plain
+    `Shell` panels.
 - [`browser-network-route`](trust-boundaries/browser-network-route.md) (added
   after this audit)
   - Untrusted: `browser_route` inputs, the `route` of a `browser_create`

@@ -845,7 +845,7 @@ fn apply_hook_distinguishes_foreign_session_from_owner_kind_and_input_errors() {
 #[test]
 fn codex_new_session_after_closed_turn_drops_handoff_and_keeps_health() {
     let mut fixture = Fixture::new();
-    fixture.seal();
+    fixture.store.save_handoff("host", fixture.handoff()).expect("handoff");
     fixture.event("Stop", 5);
     assert_eq!(
         fixture.store.read("panel").expect("read").expect("record").ledger.state,
@@ -859,15 +859,35 @@ fn codex_new_session_after_closed_turn_drops_handoff_and_keeps_health() {
     fixture.input.event.prompt_id = None;
     fixture.input.event.source = Some("startup".into());
     fixture.input.event.hook_event_name = "SessionStart".into();
+
+    // Without interactive evidence, an idle panel refuses the new session and keeps its handoff.
+    let refused = fixture
+        .store
+        .apply_hook("panel", PanelKind::Claude, "host", &fixture.input, 9)
+        .expect_err("non-interactive startup must be refused while idle");
+    assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
+    assert!(matches!(refused.get_ref(), Some(inner) if inner.is::<ForeignSession>()));
+    let kept = fixture.store.read("panel").expect("healthy").expect("record");
+    assert_eq!(kept.ledger.session_id, "session");
+    assert!(
+        kept.handoff.is_some(),
+        "refused foreign session must keep prior handoff"
+    );
+
+    // With interactive evidence, adoption moves the ledger and drops the prior handoff.
+    fixture.input.event.from_interactive_session = true;
     fixture
         .store
         .apply_hook("panel", PanelKind::Claude, "host", &fixture.input, 10)
-        .expect("startup adopts new session when closed");
+        .expect("interactive startup adopts new session when closed");
 
     let record = fixture.store.read("panel").expect("healthy").expect("record");
     assert_eq!(record.ledger.session_id, "new-codex-session");
     assert_eq!(record.ledger.state, TurnState::Unknown);
     assert_eq!(record.transcript_path, next_transcript);
-    assert!(record.handoff.is_none(), "old handoff must drop on session change");
+    assert!(
+        record.handoff.is_none(),
+        "old session handoff must drop on session change"
+    );
     assert!(!record.consumed);
 }

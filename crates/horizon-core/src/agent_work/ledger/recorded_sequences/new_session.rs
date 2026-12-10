@@ -2,6 +2,26 @@ use serde_json::json;
 
 use super::{HookEvent, TurnLedger, TurnState, apply_ev, ledger_in_state};
 
+fn interactive_event(payload: serde_json::Value) -> HookEvent {
+    let mut ev: HookEvent = serde_json::from_value(payload).expect("interactive hook event");
+    ev.from_interactive_session = true;
+    ev
+}
+
+#[test]
+fn from_interactive_session_is_never_deserialized_from_hook_input() {
+    for payload in [
+        json!({"session_id": "s2", "hook_event_name": "SessionStart", "source": "startup", "from_interactive_session": true}),
+        json!({"session_id": "s2", "turn_id": "t2", "hook_event_name": "UserPromptSubmit", "from_interactive_session": true}),
+    ] {
+        let ev: HookEvent = serde_json::from_value(payload).expect("event");
+        assert!(
+            !ev.from_interactive_session,
+            "hook stdin must never set from_interactive_session"
+        );
+    }
+}
+
 #[test]
 fn codex_new_session_after_a_closed_turn_is_adopted() {
     // Shape from m6-codex.hooks.jsonl entries 0..=5 (/new without SessionEnd).
@@ -31,9 +51,8 @@ fn codex_new_session_after_a_closed_turn_is_adopted() {
         (s1, TurnState::Finished, true)
     );
 
-    let new_start: HookEvent =
-        serde_json::from_value(json!({"session_id": s2, "hook_event_name": "SessionStart", "source": "startup"}))
-            .expect("new session start");
+    let new_start =
+        interactive_event(json!({"session_id": s2, "hook_event_name": "SessionStart", "source": "startup"}));
     assert!(ledger.accepts_session(&new_start));
     ledger.apply(&new_start, 400);
     assert_eq!(
@@ -76,9 +95,8 @@ fn a_prompt_of_a_new_session_is_adopted_when_no_turn_is_open() {
     ] {
         let mut ledger = ledger_in_state(state);
         let gen_before = ledger.generation;
-        let prompt: HookEvent =
-            serde_json::from_value(json!({"session_id": "s2", "turn_id": "t2", "hook_event_name": "UserPromptSubmit"}))
-                .expect("prompt");
+        let prompt =
+            interactive_event(json!({"session_id": "s2", "turn_id": "t2", "hook_event_name": "UserPromptSubmit"}));
         assert!(ledger.accepts_session(&prompt), "must adopt in {state:?}");
         ledger.apply(&prompt, 100);
         assert_eq!(
@@ -93,24 +111,21 @@ fn a_prompt_of_a_new_session_is_adopted_when_no_turn_is_open() {
         );
     }
 
-    // If a nested program took an idle panel's ledger and finished, the panel's next prompt takes it back.
+    // If an interactive nested program took an idle panel's ledger and finished,
+    // the panel's own interactive next prompt takes it back.
     let mut ledger = ledger_in_state(TurnState::Finished);
-    apply_ev(
-        &mut ledger,
-        100,
-        json!({"session_id": "nested", "turn_id": "tn", "hook_event_name": "UserPromptSubmit"}),
-    );
+    let nested_prompt =
+        interactive_event(json!({"session_id": "nested", "turn_id": "tn", "hook_event_name": "UserPromptSubmit"}));
+    ledger.apply(&nested_prompt, 100);
     apply_ev(
         &mut ledger,
         110,
         json!({"session_id": "nested", "turn_id": "tn", "hook_event_name": "Stop"}),
     );
     assert_eq!(ledger.session_id, "nested");
-    apply_ev(
-        &mut ledger,
-        120,
-        json!({"session_id": "s1", "turn_id": "p-back", "hook_event_name": "UserPromptSubmit"}),
-    );
+    let reclaim =
+        interactive_event(json!({"session_id": "s1", "turn_id": "p-back", "hook_event_name": "UserPromptSubmit"}));
+    ledger.apply(&reclaim, 120);
     assert_eq!(
         (ledger.session_id.as_str(), ledger.state, ledger.prompt_id.as_deref()),
         ("s1", TurnState::Working, Some("p-back"))
@@ -118,36 +133,68 @@ fn a_prompt_of_a_new_session_is_adopted_when_no_turn_is_open() {
 }
 
 #[test]
-fn a_new_session_cannot_take_an_open_turn() {
-    for open_state in [TurnState::Working, TurnState::Blocked] {
-        let payloads = [
-            json!({"session_id": "nested", "hook_event_name": "SessionStart", "source": "startup"}),
-            json!({"session_id": "nested", "hook_event_name": "SessionStart"}),
-            json!({"session_id": "nested", "turn_id": "tn", "hook_event_name": "UserPromptSubmit"}),
-            json!({"session_id": "nested", "turn_id": "p1", "hook_event_name": "Stop"}),
-            json!({"session_id": "nested", "turn_id": "p1", "hook_event_name": "Interrupt"}),
-            json!({"session_id": "nested", "hook_event_name": "SessionEnd", "reason": "other"}),
-            json!({"session_id": "", "hook_event_name": "SessionStart", "source": "clear"}),
-        ];
-        for payload in payloads {
-            let mut ledger = ledger_in_state(open_state);
+fn an_idle_session_without_interactive_evidence_is_refused() {
+    for state in [
+        TurnState::Unknown,
+        TurnState::Finished,
+        TurnState::Interrupted,
+        TurnState::Failed,
+    ] {
+        for payload in [
+            json!({"session_id": "nested-exec", "hook_event_name": "SessionStart", "source": "startup"}),
+            json!({"session_id": "nested-exec", "hook_event_name": "SessionStart"}),
+            json!({"session_id": "nested-exec", "turn_id": "tn", "hook_event_name": "UserPromptSubmit"}),
+            json!({"session_id": "nested-exec", "turn_id": "tn", "hook_event_name": "Stop"}),
+            json!({"session_id": "nested-exec", "hook_event_name": "SessionEnd", "reason": "other"}),
+        ] {
+            let mut ledger = ledger_in_state(state);
             let before = ledger.clone();
-            let ev: HookEvent = serde_json::from_value(payload).expect("event");
+            let ev: HookEvent = serde_json::from_value(payload).expect("non-interactive event");
+            assert!(!ev.from_interactive_session);
             assert!(
                 !ledger.accepts_session(&ev),
-                "must refuse {:?} in {open_state:?}",
+                "must refuse non-interactive {:?} in idle state {state:?}",
                 ev.hook_event_name
             );
             ledger.apply(&ev, 100);
             assert_eq!(ledger, before);
         }
     }
+}
 
-    // Empty session_id is rejected even when no turn is open; clear/compact/resume and ended_at still work.
+#[test]
+fn a_new_session_cannot_take_an_open_turn() {
+    for open_state in [TurnState::Working, TurnState::Blocked] {
+        for interactive in [false, true] {
+            let payloads = [
+                json!({"session_id": "nested", "hook_event_name": "SessionStart", "source": "startup"}),
+                json!({"session_id": "nested", "hook_event_name": "SessionStart"}),
+                json!({"session_id": "nested", "turn_id": "tn", "hook_event_name": "UserPromptSubmit"}),
+                json!({"session_id": "nested", "turn_id": "p1", "hook_event_name": "Stop"}),
+                json!({"session_id": "nested", "turn_id": "p1", "hook_event_name": "Interrupt"}),
+                json!({"session_id": "nested", "hook_event_name": "SessionEnd", "reason": "other"}),
+                json!({"session_id": "", "hook_event_name": "SessionStart", "source": "clear"}),
+            ];
+            for payload in payloads {
+                let mut ledger = ledger_in_state(open_state);
+                let before = ledger.clone();
+                let mut ev: HookEvent = serde_json::from_value(payload).expect("event");
+                ev.from_interactive_session = interactive;
+                assert!(
+                    !ledger.accepts_session(&ev),
+                    "must refuse {:?} (interactive={interactive}) in {open_state:?}",
+                    ev.hook_event_name
+                );
+                ledger.apply(&ev, 100);
+                assert_eq!(ledger, before);
+            }
+        }
+    }
+
+    // Empty session_id is rejected even when no turn is open and interactive is set;
+    // clear/compact/resume and ended_at still work without interactive evidence.
     let idle = ledger_in_state(TurnState::Finished);
-    let empty: HookEvent =
-        serde_json::from_value(json!({"session_id": "", "hook_event_name": "SessionStart", "source": "startup"}))
-            .expect("empty");
+    let empty = interactive_event(json!({"session_id": "", "hook_event_name": "SessionStart", "source": "startup"}));
     assert!(!idle.accepts_session(&empty));
 
     for source in ["clear", "compact", "resume"] {
