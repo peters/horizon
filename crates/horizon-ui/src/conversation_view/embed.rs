@@ -1,6 +1,8 @@
 //! Painters for [`horizon_conversation::Embed`] blocks: decoded images,
 //! reserved placeholders, compact failure states, and unknown-kind chips.
 
+use std::time::Duration;
+
 use egui::epaint::RectShape;
 use egui::{
     Align, Color32, CornerRadius, CursorIcon, FontId, Frame, Layout, Margin, Rect, Sense, Stroke, TextureId, Ui, Vec2,
@@ -13,12 +15,46 @@ use horizon_core::picture::valid_picture_dims;
 
 use crate::theme;
 
-use super::style::ConversationMetrics;
+use super::style::{self, ConversationMetrics};
 use super::{ConversationAction, exact_clicked, exact_hovered};
 use crate::mono_text::paint_mono_label;
 
 /// Maximum number of characters shown for an embed file name or fallback label.
 pub const MAX_EMBED_DISPLAY_TEXT_CHARS: usize = 120;
+
+/// Height of the image embed caption bar at 100 % zoom (logical points).
+///
+/// Shared by `virtual_list/estimate.rs`, [`measure_image_embed_height`], and
+/// [`paint_image_embed`] so placeholder, decoded, and estimated heights agree
+/// to the exact pixel.
+pub const IMAGE_CAPTION_HEIGHT: f32 = 26.0;
+
+/// Width of the subtle 1 px border around an image embed frame (logical points).
+pub const EMBED_FRAME_BORDER_WIDTH: f32 = 1.0;
+
+/// Minimum inner width of an image embed frame (logical points).
+const EMBED_MIN_INNER_WIDTH: f32 = 40.0;
+
+/// Corner radius of the picture embed and placeholder card at 100 % zoom
+/// (logical points).
+pub const EMBED_CARD_RADIUS: f32 = 8.0;
+
+/// Full cycle duration of the subtle loading shimmer (1.4 s).
+pub const SHIMMER_PERIOD_SECS: f64 = 1.4;
+
+/// Repaint interval while an actively loading placeholder shimmer is visible
+/// (~31 Hz).
+pub const SHIMMER_REPAINT_INTERVAL: Duration = Duration::from_millis(32);
+
+/// Static skeleton fill blend on `PANEL_BG_ALT` toward `FG` (used under reduced
+/// motion or when the placeholder dwells after loading completes).
+pub const SKELETON_STATIC_BLEND: f32 = 0.05;
+
+/// Lower bound of the subtle loading shimmer blend on `PANEL_BG_ALT` toward `FG`.
+pub const SKELETON_SHIMMER_MIN_BLEND: f32 = 0.03;
+
+/// Upper bound of the subtle loading shimmer blend on `PANEL_BG_ALT` toward `FG`.
+pub const SKELETON_SHIMMER_MAX_BLEND: f32 = 0.09;
 
 /// User-facing status label for an embed failure.
 ///
@@ -58,13 +94,33 @@ pub fn sanitize_embed_display_text(raw: &str, max_chars: usize) -> String {
     out
 }
 
+/// Visual treatment of a picture placeholder box before pixels are painted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PlaceholderVisual {
+    /// Quiet reserved box shown for static previews or non-loading placeholders
+    /// (for example over-budget or retry-wait entries).
+    #[default]
+    Static,
+    /// Quiet reserved box shown only while the anti-flash gate is `Pending`
+    /// (at most the 120 ms delay) or for the single-frame handoff before
+    /// decoded pixels upload.
+    AntiFlashDelay,
+    /// Approved loading skeleton: rounded rectangle (radius 8), quiet skeleton
+    /// fill, subtle border, and centred `'Loading picture'` caption in `FG_SOFT`.
+    /// When `shimmer` is `true` and reduced motion is off, the fill shimmers
+    /// over [`SHIMMER_PERIOD_SECS`].
+    Loading { shimmer: bool },
+}
+
 /// Render state supplied to [`paint_image_embed`] for an [`EmbedKind::Image`] block.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageEmbedPaintState {
-    /// Pixels are not uploaded yet; draw a quiet reserved box of the exact target height.
+    /// Pixels are not uploaded yet (or the loading skeleton is completing its
+    /// minimum dwell); draw a placeholder box of the exact target height.
     Placeholder {
         known_size: Option<[u32; 2]>,
         byte_len: Option<u64>,
+        visual: PlaceholderVisual,
     },
     /// Pixels are uploaded to GPU texture `texture_id`.
     Ready {
@@ -74,6 +130,86 @@ pub enum ImageEmbedPaintState {
     },
     /// Resolution or decoding failed; draw a compact text status row.
     Failed(ImageLoadFailure),
+}
+
+/// Result of painting an [`EmbedKind::Image`] block, including whether its body
+/// intersected the active clip rectangle on screen.
+#[derive(Clone, Debug, Default)]
+pub struct ImageEmbedPaintOutput {
+    pub action: Option<ConversationAction>,
+    pub body_visible: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ImageEmbedLayout {
+    inner_width: f32,
+    body_height: f32,
+    caption_height: f32,
+    fitted_size: Vec2,
+}
+
+/// Inner content width of an image embed frame inside `max_width` logical points.
+#[must_use]
+pub fn embed_inner_width(max_width: f32) -> f32 {
+    (max_width - EMBED_FRAME_BORDER_WIDTH * 2.0).max(EMBED_MIN_INNER_WIDTH)
+}
+
+#[must_use]
+fn image_embed_vertical_heights(raw_body_h: f32, zoom: f32) -> (f32, f32, f32) {
+    let body_height = raw_body_h.ceil();
+    let caption_height = (IMAGE_CAPTION_HEIGHT * zoom).round().max(1.0);
+    let total_height = body_height + caption_height + EMBED_FRAME_BORDER_WIDTH * 2.0;
+    (body_height, caption_height, total_height)
+}
+
+#[must_use]
+fn image_embed_layout(dims: Option<[u32; 2]>, max_width: f32, metrics: &ConversationMetrics) -> ImageEmbedLayout {
+    let inner_width = embed_inner_width(max_width);
+    let (w, h) = dims.map_or((0, 0), |[w, h]| (w, h));
+    let (raw_body_h, fitted_size) = metrics.embed_image_box_size(w, h, inner_width);
+    let (body_height, caption_height, _) = image_embed_vertical_heights(raw_body_h, metrics.zoom);
+    ImageEmbedLayout {
+        inner_width,
+        body_height,
+        caption_height,
+        fitted_size,
+    }
+}
+
+/// Exact total rendered height of a non-failed [`EmbedKind::Image`] block for
+/// `dims` inside `max_width`, shared by `virtual_list/estimate.rs`,
+/// [`measure_image_embed_height`], and [`paint_image_embed`].
+#[must_use]
+pub fn image_embed_total_height(dims: Option<[u32; 2]>, max_width: f32, metrics: &ConversationMetrics) -> f32 {
+    let inner_width = embed_inner_width(max_width);
+    let (w, h) = dims.map_or((0, 0), |[w, h]| (w, h));
+    let raw_body_h = metrics.embed_placeholder_height(w, h, inner_width);
+    image_embed_vertical_heights(raw_body_h, metrics.zoom).2
+}
+
+/// Compute the quiet theme-aware skeleton fill on Horizon's resting tint ladder
+/// (`0.03..=0.09` blend of `PANEL_BG_ALT` toward `FG`, or static `0.05` under
+/// reduced motion).
+#[must_use]
+pub fn shimmer_fill(now_secs: f64, reduced_motion: bool) -> Color32 {
+    let base = theme::PANEL_BG_ALT();
+    if reduced_motion || !now_secs.is_finite() {
+        return theme::blend(base, theme::FG(), SKELETON_STATIC_BLEND);
+    }
+    let angle = (now_secs / SHIMMER_PERIOD_SECS) * std::f64::consts::TAU;
+    #[allow(clippy::cast_possible_truncation)]
+    let wave = (0.5 - 0.5 * angle.cos()) as f32;
+    let amount = SKELETON_SHIMMER_MIN_BLEND + (SKELETON_SHIMMER_MAX_BLEND - SKELETON_SHIMMER_MIN_BLEND) * wave;
+    theme::blend(base, theme::FG(), amount)
+}
+
+/// Centred caption painted inside an active loading picture placeholder.
+#[must_use]
+pub fn loading_placeholder_caption(dims: Option<[u32; 2]>) -> String {
+    match dims {
+        Some([w, h]) if w > 0 && h > 0 => format!("Loading picture \u{00b7} {w} \u{00d7} {h}"),
+        _ => "Loading picture".to_owned(),
+    }
 }
 
 /// Pure read-only measurement of an [`Embed`] block's default placeholder height,
@@ -96,6 +232,7 @@ pub fn measure_default_embed_placeholder_height(
                 ImageEmbedPaintState::Placeholder {
                     known_size,
                     byte_len: None,
+                    visual: PlaceholderVisual::Static,
                 },
             )
         }
@@ -115,18 +252,10 @@ pub fn measure_image_embed_height(
 ) -> f32 {
     match state {
         ImageEmbedPaintState::Placeholder { known_size, .. } => {
-            let inner_width = (max_width - 2.0).max(40.0);
             let dims = known_size.or_else(|| valid_picture_dims(embed.width, embed.height));
-            let (w, h) = dims.map_or((0, 0), |[w, h]| (w, h));
-            let (body_h, _) = metrics.embed_image_box_size(w, h, inner_width);
-            // Frame stroke width is 1.0 on top and bottom (+2.0 total).
-            body_h + 26.0 * metrics.zoom + 2.0
+            image_embed_total_height(dims, max_width, metrics)
         }
-        ImageEmbedPaintState::Ready { file_size, .. } => {
-            let inner_width = (max_width - 2.0).max(40.0);
-            let (body_h, _) = metrics.embed_image_box_size(file_size[0], file_size[1], inner_width);
-            body_h + 26.0 * metrics.zoom + 2.0
-        }
+        ImageEmbedPaintState::Ready { file_size, .. } => image_embed_total_height(Some(file_size), max_width, metrics),
         ImageEmbedPaintState::Failed(failure) => {
             let mut child = Ui::new(
                 ui.ctx().clone(),
@@ -192,6 +321,7 @@ pub fn paint_default_embed_placeholder(
                 ImageEmbedPaintState::Placeholder {
                     known_size,
                     byte_len: None,
+                    visual: PlaceholderVisual::Static,
                 },
             )
         }
@@ -208,44 +338,83 @@ pub fn paint_image_embed(
     metrics: &ConversationMetrics,
     state: ImageEmbedPaintState,
 ) -> Option<ConversationAction> {
+    paint_image_embed_with_visibility(ui, block_id, embed, max_width, metrics, state).action
+}
+
+/// Paint an [`EmbedKind::Image`] block and report whether its body intersected
+/// the active clip rectangle on screen.
+pub fn paint_image_embed_with_visibility(
+    ui: &mut Ui,
+    block_id: BlockId,
+    embed: &Embed,
+    max_width: f32,
+    metrics: &ConversationMetrics,
+    state: ImageEmbedPaintState,
+) -> ImageEmbedPaintOutput {
+    let default_visual = match state {
+        ImageEmbedPaintState::Placeholder { visual, .. } => visual,
+        ImageEmbedPaintState::Ready { .. } | ImageEmbedPaintState::Failed(_) => PlaceholderVisual::Static,
+    };
+    paint_image_embed_with_on_visible(ui, block_id, embed, max_width, metrics, state, || default_visual)
+}
+
+/// Paint an [`EmbedKind::Image`] block, resolving the placeholder visual via
+/// `resolve_visible_visual` only when the placeholder body intersects the
+/// active clip rectangle on screen.
+pub fn paint_image_embed_with_on_visible(
+    ui: &mut Ui,
+    block_id: BlockId,
+    embed: &Embed,
+    max_width: f32,
+    metrics: &ConversationMetrics,
+    state: ImageEmbedPaintState,
+    resolve_visible_visual: impl FnOnce() -> PlaceholderVisual,
+) -> ImageEmbedPaintOutput {
     if let ImageEmbedPaintState::Failed(failure) = state {
-        return paint_failed_embed(ui, block_id, embed, failure, max_width, metrics);
+        return ImageEmbedPaintOutput {
+            action: paint_failed_embed(ui, block_id, embed, failure, max_width, metrics),
+            body_visible: false,
+        };
     }
 
     let mut action = None;
-    let inner_width = (max_width - 2.0).max(40.0);
-    let radius = metrics.block_corner_radius();
+    let mut body_visible = false;
+    let mut resolve_visible_visual = Some(resolve_visible_visual);
+    let (dims, byte_len, texture) = match state {
+        ImageEmbedPaintState::Placeholder {
+            known_size, byte_len, ..
+        } => {
+            let d = known_size.or_else(|| valid_picture_dims(embed.width, embed.height));
+            (d, byte_len, None)
+        }
+        ImageEmbedPaintState::Ready {
+            texture_id,
+            file_size,
+            byte_len,
+        } => (Some(file_size), byte_len, Some(texture_id)),
+        ImageEmbedPaintState::Failed(_) => unreachable!(),
+    };
+
+    let layout = image_embed_layout(dims, max_width, metrics);
+    let card_r = style::scale_u8(EMBED_CARD_RADIUS, metrics.zoom);
+    let radius = CornerRadius::same(card_r);
     let frame = Frame::new()
         .fill(theme::BG_ELEVATED())
-        .stroke(Stroke::new(1.0, theme::BORDER_SUBTLE()))
+        .stroke(Stroke::new(EMBED_FRAME_BORDER_WIDTH, theme::BORDER_SUBTLE()))
         .corner_radius(radius)
         .inner_margin(Margin::ZERO);
 
     frame.show(ui, |ui| {
-        ui.set_width(inner_width);
+        ui.set_width(layout.inner_width);
         ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-        let (dims, byte_len, texture) = match state {
-            ImageEmbedPaintState::Placeholder { known_size, byte_len } => {
-                let d = known_size.or_else(|| valid_picture_dims(embed.width, embed.height));
-                (d, byte_len, None)
-            }
-            ImageEmbedPaintState::Ready {
-                texture_id,
-                file_size,
-                byte_len,
-            } => (Some(file_size), byte_len, Some(texture_id)),
-            ImageEmbedPaintState::Failed(_) => unreachable!(),
-        };
-
-        let (w, h) = dims.map_or((0, 0), |[w, h]| (w, h));
-        let (body_h, fitted_size) = metrics.embed_image_box_size(w, h, inner_width);
         let sense = if texture.is_some() {
             Sense::click()
         } else {
             Sense::hover()
         };
-        let (body_rect, body_resp) = ui.allocate_exact_size(Vec2::new(inner_width, body_h), sense);
+        let (body_rect, body_resp) = ui.allocate_exact_size(Vec2::new(layout.inner_width, layout.body_height), sense);
+        body_visible = ui.is_rect_visible(body_rect);
 
         if let Some(texture_id) = texture {
             if exact_hovered(&body_resp, body_rect) {
@@ -257,13 +426,13 @@ pub fn paint_image_embed(
                     asset: embed.asset.clone(),
                 });
             }
-            let img_rect = Rect::from_center_size(body_rect.center(), fitted_size);
+            let img_rect = Rect::from_center_size(body_rect.center(), layout.fitted_size);
             let top_radius = if (img_rect.width() - body_rect.width()).abs() <= 1.5
                 && (img_rect.height() - body_rect.height()).abs() <= 1.5
             {
                 CornerRadius {
-                    nw: metrics.block_radius,
-                    ne: metrics.block_radius,
+                    nw: card_r,
+                    ne: card_r,
                     sw: 0,
                     se: 0,
                 }
@@ -273,47 +442,106 @@ pub fn paint_image_embed(
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             ui.painter()
                 .add(RectShape::filled(img_rect, top_radius, Color32::WHITE).with_texture(texture_id, uv));
-        } else {
-            paint_quiet_placeholder_body(ui, body_rect, embed, inner_width, metrics);
+        } else if body_visible {
+            let placeholder_visual = resolve_visible_visual
+                .take()
+                .map_or(PlaceholderVisual::Static, |resolve| resolve());
+            paint_placeholder_body(
+                ui,
+                body_rect,
+                embed,
+                dims,
+                layout.inner_width,
+                card_r,
+                placeholder_visual,
+                metrics,
+            );
         }
 
-        if let Some(cap_action) = paint_image_caption_bar(ui, block_id, embed, dims, byte_len, inner_width, metrics) {
+        if let Some(cap_action) = paint_image_caption_bar(
+            ui,
+            block_id,
+            embed,
+            dims,
+            byte_len,
+            layout.inner_width,
+            layout.caption_height,
+            metrics,
+        ) {
             action = Some(cap_action);
         }
     });
 
-    action
+    ImageEmbedPaintOutput { action, body_visible }
 }
 
-fn paint_quiet_placeholder_body(
+#[allow(clippy::too_many_arguments)]
+fn paint_placeholder_body(
     ui: &Ui,
     body_rect: Rect,
     embed: &Embed,
+    dims: Option<[u32; 2]>,
+    inner_width: f32,
+    card_r: u8,
+    visual: PlaceholderVisual,
+    metrics: &ConversationMetrics,
+) {
+    match visual {
+        PlaceholderVisual::AntiFlashDelay => {}
+        PlaceholderVisual::Loading { shimmer } => {
+            let reduced_motion = ui.style().animation_time <= 0.0;
+            let animate = shimmer && !reduced_motion;
+            let now_secs = ui.input(|i| i.time);
+            let top_radius = CornerRadius {
+                nw: card_r,
+                ne: card_r,
+                sw: 0,
+                se: 0,
+            };
+            ui.painter()
+                .rect_filled(body_rect, top_radius, shimmer_fill(now_secs, !animate));
+            let caption = loading_placeholder_caption(dims);
+            paint_centered_placeholder_caption(ui, body_rect, caption, 12.0 * metrics.zoom, inner_width, metrics);
+        }
+        PlaceholderVisual::Static => {
+            let raw_label = if embed.fallback.is_empty() {
+                embed_file_name(embed.asset.as_str())
+            } else {
+                embed.fallback.as_str()
+            };
+            let label_text = sanitize_embed_display_text(raw_label, MAX_EMBED_DISPLAY_TEXT_CHARS);
+            paint_centered_placeholder_caption(ui, body_rect, label_text, 12.5 * metrics.zoom, inner_width, metrics);
+        }
+    }
+}
+
+fn paint_centered_placeholder_caption(
+    ui: &Ui,
+    body_rect: Rect,
+    text: String,
+    font_size: f32,
     inner_width: f32,
     metrics: &ConversationMetrics,
 ) {
-    let raw_label = if embed.fallback.is_empty() {
-        embed_file_name(embed.asset.as_str())
-    } else {
-        embed.fallback.as_str()
-    };
-    let label_text = sanitize_embed_display_text(raw_label, MAX_EMBED_DISPLAY_TEXT_CHARS);
-    let galley = ui.painter().layout(
-        label_text,
-        FontId::proportional(12.5 * metrics.zoom),
-        theme::FG_DIM(),
-        (inner_width - 32.0 * metrics.zoom).max(40.0),
+    let fg = theme::FG_SOFT();
+    let clipped = ui.painter().with_clip_rect(body_rect.intersect(ui.clip_rect()));
+    let galley = clipped.layout(
+        text,
+        FontId::proportional(font_size),
+        fg,
+        (inner_width - 24.0 * metrics.zoom).max(40.0),
     );
-    ui.painter().galley(
+    clipped.galley(
         pos2(
             body_rect.center().x - galley.size().x * 0.5,
             body_rect.center().y - galley.size().y * 0.5,
         ),
         galley,
-        theme::FG_DIM(),
+        fg,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_image_caption_bar(
     ui: &mut Ui,
     block_id: BlockId,
@@ -321,17 +549,17 @@ fn paint_image_caption_bar(
     dims: Option<[u32; 2]>,
     byte_len: Option<u64>,
     inner_width: f32,
+    cap_h: f32,
     metrics: &ConversationMetrics,
 ) -> Option<ConversationAction> {
     let mut action = None;
-    let cap_h = 26.0 * metrics.zoom;
     let (cap_rect, _) = ui.allocate_exact_size(Vec2::new(inner_width, cap_h), Sense::hover());
     ui.painter().line_segment(
         [
             pos2(cap_rect.min.x, cap_rect.min.y),
             pos2(cap_rect.max.x, cap_rect.min.y),
         ],
-        Stroke::new(1.0, theme::BORDER_SUBTLE()),
+        Stroke::new(EMBED_FRAME_BORDER_WIDTH, theme::BORDER_SUBTLE()),
     );
 
     let file_name = sanitize_embed_display_text(embed_file_name(embed.asset.as_str()), MAX_EMBED_DISPLAY_TEXT_CHARS);
@@ -354,7 +582,7 @@ fn paint_image_caption_bar(
         &mut cap_ui,
         meta,
         FontId::monospace(10.5 * metrics.zoom),
-        theme::FG_DIM(),
+        theme::FG_SOFT(),
     );
     cap_ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
         if embed_open_button(ui, FontId::monospace(10.5 * metrics.zoom)) {

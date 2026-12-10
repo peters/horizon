@@ -3,8 +3,10 @@
 //! [`EntryJobState`] is the one place that tells where the load of a picture is. Two things are
 //! derived from it and from nothing else:
 //!
-//! - **What is painted.** [`ImageEntry::paint`] is a total function of the phase and the uploaded
-//!   texture. It has no wildcard arm and reads no counter.
+//! - **What is painted.** [`visual_for`] is the one total function of [`PictureVisualState`]
+//!   (entry state, gate phase, whether dimensions are known, and motion preference). It has
+//!   no wildcard arm and reads no counter; gate scheduling and upload dwell derive from it
+//!   rather than keeping separate loading predicates.
 //! - **What is requested.** A request to the decode backend is sent only on a transition into
 //!   `Probing`, `ReprobingMissing` or `Decoding`. A request is cancelled only on a transition out
 //!   of one of these three phases by `ScrolledOut`, `Refetch` or `PanelOffscreen`. A remote
@@ -84,13 +86,472 @@
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use egui::{TextureHandle, TextureId};
 use horizon_core::conversation_assets::ImageLoadFailure;
 use horizon_core::picture::PreviewPicture;
 
+use super::super::embed::{ImageEmbedPaintState, PlaceholderVisual, SHIMMER_REPAINT_INTERVAL};
 use super::super::image_budget::{MAX_REDECODES_PER_IMAGE_PER_WINDOW, REDECODE_WINDOW};
+
+/// Delay before showing the loading picture skeleton so fast loads (< 120 ms)
+/// never flash.
+pub const LOADING_SHOW_DELAY_SECS: f64 = 0.120;
+
+/// Minimum dwell time once the loading picture skeleton becomes visible
+/// (250 ms) so loads finishing just after 120 ms never flicker.
+pub const LOADING_MIN_VISIBLE_SECS: f64 = 0.250;
+
+/// Floating-point tolerance (1 microsecond) so stepped-clock boundary checks at
+/// exact `started_at + 0.120` or `shown_at + 0.250` never miss by `1e-16` s.
+const GATE_TIME_EPSILON_SECS: f64 = 1e-6;
+
+/// Output of advancing [`PlaceholderLoadingGate`] for one visible frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadingGateOutput {
+    /// Whether the loading skeleton is visible on this frame.
+    pub visible: bool,
+    /// Optional delay after which the UI should wake to cross the 120 ms delay,
+    /// advance the shimmer, or finish the 250 ms minimum dwell. `None` when
+    /// idle or when reduced motion suppresses shimmer repaints.
+    pub next_wake: Option<Duration>,
+}
+
+/// Phase of the anti-flash loading gate supplied to [`visual_for`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadingGateStage {
+    Idle,
+    Pending,
+    Visible,
+    MinVisibleHold,
+}
+
+/// Whether pixel dimensions of the picture are known (from the document or cache).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PictureDimensions {
+    Known,
+    Unknown,
+}
+
+/// Whether reduced motion is active (`style.animation_time <= 0.0`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MotionMode {
+    Normal,
+    Reduced,
+}
+
+/// Complete state of one picture embed for [`visual_for`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PictureVisualState<T = (), F = ()> {
+    Missing {
+        gate: LoadingGateStage,
+        dims: PictureDimensions,
+        motion: MotionMode,
+    },
+    QueuedForProbe {
+        gate: LoadingGateStage,
+        dims: PictureDimensions,
+        motion: MotionMode,
+    },
+    QueuedForDecode {
+        gate: LoadingGateStage,
+        dims: PictureDimensions,
+        motion: MotionMode,
+    },
+    Probing {
+        gate: LoadingGateStage,
+        dims: PictureDimensions,
+        motion: MotionMode,
+    },
+    Decoding {
+        gate: LoadingGateStage,
+        dims: PictureDimensions,
+        motion: MotionMode,
+    },
+    HandoffFrame {
+        gate: LoadingGateStage,
+        dims: PictureDimensions,
+        motion: MotionMode,
+    },
+    WaitingForBudget {
+        gate: LoadingGateStage,
+        dims: PictureDimensions,
+        motion: MotionMode,
+    },
+    RetryWait {
+        gate: LoadingGateStage,
+        dims: PictureDimensions,
+        motion: MotionMode,
+    },
+    Ready {
+        texture: T,
+        gate: LoadingGateStage,
+        dims: PictureDimensions,
+        motion: MotionMode,
+    },
+    Failed {
+        failure: F,
+        gate: LoadingGateStage,
+        dims: PictureDimensions,
+        motion: MotionMode,
+    },
+}
+
+impl<T, F> PictureVisualState<T, F> {
+    #[must_use]
+    pub const fn gate(&self) -> LoadingGateStage {
+        match self {
+            Self::Missing { gate, .. }
+            | Self::QueuedForProbe { gate, .. }
+            | Self::QueuedForDecode { gate, .. }
+            | Self::Probing { gate, .. }
+            | Self::Decoding { gate, .. }
+            | Self::HandoffFrame { gate, .. }
+            | Self::WaitingForBudget { gate, .. }
+            | Self::RetryWait { gate, .. }
+            | Self::Ready { gate, .. }
+            | Self::Failed { gate, .. } => *gate,
+        }
+    }
+}
+
+/// Complete visual decision produced by [`visual_for`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PictureVisual<T = (), F = ()> {
+    Placeholder(PlaceholderVisual),
+    Ready(T),
+    Failed(F),
+}
+
+/// Single total function deciding what a picture embed paints.
+///
+/// Contract:
+/// - [`PlaceholderVisual::AntiFlashDelay`] is returned ONLY while the gate is
+///   [`LoadingGateStage::Pending`] (for a loading or queued entry, bounded to
+///   [`LOADING_SHOW_DELAY_SECS`]) or for [`PictureVisualState::HandoffFrame`]
+///   while the gate is `Idle` or `Pending`.
+/// - Queued entries (`QueuedForProbe`, `QueuedForDecode`), active entries
+///   (`Probing`, `Decoding`), and `HandoffFrame` share the same loading visual
+///   once the gate reaches [`LoadingGateStage::Visible`], with shimmer enabled
+///   only under [`MotionMode::Normal`].
+/// - [`LoadingGateStage::MinVisibleHold`] holds a non-shimmering loading
+///   placeholder (`shimmer: false`) for every non-missing, non-failed state
+///   until [`LOADING_MIN_VISIBLE_SECS`] expires.
+/// - [`PictureVisualState::Missing`], [`PictureVisualState::WaitingForBudget`],
+///   and [`PictureVisualState::RetryWait`] never paint `AntiFlashDelay`.
+#[must_use]
+pub const fn visual_for<T: Copy, F: Copy>(state: PictureVisualState<T, F>) -> PictureVisual<T, F> {
+    use LoadingGateStage as G;
+    use MotionMode as M;
+    use PictureDimensions as D;
+    use PictureVisual as V;
+    use PictureVisualState as S;
+    use PlaceholderVisual as P;
+
+    match state {
+        S::Missing {
+            gate: G::Idle | G::Pending | G::Visible | G::MinVisibleHold,
+            dims: D::Known | D::Unknown,
+            motion: M::Normal | M::Reduced,
+        } => V::Placeholder(P::Static),
+
+        S::QueuedForProbe { gate, dims, motion }
+        | S::QueuedForDecode { gate, dims, motion }
+        | S::Probing { gate, dims, motion }
+        | S::Decoding { gate, dims, motion } => match (gate, dims, motion) {
+            (G::Idle, D::Known | D::Unknown, M::Normal | M::Reduced) => V::Placeholder(P::Static),
+            (G::Pending, D::Known | D::Unknown, M::Normal | M::Reduced) => V::Placeholder(P::AntiFlashDelay),
+            (G::Visible, D::Known | D::Unknown, M::Normal) => V::Placeholder(P::Loading { shimmer: true }),
+            (G::Visible, D::Known | D::Unknown, M::Reduced)
+            | (G::MinVisibleHold, D::Known | D::Unknown, M::Normal | M::Reduced) => {
+                V::Placeholder(P::Loading { shimmer: false })
+            }
+        },
+
+        S::HandoffFrame { gate, dims, motion } => match (gate, dims, motion) {
+            (G::Idle | G::Pending, D::Known | D::Unknown, M::Normal | M::Reduced) => V::Placeholder(P::AntiFlashDelay),
+            (G::Visible, D::Known | D::Unknown, M::Normal) => V::Placeholder(P::Loading { shimmer: true }),
+            (G::Visible, D::Known | D::Unknown, M::Reduced)
+            | (G::MinVisibleHold, D::Known | D::Unknown, M::Normal | M::Reduced) => {
+                V::Placeholder(P::Loading { shimmer: false })
+            }
+        },
+
+        S::WaitingForBudget { gate, dims, motion } | S::RetryWait { gate, dims, motion } => {
+            match (gate, dims, motion) {
+                (G::Idle | G::Pending | G::Visible, D::Known | D::Unknown, M::Normal | M::Reduced) => {
+                    V::Placeholder(P::Static)
+                }
+                (G::MinVisibleHold, D::Known | D::Unknown, M::Normal | M::Reduced) => {
+                    V::Placeholder(P::Loading { shimmer: false })
+                }
+            }
+        }
+
+        S::Ready {
+            texture,
+            gate,
+            dims,
+            motion,
+        } => match (gate, dims, motion) {
+            (G::Idle | G::Pending | G::Visible, D::Known | D::Unknown, M::Normal | M::Reduced) => V::Ready(texture),
+            (G::MinVisibleHold, D::Known | D::Unknown, M::Normal | M::Reduced) => {
+                V::Placeholder(P::Loading { shimmer: false })
+            }
+        },
+
+        S::Failed {
+            failure,
+            gate: G::Idle | G::Pending | G::Visible | G::MinVisibleHold,
+            dims: D::Known | D::Unknown,
+            motion: M::Normal | M::Reduced,
+        } => V::Failed(failure),
+    }
+}
+
+/// Gate repaint wake policy derived directly from [`visual_for`] and visibility.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GateRepaintPolicy {
+    None,
+    UntilShowDelay,
+    ShimmerInterval,
+    UntilMinVisibleEnd,
+}
+
+/// Pure repaint wake policy for a picture state and on-screen visibility flag.
+#[must_use]
+pub const fn repaint_policy_for<T: Copy, F: Copy>(
+    state: PictureVisualState<T, F>,
+    on_screen: bool,
+) -> GateRepaintPolicy {
+    use GateRepaintPolicy as R;
+    use LoadingGateStage as G;
+    use PictureVisual as V;
+    use PlaceholderVisual as P;
+
+    if !on_screen {
+        return R::None;
+    }
+    let gate = state.gate();
+    match (visual_for(state), gate) {
+        (V::Placeholder(P::AntiFlashDelay), G::Pending) => R::UntilShowDelay,
+        (V::Placeholder(P::Loading { shimmer: true }), G::Visible) => R::ShimmerInterval,
+        (V::Placeholder(P::Loading { shimmer: false }), G::MinVisibleHold) => R::UntilMinVisibleEnd,
+        (V::Placeholder(P::AntiFlashDelay), G::Idle | G::Visible | G::MinVisibleHold)
+        | (V::Placeholder(P::Loading { shimmer: true }), G::Idle | G::Pending | G::MinVisibleHold)
+        | (V::Placeholder(P::Loading { shimmer: false }), G::Idle | G::Pending | G::Visible)
+        | (
+            V::Placeholder(P::Static) | V::Ready(_) | V::Failed(_),
+            G::Idle | G::Pending | G::Visible | G::MinVisibleHold,
+        ) => R::None,
+    }
+}
+
+/// Derive the paint state for an asset that has no entry in the cache.
+#[must_use]
+pub(super) const fn missing_paint_state(hint_size: Option<[u32; 2]>, reduced_motion: bool) -> ImageEmbedPaintState {
+    let dims = if hint_size.is_some() {
+        PictureDimensions::Known
+    } else {
+        PictureDimensions::Unknown
+    };
+    let motion = if reduced_motion {
+        MotionMode::Reduced
+    } else {
+        MotionMode::Normal
+    };
+    let visual = match visual_for(PictureVisualState::<TextureId, ImageLoadFailure>::Missing {
+        gate: LoadingGateStage::Idle,
+        dims,
+        motion,
+    }) {
+        PictureVisual::Placeholder(visual) => visual,
+        PictureVisual::Ready(_) | PictureVisual::Failed(_) => PlaceholderVisual::Static,
+    };
+    ImageEmbedPaintState::Placeholder {
+        known_size: hint_size,
+        byte_len: None,
+        visual,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+enum LoadingGateState {
+    #[default]
+    Idle,
+    Pending {
+        started_at: f64,
+    },
+    Visible {
+        shown_at: f64,
+    },
+    MinVisibleHold {
+        shown_at: f64,
+    },
+}
+
+/// Deterministic stepped-clock anti-flash gate for picture placeholders: shown
+/// only after [`LOADING_SHOW_DELAY_SECS`] (120 ms), then held visible for at
+/// least [`LOADING_MIN_VISIBLE_SECS`] (250 ms).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PlaceholderLoadingGate {
+    state: LoadingGateState,
+}
+
+impl PlaceholderLoadingGate {
+    pub const fn reset(&mut self) {
+        self.state = LoadingGateState::Idle;
+    }
+
+    #[must_use]
+    pub fn update(&mut self, loading: bool, now_secs: f64, reduced_motion: bool) -> LoadingGateOutput {
+        let now = if now_secs.is_finite() { now_secs } else { 0.0 };
+        match self.state {
+            LoadingGateState::Idle => {
+                if loading {
+                    self.state = LoadingGateState::Pending { started_at: now };
+                    LoadingGateOutput {
+                        visible: false,
+                        next_wake: Some(Duration::from_secs_f64(LOADING_SHOW_DELAY_SECS)),
+                    }
+                } else {
+                    LoadingGateOutput {
+                        visible: false,
+                        next_wake: None,
+                    }
+                }
+            }
+            LoadingGateState::Pending { started_at } => {
+                if !loading {
+                    self.state = LoadingGateState::Idle;
+                    return LoadingGateOutput {
+                        visible: false,
+                        next_wake: None,
+                    };
+                }
+                if now < started_at {
+                    self.state = LoadingGateState::Pending { started_at: now };
+                    return LoadingGateOutput {
+                        visible: false,
+                        next_wake: Some(Duration::from_secs_f64(LOADING_SHOW_DELAY_SECS)),
+                    };
+                }
+                let elapsed = now - started_at;
+                if elapsed + GATE_TIME_EPSILON_SECS >= LOADING_SHOW_DELAY_SECS {
+                    self.state = LoadingGateState::Visible { shown_at: now };
+                    LoadingGateOutput {
+                        visible: true,
+                        next_wake: (!reduced_motion).then_some(SHIMMER_REPAINT_INTERVAL),
+                    }
+                } else {
+                    let remaining = (LOADING_SHOW_DELAY_SECS - elapsed).max(0.001);
+                    LoadingGateOutput {
+                        visible: false,
+                        next_wake: Some(Duration::from_secs_f64(remaining)),
+                    }
+                }
+            }
+            LoadingGateState::Visible { shown_at } | LoadingGateState::MinVisibleHold { shown_at } => {
+                if loading {
+                    let clamped_shown = shown_at.min(now);
+                    self.state = LoadingGateState::Visible {
+                        shown_at: clamped_shown,
+                    };
+                    LoadingGateOutput {
+                        visible: true,
+                        next_wake: (!reduced_motion).then_some(SHIMMER_REPAINT_INTERVAL),
+                    }
+                } else if now < shown_at || (now - shown_at) + GATE_TIME_EPSILON_SECS >= LOADING_MIN_VISIBLE_SECS {
+                    self.state = LoadingGateState::Idle;
+                    LoadingGateOutput {
+                        visible: false,
+                        next_wake: None,
+                    }
+                } else {
+                    self.state = LoadingGateState::MinVisibleHold { shown_at };
+                    let remaining = (LOADING_MIN_VISIBLE_SECS - (now - shown_at)).max(0.001);
+                    LoadingGateOutput {
+                        visible: true,
+                        next_wake: Some(Duration::from_secs_f64(remaining)),
+                    }
+                }
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn stage_at(&self, loading: bool, now_secs: f64) -> LoadingGateStage {
+        let now = if now_secs.is_finite() { now_secs } else { 0.0 };
+        match self.state {
+            LoadingGateState::Idle => LoadingGateStage::Idle,
+            LoadingGateState::Pending { started_at } => {
+                if !loading {
+                    LoadingGateStage::Idle
+                } else if now >= started_at && (now - started_at) + GATE_TIME_EPSILON_SECS >= LOADING_SHOW_DELAY_SECS {
+                    LoadingGateStage::Visible
+                } else {
+                    LoadingGateStage::Pending
+                }
+            }
+            LoadingGateState::Visible { shown_at } | LoadingGateState::MinVisibleHold { shown_at } => {
+                if loading {
+                    LoadingGateStage::Visible
+                } else if now >= shown_at && (now - shown_at) + GATE_TIME_EPSILON_SECS < LOADING_MIN_VISIBLE_SECS {
+                    LoadingGateStage::MinVisibleHold
+                } else {
+                    LoadingGateStage::Idle
+                }
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn stage(&self) -> LoadingGateStage {
+        match self.state {
+            LoadingGateState::Idle => LoadingGateStage::Idle,
+            LoadingGateState::Pending { .. } => LoadingGateStage::Pending,
+            LoadingGateState::Visible { .. } => LoadingGateStage::Visible,
+            LoadingGateState::MinVisibleHold { .. } => LoadingGateStage::MinVisibleHold,
+        }
+    }
+
+    /// Resolve a [`GateRepaintPolicy`] from [`repaint_policy_for`] into the
+    /// concrete wake duration for this gate at `now_secs`.
+    #[must_use]
+    pub fn wake_for_policy(&self, policy: GateRepaintPolicy, now_secs: f64) -> Option<Duration> {
+        let now = if now_secs.is_finite() { now_secs } else { 0.0 };
+        match policy {
+            GateRepaintPolicy::None => None,
+            GateRepaintPolicy::UntilShowDelay => match self.state {
+                LoadingGateState::Pending { started_at } => {
+                    let remaining = (LOADING_SHOW_DELAY_SECS - (now - started_at).max(0.0)).max(0.001);
+                    Some(Duration::from_secs_f64(remaining))
+                }
+                LoadingGateState::Idle | LoadingGateState::Visible { .. } | LoadingGateState::MinVisibleHold { .. } => {
+                    None
+                }
+            },
+            GateRepaintPolicy::ShimmerInterval => Some(SHIMMER_REPAINT_INTERVAL),
+            GateRepaintPolicy::UntilMinVisibleEnd => match self.state {
+                LoadingGateState::Visible { shown_at } | LoadingGateState::MinVisibleHold { shown_at } => {
+                    let remaining = (LOADING_MIN_VISIBLE_SECS - (now - shown_at).max(0.0)).max(0.001);
+                    Some(Duration::from_secs_f64(remaining))
+                }
+                LoadingGateState::Idle | LoadingGateState::Pending { .. } => None,
+            },
+        }
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub const fn is_visible(&self) -> bool {
+        matches!(
+            self.state,
+            LoadingGateState::Visible { .. } | LoadingGateState::MinVisibleHold { .. }
+        )
+    }
+}
 
 pub(super) struct UploadedTexture {
     pub(super) texture: TextureHandle,
@@ -172,14 +633,6 @@ pub(super) enum EntryJobState {
     Failed(FinalFailure),
 }
 
-/// What one entry paints. See the module documentation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum EntryPaint {
-    Placeholder,
-    Picture(TextureId),
-    FailureTile(ImageLoadFailure),
-}
-
 pub(super) struct ImageEntry {
     pub(super) known_size: Option<[u32; 2]>,
     pub(super) byte_len: Option<u64>,
@@ -189,6 +642,7 @@ pub(super) struct ImageEntry {
     /// Transient failures in sequence since the last decoded picture, refetch or wake.
     pub(super) transient_attempts: u8,
     pub(super) recent_decodes: [Option<Instant>; MAX_REDECODES_PER_IMAGE_PER_WINDOW as usize],
+    pub(super) loading_gate: PlaceholderLoadingGate,
 }
 
 impl ImageEntry {
@@ -201,15 +655,34 @@ impl ImageEntry {
             last_used_frame: frame,
             transient_attempts: 0,
             recent_decodes: [None; MAX_REDECODES_PER_IMAGE_PER_WINDOW as usize],
+            loading_gate: PlaceholderLoadingGate {
+                state: LoadingGateState::Idle,
+            },
         }
     }
 
-    /// The one derivation of what this entry paints.
-    pub(super) fn paint(&self) -> EntryPaint {
+    /// Map this entry and its gate/dimension/motion inputs into the single
+    /// [`PictureVisualState`] enum consumed by [`visual_for`].
+    pub(super) fn visual_state(
+        &self,
+        gate: LoadingGateStage,
+        dims: PictureDimensions,
+        motion: MotionMode,
+    ) -> PictureVisualState<TextureId, ImageLoadFailure> {
         match (&self.job, &self.uploaded) {
-            (EntryJobState::Failed(failure), Some(_) | None) => EntryPaint::FailureTile(failure.as_load_failure()),
+            (EntryJobState::Failed(failure), Some(_) | None) => PictureVisualState::Failed {
+                failure: failure.as_load_failure(),
+                gate,
+                dims,
+                motion,
+            },
             (EntryJobState::Missing { .. } | EntryJobState::ReprobingMissing { .. }, Some(_) | None) => {
-                EntryPaint::FailureTile(ImageLoadFailure::Missing)
+                PictureVisualState::Failed {
+                    failure: ImageLoadFailure::Missing,
+                    gate,
+                    dims,
+                    motion,
+                }
             }
             (
                 EntryJobState::Idle
@@ -219,16 +692,76 @@ impl ImageEntry {
                 | EntryJobState::WaitingForBudget
                 | EntryJobState::RetryWait { .. },
                 Some(uploaded),
-            ) => EntryPaint::Picture(uploaded.texture.id()),
-            (
-                EntryJobState::Idle
-                | EntryJobState::Probing { .. }
-                | EntryJobState::Decoding { .. }
-                | EntryJobState::ReadyToUpload { .. }
-                | EntryJobState::WaitingForBudget
-                | EntryJobState::RetryWait { .. },
-                None,
-            ) => EntryPaint::Placeholder,
+            ) => PictureVisualState::Ready {
+                texture: uploaded.texture.id(),
+                gate,
+                dims,
+                motion,
+            },
+            (EntryJobState::Idle, None) => match self.known_size {
+                None => PictureVisualState::QueuedForProbe { gate, dims, motion },
+                Some(_) => PictureVisualState::QueuedForDecode { gate, dims, motion },
+            },
+            (EntryJobState::Probing { .. }, None) => PictureVisualState::Probing { gate, dims, motion },
+            (EntryJobState::Decoding { .. }, None) => PictureVisualState::Decoding { gate, dims, motion },
+            (EntryJobState::ReadyToUpload { .. }, None) => PictureVisualState::HandoffFrame { gate, dims, motion },
+            (EntryJobState::WaitingForBudget, None) => PictureVisualState::WaitingForBudget { gate, dims, motion },
+            (EntryJobState::RetryWait { .. }, None) => PictureVisualState::RetryWait { gate, dims, motion },
+        }
+    }
+
+    /// Whether [`visual_for`] classifies this entry as actively loading or
+    /// queued for loading (so the anti-flash loading gate runs for it).
+    pub(super) fn wants_loading_gate(&self) -> bool {
+        matches!(
+            visual_for(self.visual_state(
+                LoadingGateStage::Pending,
+                PictureDimensions::Unknown,
+                MotionMode::Normal,
+            )),
+            PictureVisual::Placeholder(PlaceholderVisual::AntiFlashDelay)
+        )
+    }
+
+    /// Whether [`visual_for`] classifies this entry as a failure tile.
+    pub(super) fn is_failed_visual(&self) -> bool {
+        matches!(
+            visual_for(self.visual_state(LoadingGateStage::Idle, PictureDimensions::Unknown, MotionMode::Normal,)),
+            PictureVisual::Failed(_)
+        )
+    }
+
+    /// Derive the full [`ImageEmbedPaintState`] through [`visual_for`] at `frame_time_secs`.
+    pub(super) fn paint_state(
+        &self,
+        hint_size: Option<[u32; 2]>,
+        frame_time_secs: f64,
+        reduced_motion: bool,
+    ) -> ImageEmbedPaintState {
+        let box_size = self.known_size.or(hint_size);
+        let dims = if box_size.is_some() {
+            PictureDimensions::Known
+        } else {
+            PictureDimensions::Unknown
+        };
+        let motion = if reduced_motion {
+            MotionMode::Reduced
+        } else {
+            MotionMode::Normal
+        };
+        let gate = self.loading_gate.stage_at(self.wants_loading_gate(), frame_time_secs);
+        match visual_for(self.visual_state(gate, dims, motion)) {
+            PictureVisual::Placeholder(visual) => ImageEmbedPaintState::Placeholder {
+                known_size: box_size,
+                byte_len: self.byte_len,
+                visual,
+            },
+            PictureVisual::Ready(texture_id) => ImageEmbedPaintState::Ready {
+                texture_id,
+                file_size: box_size.unwrap_or([1, 1]),
+                byte_len: self.byte_len,
+            },
+            PictureVisual::Failed(failure) => ImageEmbedPaintState::Failed(failure),
         }
     }
 

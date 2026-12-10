@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use horizon_conversation::{BlockBody, BlockId, ConversationDocument};
+use horizon_conversation::{AssetRef, BlockBody, BlockId, ConversationDocument};
 
 use super::super::cache::{LayoutInputs, hash_block_body_meta};
 use super::super::style::ConversationMetrics;
@@ -17,12 +17,27 @@ impl VirtualListState {
     /// Synchronize slot metadata with `doc`, reusing existing hashes and measured
     /// heights whenever `(revision, block_count, layout_inputs, hide_trailing_question)`
     /// are unchanged.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn sync_document(
         &mut self,
         doc: &ConversationDocument,
         layout_inputs: LayoutInputs,
         hide_trailing_question: bool,
         metrics: &ConversationMetrics,
+    ) {
+        self.sync_document_with_embed_sizes(doc, layout_inputs, hide_trailing_question, metrics, |_| None);
+    }
+
+    /// Synchronize slot metadata with `doc`, consulting `known_image_size` for
+    /// cached picture dimensions so unmeasured image slots estimate to the exact
+    /// painted height at the actual column width from `layout_inputs`.
+    pub fn sync_document_with_embed_sizes(
+        &mut self,
+        doc: &ConversationDocument,
+        layout_inputs: LayoutInputs,
+        hide_trailing_question: bool,
+        metrics: &ConversationMetrics,
+        known_image_size: impl Fn(&AssetRef) -> Option<[u32; 2]>,
     ) {
         let geometry_changed = self
             .last_layout_inputs
@@ -72,7 +87,21 @@ impl VirtualListState {
             }
         };
 
-        let tail_changed = self.rebuild_slots(doc, geometry_changed, hide_changed, hide_trailing_question, metrics);
+        let raw_width = f32::from_bits(layout_inputs.wrap_width_bits);
+        let column_width = if raw_width.is_finite() && raw_width > 0.0 {
+            raw_width
+        } else {
+            metrics.max_column_width
+        };
+        let tail_changed = self.rebuild_slots(
+            doc,
+            column_width,
+            geometry_changed,
+            hide_changed,
+            hide_trailing_question,
+            metrics,
+            &known_image_size,
+        );
         self.synced_revision = Some(doc.revision);
         self.last_layout_inputs = Some(layout_inputs);
         self.last_scroll_pad_top = metrics.scroll_pad_top;
@@ -215,13 +244,16 @@ impl VirtualListState {
         self.slots.iter().position(|slot| slot.id == block_id)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn rebuild_slots(
         &mut self,
         doc: &ConversationDocument,
+        column_width: f32,
         geometry_changed: bool,
         hide_changed: bool,
         hide_trailing_question: bool,
         metrics: &ConversationMetrics,
+        known_image_size: &impl Fn(&AssetRef) -> Option<[u32; 2]>,
     ) -> bool {
         let use_sorted_merge = !geometry_changed && is_sorted_by_id(&self.slots) && is_blocks_sorted_by_id(&doc.blocks);
         let fallback_previous: Option<HashMap<BlockId, BlockSlot>> = if geometry_changed || use_sorted_merge {
@@ -273,7 +305,7 @@ impl VirtualListState {
             {
                 next_slots.push(BlockSlot { has_embed, ..prev });
             } else {
-                let height = estimate_block_height(&block.body, metrics);
+                let height = estimate_block_height(&block.body, column_width, metrics, known_image_size);
                 if idx + 1 >= doc.blocks.len() {
                     tail_changed = true;
                 }

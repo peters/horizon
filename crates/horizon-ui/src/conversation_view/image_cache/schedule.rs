@@ -2,15 +2,18 @@
 //! scheduling for [`ConversationImageCache`].
 
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use horizon_conversation::AssetRef;
+use horizon_conversation::{AssetRef, Embed};
 use horizon_core::conversation_assets::ImageLoadPhase;
+use horizon_core::picture::valid_picture_dims;
 
+use super::super::embed::{ImageEmbedPaintState, PlaceholderVisual};
 use super::super::image_budget::{
     MAX_DECODE_REQUESTS_PER_FRAME, PlannedImageTarget, VisibleImageDemand, plan_visible_targets,
     should_redecode_for_target,
 };
+use super::entry::{MotionMode, PictureDimensions, repaint_policy_for};
 use super::{ConversationImageCache, EntryJobState, ImageEntry, MAX_IN_FLIGHT_DECODES};
 
 /// A transient failure asks for its own repaint at the retry time only this many times in
@@ -55,6 +58,7 @@ impl ConversationImageCache {
             if self.visible_this_frame.contains_key(asset) {
                 continue;
             }
+            entry.loading_gate.reset();
             match &entry.job {
                 EntryJobState::Probing { cancel, .. }
                 | EntryJobState::ReprobingMissing { cancel, .. }
@@ -70,10 +74,12 @@ impl ConversationImageCache {
                 EntryJobState::ReadyToUpload { .. } | EntryJobState::WaitingForBudget => {
                     entry.job = EntryJobState::Idle;
                 }
-                EntryJobState::Idle
-                | EntryJobState::RetryWait { .. }
-                | EntryJobState::Missing { .. }
-                | EntryJobState::Failed(_) => {}
+                EntryJobState::Idle => {
+                    if entry.uploaded.is_none() && entry.known_size.is_none() {
+                        to_remove.push(asset.clone());
+                    }
+                }
+                EntryJobState::RetryWait { .. } | EntryJobState::Missing { .. } | EntryJobState::Failed(_) => {}
             }
         }
         for key in to_remove {
@@ -158,22 +164,28 @@ impl ConversationImageCache {
                     self.entries
                         .insert(asset, ImageEntry::new(req.hint_size, EntryJobState::Idle, frame));
                 }
-            } else if self.probe_budget_allows(*in_flight) {
+            } else {
                 self.evict_entry_if_full();
-                if self.entries.len() < self.max_entries
-                    && let Some(cancel) = self.backend.submit(
-                        self.generation,
-                        asset.clone(),
-                        self.roots.clone(),
-                        ImageLoadPhase::ProbeHeader,
-                    )
-                {
-                    self.stats.header_probes = self.stats.header_probes.saturating_add(1);
-                    self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
-                    *in_flight = in_flight.saturating_add(1);
-                    let job = EntryJobState::Probing {
-                        cancel,
-                        requested_max_side: self.backend.max_deliverable_side(),
+                if self.entries.len() < self.max_entries {
+                    let job = if self.probe_budget_allows(*in_flight)
+                        && let Some(cancel) = self.backend.submit(
+                            self.generation,
+                            asset.clone(),
+                            self.roots.clone(),
+                            ImageLoadPhase::ProbeHeader,
+                        ) {
+                        self.stats.header_probes = self.stats.header_probes.saturating_add(1);
+                        self.decode_requests_this_frame = self.decode_requests_this_frame.saturating_add(1);
+                        *in_flight = in_flight.saturating_add(1);
+                        EntryJobState::Probing {
+                            cancel,
+                            requested_max_side: self.backend.max_deliverable_side(),
+                        }
+                    } else {
+                        // No probe slot free yet: keep an entry queued for probe
+                        // so the anti-flash gate starts immediately instead of
+                        // leaving the picture entry-less.
+                        EntryJobState::Idle
                     };
                     self.entries.insert(asset, ImageEntry::new(None, job, frame));
                 }
@@ -359,7 +371,21 @@ impl ConversationImageCache {
             let fits_projected = projected_bytes.saturating_add(target.estimated_bytes) <= self.budget_bytes
                 && projected_slots.saturating_add(1) <= self.max_uploaded_textures;
             if !fits_projected {
+                let transitioned = !matches!(entry.job, EntryJobState::WaitingForBudget);
                 entry.job = EntryJobState::WaitingForBudget;
+                let on_screen = self
+                    .visible_this_frame
+                    .get(asset)
+                    .is_some_and(|req| req.painted_on_screen);
+                if transitioned
+                    && on_screen
+                    && let Some(ctx) = &self.frame_ctx
+                {
+                    // Replace a first-frame anti-flash delay box with the static
+                    // placeholder on the next frame, then stay idle.
+                    self.stats.repaint_requests = self.stats.repaint_requests.saturating_add(1);
+                    ctx.request_repaint_after(Duration::from_millis(16));
+                }
                 continue;
             }
             if *in_flight >= MAX_IN_FLIGHT_DECODES || self.decode_requests_this_frame >= MAX_DECODE_REQUESTS_PER_FRAME {
@@ -554,6 +580,82 @@ impl ConversationImageCache {
                 self.stats.evictions = self.stats.evictions.saturating_add(1);
                 self.stats.texture_bytes_used = self.texture_bytes_used;
             }
+        }
+    }
+
+    /// Ensure an on-screen placeholder has a tracked entry (when capacity
+    /// allows) and arm its anti-flash gate before deciding this frame's
+    /// [`PlaceholderVisual`] through [`super::entry::visual_for`].
+    pub(super) fn prepare_visible_placeholder_visual(&mut self, asset: &AssetRef, embed: &Embed) -> PlaceholderVisual {
+        let hint_size = valid_picture_dims(embed.width, embed.height);
+        if !self.entries.contains_key(asset) && self.entries.len() < self.max_entries {
+            self.entries.insert(
+                asset.clone(),
+                ImageEntry::new(hint_size, EntryJobState::Idle, self.frame_counter),
+            );
+        }
+        if let Some(entry) = self.entries.get_mut(asset) {
+            if entry.known_size.is_none()
+                && let Some(hint) = hint_size
+            {
+                entry.known_size = Some(hint);
+            }
+            if entry.wants_loading_gate() {
+                let _ = entry
+                    .loading_gate
+                    .update(true, self.frame_time_secs, self.reduced_motion);
+            }
+        }
+        match self.paint_state_for(asset, embed) {
+            ImageEmbedPaintState::Placeholder { visual, .. } => visual,
+            ImageEmbedPaintState::Ready { .. } | ImageEmbedPaintState::Failed(_) => PlaceholderVisual::Static,
+        }
+    }
+
+    /// Advance the anti-flash loading gate for each visible on-screen picture
+    /// entry and schedule at most one `request_repaint_after` derived from
+    /// [`repaint_policy_for`] when a delay, active shimmer (without reduced
+    /// motion), or minimum dwell wake is due.
+    pub(super) fn sync_visible_loading_gates(&mut self) {
+        let now_secs = self.frame_time_secs;
+        let reduced_motion = self.reduced_motion;
+        let motion = if reduced_motion {
+            MotionMode::Reduced
+        } else {
+            MotionMode::Normal
+        };
+        let mut min_wake: Option<Duration> = None;
+
+        for asset in &self.visible_order {
+            let painted_on_screen = self
+                .visible_this_frame
+                .get(asset)
+                .is_some_and(|req| req.painted_on_screen);
+            let Some(entry) = self.entries.get_mut(asset) else {
+                continue;
+            };
+            if !painted_on_screen || entry.is_failed_visual() {
+                entry.loading_gate.reset();
+                continue;
+            }
+            let loading = entry.wants_loading_gate();
+            let _ = entry.loading_gate.update(loading, now_secs, reduced_motion);
+            let dims = if entry.known_size.is_some() {
+                PictureDimensions::Known
+            } else {
+                PictureDimensions::Unknown
+            };
+            let policy = repaint_policy_for(entry.visual_state(entry.loading_gate.stage(), dims, motion), true);
+            if let Some(delay) = entry.loading_gate.wake_for_policy(policy, now_secs) {
+                min_wake = Some(min_wake.map_or(delay, |prev| prev.min(delay)));
+            }
+        }
+
+        if let Some(delay) = min_wake
+            && let Some(ctx) = &self.frame_ctx
+        {
+            self.stats.repaint_requests = self.stats.repaint_requests.saturating_add(1);
+            ctx.request_repaint_after(delay);
         }
     }
 }
