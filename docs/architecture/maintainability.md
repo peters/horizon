@@ -621,7 +621,13 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   and delivers drops through `ComposerWidgetState::offer_dropped_files`.
 - `input/` and `terminal_widget/` follow the same rule: split event
   translation, layout, rendering, and behavior helpers into dedicated modules
-  instead of extending a single file. Browser-widget input keeps frame-level
+  instead of extending a single file. `terminal_widget/grid_viewport.rs` owns
+  the single pure cell-to-pixel and pixel-to-cell mapping (`grid_viewport`,
+  `GridViewport`, `GridFit::{Exact, FitBoth}`) shared by rendering, pointer
+  hit-testing, selection, IME cursor placement, and scrollbar layout; the
+  source guard in `app/panels/conversation_pty_width_tests.rs` prevents other
+  production modules under `terminal_widget/` or `app/` from performing
+  direct cell-to-pixel arithmetic. Browser-widget input keeps frame-level
   coordination in `browser_widget/input.rs`, with independent keyboard/IME and
   pointer-capture state machines in `browser_widget/input/keyboard.rs` and
   `browser_widget/input/pointer.rs`.

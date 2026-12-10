@@ -5,7 +5,8 @@ use horizon_core::Panel;
 
 use crate::input::TerminalInputEvent;
 
-use super::layout::{GridMetrics, TerminalInteraction, usize_to_f32};
+use super::grid_viewport::GridViewport;
+use super::layout::TerminalInteraction;
 
 #[derive(Clone, Copy, Default)]
 struct TerminalImeState {
@@ -16,11 +17,11 @@ pub(super) fn publish_terminal_ime_output(
     ui: &egui::Ui,
     panel: &Panel,
     interaction: &TerminalInteraction,
-    metrics: &GridMetrics,
+    viewport: &GridViewport,
 ) {
     let to_global = ui.ctx().layer_transform_to_global(ui.layer_id()).unwrap_or_default();
     let body_rect = interaction.layout.body;
-    let cursor_rect = terminal_cursor_rect(panel, body_rect, metrics).unwrap_or(body_rect);
+    let cursor_rect = terminal_cursor_rect(panel, body_rect, viewport).unwrap_or(body_rect);
 
     ui.ctx().output_mut(|output| {
         output.ime = Some(egui::output::IMEOutput {
@@ -120,58 +121,59 @@ fn is_ime_incompatible_event(event: &egui::Event) -> bool {
     )
 }
 
-fn terminal_cursor_rect(panel: &Panel, body_rect: Rect, metrics: &GridMetrics) -> Option<Rect> {
+fn terminal_cursor_rect(panel: &Panel, body_rect: Rect, viewport: &GridViewport) -> Option<Rect> {
     let terminal = panel.terminal()?;
     terminal.with_renderable_content(|content| {
         let point = point_to_viewport(content.display_offset, content.cursor.point)?;
-        Some(cursor_rect_for_viewport_point(
-            body_rect,
-            metrics,
-            point.line,
-            point.column.0,
-            content.cursor.shape,
-        ))
+        cursor_rect_for_viewport_point(body_rect, viewport, point.line, point.column.0, content.cursor.shape)
     })
 }
 
 fn cursor_rect_for_viewport_point(
     body_rect: Rect,
-    metrics: &GridMetrics,
+    viewport: &GridViewport,
     line: usize,
     column: usize,
     shape: CursorShape,
-) -> Rect {
-    let min = Pos2::new(
-        body_rect.min.x + usize_to_f32(column) * metrics.char_width,
-        body_rect.min.y + usize_to_f32(line) * metrics.line_height,
-    );
+) -> Option<Rect> {
+    let cell_rect = viewport.cell_rect(body_rect, line, column)?;
 
-    match shape {
+    Some(match shape {
         CursorShape::Underline => Rect::from_min_size(
-            Pos2::new(min.x, min.y + metrics.line_height - 2.0),
-            Vec2::new(metrics.char_width, 2.0),
+            Pos2::new(cell_rect.min.x, cell_rect.max.y - 2.0),
+            Vec2::new(viewport.cell.x, 2.0),
         ),
-        CursorShape::Beam => Rect::from_min_size(min, Vec2::new(2.0, metrics.line_height)),
-        CursorShape::Block | CursorShape::HollowBlock | CursorShape::Hidden => {
-            Rect::from_min_size(min, Vec2::new(metrics.char_width, metrics.line_height))
-        }
-    }
+        CursorShape::Beam => Rect::from_min_size(cell_rect.min, Vec2::new(2.0, viewport.cell.y)),
+        CursorShape::Block | CursorShape::HollowBlock | CursorShape::Hidden => cell_rect,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{cursor_rect_for_viewport_point, prepare_terminal_keyboard_events};
     use crate::input::TerminalInputEvent;
-    use crate::terminal_widget::layout::GridMetrics;
+    use crate::terminal_widget::grid_viewport::{
+        CellMetrics, GridFit, GridOffsets, GridViewport, GridViewportInput, grid_viewport,
+    };
     use alacritty_terminal::vte::ansi::CursorShape;
-    use egui::{Event, FontId, Key, Modifiers, Rect, pos2, vec2};
+    use egui::{Event, Key, Modifiers, Rect, Vec2, pos2, vec2};
+    use horizon_core::TerminalGridSize;
 
-    fn metrics() -> GridMetrics {
-        GridMetrics {
-            char_width: 8.0,
-            line_height: 16.0,
-            font_id: FontId::monospace(13.0),
-        }
+    fn viewport() -> GridViewport {
+        grid_viewport(
+            &GridViewportInput {
+                body: Vec2::new(320.0, 240.0),
+                base: CellMetrics {
+                    font_size: 13.0,
+                    char_width: 8.0,
+                    line_height: 16.0,
+                },
+                grid: TerminalGridSize::new(15, 40),
+                fit: GridFit::Exact,
+                offsets: GridOffsets::default(),
+            },
+            |size| Vec2::new(size * 0.6, size * 1.3),
+        )
     }
 
     fn terminal_event(event: Event) -> TerminalInputEvent {
@@ -406,15 +408,15 @@ mod tests {
 
     #[test]
     fn cursor_rect_tracks_viewport_cell_position() {
-        let rect = cursor_rect_for_viewport_point(
-            Rect::from_min_size(pos2(10.0, 20.0), vec2(320.0, 240.0)),
-            &metrics(),
-            2,
-            3,
-            CursorShape::Block,
-        );
+        let body = Rect::from_min_size(pos2(10.0, 20.0), vec2(320.0, 240.0));
+        let vp = viewport();
+        let rect = cursor_rect_for_viewport_point(body, &vp, 2, 3, CursorShape::Block).expect("visible cursor rect");
 
         assert_eq!(rect.min, pos2(34.0, 52.0));
         assert_eq!(rect.size(), vec2(8.0, 16.0));
+        assert!(
+            cursor_rect_for_viewport_point(body, &vp, 20, 3, CursorShape::Block).is_none(),
+            "cursor outside visible viewport falls back to body rect"
+        );
     }
 }
