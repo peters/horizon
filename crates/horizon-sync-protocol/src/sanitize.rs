@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use thiserror::Error;
 
+use crate::agent_context::sanitize_agent_context;
 use crate::agent_model::{is_valid_agent_effort, is_valid_agent_model_id, sanitize_agent_model_catalogs};
 use crate::board_action_rules::{
     clamp_machine_timestamp_ms, current_unix_ms, sanitize_board_action, sanitize_machines,
@@ -513,6 +514,8 @@ fn sanitize_panel_summary(
         p.agent_effort.clear();
     }
     p.last_activity_at_ms = clamp_machine_timestamp_ms(p.last_activity_at_ms, now_ms);
+    (p.agent_context_tokens, p.agent_cache_expires_at_ms) =
+        sanitize_agent_context(p.agent_context_tokens, p.agent_cache_expires_at_ms, now_ms);
     p.agent_update_wait = AgentUpdateWait::try_from(p.agent_update_wait).map_or(0, |v| v as i32);
     clamp_coords(&mut [&mut p.position_x, &mut p.position_y, &mut p.width, &mut p.height])
 }

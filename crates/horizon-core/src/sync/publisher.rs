@@ -21,8 +21,8 @@ use horizon_sync_protocol::{
     PanelFileChunkAck, PanelFileDiscard, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart, Pong, Welcome,
     WorkspaceSummary, clamp_machine_timestamp_ms, conversation_pictures_usable_on_connection,
     conversation_usable_on_connection, decode_and_sanitize_envelope, effective_client_input_ttl_ms,
-    evaluate_node_input, sanitize_brief_field, sanitize_label, sanitize_path_display, sanitize_prompt_detail,
-    sanitize_prompt_tool, validate_machine_name, validate_machine_session, validate_sync_id,
+    evaluate_node_input, sanitize_agent_context, sanitize_brief_field, sanitize_label, sanitize_path_display,
+    sanitize_prompt_detail, sanitize_prompt_tool, validate_machine_name, validate_machine_session, validate_sync_id,
 };
 use tungstenite::{Error as WsErr, Message, WebSocket};
 
@@ -879,6 +879,8 @@ fn build_panel_summaries(
     for p in panels {
         let mut item = p.summary.clone();
         item.last_activity_at_ms = clamp_machine_timestamp_ms(item.last_activity_at_ms, now);
+        (item.agent_context_tokens, item.agent_cache_expires_at_ms) =
+            sanitize_agent_context(item.agent_context_tokens, item.agent_cache_expires_at_ms, now);
         item.agent_update_wait =
             horizon_sync_protocol::AgentUpdateWait::try_from(item.agent_update_wait).map_or(0, |v| v as i32);
         let tr = tracks.get(&item.panel_id);

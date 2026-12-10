@@ -14,6 +14,7 @@ use super::ui::origin_display_text;
 use super::{NOTICE_TTL, SyncController};
 use crate::app::HorizonApp;
 use crate::app::agent_updates::UpdateWait;
+use crate::app::panel_chrome::ContextReadout;
 use crate::app::panel_chrome::{
     HeadToolStyle, LINKED_MAX_TEXT_WIDTH, MirrorHeadInput, MirrorHeadLayout, MirrorItemSlot, ORIGIN_MAX_TEXT_WIDTH,
     PANEL_CORNER_RADIUS, PanelHead, TOOL_FONT_SIZE, TOOL_PAD_X, UPLOAD_MAX_TEXT_WIDTH, head_tool_word_color,
@@ -47,6 +48,8 @@ pub(in crate::app) struct RemoteMirrorState {
     pub(in crate::app) owner_panel_id: Option<String>,
     pub(in crate::app) owner_updated_at_ms: u64,
     pub(in crate::app) brief: AgentBrief,
+    /// The context readout that the home published for this panel (`None` when the home sends no size).
+    pub(in crate::app) context: Option<ContextReadout>,
 }
 
 impl RemoteMirrorState {
@@ -97,6 +100,7 @@ impl RemoteMirrorState {
                 now: ps.brief_now.clone(),
                 result: ps.brief_result.clone(),
             },
+            context: ContextReadout::from_sync(ps.agent_context_tokens, ps.agent_cache_expires_at_ms),
         }
     }
 

@@ -196,9 +196,15 @@ impl HorizonApp {
             .flatten();
         let home_dir = horizon_core::user_home_dir();
         let title = panel.display_title();
+        let mirrored_context = || {
+            self.sync
+                .remote_state(ctx.panel_id)
+                .and_then(|remote| remote.context.as_ref())
+        };
         let context = self
             .attention
             .context_readout(&panel.local_id)
+            .or_else(mirrored_context)
             .map(|readout| readout.details_value(unix_now_ms()));
         let pairs = collect_panel_details(&DetailsCollectInput {
             title: title.as_ref(),
