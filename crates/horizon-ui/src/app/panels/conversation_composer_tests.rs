@@ -15,6 +15,7 @@ mod idle_and_layout;
 mod permission_card;
 mod stop_guard_matrix;
 mod stop_recovery;
+mod stop_recovery_timing;
 mod stop_window;
 
 const VIEWPORT: [f32; 2] = [1280.0, 1400.0];
@@ -211,6 +212,7 @@ fn key_release(key: Key, modifiers: Modifiers) -> Event {
 #[test]
 fn send_single_line_multiline_control_bytes_paste_and_delayed_enter() {
     let (_temp, ctx, mut app) = app_with_flag(true);
+    let mut clock = stop_recovery::TestClock::new(&ctx);
     let (panel_id, writes) = add_capturing_panel(
         &mut app,
         PanelKind::Claude,
@@ -222,18 +224,18 @@ fn send_single_line_multiline_control_bytes_paste_and_delayed_enter() {
 
     // 1. Single-line send via real Text + Enter events.
     let _ = frame(&ctx, &mut app, vec![Event::Text("Check tide offset".to_owned())]);
-    let t_before = Instant::now();
+    let t_submit = clock.now();
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
-    let t_after = Instant::now();
     let initial = take_writes(&writes);
     assert_eq!(initial, vec![b"\x1b[200~Check tide offset\x1b[201~".to_vec()]);
 
     // Before delay expires: no trailing Enter yet.
-    app.poll_delayed_composer_writes_at(&ctx, t_before + Duration::from_millis(100));
+    app.poll_delayed_composer_writes_at(&ctx, t_submit + Duration::from_millis(100));
     assert!(take_writes(&writes).is_empty());
 
     // After PROMPT_SUBMIT_ENTER_DELAY: exact trailing \r arrives.
-    app.poll_delayed_composer_writes_at(&ctx, t_after + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    let due = clock.advance(PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    app.poll_delayed_composer_writes_at(&ctx, due);
     assert_eq!(take_writes(&writes), vec![b"\r".to_vec()]);
 
     // 2. Multi-line send via Shift+Enter + Paste containing control bytes (ESC, Ctrl+C).
@@ -245,12 +247,12 @@ fn send_single_line_multiline_control_bytes_paste_and_delayed_enter() {
         vec![Event::Paste("Line two\x1b[201~\x03safe".to_owned())],
     );
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
-    let t2 = Instant::now();
     assert_eq!(
         take_writes(&writes),
         vec![b"\x1b[200~Line one\nLine two[201~safe\x1b[201~".to_vec()]
     );
-    app.poll_delayed_composer_writes_at(&ctx, t2 + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    let due2 = clock.advance(PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(5));
+    app.poll_delayed_composer_writes_at(&ctx, due2);
     assert_eq!(take_writes(&writes), vec![b"\r".to_vec()]);
 
     // 3. History recall: first Up loads the 2-line newest entry (cursor on line 2),
@@ -511,6 +513,7 @@ fn draft_survives_view_switch_and_two_panel_focus_routes_to_focused_panel() {
 
 fn assert_single_select_and_free_text_question_card() {
     let (_temp, ctx, mut app) = app_with_flag(true);
+    let mut clock = stop_recovery::TestClock::new(&ctx);
     let ansi = QUESTION_SINGLE_FIXTURE.replace('\n', "\r\n");
     let (panel_id, writes) = add_capturing_panel(
         &mut app,
@@ -562,7 +565,6 @@ fn assert_single_select_and_free_text_question_card() {
     let _ = frame(&ctx, &mut app, Vec::new());
     let _ = frame(&ctx, &mut app, vec![Event::Text("Custom store".to_owned())]);
     let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
-    let t_submit = Instant::now();
     assert_eq!(take_writes(&writes), vec![b"3Custom store".to_vec()]);
 
     let transitional =
@@ -570,12 +572,7 @@ fn assert_single_select_and_free_text_question_card() {
             .replacen("❯ 1. ", "  1. ", 1)
             .replacen("  3. Type something.", "❯ 3. Custom store", 1);
     let transitional_ansi = format!("\x1b[2J\x1b[H{}", transitional.replace('\n', "\r\n"));
-    app.board
-        .panel(panel_id)
-        .expect("panel")
-        .terminal()
-        .expect("terminal")
-        .feed_static_bytes(transitional_ansi.as_bytes());
+    stop_recovery::feed_screen(&app, panel_id, transitional_ansi.as_bytes());
     let _ = wait_for_conversation(&ctx, &mut app, panel_id, "transitional Fallback card", |conv| {
         let doc = conv.current();
         horizon_core::active_question(doc.as_deref()).is_some_and(|q| {
@@ -583,7 +580,8 @@ fn assert_single_select_and_free_text_question_card() {
         })
     });
 
-    app.poll_delayed_composer_writes_at(&ctx, t_submit + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(20));
+    let due = clock.advance(PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(20));
+    app.poll_delayed_composer_writes_at(&ctx, due);
     assert_eq!(
         take_writes(&writes),
         vec![b"\r".to_vec()],
@@ -892,6 +890,7 @@ fn delayed_enter_drops_with_reason_when_terminal_state_changes_after_paste() {
     // 1. A question card appears between the paste and the delayed Enter.
     {
         let (_temp, ctx, mut app) = app_with_flag(true);
+        let mut clock = stop_recovery::TestClock::new(&ctx);
         let (panel_id, writes) = add_capturing_panel(
             &mut app,
             PanelKind::Claude,
@@ -903,24 +902,19 @@ fn delayed_enter_drops_with_reason_when_terminal_state_changes_after_paste() {
 
         let _ = frame(&ctx, &mut app, vec![Event::Text("Ship the fix".to_owned())]);
         let _ = frame(&ctx, &mut app, vec![key_press(Key::Enter, Modifiers::NONE)]);
-        let t_submit = Instant::now();
         assert_eq!(take_writes(&writes), vec![b"\x1b[200~Ship the fix\x1b[201~".to_vec()]);
 
         // Before the 250 ms timer fires, a review question card appears in the terminal.
         let review_ansi = format!("\x1b[2J\x1b[H{}", QUESTION_REVIEW_FIXTURE.replace('\n', "\r\n"));
-        app.board
-            .panel(panel_id)
-            .expect("panel")
-            .terminal()
-            .expect("terminal")
-            .feed_static_bytes(review_ansi.as_bytes());
+        stop_recovery::feed_screen(&app, panel_id, review_ansi.as_bytes());
         let _ = wait_for_conversation(&ctx, &mut app, panel_id, "question card", |conv| {
             conv.current()
                 .is_some_and(|d| horizon_core::active_question(Some(&d)).is_some())
         });
 
         // Now the delayed Enter fires: it MUST be dropped with a visible reason.
-        app.poll_delayed_composer_writes_at(&ctx, t_submit + PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(20));
+        let due = clock.advance(PROMPT_SUBMIT_ENTER_DELAY + Duration::from_millis(20));
+        app.poll_delayed_composer_writes_at(&ctx, due);
         assert!(
             take_writes(&writes).is_empty(),
             "delayed Enter must be dropped when a question card appeared"
