@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use horizon_conversation::reader::TerminalLines;
 use horizon_conversation::{
     AgentInputField, AgentKind, ConversationDocument, IncrementalDocumentBuilder, InterruptMarker, LineRange,
-    ModelInfo, extract_agent_input_field, extract_interrupt_marker, extract_model_info,
+    ModelInfo, StatusLine, WhySummary, derive_why_summary, extract_agent_input_field, extract_interrupt_marker,
+    extract_model_info,
 };
 
 use super::extract::GridSnapshot;
@@ -58,6 +59,7 @@ pub(crate) struct PagedTailRequest {
 pub(crate) struct BuildOutcome {
     pub(crate) request_seq: u64,
     pub(crate) document: Arc<ConversationDocument>,
+    pub(crate) why_summary: Arc<WhySummary>,
     pub(crate) model_info: Option<ModelInfo>,
     pub(crate) interrupt_marker: Option<InterruptMarker>,
     pub(crate) input_field: AgentInputField,
@@ -475,6 +477,7 @@ impl Drop for RunningGuard<'_> {
 #[derive(Default)]
 struct WorkerCaches {
     last_docs: HashMap<PanelId, Arc<ConversationDocument>>,
+    last_why_summaries: HashMap<PanelId, (u64, bool, Arc<WhySummary>)>,
     incremental_builders: HashMap<PanelId, (AgentKind, IncrementalDocumentBuilder)>,
     last_models: HashMap<PanelId, Option<ModelInfo>>,
     last_interrupts: HashMap<PanelId, Option<InterruptMarker>>,
@@ -485,11 +488,24 @@ struct WorkerCaches {
 impl WorkerCaches {
     fn clear_panel(&mut self, panel_id: PanelId) {
         self.last_docs.remove(&panel_id);
+        self.last_why_summaries.remove(&panel_id);
         self.incremental_builders.remove(&panel_id);
         self.last_models.remove(&panel_id);
         self.last_interrupts.remove(&panel_id);
         self.last_input_fields.remove(&panel_id);
         self.paged_states.remove(&panel_id);
+    }
+
+    fn resolve_why_summary(
+        &self,
+        panel_id: PanelId,
+        doc: &ConversationDocument,
+        agent_active: bool,
+    ) -> Arc<WhySummary> {
+        match self.last_why_summaries.get(&panel_id) {
+            Some((rev, active, cached)) if *rev == doc.revision && *active == agent_active => Arc::clone(cached),
+            _ => Arc::new(derive_why_summary(doc, agent_active)),
+        }
     }
 }
 
@@ -548,6 +564,16 @@ fn worker_loop(shared: &WorkerShared) {
     }
 }
 
+struct BuiltTail {
+    doc: Arc<ConversationDocument>,
+    why_summary: Arc<WhySummary>,
+    agent_active: bool,
+    model_info: Option<ModelInfo>,
+    interrupt_marker: Option<InterruptMarker>,
+    input_field: AgentInputField,
+    changed: bool,
+}
+
 fn process_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, job: TailBuildJob) -> bool {
     match job {
         TailBuildJob::Plain(req) => process_plain_tail_job(shared, caches, req),
@@ -557,8 +583,7 @@ fn process_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, job: TailB
 
 fn process_plain_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req: BuildRequest) -> bool {
     let lines = req.snapshot.into_terminal_lines();
-    let (doc, model_info, interrupt_marker, input_field, changed) =
-        build_tail_document(shared, caches, req.panel_id, req.agent_kind, &lines);
+    let built = build_tail_document(shared, caches, req.panel_id, req.agent_kind, &lines);
     if shared.lock().shutdown {
         return false;
     }
@@ -566,24 +591,16 @@ fn process_plain_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req:
         .reply_tx
         .send(BuildOutcome {
             request_seq: req.request_seq,
-            document: Arc::clone(&doc),
-            model_info: model_info.clone(),
-            interrupt_marker,
-            input_field: input_field.clone(),
-            changed,
+            document: Arc::clone(&built.doc),
+            why_summary: Arc::clone(&built.why_summary),
+            model_info: built.model_info.clone(),
+            interrupt_marker: built.interrupt_marker,
+            input_field: built.input_field.clone(),
+            changed: built.changed,
         })
         .is_ok();
-    finish_tail_delivery(
-        caches,
-        req.panel_id,
-        delivered,
-        doc,
-        model_info,
-        interrupt_marker,
-        input_field,
-        changed,
-        req.repaint,
-    );
+    let should_repaint = built.changed;
+    finish_tail_delivery(caches, req.panel_id, delivered, built, should_repaint, req.repaint);
     true
 }
 
@@ -598,8 +615,7 @@ fn process_paged_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req:
         }
     }
     let extracted = req.snapshot.into_terminal_lines_with_hrows();
-    let (doc, model_info, interrupt_marker, input_field, changed) =
-        build_tail_document(shared, caches, req.panel_id, req.agent_kind, &extracted.lines);
+    let built = build_tail_document(shared, caches, req.panel_id, req.agent_kind, &extracted.lines);
     {
         let state = shared.lock();
         if state.shutdown {
@@ -621,11 +637,11 @@ fn process_paged_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req:
         req.request_seq,
         req.max_older_pages,
         extracted,
-        Arc::clone(&doc),
+        Arc::clone(&built.doc),
     ) else {
         return true;
     };
-    let should_repaint = changed || paged.history_changed;
+    let should_repaint = built.changed || paged.history_changed;
     if shared.lock().shutdown {
         return false;
     }
@@ -634,26 +650,17 @@ fn process_paged_tail_job(shared: &WorkerShared, caches: &mut WorkerCaches, req:
         .send(SourceWorkerOutcome::Tail {
             outcome: BuildOutcome {
                 request_seq: req.request_seq,
-                document: Arc::clone(&doc),
-                model_info: model_info.clone(),
-                interrupt_marker,
-                input_field: input_field.clone(),
-                changed,
+                document: Arc::clone(&built.doc),
+                why_summary: Arc::clone(&built.why_summary),
+                model_info: built.model_info.clone(),
+                interrupt_marker: built.interrupt_marker,
+                input_field: built.input_field.clone(),
+                changed: built.changed,
             },
             paged: Box::new(paged),
         })
         .is_ok();
-    finish_tail_delivery(
-        caches,
-        req.panel_id,
-        delivered,
-        doc,
-        model_info,
-        interrupt_marker,
-        input_field,
-        should_repaint,
-        req.repaint,
-    );
+    finish_tail_delivery(caches, req.panel_id, delivered, built, should_repaint, req.repaint);
     true
 }
 
@@ -736,13 +743,7 @@ fn build_tail_document(
     panel_id: PanelId,
     agent_kind: AgentKind,
     lines: &TerminalLines,
-) -> (
-    Arc<ConversationDocument>,
-    Option<ModelInfo>,
-    Option<InterruptMarker>,
-    AgentInputField,
-    bool,
-) {
+) -> BuiltTail {
     #[cfg(test)]
     if let Some(hook) = &shared.op_hook {
         hook("tail_incremental_build", thread::current().id());
@@ -782,26 +783,36 @@ fn build_tail_document(
                 || input_field_changed
         }
     };
-    (Arc::new(built), model_info, interrupt_marker, input_field, changed)
+    let agent_active = built.status.as_ref().is_some_and(StatusLine::is_active_work);
+    let why_summary = caches.resolve_why_summary(panel_id, &built, agent_active);
+    BuiltTail {
+        doc: Arc::new(built),
+        why_summary,
+        agent_active,
+        model_info,
+        interrupt_marker,
+        input_field,
+        changed,
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn finish_tail_delivery(
     caches: &mut WorkerCaches,
     panel_id: PanelId,
     delivered: bool,
-    doc: Arc<ConversationDocument>,
-    model_info: Option<ModelInfo>,
-    interrupt_marker: Option<InterruptMarker>,
-    input_field: AgentInputField,
+    built: BuiltTail,
     should_repaint: bool,
     repaint: Option<RepaintHook>,
 ) {
     if delivered {
-        caches.last_docs.insert(panel_id, doc);
-        caches.last_models.insert(panel_id, model_info);
-        caches.last_interrupts.insert(panel_id, interrupt_marker);
-        caches.last_input_fields.insert(panel_id, input_field);
+        let doc_rev = built.doc.revision;
+        caches.last_docs.insert(panel_id, built.doc);
+        caches
+            .last_why_summaries
+            .insert(panel_id, (doc_rev, built.agent_active, built.why_summary));
+        caches.last_models.insert(panel_id, built.model_info);
+        caches.last_interrupts.insert(panel_id, built.interrupt_marker);
+        caches.last_input_fields.insert(panel_id, built.input_field);
         if should_repaint && let Some(repaint) = repaint {
             repaint();
         }
