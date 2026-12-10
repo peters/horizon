@@ -460,11 +460,12 @@ impl HorizonApp {
         self.render_sidebar(ui);
         let canvas_origin = self.canvas_rect(ui.ctx()).min;
         let beside = self.settings.as_ref().and_then(|editor| editor.panel_rect);
-        self.render_canvas(ui, canvas_origin, beside);
+        let canvas_rect = self.render_canvas(ui, canvas_origin, beside);
         let overlay_zones = self.overlay_exclusion_zones(ui);
         self.render_workspace_backgrounds(ui, &workspace_bounds, &overlay_zones);
         self.render_browser_connector_lines(ui.ctx(), self.canvas_rect(ui.ctx()), None);
         self.render_welcome_page(ui);
+        self.render_awaiting_home_status(ui.ctx(), canvas_rect);
         if !self.host_dialog_open() {
             self.handle_canvas_double_click(ui);
         }

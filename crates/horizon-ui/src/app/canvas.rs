@@ -103,13 +103,13 @@ impl HorizonApp {
     }
 
     #[profiling::function]
-    pub(super) fn render_canvas(&mut self, ui: &mut egui::Ui, canvas_origin: Pos2, beside: Option<Rect>) {
+    pub(super) fn render_canvas(&mut self, ui: &mut egui::Ui, canvas_origin: Pos2, beside: Option<Rect>) -> Rect {
         // The canvas paints only in the rectangle that the Settings panel leaves,
         // whatever the panel's content asked for: the panel draws first and
         // answers its rectangle, and no painting of the canvas starts inside it.
         let rect = canvas_paint_rect(ui.available_rect_before_wrap(), canvas_origin, beside);
         if !rect.is_positive() {
-            return;
+            return Rect::NOTHING;
         }
         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
             ui.shrink_clip_rect(rect);
@@ -120,6 +120,30 @@ impl HorizonApp {
                     paint_dot_grid(ui, self.canvas_view, &mut self.canvas_grid_cache);
                 });
         });
+        rect
+    }
+
+    pub(super) fn render_awaiting_home_status(&self, ctx: &Context, rect: Rect) {
+        if !rect.is_positive() {
+            return;
+        }
+        let Some(text) = self.awaiting_home_canvas_status() else {
+            return;
+        };
+        egui::Area::new(Id::unique("awaiting_home_status"))
+            .order(Order::Background)
+            .interactable(false)
+            .fixed_pos(rect.min)
+            .show(ctx, |ui| {
+                let (area_rect, _) = ui.allocate_exact_size(rect.size(), egui::Sense::hover());
+                ui.painter().text(
+                    area_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    text,
+                    egui::FontId::proportional(13.0),
+                    theme::FG_DIM(),
+                );
+            });
     }
 }
 

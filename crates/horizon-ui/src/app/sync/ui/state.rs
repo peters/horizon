@@ -276,7 +276,33 @@ fn non_loopback_url_host(url: &str) -> Option<String> {
     }
 }
 
+#[must_use]
+pub(in crate::app::sync) fn awaiting_home_canvas_text(state: &SyncControlState, home_name: &str) -> String {
+    match state {
+        SyncControlState::HomeOffline { home_name } => format!("{home_name} is offline"),
+        SyncControlState::Unreachable { home_name } => format!("Cannot reach {home_name}"),
+        SyncControlState::RefusedPairingCode => REFUSED_PAIRING_CODE_TEXT.into(),
+        SyncControlState::RemovedDevice => REMOVED_DEVICE_TEXT.into(),
+        SyncControlState::OtherError { message } if !message.trim().is_empty() => message.clone(),
+        _ => format!("Connecting to {home_name}\u{2026}"),
+    }
+}
+
 impl HorizonApp {
+    pub(in crate::app) fn awaiting_home_canvas_status(&self) -> Option<String> {
+        let home_id = self.sync.board_mode.awaiting_home.as_deref()?;
+        let home_name = self
+            .template_config
+            .sync
+            .homes
+            .iter()
+            .find(|home| home.id == home_id)
+            .and_then(|home| clean_non_empty(Some(home.name.as_str())))
+            .unwrap_or(home_id);
+        let (state, _) = self.sync_control_state();
+        Some(awaiting_home_canvas_text(&state, home_name))
+    }
+
     pub(in crate::app::sync) fn sync_control_state(&self) -> (SyncControlState, Option<SyncBannerKind>) {
         let sc = &self.template_config.sync;
         let (local_nid, _, _) = sc.effective_identity();
@@ -298,9 +324,14 @@ impl HorizonApp {
             return (SyncControlState::Home { online_devices: 0 }, None);
         }
 
+        let awaiting_connecting = self.sync.board_mode.awaiting_home.is_some()
+            && active_failure.is_none()
+            && active_err.is_none()
+            && remote_home_online != Some(false);
+
         resolve_control_state(&SyncControlInput {
             mode: sc.mode,
-            busy: self.sync.flags[0],
+            busy: self.sync.flags[0] || awaiting_connecting,
             configured,
             online: self.sync.is_online(),
             home_service_active,
