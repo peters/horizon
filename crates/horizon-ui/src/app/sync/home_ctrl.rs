@@ -637,3 +637,45 @@ impl HorizonApp {
         }
     }
 }
+
+impl SyncController {
+    /// Whether a model switch job is currently active for `panel_id`.
+    pub(in crate::app) fn has_active_model_switch(&self, panel_id: horizon_core::PanelId) -> bool {
+        self.model_switches.iter().any(|job| job.panel_id() == panel_id)
+    }
+
+    /// Start the background local agent model catalog reader when Device Sync
+    /// home mode is not active.
+    pub(in crate::app) fn ensure_local_agent_models(&mut self) {
+        #[cfg(not(test))]
+        if self.home_service.is_none() && !self.home.is_starting() && self.local_agent_models.is_none() {
+            self.local_agent_models = Some(horizon_core::sync::AgentModelCache::start());
+        }
+        #[cfg(test)]
+        let _ = self;
+    }
+
+    /// The model catalog of one agent kind that this home publishes.
+    ///
+    /// In Device Sync home mode, reads directly from the home publisher's
+    /// lock-isolated [`horizon_core::sync::AgentModelReader`] outside
+    /// `Mutex<SyncHomeService>`, so a contended home-service lock is never
+    /// misread as an absent catalog.
+    pub(in crate::app) fn agent_model_catalog(
+        &self,
+        kind: horizon_core::sync::SyncPanelKind,
+    ) -> Option<horizon_core::sync::SyncAgentModelCatalog> {
+        #[cfg(test)]
+        if let Some(catalog) = self.test_agent_catalogs.iter().find(|c| c.kind == kind as i32) {
+            return Some(catalog.clone());
+        }
+        if self.home_service.is_some() {
+            return self.home_agent_models.as_ref().and_then(|reader| reader.catalog(kind));
+        }
+        self.pub_sub
+            .0
+            .as_ref()
+            .and_then(|publisher| publisher.agent_model_catalog(kind))
+            .or_else(|| self.local_agent_models.as_ref()?.catalog(kind))
+    }
+}
