@@ -221,6 +221,13 @@ impl AttentionState {
         &mut self.states
     }
 
+    #[cfg(test)]
+    pub(in crate::app) fn wait_until_idle(&self, timeout: Duration) -> bool {
+        self.worker
+            .as_ref()
+            .is_none_or(|worker| worker.wait_until_idle(timeout))
+    }
+
     /// The state of the agent panel whose local id is `panel`.
     pub(in crate::app) fn state(&self, panel: &str) -> Attention {
         self.states.state(panel)

@@ -274,16 +274,17 @@ impl HostIo {
                             wake: outcome.wake,
                         });
                     }
-                    // Queued before it counts as done, so an idle worker has nothing left to apply.
-                    if !job.quiet {
-                        active_jobs.fetch_sub(1, Ordering::AcqRel);
-                    }
-                    outstanding.fetch_sub(1, Ordering::AcqRel);
                     if outcome.wake
                         && let Some(ctx) = wake.get()
                     {
                         ctx.request_repaint();
                     }
+                    // Queued and woken before it counts as done, so an idle worker has
+                    // neither an unapplied outcome nor a trailing repaint hook in flight.
+                    if !job.quiet {
+                        active_jobs.fetch_sub(1, Ordering::AcqRel);
+                    }
+                    outstanding.fetch_sub(1, Ordering::AcqRel);
                 }
                 let _ = done.send(());
             })?;

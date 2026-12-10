@@ -55,7 +55,15 @@ pub(super) struct CastClaimState {
 
 impl CastClaimState {
     pub(super) fn outstanding(&self) -> bool {
-        self.claiming || !self.claimed.is_empty() || self.async_ops > 0 || self.writing > 0 || !self.refused.is_empty()
+        self.claiming || self.has_active_work()
+    }
+
+    /// Whether claimed requests, async MCP operations, answer writes, or
+    /// refused-answer retries need active frame polling. Routine empty
+    /// directory scans (`self.claiming`) wake the UI through `then_if_wake`
+    /// only when a request is actually claimed.
+    pub(super) fn has_active_work(&self) -> bool {
+        !self.claimed.is_empty() || self.async_ops > 0 || self.writing > 0 || !self.refused.is_empty()
     }
 }
 
@@ -349,6 +357,7 @@ mod tests {
         let root = tempfile::tempdir().expect("queue root");
 
         app.drain_cast_requests(&ctx, Some(root.path()));
+        assert!(!app.casting.claim.has_active_work());
         app.settle_browser_host_io();
         assert_eq!(wakes.load(Ordering::Relaxed), 0);
         assert!(!app.casting.claim.claiming);
@@ -360,5 +369,6 @@ mod tests {
         app.drain_cast_requests(&ctx, Some(root.path()));
         app.settle_browser_host_io();
         assert!(wakes.load(Ordering::Relaxed) >= 1);
+        assert!(app.casting.claim.has_active_work());
     }
 }

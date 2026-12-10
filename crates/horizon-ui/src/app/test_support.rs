@@ -1,14 +1,19 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::test_egui::DiscardTextures;
 use egui::{Context, Pos2, RawInput, Rect, ViewportId};
 use horizon_core::{
-    Config, HorizonHome, PanelKind, PanelState, RuntimeState, SessionStore, StartupDecision, WorkspaceState,
+    Config, HorizonHome, PanelId, PanelKind, PanelState, PickupList, RuntimeState, SessionStore, StartupDecision,
+    WorkspaceState,
 };
 use tempfile::TempDir;
 
 use super::HorizonApp;
+use super::attention::AttentionState;
+use super::frame_stats::FrameStats;
+use super::session_pickup::SessionPickup;
 use crate::input;
 
 /// The default configuration without the session-load tidy, so a fixture keeps
@@ -65,6 +70,121 @@ pub(in crate::app) fn wake_counter() -> (Context, Arc<AtomicUsize>) {
         wakes_cb.fetch_add(1, Ordering::Relaxed);
     });
     (ctx, wakes)
+}
+
+#[cfg(target_os = "linux")]
+fn casting_settled(app: &HorizonApp) -> bool {
+    !app.casting.pairing_loading() && !app.casting.claims_outstanding()
+}
+
+#[cfg(not(target_os = "linux"))]
+const fn casting_settled(_app: &HorizonApp) -> bool {
+    true
+}
+
+/// Suppresses unrelated startup background discovery threads and the wall-clock
+/// root-viewport stabilizer so headless idle-repaint tests measure only the
+/// steady-state UI under test.
+///
+/// Add any new startup background worker here and in
+/// [`startup_background_work_settled`] so every idle-repaint test stays
+/// isolated with one change.
+pub(in crate::app) fn isolate_startup_background_workers(app: &mut HorizonApp) {
+    isolate_startup_background_workers_keeping_attention(app);
+    app.attention = AttentionState::default();
+}
+
+/// Suppresses unrelated startup background discovery threads while keeping
+/// [`HorizonApp::attention`] active for tests that exercise attention reads.
+pub(in crate::app) fn isolate_startup_background_workers_keeping_attention(app: &mut HorizonApp) {
+    app.root_viewport_stabilizer = None;
+    app.remote_hosts_last_refresh = Some(Instant::now());
+    app.session_pickup = SessionPickup::with_list(PickupList::default());
+}
+
+fn startup_background_work_settled(app: &HorizonApp) -> bool {
+    !app.remote_browser_credentials.is_busy()
+        && !app.named_secrets.is_busy()
+        && !app.browser_create_host.io.busy()
+        && !app.session_pickup.is_pending()
+        && !app.remote_hosts_refresh_in_flight
+        && !app.attention.reads()
+        && casting_settled(app)
+}
+
+fn conversation_panels_settled(app: &HorizonApp, conversation_panels: &[PanelId]) -> bool {
+    conversation_panels.iter().all(|&id| {
+        app.board
+            .panel(id)
+            .is_some_and(|panel| panel.conversation().current().is_some() && panel.conversation_is_settled())
+    })
+}
+
+/// Pumps frames via `step_frame` until every startup background worker on `app`
+/// and every conversation panel in `conversation_panels` has settled, including
+/// trailing `ConversationWorker` and `AttentionState` repaint hooks and queued
+/// coordination I/O, then clears transient frame-stats and output-backoff timers.
+pub(in crate::app) fn settle_startup_background_work(
+    app: &mut HorizonApp,
+    conversation_panels: &[PanelId],
+    mut step_frame: impl FnMut(&mut HorizonApp),
+) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        step_frame(app);
+        if conversation_panels_settled(app, conversation_panels) && startup_background_work_settled(app) {
+            assert!(
+                app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
+                "timed out waiting for conversation worker to finish repaint hooks"
+            );
+            assert!(
+                app.attention.wait_until_idle(Duration::from_secs(5)),
+                "timed out waiting for attention worker to finish repaint hooks"
+            );
+            let drained_late_build = conversation_panels.iter().any(|&id| {
+                app.board
+                    .panel_mut(id)
+                    .is_some_and(|panel| panel.conversation_mut().poll())
+            });
+            if drained_late_build {
+                continue;
+            }
+            app.settle_browser_host_io();
+            // Run two trailing settled frames so any completion-frame
+            // `request_repaint()` (which arms egui's two-pass `outstanding`
+            // counter, e.g. Linux casting pairing load completion or a trailing
+            // worker repaint hook) is completely drained before counting begins.
+            let mut stayed_settled = true;
+            for _ in 0..2 {
+                step_frame(app);
+                if !conversation_panels_settled(app, conversation_panels) || !startup_background_work_settled(app) {
+                    stayed_settled = false;
+                    break;
+                }
+            }
+            if !stayed_settled {
+                continue;
+            }
+            assert!(
+                app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
+                "timed out waiting for conversation worker to finish repaint hooks"
+            );
+            assert!(
+                app.attention.wait_until_idle(Duration::from_secs(5)),
+                "timed out waiting for attention worker to finish repaint hooks"
+            );
+            app.settle_browser_host_io();
+            let _ = app.browser_create_host.io.take_applied_news();
+            app.last_panel_output_at = None;
+            app.frame_stats = FrameStats::default();
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for startup background work to settle"
+        );
+        std::thread::yield_now();
+    }
 }
 
 pub(super) fn run_app_frame(ctx: &Context, app: &mut HorizonApp) {
