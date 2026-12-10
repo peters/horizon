@@ -155,6 +155,21 @@ that names the design.
   monotonically with a valid document, and both the 2,000 by 200 steady-state
   and 24,000 by 200 column-resize lock holds stay below 1 ms in a release
   build.
+- **CV-19a** In the checkout, run
+  `cargo nextest run -p horizon-conversation --test paged_document` and
+  `cargo nextest run -p horizon-conversation --lib document::paged`.
+  Result: all tests pass. Synthetic Claude Code and Codex histories, each block
+  kind across a page edge, all manifest recordings, empty histories, and
+  `/clear` dividers at any distance from the tail (inside the tail, at a page
+  edge, one or more pages back, two clears, across window release and reload,
+  across `evict_before_line`, and across `replace_tail` /
+  `reset_for_history_shrink`) equal a one-shot parse with unique `BlockId`
+  values in strict line order and refuse pre-clear inserts. A turn above
+  `MAX_HISTORY_PAGE_LINES` splits cleanly and sets `truncated_turn`. The window
+  rule releases far pages on each side, keeps the keep-range and the live tail
+  page, and reloads a released page with the same blocks. One new page joins in
+  constant time without a full document copy, and arbitrary input causes no
+  panic.
 
 ### 6.3 Drawing
 
