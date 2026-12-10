@@ -12,6 +12,7 @@ use crate::theme;
 use crate::typeface::{self, Weight};
 
 use super::super::util::format_compact_count;
+use super::context::CONTEXT_DETAILS_TOOLTIP;
 use super::head::PanelHead;
 use super::tool::{HeadToolStyle, TOOL_PAD_X, paint_head_tool, paint_more_glyph};
 
@@ -122,6 +123,8 @@ pub(in crate::app) struct DetailsCollectInput<'a> {
     pub copied_active: bool,
     pub history_size: usize,
     pub scrollback_limit: usize,
+    /// The context size and prompt cache state of an agent panel, already formatted.
+    pub context: Option<&'a str>,
 }
 
 /// Single label/value pair displayed in the Details drawer.
@@ -151,7 +154,7 @@ pub(in crate::app) fn abbreviate_home_path(path: &Path, home_dir: Option<&Path>)
 /// Collects only the pairs that Horizon actually knows for a panel.
 #[must_use]
 pub(in crate::app) fn collect_panel_details(input: &DetailsCollectInput<'_>) -> Vec<DetailsPair> {
-    let mut pairs = Vec::with_capacity(6);
+    let mut pairs = Vec::with_capacity(7);
 
     let title = input.title.trim();
     if !title.is_empty() {
@@ -210,6 +213,16 @@ pub(in crate::app) fn collect_panel_details(input: &DetailsCollectInput<'_>) -> 
             monospace: true,
             copy_value: Some(session_id.to_owned()),
             tooltip: Some("Copy session id".to_owned()),
+        });
+    }
+
+    if let Some(context) = input.context {
+        pairs.push(DetailsPair {
+            label: "Context",
+            value: context.to_owned(),
+            monospace: false,
+            copy_value: None,
+            tooltip: Some(CONTEXT_DETAILS_TOOLTIP.to_owned()),
         });
     }
 
@@ -484,6 +497,48 @@ mod tests {
     }
 
     #[test]
+    fn collect_panel_details_gives_an_agent_panel_its_session_and_context() {
+        let home = Path::new("/tmp/demo-home");
+        let folder = Path::new("/tmp/demo-home/projects/demo");
+
+        let agent = collect_panel_details(&DetailsCollectInput {
+            title: "Review PR",
+            kind: PanelKind::Claude,
+            cwd: Some(folder),
+            home_dir: Some(home),
+            is_mirror: false,
+            mirror_device_name: None,
+            ssh_host: None,
+            session_id: Some("sess-abcdef-123456"),
+            copied_active: false,
+            history_size: 0,
+            scrollback_limit: 24_000,
+            context: Some("231k tokens, prompt cache ended 12 min ago"),
+        });
+        let agent_kv: Vec<(&str, &str)> = agent.iter().map(|p| (p.label, p.value.as_str())).collect();
+        assert_eq!(
+            agent_kv,
+            vec![
+                ("Panel", "Review PR"),
+                ("Kind", "Claude"),
+                ("Folder", "~/projects/demo"),
+                ("Machine", "This device"),
+                ("Session", "sess-abcdef-123456"),
+                ("Context", "231k tokens, prompt cache ended 12 min ago"),
+                ("Terminal history", "0 of 24k lines"),
+            ]
+        );
+        assert!(
+            agent[5]
+                .tooltip
+                .as_deref()
+                .is_some_and(|tip| tip.contains("prompt cache"))
+        );
+        assert!(agent[4].monospace);
+        assert_eq!(agent[4].copy_value.as_deref(), Some("sess-abcdef-123456"));
+    }
+
+    #[test]
     fn collect_panel_details_emits_only_real_pairs_per_panel_kind() {
         let home = Path::new("/tmp/demo-home");
         let folder = Path::new("/tmp/demo-home/projects/demo");
@@ -501,6 +556,7 @@ mod tests {
             copied_active: false,
             history_size: 420,
             scrollback_limit: 24_000,
+            context: None,
         });
         let shell_kv: Vec<(&str, &str)> = shell.iter().map(|p| (p.label, p.value.as_str())).collect();
         assert_eq!(
@@ -513,35 +569,6 @@ mod tests {
                 ("Terminal history", "420 of 24k lines"),
             ]
         );
-
-        // Agent panel with session id
-        let agent = collect_panel_details(&DetailsCollectInput {
-            title: "Review PR",
-            kind: PanelKind::Claude,
-            cwd: Some(folder),
-            home_dir: Some(home),
-            is_mirror: false,
-            mirror_device_name: None,
-            ssh_host: None,
-            session_id: Some("sess-abcdef-123456"),
-            copied_active: false,
-            history_size: 0,
-            scrollback_limit: 24_000,
-        });
-        let agent_kv: Vec<(&str, &str)> = agent.iter().map(|p| (p.label, p.value.as_str())).collect();
-        assert_eq!(
-            agent_kv,
-            vec![
-                ("Panel", "Review PR"),
-                ("Kind", "Claude"),
-                ("Folder", "~/projects/demo"),
-                ("Machine", "This device"),
-                ("Session", "sess-abcdef-123456"),
-                ("Terminal history", "0 of 24k lines"),
-            ]
-        );
-        assert!(agent[4].monospace);
-        assert_eq!(agent[4].copy_value.as_deref(), Some("sess-abcdef-123456"));
 
         // SSH panel without folder or session id
         let ssh = collect_panel_details(&DetailsCollectInput {
@@ -556,6 +583,7 @@ mod tests {
             copied_active: false,
             history_size: 1200,
             scrollback_limit: 24_000,
+            context: None,
         });
         let ssh_kv: Vec<(&str, &str)> = ssh.iter().map(|p| (p.label, p.value.as_str())).collect();
         assert_eq!(
@@ -581,6 +609,7 @@ mod tests {
             copied_active: false,
             history_size: 0,
             scrollback_limit: 0,
+            context: None,
         });
         let mb_kv: Vec<(&str, &str)> = mirror_browser.iter().map(|p| (p.label, p.value.as_str())).collect();
         assert_eq!(
