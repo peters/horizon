@@ -110,7 +110,8 @@ fn start_and_drive_home_daemon(
         .with_allow_panel_file_fetch(allow_files)
         .with_network_proxy_port(config.sync.network_proxy_port)
         .with_agent_models(true)
-        .with_device_mirror(device_mirror);
+        .with_device_mirror(device_mirror)
+        .with_client_software(horizon_core::sync::CLIENT_SOFTWARE_HOME);
     home_cfg.enable_conversation_sync = enable_conversation_sync;
     if let Some(ips) = options.tailnet_ips {
         home_cfg = home_cfg.with_tailnet_ips(ips);
