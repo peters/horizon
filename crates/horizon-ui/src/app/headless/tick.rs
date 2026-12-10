@@ -42,7 +42,7 @@ impl HorizonApp {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
         self.apply_browser_host_io();
-        self.apply_settings_io(ctx);
+        self.apply_settings_io();
         self.poll_headless_window_wake(ctx, check_window_wake);
 
         if self.is_shutting_down() {
@@ -123,7 +123,6 @@ impl HorizonApp {
             || host_io_news
             || host_activity
             || pickup_activity
-            || self.settings_io.is_busy()
             || self.panel_starts.has_waiting()
             || self.panel_restarts.has_in_flight()
             || self.browser_create_host.io.work_in_flight()

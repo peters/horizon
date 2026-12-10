@@ -473,7 +473,7 @@ impl HorizonApp {
         // answered; a finished job wakes this context to apply its outcome.
         self.browser_create_host.io.wake_with(ctx);
         self.apply_browser_host_io();
-        self.apply_settings_io(ctx);
+        self.apply_settings_io();
 
         if self.shutdown_progress.is_some() {
             self.render_shutdown_overlay(ui);
