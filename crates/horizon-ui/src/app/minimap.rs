@@ -418,6 +418,9 @@ fn bake_minimap_static_shapes(
                     Primitive::Callback(callback) => {
                         meshes.push((clip_rect, Shape::Callback(callback)));
                     }
+                    Primitive::Clear(rect) => {
+                        meshes.push((clip_rect, Shape::Clear(rect)));
+                    }
                 }
             }
         } else {

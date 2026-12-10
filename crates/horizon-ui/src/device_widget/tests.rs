@@ -143,7 +143,7 @@ fn click_label(ctx: &egui::Context, state: &mut DeviceUiState, device: &DevicePa
 }
 
 fn presented_size(state: &DeviceUiState) -> Option<[usize; 2]> {
-    state.texture.as_ref().map(TextureHandle::size)
+    state.texture.as_ref().map(TextureHandle::resolution)
 }
 
 #[test]
@@ -465,7 +465,7 @@ fn discarded_stale_worker_frame_represents_the_latest_desktop() {
     ));
     show_viewer(&ctx, &mut state, &device, Vec::new());
     assert_eq!(
-        state.source.as_ref().map(|source| source.pixels[0]),
+        state.source.as_ref().map(|source| source.pixels()[0]),
         Some(egui::Color32::RED)
     );
     assert_eq!(presented_size(&state), Some([8, 4]));
@@ -498,7 +498,7 @@ fn worker_frame_with_a_different_fps_is_not_treated_as_stale() {
     state.session = Some(Session::pending_frame(latest, cropped, crop));
     show_viewer(&ctx, &mut state, &device, Vec::new());
     assert_ne!(
-        state.source.as_ref().map(|source| source.pixels[0]),
+        state.source.as_ref().map(|source| source.pixels()[0]),
         Some(egui::Color32::RED),
         "matching crop must keep the local source instead of replacing it"
     );

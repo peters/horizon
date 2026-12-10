@@ -42,7 +42,7 @@ impl Scaler {
                         dimensions,
                     );
                 let size = if source_frame {
-                    crop.size
+                    crop.resolution()
                 } else {
                     [dimensions.0, dimensions.1]
                 };
@@ -53,7 +53,7 @@ impl Scaler {
                     rect: input.rect,
                     pixels_per_point: input.pixels_per_point,
                     rgba: if source_frame {
-                        crop.pixels.iter().flat_map(egui::Color32::to_array).collect()
+                        crop.pixels().iter().flat_map(egui::Color32::to_array).collect()
                     } else {
                         letterbox(&crop, dimensions)
                     },
@@ -125,7 +125,7 @@ pub(super) fn letterbox(image: &egui::ColorImage, (width, height): (usize, usize
         if previous_source_y == Some(source_y) {
             rgba.copy_within(at - width * 4..end - width * 4, at);
         } else {
-            let row = &image.pixels[source_y * image.width()..(source_y + 1) * image.width()];
+            let row = &image.pixels()[source_y * image.width()..(source_y + 1) * image.width()];
             for (pixel, source_x) in rgba[at..end].as_chunks_mut::<4>().0.iter_mut().zip(&source_x) {
                 *pixel = row[*source_x].to_array();
             }

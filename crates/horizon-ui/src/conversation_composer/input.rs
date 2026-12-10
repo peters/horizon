@@ -230,12 +230,12 @@ pub(super) fn take_pasted_images(ctx: &egui::Context) -> Vec<ImageAttachmentData
 }
 
 fn color_image_to_rgba(image: &ColorImage) -> Option<ImageAttachmentData> {
-    let width = u32::try_from(image.size[0]).ok()?;
-    let height = u32::try_from(image.size[1]).ok()?;
+    let width = u32::try_from(image.resolution()[0]).ok()?;
+    let height = u32::try_from(image.resolution()[1]).ok()?;
     if width == 0 || height == 0 {
         return None;
     }
-    let pixels: Vec<u8> = image.pixels.iter().flat_map(Color32::to_srgba_unmultiplied).collect();
+    let pixels: Vec<u8> = image.pixels().iter().flat_map(Color32::to_srgba_unmultiplied).collect();
     Some(ImageAttachmentData::Rgba { width, height, pixels })
 }
 
