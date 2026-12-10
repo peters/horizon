@@ -575,9 +575,51 @@ restarts, handles deleted folders, and renders cleanly in dark and light themes.
    Result: The clone stops, and `~/work2` does not exist after the cancel. A
    parent folder that holds another file stays.
 
+### 6.21 NWP-21 - Zoom and camera on a 20-workspace board
+
+1. Open a Local board with 20 workspaces in one horizontal row. Set the zoom to
+   100 percent and examine the canvas.
+
+   Result: The 20 workspaces appear in one row in the minimap at normal zoom.
+
+2. Click `+` in the sidebar to create a workspace.
+
+   Result: The zoom stays the same. The camera pans so the new workspace is
+   visible next to workspace 20.
+
+3. `Ctrl+double-click` empty canvas, select `Shell`, and select a folder in
+   **New workspace**. Repeat the step and click **Empty workspace**.
+
+   Result: For each path, the zoom stays the same and the new workspace is
+   visible on the canvas.
+
+4. Resize the window smaller than a panel, create a workspace with
+   **New workspace**, and resize the window back to full size.
+
+   Result: The zoom stays the same and does not zoom out to fit the small
+   window.
+
+5. Connect a **Full access** away device to a home board with 20 workspaces in
+   one row. Create a workspace with `+` in the sidebar and with
+   `Ctrl+double-click` on empty canvas.
+
+   Result: For each path, the zoom stays the same. When the home sends the new
+   workspace, the camera pans so the new workspace is visible next to workspace
+   20.
+
+6. Open a Local board with 20 workspaces at negative horizontal canvas
+   positions (for example `x = -240000` to `-211500` in steps of `1500`, with
+   `y = 1269` and one panel in each workspace). Click `+` in the sidebar.
+   Repeat this check on a paired home that has the same 20-workspace board,
+   from a **Full access** away device (`+` in the sidebar, then `Enter`).
+
+   Result: In both cases, the new workspace appears next to workspace 20 on the
+   same row (`y = 1269`), not near `x = 0`. The zoom stays the same, the camera
+   pans to the new workspace, and the minimap keeps normal proportions.
+
 ## 7. Pass criteria
 
-- Tasks `NWP-1` through `NWP-20` produce their expected results.
+- Tasks `NWP-1` through `NWP-21` produce their expected results.
 - **Select terminal directory** (`AddPanel`) keeps its previous heading and
   behavior.
 - No errors or panics appear in the Horizon log.

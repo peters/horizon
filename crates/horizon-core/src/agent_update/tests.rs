@@ -1,4 +1,4 @@
-use super::{environment_value, first_argument, process_name};
+use super::{ProcessTimes, environment_value, first_argument, process_name, process_times};
 
 #[test]
 fn the_process_name_keeps_fifteen_bytes() {
@@ -20,6 +20,20 @@ fn the_environment_value_matches_the_whole_name() {
     assert_eq!(environment_value(environ, "PATH"), Some("/bin:/usr/bin"));
     assert_eq!(environment_value(environ, "HOME"), Some("/home/a"));
     assert_eq!(environment_value(environ, "SHELL"), None);
+}
+
+#[test]
+fn the_process_times_count_from_the_last_parenthesis() {
+    let stat = "42 (a (b) c) S 1 42 42 0 -1 4194304 10 0 0 0 7 5 0 0 20 0 3 0 9001 1000 50";
+    assert_eq!(
+        process_times(stat),
+        Some(ProcessTimes {
+            cpu_ticks: 12,
+            start_time: 9001,
+        })
+    );
+    assert_eq!(process_times("42 (claude) S 1 2"), None, "too few fields");
+    assert_eq!(process_times("no parenthesis"), None);
 }
 
 #[cfg(target_os = "linux")]
@@ -167,5 +181,22 @@ mod processes {
             ..probe_for(agent.0.id(), "agent")
         };
         assert_eq!(reused.outdated_program(), None);
+        assert_eq!(reused.activity(), None, "a reused pid has no sample");
+    }
+
+    #[test]
+    fn the_activity_samples_the_agent_process() {
+        let temp = TempDir::new().expect("temp dir");
+        let bin = temp.path().join("bin");
+        let program = bin.join("agent");
+        install(&program);
+        let agent = start(&program, "agent", &bin);
+        let probe = probe_for(agent.0.id(), "agent");
+
+        let activity = probe.activity().expect("a sample of the stand-in");
+        assert_eq!(activity.pid, agent.0.id());
+        assert!(activity.start_time > 0);
+        assert!(!activity.child_work, "the stand-in runs no child");
+        assert_eq!(probe_for(agent.0.id(), "claude").activity(), None, "another name");
     }
 }

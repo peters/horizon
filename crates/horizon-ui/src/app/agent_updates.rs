@@ -12,12 +12,19 @@
 //! since Horizon started), and, in a
 //! window that draws, the focused panel. A windowless home has no local
 //! person, so its focused panel restarts too.
+//!
+//! A panel whose agent ended its turn with background work waits until that
+//! work has stopped: the turn ended [`BACKGROUND_ENDED_FOR`] ago (when the
+//! home knows that time) and the agent process has been quiet for
+//! [`BACKGROUND_QUIET_FOR`] ([`QuietWatch`]). The
+//! home logs once why a panel on an older program waits, and again when the
+//! reason changes.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use horizon_core::agent_update::{AgentUpdateProbe, OutdatedProgram};
+use horizon_core::agent_update::{AgentActivity, AgentUpdateProbe, OutdatedProgram, QuietWatch};
 use horizon_core::{Attention, Panel, PanelId};
 
 use super::HorizonApp;
@@ -26,6 +33,11 @@ use super::HorizonApp;
 const CHECK_EVERY: Duration = Duration::from_secs(60);
 /// How long an agent panel must be idle before the home restarts it.
 const IDLE_FOR: Duration = Duration::from_mins(2);
+/// How long ago an agent with background work must have ended its turn
+/// before the home may restart its panel.
+const BACKGROUND_ENDED_FOR: Duration = Duration::from_mins(30);
+/// How long the agent process of such a panel must be quiet.
+const BACKGROUND_QUIET_FOR: Duration = Duration::from_mins(10);
 
 #[derive(Default)]
 pub(crate) struct AgentUpdateRestarts {
@@ -41,6 +53,44 @@ pub(crate) struct AgentUpdateRestarts {
     /// The first check that found each panel idle, for a panel whose agent
     /// has not worked since Horizon started and so has no time of its own.
     idle_since: HashMap<PanelId, Instant>,
+    /// The samples of the agent process of each panel with background work.
+    quiet: HashMap<PanelId, QuietWatch>,
+    /// How long the agent of each panel with background work was quiet at
+    /// the last check.
+    quiet_for: HashMap<PanelId, Duration>,
+    /// Why each panel on an older program waited at the last check.
+    waits: HashMap<PanelId, UpdateWait>,
+}
+
+/// What a check found for one agent panel.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct AgentCheck {
+    pub(super) probe: AgentUpdateProbe,
+    /// The older program that the panel runs, or `None` for the current one.
+    pub(super) outdated: Option<OutdatedProgram>,
+    pub(super) activity: Option<AgentActivity>,
+}
+
+/// Why a panel on an older program does not restart now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum UpdateWait {
+    Working,
+    NeedsYou,
+    BackgroundWork,
+    IdleTooShort,
+    Focused,
+}
+
+impl UpdateWait {
+    const fn reason(self) -> &'static str {
+        match self {
+            Self::Working => "the agent works",
+            Self::NeedsYou => "the agent waits for an answer",
+            Self::BackgroundWork => "the agent still has background work",
+            Self::IdleTooShort => "the panel has not been idle for long enough",
+            Self::Focused => "the panel has the focus",
+        }
+    }
 }
 
 /// Where the home looks for updated agent programs.
@@ -77,10 +127,10 @@ impl HorizonApp {
             .board
             .panels
             .iter()
-            .filter(|panel| self.may_restart_for_update(panel))
+            .filter(|panel| self.may_check_for_update(panel))
             .filter_map(AgentUpdateProbe::of)
             .collect();
-        tracing::debug!(panels = probes.len(), "checking the agent programs of idle panels");
+        tracing::debug!(panels = probes.len(), "checking the agent programs of the agent panels");
         if probes.is_empty() {
             return;
         }
@@ -89,53 +139,141 @@ impl HorizonApp {
             move || {
                 probes
                     .into_iter()
-                    .map(|probe| {
-                        let outdated = probe.outdated_program();
-                        (probe, outdated)
+                    .map(|probe| AgentCheck {
+                        outdated: probe.outdated_program(),
+                        activity: probe.activity(),
+                        probe,
                     })
                     .collect::<Vec<_>>()
             },
-            |checked| checked.iter().any(|(_, outdated)| outdated.is_some()),
+            |checked| checked.iter().any(|check| check.outdated.is_some()),
             |app, checked| app.restart_outdated_agents(checked.unwrap_or_default()),
         );
     }
 
-    /// Applies a check: `checked` holds each probe with the older program
-    /// that its panel runs, or `None` when the panel runs the current one.
-    fn restart_outdated_agents(&mut self, checked: Vec<(AgentUpdateProbe, Option<OutdatedProgram>)>) {
+    /// Applies a check: each [`AgentCheck`] holds the older program that its
+    /// panel runs, or `None` when the panel runs the current one.
+    fn restart_outdated_agents(&mut self, checked: Vec<AgentCheck>) {
+        self.restart_outdated_agents_at(checked, Instant::now());
+    }
+
+    fn restart_outdated_agents_at(&mut self, checked: Vec<AgentCheck>, now: Instant) {
         self.agent_updates.checking = false;
-        let (found, current): (Vec<_>, Vec<_>) = checked.into_iter().partition(|(_, outdated)| outdated.is_some());
-        tracing::debug!(outdated = found.len(), "the agent program check ended");
+        tracing::debug!(
+            outdated = checked.iter().filter(|check| check.outdated.is_some()).count(),
+            "the agent program check ended"
+        );
         if self.browser_create_host.io.applying_stale() {
             return;
         }
+        self.observe_background_work(&checked, now);
         let board = &self.board;
-        let restarted_from = &mut self.agent_updates.restarted_from;
-        restarted_from.retain(|panel_id, _| board.panel(*panel_id).is_some());
-        for (probe, _) in current {
-            restarted_from.remove(&probe.panel_id);
-        }
-        for (probe, outdated) in found
-            .into_iter()
-            .filter_map(|(probe, outdated)| Some((probe, outdated?)))
-        {
-            let still_the_same = self.board.panel(probe.panel_id).is_some_and(|panel| {
-                self.may_restart_for_update(panel) && AgentUpdateProbe::of(panel) == Some(probe.clone())
-            });
-            if !still_the_same || self.agent_updates.restarted_from.get(&probe.panel_id) == Some(&outdated.executable) {
+        self.agent_updates
+            .restarted_from
+            .retain(|panel_id, _| board.panel(*panel_id).is_some());
+        self.agent_updates
+            .waits
+            .retain(|panel_id, _| board.panel(*panel_id).is_some());
+        for check in checked {
+            let panel_id = check.probe.panel_id;
+            let Some(outdated) = check.outdated else {
+                self.agent_updates.restarted_from.remove(&panel_id);
+                self.agent_updates.waits.remove(&panel_id);
+                continue;
+            };
+            let Some(panel) = self.board.panel(panel_id) else {
+                continue;
+            };
+            if !self.may_check_for_update(panel)
+                || AgentUpdateProbe::of(panel).as_ref() != Some(&check.probe)
+                || self.agent_updates.restarted_from.get(&panel_id) == Some(&outdated.executable)
+            {
+                continue;
+            }
+            if let Some(wait) = self.update_wait(panel) {
+                if self.agent_updates.waits.insert(panel_id, wait) != Some(wait) {
+                    tracing::info!(
+                        panel_id = panel_id.0,
+                        executable = %outdated.executable.display(),
+                        reason = wait.reason(),
+                        "an agent panel on an older program waits for its restart"
+                    );
+                }
                 continue;
             }
             tracing::info!(
-                panel_id = probe.panel_id.0,
+                panel_id = panel_id.0,
                 pid = outdated.pid,
                 executable = %outdated.executable.display(),
                 "restarting an idle agent panel whose program was updated"
             );
-            self.agent_updates
-                .restarted_from
-                .insert(probe.panel_id, outdated.executable);
-            self.queue_panel_restart(probe.panel_id);
+            self.agent_updates.waits.remove(&panel_id);
+            self.agent_updates.restarted_from.insert(panel_id, outdated.executable);
+            self.queue_panel_restart(panel_id);
         }
+    }
+
+    /// Keeps the samples of the agent process of each checked panel whose
+    /// agent has background work, and forgets the other panels.
+    fn observe_background_work(&mut self, checked: &[AgentCheck], now: Instant) {
+        let mut quiet = std::mem::take(&mut self.agent_updates.quiet);
+        let mut quiet_for = HashMap::new();
+        let mut kept = HashMap::new();
+        for check in checked {
+            let panel_id = check.probe.panel_id;
+            let in_background = self
+                .board
+                .panel(panel_id)
+                .is_some_and(|panel| self.panel_attention_and_since(panel).0 == Attention::Background);
+            if !in_background {
+                continue;
+            }
+            let mut watch = quiet.remove(&panel_id).unwrap_or_default();
+            if let Some(duration) = watch.observe(check.activity, now) {
+                quiet_for.insert(panel_id, duration);
+            }
+            kept.insert(panel_id, watch);
+        }
+        self.agent_updates.quiet = kept;
+        self.agent_updates.quiet_for = quiet_for;
+    }
+
+    /// Why the home may not restart `panel` for an update now, or `None` when
+    /// it may.
+    fn update_wait(&self, panel: &Panel) -> Option<UpdateWait> {
+        if self.agent_updates.focus_waits && self.board.focused == Some(panel.id) {
+            return Some(UpdateWait::Focused);
+        }
+        let (attention, since_millis) = self.panel_attention_and_since(panel);
+        match attention {
+            Attention::Working => Some(UpdateWait::Working),
+            Attention::NeedsYou => Some(UpdateWait::NeedsYou),
+            Attention::Background => {
+                (!self.background_work_stopped(panel.id, since_millis)).then_some(UpdateWait::BackgroundWork)
+            }
+            Attention::Idle | Attention::Done => {
+                (!self.idle_long_enough(panel.id, since_millis)).then_some(UpdateWait::IdleTooShort)
+            }
+        }
+    }
+
+    fn background_work_stopped(&self, panel_id: PanelId, ended_millis: i64) -> bool {
+        let quiet_long_enough = self
+            .agent_updates
+            .quiet_for
+            .get(&panel_id)
+            .is_some_and(|quiet| *quiet >= BACKGROUND_QUIET_FOR);
+        quiet_long_enough && (ended_millis <= 0 || elapsed_since(ended_millis) >= BACKGROUND_ENDED_FOR)
+    }
+
+    fn idle_long_enough(&self, panel_id: PanelId, since_millis: i64) -> bool {
+        if since_millis > 0 {
+            return elapsed_since(since_millis) >= IDLE_FOR;
+        }
+        self.agent_updates
+            .idle_since
+            .get(&panel_id)
+            .is_some_and(|first| first.elapsed() >= IDLE_FOR)
     }
 
     /// Keeps, for each agent panel that is idle now, the first check that
@@ -155,41 +293,30 @@ impl HorizonApp {
         }
     }
 
-    /// Whether the home may restart `panel` now: a local agent panel that can
-    /// resume its conversation, that no person uses, and that has been idle
-    /// for [`IDLE_FOR`]. During a planned restart of the home, no panel
-    /// restarts alone.
-    fn may_restart_for_update(&self, panel: &Panel) -> bool {
-        if !panel.kind.is_agent()
-            || !panel.kind.supports_session_binding()
-            || panel.child_exited()
-            || panel.is_starting()
-            || self.sync.is_mirror_panel(panel.id)
-            || (self.agent_updates.focus_waits && self.board.focused == Some(panel.id))
-            || self.panels_to_restart.contains(&panel.id)
-            || self.panel_restarts.is_in_flight(panel.id)
-            || self.attention.has_pending_restart(panel.id)
-            || self.restart_drain_pending()
-        {
-            return false;
-        }
-        let (attention, since_millis) = self.panel_attention_and_since(panel);
-        if !is_idle(attention) {
-            return false;
-        }
-        if since_millis > 0 {
-            let idle_ms = i64::try_from(IDLE_FOR.as_millis()).unwrap_or(i64::MAX);
-            return horizon_core::current_unix_millis().saturating_sub(since_millis) >= idle_ms;
-        }
-        self.agent_updates
-            .idle_since
-            .get(&panel.id)
-            .is_some_and(|first| first.elapsed() >= IDLE_FOR)
+    /// Whether the home checks the program of `panel`: a local agent panel
+    /// that can resume its conversation and that no restart holds now. During
+    /// a planned restart of the home, no panel restarts alone.
+    fn may_check_for_update(&self, panel: &Panel) -> bool {
+        panel.kind.is_agent()
+            && panel.kind.supports_session_binding()
+            && !panel.child_exited()
+            && !panel.is_starting()
+            && !self.sync.is_mirror_panel(panel.id)
+            && !self.panels_to_restart.contains(&panel.id)
+            && !self.panel_restarts.is_in_flight(panel.id)
+            && !self.attention.has_pending_restart(panel.id)
+            && !self.restart_drain_pending()
     }
 }
 
 const fn is_idle(attention: Attention) -> bool {
     matches!(attention, Attention::Idle | Attention::Done)
+}
+
+/// The time since `unix_millis`, zero for a time in the future.
+fn elapsed_since(unix_millis: i64) -> Duration {
+    let elapsed = horizon_core::current_unix_millis().saturating_sub(unix_millis);
+    Duration::from_millis(u64::try_from(elapsed).unwrap_or(0))
 }
 
 #[cfg(test)]

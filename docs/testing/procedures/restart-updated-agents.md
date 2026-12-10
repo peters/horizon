@@ -15,7 +15,8 @@ owner: peters
 This procedure proves that Horizon restarts an idle agent panel when the
 program of its agent was updated on disk, that the panel continues the same
 conversation, and that Horizon does not restart a panel that a person can use
-now.
+now. It also proves that a panel whose agent reports background work waits
+until that work has stopped.
 
 ## 2. Applicability
 
@@ -45,6 +46,16 @@ now.
   working line for some seconds, then shows a prompt and waits.
 - A folder `bin/` with a symbolic link `bin/claude` to `versions/1/claude`.
   Put `bin/` first in `PATH` of the Horizon process.
+- For RUA-6 and RUA-7: a third native stand-in, `versions/bg/claude`. When it
+  starts, it sends two hook events to Horizon with
+  `"$HORIZON_WORK_EXECUTABLE" --agent-work-hook` (the event on standard
+  input): `UserPromptSubmit` with a session id and a prompt id, then `Stop`
+  with the same ids and
+  `"background_tasks":[{"id":"bg-1","type":"shell","status":"running"}]`.
+  Then it waits and uses no CPU time. If the environment variable
+  `STANDIN_CHILD_AFTER` is set, it starts `sleep 3600` as a child that number
+  of seconds after its start. It sets `SIGCHLD` to `SIG_IGN`, so that a
+  stopped child does not stay as a zombie process.
 
 ## 5. Setup
 
@@ -120,7 +131,45 @@ now.
    Result: no restart while the agent works. The restart comes only when the
    agent was idle for two minutes.
 
-### 6.5 RUA-5 — Windowless home (optional)
+### 6.5 RUA-6 — Background work that has stopped
+
+1. Change `bin/claude` to `versions/bg/claude`, then restart the agent panel
+   from its menu, so that the stand-in sends its hook events.
+
+   Result: the panel row shows "Background".
+
+2. Change `bin/claude` to `versions/2/claude` with an atomic rename. Wait 2
+   minutes.
+
+   Result: the Horizon log shows
+   `an agent panel on an older program waits for its restart` with
+   `reason="the agent still has background work"` one time. No new launch.
+
+3. Wait until 31 minutes have passed since the stand-in started.
+
+   Result: the Horizon log shows
+   `restarting an idle agent panel whose program was updated`. The log of the
+   stand-in shows a launch with `version=2` and the same session id.
+
+### 6.6 RUA-7 — Background work that still runs
+
+1. Change `bin/claude` to `versions/bg/claude`. Restart the agent panel with
+   `STANDIN_CHILD_AFTER=40` in the environment of the Horizon process.
+
+   Result: 40 seconds after the start, `pgrep -P <stand-in pid>` shows the
+   `sleep` child.
+
+2. Change `bin/claude` to `versions/2/claude` with an atomic rename. Wait 35
+   minutes.
+
+   Result: no new launch. The wait line of the Horizon log shows
+   `reason="the agent still has background work"`.
+
+3. Stop the `sleep` child with `kill <pid>`. Wait 12 minutes.
+
+   Result: the panel restarts with `version=2` and the same session id.
+
+### 6.7 RUA-5 — Windowless home (optional)
 
 1. Start the candidate as `horizon home` with a private `HORIZON_HOME` and the
    same stand-in agent, then do RUA-3 again.
@@ -130,10 +179,11 @@ now.
 
 ## 7. Pass criteria
 
-- RUA-1 to RUA-4 pass. RUA-5 passes if you do it.
+- RUA-1 to RUA-4, RUA-6 and RUA-7 pass. RUA-5 passes if you do it.
 - Each restart keeps the session id of the panel.
 - Horizon restarts no panel when the setting is clear, when no update came,
-  when the agent works, or when the panel has the focus in a window.
+  when the agent works, when a child of the agent still does work, or when the
+  panel has the focus in a window.
 
 ## 8. Cleanup
 

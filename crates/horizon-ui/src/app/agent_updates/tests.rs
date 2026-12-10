@@ -1,10 +1,11 @@
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use horizon_core::agent_update::{AgentUpdateProbe, OutdatedProgram};
+use horizon_core::agent_update::{AgentActivity, AgentUpdateProbe, OutdatedProgram};
+use horizon_core::agent_work::{TurnLedger, TurnState};
 use horizon_core::{PanelId, PanelKind, PanelOptions, current_unix_millis};
 
-use super::UpdateHost;
+use super::{AgentCheck, UpdateHost, UpdateWait};
 use crate::app::HorizonApp;
 use crate::app::test_support::{end_board_programs, test_app};
 
@@ -53,18 +54,50 @@ fn working(app: &mut HorizonApp, panel_id: PanelId) {
         .observe_working(&local_id, true, false, current_unix_millis());
 }
 
-fn outdated(app: &HorizonApp, panel_id: PanelId, executable: &str) -> (AgentUpdateProbe, Option<OutdatedProgram>) {
-    let (probe, _) = current(app, panel_id);
-    let program = OutdatedProgram {
-        pid: probe.root_pid(),
-        executable: PathBuf::from(executable),
-    };
-    (probe, Some(program))
+/// Records through the hook ledger that the agent of `panel_id` ended its
+/// turn `ago` with `tasks` background tasks.
+fn ended_hooked_turn(app: &mut HorizonApp, panel_id: PanelId, ago: Duration, tasks: u32) {
+    let local_id = app.board.panel(panel_id).expect("panel").local_id.clone();
+    let ended = current_unix_millis() - i64::try_from(ago.as_millis()).expect("millis");
+    let mut ledger = TurnLedger::default();
+    ledger.session_id = "session".into();
+    ledger.prompt_id = Some("prompt".into());
+    ledger.state = TurnState::Finished;
+    ledger.updated_at_millis = ended;
+    ledger.state_changed_at_millis = ended;
+    ledger.background_tasks = tasks;
+    app.attention
+        .board_mut_for_test()
+        .observe_ledger(&local_id, &ledger, ended);
 }
 
-fn current(app: &HorizonApp, panel_id: PanelId) -> (AgentUpdateProbe, Option<OutdatedProgram>) {
+fn outdated(app: &HorizonApp, panel_id: PanelId, executable: &str) -> AgentCheck {
+    let mut check = current(app, panel_id);
+    check.outdated = Some(OutdatedProgram {
+        pid: check.probe.root_pid(),
+        executable: PathBuf::from(executable),
+    });
+    check
+}
+
+fn current(app: &HorizonApp, panel_id: PanelId) -> AgentCheck {
     let probe = AgentUpdateProbe::of(app.board.panel(panel_id).expect("panel")).expect("probe");
-    (probe, None)
+    AgentCheck {
+        probe,
+        outdated: None,
+        activity: None,
+    }
+}
+
+/// `check` with a sample of an agent process that has used `cpu_ticks`.
+fn with_activity(mut check: AgentCheck, cpu_ticks: u64, child_work: bool) -> AgentCheck {
+    check.activity = Some(AgentActivity {
+        pid: check.probe.root_pid(),
+        start_time: 1,
+        cpu_ticks,
+        child_work,
+    });
+    check
 }
 
 #[test]
@@ -125,11 +158,13 @@ fn a_panel_that_a_person_can_use_now_waits() {
     ended_turn(&mut app, panel_id, Duration::from_secs(30));
     app.restart_outdated_agents(vec![outdated(&app, panel_id, "/old/claude")]);
     assert!(app.panels_to_restart.is_empty(), "idle for too short a time");
+    assert_eq!(app.agent_updates.waits.get(&panel_id), Some(&UpdateWait::IdleTooShort));
 
     ended_turn(&mut app, panel_id, Duration::from_mins(3));
     app.board.focused = Some(panel_id);
     app.restart_outdated_agents(vec![outdated(&app, panel_id, "/old/claude")]);
     assert!(app.panels_to_restart.is_empty(), "the focused panel of a window");
+    assert_eq!(app.agent_updates.waits.get(&panel_id), Some(&UpdateWait::Focused));
     app.agent_updates.focus_waits = false;
     app.restart_outdated_agents(vec![outdated(&app, panel_id, "/old/claude-windowless")]);
     assert_eq!(
@@ -144,6 +179,7 @@ fn a_panel_that_a_person_can_use_now_waits() {
     working(&mut app, panel_id);
     app.restart_outdated_agents(vec![outdated(&app, panel_id, "/old/claude")]);
     assert!(app.panels_to_restart.is_empty(), "a working agent");
+    assert_eq!(app.agent_updates.waits.get(&panel_id), Some(&UpdateWait::Working));
 
     ended_turn(&mut app, panel_id, Duration::from_mins(3));
     app.template_config.features.restart_updated_agents = false;
@@ -205,5 +241,82 @@ fn an_agent_that_has_not_worked_since_the_start_restarts_after_two_idle_checks_a
         !app.agent_updates.idle_since.contains_key(&panel_id),
         "a working agent starts its idle time again"
     );
+    end_board_programs(&mut app);
+}
+
+#[test]
+fn background_work_waits_until_the_agent_process_has_been_quiet() {
+    let (temp, mut app) = test_app();
+    let panel_id = standin_claude(&mut app, temp.path());
+    ended_hooked_turn(&mut app, panel_id, Duration::from_mins(45), 1);
+    let start = Instant::now();
+    let minute = |n: u64| start + Duration::from_mins(n);
+    let check = |app: &HorizonApp, cpu_ticks, child_work| {
+        with_activity(outdated(app, panel_id, "/old/claude"), cpu_ticks, child_work)
+    };
+
+    app.restart_outdated_agents_at(vec![check(&app, 100, false)], minute(0));
+    assert!(app.panels_to_restart.is_empty(), "one sample is not enough");
+    assert_eq!(
+        app.agent_updates.waits.get(&panel_id),
+        Some(&UpdateWait::BackgroundWork)
+    );
+    app.restart_outdated_agents_at(vec![check(&app, 110, false)], minute(5));
+    assert!(app.panels_to_restart.is_empty(), "quiet for five minutes");
+
+    app.restart_outdated_agents_at(vec![check(&app, 110, true)], minute(11));
+    assert!(
+        app.panels_to_restart.is_empty(),
+        "a background shell under the agent ends the quiet time"
+    );
+    app.restart_outdated_agents_at(vec![check(&app, 115, false)], minute(12));
+    app.restart_outdated_agents_at(vec![check(&app, 900, false)], minute(18));
+    assert!(app.panels_to_restart.is_empty(), "a sub-agent that works");
+
+    app.restart_outdated_agents_at(vec![check(&app, 905, false)], minute(19));
+    app.restart_outdated_agents_at(vec![check(&app, 920, false)], minute(27));
+    assert!(app.panels_to_restart.is_empty(), "quiet for nine minutes");
+    app.restart_outdated_agents_at(vec![check(&app, 922, false)], minute(28));
+    assert_eq!(
+        app.panels_to_restart,
+        vec![panel_id],
+        "quiet for ten minutes after the turn ended long ago"
+    );
+    assert!(!app.agent_updates.waits.contains_key(&panel_id));
+    app.panels_to_restart.clear();
+    end_board_programs(&mut app);
+}
+
+#[test]
+fn background_work_of_a_recent_turn_waits_even_when_quiet() {
+    let (temp, mut app) = test_app();
+    let panel_id = standin_claude(&mut app, temp.path());
+    ended_hooked_turn(&mut app, panel_id, Duration::from_mins(15), 1);
+    let start = Instant::now();
+    let check = |app: &HorizonApp| with_activity(outdated(app, panel_id, "/old/claude"), 7, false);
+
+    app.restart_outdated_agents_at(vec![check(&app)], start);
+    app.restart_outdated_agents_at(vec![check(&app)], start + Duration::from_mins(12));
+    assert!(
+        app.panels_to_restart.is_empty(),
+        "the turn ended less than thirty minutes ago"
+    );
+    assert_eq!(
+        app.agent_updates.waits.get(&panel_id),
+        Some(&UpdateWait::BackgroundWork)
+    );
+
+    ended_hooked_turn(&mut app, panel_id, Duration::from_mins(3), 0);
+    app.restart_outdated_agents_at(vec![check(&app)], start + Duration::from_mins(13));
+    assert!(
+        app.agent_updates.quiet.is_empty(),
+        "a panel without background work keeps no samples"
+    );
+    assert_eq!(
+        app.panels_to_restart,
+        vec![panel_id],
+        "an idle panel restarts as before"
+    );
+    app.panels_to_restart.clear();
     end_board_programs(&mut app);
 }
