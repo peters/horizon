@@ -161,7 +161,9 @@ exports the first change after a quiet period of at least `poll_interval` immedi
 while batching further output within `poll_interval` under the existing upper rate bound. On the away device,
 `update_panel` applies each received terminal delta to attached mirror handles before it writes the SQLite cache.
 
-When the epoch, dimensions, and order match, `SyncMirrorHandle::apply_mirror_state` appends only the new scrollback lines to the mirror grid instead of a full replay. Any epoch reset, resize, page prepend, jump above 2,048 lines, or top slack above 512 lines runs a full rebuild. Limit: the top of the mirror history can keep up to 512 lines that the home dropped, while the screen always matches the home.
+When the epoch, dimensions, and order match, `SyncMirrorHandle` appends only the new scrollback lines to the mirror grid instead of a full replay. Under `SharedSub`, `update_panel` builds a small `MirrorUpdate` and calls `apply_mirror_update` on each attached handle without a full state clone. Any stamp mismatch, epoch reset, resize, page prepend, jump above 2,048 lines, or top slack above 512 lines falls back to a full rebuild. Limit: the top of the mirror history can keep up to 512 lines that the home dropped, while the screen always matches the home.
+
+`SyncSubscriberCache::persist_panel_write` commits each changed delta in one immediate transaction with primary-key range deletes and skips unchanged repeats. When an input is queued, `read_inbound` exits its 16-frame loop after the current frame, so the input waits for at most one frame. Inbound catch-up keeps arrival order and advances by at least one frame per outbound flush cycle.
 
 To notice a silent dead link while the person types (`SYNC-113`), `horizon-sync-sub` runs a per-session
 `DeadLinkProbe` (`crates/horizon-core/src/sync/subscriber/dead_link.rs`) on its local monotonic clock.

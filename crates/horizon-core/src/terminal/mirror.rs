@@ -986,7 +986,7 @@ mod tests {
 
         // Normal incremental append via apply_mirror_update.
         let before = MirrorStateStamp::from_state(&state);
-        let _ = state.apply_line_log_batch(&make_batch(1, 0, 20, vec!["app-20".into(), "app-21".into()]));
+        let _ = state.apply_line_log_batch(&make_batch(1, 0, 20, vec!["append-20".into(), "append-21".into()]));
         let after = MirrorStateStamp::from_state(&state);
         let upd = MirrorUpdate::from_transition(before, after, &state, true);
         assert_eq!(handle.apply_mirror_update(&upd), MirrorUpdateOutcome::Applied);
@@ -1011,7 +1011,7 @@ mod tests {
 
         // Omitting screen when has_handles = false must conservatively return NeedsFull if passed to a handle.
         let before = MirrorStateStamp::from_state(&state);
-        let _ = state.apply_line_log_batch(&make_batch(1, 0, 22, vec!["app-22".into()]));
+        let _ = state.apply_line_log_batch(&make_batch(1, 0, 22, vec!["append-22".into()]));
         let after = MirrorStateStamp::from_state(&state);
         let no_screen_upd = MirrorUpdate::from_transition(before, after, &state, false);
         assert!(no_screen_upd.screen.is_none());
@@ -1036,7 +1036,7 @@ mod tests {
         assert!(late_handle.apply_mirror_state(&state));
         assert_matches_full_rebuild(&late_term, &late_handle, &state, 600, "late handle healed");
         let before = MirrorStateStamp::from_state(&state);
-        let _ = state.apply_line_log_batch(&make_batch(1, 0, 23, vec!["app-23".into()]));
+        let _ = state.apply_line_log_batch(&make_batch(1, 0, 23, vec!["append-23".into()]));
         let after = MirrorStateStamp::from_state(&state);
         let next_upd = MirrorUpdate::from_transition(before, after, &state, true);
         assert_eq!(handle.apply_mirror_update(&next_upd), MirrorUpdateOutcome::Applied);

@@ -96,7 +96,12 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   the inbound frame stream or bypass outbox capacity, role checks, or frame size
   bounds. `update_panel` applies received terminal deltas to attached in-memory
   `SyncMirrorHandle`s before it writes `SyncSubscriberCache` so cache disk I/O
-  does not delay typing echo.
+  does not delay typing echo. When `enqueue_mem` or `enqueue_mem_raw_chunks`
+  stages an outbound input, it sets an atomic `input_pending` flag, and
+  `read_inbound` exits its 16-frame loop after the current frame. Inbound frames
+  stay in strict arrival order, and each outbound flush cycle still advances
+  inbound work by at least one frame so continuous input never starves
+  catch-up.
 - **Dead-link probing reads only local monotonic timers and hub RTT samples, and bounds probe rate (`SYNC-113`).**
   `DeadLinkProbe` (`crates/horizon-core/src/sync/subscriber/dead_link.rs`) reads
   only local monotonic send times of unacknowledged outbound `ClientInput`
@@ -459,10 +464,17 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   non-ASCII G0 charsets, cursor-key mode, and autowrap) and
   feeds sanitized text, SGR attributes and OSC 8 links into `ansi::Processor`.
   When the epoch and dimensions match and `base` and `tail` do not decrease,
-  `SyncMirrorHandle::apply_mirror_state` can append only the new lines. This
-  path runs only for at most `2_048` retained new lines while `front_debt` plus
-  the floor advance stays within `512`. Any other change runs a full rebuild
-  with `ESC[3J` and resets `front_debt` to `0`. Limit: the top of the mirror
+  `update_panel` builds a small `MirrorUpdate` under `SharedSub` and calls
+  `SyncMirrorHandle::apply_mirror_update` without a full state clone. This
+  append path runs only when the handle stamp matches `before`, for at most
+  `2_048` retained new lines while `front_debt` plus the floor advance stays
+  within `512`. Any stamp mismatch or other change returns `NeedsFull`, clones
+  the state once, runs a full rebuild with `ESC[3J`, and resets `front_debt` to
+  `0`. Panels without attached handles perform zero full clones.
+  `SyncSubscriberCache::persist_panel_write` commits each changed delta in one
+  immediate transaction with primary-key range deletes, checks the SQLite panel
+  header before incremental writes, skips unchanged repeats, and falls back to a
+  full rewrite on header mismatch or drift. Limit: the top of the mirror
   history can hold up to `512` stale lines that the home dropped; the screen is
   never affected. `SyncSubscriber::panel_mirror_floor` reads `(epoch, base_line_no)`
   in O(1) without a scrollback clone.
