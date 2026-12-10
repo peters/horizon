@@ -227,6 +227,7 @@ mod tests {
             role: DeviceRole::Full as i32,
             capabilities: vec![CAPABILITY_PANEL_FILE_FETCH_V1.into()],
             known_store_id: String::new(),
+            ..Default::default()
         };
         assert_eq!(
             roundtrip(EnvelopePayload::Hello(hello.clone())).expect("hello"),

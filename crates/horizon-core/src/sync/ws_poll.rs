@@ -9,7 +9,28 @@ use std::net::TcpStream;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use socket2::{SockRef, TcpKeepalive};
 use tungstenite::WebSocket;
+use tungstenite::protocol::WebSocketConfig;
+
+/// Apply standard sync TCP nodelay, handshake timeouts, and keepalive settings.
+pub(super) fn configure_sync_tcp(stream: &TcpStream, timeout: Duration) {
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+    let ka = TcpKeepalive::new()
+        .with_time(Duration::from_secs(15))
+        .with_interval(Duration::from_secs(5));
+    let _ = SockRef::from(stream).set_tcp_keepalive(&ka);
+}
+
+/// Bounded WebSocket frame configuration shared by sync publisher and subscriber sockets.
+pub(super) fn ws_client_config(max_frame_bytes: usize) -> WebSocketConfig {
+    let cap = max_frame_bytes.saturating_add(4_096);
+    let mut cfg = WebSocketConfig::default();
+    (cfg.max_message_size, cfg.max_frame_size) = (Some(cap), Some(cap));
+    cfg
+}
 
 const SOCK_TOKEN: mio::Token = mio::Token(0);
 const WAKE_TOKEN: mio::Token = mio::Token(1);

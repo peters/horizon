@@ -1,5 +1,8 @@
+mod client_info;
 mod input_status;
 mod ram_only;
+
+pub(crate) use self::client_info::SessionClientInfo;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::ErrorKind;
@@ -9,13 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{
-    CAPABILITY_BOARD_ACTIONS_V1, CAPABILITY_BROWSER_ENGINE_V1, CAPABILITY_BROWSER_FRAMES_V1,
-    CAPABILITY_BROWSER_HOST_REF_V1, CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_CONVERSATION_EPOCH_V1,
-    CAPABILITY_CONVERSATION_PICTURES_V1, CAPABILITY_CONVERSATION_V1, CAPABILITY_DEVICE_FRAMES_V1,
-    CAPABILITY_DEVICE_SELF_REVOKE_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_FOLDER_LIST_V1,
-    CAPABILITY_INPUT_STATUS_RECONCILE_V1, CAPABILITY_NETWORK_SHARE_V1, CAPABILITY_NODE_PUBLISH_GRANT_V1,
-    CAPABILITY_PANEL_FILE_DISCARD_V1, CAPABILITY_PANEL_FILE_FETCH_V1, CAPABILITY_PANEL_FILE_TRANSFER_V1,
-    CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1, CAPABILITY_PANEL_RESTART_V1, CAPABILITY_REPO_CLONE_V1, DeviceRole,
+    CAPABILITY_BROWSER_VIDEO_V1, CAPABILITY_DEVICE_VIDEO_V1, CAPABILITY_INPUT_STATUS_RECONCILE_V1, DeviceRole,
     EnvelopePayload, Hello, InputAck, MAX_BATCH_LINES, PROTOCOL_VERSION, PRUNED_INPUT_STATUS_DETAIL, PanelFileChunk,
     PanelSyncCursor, PanelSyncRequest, Ping, Pong, ProtocolError, ScreenSnapshot, SyncEnvelope, Welcome,
     decode_and_sanitize_envelope, decode_hello_frame, encode_envelope,
@@ -85,6 +82,7 @@ pub(crate) struct SessionSlot {
     pub(crate) has_node_grant: bool,
     pub(crate) node_id: Option<String>,
     pub(crate) capabilities: HashSet<String>,
+    pub(crate) client: SessionClientInfo,
     pub(crate) disconnect: Arc<AtomicBool>,
     pub(crate) visible_panels: HashSet<(String, String)>,
     pub(crate) cursors: HashMap<(String, String), PanelSyncCursor>,
@@ -108,6 +106,7 @@ impl SessionSlot {
         display_name: String,
         node_id: Option<String>,
         capabilities: HashSet<String>,
+        client: SessionClientInfo,
         disconnect: Arc<AtomicBool>,
         waker: Arc<mio::Waker>,
     ) -> Self {
@@ -119,6 +118,7 @@ impl SessionSlot {
             has_node_grant: !auth.info.node_id.is_empty(),
             node_id,
             capabilities,
+            client,
             disconnect,
             visible_panels: HashSet::new(),
             cursors: HashMap::new(),
@@ -295,58 +295,6 @@ fn read_verified_hello(ws: &mut WebSocket<TcpStream>, dev: &DeviceInfo) -> Optio
     Some(hello)
 }
 
-fn negotiate_capabilities(
-    dev: &DeviceInfo,
-    hello: &Hello,
-    store_id: &str,
-    node_opt: Option<&str>,
-    #[cfg(any(test, feature = "test-support"))] welcome_override: Option<&[String]>,
-) -> (Vec<String>, HashSet<String>) {
-    let mut caps = vec![
-        "line_log_v2".into(),
-        "paged_scrollback_v2".into(),
-        CAPABILITY_BOARD_ACTIONS_V1.into(),
-        CAPABILITY_BROWSER_ENGINE_V1.into(),
-        CAPABILITY_BROWSER_FRAMES_V1.into(),
-        CAPABILITY_BROWSER_HOST_REF_V1.into(),
-        CAPABILITY_BROWSER_VIDEO_V1.into(),
-        CAPABILITY_CONVERSATION_V1.into(),
-        CAPABILITY_CONVERSATION_EPOCH_V1.into(),
-        CAPABILITY_CONVERSATION_PICTURES_V1.into(),
-        CAPABILITY_DEVICE_FRAMES_V1.into(),
-        CAPABILITY_DEVICE_SELF_REVOKE_V1.into(),
-        CAPABILITY_DEVICE_VIDEO_V1.into(),
-        CAPABILITY_FOLDER_LIST_V1.into(),
-        CAPABILITY_NETWORK_SHARE_V1.into(),
-        CAPABILITY_PANEL_FILE_FETCH_V1.into(),
-        CAPABILITY_PANEL_RESTART_V1.into(),
-        CAPABILITY_REPO_CLONE_V1.into(),
-    ];
-    if dev.role == DeviceRole::Full && !dev.node_id.is_empty() {
-        caps.push(CAPABILITY_NODE_PUBLISH_GRANT_V1.into());
-    }
-    let mut peer_caps: HashSet<String> = hello.capabilities.iter().cloned().collect();
-    if node_opt.is_some() || hello.known_store_id != store_id {
-        peer_caps.remove(CAPABILITY_INPUT_STATUS_RECONCILE_V1);
-    } else if peer_caps.contains(CAPABILITY_INPUT_STATUS_RECONCILE_V1) {
-        caps.push(CAPABILITY_INPUT_STATUS_RECONCILE_V1.into());
-    }
-    if peer_caps.contains(CAPABILITY_PANEL_FILE_TRANSFER_V1) {
-        caps.push(CAPABILITY_PANEL_FILE_TRANSFER_V1.into());
-        if peer_caps.contains(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1) {
-            caps.push(CAPABILITY_PANEL_FILE_UPLOAD_WINDOW_V1.into());
-        }
-    }
-    if peer_caps.contains(CAPABILITY_PANEL_FILE_DISCARD_V1) {
-        caps.push(CAPABILITY_PANEL_FILE_DISCARD_V1.into());
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    if let Some(override_caps) = welcome_override {
-        caps = override_caps.to_vec();
-    }
-    (caps, peer_caps)
-}
-
 fn register_session(
     shared: &Arc<SharedHub>,
     auth: &AuthenticatedDevice,
@@ -391,7 +339,7 @@ fn register_session(
     };
     let acked_seq = st.store.acked_input_seq(&dev.device_id).unwrap_or(0);
     let _ = st.store.touch_device_seen(&dev.device_id, now_ms);
-    let (caps, peer_caps) = negotiate_capabilities(
+    let (caps, peer_caps) = client_info::negotiate_capabilities(
         dev,
         hello,
         st.store.store_id(),
@@ -400,11 +348,22 @@ fn register_session(
         st.config.welcome_capabilities_override.as_deref(),
     );
     let display_name = if dev.display_name.is_empty() {
-        hello.display_name.clone()
+        &hello.display_name
     } else {
-        dev.display_name.clone()
-    };
-    let mut slot = SessionSlot::new(auth, display_name, node_opt.clone(), peer_caps, disconnect, waker);
+        &dev.display_name
+    }
+    .clone();
+    let client = SessionClientInfo::from_hello(hello);
+    let mut slot = SessionSlot::new(
+        auth,
+        display_name,
+        node_opt.clone(),
+        peer_caps,
+        client,
+        disconnect,
+        waker,
+    );
+    client_info::log_connected(&slot);
     slot.push_control(EnvelopePayload::Welcome(Welcome {
         protocol_version: PROTOCOL_VERSION,
         store_id: st.store.store_id().into(),
@@ -985,13 +944,11 @@ pub(crate) fn send_envelope(ws: &mut WebSocket<TcpStream>, payload: EnvelopePayl
 
 pub(crate) fn send_fatal_error(ws: &mut WebSocket<TcpStream>, code: &str, msg: &str) {
     let _ = ws.get_ref().set_nonblocking(false);
-    let _ = send_envelope(
-        ws,
-        EnvelopePayload::Error(ProtocolError {
-            code: code.into(),
-            message: msg.into(),
-            fatal: true,
-        }),
-    );
+    let err = ProtocolError {
+        code: code.into(),
+        message: msg.into(),
+        fatal: true,
+    };
+    let _ = send_envelope(ws, EnvelopePayload::Error(err));
     let _ = ws.close(None);
 }

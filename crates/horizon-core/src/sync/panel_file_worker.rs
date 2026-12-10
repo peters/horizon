@@ -12,7 +12,9 @@ use std::time::{Duration, Instant};
 
 use horizon_sync_protocol::{PanelFileChunk, PanelFileOutcome, PanelFileRequest, panel_file_terminal_chunk};
 
-use super::panel_file::{OpenPanelFile, PanelFilePolicy, log_and_refuse, open_validated_panel_file};
+use super::panel_file::{
+    OpenPanelFile, PanelFileClientMeta, PanelFilePolicy, log_and_refuse, open_validated_panel_file, path_scope_label,
+};
 use crate::terminal::{SyncTerminalHandle, SyncWakeFn};
 
 /// Maximum concurrent panel-file verification/open worker threads on a home node.
@@ -29,6 +31,8 @@ struct PendingOpen {
     node_id: String,
     panel_id: String,
     request_id: u64,
+    scoped: bool,
+    client: PanelFileClientMeta,
     deadline: Instant,
     rx: Receiver<ReadyPanelFileOpen>,
 }
@@ -77,12 +81,14 @@ impl PendingPanelFileOpens {
         req: PanelFileRequest,
         terminal: SyncTerminalHandle,
         cwd: Option<PathBuf>,
+        client: PanelFileClientMeta,
         wake: SyncWakeFn,
     ) -> Option<PanelFileChunk> {
+        let scoped = cwd.is_some();
         if self.in_flight.len() >= MAX_INFLIGHT_PANEL_FILE_OPENS
             || self.active_workers.load(Ordering::Acquire) >= MAX_INFLIGHT_PANEL_FILE_OPENS
         {
-            return Some(log_and_refuse(&req, "too_many_transfers"));
+            return Some(log_and_refuse(&req, scoped, &client, "too_many_transfers"));
         }
 
         let (tx, rx) = mpsc::sync_channel(1);
@@ -90,6 +96,7 @@ impl PendingPanelFileOpens {
         let node_id = req.node_id.clone();
         let panel_id = req.panel_id.clone();
         let request_id = req.request_id;
+        let worker_client = client.clone();
         self.active_workers.fetch_add(1, Ordering::AcqRel);
         let guard_counter = Arc::clone(&self.active_workers);
         let spawned = std::thread::Builder::new()
@@ -97,24 +104,35 @@ impl PendingPanelFileOpens {
             .spawn(move || {
                 let _guard = ActiveWorkerGuard(guard_counter);
                 let panel_has_path = terminal.contains_output_text(&req.path);
-                let outcome = match open_validated_panel_file(&policy, &req, panel_has_path, cwd.as_deref()) {
-                    Ok((chunk, open)) => ReadyPanelFileOpen {
-                        request_id: req.request_id,
-                        chunk,
-                        open,
-                    },
-                    Err(reason) => ReadyPanelFileOpen {
-                        request_id: req.request_id,
-                        chunk: log_and_refuse(&req, reason),
-                        open: None,
-                    },
-                };
+                let outcome =
+                    match open_validated_panel_file(&policy, &req, panel_has_path, cwd.as_deref(), &worker_client) {
+                        Ok((chunk, open)) => ReadyPanelFileOpen {
+                            request_id: req.request_id,
+                            chunk,
+                            open,
+                        },
+                        Err(reason) => ReadyPanelFileOpen {
+                            request_id: req.request_id,
+                            chunk: log_and_refuse(&req, scoped, &worker_client, reason),
+                            open: None,
+                        },
+                    };
                 let _ = tx.send(outcome);
                 wake();
             });
 
         if spawned.is_err() {
             self.active_workers.fetch_sub(1, Ordering::AcqRel);
+            tracing::info!(
+                node_id = %node_id,
+                panel_id = %panel_id,
+                request_id,
+                path_scope = path_scope_label(scoped),
+                client_software = %client.software,
+                client_version = %client.version,
+                reason = "worker_spawn_failed",
+                "refused panel file fetch"
+            );
             return Some(panel_file_terminal_chunk(
                 node_id,
                 panel_id,
@@ -128,6 +146,8 @@ impl PendingPanelFileOpens {
             node_id,
             panel_id,
             request_id,
+            scoped,
+            client,
             deadline,
             rx,
         });
@@ -142,6 +162,16 @@ impl PendingPanelFileOpens {
                 Ok(done) => Some(done),
                 Err(TryRecvError::Disconnected) => {
                     let item = &self.in_flight[idx];
+                    tracing::info!(
+                        node_id = %item.node_id,
+                        panel_id = %item.panel_id,
+                        request_id = item.request_id,
+                        path_scope = path_scope_label(item.scoped),
+                        client_software = %item.client.software,
+                        client_version = %item.client.version,
+                        reason = "worker_disconnected",
+                        "refused panel file fetch"
+                    );
                     Some(ReadyPanelFileOpen {
                         request_id: item.request_id,
                         chunk: panel_file_terminal_chunk(
@@ -156,6 +186,16 @@ impl PendingPanelFileOpens {
                 }
                 Err(TryRecvError::Empty) if now >= self.in_flight[idx].deadline => {
                     let item = &self.in_flight[idx];
+                    tracing::info!(
+                        node_id = %item.node_id,
+                        panel_id = %item.panel_id,
+                        request_id = item.request_id,
+                        path_scope = path_scope_label(item.scoped),
+                        client_software = %item.client.software,
+                        client_version = %item.client.version,
+                        reason = "open_timed_out",
+                        "refused panel file fetch"
+                    );
                     Some(ReadyPanelFileOpen {
                         request_id: item.request_id,
                         chunk: panel_file_terminal_chunk(
@@ -229,7 +269,17 @@ mod tests {
         locked_rx
             .recv_timeout(Duration::from_secs(5))
             .expect("holder acquired lock");
-        let immediate = svc.submit_open(req, true, false, Some(handle), None, wake);
+        let immediate = svc.submit_open(
+            req,
+            crate::sync::panel_file::PanelFileOpenContext {
+                allow_enabled: true,
+                scoped: false,
+                terminal: Some(handle),
+                cwd: None,
+                client: PanelFileClientMeta::unknown(),
+            },
+            wake,
+        );
         let _ = done_tx.send(());
         holder.join().expect("join holder");
         assert!(immediate.is_none(), "open must run off-thread without blocking");

@@ -13,8 +13,8 @@ use super::panel_upload::{
 };
 use crate::terminal::{SyncTerminalHandle, SyncWakeFn};
 use horizon_sync_protocol::{
-    MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, PanelFileChunk, PanelFileChunkAck, PanelFileDiscard,
-    PanelFileDiscardReply, PanelFileOutcome, PanelFileRequest, PanelFileUploadReply,
+    CLIENT_INFO_UNKNOWN, MAX_PANEL_FILE_BYTES, MAX_PANEL_FILE_CHUNK_BYTES, PanelFileChunk, PanelFileChunkAck,
+    PanelFileDiscard, PanelFileDiscardReply, PanelFileOutcome, PanelFileRequest, PanelFileUploadReply,
     detect_allowed_panel_file_media_type, panel_file_terminal_chunk, validate_panel_file_path,
 };
 use rustix::fs::{Mode, OFlags, openat};
@@ -82,12 +82,45 @@ impl PanelFilePolicy {
     }
 }
 
+/// Sanitized self-declared client metadata carried for diagnostic logs only.
+///
+/// Never takes part in path validation, root selection, or refusal decisions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PanelFileClientMeta {
+    pub(crate) software: String,
+    pub(crate) version: String,
+}
+
+impl PanelFileClientMeta {
+    #[must_use]
+    pub(crate) fn unknown() -> Self {
+        Self {
+            software: CLIENT_INFO_UNKNOWN.to_string(),
+            version: CLIENT_INFO_UNKNOWN.to_string(),
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn from_pair(pair: Option<(String, String)>) -> Self {
+        pair.map_or_else(Self::unknown, |(software, version)| Self { software, version })
+    }
+}
+
+/// Diagnostic label for which request path the client sent: `PanelFilePreview` (`cwd = Some`,
+/// `"working_folder"`) or `PanelFileRequest` (`cwd = None`, `"home_wide"`). Both paths share
+/// `resolve_panel_file_location`.
+pub(super) const fn path_scope_label(scoped: bool) -> &'static str {
+    if scoped { "working_folder" } else { "home_wide" }
+}
+
 /// Open, validated file handle streaming chunks on demand for one active transfer.
 pub(crate) struct OpenPanelFile {
     file: File,
     node_id: String,
     panel_id: String,
     request_id: u64,
+    scoped: bool,
+    client: PanelFileClientMeta,
     media_type: &'static str,
     total_size: u64,
     bytes_sent: u64,
@@ -113,6 +146,9 @@ impl OpenPanelFile {
                 node_id = %self.node_id,
                 panel_id = %self.panel_id,
                 request_id = self.request_id,
+                path_scope = path_scope_label(self.scoped),
+                client_software = %self.client.software,
+                client_version = %self.client.version,
                 reason = "read_failed",
                 "refused panel file fetch"
             );
@@ -136,6 +172,15 @@ impl OpenPanelFile {
             detail: String::new(),
         })
     }
+}
+
+/// Inputs gathered on the publisher thread for one panel file fetch or preview open.
+pub(crate) struct PanelFileOpenContext {
+    pub(crate) allow_enabled: bool,
+    pub(crate) scoped: bool,
+    pub(crate) terminal: Option<SyncTerminalHandle>,
+    pub(crate) cwd: Option<PathBuf>,
+    pub(crate) client: PanelFileClientMeta,
 }
 
 /// Home-node manager for bounded, back-pressured panel file transfers.
@@ -188,31 +233,35 @@ impl PanelFileNodeService {
     pub(crate) fn submit_open(
         &mut self,
         req: PanelFileRequest,
-        allow_enabled: bool,
-        scoped: bool,
-        terminal: Option<SyncTerminalHandle>,
-        cwd: Option<PathBuf>,
+        ctx: PanelFileOpenContext,
         wake: SyncWakeFn,
     ) -> Option<PanelFileChunk> {
+        let PanelFileOpenContext {
+            allow_enabled,
+            scoped,
+            terminal,
+            cwd,
+            client,
+        } = ctx;
         self.sweep_expired(Instant::now());
         if !allow_enabled {
-            return Some(log_and_disabled(&req));
+            return Some(log_and_disabled(&req, scoped, &client));
         }
         if self.active.len() + self.pending_opens.len() >= MAX_NODE_ACTIVE_FILE_TRANSFERS {
-            return Some(log_and_refuse(&req, "too_many_transfers"));
+            return Some(log_and_refuse(&req, scoped, &client, "too_many_transfers"));
         }
         if self.active.contains_key(&req.request_id) || self.pending_opens.contains_request_id(req.request_id) {
-            return Some(log_and_refuse(&req, "duplicate_request_id"));
+            return Some(log_and_refuse(&req, scoped, &client, "duplicate_request_id"));
         }
         let Some(terminal) = terminal else {
-            return Some(log_and_refuse(&req, "path_not_in_panel_output"));
+            return Some(log_and_refuse(&req, scoped, &client, "path_not_in_panel_output"));
         };
         if scoped && cwd.is_none() {
-            return Some(log_and_refuse(&req, "path_not_in_panel_output"));
+            return Some(log_and_refuse(&req, scoped, &client, "path_not_in_panel_output"));
         }
         let scoped_cwd = scoped.then_some(cwd).flatten();
         self.pending_opens
-            .submit(self.policy.clone(), req, terminal, scoped_cwd, wake)
+            .submit(self.policy.clone(), req, terminal, scoped_cwd, client, wake)
     }
 
     /// Drain completed or timed-out off-thread panel-file open results and register any
@@ -297,24 +346,37 @@ impl PanelFileNodeService {
         panel_has_path: bool,
         cwd: Option<&Path>,
     ) -> PanelFileChunk {
+        self.request_with_client(req, allow_enabled, panel_has_path, cwd, &PanelFileClientMeta::unknown())
+    }
+
+    #[cfg(test)]
+    pub(super) fn request_with_client(
+        &mut self,
+        req: &PanelFileRequest,
+        allow_enabled: bool,
+        panel_has_path: bool,
+        cwd: Option<&Path>,
+        client: &PanelFileClientMeta,
+    ) -> PanelFileChunk {
+        let scoped = cwd.is_some();
         self.sweep_expired(Instant::now());
         if !allow_enabled {
-            return log_and_disabled(req);
+            return log_and_disabled(req, scoped, client);
         }
         if self.active.len() >= MAX_NODE_ACTIVE_FILE_TRANSFERS {
-            return log_and_refuse(req, "too_many_transfers");
+            return log_and_refuse(req, scoped, client, "too_many_transfers");
         }
         if self.active.contains_key(&req.request_id) {
-            return log_and_refuse(req, "duplicate_request_id");
+            return log_and_refuse(req, scoped, client, "duplicate_request_id");
         }
-        match open_validated_panel_file(&self.policy, req, panel_has_path, cwd) {
+        match open_validated_panel_file(&self.policy, req, panel_has_path, cwd, client) {
             Ok((first_chunk, maybe_open)) => {
                 if let Some(open) = maybe_open {
                     self.active.insert(req.request_id, open);
                 }
                 first_chunk
             }
-            Err(reason) => log_and_refuse(req, reason),
+            Err(reason) => log_and_refuse(req, scoped, client, reason),
         }
     }
 
@@ -338,6 +400,7 @@ pub(super) fn open_validated_panel_file(
     req: &PanelFileRequest,
     panel_has_path: bool,
     cwd: Option<&Path>,
+    client: &PanelFileClientMeta,
 ) -> Result<(PanelFileChunk, Option<OpenPanelFile>), &'static str> {
     if !panel_has_path {
         return Err("path_not_in_panel_output");
@@ -398,6 +461,8 @@ pub(super) fn open_validated_panel_file(
         node_id: req.node_id.clone(),
         panel_id: req.panel_id.clone(),
         request_id: req.request_id,
+        scoped: cwd.is_some(),
+        client: client.clone(),
         media_type,
         total_size,
         bytes_sent: first_chunk.data.len() as u64,
@@ -550,22 +615,33 @@ fn disabled_response(node_id: &str, panel_id: &str, request_id: u64) -> PanelFil
     panel_file_terminal_chunk(node_id, panel_id, request_id, PanelFileOutcome::Disabled, "")
 }
 
-pub(super) fn log_and_refuse(req: &PanelFileRequest, reason: &'static str) -> PanelFileChunk {
+pub(super) fn log_and_refuse(
+    req: &PanelFileRequest,
+    scoped: bool,
+    client: &PanelFileClientMeta,
+    reason: &'static str,
+) -> PanelFileChunk {
     tracing::info!(
         node_id = %req.node_id,
         panel_id = %req.panel_id,
         request_id = req.request_id,
+        path_scope = path_scope_label(scoped),
+        client_software = %client.software,
+        client_version = %client.version,
         reason = reason,
         "refused panel file fetch"
     );
     uniform_refusal(&req.node_id, &req.panel_id, req.request_id)
 }
 
-fn log_and_disabled(req: &PanelFileRequest) -> PanelFileChunk {
+fn log_and_disabled(req: &PanelFileRequest, scoped: bool, client: &PanelFileClientMeta) -> PanelFileChunk {
     tracing::info!(
         node_id = %req.node_id,
         panel_id = %req.panel_id,
         request_id = req.request_id,
+        path_scope = path_scope_label(scoped),
+        client_software = %client.software,
+        client_version = %client.version,
         reason = "disabled",
         "refused panel file fetch"
     );
@@ -1018,6 +1094,7 @@ mod tests {
         fs::write(&temp_file, PNG_BYTES).expect("write temp");
 
         let policy = PanelFilePolicy::new(Some(home), Some(temp));
+        let client = PanelFileClientMeta::unknown();
         let sibling_abs = sibling.to_string_lossy().into_owned();
         let temp_abs = temp_file.to_string_lossy().into_owned();
         let tilde_sibling = "~/github/tide-pool-wt/briefs/s/1.png".to_owned();
@@ -1025,7 +1102,7 @@ mod tests {
         for path in [&sibling_abs, &tilde_sibling, &temp_abs] {
             for request_cwd in [Some(cwd.as_path()), None] {
                 let (chunk, remainder) =
-                    open_validated_panel_file(&policy, &mk_req(1, path), true, request_cwd).expect("allowed");
+                    open_validated_panel_file(&policy, &mk_req(1, path), true, request_cwd, &client).expect("allowed");
                 assert!(remainder.is_none());
                 assert_eq!(chunk.outcome, PanelFileOutcome::Ok as i32, "path={path}");
                 assert_eq!(chunk.data, PNG_BYTES, "path={path}");
@@ -1212,12 +1289,28 @@ mod tests {
         let fx = RootMatrixFixture::new();
         let mut svc = PanelFileNodeService::new(fx.policy.clone());
         let expected_wire_refusal = uniform_refusal("home-1", "panel-1", 1);
+        let client = PanelFileClientMeta::unknown();
+        let desktop_client = PanelFileClientMeta {
+            software: "horizon-desktop".into(),
+            version: "0.2.7+a1b2c3d".into(),
+        };
 
         for (label, path, expected) in fx.shared_cases() {
             let req = mk_req(1, &path);
-            let with_cwd = open_validated_panel_file(&fx.policy, &req, true, Some(&fx.cwd)).map(|(c, _)| c.data);
-            let without_cwd = open_validated_panel_file(&fx.policy, &req, true, None).map(|(c, _)| c.data);
+            let with_cwd =
+                open_validated_panel_file(&fx.policy, &req, true, Some(&fx.cwd), &client).map(|(c, _)| c.data);
+            let without_cwd = open_validated_panel_file(&fx.policy, &req, true, None, &client).map(|(c, _)| c.data);
             assert_eq!(with_cwd, without_cwd, "cwd Some/None diverged for {label} ({path})");
+            assert_eq!(
+                open_validated_panel_file(&fx.policy, &req, true, Some(&fx.cwd), &desktop_client).map(|(c, _)| c.data),
+                with_cwd,
+                "client metadata altered preview outcome for {label} ({path})"
+            );
+            assert_eq!(
+                open_validated_panel_file(&fx.policy, &req, true, None, &desktop_client).map(|(c, _)| c.data),
+                without_cwd,
+                "client metadata altered fetch outcome for {label} ({path})"
+            );
             match expected {
                 Ok(()) => assert_eq!(with_cwd.as_deref(), Ok(PNG_BYTES), "expected Ok for {label}"),
                 Err(reason) => {
@@ -1245,8 +1338,9 @@ mod tests {
         ];
         for (label, path, expected_with_cwd) in relative_cases {
             let req = mk_req(1, path);
-            let with_cwd = open_validated_panel_file(&fx.policy, &req, true, Some(&fx.cwd)).map(|(c, _)| c.data);
-            let without_cwd = open_validated_panel_file(&fx.policy, &req, true, None).map(|(c, _)| c.data);
+            let with_cwd =
+                open_validated_panel_file(&fx.policy, &req, true, Some(&fx.cwd), &client).map(|(c, _)| c.data);
+            let without_cwd = open_validated_panel_file(&fx.policy, &req, true, None, &client).map(|(c, _)| c.data);
             assert_eq!(
                 without_cwd,
                 Err("relative_path"),
@@ -1263,21 +1357,145 @@ mod tests {
 
         let ext_abs_req = mk_req(1, fx.external_cwd_file.to_string_lossy());
         assert_eq!(
-            open_validated_panel_file(&fx.policy, &ext_abs_req, true, Some(&fx.external_cwd)).map(|(c, _)| c.data),
+            open_validated_panel_file(&fx.policy, &ext_abs_req, true, Some(&fx.external_cwd), &client)
+                .map(|(c, _)| c.data),
             Ok(PNG_BYTES.to_vec())
         );
         assert_eq!(
-            open_validated_panel_file(&fx.policy, &ext_abs_req, true, None).map(|(c, _)| c.data),
+            open_validated_panel_file(&fx.policy, &ext_abs_req, true, None, &client).map(|(c, _)| c.data),
             Err("outside_allowed_roots")
         );
         let ext_rel_req = mk_req(1, "board.png");
         assert_eq!(
-            open_validated_panel_file(&fx.policy, &ext_rel_req, true, Some(&fx.external_cwd)).map(|(c, _)| c.data),
+            open_validated_panel_file(&fx.policy, &ext_rel_req, true, Some(&fx.external_cwd), &client)
+                .map(|(c, _)| c.data),
             Ok(PNG_BYTES.to_vec())
         );
         assert_eq!(
-            open_validated_panel_file(&fx.policy, &ext_rel_req, true, None).map(|(c, _)| c.data),
+            open_validated_panel_file(&fx.policy, &ext_rel_req, true, None, &client).map(|(c, _)| c.data),
             Err("relative_path")
         );
+    }
+
+    fn capture_tracing_events(f: impl FnOnce()) -> Vec<std::collections::BTreeMap<String, String>> {
+        use std::collections::BTreeMap;
+        use std::sync::{Arc, Mutex};
+        use tracing::field::{Field, Visit};
+        use tracing::span::{Attributes, Id, Record};
+        use tracing::{Event, Metadata, Subscriber};
+
+        struct Recorder(BTreeMap<String, String>);
+        impl Visit for Recorder {
+            fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+                self.0.insert(field.name().to_string(), format!("{value:?}"));
+            }
+            fn record_str(&mut self, field: &Field, value: &str) {
+                self.0.insert(field.name().to_string(), value.to_string());
+            }
+        }
+
+        struct Capture(Arc<Mutex<Vec<BTreeMap<String, String>>>>);
+        impl Subscriber for Capture {
+            fn enabled(&self, _: &Metadata<'_>) -> bool {
+                true
+            }
+            fn new_span(&self, _: &Attributes<'_>) -> Id {
+                Id::from_u64(1)
+            }
+            fn record(&self, _: &Id, _: &Record<'_>) {}
+            fn record_follows_from(&self, _: &Id, _: &Id) {}
+            fn event(&self, event: &Event<'_>) {
+                let mut rec = Recorder(BTreeMap::new());
+                event.record(&mut rec);
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(rec.0);
+            }
+            fn enter(&self, _: &Id) {}
+            fn exit(&self, _: &Id) {}
+        }
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        tracing::subscriber::with_default(Capture(Arc::clone(&events)), f);
+        let guard = events.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.clone()
+    }
+
+    #[test]
+    fn sync_refusal_logs_distinguish_preview_and_fetch_path_scope_and_client_metadata() {
+        let (_base, home, temp, outside) = setup_roots();
+        let cwd = home.join("project");
+        fs::create_dir_all(&cwd).expect("cwd");
+        let outside_file = outside.join("private-secret.png");
+        fs::write(&outside_file, PNG_BYTES).expect("outside");
+        let multi = home.join("multi.png");
+        let mut big = PNG_BYTES.to_vec();
+        big.resize(MAX_PANEL_FILE_CHUNK_BYTES + 128, b'X');
+        fs::write(&multi, &big).expect("multi");
+
+        let policy = PanelFilePolicy::new(Some(home), Some(temp));
+        let mut svc = PanelFileNodeService::new(policy.clone());
+        let desktop = PanelFileClientMeta {
+            software: "horizon-desktop".into(),
+            version: "0.2.7+a1b2c3d".into(),
+        };
+        let unknown = PanelFileClientMeta::unknown();
+        let refused_req = mk_req(10, outside_file.to_string_lossy());
+
+        let recorded = capture_tracing_events(|| {
+            let preview = svc.request_with_client(&refused_req, true, true, Some(&cwd), &desktop);
+            assert_eq!(preview.outcome, PanelFileOutcome::Refused as i32);
+            let fetch = svc.request_with_client(&refused_req, true, true, None, &unknown);
+            assert_eq!(fetch.outcome, PanelFileOutcome::Refused as i32);
+        });
+
+        assert_eq!(recorded.len(), 2);
+        assert_eq!(
+            recorded[0].get("path_scope").map(String::as_str),
+            Some("working_folder")
+        );
+        assert_eq!(
+            recorded[0].get("client_software").map(String::as_str),
+            Some("horizon-desktop")
+        );
+        assert_eq!(
+            recorded[0].get("client_version").map(String::as_str),
+            Some("0.2.7+a1b2c3d")
+        );
+        assert_eq!(
+            recorded[0].get("reason").map(String::as_str),
+            Some("outside_allowed_roots")
+        );
+        assert_eq!(recorded[1].get("path_scope").map(String::as_str), Some("home_wide"));
+        assert_eq!(
+            recorded[1].get("client_software").map(String::as_str),
+            Some(CLIENT_INFO_UNKNOWN)
+        );
+        assert_eq!(
+            recorded[1].get("client_version").map(String::as_str),
+            Some(CLIENT_INFO_UNKNOWN)
+        );
+        assert_eq!(
+            recorded[1].get("reason").map(String::as_str),
+            Some("outside_allowed_roots")
+        );
+        for ev in &recorded {
+            for val in ev.values() {
+                assert!(!val.contains("private-secret.png"), "file path leaked: {val}");
+            }
+        }
+
+        let multi_req = mk_req(11, multi.to_string_lossy());
+        let (_, preview_open) =
+            open_validated_panel_file(&policy, &multi_req, true, Some(&cwd), &desktop).expect("preview open");
+        let preview_open = preview_open.expect("multi-chunk preview");
+        assert_eq!(path_scope_label(preview_open.scoped), "working_folder");
+        assert_eq!(preview_open.client, desktop);
+
+        let (_, fetch_open) = open_validated_panel_file(&policy, &multi_req, true, None, &desktop).expect("fetch open");
+        let fetch_open = fetch_open.expect("multi-chunk fetch");
+        assert_eq!(path_scope_label(fetch_open.scoped), "home_wide");
+        assert_eq!(fetch_open.client, desktop);
     }
 }

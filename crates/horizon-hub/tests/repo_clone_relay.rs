@@ -73,6 +73,7 @@ fn connect(addr: SocketAddr, tok: &str, dev: &str, node: &str, role: DeviceRole,
             role: role as i32,
             capabilities,
             known_store_id: String::new(),
+            ..Default::default()
         }),
     );
     let Some(EnvelopePayload::Welcome(w)) = recv_until(&mut ws, WAIT, |p| matches!(p, EnvelopePayload::Welcome(_)))
