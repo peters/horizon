@@ -879,6 +879,8 @@ fn build_panel_summaries(
     for p in panels {
         let mut item = p.summary.clone();
         item.last_activity_at_ms = clamp_machine_timestamp_ms(item.last_activity_at_ms, now);
+        item.agent_update_wait =
+            horizon_sync_protocol::AgentUpdateWait::try_from(item.agent_update_wait).map_or(0, |v| v as i32);
         let tr = tracks.get(&item.panel_id);
         (item.node_id, item.name) = (node_id.into(), clean_or(&item.name, &item.panel_id));
         item.title = sanitize_label(&item.title, MAX_LABEL_CHARS);

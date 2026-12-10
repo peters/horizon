@@ -255,6 +255,69 @@ fn publisher_republishes_panel_last_activity_when_changed_and_clamps_future_valu
 }
 
 #[test]
+fn publisher_republishes_panel_agent_update_wait_when_changed_and_maps_unknown_to_none() {
+    use horizon_core::sync::SyncAgentUpdateWait;
+
+    let tmp = TempDir::new().expect("tmp");
+    let (_hub, publisher, sub_full, sub_view) = start_sync_cluster(&tmp);
+
+    let make_catalog = |first_wait: i32, second_wait: i32| {
+        let mut workspace = SyncWorkspaceSummary::default();
+        (workspace.workspace_id, workspace.name) = ("ws-1".into(), "Work".into());
+        let panel = |panel_id: &str, agent_update_wait: i32| {
+            let mut reg = SyncPanelRegistration::new(panel_id, "ws-1", panel_id, SyncPanelKind::Claude, None);
+            reg.summary.agent_update_wait = agent_update_wait;
+            reg
+        };
+        SyncNodeCatalog {
+            workspaces: vec![workspace],
+            panels: vec![panel("p-one", first_wait), panel("p-two", second_wait)],
+            machines: Vec::new(),
+            pending_restart: None,
+        }
+    };
+    let waits = |sub: &SyncSubscriber| {
+        sub.board_summary().map(|board| {
+            let wait_of = |panel_id: &str| {
+                board
+                    .panels
+                    .iter()
+                    .find(|p| p.panel_id == panel_id)
+                    .map_or(i32::MAX, |p| p.agent_update_wait)
+            };
+            (wait_of("p-one"), wait_of("p-two"))
+        })
+    };
+
+    publisher.set_catalog(make_catalog(SyncAgentUpdateWait::Working as i32, 99));
+    let first = (SyncAgentUpdateWait::Working as i32, SyncAgentUpdateWait::None as i32);
+    wait_until(Duration::from_secs(4), || waits(&sub_full) == Some(first));
+    wait_until(Duration::from_secs(4), || waits(&sub_view) == Some(first));
+
+    // A change of only agent_update_wait reaches each subscriber.
+    publisher.set_catalog(make_catalog(
+        SyncAgentUpdateWait::IdleTooShort as i32,
+        SyncAgentUpdateWait::None as i32,
+    ));
+    let second = (
+        SyncAgentUpdateWait::IdleTooShort as i32,
+        SyncAgentUpdateWait::None as i32,
+    );
+    wait_until(Duration::from_secs(4), || waits(&sub_full) == Some(second));
+    wait_until(Duration::from_secs(4), || waits(&sub_view) == Some(second));
+
+    // Clearing back to None also republishes.
+    publisher.set_catalog(make_catalog(
+        SyncAgentUpdateWait::None as i32,
+        SyncAgentUpdateWait::None as i32,
+    ));
+    let cleared = (SyncAgentUpdateWait::None as i32, SyncAgentUpdateWait::None as i32);
+    wait_until(Duration::from_secs(4), || waits(&sub_full) == Some(cleared));
+    wait_until(Duration::from_secs(4), || waits(&sub_view) == Some(cleared));
+    shutdown_cluster(publisher, sub_full, sub_view);
+}
+
+#[test]
 fn publisher_republishes_machine_activity_timestamps_when_changed() {
     let tmp = TempDir::new().expect("tmp");
     let (_hub, publisher, sub_full, sub_view) = start_sync_cluster(&tmp);

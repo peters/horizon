@@ -182,6 +182,9 @@ input.
   `PanelSummary.last_activity_at_ms` (field `35`), a home-side activity time
   rounded up to a full minute (`0` when unknown). The value is a display and
   sort hint only, and older peers ignore field `35` cleanly.
+  `sanitize_panel_summary` also maps unknown `PanelSummary.agent_update_wait`
+  (field `36`, `SYNC-150`) values to `AGENT_UPDATE_WAIT_NONE` (`0`); the value
+  is a display hint only and older peers ignore field `36` cleanly.
   `sanitize_board_action` validates every `BoardAction` variant: identifiers use
   `validate_sync_id`, coordinates stay finite within `MAX_COORDINATE_MAGNITUDE`
   with non-negative panel sizes, `CreatePanel.command` stays within

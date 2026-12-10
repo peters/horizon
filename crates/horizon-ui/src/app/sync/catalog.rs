@@ -10,7 +10,8 @@ use horizon_core::agent_work::{AgentBrief, BlockedCause, PromptDetail};
 use horizon_core::browser::manifest::live_host;
 use horizon_core::conversation_assets::PanelConversationAssetSource;
 use horizon_core::sync::{
-    SyncMachineSummary, SyncNodeCatalog, SyncPanelRegistration, SyncWorkspaceSummary, validate_sync_id,
+    SyncAgentUpdateWait, SyncMachineSummary, SyncNodeCatalog, SyncPanelRegistration, SyncWorkspaceSummary,
+    validate_sync_id,
 };
 use horizon_core::{
     Board, Config, Panel, PanelId, PanelKind, WORKSPACE_COLORS, Workspace, WorkspaceId, browser_actor,
@@ -18,6 +19,7 @@ use horizon_core::{
 };
 
 use crate::app::HorizonApp;
+use crate::app::agent_updates::UpdateWait;
 
 fn f32_hash_bits(val: f32) -> u32 {
     if !val.is_finite() || val == 0.0 {
@@ -288,6 +290,11 @@ impl HorizonApp {
                 let cause = self.attention.board().needs_you_cause(&p.local_id);
                 (std::mem::discriminant(&att), since_ms, cause).hash(&mut h);
                 published_panel_activity_ms(workspace_panel_activity_millis(p, since_ms)).hash(&mut h);
+                (self
+                    .agent_updates
+                    .wait_for(p.id)
+                    .map_or(SyncAgentUpdateWait::None, UpdateWait::to_sync) as i32)
+                    .hash(&mut h);
                 self.attention
                     .git_facts(&p.local_id)
                     .and_then(|facts| facts.model_in_use.as_ref())
@@ -509,6 +516,7 @@ impl HorizonApp {
                     now,
                     &mut next_published_prompt_details,
                 );
+                let agent_update_wait = self.agent_updates.wait_for(pid);
                 let mut reg = build_sync_panel_registration(
                     p,
                     ws_id,
@@ -520,6 +528,7 @@ impl HorizonApp {
                         brief: brief.as_ref(),
                         prompt_detail: prompt_detail.as_ref(),
                         available_browser_engines,
+                        agent_update_wait,
                     },
                 );
                 if let Some(in_use) = model_in_use {
@@ -559,6 +568,7 @@ struct SyncPanelMetaInputs<'a> {
     brief: Option<&'a AgentBrief>,
     prompt_detail: Option<&'a PromptDetail>,
     available_browser_engines: &'a [i32],
+    agent_update_wait: Option<UpdateWait>,
 }
 
 fn build_sync_panel_registration(
@@ -617,6 +627,9 @@ fn build_sync_panel_registration(
     reg.summary.attention = Config::to_sync_attention(exited, att) as i32;
     reg.summary.attention_updated_at_ms = att_ms;
     reg.summary.last_activity_at_ms = published_panel_activity_ms(workspace_panel_activity_millis(p, since_ms));
+    reg.summary.agent_update_wait = inputs
+        .agent_update_wait
+        .map_or(SyncAgentUpdateWait::None, UpdateWait::to_sync) as i32;
     if !exited && att == horizon_core::Attention::NeedsYou && p.terminal().is_some() {
         reg.active_prompt = Some(Config::sync_active_prompt_for_attention(&p.local_id, att_ms, cause));
         if let Some(detail) = inputs.prompt_detail {

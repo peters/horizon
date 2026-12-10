@@ -652,7 +652,10 @@ turn with background work (a shell, a monitor or a sub-agent) waits until
 that work has stopped: the turn ended 30 minutes ago, no child process of the
 agent does work, and the agent used almost no CPU time for 10 minutes. The
 Horizon log tells why a panel on an older program waits
-(`an agent panel on an older program waits for its restart`). Ask the person
+(`an agent panel on an older program waits for its restart`). While a panel
+waits, the sidebar row on the home and on connected away devices shows a small
+`Update` mark with the wait reason in its tooltip (`Agent update waits: ...`).
+Ask the person
 before you set it.
 
 When the setting is off, or on macOS, and `--status` shows agents on an older

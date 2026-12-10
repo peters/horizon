@@ -10,6 +10,7 @@ mod lifecycle;
 mod ownership;
 mod popover_route;
 mod prompt_detail;
+mod update_wait;
 
 use super::*;
 use crate::app::test_support::test_app;

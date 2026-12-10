@@ -13,6 +13,7 @@ use horizon_core::{Attention, Config, PanelId, SYNC_PROMPT_LABEL_PERMISSION, SYN
 use super::ui::origin_display_text;
 use super::{NOTICE_TTL, SyncController};
 use crate::app::HorizonApp;
+use crate::app::agent_updates::UpdateWait;
 use crate::app::panel_chrome::{
     HeadToolStyle, LINKED_MAX_TEXT_WIDTH, MirrorHeadInput, MirrorHeadLayout, MirrorItemSlot, ORIGIN_MAX_TEXT_WIDTH,
     PANEL_CORNER_RADIUS, PanelHead, TOOL_FONT_SIZE, TOOL_PAD_X, UPLOAD_MAX_TEXT_WIDTH, head_tool_word_color,
@@ -36,6 +37,8 @@ pub(in crate::app) struct RemoteMirrorState {
     pub(in crate::app) attention_updated_at_ms: i64,
     /// Newest activity that the home published for this panel (`0` when the home sends none).
     pub(in crate::app) last_activity_at_ms: i64,
+    /// Why this panel waits for an agent-program update restart on the home (`None` when none).
+    pub(in crate::app) agent_update_wait: Option<UpdateWait>,
     pub(in crate::app) active_prompt_id: String,
     pub(in crate::app) active_prompt_label: String,
     pub(in crate::app) prompt_detail: String,
@@ -73,6 +76,7 @@ impl RemoteMirrorState {
             exited,
             attention_updated_at_ms: i64::try_from(ps.attention_updated_at_ms).unwrap_or(0),
             last_activity_at_ms: i64::try_from(ps.last_activity_at_ms).unwrap_or(0),
+            agent_update_wait: UpdateWait::from_sync(ps.agent_update_wait),
             active_prompt_id: ps.active_prompt_id.clone(),
             active_prompt_label: ps.active_prompt_label.clone(),
             prompt_detail: if has_prompt {
@@ -133,6 +137,11 @@ impl SyncController {
             .get(&id)
             .map(|remote| remote.last_activity_at_ms)
             .filter(|&activity| activity > 0)
+    }
+
+    /// Home-side update-wait reason for a mirror panel, or `None` when none waits.
+    pub(in crate::app) fn mirror_agent_update_wait(&self, id: PanelId) -> Option<UpdateWait> {
+        self.remote_state.get(&id).and_then(|remote| remote.agent_update_wait)
     }
 
     pub(in crate::app) fn remote_attention_version(&self) -> u64 {

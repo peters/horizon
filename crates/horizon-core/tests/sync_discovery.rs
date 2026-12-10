@@ -280,6 +280,11 @@ fn verify_multi_v4_peer_discovery(dir: &std::path::Path) {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(!handle.is_in_flight());
+    // The worker sends its result before it calls the wake, so the wake can
+    // come a moment after the poll that sees the result.
+    while !woke.load(Ordering::Acquire) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(woke.load(Ordering::Acquire));
     assert_eq!(handle.last_error(), None);
     assert_eq!(handle.homes(), homes.as_slice());

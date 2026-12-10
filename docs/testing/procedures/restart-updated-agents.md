@@ -25,8 +25,10 @@ until that work has stopped.
 - Platforms: Linux. On macOS the setting has no effect, because Horizon reads
   the agent process from `/proc`.
 - This procedure does not test: the nightly update of the agent programs (see
-  [home-agent-updates](home-agent-updates.md)), or the restart of a full home
-  (see [home-restart-drain](home-restart-drain.md)).
+  [home-agent-updates](home-agent-updates.md)), the restart of a full home (see
+  [home-restart-drain](home-restart-drain.md)), or the sidebar `Update` mark
+  and away sync relay (see
+  [sync-update-wait-mark](sync-update-wait-mark.md)).
 
 ## 3. Safety
 
