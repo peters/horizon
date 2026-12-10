@@ -45,6 +45,18 @@ impl ContextReadout {
         }
     }
 
+    /// The readout of a mirrored panel from the two values of its panel summary, where `0` means that the home
+    /// does not know the value. `None` when the home sent no size.
+    #[must_use]
+    pub(in crate::app) fn from_sync(context_tokens: u64, cache_expires_at_ms: u64) -> Option<Self> {
+        (context_tokens > 0).then(|| {
+            Self::new(AgentContextUse {
+                context_tokens,
+                cache_expires_at_ms: (cache_expires_at_ms > 0).then_some(cache_expires_at_ms),
+            })
+        })
+    }
+
     /// The title bar text at `now_ms`.
     #[must_use]
     pub(in crate::app) fn chip(&self, now_ms: u64) -> ContextChip<'_> {
@@ -203,6 +215,16 @@ mod tests {
             "231k tokens, prompt cache ended 3 h ago"
         );
         assert_eq!(readout(64_000, None).details_value(END_MS), "64k tokens");
+    }
+
+    #[test]
+    fn a_mirrored_panel_gets_its_readout_from_the_summary_values() {
+        assert_eq!(ContextReadout::from_sync(0, END_MS), None);
+        assert_eq!(
+            ContextReadout::from_sync(230_677, END_MS),
+            Some(readout(230_677, Some(END_MS)))
+        );
+        assert_eq!(ContextReadout::from_sync(46_965, 0), Some(readout(46_965, None)));
     }
 
     #[test]

@@ -601,7 +601,11 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `BoardSummary` attention state, `attention_updated_at_ms`,
   `last_activity_at_ms` (a home-side sort hint for the sidebar order, used
   only when it is not `0`), `agent_update_wait` (a home-side display hint for
-  the sidebar `Update` mark and tooltip, `SYNC-150`), active prompt
+  the sidebar `Update` mark and tooltip, `SYNC-150`), the context readout
+  (`agent_context_tokens` and `agent_cache_expires_at_ms`, home-side display
+  hints that the wire decoder bounds, `SYNC-151`; the mirror compares the
+  cache time with the clock of this device, so a clock difference between
+  the two computers moves the `cold` mark by that difference), active prompt
   metadata (`active_prompt_id`, `active_prompt_label`, already sanitized and
   bounded by the wire decoder), and ownership link hint (`owner_panel_id`,
   `owner_updated_at_ms`) in memory only. The home catalog planner

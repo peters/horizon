@@ -252,6 +252,53 @@ fn agent_model_picker_fields_are_capped_and_levels_follow_the_listed_efforts() {
 }
 
 #[test]
+fn panel_summary_keeps_a_real_context_use_and_clears_an_impossible_one() {
+    let now_ms = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis(),
+    )
+    .expect("time");
+    let warm_end = now_ms + 240_000;
+    let impossible_end = now_ms + 2 * 86_400_000;
+    let panel = |id: &str, tokens: u64, end: u64| PanelSummary {
+        node_id: "home-node".into(),
+        panel_id: id.into(),
+        workspace_id: "ws-1".into(),
+        name: "Agent".into(),
+        kind: PanelKind::Claude as i32,
+        agent_context_tokens: tokens,
+        agent_cache_expires_at_ms: end,
+        ..PanelSummary::default()
+    };
+    let EnvelopePayload::NodePublish(clean) = roundtrip(EnvelopePayload::NodePublish(NodePublish {
+        node_id: "home-node".into(),
+        catalog_rev: 1,
+        panels: vec![
+            panel("p1", 230_677, warm_end),
+            panel("p2", 230_677, 1_000),
+            panel("p3", 230_677, impossible_end),
+            panel("p4", horizon_sync_protocol::MAX_AGENT_CONTEXT_TOKENS + 1, warm_end),
+            panel("p5", 0, warm_end),
+        ],
+        ..NodePublish::default()
+    }))
+    .expect("publish") else {
+        panic!("expected NodePublish");
+    };
+    let shown: Vec<(u64, u64)> = clean
+        .panels
+        .iter()
+        .map(|p| (p.agent_context_tokens, p.agent_cache_expires_at_ms))
+        .collect();
+    assert_eq!(
+        shown,
+        [(230_677, warm_end), (230_677, 1_000), (230_677, 0), (0, 0), (0, 0)]
+    );
+}
+
+#[test]
 fn panel_summary_keeps_a_valid_model_in_use_and_clears_an_unsafe_one() {
     let panel = |id: &str, model: &str, effort: &str| PanelSummary {
         node_id: "home-node".into(),

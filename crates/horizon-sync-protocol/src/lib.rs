@@ -12,6 +12,7 @@
 //! # Ok::<(), horizon_sync_protocol::WireCodecError>(())
 //! ```
 
+mod agent_context;
 mod agent_model;
 #[path = "board_action.rs"]
 mod board_action_rules;
@@ -44,6 +45,7 @@ pub mod pb {
     include!(concat!(env!("OUT_DIR"), "/horizon.sync.v2.rs"));
 }
 
+pub use self::agent_context::*;
 pub use self::agent_model::*;
 pub use self::board_action_rules::*;
 pub use self::brief::*;

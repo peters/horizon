@@ -422,7 +422,10 @@ impl HorizonApp {
                 };
                 let session_id = panel.and_then(|p| p.session_id());
                 let context = panel
-                    .and_then(|p| self.attention.context_readout(&p.local_id))
+                    .and_then(|p| {
+                        let mirrored = || self.sync.remote_state(p.id).and_then(|remote| remote.context.as_ref());
+                        self.attention.context_readout(&p.local_id).or_else(mirrored)
+                    })
                     .map(|readout| {
                         let now_ms = super::panel_chrome::unix_now_ms();
                         if let Some(left) = readout.warm_time_left(now_ms) {
