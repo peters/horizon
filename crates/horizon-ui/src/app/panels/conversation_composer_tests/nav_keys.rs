@@ -578,17 +578,19 @@ fn home_jumps_to_loaded_top_and_requests_older_page_via_exposed_hook() {
         assert_eq!(panel.conversation().older_page_count(), 0);
     }
 
-    // Press Ctrl+Home while composer is focused: scrolls to loaded top (0.0), writes 0 PTY bytes,
-    // and asks ConversationSource for the page above via jump_to_history_top -> request_older_page.
+    // Press Ctrl+Home while composer is focused: scrolls to the top of loaded
+    // history (right below any unloaded top reserve), writes 0 PTY bytes, and
+    // asks ConversationSource for the page above via jump_to_history_top -> request_older_page.
     let before = scroll_y(&app, panel_id);
     assert!(before > 500.0);
     press_and_release_key(&ctx, &mut app, Key::Home, Modifiers::CTRL);
     assert!(take_writes(&writes).is_empty(), "Ctrl+Home must write 0 PTY bytes");
     settle_scroll_animation(&ctx, &mut app, panel_id);
+    let loaded_top = app.panel_render_caches.conversation_views[&panel_id].top_reserve_height();
+    let after_home = scroll_y(&app, panel_id);
     assert!(
-        scroll_y(&app, panel_id) <= 1.0,
-        "Ctrl+Home must animate to top of loaded history, got {}",
-        scroll_y(&app, panel_id)
+        after_home < before && (after_home - loaded_top).abs() <= 24.0,
+        "Ctrl+Home must animate to top of loaded history (loaded_top={loaded_top}, before={before}, got={after_home})"
     );
     assert!(
         app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
@@ -601,36 +603,49 @@ fn home_jumps_to_loaded_top_and_requests_older_page_via_exposed_hook() {
         .expect("panel")
         .conversation()
         .older_page_count();
-    assert_eq!(
-        loaded_after_home, 1,
-        "Home/Ctrl+Home must request one older page through jump_to_history_top"
+    assert!(
+        loaded_after_home >= 1,
+        "Home/Ctrl+Home must request at least one older page through jump_to_history_top (got {loaded_after_home})"
     );
 
-    // Away/remote call to the exposed hook jumps to loaded top without scheduling local paging.
-    let _ = set_mid_scroll(&ctx, &mut app, panel_id);
-    let remote_status = {
+    // Away/remote call to the exposed hook animates to loaded top without scheduling local paging.
+    app.panel_render_caches
+        .conversation_views
+        .get_mut(&panel_id)
+        .expect("view")
+        .jump_to_latest();
+    let _ = frame(&ctx, &mut app, Vec::new());
+    assert!(
+        app.conversation_worker.wait_until_idle(Duration::from_secs(5)),
+        "worker must finish releasing older pages at live bottom"
+    );
+    let _ = frame(&ctx, &mut app, Vec::new());
+    let (remote_status, remote_scheduled_job) = {
         let view = app
             .panel_render_caches
             .conversation_views
             .get_mut(&panel_id)
             .expect("view");
         let panel = app.board.panel_mut(panel_id).expect("panel");
-        jump_to_history_top(view, panel, &app.conversation_worker, true)
+        assert!(!panel.conversation().is_page_job_in_flight());
+        let status = jump_to_history_top(view, panel, &app.conversation_worker, true);
+        (status, panel.conversation().is_page_job_in_flight())
     };
     assert_eq!(
         remote_status, None,
         "remote jump_to_history_top must not schedule local paging"
     );
+    assert!(
+        !remote_scheduled_job,
+        "remote jump_to_history_top must leave page worker idle"
+    );
     let _ = frame(&ctx, &mut app, Vec::new());
     settle_scroll_animation(&ctx, &mut app, panel_id);
-    assert!(scroll_y(&app, panel_id) <= 1.0);
-    assert_eq!(
-        app.board
-            .panel(panel_id)
-            .expect("panel")
-            .conversation()
-            .older_page_count(),
-        1
+    let remote_loaded_top = app.panel_render_caches.conversation_views[&panel_id].top_reserve_height();
+    let after_remote_home = scroll_y(&app, panel_id);
+    assert!(
+        (after_remote_home - remote_loaded_top).abs() <= 24.0,
+        "remote jump_to_history_top must animate to loaded top (loaded_top={remote_loaded_top}, got={after_remote_home})"
     );
 }
 

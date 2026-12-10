@@ -25,12 +25,29 @@ impl VirtualListState {
     }
 
     /// Capture the top-visible [`ScrollAnchor`] at an explicit `scroll_offset_y`.
+    ///
+    /// Returns `None` when the list is empty or when an unloaded top reserve is
+    /// present and the viewport is either parked at the top (`<= 1.0`) or sits
+    /// strictly inside the unloaded reserve (so incoming older pages fill the
+    /// reserve without pulling the viewport away from the person's target).
     #[must_use]
     pub fn capture_anchor_at(&self, scroll_offset_y: f32, scroll_pad_top: f32) -> Option<ScrollAnchor> {
         if self.slots.is_empty() {
             return None;
         }
-        let list_top_y = scroll_offset_y - scroll_pad_top;
+        let loaded_origin = self.loaded_origin_y(scroll_pad_top);
+        if self.top_reserve_height() > 0.0 {
+            if scroll_offset_y <= 1.0 {
+                return None;
+            }
+            if self.last_viewport_height > 0.0
+                && f64::from(scroll_offset_y) + f64::from(self.last_viewport_height) <= loaded_origin
+            {
+                return None;
+            }
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        let list_top_y = (f64::from(scroll_offset_y) - loaded_origin) as f32;
         let idx = self
             .slots
             .partition_point(|slot| slot.y_start + slot.height <= list_top_y);
@@ -60,19 +77,18 @@ impl VirtualListState {
         let Some(slot) = self.find_slot(anchor.block_id) else {
             return 0.0;
         };
+        let loaded_origin = self.loaded_origin_y(scroll_pad_top);
         let offset = match mode {
-            AnchorRestoreMode::ExactPx => {
-                f64::from(scroll_pad_top) + f64::from(slot.y_start) + f64::from(anchor.within_px)
-            }
+            AnchorRestoreMode::ExactPx => loaded_origin + f64::from(slot.y_start) + f64::from(anchor.within_px),
             AnchorRestoreMode::Fraction => {
                 if anchor.within_px < 0.0 {
-                    if slot.y_start <= 0.0 && anchor.within_px < -1.0 {
+                    if self.top_reserve_height() <= 0.0 && slot.y_start <= 0.0 && anchor.within_px < -1.0 {
                         0.0
                     } else {
-                        f64::from(scroll_pad_top) + f64::from(slot.y_start) + f64::from(anchor.within_px)
+                        loaded_origin + f64::from(slot.y_start) + f64::from(anchor.within_px)
                     }
                 } else {
-                    f64::from(scroll_pad_top)
+                    loaded_origin
                         + f64::from(slot.y_start)
                         + f64::from(anchor.within_fraction.clamp(0.0, 1.0)) * f64::from(slot.height)
                 }
@@ -94,7 +110,7 @@ impl VirtualListState {
         viewport_height: f32,
         content_pad_y: f32,
     ) -> f32 {
-        let max_scroll = (self.total_height + content_pad_y - viewport_height).max(0.0);
+        let max_scroll = (self.total_height() + content_pad_y - viewport_height).max(0.0);
         self.restore_anchor(anchor, scroll_pad_top, mode).clamp(0.0, max_scroll)
     }
 
@@ -218,7 +234,7 @@ impl VirtualListState {
         let Some(target) = self.scroll_anim.target() else {
             return;
         };
-        let max_scroll = (self.total_height + content_pad_y - viewport_height).max(0.0);
+        let max_scroll = (self.total_height() + content_pad_y - viewport_height).max(0.0);
         if self.slots.is_empty() || !now_secs.is_finite() {
             self.cancel_scroll_animation();
             self.land_scroll_animation(target);
@@ -286,7 +302,7 @@ impl VirtualListState {
         content_pad_y: f32,
         scroll_pad_top: f32,
     ) -> Option<f32> {
-        let max_scroll = (self.total_height + content_pad_y - viewport_height).max(0.0);
+        let max_scroll = (self.total_height() + content_pad_y - viewport_height).max(0.0);
         match target {
             ScrollAnimTarget::Bottom => Some(max_scroll),
             ScrollAnimTarget::LoadedTop => {
@@ -307,16 +323,25 @@ impl VirtualListState {
     }
 
     fn pin_offset_via_anchor(&mut self, target_y: f32, scroll_pad_top: f32) {
-        let Some(anchor) = self.capture_anchor_at(target_y, scroll_pad_top) else {
+        let pin = if let Some(anchor) = self.capture_anchor_at(target_y, scroll_pad_top) {
+            ScrollPin::Anchor {
+                anchor,
+                mode: AnchorRestoreMode::ExactPx,
+            }
+        } else if self.top_reserve_height() > 0.0
+            && let Some(first_id) = self.first_loaded_block_id()
+        {
+            ScrollPin::Block {
+                block_id: first_id,
+                align: BlockAlign::Top,
+            }
+        } else {
             return;
         };
         self.follow_tail = false;
         self.pending_scroll_to_bottom = false;
         self.pending_scroll_offset = None;
-        self.active_pin = Some(ScrollPin::Anchor {
-            anchor,
-            mode: AnchorRestoreMode::ExactPx,
-        });
+        self.active_pin = Some(pin);
     }
 
     fn land_scroll_animation(&mut self, target: ScrollAnimTarget) {
@@ -347,8 +372,9 @@ impl VirtualListState {
             return false;
         }
         self.cancel_scroll_animation();
-        let max_scroll = (self.total_height + content_pad_y - viewport_height).max(0.0);
-        let base_max_scroll = (self.total_height + content_pad_y - base_viewport_height).max(0.0);
+        let total_height = self.total_height();
+        let max_scroll = (total_height + content_pad_y - viewport_height).max(0.0);
+        let base_max_scroll = (total_height + content_pad_y - base_viewport_height).max(0.0);
         if max_scroll <= 1.0 {
             return false;
         }
@@ -376,6 +402,9 @@ impl VirtualListState {
             return false;
         }
         let Some(anchor) = self.capture_anchor_at(target_y, scroll_pad_top) else {
+            if delta_y < 0.0 && self.top_reserve_height() > 0.0 {
+                return self.scroll_to_loaded_top() == ScrollToBlock::Scheduled;
+            }
             return false;
         };
         self.follow_tail = false;
@@ -399,7 +428,7 @@ impl VirtualListState {
 
     #[must_use]
     fn resolve_pin(&self, pin: ScrollPin, viewport_height: f32, content_pad_y: f32, scroll_pad_top: f32) -> f32 {
-        let max_scroll = (self.total_height + content_pad_y - viewport_height).max(0.0);
+        let max_scroll = (self.total_height() + content_pad_y - viewport_height).max(0.0);
         let raw = match pin {
             ScrollPin::Anchor { anchor, mode } => self.restore_anchor(anchor, scroll_pad_top, mode),
             ScrollPin::Block { block_id, align } => {
@@ -420,10 +449,10 @@ impl VirtualListState {
         let Some(slot) = self.find_slot(block_id) else {
             return 0.0;
         };
-        let block_top = f64::from(scroll_pad_top) + f64::from(slot.y_start);
+        let block_top = self.loaded_origin_y(scroll_pad_top) + f64::from(slot.y_start);
         let target = match align {
             BlockAlign::Top => {
-                if slot.y_start <= 0.0 {
+                if self.top_reserve_height() <= 0.0 && slot.y_start <= 0.0 {
                     0.0
                 } else {
                     block_top
@@ -463,8 +492,11 @@ impl VirtualListState {
         {
             return false;
         }
-        let adj_min = (paint_y - scroll_pad_top).max(0.0);
-        let adj_max = (paint_y - scroll_pad_top + viewport_height).max(adj_min);
+        let loaded_origin = self.loaded_origin_y(scroll_pad_top);
+        #[allow(clippy::cast_possible_truncation)]
+        let adj_min = (f64::from(paint_y) - loaded_origin) as f32;
+        #[allow(clippy::cast_possible_truncation)]
+        let adj_max = (f64::from(paint_y) + f64::from(viewport_height) - loaded_origin) as f32;
         let visible = self.visible_range(adj_min, adj_max, overscan);
         self.slots[visible].iter().all(|slot| slot.measured)
     }
@@ -492,7 +524,7 @@ impl VirtualListState {
         content_pad_y: f32,
         scroll_pad_top: f32,
     ) -> f32 {
-        let max_scroll = (self.total_height + content_pad_y - viewport_height).max(0.0);
+        let max_scroll = (self.total_height() + content_pad_y - viewport_height).max(0.0);
         if self.pending_scroll_to_bottom {
             return max_scroll;
         }
@@ -607,7 +639,7 @@ impl VirtualListState {
         content_pad_y: f32,
         scroll_pad_top: f32,
     ) -> Option<f32> {
-        let content_height = self.total_height + content_pad_y;
+        let content_height = self.total_height() + content_pad_y;
         self.applied_scroll_to_bottom_this_frame = false;
         if self.pending_scroll_to_bottom {
             self.pending_scroll_to_bottom = false;
@@ -645,7 +677,7 @@ impl VirtualListState {
             scrollbar_interacted,
             any_height_changed,
         } = finish;
-        let max_scroll = (self.total_height + content_pad_y - viewport_height).max(0.0);
+        let max_scroll = (self.total_height() + content_pad_y - viewport_height).max(0.0);
         let actual_max_scroll = (actual_content_height - viewport_height).max(0.0);
         let effective_max_scroll = max_scroll.min(actual_max_scroll);
         let user_scrolled_up = std::mem::take(&mut self.user_scrolled_up_this_frame);
@@ -661,6 +693,7 @@ impl VirtualListState {
             } else {
                 self.follow_tail = false;
                 self.scroll_offset_y = actual_scroll_y;
+                self.user_moved_scroll_this_frame = false;
                 return;
             }
         }
@@ -668,10 +701,14 @@ impl VirtualListState {
         let clamped_at_bottom = actual_scroll_y + 1.0 >= effective_max_scroll;
         let moved_up = actual_scroll_y + 0.5 < prev_scroll && !clamped_at_bottom;
         let moved_down = actual_scroll_y > prev_scroll + 0.5;
+        self.user_moved_scroll_this_frame = user_scrolled_up || scrollbar_interacted || moved_up || moved_down;
 
         if self.applied_scroll_to_bottom_this_frame {
             self.applied_scroll_to_bottom_this_frame = false;
-            if user_scrolled_up || (scrollbar_interacted && actual_scroll_y + tail_threshold < effective_max_scroll) {
+            let interrupted =
+                user_scrolled_up || (scrollbar_interacted && actual_scroll_y + tail_threshold < effective_max_scroll);
+            self.user_moved_scroll_this_frame = interrupted;
+            if interrupted {
                 self.follow_tail = false;
                 self.pending_scroll_to_bottom = false;
             } else {

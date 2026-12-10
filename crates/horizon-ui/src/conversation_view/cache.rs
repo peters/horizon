@@ -33,6 +33,7 @@ pub struct LinkSpan {
 /// Cache tag constants distinguishing each layout consumer that builds a [`LayoutInputs`] key.
 pub const TAG_BLOCK_LAYOUT: u8 = 1;
 pub const TAG_STATUS_LINE: u8 = 2;
+pub const TAG_LOADING_ROW: u8 = 3;
 pub const TAG_PARAGRAPH: u8 = 10;
 pub const TAG_HEADING: u8 = 11;
 pub const TAG_CODE_BODY: u8 = 14;

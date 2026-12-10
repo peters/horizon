@@ -961,3 +961,5 @@ fn alternate_screen_hides_history_view_and_blocks_paging_until_leave() {
 
     assert!(worker.shutdown_and_wait(Duration::from_secs(2)));
 }
+
+mod rows_and_burst;

@@ -494,8 +494,11 @@ fn visible_range_at(
     scroll_pad_top: f32,
     overscan: f32,
 ) -> std::ops::Range<usize> {
-    let adj_min = (paint_y - scroll_pad_top).max(0.0);
-    let adj_max = (paint_y - scroll_pad_top + viewport_height).max(adj_min);
+    let loaded_origin = list.loaded_origin_y(scroll_pad_top);
+    #[allow(clippy::cast_possible_truncation)]
+    let adj_min = (f64::from(paint_y) - loaded_origin) as f32;
+    #[allow(clippy::cast_possible_truncation)]
+    let adj_max = (f64::from(paint_y) + f64::from(viewport_height) - loaded_origin) as f32;
     list.visible_range(adj_min, adj_max, overscan)
 }
 

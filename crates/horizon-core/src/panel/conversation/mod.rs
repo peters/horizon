@@ -29,7 +29,7 @@ mod tests;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use horizon_conversation::AgentKind;
+use horizon_conversation::{AgentKind, LineRange};
 use serde::{Deserialize, Serialize};
 
 use super::{Panel, PanelKind};
@@ -225,6 +225,34 @@ impl Panel {
         self.content
             .terminal()
             .is_some_and(|terminal| self.conversation.is_settled(terminal))
+    }
+
+    /// Request loading the history page containing absolute `line` for this panel.
+    pub fn request_conversation_page_containing(
+        &mut self,
+        line: u64,
+        worker: &ConversationWorker,
+    ) -> PageRequestStatus {
+        match self.content.terminal() {
+            Some(terminal) => self.conversation.request_page_containing(line, terminal, worker),
+            None => PageRequestStatus::NotLoaded,
+        }
+    }
+
+    /// Schedule releasing all loaded older pages outside `keep_range` for this panel.
+    pub fn release_conversation_pages_outside(&mut self, keep_range: LineRange, worker: &ConversationWorker) -> bool {
+        self.conversation.release_outside(keep_range, worker)
+    }
+
+    /// Schedule enforcing the resident older-page window around `keep_range` for this panel.
+    pub fn enforce_conversation_history_window(
+        &mut self,
+        keep_range: LineRange,
+        max_older_pages: usize,
+        worker: &ConversationWorker,
+    ) -> bool {
+        self.conversation
+            .enforce_history_window(keep_range, max_older_pages, worker)
     }
 
     /// Record a local file path that the person dropped or pasted into this panel.
