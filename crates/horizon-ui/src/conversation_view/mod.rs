@@ -24,6 +24,7 @@ mod inline;
 mod nav_keys;
 mod premeasure;
 mod question;
+mod scroll_anim;
 pub mod style;
 mod table;
 mod tool_run;
@@ -53,6 +54,8 @@ mod picture_placeholder_tests;
 #[cfg(test)]
 mod quiet_blocks_tests;
 #[cfg(test)]
+mod scroll_anim_tests;
+#[cfg(test)]
 mod scroll_input_tests;
 #[cfg(test)]
 mod tests;
@@ -79,7 +82,7 @@ use style::ConversationMetrics;
 #[cfg(test)]
 use viewport::block_layout_cache_key;
 use viewport::build_vertical_scroll_area;
-use virtual_list::{ScrollAnchor, VirtualListState};
+use virtual_list::{ScrollAnchor, ScrollFrameFinish, VirtualListState};
 
 pub use cache::{DEFAULT_CACHE_CAPACITY, DEFAULT_CACHE_MAX_BYTES, LayoutCacheStats};
 #[allow(unused_imports)]
@@ -90,6 +93,11 @@ pub use nav_keys::{
 };
 #[cfg(test)]
 pub(crate) use tests::metrics_for_test;
+#[allow(unused_imports)]
+pub use scroll_anim::{
+    SCROLL_ANIM_DURATION_SECS, SCROLL_ANIM_MAX_TRAVEL_VIEWPORTS, ScrollAnimStep, ScrollAnimTarget, ScrollAnimation,
+    ease_out_cubic,
+};
 #[allow(unused_imports)]
 pub use virtual_list::{BlockAlign, ScrollToBlock};
 
@@ -279,6 +287,7 @@ pub struct ConversationView {
     last_rendered_app_frame: u64,
     last_embed_check_revision: u64,
     last_doc_has_embeds: bool,
+    last_scroll_area_id: Option<egui::Id>,
     #[cfg(test)]
     last_frame_shaped_galleys: usize,
     #[cfg(test)]
@@ -301,6 +310,7 @@ struct ScrollViewportPassOutput {
     pre_viewport_anchor: Option<ScrollAnchor>,
     actual_scroll_y: f32,
     actual_content_height: f32,
+    scrollbar_interacted: bool,
 }
 
 impl ConversationView {
@@ -329,6 +339,7 @@ impl ConversationView {
             last_rendered_app_frame: 0,
             last_embed_check_revision: 0,
             last_doc_has_embeds: false,
+            last_scroll_area_id: None,
             #[cfg(test)]
             last_frame_shaped_galleys: 0,
             #[cfg(test)]
@@ -461,6 +472,12 @@ impl ConversationView {
         self.virtual_list.jump_to_latest();
     }
 
+    /// Smoothly animate to the live bottom (or jump immediately under reduced motion).
+    /// Follow-the-tail turns on when the animation lands.
+    pub fn animate_to_latest(&mut self) {
+        self.virtual_list.animate_to_latest();
+    }
+
     /// Programmatically set the vertical scroll offset (for tests or restored state).
     #[allow(dead_code)]
     pub fn set_scroll_offset_y(&mut self, offset: f32) {
@@ -473,9 +490,30 @@ impl ConversationView {
         self.virtual_list.scroll_to_block(block_id, align)
     }
 
+    /// Smoothly animate to `block_id` aligned at `align` inside the viewport
+    /// (or jump immediately under reduced motion).
+    #[allow(dead_code)]
+    pub fn animate_scroll_to_block(&mut self, block_id: BlockId, align: BlockAlign) -> ScrollToBlock {
+        self.virtual_list.animate_scroll_to_block(block_id, align)
+    }
+
     /// Pin the scroll position to the first loaded block at the top of the viewport.
+    #[allow(dead_code)]
     pub fn scroll_to_loaded_top(&mut self) -> ScrollToBlock {
         self.virtual_list.scroll_to_loaded_top()
+    }
+
+    /// Smoothly animate to the first loaded block at the top of the viewport
+    /// (or jump immediately under reduced motion).
+    pub fn animate_to_loaded_top(&mut self) -> ScrollToBlock {
+        self.virtual_list.animate_to_loaded_top()
+    }
+
+    /// Whether a scroll animation is currently pending or running.
+    #[allow(dead_code)]
+    #[must_use]
+    pub const fn is_scroll_animating(&self) -> bool {
+        self.virtual_list.is_animating()
     }
 
     /// Step the scroll position vertically by one viewport minus one line of
@@ -571,8 +609,7 @@ impl ConversationView {
 
         let mut actions = Vec::new();
         let viewport_height = scroll_rect.height().max(1.0);
-        self.virtual_list
-            .sync_viewport_height(viewport_height, metrics.scroll_pad_top);
+        self.prepare_scroll_animation_for_frame(ui, viewport_height, content_pad_y, options, &metrics);
         let pass_out = self.run_scroll_viewport_pass(
             ui,
             &rects,
@@ -598,13 +635,16 @@ impl ConversationView {
         }
         self.virtual_list.flush_offsets(metrics.block_gap);
         let user_scroll_delta = pass_out.actual_scroll_y - pass_out.painted_y;
-        self.virtual_list.finish_scroll_frame(
-            pass_out.actual_scroll_y,
-            pass_out.actual_content_height,
+        self.virtual_list.finish_scroll_frame(ScrollFrameFinish {
+            actual_scroll_y: pass_out.actual_scroll_y,
+            painted_y: pass_out.painted_y,
+            actual_content_height: pass_out.actual_content_height,
             viewport_height,
             content_pad_y,
-            metrics.tail_threshold,
-        );
+            tail_threshold: metrics.tail_threshold,
+            scrollbar_interacted: pass_out.scrollbar_interacted,
+            any_height_changed: pass_out.any_height_changed,
+        });
         let needs_same_frame_discard = pass_out.any_height_changed
             && self.reconcile_post_viewport_anchor(
                 pass_out.painted_y,
@@ -641,6 +681,35 @@ impl ConversationView {
             total_height: self.virtual_list.total_height(),
             first_visible_block: self.virtual_list.first_visible_block(metrics.scroll_pad_top),
         }
+    }
+
+    fn prepare_scroll_animation_for_frame(
+        &mut self,
+        ui: &Ui,
+        viewport_height: f32,
+        content_pad_y: f32,
+        options: ConversationViewOptions,
+        metrics: &ConversationMetrics,
+    ) {
+        let now_secs = ui.input(|input| input.time);
+        let reduced_motion = ui.style().animation_time <= 0.0;
+        self.virtual_list
+            .sync_viewport_height(viewport_height, metrics.scroll_pad_top);
+        if options.pointer_interactive
+            && self.virtual_list.is_animating()
+            && self
+                .last_scroll_area_id
+                .is_some_and(|scroll_id| vertical_scrollbar_drag_active(ui, scroll_id))
+        {
+            self.virtual_list.cancel_scroll_animation();
+        }
+        self.virtual_list.step_scroll_animation(
+            now_secs,
+            reduced_motion,
+            viewport_height,
+            content_pad_y,
+            metrics.scroll_pad_top,
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -714,6 +783,12 @@ impl ConversationView {
             },
         );
 
+        let scroll_area_id = scroll_out.inner.id;
+        self.last_scroll_area_id = Some(scroll_area_id);
+        let scrollbar_interacted = options.pointer_interactive
+            && (self.virtual_list.is_animating() || self.virtual_list.applied_scroll_to_bottom_this_frame())
+            && vertical_scrollbar_interacted(ui, scroll_area_id);
+
         ScrollViewportPassOutput {
             visible_block_count,
             any_height_changed,
@@ -722,6 +797,7 @@ impl ConversationView {
             pre_viewport_anchor,
             actual_scroll_y: scroll_out.inner.state.clamped_offset().y,
             actual_content_height: scroll_out.inner.content_size.y,
+            scrollbar_interacted,
         }
     }
 
@@ -776,4 +852,23 @@ pub(super) fn exact_hovered(response: &egui::Response, rect: Rect) -> bool {
 /// without a pointer position).
 pub(super) fn exact_clicked(response: &egui::Response, rect: Rect) -> bool {
     response.clicked() && response.interact_pointer_pos().is_none_or(|pos| rect.contains(pos))
+}
+
+/// Return `true` when the vertical scrollbar (`d == 1`) is actively being
+/// dragged with a pointer button currently held down (safe to query before
+/// `ScrollArea::show_viewport` without reading a prior pass's click).
+fn vertical_scrollbar_drag_active(ui: &Ui, scroll_area_id: egui::Id) -> bool {
+    let v_bar_id = scroll_area_id.with(1usize);
+    ui.ctx().is_being_dragged(v_bar_id) && ui.input(|input| input.pointer.any_down())
+}
+
+/// Return `true` when the person pressed, clicked, or dragged the vertical
+/// scrollbar (`d == 1`) of `scroll_area_id` during the current pass.
+fn vertical_scrollbar_interacted(ui: &Ui, scroll_area_id: egui::Id) -> bool {
+    let v_bar_id = scroll_area_id.with(1usize);
+    ui.ctx().is_being_dragged(v_bar_id)
+        || ui
+            .ctx()
+            .read_response(v_bar_id)
+            .is_some_and(|resp| resp.is_pointer_button_down_on() || resp.dragged() || resp.clicked())
 }

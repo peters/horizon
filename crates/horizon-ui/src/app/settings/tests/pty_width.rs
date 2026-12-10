@@ -1,14 +1,16 @@
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use horizon_core::{
-    CONVERSATION_MIN_PTY_COLS, CONVERSATION_MIN_PTY_ROWS, Config, ConversationPtyWidthMode, PanelKind, PanelOptions,
-    PanelView,
+    CONVERSATION_MIN_PTY_COLS, CONVERSATION_MIN_PTY_ROWS, Config, ConversationPtyWidthMode, PanelId, PanelKind,
+    PanelOptions, PanelView,
 };
 
 use super::super::SettingsTab;
 use super::{click_at, ephemeral, find_switch_near_label, find_text, painted_texts, window_frame};
+use crate::app::HorizonApp;
 use crate::app::test_support::{
     end_board_programs, isolate_startup_background_workers, raw_input, run_app_frame_with_input,
     settle_startup_background_work, test_app_with_startup,
@@ -16,6 +18,44 @@ use crate::app::test_support::{
 
 const ROW_TITLE: &str = "Keep a wide terminal in agent panels";
 const ROW_TEXT_PREFIX: &str = "An agent panel keeps a terminal of at least 120 columns and 30 rows.";
+
+/// Writes an executable quiet script that ignores agent CLI flags (such as
+/// `--session-id <uuid>` prepended for `PanelKind::Claude`), prints an optional
+/// readiness marker, and sleeps silently so the panel stays alive and quiet.
+fn write_quiet_agent_script(dir: &Path, name: &str, ready_marker: Option<&str>) -> String {
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = dir.join(name);
+    let body = match ready_marker {
+        Some(marker) => format!("#!/bin/sh\nstty -echo 2>/dev/null || true\nprintf '{marker}\\r\\n'\nexec sleep 60\n"),
+        None => "#!/bin/sh\nexec sleep 60\n".to_owned(),
+    };
+    std::fs::write(&path, body).expect("write quiet agent script");
+    #[cfg(unix)]
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod quiet agent script");
+    path.display().to_string()
+}
+
+fn wait_for_panel_ready(app: &mut HorizonApp, panel_id: PanelId, marker: &str, timeout: Duration) {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let _ = app.drain_panel_output();
+        let text = app
+            .board
+            .panel(panel_id)
+            .expect("panel")
+            .terminal()
+            .expect("terminal")
+            .last_lines_text(20);
+        if text.contains(marker) {
+            let _ = app.drain_panel_output();
+            return;
+        }
+        assert!(Instant::now() < deadline, "terminal must print {marker}, got:\n{text}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
 
 #[test]
 fn agents_section_renders_keep_wide_terminal_only_when_conversation_view_on_and_persists() {
@@ -129,10 +169,10 @@ fn fresh_default_store_latches_agent_panel_and_settings_toggle_resizes_terminal_
     let viewport = [1440.0_f32, 960.0];
 
     let ws = app.board.create_workspace("tide-pool");
+    let quiet_script = write_quiet_agent_script(temp.path(), "pty-width-resize.sh", None);
     let make_opts = |kind: PanelKind, pos: [f32; 2]| PanelOptions {
         kind,
-        command: Some("/bin/sh".into()),
-        args: vec!["-c".into(), "exec sleep 60".into()],
+        command: Some(quiet_script.clone()),
         cwd: Some(temp.path().to_path_buf()),
         position: Some(pos),
         size: Some([380.0, 320.0]),
@@ -218,12 +258,12 @@ fn settings_window_open_and_closed_request_zero_idle_repaints_with_default_fixed
     let viewport = [1440.0_f32, 960.0];
 
     let ws = app.board.create_workspace("tide-pool");
+    let quiet_script = write_quiet_agent_script(temp.path(), "pty-width-idle.sh", Some("READY"));
     let agent_id = app
         .create_panel_with_options(
             PanelOptions {
                 kind: PanelKind::Claude,
-                command: Some("/bin/sh".into()),
-                args: vec!["-c".into(), "exec sleep 60".into()],
+                command: Some(quiet_script),
                 cwd: Some(temp.path().to_path_buf()),
                 position: Some([40.0, 40.0]),
                 size: Some([380.0, 320.0]),
@@ -233,6 +273,11 @@ fn settings_window_open_and_closed_request_zero_idle_repaints_with_default_fixed
         )
         .expect("create agent panel");
     app.settle_panel_starts();
+    wait_for_panel_ready(&mut app, agent_id, "READY", Duration::from_secs(15));
+    assert!(
+        !app.board.panel(agent_id).expect("agent panel").child_exited(),
+        "quiet agent script must stay running across idle checks"
+    );
     app.set_panel_conversation_view(&ctx, agent_id, PanelView::Terminal);
     app.wait_for_settings_io();
 
@@ -295,6 +340,10 @@ fn settings_window_open_and_closed_request_zero_idle_repaints_with_default_fixed
     // 3. Settings closed again.
     app.toggle_settings();
     assert_sixty_idle_frames(&mut app, &mut t, "settings closed again");
+    assert!(
+        !app.board.panel(agent_id).expect("agent panel").child_exited(),
+        "quiet agent script must still be running after all idle checks"
+    );
 
     end_board_programs(&mut app);
 }

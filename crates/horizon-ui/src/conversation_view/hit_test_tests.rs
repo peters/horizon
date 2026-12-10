@@ -735,8 +735,15 @@ fn jump_to_live_hit_test_respects_edges_and_shadows_underlying_links() {
     let _ = h.click(pos2(jump_rect.min.x - 2.0, jump_rect.center().y));
     assert!(!h.frame(Vec::new()).output.is_at_bottom);
 
-    // Clicking inside Jump to live jumps to bottom and does not activate any underlying link.
+    // Clicking inside Jump to live animates to bottom within 220 ms and does not activate any underlying link.
     let jump_click = h.click(jump_rect.center());
     assert!(jump_click.output.actions.is_empty());
-    assert!(h.frame(Vec::new()).output.is_at_bottom);
+    let mut settled = h.frame(Vec::new());
+    for _ in 0..15 {
+        if !h.view.is_scroll_animating() {
+            break;
+        }
+        settled = h.frame(Vec::new());
+    }
+    assert!(settled.output.is_at_bottom);
 }

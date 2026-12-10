@@ -460,9 +460,15 @@ fn tail_follow_scroll_stay_and_jump_to_live_button() {
         view.scroll_offset_y()
     );
 
-    // Clicking "Jump to live" returns to the end and re-enables tail-follow.
+    // Clicking "Jump to live" animates smoothly to the end within 220 ms and re-enables tail-follow.
     let _ = click_at(&ctx, size, jump_rect.center(), &mut view, &doc, options);
-    let live_frame = run_frame_with_events(&ctx, size, Vec::new(), &mut view, &doc, options);
+    let mut live_frame = run_frame_with_events(&ctx, size, Vec::new(), &mut view, &doc, options);
+    for _ in 0..15 {
+        if !view.is_scroll_animating() {
+            break;
+        }
+        live_frame = run_frame_with_events(&ctx, size, Vec::new(), &mut view, &doc, options);
+    }
     assert!(live_frame.output.is_at_bottom);
     assert!(view.is_following_tail());
     assert!(view.scroll_offset_y() > offset_while_scrolled_up + 50.0);

@@ -305,6 +305,22 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   search bar keeps its keys. Terminal view still forwards all eight keys to the
   PTY unchanged, `StopGuard` handling of `Escape` stays unchanged, and every
   automated test passes with zero idle repaints.
+- **CV-71** Start a real agent (Claude Code and Codex) in Conversation view on
+  an isolated desktop and produce a multi-turn transcript of at least 20 screens
+  with an active streaming turn at the bottom. Scroll 20 or more screens up to
+  the top while output streams, start a 60 frames per second capture, and click
+  **Jump to live**. Then press `Home`, wait for arrival, and press `End`. Then
+  press `Home`, click **Jump to live**, and scroll up with the mouse wheel
+  about 60 ms into the motion. Inspect the capture at 0.25x speed. Also run
+  `cargo test --locked -p horizon-ui scroll_anim` and
+  `cargo test --locked -p horizon-ui scroll_animation_end_home_cancel_and_reduced_motion_settle_to_zero_idle_repaints`.
+  Result: **Jump to live**, `Home`, and `End` start at most 1.5 viewports from
+  the target, ease out smoothly in about 190 ms (at most 220 ms) with zero
+  overshoot, track the live streaming bottom, and turn follow-tail on when they
+  land; `PageUp` and `PageDown` stay instant; wheel input mid-flight cancels
+  the animation within 1 frame without snapping to the bottom; reduced motion
+  (`style.animation_time <= 0.0`) jumps in 0 animation frames; and every
+  automated test passes with zero idle repaint requests.
 - **CV-26** Select text from one block into the next and copy it. Click
   **Copy** on a code block. Result: the clipboard has the selected text, then
   the code only.
@@ -628,7 +644,7 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   unavailable` row without **Open**; the unknown-kind PDF shows its file name
   and **Open**; switching to **Terminal** shows the raw terminal and releases
   image textures, and switching back to **Conversation** restores the pictures.
-- **CV-66** Start the frozen candidate binary on an isolated desktop with a
+- **CV-69** Start the frozen candidate binary on an isolated desktop with a
   private home and two agent panels (one wide and one narrow) that run a
   stand-in script. The script prints a synthetic picture path whose file
   appears after 2 seconds and prints one text line directly below the picture.

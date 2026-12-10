@@ -775,20 +775,18 @@ fn streaming_output_follows_tail_and_jump_to_live_resumes_after_scroll_up() {
     assert!(!view_ref.is_following_tail());
     assert!((view_ref.scroll_offset_y() - offset_before).abs() < 2.0);
 
-    // Click 'Jump to live' -> resumes follow-tail and shows turn 20.
+    // Click 'Jump to live' -> animates smoothly to turn 20 within 220 ms and resumes follow-tail.
     let _ = click_at(&ctx, &mut app, jump_rect.center());
-    let after_jump = frame(&ctx, &mut app, Vec::new());
-    let after_jump_settle = frame(&ctx, &mut app, Vec::new());
+    let mut after_jump = frame(&ctx, &mut app, Vec::new());
+    for _ in 0..15 {
+        if !app.panel_render_caches.conversation_views[&panel_id].is_scroll_animating() {
+            break;
+        }
+        after_jump = frame(&ctx, &mut app, Vec::new());
+    }
+    assert!(app.panel_render_caches.conversation_views[&panel_id].is_following_tail());
     assert!(
-        app.panel_render_caches
-            .conversation_views
-            .get(&panel_id)
-            .expect("view")
-            .is_following_tail()
-    );
-    assert!(
-        find_text_rect(&after_jump, "Streamed turn 20").is_some()
-            || find_text_rect(&after_jump_settle, "Streamed turn 20").is_some(),
+        find_text_rect(&after_jump, "Streamed turn 20").is_some(),
         "Jump to live must bring latest streamed turn into view"
     );
 }
