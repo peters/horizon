@@ -691,21 +691,48 @@ workstation off the UI thread. They also write the pixel dimensions of each
 picture into the published conversation document.
 
 - **Untrusted input.** Every `ConversationPictureRequest` and
-  `ConversationPictureCancel` from an away device is untrusted. The content
-  of each picture file is untrusted. An agent or another process can write,
-  replace, or remove a picture file at any time.
+  `ConversationPictureCancel` from an away device is untrusted (including
+  `block_id` and `embed_index`). The conversation document text that names an
+  embed path is untrusted. The content of each picture file is untrusted. An
+  agent or another process can write, replace, or remove a picture file at any
+  time.
 - **Document identity only, same resolver as desktop.** The home never accepts
   a file path from an away device. It looks up `(panel_id, stream_epoch,
   revision, block_id, embed_index)` inside the panel's active conversation
   document or bounded revision history (`MAX_CONVERSATION_REVISION_HISTORY =
-  16`) for an actively subscribed `subscriber_id`. It verifies that the target
+  16`) for an actively subscribed `subscriber_id`. It checks that the target
   embed has `EmbedKind::Image`, builds `ConversationAssetRoots` through the
   single shared `PanelConversationAssetSource::roots_for_document` function
-  used by desktop `panel_conversation_asset_roots` (`launch_cwd` with no `.`
-  fallback when absent, `attached_files`, and `doc.agent_sent_files`, with
-  `MAX_CONVERSATION_ASSET_BYTES = 20 MiB`), and opens the file through
-  `open_resolved_asset`. An away device can never read a file that the desktop
-  conversation view would not show.
+  used by desktop `panel_conversation_asset_roots_for_node` (`launch_cwd` with
+  no `.` fallback when absent, `attached_files`, `panel_upload` for that panel
+  only, and `doc.agent_sent_files`, with `MAX_CONVERSATION_ASSET_BYTES =
+  20 MiB`), and opens the file through `open_resolved_asset`. An away device
+  can never read a file that the desktop conversation view would not show.
+- **Own panel upload folder only, decided by identity of opened directories.**
+  For `panel_upload`, `crates/horizon-core/src/conversation_assets/upload.rs`
+  and `dir_identity.rs` share the upload root, `node_folder`, `panel_folder`,
+  and `is_upload_name` rules of `crates/horizon-core/src/sync/panel_upload`.
+  Before walking any candidate path, the resolver opens the current cache
+  upload root and the legacy `.horizon-panel-files` root (when they exist)
+  without following symlinks below the cache or home folder and records each
+  opened handle's `(st_dev, st_ino)` identity through `MetadataExt`. During
+  `walk_confined_in_dir` (including every ancestor directory opened along the
+  root and every step of `agent_sent_files`), every opened directory handle is
+  compared by `(st_dev, st_ino)` with those recorded identities, never by path
+  spelling, `Path::starts_with`, string comparison, `canonicalize` of a request
+  path, or case folding. The own-upload branch proves ownership by identity as
+  well: the asset path must be absolute or start with `~/`, must contain no
+  `..` component, must open a parent directory handle with the same `(st_dev,
+  st_ino)` as the panel's own opened private upload folder (checked for owner
+  UID, `0700` mode, and `O_NOFOLLOW`), must match `is_upload_name`, and must
+  open as a regular file owned by the home user with `O_NOFOLLOW | O_NONBLOCK`
+  and `fstat` device, inode, owner, and size checks. Every other path that
+  enters either private upload tree (another panel's upload folder, changed
+  letter case on case-insensitive APFS, NFC/NFD folder normalization variants,
+  symlinked ancestors, bind mounts or firmlinks, unfinished `.part` files,
+  non-upload file names, subdirectories, symlinks, or `..` paths) is refused
+  with `NotAllowed`, even when `launch_cwd` is `$HOME` or `agent_sent_files`
+  names the path.
 - **Off-UI-thread decode, content sniffing, and bounded re-encode.** All file
   reads (`read_bounded_opened_file_cancellable`), content-sniffed image
   decoding (`ImageReader::with_guessed_format`, never trusting file extensions),
@@ -724,7 +751,17 @@ picture into the published conversation document.
   unsubscribe, and session reset set the job's atomic cancel flag and drop
   pending chunks.
 - **Not guaranteed.** The home does not send raw original files or animation
-  frames beyond the first frame; re-encoded JPEG output is lossy.
+  frames beyond the first frame; re-encoded JPEG output is lossy. Isolation of
+  private upload trees is decided by the identity of opened directories, not by
+  file inode: a hard link to an uploaded file placed inside another allowed
+  root shares the file inode in a different directory outside the upload trees
+  and is not blocked by the upload-tree guard. A local process running as the
+  home user already has full read and write access to every upload folder and
+  can read, copy, hard-link, modify, or replace files before the worker reads
+  them. Because `panel_upload` allows every complete picture upload in that
+  panel's own upload folder, a second paired away device subscribed to the same
+  panel can also view a picture that the first away device uploaded to that
+  panel.
 
 ### Dimension stamps in the published document
 
