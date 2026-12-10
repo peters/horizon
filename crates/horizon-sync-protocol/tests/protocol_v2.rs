@@ -1065,3 +1065,86 @@ fn panel_summary_last_activity_roundtrips_clamps_future_and_old_peer_ignores_fie
         .encode_to_vec()
     );
 }
+
+#[test]
+fn panel_summary_agent_update_wait_roundtrips_maps_unknown_to_none_and_old_peer_ignores_field_36() {
+    use horizon_sync_protocol::AgentUpdateWait;
+
+    #[derive(prost::Message)]
+    struct LegacyPanelSummary {
+        #[prost(string, tag = "1")]
+        node_id: String,
+        #[prost(string, tag = "2")]
+        panel_id: String,
+        #[prost(string, tag = "3")]
+        workspace_id: String,
+        #[prost(string, tag = "4")]
+        name: String,
+        #[prost(uint64, tag = "35")]
+        last_activity_at_ms: u64,
+    }
+
+    let panel = |panel_id: &str, agent_update_wait: i32| PanelSummary {
+        node_id: "n1".into(),
+        panel_id: panel_id.into(),
+        workspace_id: "w1".into(),
+        name: "Claude".into(),
+        last_activity_at_ms: 1_700_000_000_000,
+        agent_update_wait,
+        ..Default::default()
+    };
+
+    let panels = vec![
+        panel("p-none", AgentUpdateWait::None as i32),
+        panel("p-working", AgentUpdateWait::Working as i32),
+        panel("p-needs", AgentUpdateWait::NeedsYou as i32),
+        panel("p-bg", AgentUpdateWait::BackgroundWork as i32),
+        panel("p-idle", AgentUpdateWait::IdleTooShort as i32),
+        panel("p-focused", AgentUpdateWait::Focused as i32),
+        panel("p-unknown-pos", 99),
+        panel("p-unknown-neg", -1),
+    ];
+    let expected = [
+        AgentUpdateWait::None as i32,
+        AgentUpdateWait::Working as i32,
+        AgentUpdateWait::NeedsYou as i32,
+        AgentUpdateWait::BackgroundWork as i32,
+        AgentUpdateWait::IdleTooShort as i32,
+        AgentUpdateWait::Focused as i32,
+        AgentUpdateWait::None as i32,
+        AgentUpdateWait::None as i32,
+    ];
+
+    let EnvelopePayload::NodePublish(published) = roundtrip_wire(EnvelopePayload::NodePublish(NodePublish {
+        node_id: "n1".into(),
+        catalog_rev: 1,
+        panels: panels.clone(),
+        ..Default::default()
+    })) else {
+        panic!("expected NodePublish");
+    };
+    let published_waits: Vec<i32> = published.panels.iter().map(|p| p.agent_update_wait).collect();
+    assert_eq!(published_waits, expected);
+
+    let EnvelopePayload::BoardSummary(board) = roundtrip_wire(EnvelopePayload::BoardSummary(BoardSummary {
+        store_id: "store-wait".into(),
+        board_rev: 1,
+        panels,
+        ..Default::default()
+    })) else {
+        panic!("expected BoardSummary");
+    };
+    let board_waits: Vec<i32> = board.panels.iter().map(|p| p.agent_update_wait).collect();
+    assert_eq!(board_waits, expected);
+
+    // An older peer ignores field 36 and keeps the fields that it knows.
+    let wire_panel = published.panels[1].encode_to_vec();
+    let old_peer = LegacyPanelSummary::decode(wire_panel.as_slice()).expect("old peer decodes");
+    assert_eq!(old_peer.panel_id, "p-working");
+    assert_eq!(old_peer.last_activity_at_ms, 1_700_000_000_000);
+
+    // A panel from an older home decodes with AGENT_UPDATE_WAIT_NONE (0).
+    let from_old_peer = PanelSummary::decode(old_peer.encode_to_vec().as_slice()).expect("new peer decodes");
+    assert_eq!(from_old_peer.agent_update_wait, AgentUpdateWait::None as i32);
+    assert_eq!(from_old_peer.last_activity_at_ms, 1_700_000_000_000);
+}

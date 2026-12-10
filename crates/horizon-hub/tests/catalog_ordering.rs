@@ -622,3 +622,60 @@ fn hub_relays_panel_last_activity_and_clamps_future_values() {
         assert_eq!(time_of("p-unknown"), 0);
     }
 }
+
+#[test]
+fn hub_relays_panel_agent_update_wait_and_maps_unknown_to_none() {
+    use horizon_sync_protocol::AgentUpdateWait;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let hub = start_hub(&fast_hub_config(tmp.path().join("hub.sqlite"))).expect("start hub");
+    let now = unix_now_ms();
+    let (tok_node, tok_view) = hub
+        .with_store(|s| {
+            Ok::<_, horizon_hub::HubError>((
+                s.issue_device("dev-home", "Home", DeviceRole::Full, "rig-home", now)?
+                    .bearer_token,
+                s.issue_device("dev-away", "Away", DeviceRole::ViewAndApprove, "", now)?
+                    .bearer_token,
+            ))
+        })
+        .expect("issue");
+    let mut ws_node = connect_peer(hub.local_addr(), &tok_node, "dev-home", DeviceRole::Full, "rig-home");
+    let mut ws_view = connect_peer(hub.local_addr(), &tok_view, "dev-away", DeviceRole::ViewAndApprove, "");
+
+    let panel_with = |panel_id: &str, agent_update_wait: i32| {
+        let mut panel = mk_panel(panel_id, "ws-1", "Claude", 0, [0.0, 0.0], [640.0, 400.0]);
+        panel.kind = PanelKind::Claude as i32;
+        panel.agent_update_wait = agent_update_wait;
+        panel
+    };
+    send_payload(
+        &mut ws_node,
+        EnvelopePayload::NodePublish(NodePublish {
+            node_id: "rig-home".into(),
+            catalog_rev: 1,
+            workspaces: vec![mk_ws("ws-1", "Work", 0, [0.0, 0.0])],
+            panels: vec![
+                panel_with("p-working", AgentUpdateWait::Working as i32),
+                panel_with("p-bg", AgentUpdateWait::BackgroundWork as i32),
+                panel_with("p-unknown", 42),
+                panel_with("p-none", AgentUpdateWait::None as i32),
+            ],
+            ..NodePublish::default()
+        }),
+    );
+
+    let board = recv_board_summary(&mut ws_view, |b| b.panels.len() == 4);
+    let wait_of = |panel_id: &str| {
+        board
+            .panels
+            .iter()
+            .find(|p| p.panel_id == panel_id)
+            .unwrap_or_else(|| panic!("missing {panel_id}"))
+            .agent_update_wait
+    };
+    assert_eq!(wait_of("p-working"), AgentUpdateWait::Working as i32);
+    assert_eq!(wait_of("p-bg"), AgentUpdateWait::BackgroundWork as i32);
+    assert_eq!(wait_of("p-unknown"), AgentUpdateWait::None as i32);
+    assert_eq!(wait_of("p-none"), AgentUpdateWait::None as i32);
+}

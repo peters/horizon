@@ -35,14 +35,14 @@ use crate::repo_clone::{
     sanitize_repo_search_request,
 };
 use crate::{
-    Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello, INPUT_MODES_KNOWN,
-    InputOutcome, MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_CAPABILITIES, MAX_COORDINATE_MAGNITUDE, MAX_ID_BYTES,
-    MAX_LABEL_CHARS, MAX_PATH_BYTES, MAX_PROMPT_REPLY_BYTES, MAX_RAW_INPUT_BYTES, MAX_RESTART_REASON_CHARS,
-    MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS, MAX_SYNC_CURSORS, MAX_SYNC_LINE_BYTES, MAX_SYNC_NODES,
-    MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_SCROLLBACK_LINES, MAX_SYNC_TOKEN_BYTES, MAX_SYNC_TOTAL_PANELS,
-    MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MIN_SYNC_TOKEN_BYTES, PROTOCOL_VERSION, PanelKind,
-    PanelSummary, PanelSyncCursor, PendingRestart, PromptAction, PromptDecision, ScreenSnapshot, SyncEnvelope,
-    WorkspaceLayoutPreset, WorkspaceSummary, effective_client_input_ttl_ms,
+    AgentUpdateWait, Attention, BoardSummary, ClientInput, ClientInputPayload, DeviceRole, EnvelopePayload, Hello,
+    INPUT_MODES_KNOWN, InputOutcome, MAX_BATCH_ANSI_BYTES, MAX_BATCH_LINES, MAX_CAPABILITIES, MAX_COORDINATE_MAGNITUDE,
+    MAX_ID_BYTES, MAX_LABEL_CHARS, MAX_PATH_BYTES, MAX_PROMPT_REPLY_BYTES, MAX_RAW_INPUT_BYTES,
+    MAX_RESTART_REASON_CHARS, MAX_SCROLLBACK_PAGE_LIMIT, MAX_SUBSCRIBED_PANELS, MAX_SYNC_CURSORS, MAX_SYNC_LINE_BYTES,
+    MAX_SYNC_NODES, MAX_SYNC_PANELS_PER_WORKSPACE, MAX_SYNC_SCROLLBACK_LINES, MAX_SYNC_TOKEN_BYTES,
+    MAX_SYNC_TOTAL_PANELS, MAX_SYNC_WORKSPACES, MAX_TERMINAL_COLS, MAX_TERMINAL_ROWS, MIN_SYNC_TOKEN_BYTES,
+    PROTOCOL_VERSION, PanelKind, PanelSummary, PanelSyncCursor, PendingRestart, PromptAction, PromptDecision,
+    ScreenSnapshot, SyncEnvelope, WorkspaceLayoutPreset, WorkspaceSummary, effective_client_input_ttl_ms,
 };
 
 const MAX_SGR_PARAM_BYTES: usize = 48;
@@ -513,6 +513,7 @@ fn sanitize_panel_summary(
         p.agent_effort.clear();
     }
     p.last_activity_at_ms = clamp_machine_timestamp_ms(p.last_activity_at_ms, now_ms);
+    p.agent_update_wait = AgentUpdateWait::try_from(p.agent_update_wait).map_or(0, |v| v as i32);
     clamp_coords(&mut [&mut p.position_x, &mut p.position_y, &mut p.width, &mut p.height])
 }
 

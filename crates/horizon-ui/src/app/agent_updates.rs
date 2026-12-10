@@ -25,6 +25,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use horizon_core::agent_update::{AgentActivity, AgentUpdateProbe, OutdatedProgram, QuietWatch};
+use horizon_core::sync::SyncAgentUpdateWait;
 use horizon_core::{Attention, Panel, PanelId};
 
 use super::HorizonApp;
@@ -62,6 +63,21 @@ pub(crate) struct AgentUpdateRestarts {
     waits: HashMap<PanelId, UpdateWait>,
 }
 
+impl AgentUpdateRestarts {
+    pub(super) fn wait_for(&self, panel_id: PanelId) -> Option<UpdateWait> {
+        self.waits.get(&panel_id).copied()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_wait_for_test(&mut self, panel_id: PanelId, wait: Option<UpdateWait>) {
+        if let Some(reason) = wait {
+            self.waits.insert(panel_id, reason);
+        } else {
+            self.waits.remove(&panel_id);
+        }
+    }
+}
+
 /// What a check found for one agent panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct AgentCheck {
@@ -91,6 +107,36 @@ impl UpdateWait {
             Self::Focused => "the panel has the focus",
         }
     }
+
+    /// The reason for a person: the same as [`Self::reason`], except that it
+    /// says when the restart of an idle panel comes.
+    pub(super) const fn tooltip_reason(self) -> &'static str {
+        match self {
+            Self::IdleTooShort => "the restart comes after two idle minutes",
+            other => other.reason(),
+        }
+    }
+
+    pub(super) const fn to_sync(self) -> SyncAgentUpdateWait {
+        match self {
+            Self::Working => SyncAgentUpdateWait::Working,
+            Self::NeedsYou => SyncAgentUpdateWait::NeedsYou,
+            Self::BackgroundWork => SyncAgentUpdateWait::BackgroundWork,
+            Self::IdleTooShort => SyncAgentUpdateWait::IdleTooShort,
+            Self::Focused => SyncAgentUpdateWait::Focused,
+        }
+    }
+
+    pub(super) fn from_sync(raw: i32) -> Option<Self> {
+        match SyncAgentUpdateWait::try_from(raw).ok()? {
+            SyncAgentUpdateWait::None => None,
+            SyncAgentUpdateWait::Working => Some(Self::Working),
+            SyncAgentUpdateWait::NeedsYou => Some(Self::NeedsYou),
+            SyncAgentUpdateWait::BackgroundWork => Some(Self::BackgroundWork),
+            SyncAgentUpdateWait::IdleTooShort => Some(Self::IdleTooShort),
+            SyncAgentUpdateWait::Focused => Some(Self::Focused),
+        }
+    }
 }
 
 /// Where the home looks for updated agent programs.
@@ -103,6 +149,16 @@ pub(super) enum UpdateHost {
 }
 
 impl HorizonApp {
+    /// Why `panel_id` waits for its agent-program update restart: local state
+    /// for a local panel, or the home's published state for a mirror panel.
+    pub(super) fn agent_update_wait(&self, panel_id: PanelId) -> Option<UpdateWait> {
+        if self.sync.is_mirror_panel(panel_id) {
+            self.sync.mirror_agent_update_wait(panel_id)
+        } else {
+            self.agent_updates.wait_for(panel_id)
+        }
+    }
+
     /// Starts a check of the agent programs when one is due, and asks for the
     /// pass of the next check. Reads only memory.
     pub(super) fn poll_agent_updates(&mut self, ctx: &egui::Context, host: UpdateHost) {
@@ -130,6 +186,11 @@ impl HorizonApp {
             .filter(|panel| self.may_check_for_update(panel))
             .filter_map(AgentUpdateProbe::of)
             .collect();
+        // A wait is published to away devices, so a panel that this check
+        // skips (its agent exited, or it restarts) loses its wait now.
+        self.agent_updates
+            .waits
+            .retain(|panel_id, _| probes.iter().any(|probe| probe.panel_id == *panel_id));
         tracing::debug!(panels = probes.len(), "checking the agent programs of the agent panels");
         if probes.is_empty() {
             return;
@@ -188,6 +249,7 @@ impl HorizonApp {
                 || AgentUpdateProbe::of(panel).as_ref() != Some(&check.probe)
                 || self.agent_updates.restarted_from.get(&panel_id) == Some(&outdated.executable)
             {
+                self.agent_updates.waits.remove(&panel_id);
                 continue;
             }
             if let Some(wait) = self.update_wait(panel) {

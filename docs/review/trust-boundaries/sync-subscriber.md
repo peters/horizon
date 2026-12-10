@@ -600,7 +600,8 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   `RemoteMirrorState` (`sync/prompt.rs`) caches each mirror panel's
   `BoardSummary` attention state, `attention_updated_at_ms`,
   `last_activity_at_ms` (a home-side sort hint for the sidebar order, used
-  only when it is not `0`), active prompt
+  only when it is not `0`), `agent_update_wait` (a home-side display hint for
+  the sidebar `Update` mark and tooltip, `SYNC-150`), active prompt
   metadata (`active_prompt_id`, `active_prompt_label`, already sanitized and
   bounded by the wire decoder), and ownership link hint (`owner_panel_id`,
   `owner_updated_at_ms`) in memory only. The home catalog planner

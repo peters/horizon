@@ -877,6 +877,22 @@ The value is a display and sort hint only. The order setting (`By last
 activity` or `Manual`) stays a setting of each device. The home does not
 publish the activity of its closed sessions.
 
+A Linux home with `features.restart_updated_agents` enabled also publishes
+`PanelSummary.agent_update_wait` (field `36`, `SYNC-150`) from
+`AgentUpdateRestarts.waits`. The enum gives the reason why a panel on an older
+agent program waits for its restart (`0` none, `1` working, `2` needs you, `3`
+background work, `4` idle too short, `5` focused). The value is in the catalog
+fingerprint and in the publisher republish signature, so a change publishes
+once and steady state publishes nothing. Protocol validation maps unknown
+values to `0`, and older peers ignore field `36`. A macOS home and a home with
+`features.restart_updated_agents` off always publish `0`. The value is a
+display hint only: an away device stores it in `RemoteMirrorState`, shows a
+small `Update` mark and a tooltip reason in the sidebar row, and takes no other
+action on it. A panel that the next check skips, because its agent exited or it
+restarts, loses its wait, so the mark does not stay. In a narrow sidebar the
+state text of the row goes away before the mark. `IdleTooShort` shows for at most about two minutes before the
+restart.
+
 ### 15. Home folder listing for away devices
 
 An away device with the **Full access** role can list one level of subfolders
