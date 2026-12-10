@@ -287,6 +287,15 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
 - **No file or network access.** The widget opens no file, starts no process
   and makes no network request. It never mutates domain state or writes to a
   terminal.
+- **Navigation-key isolation in Conversation view.** `conversation_view::nav_keys`
+  assigns one owner per frame to `PageUp`, `PageDown`, `Home`, `End`, and their
+  `Ctrl` (or `Cmd` on macOS) variants without `Alt` or `Shift`, and
+  `app/panels/conversation_body.rs` filters those eight chords (including press,
+  repeat, release, and standalone keypad functional events) before forwarding
+  keyboard events to `TerminalView::sync_for_conversation_view`. Zero nav-key
+  bytes reach the PTY in Conversation view even when a card is open or the
+  composer is unfocused, while `Escape` and `Ctrl+C` remain under `StopGuard`
+  and Terminal view keeps its direct PTY forwarding unchanged.
 - **Embeds go through EmbedPainter.** The widget draws embeds only through the
   `EmbedPainter` trait that the application supplies. The default placeholder
   paints fallback text and emits `ConversationAction::EmbedOpenRequested` only
@@ -318,23 +327,49 @@ untrusted input.
   and `horizon_core::conversation_assets::resolve_asset` reject every URL scheme
   (`http://`, `https://`, `file://`, `data:`, and other `scheme:` prefixes) and
   network/UNC paths (`//`, `\\`) before touching the filesystem.
-- **Root confinement, agent-sent files, symlink safety, and no existence
-  oracle.** `resolve_asset` and `open_resolved_asset` accept a file only when it
-  matches one of the panel's allowed sources:
+- **Root confinement, own panel uploads, agent-sent files, symlink safety, and
+  no existence oracle.** `resolve_asset` and `open_resolved_asset` accept a
+  file only when it matches one of the panel's allowed sources:
   1. `panel_cwd`, explicit `attached_files`, or `agent_output_dirs` (confined
      within the canonical directory root or, for an attached file, its canonical
      parent directory).
-  2. `agent_sent_files` (files the agent sent in this conversation): a path is
+  2. `panel_upload` (`PanelUploadScope`, in
+     `crates/horizon-core/src/conversation_assets/upload.rs` and
+     `dir_identity.rs`): complete Device Sync uploads (`is_upload_name`)
+     directly inside this panel's own private upload folder below
+     `horizon/panel-files/node-<digest>/panel-<digest>/` in the user cache
+     folder or legacy `.horizon-panel-files/panel-<digest>/`. Both private
+     upload tree isolation and own-panel ownership are decided by the identity
+     of opened directories (`(st_dev, st_ino)` from opened handles via
+     `MetadataExt`), never by path spelling, `Path::starts_with`, string
+     comparison, `canonicalize` of a request path, or case folding. Before the
+     walk, the resolver opens the current and legacy upload roots (when they
+     exist) without following symlinks below the cache or home folder and
+     records their `(st_dev, st_ino)` identities. Every directory handle opened
+     during `walk_confined_in_dir` (including root ancestors and `agent_sent_files`
+     parent walks) is compared against those identities. To qualify as own
+     upload, the asset path must be absolute or start with `~/`, must contain
+     no `..` component, must open a parent directory handle with the same
+     `(st_dev, st_ino)` as this panel's own opened private upload folder
+     (checked for owner UID, `0700` mode, and `O_NOFOLLOW`), and must open as a
+     user-owned regular file with `O_NOFOLLOW | O_NONBLOCK` and `fstat` device,
+     inode, owner, and size checks. Every other path that enters either private
+     upload tree (another panel's upload folder, changed letter case on
+     case-insensitive APFS, NFC/NFD folder normalization variants, symlinked
+     ancestors, bind mounts or firmlinks, unfinished `.part` files, non-upload
+     names, subdirectories, and symlinks) is refused even when `panel_cwd` is
+     `$HOME` or `agent_sent_files` names the path.
+  3. `agent_sent_files` (files the agent sent in this conversation): a path is
      allowed only when it appeared in an explicit sent-file marker in a
      non-code, non-quote AGENT block of this panel's own conversation (never
      from a PERSON block, tool output, or quoted output), contains no `..`
      segments, expands `~/` only to the home directory of the user that runs
-     the panel (never `~otheruser/`), and passes every other check (regular
-     file, no symlink escape from its own canonical parent directory, size cap,
-     no device or FIFO, no URL). This source is used only to show a downscaled
-     picture in that panel and for **Open**; it never sends the file anywhere,
-     and no other file kind is read (only its metadata for the Unknown kind
-     row).
+     the panel (never `~otheruser/`), stays outside other panels' private upload
+     folders, and passes every other check (regular file, no symlink escape from
+     its own canonical parent directory, size cap, no device or FIFO, no URL).
+     This source is used only to show a downscaled picture in that panel and for
+     **Open**; it never sends the file anywhere, and no other file kind is read
+     (only its metadata for the Unknown kind row).
   Every allowed source resolves the path component by component starting from
   the canonical allowed directory using relative `openat`/`statat`/`readlinkat`
   calls with `O_NOFOLLOW` on Unix (and equivalent component-by-component
@@ -405,6 +440,12 @@ untrusted input.
   upload displays the decoded pixels inside the embed frame.
 - They do not prevent an agent from writing valid image files inside its own
   working directory.
+- Because private upload tree isolation is decided by the identity of opened
+  directories (`(st_dev, st_ino)`), it does not block a hard link to an
+  uploaded file placed inside another allowed root (the hard link shares the
+  file inode in a different directory outside the upload trees). A local
+  process running as the home user already has full read and write access to
+  every upload folder and can copy, hard-link, modify, or replace files anyway.
 - Because `agent_sent_files` trusts explicit sent-file markers printed in an
   AGENT block of that panel, terminal output in an AGENT block can name any
   readable picture file of the user that runs the panel, and that panel then
@@ -412,16 +453,20 @@ untrusted input.
   anywhere, never reads non-image file contents (only metadata for the Unknown
   kind row), and never grants access from PERSON blocks, tool output, or quoted
   output.
-- **Panel sources and non-blocking resolver-gated Open.** One function in
-  `horizon-core::conversation_assets` (`panel_conversation_asset_roots`) builds
-  a panel's `ConversationAssetRoots` from real panel data:
+- **Panel sources and non-blocking resolver-gated Open.** One shared source in
+  `horizon-core::conversation_assets` (`PanelConversationAssetSource`, reached
+  through `panel_conversation_asset_roots_for_node` on desktop and
+  `SyncPanelRegistration::conversation_assets` on the home publisher) builds a
+  panel's `ConversationAssetRoots` from real panel data:
   1. `panel.launch_cwd` (agent panels keep their original launch directory even
      if the agent changes directory),
   2. `panel.attached_files()` (local file paths dropped, picked, or pasted into
-     that panel via `app/file_drop.rs` or submitted through the conversation
+     that panel through `app/file_drop.rs` or submitted through the conversation
      composer in `app/conversation_composer.rs`, deduplicated and bounded at
-     `MAX_PANEL_ATTACHED_FILES = 128`), and
-  3. `doc.agent_sent_files` (explicit sent-file markers recorded by
+     `MAX_PANEL_ATTACHED_FILES = 128`),
+  3. `panel_upload` (`PanelUploadScope` for `(local_node_id, panel.local_id)`
+     only, always `None` for transient and synced-mirror panels), and
+  4. `doc.agent_sent_files` (explicit sent-file markers recorded by
      `horizon_conversation::document::build` from non-code, non-quote AGENT
      blocks only).
   Each agent panel in Conversation view constructs its `ConversationImageCache`

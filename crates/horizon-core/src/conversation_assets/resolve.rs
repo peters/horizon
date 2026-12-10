@@ -10,11 +10,19 @@
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::fs::File;
+#[cfg(not(unix))]
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use horizon_conversation::{AssetRef, DocumentLimits, is_forbidden_asset_char, is_network_or_url_ref};
 
+#[cfg(all(test, unix))]
+use super::dir_identity::DirIdentity;
+use super::dir_identity::{
+    PrivateUploadTrees, map_walk_errno, open_confined_root_unix, open_dir_following_symlinks_refusing_private_trees,
+    open_verified_dir_unix,
+};
+use super::upload::{UploadResolution, try_open_upload_asset};
 use super::{AssetResolveError, ConversationAssetRoots, OpenedAsset, ResolvedAsset};
 
 /// Maximum number of relative symlink hops followed inside one allowed root.
@@ -97,10 +105,34 @@ pub(super) fn open_resolved_asset_with_hook(
     open_resolved_asset_with_home(asset, roots, home_dir, Some(before_final_open))
 }
 
+#[cfg(all(test, unix))]
+pub(super) fn resolve_asset_with_extra_private_dir(
+    asset: &AssetRef,
+    roots: &ConversationAssetRoots,
+    home_dir: Option<&Path>,
+    extra_private_dir: &Path,
+) -> Result<ResolvedAsset, AssetResolveError> {
+    let handle = File::open(extra_private_dir).map_err(|_| AssetResolveError::OutsideAllowedRoots)?;
+    let extra_id = DirIdentity::from_file(&handle)?;
+    let private_trees = PrivateUploadTrees::open(roots.panel_upload.as_ref(), home_dir).with_extra_id(extra_id);
+    open_resolved_asset_inner(asset, roots, home_dir, &private_trees, None).map(|opened| opened.resolved)
+}
+
 fn open_resolved_asset_with_home(
     asset: &AssetRef,
     roots: &ConversationAssetRoots,
     home_dir: Option<&Path>,
+    before_final_open: Option<&dyn Fn()>,
+) -> Result<OpenedAsset, AssetResolveError> {
+    let private_trees = PrivateUploadTrees::open(roots.panel_upload.as_ref(), home_dir);
+    open_resolved_asset_inner(asset, roots, home_dir, &private_trees, before_final_open)
+}
+
+fn open_resolved_asset_inner(
+    asset: &AssetRef,
+    roots: &ConversationAssetRoots,
+    home_dir: Option<&Path>,
+    private_trees: &PrivateUploadTrees,
     before_final_open: Option<&dyn Fn()>,
 ) -> Result<OpenedAsset, AssetResolveError> {
     let raw = asset.as_str();
@@ -115,30 +147,24 @@ fn open_resolved_asset_with_home(
     }
 
     let trailing_sep = raw.ends_with('/') || raw.ends_with('\\');
+
+    // 0. Private Device Sync upload trees: allow complete uploads of THIS panel only
+    // (proved by opened directory identity), and refuse every other path that enters
+    // a private upload tree across all root branches.
+    match try_open_upload_asset(raw, trailing_sep, roots, home_dir, private_trees, before_final_open) {
+        UploadResolution::Matched(result) => return result,
+        UploadResolution::RefusedPrivateTree => return Err(AssetResolveError::OutsideAllowedRoots),
+        UploadResolution::Outside => {}
+    }
+
     let candidate = build_candidate_path(raw, roots, home_dir)?;
     let mut best_err: Option<AssetResolveError> = None;
 
     // 1. `panel_cwd` directory root.
-    if let Some(cwd) = &roots.panel_cwd {
-        let rel = if candidate.relative_to_cwd {
-            Some(Path::new(raw))
-        } else {
-            strip_dir_prefix_without_io(&candidate.path, cwd)
-        };
-        if let Some(rel) = rel {
-            if let Ok(canon_cwd) = std::fs::canonicalize(cwd) {
-                match walk_confined_in_dir(&canon_cwd, rel, trailing_sep, roots.max_bytes, before_final_open) {
-                    Ok(opened) => return Ok(opened),
-                    Err(err) => merge_error(&mut best_err, err),
-                }
-            }
-        } else if let Ok(canon_cwd) = std::fs::canonicalize(cwd)
-            && let Some(rel) = strip_dir_prefix_without_io(&candidate.path, &canon_cwd)
-        {
-            match walk_confined_in_dir(&canon_cwd, rel, trailing_sep, roots.max_bytes, before_final_open) {
-                Ok(opened) => return Ok(opened),
-                Err(err) => merge_error(&mut best_err, err),
-            }
+    if let Some(result) = try_open_cwd_asset(raw, &candidate, roots, trailing_sep, private_trees, before_final_open) {
+        match result {
+            Ok(opened) => return Ok(opened),
+            Err(err) => merge_error(&mut best_err, err),
         }
     }
 
@@ -152,61 +178,165 @@ fn open_resolved_asset_with_home(
         let Some(rel) = rel else {
             continue;
         };
-        match walk_confined_in_dir(&canon_dir, rel, trailing_sep, roots.max_bytes, before_final_open) {
+        match walk_confined_in_dir(
+            &canon_dir,
+            rel,
+            trailing_sep,
+            roots.max_bytes,
+            private_trees,
+            before_final_open,
+        ) {
             Ok(opened) => return Ok(opened),
             Err(err) => merge_error(&mut best_err, err),
         }
     }
 
     // 3. `attached_files` single-file sources (confined to each attached file's canonical parent).
-    if !has_parent_dir_component(&candidate.path) {
-        for attached in &roots.attached_files {
-            if has_parent_dir_component(attached) {
-                continue;
-            }
-            let (Some(parent), Some(name)) = (attached.parent(), attached.file_name()) else {
-                continue;
-            };
-            let Ok(canon_parent) = std::fs::canonicalize(parent) else {
-                continue;
-            };
-            if matches_single_file(&candidate.path, parent, &canon_parent, name) {
-                match walk_confined_in_dir(
-                    &canon_parent,
-                    Path::new(name),
-                    trailing_sep,
-                    roots.max_bytes,
-                    before_final_open,
-                ) {
-                    Ok(opened) => return Ok(opened),
-                    Err(err) => merge_error(&mut best_err, err),
-                }
-            }
-        }
+    if let Some(opened) = try_open_attached_asset(
+        &candidate.path,
+        roots,
+        trailing_sep,
+        private_trees,
+        before_final_open,
+        &mut best_err,
+    ) {
+        return Ok(opened);
     }
 
-    // 4. `agent_sent_files` single-file sources (confined to the sent file's canonical parent).
+    // 4. `agent_sent_files` single-file sources (confined to the sent file's opened parent).
     if is_lexically_agent_sent_file(&candidate.path, roots, home_dir)
         && let (Some(parent), Some(name)) = (candidate.path.parent(), candidate.path.file_name())
     {
-        match std::fs::canonicalize(parent) {
-            Ok(canon_parent) => {
-                match walk_confined_in_dir(
-                    &canon_parent,
-                    Path::new(name),
-                    trailing_sep,
-                    roots.max_bytes,
-                    before_final_open,
-                ) {
-                    Ok(opened) => return Ok(opened),
-                    Err(err) => merge_error(&mut best_err, err),
-                }
-            }
-            Err(err) => merge_error(&mut best_err, map_std_io_error(&err)),
+        match open_agent_sent_file(
+            parent,
+            name,
+            trailing_sep,
+            roots.max_bytes,
+            private_trees,
+            before_final_open,
+        ) {
+            Ok(opened) => return Ok(opened),
+            Err(err) => merge_error(&mut best_err, err),
         }
     }
 
     Err(best_err.unwrap_or(AssetResolveError::OutsideAllowedRoots))
+}
+
+fn try_open_cwd_asset(
+    raw: &str,
+    candidate: &CandidatePath,
+    roots: &ConversationAssetRoots,
+    trailing_sep: bool,
+    private_trees: &PrivateUploadTrees,
+    before_final_open: Option<&dyn Fn()>,
+) -> Option<Result<OpenedAsset, AssetResolveError>> {
+    let cwd = roots.panel_cwd.as_deref()?;
+    let rel = if candidate.relative_to_cwd {
+        Some(Path::new(raw))
+    } else {
+        strip_dir_prefix_without_io(&candidate.path, cwd)
+    };
+    if let Some(rel) = rel {
+        let canon_cwd = std::fs::canonicalize(cwd).ok()?;
+        return Some(walk_confined_in_dir(
+            &canon_cwd,
+            rel,
+            trailing_sep,
+            roots.max_bytes,
+            private_trees,
+            before_final_open,
+        ));
+    }
+    let canon_cwd = std::fs::canonicalize(cwd).ok()?;
+    let rel = strip_dir_prefix_without_io(&candidate.path, &canon_cwd)?;
+    Some(walk_confined_in_dir(
+        &canon_cwd,
+        rel,
+        trailing_sep,
+        roots.max_bytes,
+        private_trees,
+        before_final_open,
+    ))
+}
+
+fn try_open_attached_asset(
+    candidate_path: &Path,
+    roots: &ConversationAssetRoots,
+    trailing_sep: bool,
+    private_trees: &PrivateUploadTrees,
+    before_final_open: Option<&dyn Fn()>,
+    best_err: &mut Option<AssetResolveError>,
+) -> Option<OpenedAsset> {
+    if has_parent_dir_component(candidate_path) {
+        return None;
+    }
+    for attached in &roots.attached_files {
+        if has_parent_dir_component(attached) {
+            continue;
+        }
+        let (Some(parent), Some(name)) = (attached.parent(), attached.file_name()) else {
+            continue;
+        };
+        let Ok(canon_parent) = std::fs::canonicalize(parent) else {
+            continue;
+        };
+        if matches_single_file(candidate_path, parent, &canon_parent, name) {
+            match walk_confined_in_dir(
+                &canon_parent,
+                Path::new(name),
+                trailing_sep,
+                roots.max_bytes,
+                private_trees,
+                before_final_open,
+            ) {
+                Ok(opened) => return Some(opened),
+                Err(err) => merge_error(best_err, err),
+            }
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
+fn open_agent_sent_file(
+    parent: &Path,
+    name: &std::ffi::OsStr,
+    trailing_sep: bool,
+    max_bytes: u64,
+    private_trees: &PrivateUploadTrees,
+    before_final_open: Option<&dyn Fn()>,
+) -> Result<OpenedAsset, AssetResolveError> {
+    let (parent_dir, canon_parent) = open_dir_following_symlinks_refusing_private_trees(parent, private_trees)?;
+    walk_confined_in_dir_from_fd(
+        parent_dir,
+        &canon_parent,
+        Path::new(name),
+        trailing_sep,
+        max_bytes,
+        private_trees,
+        before_final_open,
+    )
+}
+
+#[cfg(not(unix))]
+fn open_agent_sent_file(
+    parent: &Path,
+    name: &std::ffi::OsStr,
+    trailing_sep: bool,
+    max_bytes: u64,
+    private_trees: &PrivateUploadTrees,
+    before_final_open: Option<&dyn Fn()>,
+) -> Result<OpenedAsset, AssetResolveError> {
+    let canon_parent = std::fs::canonicalize(parent).map_err(|err| map_std_io_error(&err))?;
+    walk_confined_in_dir(
+        &canon_parent,
+        Path::new(name),
+        trailing_sep,
+        max_bytes,
+        private_trees,
+        before_final_open,
+    )
 }
 
 fn error_priority(err: AssetResolveError) -> u8 {
@@ -354,6 +484,7 @@ fn remaining_escapes_root(start_depth: usize, pending: &VecDeque<WalkComponent>)
     false
 }
 
+#[cfg(not(unix))]
 fn map_std_io_error(err: &std::io::Error) -> AssetResolveError {
     match err.kind() {
         ErrorKind::NotFound => AssetResolveError::Missing,
@@ -364,35 +495,40 @@ fn map_std_io_error(err: &std::io::Error) -> AssetResolveError {
 }
 
 #[cfg(unix)]
-fn map_walk_errno(err: rustix::io::Errno) -> AssetResolveError {
-    use rustix::io::Errno;
-    match err {
-        Errno::NOENT => AssetResolveError::Missing,
-        Errno::NOTDIR => AssetResolveError::NotRegularFile,
-        Errno::NAMETOOLONG | Errno::INVAL => AssetResolveError::InvalidSyntax,
-        _ => AssetResolveError::OutsideAllowedRoots,
-    }
-}
-
-#[cfg(unix)]
 fn walk_confined_in_dir(
     canon_root: &Path,
     rel: &Path,
     trailing_sep: bool,
     max_bytes: u64,
+    private_trees: &PrivateUploadTrees,
     before_final_open: Option<&dyn Fn()>,
 ) -> Result<OpenedAsset, AssetResolveError> {
-    use rustix::fs::{AtFlags, FileType, Mode, OFlags, open, statat};
+    let root_dir = open_confined_root_unix(canon_root, private_trees)?;
+    walk_confined_in_dir_from_fd(
+        root_dir,
+        canon_root,
+        rel,
+        trailing_sep,
+        max_bytes,
+        private_trees,
+        before_final_open,
+    )
+}
+
+#[cfg(unix)]
+fn walk_confined_in_dir_from_fd(
+    root_dir: File,
+    canon_root: &Path,
+    rel: &Path,
+    trailing_sep: bool,
+    max_bytes: u64,
+    private_trees: &PrivateUploadTrees,
+    before_final_open: Option<&dyn Fn()>,
+) -> Result<OpenedAsset, AssetResolveError> {
+    use rustix::fs::{AtFlags, FileType, statat};
     use rustix::io::Errno;
 
-    let root_fd = open(
-        canon_root,
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::DIRECTORY,
-        Mode::empty(),
-    )
-    .map_err(map_walk_errno)?;
-
-    let mut dir_stack = vec![root_fd];
+    let mut dir_stack = vec![root_dir];
     let mut name_stack: Vec<OsString> = Vec::new();
     let mut pending = VecDeque::new();
     let mut must_be_dir = trailing_sep;
@@ -411,10 +547,10 @@ fn walk_confined_in_dir(
                 dir_stack.pop();
             }
             WalkComponent::Normal(name) => {
-                let Some(cur_fd) = dir_stack.last() else {
+                let Some(cur_dir) = dir_stack.last() else {
                     return Err(AssetResolveError::OutsideAllowedRoots);
                 };
-                let st = match statat(cur_fd, name.as_os_str(), AtFlags::SYMLINK_NOFOLLOW) {
+                let st = match statat(cur_dir, name.as_os_str(), AtFlags::SYMLINK_NOFOLLOW) {
                     Ok(st) => st,
                     Err(Errno::NOENT) => {
                         if remaining_escapes_root(name_stack.len().saturating_add(1), &pending) {
@@ -427,14 +563,17 @@ fn walk_confined_in_dir(
 
                 match FileType::from_raw_mode(st.st_mode) {
                     FileType::Symlink => {
-                        expand_symlink_unix(cur_fd, &name, &mut hops, &mut must_be_dir, &mut pending)?;
+                        expand_symlink_unix(cur_dir, &name, &mut hops, &mut must_be_dir, &mut pending)?;
                     }
                     FileType::Directory => {
+                        let (next_dir, next_id) = open_verified_dir_unix(cur_dir, name.as_os_str(), &st, false)?;
+                        if private_trees.contains(next_id) {
+                            return Err(AssetResolveError::OutsideAllowedRoots);
+                        }
                         if pending.is_empty() {
                             return Err(AssetResolveError::NotRegularFile);
                         }
-                        let next_fd = open_verified_dir_unix(cur_fd, &name, &st)?;
-                        dir_stack.push(next_fd);
+                        dir_stack.push(next_dir);
                         name_stack.push(name);
                     }
                     FileType::RegularFile => {
@@ -448,7 +587,7 @@ fn walk_confined_in_dir(
                             return Err(AssetResolveError::NotRegularFile);
                         }
                         return open_verified_file_unix(
-                            cur_fd,
+                            cur_dir,
                             canon_root,
                             &name_stack,
                             &name,
@@ -468,7 +607,7 @@ fn walk_confined_in_dir(
 
 #[cfg(unix)]
 fn expand_symlink_unix(
-    cur_fd: &rustix::fd::OwnedFd,
+    cur_dir: &File,
     name: &OsString,
     hops: &mut usize,
     must_be_dir: &mut bool,
@@ -482,7 +621,7 @@ fn expand_symlink_unix(
         return Err(AssetResolveError::OutsideAllowedRoots);
     }
     *hops += 1;
-    let target_cstr = readlinkat(cur_fd, name.as_os_str(), Vec::new()).map_err(map_walk_errno)?;
+    let target_cstr = readlinkat(cur_dir, name.as_os_str(), Vec::new()).map_err(map_walk_errno)?;
     let target_bytes = target_cstr.as_bytes();
     if target_bytes.is_empty() {
         return Err(AssetResolveError::OutsideAllowedRoots);
@@ -498,33 +637,8 @@ fn expand_symlink_unix(
 }
 
 #[cfg(unix)]
-fn open_verified_dir_unix(
-    cur_fd: &rustix::fd::OwnedFd,
-    name: &OsString,
-    expected: &rustix::fs::Stat,
-) -> Result<rustix::fd::OwnedFd, AssetResolveError> {
-    use rustix::fs::{FileType, Mode, OFlags, fstat, openat};
-
-    let next_fd = openat(
-        cur_fd,
-        name.as_os_str(),
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::DIRECTORY,
-        Mode::empty(),
-    )
-    .map_err(map_walk_errno)?;
-    let next_st = fstat(&next_fd).map_err(map_walk_errno)?;
-    if FileType::from_raw_mode(next_st.st_mode) != FileType::Directory
-        || next_st.st_dev != expected.st_dev
-        || next_st.st_ino != expected.st_ino
-    {
-        return Err(AssetResolveError::OutsideAllowedRoots);
-    }
-    Ok(next_fd)
-}
-
-#[cfg(unix)]
 fn open_verified_file_unix(
-    cur_fd: &rustix::fd::OwnedFd,
+    cur_dir: &File,
     canon_root: &Path,
     name_stack: &[OsString],
     name: &OsString,
@@ -545,7 +659,7 @@ fn open_verified_file_unix(
         hook();
     }
     let file_fd = openat(
-        cur_fd,
+        cur_dir,
         name.as_os_str(),
         OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
         Mode::empty(),
@@ -585,6 +699,7 @@ fn walk_confined_in_dir(
     rel: &Path,
     trailing_sep: bool,
     max_bytes: u64,
+    _private_trees: &PrivateUploadTrees,
     before_final_open: Option<&dyn Fn()>,
 ) -> Result<OpenedAsset, AssetResolveError> {
     let mut name_stack: Vec<OsString> = Vec::new();

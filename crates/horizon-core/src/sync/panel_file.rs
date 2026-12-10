@@ -212,6 +212,10 @@ impl PanelFileNodeService {
         }
     }
 
+    pub(crate) const fn policy(&self) -> &PanelFilePolicy {
+        &self.policy
+    }
+
     pub(crate) fn clear(&mut self) {
         self.active.clear();
         self.pending_opens.clear();

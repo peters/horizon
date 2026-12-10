@@ -285,6 +285,26 @@ Use `--bench-4096` with `--release` to measure the 4,096-block frame time.
   tail-follow stays at the bottom across every cause, `scroll_to_block` returns
   `Scheduled` or `NotLoaded` on the same pin, 24,000 lines at high zoom stay
   within 0.5 points, and idle transitions request zero repaints.
+- **CV-67** Start a real agent (Claude Code or Codex) in Conversation view with
+  a PTY byte recorder and produce a multi-viewport reply. While the agent is
+  actively streaming (working) and again when it is idle, press `PageUp`,
+  `PageDown`, `Home`, `End`, `Ctrl+PageUp`, `Ctrl+PageDown`, `Ctrl+Home`, and
+  `Ctrl+End` with the composer focused (holding a draft) and with the composer
+  unfocused. Also run `cargo test --locked -p horizon-ui nav_key`,
+  `cargo test --locked -p horizon-ui page_step_moves`,
+  `cargo test --locked -p horizon-ui home_jumps_to_loaded_top`,
+  `cargo test --locked -p horizon-ui terminal_view_still_forwards`, and
+  `cargo test --locked -p horizon-ui stop_guard_escape_path`. Result: the PTY
+  byte recorder shows zero bytes for every navigation key in Conversation view
+  in both working and idle states. When the composer holds focus, plain `Home`
+  and `End` move the composer caret without scrolling the transcript, while
+  `PageUp`, `PageDown`, and the `Ctrl` variants scroll the transcript through
+  the scroll anchor (`PageUp` and `PageDown` move one viewport minus one body
+  line). When the composer is unfocused, all eight navigation keys scroll the
+  transcript. An open model picker, permission card, question card, or focused
+  search bar keeps its keys. Terminal view still forwards all eight keys to the
+  PTY unchanged, `StopGuard` handling of `Escape` stays unchanged, and every
+  automated test passes with zero idle repaints.
 - **CV-26** Select text from one block into the next and copy it. Click
   **Copy** on a code block. Result: the clipboard has the selected text, then
   the code only.

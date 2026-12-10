@@ -653,7 +653,9 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   intent, and paints the jump-to-live strip and status line; `viewport.rs`
   builds the vertical `ScrollArea` and runs the visible-block viewport pass;
   `premeasure.rs` owns the bounded off-screen pre-measure loop and
-  post-viewport anchor reconciliation pass.
+  post-viewport anchor reconciliation pass; `nav_keys.rs` owns single-owner
+  Conversation view keyboard navigation routing (`PageUp`, `PageDown`, `Home`,
+  `End`, and `Ctrl` variants) and the exposed `jump_to_history_top` hook.
   `style.rs` holds the zoom-scaled typography, spacing, radii, and syntax token
   palette mapping. `cache.rs` owns the bounded per-block `BlockLayoutCache` and
   FNV-1a content hashing. `virtual_list/` (`mod.rs`, `slots.rs`,
@@ -669,8 +671,8 @@ omits obsolete top-level provider profiles while preserving `browser.remote`.
   image embeds, compact failure states, unknown-kind chips, and the
   budget-bounded, fixed-point GPU texture cache (`ConversationImageCache`) via
   `EmbedPainter`.
-  `horizon-core::conversation_assets` (`conversation_assets/mod.rs`, `resolve.rs`,
-  `worker.rs`, and `tests/`) and `horizon-core::picture` own component-by-component
+  `horizon-core::conversation_assets` (`conversation_assets/mod.rs`, `dir_identity.rs`,
+  `resolve.rs`, `upload.rs`, `worker.rs`, and `tests/`) and `horizon-core::picture` own component-by-component
   root-confined asset resolution, header-only dimension probing, bounded decoding,
   and the off-UI-thread `ConversationImageWorker`. `examples/conversation_gallery.rs`
   provides a standalone gallery (including `--images-demo` and `--zoom`),
