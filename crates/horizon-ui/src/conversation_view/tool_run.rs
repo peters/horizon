@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use egui::{FontId, Frame, Margin, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2};
+use egui::{CursorIcon, FontId, Frame, Margin, Rect, Sense, Stroke, Ui, Vec2, pos2};
 use horizon_conversation::ToolCall;
 
 use crate::theme;
@@ -15,6 +15,7 @@ use super::cache::{
     weight_style_bits,
 };
 use super::inline::paint_selectable_galley;
+use super::style::muted_text;
 use super::{ConversationAction, exact_clicked, exact_hovered};
 use crate::mono_text::reinforce_thin_mono_glyphs_on_painter;
 
@@ -23,7 +24,8 @@ fn cached_tool_summary_galleys(
     calls: &[ToolCall],
     ctx: &mut BlockRenderCtx<'_, '_>,
 ) -> (std::sync::Arc<egui::Galley>, Option<std::sync::Arc<egui::Galley>>) {
-    let count_font = FontId::proportional(12.5 * ctx.metrics.zoom);
+    let body = ctx.metrics.body_size;
+    let count_font = FontId::proportional(0.83 * body);
     let count_color = theme::FG_SOFT();
     let pixels_per_point = ui.ctx().pixels_per_point();
     let count_galley = ctx
@@ -38,7 +40,7 @@ fn cached_tool_summary_galleys(
                     font: &count_font,
                     line_height: 0.0,
                     text_color: count_color,
-                    bg_color: theme::PANEL_BG_ALT(),
+                    bg_color: theme::PANEL_BG(),
                     theme: ctx.metrics.theme,
                     zoom: ctx.metrics.zoom,
                     pixels_per_point,
@@ -65,7 +67,8 @@ fn cached_tool_summary_galleys(
         .galley;
     let has_summary_names = calls.iter().any(|call| !call.name.is_empty());
     let names_galley = if has_summary_names {
-        let names_font = FontId::monospace(11.0 * ctx.metrics.zoom);
+        let names_font = FontId::monospace(0.72 * body);
+        let names_color = muted_text(ctx.metrics.theme);
         Some(
             ctx.pool
                 .next_or_layout(ui, || {
@@ -73,7 +76,7 @@ fn cached_tool_summary_galleys(
                     (
                         egui::text::LayoutJob::single_section(
                             summary_text,
-                            egui::TextFormat::simple(names_font, theme::FG_DIM()),
+                            egui::TextFormat::simple(names_font, names_color),
                         ),
                         Vec::new(),
                     )
@@ -96,53 +99,43 @@ pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx
 
         let (count_galley, names_galley) = cached_tool_summary_galleys(ui, calls, ctx);
 
-        let icon_w = 14.0 * ctx.metrics.zoom;
-        let gap = 8.0 * ctx.metrics.zoom;
-        let pad_left = 8.0 * ctx.metrics.zoom;
-        let pad_right = 12.0 * ctx.metrics.zoom;
-        let natural_w = pad_left
-            + icon_w
-            + gap
-            + count_galley.size().x
-            + names_galley.as_ref().map_or(0.0, |g| gap + g.size().x)
-            + pad_right;
-        let pill_w = natural_w.min(ctx.column_width);
-        let (pill_rect, pill_response) =
-            ui.allocate_exact_size(Vec2::new(pill_w, ctx.metrics.tool_summary_height), Sense::click());
+        let body = ctx.metrics.body_size;
+        let icon_w = 0.78 * body;
+        let gap = 0.5 * body;
+        let natural_w =
+            icon_w + gap + count_galley.size().x + names_galley.as_ref().map_or(0.0, |g| gap + g.size().x) + gap;
+        let hit_w = natural_w.min(ctx.column_width);
+        let (hit_rect, hit_response) =
+            ui.allocate_exact_size(Vec2::new(hit_w, ctx.metrics.tool_summary_height), Sense::click());
 
-        let bg = if exact_hovered(&pill_response, pill_rect) {
-            theme::blend(theme::PANEL_BG_ALT(), theme::FG(), 0.06)
-        } else {
-            theme::PANEL_BG_ALT()
-        };
-        ui.painter()
-            .rect_filled(pill_rect, ctx.metrics.chip_corner_radius(), bg);
-        ui.painter().rect_stroke(
-            pill_rect,
-            ctx.metrics.chip_corner_radius(),
-            Stroke::new(1.0, theme::BORDER_SUBTLE()),
-            StrokeKind::Inside,
-        );
+        let hovered = exact_hovered(&hit_response, hit_rect);
+        if hovered {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
 
+        let muted = muted_text(ctx.metrics.theme);
         // Chevron icon (right when collapsed, down when expanded).
-        let chev_center = pos2(pill_rect.min.x + pad_left + icon_w * 0.5, pill_rect.center().y);
-        paint_chevron(ui, chev_center, ctx.metrics.zoom, ctx.tool_expanded, theme::FG_SOFT());
+        let chev_center = pos2(hit_rect.min.x + icon_w * 0.5, hit_rect.center().y);
+        let chev_color = if hovered { theme::FG_SOFT() } else { muted };
+        paint_chevron(ui, chev_center, ctx.metrics.zoom, ctx.tool_expanded, chev_color);
 
-        let count_x = pill_rect.min.x + pad_left + icon_w + gap;
-        ui.painter().galley(
-            pos2(count_x, pill_rect.center().y - count_galley.size().y * 0.5),
-            count_galley.clone(),
-            theme::FG_SOFT(),
-        );
+        let count_x = hit_rect.min.x + icon_w + gap;
+        let count_pos = pos2(count_x, hit_rect.center().y - count_galley.size().y * 0.5);
+        if hovered {
+            ui.painter()
+                .galley_with_override_text_color(count_pos, count_galley.clone(), theme::FG());
+        } else {
+            ui.painter().galley(count_pos, count_galley.clone(), theme::FG_SOFT());
+        }
 
         if let Some(names_g) = names_galley {
             let names_x = count_x + count_galley.size().x + gap;
             let clip = Rect::from_min_max(
-                pos2(names_x, pill_rect.min.y),
-                pos2((pill_rect.max.x - pad_right).max(names_x), pill_rect.max.y),
+                pos2(names_x, hit_rect.min.y),
+                pos2((hit_rect.max.x - gap).max(names_x), hit_rect.max.y),
             );
             if clip.width() > 4.0 {
-                let origin = pos2(names_x, pill_rect.center().y - names_g.size().y * 0.5);
+                let origin = pos2(names_x, hit_rect.center().y - names_g.size().y * 0.5);
                 let clipped_painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(clip));
                 let _ = reinforce_thin_mono_glyphs_on_painter(
                     ui.ctx(),
@@ -150,13 +143,22 @@ pub fn render_tool_run(ui: &mut Ui, calls: &[ToolCall], ctx: &mut BlockRenderCtx
                     &clipped_painter,
                     origin,
                     &names_g,
-                    theme::FG_DIM(),
+                    muted,
                 );
-                clipped_painter.galley(origin, names_g, theme::FG_DIM());
+                clipped_painter.galley(origin, names_g, muted);
             }
         }
 
-        if exact_clicked(&pill_response, pill_rect) {
+        let col_right = hit_rect.min.x + ctx.column_width;
+        if col_right - hit_rect.max.x >= body {
+            let rule_y = hit_rect.center().y;
+            ui.painter().line_segment(
+                [pos2(hit_rect.max.x, rule_y), pos2(col_right, rule_y)],
+                Stroke::new(1.0, theme::BORDER_SUBTLE()),
+            );
+        }
+
+        if exact_clicked(&hit_response, hit_rect) {
             ctx.actions.push(ConversationAction::ToolRunToggled {
                 block_id: ctx.block_id,
                 expanded: !ctx.tool_expanded,
@@ -251,7 +253,7 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
                                 call.argument.clone(),
                                 typeface::format(
                                     &FontId::monospace(11.5 * ctx.metrics.zoom),
-                                    theme::FG_DIM(),
+                                    muted_text(ctx.metrics.theme),
                                     Weight::Regular,
                                 ),
                             );
@@ -269,7 +271,7 @@ fn render_tool_call_row(ui: &mut Ui, call: &ToolCall, ctx: &mut BlockRenderCtx<'
                             line.clone(),
                             typeface::format(
                                 &FontId::monospace(11.0 * ctx.metrics.zoom),
-                                theme::FG_DIM(),
+                                muted_text(ctx.metrics.theme),
                                 Weight::Regular,
                             ),
                         );
