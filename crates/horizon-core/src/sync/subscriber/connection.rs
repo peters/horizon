@@ -1002,28 +1002,26 @@ mod tests {
         assert_eq!(lines, expected);
     }
 
-    #[test]
-    fn queued_key_preempts_catchup_batch_on_live_subscriber_thread() {
-        const QUEUED_PAYLOADS: u64 = 16;
-
-        let dir = tempdir().expect("tempdir");
+    fn spawn_r4_mock_hub(
+        queued_payloads: u64,
+    ) -> (
+        std::net::SocketAddr,
+        mpsc::Receiver<()>,
+        mpsc::Receiver<()>,
+        mpsc::Sender<()>,
+        std::thread::JoinHandle<()>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock hub");
         let addr = listener.local_addr().expect("mock hub addr");
-
         let (all_sent_tx, all_sent_rx) = mpsc::channel();
         let (key_recv_tx, key_recv_rx) = mpsc::channel();
         let (stop_srv_tx, stop_srv_rx) = mpsc::channel();
-
         let server = std::thread::spawn(move || {
             let (stream, _) = listener.accept().expect("accept sub");
             let _ = stream.set_nodelay(true);
             let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
             let mut ws = tungstenite::accept(stream).expect("ws accept");
-            let hello = recv_env(&mut ws);
-            assert!(
-                matches!(hello, EnvelopePayload::Hello(_)),
-                "expected Hello, got {hello:?}"
-            );
+            assert!(matches!(recv_env(&mut ws), EnvelopePayload::Hello(_)));
             send_env(
                 &mut ws,
                 EnvelopePayload::Welcome(Welcome {
@@ -1046,11 +1044,10 @@ mod tests {
                     _ => {}
                 }
             }
-            for idx in 0..QUEUED_PAYLOADS {
+            for idx in 0..queued_payloads {
                 send_env(&mut ws, single_line_batch(idx, &format!("live-{idx:02}")));
             }
             all_sent_tx.send(()).expect("signal all sent");
-
             loop {
                 match recv_env(&mut ws) {
                     EnvelopePayload::ClientInput(inp) => {
@@ -1070,6 +1067,15 @@ mod tests {
             }
             let _ = stop_srv_rx.recv_timeout(Duration::from_secs(5));
         });
+        (addr, all_sent_rx, key_recv_rx, stop_srv_tx, server)
+    }
+
+    #[test]
+    fn queued_key_preempts_catchup_batch_on_live_subscriber_thread() {
+        const QUEUED_PAYLOADS: u64 = 16;
+
+        let dir = tempdir().expect("tempdir");
+        let (addr, all_sent_rx, key_recv_rx, stop_srv_tx, server) = spawn_r4_mock_hub(QUEUED_PAYLOADS);
 
         let mut cfg = SyncSubscriberConfig::new(
             &format!("ws://{addr}/sync"),
@@ -1079,9 +1085,11 @@ mod tests {
             "Away",
             DeviceRole::Full,
         );
-        cfg.poll_interval = Duration::from_millis(15);
-        cfg.reconnect_min = Duration::from_millis(40);
-        cfg.reconnect_max = Duration::from_millis(100);
+        (cfg.poll_interval, cfg.reconnect_min, cfg.reconnect_max) = (
+            Duration::from_millis(15),
+            Duration::from_millis(40),
+            Duration::from_millis(100),
+        );
         let mut sub = SyncSubscriber::start(cfg).expect("start sub");
 
         let (mirror_term, mirror_handle) = Terminal::spawn_synced_mirror(6, 40, 200);
@@ -1101,13 +1109,9 @@ mod tests {
             panel_id: "p-1".into(),
         }]);
 
-        // Wait until all 16 catch-up payloads are written to the socket and frame 1 is paused at wake.
         all_sent_rx.recv_timeout(Duration::from_secs(5)).expect("all sent");
         frame1_rx.recv_timeout(Duration::from_secs(5)).expect("frame 1 wake");
 
-        // Hold the mirror terminal lock on a helper thread so frame 2 cannot finish applying until
-        // after the queued key reaches the server socket. Without R4, read_inbound would block on
-        // frame 2 and never write the key.
         let (lock_held_tx, lock_held_rx) = mpsc::channel();
         let (release_lock_tx, release_lock_rx) = mpsc::channel();
         let term_thread = std::thread::spawn(move || {
@@ -1131,17 +1135,12 @@ mod tests {
         release_lock_tx.send(()).expect("release term lock");
 
         let mirror_term = term_thread.join().expect("term thread");
+        let expected_len = usize::try_from(QUEUED_PAYLOADS).expect("usize");
         let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            if mirror_term.history_size() == usize::try_from(QUEUED_PAYLOADS).expect("usize") {
-                break;
-            }
+        while Instant::now() < deadline && mirror_term.history_size() != expected_len {
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert_eq!(
-            mirror_term.history_size(),
-            usize::try_from(QUEUED_PAYLOADS).expect("usize")
-        );
+        assert_eq!(mirror_term.history_size(), expected_len);
         let expected: Vec<String> = (0..QUEUED_PAYLOADS).map(|i| format!("live-{i:02}")).collect();
         let actual: Vec<String> = sub
             .panel_mirror("home-a", "p-1")
@@ -1157,17 +1156,65 @@ mod tests {
         server.join().expect("server join");
     }
 
+    fn panel_batch(pid: &str, epoch: u64, base: u64, start: u64, lines: Vec<String>) -> EnvelopePayload {
+        EnvelopePayload::LineLogBatch(LineLogBatch {
+            node_id: "home-a".into(),
+            panel_id: pid.into(),
+            epoch,
+            base_line_no: base,
+            start_line_no: start,
+            lines,
+        })
+    }
+
+    fn panel_screen(
+        pid: &str,
+        epoch: u64,
+        srev: u64,
+        range: (u64, u64),
+        dims: (u32, u32),
+        line: &str,
+    ) -> EnvelopePayload {
+        EnvelopePayload::ScreenSnapshot(horizon_sync_protocol::ScreenSnapshot {
+            node_id: "home-a".into(),
+            panel_id: pid.into(),
+            epoch,
+            screen_rev: srev,
+            base_line_no: range.0,
+            tail_line_no: range.1,
+            rows: dims.0,
+            cols: dims.1,
+            lines: vec![line.into()],
+            ..Default::default()
+        })
+    }
+
+    fn assert_disk_mirror_matches_mem(db_path: &std::path::Path, ret: RetentionPolicy, shared: &SharedSub, pid: &str) {
+        let key: PanelKey = ("home-a".into(), pid.into());
+        let mut reopened = SyncSubscriberCache::open(db_path, "dev-away", ret).expect("reopen cache");
+        let (_, _, disk_mirrors, _) = reopened.load_snapshot().expect("load snapshot");
+        let disk = disk_mirrors.get(&key).expect("disk mirror");
+        let mem = shared.lock().mirrors.get(&key).cloned().expect("mem mirror");
+        assert_eq!(disk.epoch(), mem.epoch());
+        assert_eq!(disk.base_line_no(), mem.base_line_no());
+        assert_eq!(disk.tail_line_no(), mem.tail_line_no());
+        assert_eq!(disk.scrollback(), mem.scrollback());
+        assert_eq!(disk.screen().map(|s| &s.lines), mem.screen().map(|s| &s.lines));
+    }
+
     #[test]
     fn no_full_mirror_clones_on_normal_streaming_path() {
-        use horizon_sync_protocol::{ScreenSnapshot, ScrollbackPageResponse};
+        use horizon_sync_protocol::ScrollbackPageResponse;
 
         let dir = tempdir().expect("tempdir");
         let db_path = dir.path().join("sub-r2-normal.sqlite");
         let ret = RetentionPolicy::new(1_000, 8 * 1024 * 1024);
         let (mut client_ws, _server_ws) = loopback_ws_pair();
         let mut cache = SyncSubscriberCache::open(&db_path, "dev-away", ret).expect("open cache");
-        let pol = ("dev-away".to_string(), DeviceRole::Full, ret);
-        let shared = Arc::new(SharedSub::new(pol, SubscriberMem::default()));
+        let shared = Arc::new(SharedSub::new(
+            ("dev-away".into(), DeviceRole::Full, ret),
+            SubscriberMem::default(),
+        ));
         let (term, handle) = Terminal::spawn_synced_mirror(6, 40, 1_000);
         shared
             .lock()
@@ -1177,146 +1224,57 @@ mod tests {
             .push(handle.downgrade());
         let mut ctx = (&mut client_ws, &mut cache, shared.as_ref(), Session::default());
 
-        // Seed 1,000 scrollback lines + initial screen.
         for chunk in 0..2u64 {
             let start = chunk * 500;
-            let batch = EnvelopePayload::LineLogBatch(LineLogBatch {
-                node_id: "home-a".into(),
-                panel_id: "p-1".into(),
-                epoch: 1,
-                base_line_no: 0,
-                start_line_no: start,
-                lines: (start..start + 500).map(|i| format!("seed-{i:05}")).collect(),
-            });
-            assert!(update_panel(&mut ctx, &batch));
+            let lines = (start..start + 500).map(|i| format!("seed-{i:05}")).collect();
+            assert!(update_panel(&mut ctx, &panel_batch("p-1", 1, 0, start, lines)));
         }
-        let init_scr = EnvelopePayload::ScreenSnapshot(ScreenSnapshot {
-            node_id: "home-a".into(),
-            panel_id: "p-1".into(),
-            epoch: 1,
-            screen_rev: 1,
-            base_line_no: 0,
-            tail_line_no: 1_000,
-            rows: 6,
-            cols: 40,
-            lines: vec!["seed-ready".into()],
-            ..Default::default()
-        });
-        assert!(update_panel(&mut ctx, &init_scr));
+        assert!(update_panel(
+            &mut ctx,
+            &panel_screen("p-1", 1, 1, (0, 1_000), (6, 40), "seed-ready")
+        ));
 
         let clones_after_seed = shared.full_mirror_clones();
         let replayed_after_seed = handle.replayed_scrollback_lines();
 
-        // Stream 100 batches of 4 lines each at scrollback cap, interleaved with floor-moving screens
-        // and duplicate no-op payloads: zero full clones and exact 400 replayed lines.
-        let mut tail = 1_000u64;
-        let mut srev = 1u64;
+        let (mut tail, mut srev) = (1_000u64, 1u64);
         for step in 0..100u64 {
-            let batch = EnvelopePayload::LineLogBatch(LineLogBatch {
-                node_id: "home-a".into(),
-                panel_id: "p-1".into(),
-                epoch: 1,
-                base_line_no: tail.saturating_sub(1_000),
-                start_line_no: tail,
-                lines: (0..4).map(|k| format!("live-{:05}", tail + k)).collect(),
-            });
+            let lines = (0..4).map(|k| format!("live-{:05}", tail + k)).collect();
+            let batch = panel_batch("p-1", 1, tail.saturating_sub(1_000), tail, lines);
             assert!(update_panel(&mut ctx, &batch));
-            // Duplicate batch is a no-op with zero clones and zero replay.
             assert!(update_panel(&mut ctx, &batch));
-            tail += 4;
-            srev += 1;
+            (tail, srev) = (tail + 4, srev + 1);
             let base = tail.saturating_sub(1_000);
-            let scr = EnvelopePayload::ScreenSnapshot(ScreenSnapshot {
-                node_id: "home-a".into(),
-                panel_id: "p-1".into(),
-                epoch: 1,
-                screen_rev: srev,
-                base_line_no: base,
-                tail_line_no: tail,
-                rows: 6,
-                cols: 40,
-                lines: vec![format!("screen-{step:03}")],
-                ..Default::default()
-            });
+            let scr = panel_screen("p-1", 1, srev, (base, tail), (6, 40), &format!("screen-{step:03}"));
             assert!(update_panel(&mut ctx, &scr));
         }
 
-        assert_eq!(
-            shared.full_mirror_clones(),
-            clones_after_seed,
-            "normal streaming path must perform zero full mirror clones"
-        );
-        assert_eq!(
-            handle.replayed_scrollback_lines(),
-            replayed_after_seed + 400,
-            "normal streaming path must replay only the 400 appended lines"
-        );
+        assert_eq!(shared.full_mirror_clones(), clones_after_seed);
+        assert_eq!(handle.replayed_scrollback_lines(), replayed_after_seed + 400);
         assert_eq!(term.viewport_text(), vec!["screen-099"]);
+        assert_disk_mirror_matches_mem(&db_path, ret, &shared, "p-1");
 
-        // Reopen cache from disk and confirm persisted state matches in-memory mirror state.
-        let mut reopened = SyncSubscriberCache::open(&db_path, "dev-away", ret).expect("reopen cache");
-        let (_, _, disk_mirrors, _) = reopened.load_snapshot().expect("load snapshot");
-        let disk = disk_mirrors.get(&("home-a".into(), "p-1".into())).expect("disk mirror");
-        let mem = shared
-            .lock()
-            .mirrors
-            .get(&("home-a".into(), "p-1".into()))
-            .cloned()
-            .expect("mem mirror");
-        assert_eq!(disk.epoch(), mem.epoch());
-        assert_eq!(disk.base_line_no(), mem.base_line_no());
-        assert_eq!(disk.tail_line_no(), mem.tail_line_no());
-        assert_eq!(disk.scrollback(), mem.scrollback());
-        assert_eq!(disk.screen().map(|s| &s.lines), mem.screen().map(|s| &s.lines),);
-
-        // Fallback transitions (resize, page prepend, epoch reset) fall back cleanly, then resume 0-clone streaming.
-        srev += 1;
-        let resize = EnvelopePayload::ScreenSnapshot(ScreenSnapshot {
-            node_id: "home-a".into(),
-            panel_id: "p-1".into(),
-            epoch: 1,
-            screen_rev: srev,
-            base_line_no: tail.saturating_sub(1_000),
-            tail_line_no: tail,
-            rows: 8,
-            cols: 50,
-            lines: vec!["resized".into()],
-            ..Default::default()
-        });
-        assert!(update_panel(&mut ctx, &resize));
+        // Fallback transitions (resize, epoch reset, page prepend) fall back cleanly and resume 0-clone streaming.
+        let base = tail.saturating_sub(1_000);
+        assert!(update_panel(
+            &mut ctx,
+            &panel_screen("p-1", 1, srev + 1, (base, tail), (8, 50), "resized")
+        ));
         assert_eq!(shared.full_mirror_clones(), clones_after_seed + 1);
         assert_eq!(term.mirror_dimensions(), Some((8, 50)));
 
-        let epoch_reset = EnvelopePayload::ScreenSnapshot(ScreenSnapshot {
-            node_id: "home-a".into(),
-            panel_id: "p-1".into(),
-            epoch: 2,
-            screen_rev: 1,
-            base_line_no: 10,
-            tail_line_no: 10,
-            rows: 8,
-            cols: 50,
-            lines: vec!["epoch-2".into()],
-            ..Default::default()
-        });
-        assert!(update_panel(&mut ctx, &epoch_reset));
+        assert!(update_panel(
+            &mut ctx,
+            &panel_screen("p-1", 2, 1, (10, 10), (8, 50), "epoch-2")
+        ));
         assert_eq!(shared.full_mirror_clones(), clones_after_seed + 2);
         assert_eq!(term.viewport_text(), vec!["epoch-2"]);
 
-        let ep2_batch = EnvelopePayload::LineLogBatch(LineLogBatch {
-            node_id: "home-a".into(),
-            panel_id: "p-1".into(),
-            epoch: 2,
-            base_line_no: 10,
-            start_line_no: 10,
-            lines: vec!["ep2-10".into(), "ep2-11".into()],
-        });
-        assert!(update_panel(&mut ctx, &ep2_batch));
-        assert_eq!(
-            shared.full_mirror_clones(),
-            clones_after_seed + 2,
-            "streaming after epoch reset returns to zero full clones"
-        );
+        assert!(update_panel(
+            &mut ctx,
+            &panel_batch("p-1", 2, 10, 10, vec!["ep2-10".into(), "ep2-11".into()])
+        ));
+        assert_eq!(shared.full_mirror_clones(), clones_after_seed + 2);
 
         let prepend = EnvelopePayload::ScrollbackPageResponse(ScrollbackPageResponse {
             node_id: "home-a".into(),
@@ -1335,119 +1293,72 @@ mod tests {
 
     #[test]
     fn unattached_panel_has_zero_clones_and_zero_mirror_work() {
-        use horizon_sync_protocol::{ScreenSnapshot, ScrollbackPageResponse};
+        use horizon_sync_protocol::ScrollbackPageResponse;
 
         let dir = tempdir().expect("tempdir");
         let db_path = dir.path().join("sub-r2-unattached.sqlite");
         let ret = RetentionPolicy::new(2_000, 16 * 1024 * 1024);
         let (mut client_ws, _server_ws) = loopback_ws_pair();
         let mut cache = SyncSubscriberCache::open(&db_path, "dev-away", ret).expect("open cache");
-        let pol = ("dev-away".to_string(), DeviceRole::Full, ret);
-        let shared = Arc::new(SharedSub::new(pol, SubscriberMem::default()));
+        let shared = Arc::new(SharedSub::new(
+            ("dev-away".into(), DeviceRole::Full, ret),
+            SubscriberMem::default(),
+        ));
         let mut ctx = (&mut client_ws, &mut cache, shared.as_ref(), Session::default());
 
-        // Seed 2,000 lines with NO attached mirror handle.
         for chunk in 0..4u64 {
             let start = chunk * 500;
-            assert!(update_panel(
-                &mut ctx,
-                &EnvelopePayload::LineLogBatch(LineLogBatch {
-                    node_id: "home-a".into(),
-                    panel_id: "unattached".into(),
-                    epoch: 1,
-                    base_line_no: 0,
-                    start_line_no: start,
-                    lines: (start..start + 500).map(|i| format!("u-{i:05}")).collect(),
-                }),
-            ));
+            let lines = (start..start + 500).map(|i| format!("u-{i:05}")).collect();
+            assert!(update_panel(&mut ctx, &panel_batch("unattached", 1, 0, start, lines)));
         }
         assert!(update_panel(
             &mut ctx,
-            &EnvelopePayload::ScreenSnapshot(ScreenSnapshot {
-                node_id: "home-a".into(),
-                panel_id: "unattached".into(),
-                epoch: 1,
-                screen_rev: 1,
-                base_line_no: 0,
-                tail_line_no: 2_000,
-                rows: 6,
-                cols: 40,
-                lines: vec!["u-screen-1".into()],
-                ..Default::default()
-            }),
+            &panel_screen("unattached", 1, 1, (0, 2_000), (6, 40), "u-screen-1")
         ));
 
         // Verify MirrorUpdate skips cloning the screen snapshot on LineLogBatch when no handle is attached.
-        {
-            let m = shared
-                .lock()
-                .mirrors
-                .get(&("home-a".into(), "unattached".into()))
-                .cloned()
-                .expect("mirror");
-            let mut next = m.clone();
-            let before = MirrorStateStamp::from_state(&next);
-            let _ = next.apply_line_log_batch(&LineLogBatch {
-                node_id: "home-a".into(),
-                panel_id: "unattached".into(),
-                epoch: 1,
-                base_line_no: 0,
-                start_line_no: 2_000,
-                lines: vec!["u-check".into()],
-            });
-            let after = MirrorStateStamp::from_state(&next);
-            let upd = MirrorUpdate::from_transition(before, after, &next, false);
-            assert!(upd.screen.is_none(), "unattached LineLogBatch must not clone screen");
-            assert_eq!(upd.appended, vec!["u-check"]);
-        }
+        let mut probe = shared
+            .lock()
+            .mirrors
+            .get(&("home-a".into(), "unattached".into()))
+            .cloned()
+            .expect("mirror");
+        let before = MirrorStateStamp::from_state(&probe);
+        let _ = probe.apply_line_log_batch(&LineLogBatch {
+            node_id: "home-a".into(),
+            panel_id: "unattached".into(),
+            epoch: 1,
+            base_line_no: 0,
+            start_line_no: 2_000,
+            lines: vec!["u-check".into()],
+        });
+        let upd = MirrorUpdate::from_transition(before, MirrorStateStamp::from_state(&probe), &probe, false);
+        assert!(upd.screen.is_none(), "unattached LineLogBatch must not clone screen");
+        assert_eq!(upd.appended, vec!["u-check"]);
 
-        // Feed steady-state batches, duplicate no-ops, resize, large floor jump (>512), prepend, and epoch reset.
         let mut tail = 2_000u64;
         for step in 0..50u64 {
-            let b = EnvelopePayload::LineLogBatch(LineLogBatch {
-                node_id: "home-a".into(),
-                panel_id: "unattached".into(),
-                epoch: 1,
-                base_line_no: tail.saturating_sub(2_000),
-                start_line_no: tail,
-                lines: vec![format!("u-{tail:05}"), format!("u-{:05}", tail + 1)],
-            });
+            let lines = vec![format!("u-{tail:05}"), format!("u-{:05}", tail + 1)];
+            let b = panel_batch("unattached", 1, tail.saturating_sub(2_000), tail, lines);
             assert!(update_panel(&mut ctx, &b));
             assert!(update_panel(&mut ctx, &b));
             tail += 2;
             if step % 10 == 0 {
-                assert!(update_panel(
-                    &mut ctx,
-                    &EnvelopePayload::ScreenSnapshot(ScreenSnapshot {
-                        node_id: "home-a".into(),
-                        panel_id: "unattached".into(),
-                        epoch: 1,
-                        screen_rev: step + 2,
-                        base_line_no: tail.saturating_sub(2_000),
-                        tail_line_no: tail,
-                        rows: 8,
-                        cols: 60,
-                        lines: vec![format!("u-scr-{step}")],
-                        ..Default::default()
-                    }),
-                ));
+                let base = tail.saturating_sub(2_000);
+                let scr = panel_screen(
+                    "unattached",
+                    1,
+                    step + 2,
+                    (base, tail),
+                    (8, 60),
+                    &format!("u-scr-{step}"),
+                );
+                assert!(update_panel(&mut ctx, &scr));
             }
         }
-        // Large floor jump (> 512) + prepend + epoch reset on unattached panel still perform zero full clones.
         assert!(update_panel(
             &mut ctx,
-            &EnvelopePayload::ScreenSnapshot(ScreenSnapshot {
-                node_id: "home-a".into(),
-                panel_id: "unattached".into(),
-                epoch: 1,
-                screen_rev: 100,
-                base_line_no: 1_000,
-                tail_line_no: tail,
-                rows: 10,
-                cols: 80,
-                lines: vec!["u-jumped".into()],
-                ..Default::default()
-            }),
+            &panel_screen("unattached", 1, 100, (1_000, tail), (10, 80), "u-jumped")
         ));
         assert!(update_panel(
             &mut ctx,
@@ -1464,83 +1375,22 @@ mod tests {
         ));
         assert!(update_panel(
             &mut ctx,
-            &EnvelopePayload::ScreenSnapshot(ScreenSnapshot {
-                node_id: "home-a".into(),
-                panel_id: "unattached".into(),
-                epoch: 2,
-                screen_rev: 1,
-                base_line_no: 0,
-                tail_line_no: 0,
-                rows: 10,
-                cols: 80,
-                lines: vec!["u-ep2".into()],
-                ..Default::default()
-            }),
+            &panel_screen("unattached", 2, 1, (0, 0), (10, 80), "u-ep2")
         ));
-        assert_eq!(
-            shared.full_mirror_clones(),
-            0,
-            "panel with no attached mirror must perform zero full clones across every transition"
-        );
-
-        let mut reopened = SyncSubscriberCache::open(&db_path, "dev-away", ret).expect("reopen cache");
-        let (_, _, disk_mirrors, _) = reopened.load_snapshot().expect("load snapshot");
-        let disk = disk_mirrors
-            .get(&("home-a".into(), "unattached".into()))
-            .expect("disk unattached");
-        assert_eq!(disk.epoch(), 2);
-        assert_eq!(disk.screen().map(|s| s.lines.clone()), Some(vec!["u-ep2".to_string()]));
+        assert_eq!(shared.full_mirror_clones(), 0);
+        assert_disk_mirror_matches_mem(&db_path, ret, &shared, "unattached");
     }
 
-    #[test]
-    fn ui_readers_observe_consistent_mirror_state_during_updates() {
-        use horizon_sync_protocol::ScreenSnapshot;
-        use std::sync::atomic::{AtomicBool, AtomicU64};
-
-        let dir = tempdir().expect("tempdir");
-        let ret = RetentionPolicy::new(64, 1024 * 1024);
-        let (mut client_ws, _server_ws) = loopback_ws_pair();
-        let mut cache =
-            SyncSubscriberCache::open(&dir.path().join("sub-ui.sqlite"), "dev-away", ret).expect("open cache");
-        let pol = ("dev-away".to_string(), DeviceRole::Full, ret);
-        let shared = Arc::new(SharedSub::new(pol, SubscriberMem::default()));
-        let (term, handle) = Terminal::spawn_synced_mirror(6, 40, 64);
-        let key: PanelKey = ("home-a".into(), "p-1".into());
-        shared
-            .lock()
-            .attached
-            .entry(key.clone())
-            .or_default()
-            .push(handle.downgrade());
-        let mut ctx = (&mut client_ws, &mut cache, shared.as_ref(), Session::default());
-
-        // Seed step 0 before starting the concurrent UI reader thread.
-        assert!(update_panel(
-            &mut ctx,
-            &EnvelopePayload::ScreenSnapshot(ScreenSnapshot {
-                node_id: "home-a".into(),
-                panel_id: "p-1".into(),
-                epoch: 1,
-                screen_rev: 1,
-                base_line_no: 0,
-                tail_line_no: 0,
-                rows: 6,
-                cols: 40,
-                lines: vec!["step-0000".into()],
-                ..Default::default()
-            }),
-        ));
-
-        let done = Arc::new(AtomicBool::new(false));
-        let observations = Arc::new(AtomicU64::new(0));
-        let bg_done = Arc::clone(&done);
-        let bg_obs = Arc::clone(&observations);
-        let bg_shared = Arc::clone(&shared);
-        let bg_key = key.clone();
-
-        let ui_reader = std::thread::spawn(move || {
+    fn spawn_ui_consistency_reader(
+        term: Terminal,
+        shared: Arc<SharedSub>,
+        key: PanelKey,
+        done: Arc<std::sync::atomic::AtomicBool>,
+        observations: Arc<std::sync::atomic::AtomicU64>,
+    ) -> std::thread::JoinHandle<Terminal> {
+        std::thread::spawn(move || {
             let (mut prev_rev, mut prev_ep, mut prev_base) = (0u64, 0u64, 0u64);
-            while !bg_done.load(Ordering::Acquire) || bg_obs.load(Ordering::Relaxed) < 10 {
+            while !done.load(Ordering::Acquire) || observations.load(Ordering::Relaxed) < 10 {
                 let vp = term.viewport_text();
                 assert!(
                     vp.len() == 1 && vp[0].starts_with("step-"),
@@ -1552,69 +1402,72 @@ mod tests {
                 assert_eq!(term.mirror_dimensions(), Some((6, 40)));
                 let (hist, lim) = term.history_meter_counts();
                 assert!(hist <= lim, "history meter exceeded limit: {hist} > {lim}");
-                if let Some((ep, base)) = bg_shared
-                    .lock()
-                    .mirrors
-                    .get(&bg_key)
-                    .map(|m| (m.epoch(), m.base_line_no()))
-                {
+                if let Some((ep, base)) = shared.lock().mirrors.get(&key).map(|m| (m.epoch(), m.base_line_no())) {
                     assert!(
                         ep > prev_ep || (ep == prev_ep && base >= prev_base),
                         "floor regressed within epoch: ({ep}, {base}) after ({prev_ep}, {prev_base})"
                     );
                     (prev_ep, prev_base) = (ep, base);
                 }
-                bg_obs.fetch_add(1, Ordering::Relaxed);
+                observations.fetch_add(1, Ordering::Relaxed);
                 std::thread::yield_now();
             }
             term
-        });
+        })
+    }
 
-        // Drive 200 sequential updates crossing retention cap and an epoch reset at step 120.
+    #[test]
+    fn ui_readers_observe_consistent_mirror_state_during_updates() {
+        use std::sync::atomic::{AtomicBool, AtomicU64};
+
+        let dir = tempdir().expect("tempdir");
+        let ret = RetentionPolicy::new(64, 1024 * 1024);
+        let (mut client_ws, _server_ws) = loopback_ws_pair();
+        let mut cache =
+            SyncSubscriberCache::open(&dir.path().join("sub-ui.sqlite"), "dev-away", ret).expect("open cache");
+        let shared = Arc::new(SharedSub::new(
+            ("dev-away".into(), DeviceRole::Full, ret),
+            SubscriberMem::default(),
+        ));
+        let (term, handle) = Terminal::spawn_synced_mirror(6, 40, 64);
+        let key: PanelKey = ("home-a".into(), "p-1".into());
+        shared
+            .lock()
+            .attached
+            .entry(key.clone())
+            .or_default()
+            .push(handle.downgrade());
+        let mut ctx = (&mut client_ws, &mut cache, shared.as_ref(), Session::default());
+
+        assert!(update_panel(
+            &mut ctx,
+            &panel_screen("p-1", 1, 1, (0, 0), (6, 40), "step-0000")
+        ));
+
+        let done = Arc::new(AtomicBool::new(false));
+        let observations = Arc::new(AtomicU64::new(0));
+        let ui_reader = spawn_ui_consistency_reader(
+            term,
+            Arc::clone(&shared),
+            key,
+            Arc::clone(&done),
+            Arc::clone(&observations),
+        );
+
         let (mut epoch, mut tail, mut srev) = (1u64, 0u64, 1u64);
         for step in 1..=200u64 {
             if step == 120 {
-                epoch = 2;
-                tail = 0;
-                srev = 1;
-                let reset_scr = EnvelopePayload::ScreenSnapshot(ScreenSnapshot {
-                    node_id: "home-a".into(),
-                    panel_id: "p-1".into(),
-                    epoch,
-                    screen_rev: srev,
-                    base_line_no: 0,
-                    tail_line_no: 0,
-                    rows: 6,
-                    cols: 40,
-                    lines: vec![format!("step-{step:04}")],
-                    ..Default::default()
-                });
-                assert!(update_panel(&mut ctx, &reset_scr));
+                (epoch, tail, srev) = (2, 0, 1);
+                let reset = panel_screen("p-1", epoch, srev, (0, 0), (6, 40), &format!("step-{step:04}"));
+                assert!(update_panel(&mut ctx, &reset));
                 continue;
             }
-            let batch = EnvelopePayload::LineLogBatch(LineLogBatch {
-                node_id: "home-a".into(),
-                panel_id: "p-1".into(),
-                epoch,
-                base_line_no: tail.saturating_sub(64),
-                start_line_no: tail,
-                lines: vec![format!("row-{step:04}-a"), format!("row-{step:04}-b")],
-            });
+            let lines = vec![format!("row-{step:04}-a"), format!("row-{step:04}-b")];
+            let batch = panel_batch("p-1", epoch, tail.saturating_sub(64), tail, lines);
             assert!(update_panel(&mut ctx, &batch));
-            tail += 2;
-            srev += 1;
-            let scr = EnvelopePayload::ScreenSnapshot(ScreenSnapshot {
-                node_id: "home-a".into(),
-                panel_id: "p-1".into(),
-                epoch,
-                screen_rev: srev,
-                base_line_no: tail.saturating_sub(64),
-                tail_line_no: tail,
-                rows: 6,
-                cols: 40,
-                lines: vec![format!("step-{step:04}")],
-                ..Default::default()
-            });
+            (tail, srev) = (tail + 2, srev + 1);
+            let base = tail.saturating_sub(64);
+            let scr = panel_screen("p-1", epoch, srev, (base, tail), (6, 40), &format!("step-{step:04}"));
             assert!(update_panel(&mut ctx, &scr));
         }
 

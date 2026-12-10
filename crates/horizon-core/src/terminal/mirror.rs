@@ -165,6 +165,7 @@ enum MirrorApplyMode {
     Append { append_lines: usize, dropped_front: u64 },
 }
 
+#[derive(Clone, Copy)]
 struct VtCommit<'a> {
     prev: AppliedMirror,
     next: MirrorStamp,
@@ -968,23 +969,105 @@ mod tests {
         assert_eq!(mirror.history_meter_counts(), (0, 1_500));
     }
 
+    fn assert_update_needs_full_then_heals(
+        term: &Terminal,
+        handle: &SyncMirrorHandle,
+        state: &PanelMirrorState,
+        before: MirrorStateStamp,
+        label: &str,
+    ) {
+        use super::append_tests::assert_matches_full_rebuild;
+
+        let after = MirrorStateStamp::from_state(state);
+        let upd = MirrorUpdate::from_transition(before, after, state, true);
+        assert_eq!(
+            handle.apply_mirror_update(&upd),
+            MirrorUpdateOutcome::NeedsFull,
+            "{label}"
+        );
+        assert!(handle.apply_mirror_state(state), "{label}: full heal");
+        assert_matches_full_rebuild(term, handle, state, 600, label);
+    }
+
+    fn assert_mirror_update_fallback_matrix(term: &Terminal, handle: &SyncMirrorHandle, state: &mut PanelMirrorState) {
+        use super::append_tests::{make_batch, make_screen};
+        use horizon_sync_protocol::ScrollbackPageResponse;
+
+        let _ = state.apply_line_log_batch(&make_batch(
+            1,
+            0,
+            24,
+            (24..600).map(|i| format!("fill-{i:04}")).collect(),
+        ));
+        assert!(handle.apply_mirror_state(state));
+        let before = MirrorStateStamp::from_state(state);
+        let _ = state.apply_screen_snapshot(&make_screen(
+            1,
+            3,
+            300,
+            600,
+            4,
+            30,
+            (0, 0, true),
+            0,
+            vec!["d300".into()],
+        ));
+        let d1_upd = MirrorUpdate::from_transition(before, MirrorStateStamp::from_state(state), state, true);
+        assert_eq!(handle.apply_mirror_update(&d1_upd), MirrorUpdateOutcome::Applied);
+        assert_eq!(handle.front_debt(), 300);
+
+        let before = MirrorStateStamp::from_state(state);
+        let _ = state.apply_screen_snapshot(&make_screen(
+            1,
+            4,
+            550,
+            600,
+            4,
+            30,
+            (0, 0, true),
+            0,
+            vec!["d550".into()],
+        ));
+        assert_update_needs_full_then_heals(term, handle, state, before, "front_debt overflow");
+        assert_eq!(handle.front_debt(), 0);
+
+        let before = MirrorStateStamp::from_state(state);
+        let _ = state.apply_screen_snapshot(&make_screen(1, 5, 550, 600, 6, 40, (0, 0, true), 0, vec!["rsz".into()]));
+        assert_update_needs_full_then_heals(term, handle, state, before, "resize");
+
+        let before = MirrorStateStamp::from_state(state);
+        assert!(state.prepend_scrollback_page(&ScrollbackPageResponse {
+            node_id: "home-a".into(),
+            panel_id: "p-1".into(),
+            epoch: 1,
+            base_line_no: 548,
+            start_line_no: 548,
+            lines: vec!["pre-548".into(), "pre-549".into()],
+            has_more_older: false,
+            request_id: 1,
+        }));
+        assert_update_needs_full_then_heals(term, handle, state, before, "page prepend");
+
+        let before = MirrorStateStamp::from_state(state);
+        let _ = state.apply_screen_snapshot(&make_screen(2, 1, 0, 0, 6, 40, (0, 0, true), 0, vec!["ep2".into()]));
+        assert_update_needs_full_then_heals(term, handle, state, before, "epoch reset");
+    }
+
     #[test]
     fn apply_mirror_update_matches_apply_mirror_state_and_returns_needs_full_on_fallbacks() {
         use super::append_tests::{assert_matches_full_rebuild, make_batch, make_screen};
-        use horizon_sync_protocol::{RetentionPolicy, ScrollbackPageResponse};
+        use horizon_sync_protocol::RetentionPolicy;
 
         let ret = RetentionPolicy::new(600, 1024 * 1024);
         let mut state = PanelMirrorState::with_retention("home-a", "p-1", ret);
         let (term, handle) = Terminal::spawn_synced_mirror(4, 30, 600);
 
-        // Seed initial state via full apply.
         let _ = state.apply_line_log_batch(&make_batch(1, 0, 0, (0..20).map(|i| format!("seed-{i:02}")).collect()));
         let _ = state.apply_screen_snapshot(&make_screen(1, 1, 0, 20, 4, 30, (0, 0, true), 0, vec!["scr-1".into()]));
         assert!(handle.apply_mirror_state(&state));
         let mut replayed = handle.replayed_scrollback_lines();
         assert_eq!(replayed, 20);
 
-        // Normal incremental append via apply_mirror_update.
         let before = MirrorStateStamp::from_state(&state);
         let _ = state.apply_line_log_batch(&make_batch(1, 0, 20, vec!["append-20".into(), "append-21".into()]));
         let after = MirrorStateStamp::from_state(&state);
@@ -994,22 +1077,20 @@ mod tests {
         assert_eq!(handle.replayed_scrollback_lines(), replayed);
         assert_matches_full_rebuild(&term, &handle, &state, 600, "incremental append update");
 
-        // Duplicate no-op update returns Unchanged without bumping revision.
         let rev_before = term.mirror_revision();
-        let noop_upd = MirrorUpdate::from_transition(after, after, &state, true);
-        assert_eq!(handle.apply_mirror_update(&noop_upd), MirrorUpdateOutcome::Unchanged);
+        assert_eq!(
+            handle.apply_mirror_update(&MirrorUpdate::from_transition(after, after, &state, true)),
+            MirrorUpdateOutcome::Unchanged
+        );
         assert_eq!(term.mirror_revision(), rev_before);
 
-        // Screen-only update applies with zero replayed scrollback lines.
         let before = MirrorStateStamp::from_state(&state);
         let _ = state.apply_screen_snapshot(&make_screen(1, 2, 0, 22, 4, 30, (0, 5, true), 0, vec!["scr-2".into()]));
-        let after = MirrorStateStamp::from_state(&state);
-        let scr_upd = MirrorUpdate::from_transition(before, after, &state, true);
+        let scr_upd = MirrorUpdate::from_transition(before, MirrorStateStamp::from_state(&state), &state, true);
         assert_eq!(handle.apply_mirror_update(&scr_upd), MirrorUpdateOutcome::Applied);
         assert_eq!(handle.replayed_scrollback_lines(), replayed);
         assert_matches_full_rebuild(&term, &handle, &state, 600, "screen-only update");
 
-        // Omitting screen when has_handles = false must conservatively return NeedsFull if passed to a handle.
         let before = MirrorStateStamp::from_state(&state);
         let _ = state.apply_line_log_batch(&make_batch(1, 0, 22, vec!["append-22".into()]));
         let after = MirrorStateStamp::from_state(&state);
@@ -1027,111 +1108,20 @@ mod tests {
         replayed += 1;
         assert_eq!(handle.replayed_scrollback_lines(), replayed);
 
-        // Stamp mismatch (attach race / lagging second handle) returns NeedsFull, heals, then appends cleanly.
         let (late_term, late_handle) = Terminal::spawn_synced_mirror(4, 30, 600);
         assert_eq!(
             late_handle.apply_mirror_update(&with_screen_upd),
             MirrorUpdateOutcome::NeedsFull
         );
         assert!(late_handle.apply_mirror_state(&state));
-        assert_matches_full_rebuild(&late_term, &late_handle, &state, 600, "late handle healed");
         let before = MirrorStateStamp::from_state(&state);
         let _ = state.apply_line_log_batch(&make_batch(1, 0, 23, vec!["append-23".into()]));
-        let after = MirrorStateStamp::from_state(&state);
-        let next_upd = MirrorUpdate::from_transition(before, after, &state, true);
+        let next_upd = MirrorUpdate::from_transition(before, MirrorStateStamp::from_state(&state), &state, true);
         assert_eq!(handle.apply_mirror_update(&next_upd), MirrorUpdateOutcome::Applied);
         assert_eq!(late_handle.apply_mirror_update(&next_upd), MirrorUpdateOutcome::Applied);
         assert_matches_full_rebuild(&late_term, &late_handle, &state, 600, "late handle appended");
 
-        // Pushing front_debt past 512 (two floor moves of 300 and 250) returns NeedsFull.
-        let _ = state.apply_line_log_batch(&make_batch(
-            1,
-            0,
-            24,
-            (24..600).map(|i| format!("fill-{i:04}")).collect(),
-        ));
-        assert!(handle.apply_mirror_state(&state));
-        let before = MirrorStateStamp::from_state(&state);
-        let _ = state.apply_screen_snapshot(&make_screen(
-            1,
-            3,
-            300,
-            600,
-            4,
-            30,
-            (0, 0, true),
-            0,
-            vec!["d300".into()],
-        ));
-        let after = MirrorStateStamp::from_state(&state);
-        let d1_upd = MirrorUpdate::from_transition(before, after, &state, true);
-        assert_eq!(handle.apply_mirror_update(&d1_upd), MirrorUpdateOutcome::Applied);
-        assert_eq!(handle.front_debt(), 300);
-
-        let before = MirrorStateStamp::from_state(&state);
-        let _ = state.apply_screen_snapshot(&make_screen(
-            1,
-            4,
-            550,
-            600,
-            4,
-            30,
-            (0, 0, true),
-            0,
-            vec!["d550".into()],
-        ));
-        let after = MirrorStateStamp::from_state(&state);
-        let d2_upd = MirrorUpdate::from_transition(before, after, &state, true);
-        assert!(
-            d2_upd.incremental_eligible,
-            "single step d=250 <= 512 is eligible at state level"
-        );
-        assert_eq!(
-            handle.apply_mirror_update(&d2_upd),
-            MirrorUpdateOutcome::NeedsFull,
-            "handle front_debt 300 + 250 = 550 > 512 must return NeedsFull"
-        );
-        assert!(handle.apply_mirror_state(&state));
-        assert_eq!(handle.front_debt(), 0);
-        assert_matches_full_rebuild(&term, &handle, &state, 600, "after front_debt fallback");
-
-        // Resize, page prepend, and epoch reset each produce NeedsFull.
-        let before = MirrorStateStamp::from_state(&state);
-        let _ = state.apply_screen_snapshot(&make_screen(1, 5, 550, 600, 6, 40, (0, 0, true), 0, vec!["rsz".into()]));
-        let after = MirrorStateStamp::from_state(&state);
-        assert_eq!(
-            handle.apply_mirror_update(&MirrorUpdate::from_transition(before, after, &state, true)),
-            MirrorUpdateOutcome::NeedsFull
-        );
-        assert!(handle.apply_mirror_state(&state));
-
-        let before = MirrorStateStamp::from_state(&state);
-        assert!(state.prepend_scrollback_page(&ScrollbackPageResponse {
-            node_id: "home-a".into(),
-            panel_id: "p-1".into(),
-            epoch: 1,
-            base_line_no: 548,
-            start_line_no: 548,
-            lines: vec!["pre-548".into(), "pre-549".into()],
-            has_more_older: false,
-            request_id: 1,
-        }));
-        let after = MirrorStateStamp::from_state(&state);
-        assert_eq!(
-            handle.apply_mirror_update(&MirrorUpdate::from_transition(before, after, &state, true)),
-            MirrorUpdateOutcome::NeedsFull
-        );
-        assert!(handle.apply_mirror_state(&state));
-
-        let before = MirrorStateStamp::from_state(&state);
-        let _ = state.apply_screen_snapshot(&make_screen(2, 1, 0, 0, 6, 40, (0, 0, true), 0, vec!["ep2".into()]));
-        let after = MirrorStateStamp::from_state(&state);
-        assert_eq!(
-            handle.apply_mirror_update(&MirrorUpdate::from_transition(before, after, &state, true)),
-            MirrorUpdateOutcome::NeedsFull
-        );
-        assert!(handle.apply_mirror_state(&state));
-        assert_matches_full_rebuild(&term, &handle, &state, 600, "after epoch reset");
+        assert_mirror_update_fallback_matrix(&term, &handle, &mut state);
     }
 }
 

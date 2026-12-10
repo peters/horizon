@@ -807,191 +807,200 @@ mod tests {
         );
     }
 
-    #[test]
-    fn persist_panel_write_matches_persist_panel_delta_across_transitions() {
-        use crate::terminal::MirrorStateStamp;
-        use horizon_sync_protocol::{ScreenSnapshot, ScrollbackPageResponse};
-
-        let dir = tempdir().expect("tempdir");
-        let ret = RetentionPolicy::new(12, 64 * 1024);
-        let path_oracle = dir.path().join("oracle.sqlite");
-        let path_fast = dir.path().join("fast.sqlite");
-        let mut oracle = SyncSubscriberCache::open(&path_oracle, "dev-away", ret).expect("open oracle");
-        let mut fast = SyncSubscriberCache::open(&path_fast, "dev-away", ret).expect("open fast");
+    fn assert_cache_dbs_equal(path_oracle: &Path, path_fast: &Path, ret: RetentionPolicy, label: &str) {
         let key = ("home-a".to_string(), "p-1".to_string());
-        let mut state = PanelMirrorState::with_retention("home-a", "p-1", ret);
+        let mut ro_oracle = SyncSubscriberCache::open(path_oracle, "dev-away", ret).expect("reopen oracle");
+        let mut ro_fast = SyncSubscriberCache::open(path_fast, "dev-away", ret).expect("reopen fast");
+        let (_, _, map_a, _) = ro_oracle.load_snapshot().expect("load oracle");
+        let (_, _, map_b, _) = ro_fast.load_snapshot().expect("load fast");
+        let a = map_a.get(&key).expect("oracle panel");
+        let b = map_b.get(&key).expect("fast panel");
+        assert_eq!(a.epoch(), b.epoch(), "{label}: epoch");
+        assert_eq!(a.base_line_no(), b.base_line_no(), "{label}: base");
+        assert_eq!(a.tail_line_no(), b.tail_line_no(), "{label}: tail");
+        assert_eq!(a.known_screen_rev(), b.known_screen_rev(), "{label}: screen_rev");
+        assert_eq!(a.scrollback(), b.scrollback(), "{label}: scrollback");
+        assert_eq!(
+            a.screen().map(|s| (&s.lines, s.rows, s.cols)),
+            b.screen().map(|s| (&s.lines, s.rows, s.cols)),
+            "{label}: screen"
+        );
+    }
 
-        let assert_dbs_equal = |label: &str| {
-            let mut ro_oracle = SyncSubscriberCache::open(&path_oracle, "dev-away", ret).expect("reopen oracle");
-            let mut ro_fast = SyncSubscriberCache::open(&path_fast, "dev-away", ret).expect("reopen fast");
-            let (_, _, map_a, _) = ro_oracle.load_snapshot().expect("load oracle");
-            let (_, _, map_b, _) = ro_fast.load_snapshot().expect("load fast");
-            let a = map_a.get(&key).expect("oracle panel");
-            let b = map_b.get(&key).expect("fast panel");
-            assert_eq!(a.epoch(), b.epoch(), "{label}: epoch");
-            assert_eq!(a.base_line_no(), b.base_line_no(), "{label}: base");
-            assert_eq!(a.tail_line_no(), b.tail_line_no(), "{label}: tail");
-            assert_eq!(a.known_screen_rev(), b.known_screen_rev(), "{label}: screen_rev");
-            assert_eq!(a.scrollback(), b.scrollback(), "{label}: scrollback");
-            assert_eq!(
-                a.screen().map(|s| (&s.lines, s.rows, s.cols)),
-                b.screen().map(|s| (&s.lines, s.rows, s.cols)),
-                "{label}: screen"
-            );
-        };
+    fn apply_cache_oracle_step(
+        oracle: &mut SyncSubscriberCache,
+        fast: &mut SyncSubscriberCache,
+        state: &mut PanelMirrorState,
+        has_handles: bool,
+        mutate: impl FnOnce(&mut PanelMirrorState),
+    ) {
+        use crate::terminal::MirrorStateStamp;
 
-        let mut step = |label: &str, has_handles: bool, mutate: &mut dyn FnMut(&mut PanelMirrorState)| {
-            let prev_persisted = fast.persisted_panel_stamp(&key);
-            let before = MirrorStateStamp::from_state(&state);
-            mutate(&mut state);
-            let after = MirrorStateStamp::from_state(&state);
-            let upd = MirrorUpdate::from_transition(before, after, &state, has_handles);
-            let write = build_cache_panel_write(prev_persisted, &upd, &state);
-            oracle
-                .persist_panel_delta(("home-a", "p-1"), &state)
-                .expect("oracle persist");
-            let fast_ok = fast
-                .persist_panel_write(("home-a", "p-1"), &upd, &write)
-                .expect("fast persist");
-            assert!(fast_ok, "{label}: expected fast path to commit cleanly");
-            assert_dbs_equal(label);
-        };
+        let key = ("home-a".to_string(), "p-1".to_string());
+        let prev_persisted = fast.persisted_panel_stamp(&key);
+        let before = MirrorStateStamp::from_state(state);
+        mutate(state);
+        let after = MirrorStateStamp::from_state(state);
+        let upd = MirrorUpdate::from_transition(before, after, state, has_handles);
+        let write = build_cache_panel_write(prev_persisted, &upd, state);
+        oracle
+            .persist_panel_delta(("home-a", "p-1"), state)
+            .expect("oracle persist");
+        assert!(
+            fast.persist_panel_write(("home-a", "p-1"), &upd, &write)
+                .expect("fast persist")
+        );
+    }
 
-        // 1. Initial seed batch (brand-new panel -> ReplaceAll)
-        step("initial-batch", false, &mut |st| {
-            let _ = st.apply_line_log_batch(&LineLogBatch {
-                node_id: "home-a".into(),
-                panel_id: "p-1".into(),
-                epoch: 1,
-                base_line_no: 4,
-                start_line_no: 4,
-                lines: (4..10).map(|i| format!("line-{i:02}")).collect(),
-            });
-        });
+    fn cache_test_batch(epoch: u64, base: u64, start: u64, lines: Vec<String>) -> LineLogBatch {
+        LineLogBatch {
+            node_id: "home-a".into(),
+            panel_id: "p-1".into(),
+            epoch,
+            base_line_no: base,
+            start_line_no: start,
+            lines,
+        }
+    }
 
-        // 2. First screen snapshot
-        step("initial-screen", true, &mut |st| {
-            let _ = st.apply_screen_snapshot(&ScreenSnapshot {
-                node_id: "home-a".into(),
-                panel_id: "p-1".into(),
-                epoch: 1,
-                screen_rev: 1,
-                base_line_no: 4,
-                tail_line_no: 10,
-                rows: 4,
-                cols: 30,
-                lines: vec!["scr-1".into()],
-                ..Default::default()
-            });
-        });
+    fn cache_test_screen(
+        epoch: u64,
+        srev: u64,
+        base: u64,
+        tail: u64,
+        dims: (u32, u32),
+        line: &str,
+    ) -> horizon_sync_protocol::ScreenSnapshot {
+        horizon_sync_protocol::ScreenSnapshot {
+            node_id: "home-a".into(),
+            panel_id: "p-1".into(),
+            epoch,
+            screen_rev: srev,
+            base_line_no: base,
+            tail_line_no: tail,
+            rows: dims.0,
+            cols: dims.1,
+            lines: vec![line.into()],
+            ..Default::default()
+        }
+    }
 
-        // 3. Steady-state append (FromMirrorUpdate, screen unchanged, unattached)
-        step("steady-append", false, &mut |st| {
-            let _ = st.apply_line_log_batch(&LineLogBatch {
-                node_id: "home-a".into(),
-                panel_id: "p-1".into(),
-                epoch: 1,
-                base_line_no: 4,
-                start_line_no: 10,
-                lines: vec!["line-10".into(), "line-11".into()],
-            });
-        });
+    fn assert_cache_drift_falls_back_and_heals(
+        oracle: &mut SyncSubscriberCache,
+        fast: &mut SyncSubscriberCache,
+        state: &mut PanelMirrorState,
+        path_oracle: &Path,
+        path_fast: &Path,
+        ret: RetentionPolicy,
+    ) {
+        use crate::terminal::MirrorStateStamp;
 
-        // 4. Duplicate no-op batch (CachePanelWrite::NoOp)
-        step("duplicate-noop", true, &mut |st| {
-            let _ = st.apply_line_log_batch(&LineLogBatch {
-                node_id: "home-a".into(),
-                panel_id: "p-1".into(),
-                epoch: 1,
-                base_line_no: 4,
-                start_line_no: 10,
-                lines: vec!["line-10".into(), "line-11".into()],
-            });
-        });
-
-        // 5. Scrollback page prepend (Delta with prepended rows)
-        step("page-prepend", true, &mut |st| {
-            let _ = st.prepend_scrollback_page(&ScrollbackPageResponse {
-                node_id: "home-a".into(),
-                panel_id: "p-1".into(),
-                epoch: 1,
-                base_line_no: 0,
-                start_line_no: 2,
-                lines: vec!["line-02".into(), "line-03".into()],
-                has_more_older: true,
-                request_id: 1,
-            });
-        });
-
-        // 6. Cap eviction batch + floor-advancing screen
-        step("evict-append", true, &mut |st| {
-            let _ = st.apply_line_log_batch(&LineLogBatch {
-                node_id: "home-a".into(),
-                panel_id: "p-1".into(),
-                epoch: 1,
-                base_line_no: 2,
-                start_line_no: 12,
-                lines: (12..18).map(|i| format!("line-{i:02}")).collect(),
-            });
-        });
-        step("screen-floor-advance", true, &mut |st| {
-            let _ = st.apply_screen_snapshot(&ScreenSnapshot {
-                node_id: "home-a".into(),
-                panel_id: "p-1".into(),
-                epoch: 1,
-                screen_rev: 2,
-                base_line_no: 8,
-                tail_line_no: 18,
-                rows: 6,
-                cols: 40,
-                lines: vec!["scr-2-resized".into()],
-                ..Default::default()
-            });
-        });
-
-        // 7. Epoch reset (ReplaceAll)
-        step("epoch-reset", true, &mut |st| {
-            let _ = st.apply_screen_snapshot(&ScreenSnapshot {
-                node_id: "home-a".into(),
-                panel_id: "p-1".into(),
-                epoch: 2,
-                screen_rev: 1,
-                base_line_no: 0,
-                tail_line_no: 0,
-                rows: 6,
-                cols: 40,
-                lines: vec!["fresh-epoch".into()],
-                ..Default::default()
-            });
-        });
-
-        // 8. External SQLite drift detection returns Ok(false) so caller heals via persist_panel_delta.
         fast.0
             .execute(
                 "UPDATE cached_panels SET tail_line_no=99 WHERE node_id='home-a' AND panel_id='p-1'",
                 [],
             )
             .expect("inject drift");
-        let prev_persisted = fast.persisted_panel_stamp(&key);
-        let before = MirrorStateStamp::from_state(&state);
-        let _ = state.apply_line_log_batch(&LineLogBatch {
-            node_id: "home-a".into(),
-            panel_id: "p-1".into(),
-            epoch: 2,
-            base_line_no: 0,
-            start_line_no: 0,
-            lines: vec!["ep2-0".into()],
-        });
-        let after = MirrorStateStamp::from_state(&state);
-        let upd = MirrorUpdate::from_transition(before, after, &state, true);
-        let write = build_cache_panel_write(prev_persisted, &upd, &state);
+        let prev_persisted = fast.persisted_panel_stamp(&("home-a".into(), "p-1".into()));
+        let before = MirrorStateStamp::from_state(state);
+        let _ = state.apply_line_log_batch(&cache_test_batch(2, 0, 0, vec!["ep2-0".into()]));
+        let after = MirrorStateStamp::from_state(state);
+        let upd = MirrorUpdate::from_transition(before, after, state, true);
+        let write = build_cache_panel_write(prev_persisted, &upd, state);
         assert!(
             !fast
                 .persist_panel_write(("home-a", "p-1"), &upd, &write)
                 .expect("drift detected")
         );
-        oracle.persist_panel_delta(("home-a", "p-1"), &state).expect("oracle");
-        fast.persist_panel_delta(("home-a", "p-1"), &state).expect("fast heal");
-        assert_dbs_equal("after-drift-heal");
+        oracle.persist_panel_delta(("home-a", "p-1"), state).expect("oracle");
+        fast.persist_panel_delta(("home-a", "p-1"), state).expect("fast heal");
+        assert_cache_dbs_equal(path_oracle, path_fast, ret, "after-drift-heal");
+    }
+
+    #[test]
+    fn persist_panel_write_matches_persist_panel_delta_across_transitions() {
+        use horizon_sync_protocol::ScrollbackPageResponse;
+
+        let dir = tempdir().expect("tempdir");
+        let ret = RetentionPolicy::new(12, 64 * 1024);
+        let (path_oracle, path_fast) = (dir.path().join("oracle.sqlite"), dir.path().join("fast.sqlite"));
+        let mut oracle = SyncSubscriberCache::open(&path_oracle, "dev-away", ret).expect("open oracle");
+        let mut fast = SyncSubscriberCache::open(&path_fast, "dev-away", ret).expect("open fast");
+        let mut state = PanelMirrorState::with_retention("home-a", "p-1", ret);
+
+        let mut run = |label: &str, has_handles: bool, f: Box<dyn FnOnce(&mut PanelMirrorState)>| {
+            apply_cache_oracle_step(&mut oracle, &mut fast, &mut state, has_handles, f);
+            assert_cache_dbs_equal(&path_oracle, &path_fast, ret, label);
+        };
+
+        run(
+            "initial-batch",
+            false,
+            Box::new(|st| {
+                let lines = (4..10).map(|i| format!("line-{i:02}")).collect();
+                let _ = st.apply_line_log_batch(&cache_test_batch(1, 4, 4, lines));
+            }),
+        );
+        run(
+            "initial-screen",
+            true,
+            Box::new(|st| {
+                let _ = st.apply_screen_snapshot(&cache_test_screen(1, 1, 4, 10, (4, 30), "scr-1"));
+            }),
+        );
+        run(
+            "steady-append",
+            false,
+            Box::new(|st| {
+                let _ = st.apply_line_log_batch(&cache_test_batch(1, 4, 10, vec!["line-10".into(), "line-11".into()]));
+            }),
+        );
+        run(
+            "duplicate-noop",
+            true,
+            Box::new(|st| {
+                let _ = st.apply_line_log_batch(&cache_test_batch(1, 4, 10, vec!["line-10".into(), "line-11".into()]));
+            }),
+        );
+        run(
+            "page-prepend",
+            true,
+            Box::new(|st| {
+                let _ = st.prepend_scrollback_page(&ScrollbackPageResponse {
+                    node_id: "home-a".into(),
+                    panel_id: "p-1".into(),
+                    epoch: 1,
+                    base_line_no: 0,
+                    start_line_no: 2,
+                    lines: vec!["line-02".into(), "line-03".into()],
+                    has_more_older: true,
+                    request_id: 1,
+                });
+            }),
+        );
+        run(
+            "evict-append",
+            true,
+            Box::new(|st| {
+                let lines = (12..18).map(|i| format!("line-{i:02}")).collect();
+                let _ = st.apply_line_log_batch(&cache_test_batch(1, 2, 12, lines));
+            }),
+        );
+        run(
+            "screen-floor-advance",
+            true,
+            Box::new(|st| {
+                let _ = st.apply_screen_snapshot(&cache_test_screen(1, 2, 8, 18, (6, 40), "scr-2-resized"));
+            }),
+        );
+        run(
+            "epoch-reset",
+            true,
+            Box::new(|st| {
+                let _ = st.apply_screen_snapshot(&cache_test_screen(2, 1, 0, 0, (6, 40), "fresh-epoch"));
+            }),
+        );
+
+        assert_cache_drift_falls_back_and_heals(&mut oracle, &mut fast, &mut state, &path_oracle, &path_fast, ret);
     }
 }
