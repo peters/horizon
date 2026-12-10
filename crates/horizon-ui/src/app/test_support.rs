@@ -109,6 +109,7 @@ fn startup_background_work_settled(app: &HorizonApp) -> bool {
         && !app.session_pickup.is_pending()
         && !app.remote_hosts_refresh_in_flight
         && !app.attention.reads()
+        && !app.settings_io.is_busy()
         && casting_settled(app)
 }
 
@@ -130,6 +131,7 @@ pub(in crate::app) fn settle_startup_background_work(
     mut step_frame: impl FnMut(&mut HorizonApp),
 ) {
     let deadline = Instant::now() + Duration::from_secs(30);
+    let mut gate_checked_at_settings_req: Option<u64> = None;
     loop {
         step_frame(app);
         if conversation_panels_settled(app, conversation_panels) && startup_background_work_settled(app) {
@@ -150,6 +152,14 @@ pub(in crate::app) fn settle_startup_background_work(
                 continue;
             }
             app.settle_browser_host_io();
+            let settings_req = app.settings_io.submitted_count();
+            if gate_checked_at_settings_req != Some(settings_req) {
+                // Cross the 2 s settings-reload gate deterministically without
+                // sleeping and settle again if crossing the gate starts work.
+                gate_checked_at_settings_req = Some(settings_req);
+                app.force_config_reload_gate_due();
+                continue;
+            }
             // Run two trailing settled frames so any completion-frame
             // `request_repaint()` (which arms egui's two-pass `outstanding`
             // counter, e.g. Linux casting pairing load completion or a trailing
@@ -157,7 +167,10 @@ pub(in crate::app) fn settle_startup_background_work(
             let mut stayed_settled = true;
             for _ in 0..2 {
                 step_frame(app);
-                if !conversation_panels_settled(app, conversation_panels) || !startup_background_work_settled(app) {
+                if !conversation_panels_settled(app, conversation_panels)
+                    || !startup_background_work_settled(app)
+                    || app.settings_io.submitted_count() != settings_req
+                {
                     stayed_settled = false;
                     break;
                 }

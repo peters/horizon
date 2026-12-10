@@ -21,7 +21,7 @@ use egui::{Pos2, Rect};
 use horizon_core::{Config, PanelId, ShortcutBinding, ShortcutKey, ShortcutModifiers};
 
 use self::menu::SettingsTab;
-use super::settings_io::{SaveOrigin, SettingsReply};
+use super::settings_io::{SaveOrigin, SavedReply, SettingsReply};
 #[cfg(test)]
 use super::settings_io::{SettingsIo, SettingsWorkerGate};
 use super::util;
@@ -417,13 +417,11 @@ impl HorizonApp {
     }
 
     /// Apply what the settings thread finished, in this frame.
-    pub(super) fn apply_settings_io(&mut self, ctx: &egui::Context) {
+    ///
+    /// The settings worker wakes the UI context after queuing each reply, so no
+    /// periodic poll is needed while requests are in flight.
+    pub(super) fn apply_settings_io(&mut self) {
         while self.take_settings_reply() {}
-        if self.settings_io.is_busy() {
-            // An answer arrives off the UI thread; keep frames coming until it
-            // reaches this window.
-            ctx.request_repaint_after(std::time::Duration::from_millis(50));
-        }
     }
 
     /// Apply one finished request. Returns whether there was one.
@@ -432,15 +430,8 @@ impl HorizonApp {
             return false;
         };
         match reply {
-            SettingsReply::Saved {
-                request_id,
-                generation,
-                origin,
-                path,
-                text,
-                config,
-            } => {
-                self.apply_saved_reply(request_id, generation, origin, &path, text, &config);
+            SettingsReply::Saved(saved) => {
+                self.apply_saved_reply(saved);
             }
             SettingsReply::Reloaded {
                 request_id,
@@ -461,22 +452,29 @@ impl HorizonApp {
         true
     }
 
-    fn apply_saved_reply(
-        &mut self,
-        request_id: u64,
-        generation: u64,
-        origin: SaveOrigin,
-        path: &std::path::Path,
-        text: String,
-        config: &Config,
-    ) {
+    fn apply_saved_reply(&mut self, saved: SavedReply) {
+        let SavedReply {
+            request_id,
+            generation,
+            origin,
+            path,
+            text,
+            config,
+            mtime,
+        } = saved;
+        if path == self.config_path
+            && let Some(saved_mtime) = mtime
+        {
+            self.config_last_mtime = Some(saved_mtime);
+        }
         let is_current_runtime = generation == self.settings_io.current_generation();
         match origin {
             SaveOrigin::Editor => {
                 if let Some(editor) = self.settings.as_mut() {
                     if editor.pending_save_request == Some(request_id) {
                         editor.pending_save_request = None;
-                        let buffer_matches_save = Config::from_yaml(&editor.buffer).ok().as_ref() == Some(config);
+                        let buffer_matches_save =
+                            Config::from_yaml(&editor.buffer).ok().as_ref() == Some(config.as_ref());
                         if is_current_runtime && buffer_matches_save {
                             editor.adopt_saved_text(text);
                         } else {
@@ -511,7 +509,7 @@ impl HorizonApp {
             }
         }
         if is_current_runtime {
-            self.apply_runtime_config_inner(config, false);
+            self.apply_runtime_config_inner(&config, false);
             // Another window may have reloaded the presets meanwhile.
             self.board.sync_workspace_metadata(&self.template_config);
             tracing::info!(path = %path.display(), "settings saved");
@@ -601,7 +599,7 @@ impl HorizonApp {
     /// deterministic tests without wall-clock sleeps.
     #[cfg(test)]
     pub(super) fn use_gated_settings_io(&mut self) -> SettingsWorkerGate {
-        let (io, gate) = SettingsIo::new_gated();
+        let (io, gate) = SettingsIo::new_gated(self.settings_io.wake_callback());
         self.settings_io = io;
         self.pending_reload_request = None;
         gate
