@@ -1,5 +1,5 @@
 ---
-applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs"
+applyTo: "crates/horizon-core/src/config/sync.rs,crates/horizon-core/src/config/sync/**,crates/horizon-core/src/runtime_state.rs,crates/horizon-core/src/sync.rs,crates/horizon-core/src/sync/**,crates/horizon-core/src/browser/sync_mirror.rs,crates/horizon-core/src/terminal/mirror.rs,crates/horizon-core/src/terminal/mirror/**,crates/horizon-ui/src/app/sync.rs,crates/horizon-ui/src/app/sync/**,crates/horizon-ui/src/app/panels/remote_conversation_images.rs,crates/horizon-ui/src/app/panels/remote_conversation_images/**,crates/horizon-ui/src/terminal_widget/open_target.rs,crates/horizon-core/src/picture.rs,crates/horizon-core/src/pasted_paths.rs,crates/horizon-ui/src/pasted_path_check.rs"
 ---
 
 # Trust boundary of the sync subscriber, cache, mirror terminals, and sync UI
@@ -458,6 +458,14 @@ blob or row read back from `SyncSubscriberCache` is untrusted input.
   disabling mouse reporting, alternate screen, origin mode, scroll margins,
   non-ASCII G0 charsets, cursor-key mode, and autowrap) and
   feeds sanitized text, SGR attributes and OSC 8 links into `ansi::Processor`.
+  When the epoch and dimensions match and `base` and `tail` do not decrease,
+  `SyncMirrorHandle::apply_mirror_state` can append only the new lines. This
+  path runs only for at most `2_048` retained new lines while `front_debt` plus
+  the floor advance stays within `512`. Any other change runs a full rebuild
+  with `ESC[3J` and resets `front_debt` to `0`. Limit: the top of the mirror
+  history can hold up to `512` stale lines that the home dropped; the screen is
+  never affected. `SyncSubscriber::panel_mirror_floor` reads `(epoch, base_line_no)`
+  in O(1) without a scrollback clone.
   `ScreenSnapshot.input_modes` is untrusted. Sanitization keeps only the bits in
   `INPUT_MODES_KNOWN`. The mirror resets cursor-key mode, keypad mode,
   bracketed paste and the Kitty keyboard flags on each apply, then
