@@ -185,4 +185,71 @@ mod tests {
         );
         app.board.shutdown_terminal_panels();
     }
+
+    fn panel_size_for_headless_body(has_row2: bool, target_cols: u16, target_rows: u16) -> [f32; 2] {
+        let mut width = (f32::from(target_cols) * 7.8) + 40.0;
+        let mut height = (f32::from(target_rows) * 16.9) + 100.0;
+        for _ in 0..64 {
+            let body = panel_body_size_for_panel_size([width, height].into(), has_row2, PanelBodyInsets::ZERO);
+            let vp = initial_viewport_for_available_space(body);
+            if vp.cols == target_cols && vp.rows == target_rows {
+                return [width, height];
+            }
+            if vp.cols < target_cols {
+                width += f32::from(vp.cell_width);
+            } else if vp.cols > target_cols {
+                width -= f32::from(vp.cell_width) * 0.5;
+            }
+            if vp.rows < target_rows {
+                height += f32::from(vp.cell_height);
+            } else if vp.rows > target_rows {
+                height -= f32::from(vp.cell_height) * 0.5;
+            }
+        }
+        panic!("could not find headless panel size for {target_cols}x{target_rows}");
+    }
+
+    #[test]
+    fn sync_headless_fit_keeps_conversation_floor_in_fixed_mode_and_follows_panel_by_default() {
+        use horizon_core::{ConversationPtyWidthMode, PanelKind, PanelView};
+
+        let (_temp, mut app) = test_app();
+        app.template_config.features.conversation_view = true;
+        app.template_config.features.conversation_pty_width = ConversationPtyWidthMode::Fixed;
+        let ws = app.board.create_workspace("Work");
+        let id = app.board.create_panel(PanelOptions::default(), ws).expect("panel");
+        {
+            let panel = app.board.panel_mut(id).expect("panel");
+            panel.kind = PanelKind::Claude;
+            let _ = panel.set_view(PanelView::Conversation);
+        }
+
+        let has_row2 = app.panel_has_row2(app.board.panel(id).expect("panel"));
+        let narrow_size = panel_size_for_headless_body(has_row2, 62, 16);
+        let narrow_vp = initial_viewport_for_available_space(panel_body_size_for_panel_size(
+            narrow_size.into(),
+            has_row2,
+            PanelBodyInsets::ZERO,
+        ));
+        assert_eq!((narrow_vp.cols, narrow_vp.rows), (62, 16));
+
+        move_from_away(&mut app, id, narrow_size);
+        let _ = app.fit_headless_terminal_grids();
+        assert_eq!(grid(&app, id), (30, 120));
+        assert!(!app.fit_headless_terminal_grids(), "floor grid stays stable");
+
+        move_from_away(&mut app, id, [1.0e6, 1.0e6]);
+        assert!(app.fit_headless_terminal_grids());
+        assert_eq!(grid(&app, id), horizon_core::bounded_terminal_grid(u16::MAX, u16::MAX));
+
+        move_from_away(&mut app, id, narrow_size);
+        assert!(app.fit_headless_terminal_grids());
+        assert_eq!(grid(&app, id), (30, 120));
+
+        app.template_config.features.conversation_pty_width = ConversationPtyWidthMode::FollowPanel;
+        assert!(app.fit_headless_terminal_grids());
+        assert_eq!(grid(&app, id), (16, 62));
+
+        app.board.shutdown_terminal_panels();
+    }
 }
