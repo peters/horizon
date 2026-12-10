@@ -576,6 +576,67 @@ panel.
     new session as in 6.6, the row moves from **Working** to **Done**, and
     restart resumes the post-`/clear` session.
 
+### 6.11 A11: Claude Code queued prompt after interrupt and normal hand-over
+
+1. Start the candidate with `--new-session` on a workspace `Alpha` with one
+   `Claude` panel and a workspace `Beta` with one `Shell` panel. Start a
+   `Claude` turn that runs a long `Bash` command such as `sleep 12`.
+
+   Result: The work record shows `working` on `p1` with one open tool call, and
+   the `Claude` panel row and title bar show **Working**.
+
+2. While `sleep 12` runs, queue a short follow-up prompt in the `Claude` panel,
+   press `Esc`, and click `Beta`.
+
+   Result: The queued `UserPromptSubmit` keeps the open tool call and sets
+   `queued_prompt`. After `Esc`, the queued turn runs without a second
+   `UserPromptSubmit` and finishes with `Stop` on a new `prompt_id` `p2`. The
+   panel shows **Working** while the queued turn runs and changes to **Done**
+   after `Stop` on `p2`. The work record shows `finished` on `p2` with
+   `queued_prompt` set to `false` and zero open tools.
+
+3. Click the `Claude` panel in `Alpha`, start a turn that streams long prose
+   with no tool calls, queue a short follow-up prompt while text streams, press
+   `Esc`, and click `Beta`.
+
+   Result: The panel stays **Working** while the queued turn runs and changes
+   to **Done** when `Stop` arrives on the new `prompt_id`. The work record
+   shows `finished` on the new `prompt_id`.
+
+4. Click the `Claude` panel in `Alpha`, start a turn that runs `sleep 5`, queue
+   one short follow-up prompt while `sleep 5` runs, do not press `Esc`, and
+   click `Beta`.
+
+   Result: The queued `UserPromptSubmit` keeps the open tool call. When
+   `sleep 5` ends, `PostToolUse` and `Stop` arrive on the same `prompt_id`, the
+   work record shows `finished` with `queued_prompt` set to `false`, and the
+   row shows **Done**.
+
+5. Click the `Claude` panel in `Alpha`, start a turn that runs `sleep 12`,
+   queue two short follow-up prompts while `sleep 12` runs, press `Esc`, and
+   click `Beta`.
+
+   Result: Both queued `UserPromptSubmit` events keep the turn in **Working**
+   with `queued_prompt` set to `true`. After `Esc`, the combined queued reply
+   closes with `Stop` on a new `prompt_id`, the work record shows `finished`,
+   and the row shows **Done**.
+
+6. On a `Claude` panel with default permission prompts, start a turn that runs
+   `sleep 12`, queue a follow-up prompt that runs a `Bash` command needing
+   approval, and press `Esc`.
+
+   Result: The queued turn emits `PreToolUse` and `PermissionRequest` on the
+   new `prompt_id`. `PreToolUse` adopts the new `prompt_id` and clears the
+   abandoned `sleep 12` tool call. `PermissionRequest` correlates with the new
+   tool call, the work record shows `blocked` on the new `prompt_id`, and the
+   panel row and title bar show **Needs you**.
+
+7. Allow the permission prompt in the `Claude` panel and click `Beta`.
+
+   Result: `PostToolUse` on the new `prompt_id` moves the work record back to
+   `working` and the panel to **Working**. `Stop` on the new `prompt_id` moves
+   the work record to `finished` and the panel to **Done**.
+
 ## 7. Pass criteria
 
 - 6.1 shows `Working`, `Needs you`, and `Done` on panel and workspace rows, and
@@ -624,6 +685,11 @@ panel.
   while keeping the parent ledger, binding, and restart resume target intact;
   keeps a manual `Shell` `Codex` isolated; and keeps `Claude` `/clear`,
   `/compact`, and restart unchanged.
+- 6.11 adopts a queued `Claude` turn on its new `prompt_id` after `Esc` during
+  a tool call, during text streaming, with two queued prompts, and when the
+  queued turn runs a tool that asks for permission; shows **Working**, **Needs
+  you**, and **Done** cleanly without sticking in **Working** or **Needs you**;
+  and keeps normal no-`Esc` queued hand-over and open tool tracking unchanged.
 
 ## 8. Cleanup
 

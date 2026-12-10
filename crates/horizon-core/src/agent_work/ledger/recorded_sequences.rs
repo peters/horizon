@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use super::{BlockedCause, BlockedKind, HookEvent, StopReview, TurnLedger, TurnState};
 
 mod new_session;
+mod queued_prompt;
 
 fn apply_recorded(ledger: &mut TurnLedger, events: &[(i64, Value)]) {
     for (at, payload) in events {
@@ -430,7 +431,7 @@ const TRANSITION_TABLE: &[TableRow] = {
         (W, ElicRes,  Foreign, [s1(W, P1, false), s1(W, P1, false), s1(W, P1, false)]),
         // Blocked (s1, Some("p1"), false; pending blocker "t-block")
         (B, Start,    Own,     [s1(U, PN, false), s1(U, PN, false), s1(U, PN, false)]),
-        (B, Ups,      Own,     [s1(W, P1, false), s1(W, P2, false), s1(U, PN, false)]),
+        (B, Ups,      Own,     [s1(B, P1, false), s1(W, P2, false), s1(U, PN, false)]),
         (B, End,      Own,     [s1(B, P1, false), s1(B, P1, false), s1(B, P1, false)]),
         (B, Stop,     Own,     [s1(F, P1, true),  s1(B, P1, false), s1(B, P1, false)]),
         (B, StopFail, Own,     [s1(X, P1, true),  s1(B, P1, false), s1(B, P1, false)]),
@@ -642,18 +643,24 @@ fn transition_table_is_total() {
                     "accepts_session mismatch for ({state:?}, {event:?}, {id_rel:?}, {sess_rel:?}, interactive={interactive})"
                 );
                 ledger.apply(&ev, 100);
+                let expect_queued = matches!(state, TurnState::Working | TurnState::Blocked)
+                    && event == TableEvent::UserPromptSubmit
+                    && sess_rel == SessRel::Same
+                    && id_rel == IdRel::Same;
                 assert_eq!(
                     (
                         ledger.state,
                         ledger.session_id.as_str(),
                         ledger.prompt_id.as_deref(),
-                        ledger.turn_closed
+                        ledger.turn_closed,
+                        ledger.queued_prompt,
                     ),
                     (
                         expected.state,
                         expected.session_id,
                         expected.prompt_id,
-                        expected.turn_closed
+                        expected.turn_closed,
+                        expect_queued,
                     ),
                     "mismatch for ({state:?}, {event:?}, {id_rel:?}, {sess_rel:?}, interactive={interactive})"
                 );
@@ -697,6 +704,7 @@ enum Rollover {
 #[derive(Clone, Debug)]
 struct ModeledTurn {
     steps: Vec<TurnStep>,
+    queued_esc: Option<Vec<TurnStep>>,
     end: TurnEnd,
     post_stop_subagent_events: Vec<u8>,
     idle_nested_events: Vec<HookEvent>,
@@ -731,14 +739,16 @@ fn modeled_turn_strategy() -> impl Strategy<Value = ModeledTurn> {
     ];
     (
         prop::collection::vec(turn_step_strategy(), 0..=10),
+        prop::option::of(prop::collection::vec(turn_step_strategy(), 0..=4)),
         end,
         prop::collection::vec(0u8..6, 0..=4),
         prop::collection::vec(foreign_event_strategy(false), 0..=4),
         rollover,
     )
         .prop_map(
-            |(steps, end, post_stop_subagent_events, idle_nested_events, rollover_after)| ModeledTurn {
+            |(steps, queued_esc, end, post_stop_subagent_events, idle_nested_events, rollover_after)| ModeledTurn {
                 steps,
+                queued_esc,
                 end,
                 post_stop_subagent_events,
                 idle_nested_events,
@@ -800,6 +810,7 @@ fn check_modeled_turn(
         *clock += 10;
         apply_turn_step(ledger, sid, &pid, step, *clock);
     }
+    let active_pid = queued_prompt::maybe_run_queued_esc(ledger, sid, pid, turn_idx, turn, clock);
     let was_blocked = !ledger.pending_questions.is_empty();
     let end_name = match turn.end {
         TurnEnd::Stop => "Stop",
@@ -810,11 +821,13 @@ fn check_modeled_turn(
     apply_ev(
         ledger,
         *clock,
-        json!({"session_id": sid.as_str(), "prompt_id": pid, "hook_event_name": end_name}),
+        json!({"session_id": sid.as_str(), "prompt_id": active_pid, "hook_event_name": end_name}),
     );
 
     prop_assert!(!matches!(ledger.state, TurnState::Working | TurnState::Blocked));
     prop_assert!(ledger.turn_closed);
+    prop_assert!(!ledger.queued_prompt);
+    prop_assert_eq!(ledger.prompt_id.as_deref(), Some(active_pid.as_str()));
     prop_assert!(ledger.pending_questions.is_empty());
     prop_assert!(ledger.pending_causes.is_empty());
     prop_assert!(ledger.pending_kinds.is_empty());
@@ -841,7 +854,7 @@ fn check_modeled_turn(
         apply_ev(
             ledger,
             *clock,
-            json!({"session_id": sid.as_str(), "prompt_id": pid, "agent_id": "sub-bg", "hook_event_name": sub_name, "tool_name": "Bash", "tool_use_id": "sub-call"}),
+            json!({"session_id": sid.as_str(), "prompt_id": active_pid, "agent_id": "sub-bg", "hook_event_name": sub_name, "tool_name": "Bash", "tool_use_id": "sub-call"}),
         );
         prop_assert_eq!(&*ledger, &post_end);
         prop_assert!(!ledger.needs_stop_review());

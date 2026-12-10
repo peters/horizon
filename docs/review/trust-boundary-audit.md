@@ -96,8 +96,11 @@ guarantee that the code gives, and what the code does not guarantee.
     only; `TurnLedger` enforces session, in-launch session rollover (`clear`,
     `compact`, `resume`, `SessionEnd`, `deliberate_exit`, and idle interactive
     `SessionStart`/`UserPromptSubmit` gated by `from_interactive_session` and
-    bounded `1` MiB `codex_session_is_interactive` checks), prompt, generation,
-    and monotonic-time checks, and drops stale `handoff` records;
+    bounded `1` MiB `codex_session_is_interactive` checks), prompt (including
+    same-session queued-prompt adoption gated by an open turn, `queued_prompt`,
+    a fresh non-empty `prompt_id` different from `previous_prompt_id`, and
+    `!from_subagent`), generation, and monotonic-time checks, and drops stale
+    `handoff` records;
     `HookContext::process` invalidates launch health before it removes
     `.pending.` markers on error, and `WorkStore::reconcile_live_session` keeps
     invalidated health markers vetoed; `snapshot_live_claude_sessions_in`
