@@ -323,6 +323,7 @@ pub(super) fn run_publisher_worker(cfg: &SyncPublisherConfig, slot: &Arc<Publish
     if let Some(policy) = &cfg.panel_file_policy {
         rt.panel_files = PanelFileNodeService::new(policy.clone());
     }
+    rt.conversation.set_upload_policy(rt.panel_files.policy().clone());
     if let Some(home_dir) = &cfg.folder_list_home_dir {
         rt.folder_lists = FolderListNodeService::new(Some(home_dir.clone()), DEFAULT_FOLDER_LIST_NODE_TIMEOUT);
     }

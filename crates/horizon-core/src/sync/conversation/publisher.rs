@@ -3,6 +3,7 @@ mod pictures;
 #[cfg(test)]
 mod test_support;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -21,13 +22,13 @@ use self::pictures::PictureStampInput;
 #[cfg(test)]
 pub(crate) use self::test_support::SyntheticPanelState;
 use super::pictures::{ConversationPictureService, PanelPictureStamps};
-use crate::conversation_assets::PanelConversationAssetSource;
+use crate::conversation_assets::{PanelConversationAssetSource, PanelUploadScope};
 use crate::panel::PanelId;
 use crate::panel::conversation::{
     BuildOutcome, BuildRequest, CONVERSATION_MIN_BUILD_INTERVAL, ConversationScrollTracker, ConversationWorker,
     RepaintHook,
 };
-use crate::sync::SyncPanelRegistration;
+use crate::sync::{PanelFilePolicy, SyncPanelRegistration};
 
 /// Number of recent [`ConversationDocument`] revisions retained per subscribed panel
 /// so reconnecting away devices can resume with a delta instead of a full resend.
@@ -310,9 +311,14 @@ pub(crate) struct ConversationPublisher {
     subscriptions_per_subscriber: HashMap<u64, usize>,
     deferred: DeferredSubscribes,
     pictures: ConversationPictureService,
+    upload_policy: Option<PanelFilePolicy>,
 }
 
 impl ConversationPublisher {
+    pub(crate) fn set_upload_policy(&mut self, policy: PanelFilePolicy) {
+        self.upload_policy = Some(policy);
+    }
+
     fn ensure_worker(&mut self) -> &ConversationWorker {
         self.worker.get_or_insert_with(ConversationWorker::new)
     }
@@ -552,7 +558,7 @@ impl ConversationPublisher {
         }
         let panel_map: HashMap<&str, &SyncPanelRegistration> =
             panels.iter().map(|p| (p.summary.panel_id.as_str(), *p)).collect();
-        let mut picture_out = self.poll_picture_results(&panel_map, now);
+        let mut picture_out = self.poll_picture_results(node_id, &panel_map, now);
         if self.panels.is_empty() {
             return (picture_out, None);
         }
@@ -577,11 +583,13 @@ impl ConversationPublisher {
                 closed_panels.push(pid.clone());
                 continue;
             };
+            let asset_source = effective_asset_source(self.upload_policy.as_ref(), node_id, reg);
             step_panel(
                 node_id,
                 pid,
                 state,
                 reg,
+                &asset_source,
                 self.worker.as_ref(),
                 &mut self.pictures,
                 wake,
@@ -604,12 +612,39 @@ impl ConversationPublisher {
     }
 }
 
+pub(super) fn effective_asset_source<'a>(
+    upload_policy: Option<&PanelFilePolicy>,
+    node_id: &str,
+    reg: &'a SyncPanelRegistration,
+) -> Cow<'a, PanelConversationAssetSource> {
+    if !reg.conversation_assets.allow_local_resolution {
+        return Cow::Borrowed(&reg.conversation_assets);
+    }
+    let Some(policy) = upload_policy else {
+        return Cow::Borrowed(&reg.conversation_assets);
+    };
+    if reg
+        .conversation_assets
+        .panel_upload
+        .as_ref()
+        .is_some_and(|scope| scope.matches_policy(policy, node_id, &reg.summary.panel_id))
+    {
+        return Cow::Borrowed(&reg.conversation_assets);
+    }
+    let upload = PanelUploadScope::from_policy(policy, node_id, &reg.summary.panel_id);
+    if reg.conversation_assets.panel_upload == upload {
+        return Cow::Borrowed(&reg.conversation_assets);
+    }
+    Cow::Owned(reg.conversation_assets.clone().with_panel_upload(upload))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn step_panel(
     node_id: &str,
     pid: &str,
     state: &mut PanelConversationState,
     reg: &SyncPanelRegistration,
+    asset_source: &PanelConversationAssetSource,
     worker: Option<&ConversationWorker>,
     pictures: &mut ConversationPictureService,
     wake: &RepaintHook,
@@ -659,7 +694,7 @@ fn step_panel(
         state.reset_terminal(term_id, agent_kind, worker);
     }
 
-    state.poll_worker_results(&reg.conversation_assets, pictures.issued_seq(), now);
+    state.poll_worker_results(asset_source, pictures.issued_seq(), now);
     submit_panel_build_if_due(state, term, worker, wake, now, next_wake);
 
     if state.alternate_screen {

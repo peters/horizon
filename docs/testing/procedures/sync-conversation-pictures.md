@@ -239,6 +239,26 @@ work as specified.
    Result: The away device sends zero picture requests and keeps the tile or
    terminal mirror.
 
+### 6.8 CONVO-PIC-08: Picture uploaded from an away device
+
+1. Turn on `sync.allow_panel_file_fetch` on the Linux home computer and open two
+   agent panels in `/home/demo/tide-pool`.
+
+   Result: Both mirrored panels appear on the away device.
+
+2. Upload a synthetic PNG picture to the first panel from the away device and
+   send a message with its quoted home path.
+
+   Result: The home saves the picture in the first panel's private upload
+   folder, stamps its original dimensions, and shows the picture in Conversation
+   view on both the away device and the home desktop.
+
+3. Reference the saved path of the first panel's upload inside a person message
+   in the second panel.
+
+   Result: The home refuses the request with `NotAllowed`, and both Conversation
+   views show `Image unavailable` with zero leaked bytes.
+
 ## 7. Pass criteria
 
 - `CONVO-PIC-01` through `CONVO-PIC-04` pass with zero warnings.
@@ -247,6 +267,8 @@ work as specified.
 - `CONVO-PIC-06` refuses path traversal, symlink escape, and non-picture bytes.
 - `CONVO-PIC-07` keeps terminal fidelity, service lifecycle, revocation, stop,
   and old-peer fallback intact.
+- `CONVO-PIC-08` shows a picture uploaded from an away device in its own panel
+  on both home and away Conversation views, and refuses it in any other panel.
 
 ## 8. Cleanup
 

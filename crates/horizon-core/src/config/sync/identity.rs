@@ -42,6 +42,22 @@ impl SyncConfig {
         self.effective_identity_from_cache(os_host.as_deref(), &CACHED_MACHINE_ID)
     }
 
+    /// Resolve the effective local `node_id` using the exact same precedence as
+    /// [`Self::effective_identity`] without hashing `machine_id` or allocating
+    /// `device_id` and `display_name`.
+    #[must_use]
+    pub fn effective_node_id(&self) -> String {
+        let os_host = resolve_system_hostname();
+        self.effective_node_id_with(os_host.as_deref())
+    }
+
+    fn effective_node_id_with(&self, os_host: Option<&str>) -> String {
+        let host = os_host.map(slug_id).filter(|s| !s.is_empty());
+        let env_n = env_trimmed("HORIZON_SYNC_NODE_ID");
+        let raw_node = env_n.or_else(|| non_empty(&self.node_id)).or(host);
+        valid_or_slug(raw_node.as_deref().unwrap_or("workstation"), "workstation")
+    }
+
     /// Pre-v14 default `(node_id, device_id)` derived only from `HOSTNAME` or `"workstation"`.
     /// Used when upgrading an already-paired workstation whose saved config left identity blank.
     #[must_use]
@@ -71,10 +87,7 @@ impl SyncConfig {
         os_host: Option<&str>,
         machine_id: Option<&[u8]>,
     ) -> (String, String, String) {
-        let host = os_host.map(slug_id).filter(|s| !s.is_empty());
-        let env_n = env_trimmed("HORIZON_SYNC_NODE_ID");
-        let raw_node = env_n.or_else(|| non_empty(&self.node_id)).or(host);
-        let node_id = valid_or_slug(raw_node.as_deref().unwrap_or("workstation"), "workstation");
+        let node_id = self.effective_node_id_with(os_host);
         let dev_fb = default_device_id(&node_id, machine_id);
         let raw_dev = env_trimmed("HORIZON_SYNC_DEVICE_ID").or_else(|| non_empty(&self.device_id));
         let device_id = valid_or_slug(raw_dev.as_deref().unwrap_or(&dev_fb), &dev_fb);

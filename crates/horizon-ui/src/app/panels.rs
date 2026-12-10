@@ -624,6 +624,7 @@ impl HorizonApp {
                             let conversation = conversation_repaint.as_ref().and_then(|repaint_hook| {
                                 (panel.effective_view(true) == PanelView::Conversation).then(|| {
                                     let is_local = remote_sync_key.is_none();
+                                    let local_node_id = is_local.then(|| self.template_config.sync.effective_node_id());
                                     let model_catalog = is_local
                                         .then(|| {
                                             self.sync.agent_model_catalog(horizon_core::Config::to_sync_panel_kind(
@@ -647,6 +648,7 @@ impl HorizonApp {
                                             .or_insert_with(|| ConversationView::new(panel_id.0)),
                                         composer: conversation_composers.entry(panel_id).or_default(),
                                         file_drop_hovered,
+                                        local_node_id,
                                         model_catalog,
                                         model_in_use,
                                         model_change,
