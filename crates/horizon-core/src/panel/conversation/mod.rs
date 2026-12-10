@@ -78,6 +78,9 @@ impl Panel {
             return false;
         }
         self.view_override = Some(view);
+        if view == PanelView::Conversation {
+            self.conversation_view_entered = true;
+        }
         true
     }
 
@@ -94,7 +97,57 @@ impl Panel {
             PanelView::Terminal => PanelView::Conversation,
         };
         self.view_override = Some(next);
+        if next == PanelView::Conversation {
+            self.conversation_view_entered = true;
+        }
         Some(next)
+    }
+
+    /// Record that this panel has entered Conversation view in this session.
+    pub const fn mark_conversation_view_entered(&mut self) {
+        if self.kind.conversation_agent_kind().is_some() {
+            self.conversation_view_entered = true;
+        }
+    }
+
+    /// Whether this panel has opened Conversation view in this session.
+    #[must_use]
+    pub const fn has_opened_conversation(&self) -> bool {
+        self.conversation_view_entered
+    }
+
+    /// Build the PTY size policy inputs for this panel.
+    ///
+    /// Populates `mirror_dimensions` for synced away panels and
+    /// `locked_dimensions` when `resize_locked` is active (remote
+    /// Fit-to-This-Device lease) so [`crate::terminal::resolve_pty_grid_size`]
+    /// applies the full precedence order in one place.
+    #[must_use]
+    pub fn pty_size_policy(
+        &self,
+        conversation_view_enabled: bool,
+        pty_width_mode: crate::config::ConversationPtyWidthMode,
+        resize_locked: bool,
+    ) -> crate::terminal::PtySizePolicy {
+        let mirror_dimensions = self
+            .terminal()
+            .and_then(crate::terminal::Terminal::mirror_dimensions)
+            .map(|(rows, cols)| crate::terminal::TerminalGridSize::new(rows, cols));
+        let locked_dimensions = if resize_locked {
+            self.terminal()
+                .map(|terminal| crate::terminal::TerminalGridSize::new(terminal.rows(), terminal.cols()))
+        } else {
+            None
+        };
+        crate::terminal::PtySizePolicy {
+            view: self.effective_view(conversation_view_enabled),
+            conversation_view_enabled,
+            pty_width_mode,
+            has_conversation_reader: self.kind.conversation_agent_kind().is_some(),
+            has_opened_conversation: self.conversation_view_entered,
+            mirror_dimensions,
+            locked_dimensions,
+        }
     }
 
     /// Conversation source for this panel.
@@ -516,6 +569,15 @@ impl ConversationSource {
             self.last_submitted_generation = None;
             self.pending_generation = Some(generation);
         }
+    }
+
+    /// Clear generation tracking after the panel swaps in a fresh [`Terminal`]
+    /// (for example when an asynchronous panel start attaches its live PTY),
+    /// because the new terminal's generation counter starts at zero and can
+    /// collide with the placeholder terminal's last submitted generation.
+    pub(in crate::panel) fn reset_generation_tracking(&mut self) {
+        self.last_submitted_generation = None;
+        self.pending_generation = None;
     }
 
     /// Remaining delay before a throttled terminal change should trigger the

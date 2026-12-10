@@ -6,6 +6,20 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::panel::{PanelKind, PanelView};
 
+/// How an agent panel sizes its PTY when `features.conversation_view` is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationPtyWidthMode {
+    /// PTY follows the panel size in both views (default until the scaled
+    /// Terminal view lands).
+    #[default]
+    FollowPanel,
+    /// Keep the PTY at least the conversation minimum width and height once
+    /// the panel enters Conversation view, including after switching to
+    /// Terminal view (no PTY resize on view switch).
+    Fixed,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct FeaturesConfig {
@@ -22,6 +36,9 @@ pub struct FeaturesConfig {
     pub watch_machine_sessions: bool,
     #[serde(default = "default_true")]
     pub conversation_view: bool,
+    /// PTY sizing policy for agent panels when [`Self::conversation_view`] is enabled.
+    #[serde(default)]
+    pub conversation_pty_width: ConversationPtyWidthMode,
     /// Remembered view for each agent kind that has a conversation reader.
     /// Absent entries default to [`PanelView::Conversation`] when
     /// [`Self::conversation_view`] is enabled.
@@ -45,6 +62,7 @@ impl Default for FeaturesConfig {
             notifications: crate::notify::NotificationSetting::default(),
             watch_machine_sessions: true,
             conversation_view: true,
+            conversation_pty_width: ConversationPtyWidthMode::default(),
             conversation_views: BTreeMap::new(),
         }
     }
@@ -91,4 +109,39 @@ where
 
 const fn default_true() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ConversationPtyWidthMode, FeaturesConfig};
+
+    #[test]
+    fn conversation_pty_width_defaults_to_follow_panel_and_round_trips() {
+        assert_eq!(
+            FeaturesConfig::default().conversation_pty_width,
+            ConversationPtyWidthMode::FollowPanel
+        );
+
+        let legacy: FeaturesConfig = serde_yaml::from_str("conversation_view: true\n").expect("parse legacy features");
+        assert_eq!(legacy.conversation_pty_width, ConversationPtyWidthMode::FollowPanel);
+
+        for (yaml_val, expected) in [
+            ("follow_panel", ConversationPtyWidthMode::FollowPanel),
+            ("fixed", ConversationPtyWidthMode::Fixed),
+        ] {
+            let parsed: FeaturesConfig = serde_yaml::from_str(&format!(
+                "conversation_view: true\nconversation_pty_width: {yaml_val}\n"
+            ))
+            .expect("parse pty width mode");
+            assert_eq!(parsed.conversation_pty_width, expected);
+            let encoded = serde_yaml::to_string(&parsed).expect("serialize features");
+            let reparsed: FeaturesConfig = serde_yaml::from_str(&encoded).expect("reparse features");
+            assert_eq!(reparsed.conversation_pty_width, expected);
+        }
+
+        let rejected = serde_yaml::from_str::<FeaturesConfig>(
+            "conversation_view: true\nconversation_pty_width: fixed_resize_on_terminal\n",
+        );
+        assert!(rejected.is_err(), "rejected option B mode must not deserialize");
+    }
 }

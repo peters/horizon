@@ -72,10 +72,11 @@ pub use board::{
     WorkspaceTidyGeometry, WorkspaceTidyPlacement, plan_workspace_tidy_row,
 };
 pub use config::{
-    AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, FeaturesConfig, MAX_SAVED_HOMES, OverlaysConfig,
-    PresetConfig, RemoteHostsConfig, SYNC_PROMPT_LABEL_INPUT, SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION,
-    SavedHome, SecretsConfig, ShortcutsConfig, SyncConfig, SyncMode, SyncRole, TerminalConfig, WindowConfig,
-    WorkspaceConfig, browser_host, browser_mcp_args, configure_browser_host, normalize_home_ws_url,
+    AppearanceConfig, AppearanceTheme, BrowserHostConfig, Config, ConversationPtyWidthMode, FeaturesConfig,
+    MAX_SAVED_HOMES, OverlaysConfig, PresetConfig, RemoteHostsConfig, SYNC_PROMPT_LABEL_INPUT,
+    SYNC_PROMPT_LABEL_PERMISSION, SYNC_PROMPT_LABEL_QUESTION, SavedHome, SecretsConfig, ShortcutsConfig, SyncConfig,
+    SyncMode, SyncRole, TerminalConfig, WindowConfig, WorkspaceConfig, browser_host, browser_mcp_args,
+    configure_browser_host, normalize_home_ws_url,
 };
 pub use device::{
     DeviceEventWaker, DeviceFrame, DeviceFrameReader, DeviceFrameSlot, DeviceInput, DeviceInputCommand,
@@ -146,8 +147,9 @@ pub use session_store::{
 pub use shortcuts::{AppShortcuts, ShortcutBinding, ShortcutKey, ShortcutModifiers};
 pub use ssh::{DiscoveredSshHost, SshConnection, SshConnectionStatus, discover_ssh_hosts};
 pub use terminal::{
-    ClipboardTarget, ClipboardWrite, OutputWake, SyncInputObserver, SyncTerminalHandle, Terminal, TerminalSpawnOptions,
-    Wake, open_url,
+    CONVERSATION_MIN_PTY_COLS, CONVERSATION_MIN_PTY_ROWS, ClipboardTarget, ClipboardWrite, OutputWake, PtySizePolicy,
+    SyncInputObserver, SyncTerminalHandle, Terminal, TerminalGridSize, TerminalSpawnOptions, Wake, open_url,
+    resolve_pty_grid_size,
 };
 pub use transcript::PanelTranscript;
 pub use util::truncate_chars;
