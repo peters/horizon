@@ -5,10 +5,12 @@
 //! preservation, blocked-state notices, narrow/edge viewport clamping, rapid
 //! toggling, and light/dark theme rendering.
 
+use std::time::Instant;
+
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
 use horizon_conversation::{AgentKind, AgentState, ComposerAction, PermissionPrompt, Question, QuestionOption};
-use horizon_core::ModelSwitchRefusal;
 use horizon_core::sync::{SyncAgentEffortOption, SyncAgentModelCatalog, SyncAgentModelOption, SyncPanelKind};
+use horizon_core::{ModelSwitchRefusal, chip_state, current_label, effective_selection};
 
 use super::super::{ComposerOutput, ComposerProps, ComposerWidgetState, ModelChipState, ModelSelection};
 use super::prompt_card::sample_command_prompt;
@@ -605,4 +607,355 @@ fn model_picker_survives_ten_rapid_opens_and_closes_without_actions_or_focus_los
         assert_eq!(state.draft.text, "steady draft", "cycle {cycle}: draft must survive");
         chip_rect = close_out.model_chip_rect.expect("chip rect");
     }
+}
+
+struct PaintedTextInfo {
+    pos: Pos2,
+    text: String,
+    rows: usize,
+    elided: bool,
+    last_glyph: Option<char>,
+    width: f32,
+}
+
+fn collect_painted_text_info(output: &egui::FullOutput) -> Vec<PaintedTextInfo> {
+    fn visit(shape: &egui::epaint::Shape, out: &mut Vec<PaintedTextInfo>) {
+        match shape {
+            egui::epaint::Shape::Text(text) => {
+                let last_glyph = text
+                    .galley
+                    .rows
+                    .first()
+                    .and_then(|row| row.glyphs.last())
+                    .map(|g| g.chr);
+                out.push(PaintedTextInfo {
+                    pos: text.pos,
+                    text: text.galley.text().to_owned(),
+                    rows: text.galley.rows.len(),
+                    elided: text.galley.elided,
+                    last_glyph,
+                    width: text.galley.size().x,
+                });
+            }
+            egui::epaint::Shape::Vec(shapes) => {
+                for child in shapes {
+                    visit(child, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut infos = Vec::new();
+    for clipped in &output.shapes {
+        visit(&clipped.shape, &mut infos);
+    }
+    infos
+}
+
+fn run_with_painted_text(
+    ctx: &egui::Context,
+    input: RawInput,
+    viewport: [f32; 2],
+    top_space: f32,
+    state: &mut ComposerWidgetState,
+    props: &ComposerProps<'_>,
+) -> (ComposerOutput, Vec<PaintedTextInfo>) {
+    let mut result = ComposerOutput::default();
+    let mut raw = input;
+    if raw.screen_rect.is_none() {
+        raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(viewport[0], viewport[1])));
+    }
+    let full = ctx
+        .run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                ui.add_space(top_space);
+                result = super::super::show(ui, state, props);
+            });
+        })
+        .discard_textures();
+    (result, collect_painted_text_info(&full))
+}
+
+fn non_ascii_sample_catalog() -> SyncAgentModelCatalog {
+    SyncAgentModelCatalog {
+        node_id: String::new(),
+        kind: SyncPanelKind::Claude as i32,
+        fetched_at_ms: 0,
+        models: vec![
+            SyncAgentModelOption {
+                id: "claude-opus-5-5".into(),
+                label: "İstambul ⚡\u{fe0f} Café".into(),
+                description: "Résumé e\u{0301}".into(),
+                efforts: vec!["fast".into(), "deep".into()],
+                default_effort: "fast".into(),
+                more: false,
+                badge: "🔥 新".into(),
+                badge_warning: false,
+                notice: String::new(),
+                effort_options: vec![
+                    SyncAgentEffortOption {
+                        id: "fast".into(),
+                        label: "⚡\u{fe0f} Fast".into(),
+                        badge: "⚡ 2×".into(),
+                        badge_warning: false,
+                    },
+                    SyncAgentEffortOption {
+                        id: "deep".into(),
+                        label: "İleri مرحبا".into(),
+                        badge: "🔥 高".into(),
+                        badge_warning: true,
+                    },
+                ],
+                effort_description: "説明".into(),
+            },
+            SyncAgentModelOption {
+                id: "claude-sonnet-5-5".into(),
+                label: "日本語モデル名 · Très Long Modèle Européen Étendu Café 5.5".into(),
+                description: "長い説明文".into(),
+                efforts: vec!["deep".into()],
+                default_effort: "deep".into(),
+                more: false,
+                badge: String::new(),
+                badge_warning: false,
+                notice: String::new(),
+                effort_options: vec![SyncAgentEffortOption {
+                    id: "deep".into(),
+                    label: "İleri مرحبا · Très Long Effort Étendu Café".into(),
+                    badge: String::new(),
+                    badge_warning: false,
+                }],
+                effort_description: String::new(),
+            },
+            SyncAgentModelOption {
+                id: "claude-haiku-4-5".into(),
+                label: "Ωmega ßeta".into(),
+                description: String::new(),
+                efforts: Vec::new(),
+                default_effort: String::new(),
+                more: true,
+                badge: String::new(),
+                badge_warning: false,
+                notice: "注意".into(),
+                effort_options: Vec::new(),
+                effort_description: String::new(),
+            },
+        ],
+    }
+}
+
+#[test]
+fn model_picker_non_ascii_model_and_effort_chip_text_and_narrow_truncation() {
+    let catalog = non_ascii_sample_catalog();
+    let now = Instant::now();
+
+    // 1. Wide layout: core label matching drives exact non-ASCII chip text and popup sub-pages.
+    let combined = current_label(Some("İstambul ⚡\u{fe0f} Café · İleri مرحبا"), None, Some(&catalog));
+    let selection = effective_selection(combined.as_deref(), None, &catalog, now);
+    let chip = chip_state(combined.as_deref(), None, Some(&catalog), now).expect("non-ASCII chip");
+    assert_eq!(selection.model_id.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(selection.effort.as_deref(), Some("deep"));
+    assert_eq!(chip.model, "İstambul ⚡\u{fe0f} Café");
+    assert_eq!(chip.effort.as_deref(), Some("İleri مرحبا"));
+
+    let ctx = egui::Context::default();
+    let mut state = ComposerWidgetState::new();
+    let mut props = ComposerProps::new("unicode_wide");
+    props.agent_kind = Some(AgentKind::Claude);
+    props.model_catalog = Some(&catalog);
+    props.model_selection = Some(&selection);
+    props.model_chip = Some(&chip);
+
+    let (wide_out, wide_texts) =
+        run_with_painted_text(&ctx, RawInput::default(), [720.0, 520.0], 340.0, &mut state, &props);
+    let chip_rect = wide_out.model_chip_rect.expect("wide chip rect");
+    let chip_text = wide_texts
+        .iter()
+        .find(|t| chip_rect.expand(2.0).contains(t.pos))
+        .expect("painted chip text");
+    assert_eq!(chip_text.text, "İstambul ⚡\u{fe0f} Café  İleri مرحبا");
+    assert_eq!(chip_text.rows, 1);
+    assert!(!chip_text.elided, "wide chip must not truncate");
+
+    // Open popup, navigate into Effort sub-page, and choose the non-ASCII effort option.
+    let _ = run_with_painted_text(
+        &ctx,
+        click_at(chip_rect.center()),
+        [720.0, 520.0],
+        340.0,
+        &mut state,
+        &props,
+    );
+    assert!(state.model_picker_open());
+    let (_, root_texts) = run_with_painted_text(&ctx, RawInput::default(), [720.0, 520.0], 340.0, &mut state, &props);
+    assert!(root_texts.iter().any(|t| t.text == "İstambul ⚡\u{fe0f} Café"));
+    assert!(root_texts.iter().any(|t| t.text == "İleri مرحبا"));
+
+    let _ = run_with_painted_text(
+        &ctx,
+        press_key(Key::ArrowDown),
+        [720.0, 520.0],
+        340.0,
+        &mut state,
+        &props,
+    );
+    let _ = run_with_painted_text(
+        &ctx,
+        press_key(Key::ArrowDown),
+        [720.0, 520.0],
+        340.0,
+        &mut state,
+        &props,
+    );
+    let _ = run_with_painted_text(&ctx, press_key(Key::Enter), [720.0, 520.0], 340.0, &mut state, &props);
+    let (_, effort_texts) = run_with_painted_text(&ctx, RawInput::default(), [720.0, 520.0], 340.0, &mut state, &props);
+    assert!(effort_texts.iter().any(|t| t.text == "⚡\u{fe0f} Fast"));
+    assert!(effort_texts.iter().any(|t| t.text == "İleri مرحبا"));
+    let (chosen_out, _) = run_with_painted_text(&ctx, press_key(Key::Enter), [720.0, 520.0], 340.0, &mut state, &props);
+    assert!(!state.model_picker_open());
+    assert!(state.has_focus(&ctx));
+    assert_eq!(
+        chosen_out.actions,
+        vec![ComposerAction::SelectModel {
+            model_id: "claude-opus-5-5".into(),
+            effort: "fast".into(),
+        }]
+    );
+
+    // 2. Narrow layout: long non-ASCII model + effort labels truncate cleanly with ellipsis.
+    let long_model_label = "日本語モデル名 · Très Long Modèle Européen Étendu Café 5.5";
+    let long_effort_label = "İleri مرحبا · Très Long Effort Étendu Café";
+    let long_screen = format!("{long_model_label} · {long_effort_label}");
+    let long_combined = current_label(Some(&long_screen), None, Some(&catalog));
+    let long_selection = effective_selection(long_combined.as_deref(), None, &catalog, now);
+    let long_chip = chip_state(long_combined.as_deref(), None, Some(&catalog), now).expect("long non-ASCII chip");
+    assert_eq!(long_selection.model_id.as_deref(), Some("claude-sonnet-5-5"));
+    assert_eq!(long_selection.effort.as_deref(), Some("deep"));
+    assert_eq!(long_chip.model, long_model_label);
+    assert_eq!(long_chip.effort.as_deref(), Some(long_effort_label));
+
+    let narrow_vp = [230.0, 420.0];
+    let narrow_ctx = egui::Context::default();
+    let mut narrow_state = ComposerWidgetState::new();
+    let mut narrow_props = ComposerProps::new("unicode_narrow");
+    narrow_props.agent_kind = Some(AgentKind::Claude);
+    narrow_props.model_catalog = Some(&catalog);
+    narrow_props.model_selection = Some(&long_selection);
+    narrow_props.model_chip = Some(&long_chip);
+
+    let (narrow_out, narrow_texts) = run_with_painted_text(
+        &narrow_ctx,
+        RawInput::default(),
+        narrow_vp,
+        280.0,
+        &mut narrow_state,
+        &narrow_props,
+    );
+    let narrow_chip_rect = narrow_out.model_chip_rect.expect("narrow chip rect");
+    let send_rect = narrow_out.primary_button_rect.expect("narrow send rect");
+    assert!(
+        narrow_chip_rect.right() <= send_rect.left() + 1.0,
+        "narrow chip ({narrow_chip_rect:?}) must not overlap send button ({send_rect:?})"
+    );
+    assert!(
+        send_rect.right() <= narrow_vp[0] + 1.0,
+        "send button ({send_rect:?}) must stay inside narrow viewport"
+    );
+    let narrow_chip_text = narrow_texts
+        .iter()
+        .find(|t| narrow_chip_rect.expand(2.0).contains(t.pos))
+        .expect("narrow painted chip text");
+    assert_eq!(
+        narrow_chip_text.text,
+        format!("{long_model_label}  {long_effort_label}")
+    );
+    assert_eq!(narrow_chip_text.rows, 1);
+    assert!(
+        narrow_chip_text.elided,
+        "long non-ASCII chip text must elide in narrow layout"
+    );
+    assert_eq!(
+        narrow_chip_text.last_glyph,
+        Some('…'),
+        "elided chip text must end with an ellipsis glyph on a UTF-8 boundary"
+    );
+    assert!(
+        narrow_chip_text.width <= narrow_chip_rect.width() - 20.0 + 1.0,
+        "elided chip galley width ({}) must fit inside chip text region ({})",
+        narrow_chip_text.width,
+        narrow_chip_rect.width() - 20.0
+    );
+
+    // Open popup in narrow layout: long non-ASCII row title and effort value elide cleanly inside bounds.
+    let _ = run_with_painted_text(
+        &narrow_ctx,
+        click_at_in(narrow_chip_rect.center(), narrow_vp),
+        narrow_vp,
+        280.0,
+        &mut narrow_state,
+        &narrow_props,
+    );
+    let (_, popup_texts) = run_with_painted_text(
+        &narrow_ctx,
+        RawInput::default(),
+        narrow_vp,
+        280.0,
+        &mut narrow_state,
+        &narrow_props,
+    );
+    let popup_rect = narrow_state.model_picker_rect().expect("narrow popup rect");
+    assert!(popup_rect.left() >= 0.0 && popup_rect.right() <= narrow_vp[0] + 1.0);
+    let long_row = popup_texts
+        .iter()
+        .find(|t| t.text == long_model_label)
+        .expect("long model row in narrow popup");
+    assert_eq!(long_row.rows, 1);
+    assert!(long_row.elided);
+    assert_eq!(long_row.last_glyph, Some('…'));
+    let long_effort_val = popup_texts
+        .iter()
+        .find(|t| t.text == long_effort_label)
+        .expect("effort link value in narrow popup");
+    assert_eq!(long_effort_val.rows, 1);
+    assert!(long_effort_val.elided);
+    assert_eq!(long_effort_val.last_glyph, Some('…'));
+
+    // 3. Fallback chip (no catalog) preserves interior middle dot in model label and elides cleanly when narrow.
+    let fb_ctx = egui::Context::default();
+    let mut fb_state = ComposerWidgetState::new();
+    let mut fb_props = ComposerProps::new("unicode_fallback");
+    fb_props.agent_kind = Some(AgentKind::Claude);
+    fb_props.model_label = Some("İstambul ⚡\u{fe0f} Café · مرحبا · İleri");
+    let (fb_wide, fb_wide_texts) = run_with_painted_text(
+        &fb_ctx,
+        RawInput::default(),
+        [720.0, 520.0],
+        300.0,
+        &mut fb_state,
+        &fb_props,
+    );
+    let fb_rect = fb_wide.model_chip_rect.expect("fallback chip rect");
+    let fb_text = fb_wide_texts
+        .iter()
+        .find(|t| fb_rect.expand(2.0).contains(t.pos))
+        .expect("fallback chip text");
+    assert_eq!(fb_text.text, "İstambul ⚡\u{fe0f} Café · مرحبا  İleri");
+    assert!(!fb_text.elided);
+
+    let (fb_narrow, fb_narrow_texts) = run_with_painted_text(
+        &fb_ctx,
+        RawInput::default(),
+        [220.0, 420.0],
+        280.0,
+        &mut fb_state,
+        &fb_props,
+    );
+    let fb_narrow_rect = fb_narrow.model_chip_rect.expect("narrow fallback chip rect");
+    let fb_narrow_text = fb_narrow_texts
+        .iter()
+        .find(|t| fb_narrow_rect.expand(2.0).contains(t.pos))
+        .expect("narrow fallback chip text");
+    assert_eq!(fb_narrow_text.rows, 1);
+    assert!(fb_narrow_text.elided);
+    assert_eq!(fb_narrow_text.last_glyph, Some('…'));
 }

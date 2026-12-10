@@ -1,13 +1,14 @@
 //! Painting helpers for the composer model chip and anchored model picker popup.
 
+use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
     Align, Color32, CornerRadius, FontId, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2,
     vec2,
 };
 use horizon_core::sync::SyncAgentModelCatalog;
-use horizon_core::{ModelChipState, ModelRowAction, ModelSelection, option_name};
+use horizon_core::{MAX_CATALOG_LABEL_CHARS, ModelChipState, ModelRowAction, ModelSelection, option_name};
 
-use super::{ModelPickerPage, PageEntry};
+use super::{ModelPickerPage, PageEntry, find_catalog_option};
 use crate::theme;
 use crate::typeface::{Weight, format as typeface_format};
 
@@ -18,17 +19,53 @@ const CHIP_HEIGHT: f32 = 28.0;
 const CHIP_RADIUS: u8 = 8;
 const RIGHT_ACTION_WIDTH: f32 = 34.0;
 
+fn single_line_job(max_width: f32) -> LayoutJob {
+    LayoutJob {
+        break_on_newline: false,
+        wrap: TextWrapping {
+            max_width: max_width.max(0.0),
+            max_rows: 1,
+            break_anywhere: true,
+            overflow_character: Some('\u{2026}'),
+        },
+        ..Default::default()
+    }
+}
+
+fn single_line_label_job(text: &str, font: &FontId, color: Color32, max_width: f32) -> LayoutJob {
+    let mut job = single_line_job(max_width);
+    job.append(
+        text,
+        0.0,
+        TextFormat {
+            font_id: font.clone(),
+            color,
+            ..Default::default()
+        },
+    );
+    job
+}
+
+fn prefix_chars(text: &str, max_chars: usize) -> &str {
+    match text.char_indices().nth(max_chars) {
+        Some((end, _)) => text.get(..end).unwrap_or(text),
+        None => text,
+    }
+}
+
 pub(in crate::conversation_composer) fn parse_fallback_chip(label: &str) -> ModelChipState {
-    if let Some((model, effort)) = label.split_once(" · ") {
+    if let Some((model, effort)) = label.rsplit_once(" · ") {
+        let model = prefix_chars(model.trim(), MAX_CATALOG_LABEL_CHARS);
+        let effort = prefix_chars(effort.trim(), MAX_CATALOG_LABEL_CHARS);
         ModelChipState {
-            model: model.trim().to_owned(),
-            effort: (!effort.trim().is_empty()).then(|| effort.trim().to_owned()),
+            model: model.to_owned(),
+            effort: (!effort.is_empty()).then(|| effort.to_owned()),
             is_pending: false,
             is_failed: false,
         }
     } else {
         ModelChipState {
-            model: label.to_owned(),
+            model: prefix_chars(label.trim(), MAX_CATALOG_LABEL_CHARS).to_owned(),
             effort: None,
             is_pending: false,
             is_failed: false,
@@ -40,10 +77,14 @@ fn build_model_chip_job(
     chip: Option<&ModelChipState>,
     enabled: bool,
     muted: bool,
+    max_text_width: f32,
 ) -> (egui::text::LayoutJob, Color32, Color32) {
     let is_neutral = chip.is_none();
-    let model_text = chip.map_or("Model", |c| c.model.as_str());
-    let effort_text = chip.and_then(|c| c.effort.as_deref()).filter(|e| !e.is_empty());
+    let model_text = chip.map_or("Model", |c| prefix_chars(c.model.as_str(), MAX_CATALOG_LABEL_CHARS));
+    let effort_text = chip
+        .and_then(|c| c.effort.as_deref())
+        .map(|e| prefix_chars(e, MAX_CATALOG_LABEL_CHARS))
+        .filter(|e| !e.is_empty());
     let is_pending = chip.is_some_and(|c| c.is_pending);
     let is_failed = chip.is_some_and(|c| c.is_failed);
 
@@ -62,7 +103,7 @@ fn build_model_chip_job(
         theme::FG_DIM()
     };
 
-    let mut job = egui::text::LayoutJob::default();
+    let mut job = single_line_job(max_text_width);
     job.append(
         model_text,
         0.0,
@@ -105,7 +146,6 @@ pub(in crate::conversation_composer) fn paint_model_chip(
     let clickable = opts.clickable;
     let enabled = opts.enabled;
     let interactive = clickable && enabled;
-    let (job, model_color, effort_color) = build_model_chip_job(opts.chip, enabled, opts.muted);
 
     let extra_w = if clickable { 30.0 } else { 18.0 };
     let reserved_right = if opts.reserve_two_right_buttons {
@@ -114,6 +154,8 @@ pub(in crate::conversation_composer) fn paint_model_chip(
         RIGHT_ACTION_WIDTH + 12.0
     };
     let max_chip_w = (ui.available_width() - reserved_right).max(48.0);
+    let max_text_w = (max_chip_w - extra_w).max(12.0);
+    let (job, model_color, effort_color) = build_model_chip_job(opts.chip, enabled, opts.muted, max_text_w);
     let galley = ui.painter().layout_job(job);
     let width = (galley.size().x + extra_w).min(max_chip_w);
     let sense = if interactive { Sense::click() } else { Sense::hover() };
@@ -321,7 +363,7 @@ fn show_effort_page(
     is_busy: bool,
     clicked_index: &mut Option<usize>,
 ) {
-    let Some(option) = cat.models.iter().find(|opt| opt.id == model_id) else {
+    let Some(option) = find_catalog_option(cat, model_id) else {
         return;
     };
     let is_current_model = selection.model_id.as_deref() == Some(option.id.as_str());
@@ -453,6 +495,7 @@ fn show_link_card(ui: &mut Ui, title: &str, value: Option<&str>, highlighted: bo
         );
         let fg = if enabled { theme::FG() } else { theme::FG_DIM() };
         let title_galley = painter.layout_no_wrap(title.to_owned(), FontId::proportional(13.0), fg);
+        let title_right = rect.left() + 12.0 + title_galley.size().x;
         painter.galley(
             pos2(rect.left() + 12.0, rect.center().y - title_galley.size().y * 0.5),
             title_galley,
@@ -463,12 +506,22 @@ fn show_link_card(ui: &mut Ui, title: &str, value: Option<&str>, highlighted: bo
         paint_right_chevron(painter, pos2(chevron_x, rect.center().y), theme::FG_SOFT());
 
         if let Some(val) = value.filter(|v| !v.is_empty()) {
-            let val_galley = painter.layout_no_wrap(val.to_owned(), FontId::proportional(12.5), theme::FG_SOFT());
-            painter.galley(
-                pos2(
-                    chevron_x - 10.0 - val_galley.size().x,
-                    rect.center().y - val_galley.size().y * 0.5,
-                ),
+            let val_left_bound = title_right + 12.0;
+            let val_right_bound = chevron_x - 10.0;
+            let val_max_w = (val_right_bound - val_left_bound).max(16.0);
+            let val_galley = painter.layout_job(single_line_label_job(
+                prefix_chars(val, MAX_CATALOG_LABEL_CHARS),
+                &FontId::proportional(12.5),
+                theme::FG_SOFT(),
+                val_max_w,
+            ));
+            let val_x = (val_right_bound - val_galley.size().x).max(val_left_bound);
+            let val_clip = Rect::from_min_max(
+                pos2(val_left_bound.min(val_right_bound), rect.top()),
+                pos2(val_right_bound, rect.bottom()),
+            );
+            painter.with_clip_rect(ui.clip_rect().intersect(val_clip)).galley(
+                pos2(val_x, rect.center().y - val_galley.size().y * 0.5),
                 val_galley,
                 theme::FG_SOFT(),
             );
@@ -497,9 +550,17 @@ fn show_choice_row(ui: &mut Ui, row: &ChoiceRowProps<'_>) -> bool {
     let width = ui.available_width();
     let content_w = (width - 44.0).max(80.0);
     let fg = if row.enabled { theme::FG() } else { theme::FG_DIM() };
-    let title_galley = ui
-        .painter()
-        .layout_no_wrap(row.title.to_owned(), FontId::proportional(13.0), fg);
+    let badge_text = prefix_chars(row.badge, MAX_CATALOG_LABEL_CHARS);
+    let badge_galley = (!badge_text.is_empty()).then(|| layout_badge(ui.painter(), badge_text, row.badge_warning));
+    let badge_reserve = badge_galley.as_ref().map_or(0.0, |(g, _)| g.size().x + 22.0);
+    let title_budget = (width - 36.0).max(40.0);
+    let title_max_w = (title_budget - badge_reserve).max(title_budget * 0.55).max(40.0);
+    let title_galley = ui.painter().layout_job(single_line_label_job(
+        prefix_chars(row.title, MAX_CATALOG_LABEL_CHARS),
+        &FontId::proportional(13.0),
+        fg,
+        title_max_w,
+    ));
     let detail_galley = (!row.detail.is_empty()).then(|| {
         ui.painter().layout(
             row.detail.to_owned(),
@@ -536,11 +597,12 @@ fn show_choice_row(ui: &mut Ui, row: &ChoiceRowProps<'_>) -> bool {
         let clipped_painter = painter.with_clip_rect(ui.clip_rect().intersect(text_clip));
         clipped_painter.galley(pos2(title_x, top_y), title_galley, fg);
 
-        if !row.badge.is_empty() {
-            paint_badge(
+        if let Some((galley, badge_fg)) = badge_galley {
+            paint_badge_galley(
                 &clipped_painter,
                 pos2(title_x + title_w + 8.0, top_y + title_h * 0.5),
-                row.badge,
+                galley,
+                badge_fg,
                 row.badge_warning,
             );
         }
@@ -574,16 +636,11 @@ fn show_choice_row(ui: &mut Ui, row: &ChoiceRowProps<'_>) -> bool {
     clicked
 }
 
-fn paint_badge(painter: &egui::Painter, left_center: Pos2, text: &str, warning: bool) {
+fn layout_badge(painter: &egui::Painter, text: &str, warning: bool) -> (std::sync::Arc<egui::Galley>, Color32) {
     let fg = if warning {
         theme::PALETTE_YELLOW()
     } else {
         theme::FG_SOFT()
-    };
-    let fill = if warning {
-        theme::alpha(theme::PALETTE_YELLOW(), 36)
-    } else {
-        theme::PANEL_BG_ALT()
     };
     let display = if warning {
         format!("⚠ {text}")
@@ -591,6 +648,21 @@ fn paint_badge(painter: &egui::Painter, left_center: Pos2, text: &str, warning: 
         text.to_owned()
     };
     let galley = painter.layout_no_wrap(display, FontId::proportional(10.5), fg);
+    (galley, fg)
+}
+
+fn paint_badge_galley(
+    painter: &egui::Painter,
+    left_center: Pos2,
+    galley: std::sync::Arc<egui::Galley>,
+    fg: Color32,
+    warning: bool,
+) {
+    let fill = if warning {
+        theme::alpha(theme::PALETTE_YELLOW(), 36)
+    } else {
+        theme::PANEL_BG_ALT()
+    };
     let pad_x = 7.0;
     let h = 18.0;
     let w = galley.size().x + pad_x * 2.0;

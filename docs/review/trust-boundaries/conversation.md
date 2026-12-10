@@ -633,12 +633,13 @@ until validated.
   The anchored model picker popup reads only the home-driven
   `AgentModelCache` (`crates/horizon-core/src/sync/agent_models.rs`, which
   validates model and effort identifiers with `is_valid_agent_model_id` and
-  `is_valid_agent_effort` and bounds entry counts). Every model or effort
+  `is_valid_agent_effort`, sanitizes and bounds labels on UTF-8 character
+  boundaries, and bounds entry counts). Every model or effort
   selection passes through the pure total function `decide_model_switch` in
   `crates/horizon-core/src/panel/conversation/model_picker.rs`, which refuses
   any non-idle state, open card, in-flight switch, active Stop-restore clear,
   or foreign terminal input text with zero PTY bytes. Every byte emitted by a
-  switch plan (`plan_agent_model_switch` or `plan_claude_effort_switch` in
+  switch plan (`plan_model_switch` or `plan_claude_effort_switch` in
   `crates/horizon-core/src/sync/agent_model_switch.rs`) flows through the
   single guarded composer write path (`HorizonApp::write_composer_pty_bytes`)
   and `classify_interrupt_like_action`, re-validates live panel state before

@@ -123,6 +123,16 @@ pub(super) enum PageEntry {
     },
 }
 
+pub(super) fn find_catalog_option<'a>(
+    catalog: &'a SyncAgentModelCatalog,
+    model_id: &str,
+) -> Option<&'a SyncAgentModelOption> {
+    main_models(catalog)
+        .into_iter()
+        .chain(more_models(catalog))
+        .find(|opt| opt.id == model_id)
+}
+
 fn build_page_entries(
     page: &ModelPickerPage,
     catalog: Option<&SyncAgentModelCatalog>,
@@ -142,7 +152,7 @@ fn build_page_entries(
                 });
             }
             if let Some(id) = selection.model_id.as_deref()
-                && let Some(current) = cat.models.iter().find(|opt| opt.id == id)
+                && let Some(current) = find_catalog_option(cat, id)
                 && !current.efforts.is_empty()
             {
                 let value = selection.effort.as_deref().map(|lvl| effort_name(lvl, Some(current)));
@@ -157,7 +167,7 @@ fn build_page_entries(
             entries
         }
         ModelPickerPage::Effort(model_id) => {
-            let Some(option) = cat.models.iter().find(|opt| opt.id == *model_id) else {
+            let Some(option) = find_catalog_option(cat, model_id) else {
                 return Vec::new();
             };
             let is_current_model = selection.model_id.as_deref() == Some(option.id.as_str());
