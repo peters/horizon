@@ -25,7 +25,7 @@ pub use self::simulated_link::{
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -36,7 +36,7 @@ use horizon_sync_protocol::{
     DeviceWatchTarget, EnvelopePayload, MAX_BROWSER_FPS, MAX_BROWSER_QUALITY, MAX_BROWSER_VIEWPORT_HEIGHT,
     MAX_BROWSER_VIEWPORT_WIDTH, MAX_BROWSER_WATCH_TARGETS, MAX_PENDING_INPUTS_PER_DEVICE, MAX_SCROLLBACK_PAGE_LIMIT,
     MAX_SUBSCRIBED_PANELS, MIN_BROWSER_FPS, MIN_BROWSER_QUALITY, MIN_BROWSER_VIEWPORT_HEIGHT,
-    MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState, PanelRef, PanelSyncRequest, ProtocolValidationError, RetentionPolicy,
+    MIN_BROWSER_VIEWPORT_WIDTH, PanelMirrorState, PanelRef, ProtocolValidationError, RetentionPolicy,
     ScrollbackPageRequest, SetSubscription, validate_sync_id,
 };
 use tungstenite::WebSocket;
@@ -118,6 +118,7 @@ struct SharedSub(
     Condvar,
     WsWakeSlot,
     AtomicBool,
+    AtomicU64,
 );
 
 impl SharedSub {
@@ -129,6 +130,7 @@ impl SharedSub {
             Condvar::new(),
             WsWakeSlot::default(),
             AtomicBool::new(false),
+            AtomicU64::new(0),
         )
     }
     fn lock(&self) -> MutexGuard<'_, SubscriberMem> {
@@ -142,6 +144,12 @@ impl SharedSub {
     }
     fn is_input_pending(&self) -> bool {
         self.5.load(Ordering::Acquire)
+    }
+    fn record_full_mirror_clone(&self) {
+        self.6.fetch_add(1, Ordering::Relaxed);
+    }
+    fn full_mirror_clones(&self) -> u64 {
+        self.6.load(Ordering::Relaxed)
     }
     fn wake(&self, guard: MutexGuard<'_, SubscriberMem>) {
         drop(guard);
@@ -251,6 +259,13 @@ impl SyncSubscriber {
             .mirrors
             .get(&(node_id.into(), panel_id.into()))
             .map(|m| (m.epoch(), m.base_line_no()))
+    }
+
+    /// Total full [`PanelMirrorState`] clones taken by `update_panel` fallback paths.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn full_mirror_clones(&self) -> u64 {
+        self.0.full_mirror_clones()
     }
 
     #[must_use]
@@ -834,52 +849,6 @@ fn flush_outbound(
         sent = true;
     }
     (true, sent)
-}
-
-fn update_panel(ctx: &mut SubRun<'_>, p: &EnvelopePayload) -> bool {
-    let key = match p {
-        EnvelopePayload::LineLogBatch(b) => (b.node_id.clone(), b.panel_id.clone()),
-        EnvelopePayload::ScreenSnapshot(sc) => (sc.node_id.clone(), sc.panel_id.clone()),
-        EnvelopePayload::ScrollbackPageResponse(pg) => (pg.node_id.clone(), pg.panel_id.clone()),
-        _ => return true,
-    };
-    let ret = ctx.2.0.2;
-    let (next_state, handles, heal_cur, log_snap) = {
-        let mut m_lock = ctx.2.lock();
-        let mk = || PanelMirrorState::with_retention(&key.0, &key.1, ret);
-        let m = m_lock.mirrors.entry(key.clone()).or_insert_with(mk);
-        let changed = connection::apply_panel_payload(m, p);
-        let (next, cur) = (m.clone(), m.needs_catch_up());
-        let log_snap = changed
-            .then(|| m_lock.input_latency.record_terminal_mirror_change(&key, Instant::now()))
-            .flatten();
-        let hs = m_lock.attached.get_mut(&key).map_or_else(Vec::new, live_handles);
-        (next, hs, cur, log_snap)
-    };
-    if let Some(snap) = log_snap {
-        super::latency::log_latency_snapshot(&snap);
-    }
-    for h in handles {
-        let _ = h.apply_mirror_state(&next_state);
-    }
-    let _ = ctx
-        .1
-        .persist_panel_delta((&key.0, &key.1), &next_state)
-        .inspect_err(|e| tracing::warn!("{e}"));
-    let Some(mut cur) = heal_cur else {
-        ctx.3.catchup_requests.remove(&key);
-        return true;
-    };
-    if cur.epoch == 0 || cur.acked_line_no == 0 {
-        cur.max_catchup_lines = ctx.3.catchup_lines;
-    }
-    let mark = (cur.epoch, cur.acked_line_no);
-    ctx.3.catchup_requests.insert(key, mark) == Some(mark)
-        || send_payload(
-            ctx.0,
-            EnvelopePayload::PanelSyncRequest(PanelSyncRequest { cursors: vec![cur] }),
-        )
-        .is_ok()
 }
 
 fn build_subscription(m: &SubscriberMem, catchup_lines: u32) -> SetSubscription {
@@ -1503,11 +1472,17 @@ mod tests {
         );
 
         // Attach a mirror handle mid-stream: initial hydrate must take the full path (20 lines).
+        assert_eq!(
+            sub.full_mirror_clones(),
+            0,
+            "unattached panel updates must perform zero full mirror clones"
+        );
         let (term, handle) = crate::Terminal::spawn_synced_mirror(4, 32, 200);
         sub.attach_mirror("home-a", "p-stream", &handle);
         assert_eq!(handle.replayed_scrollback_lines(), 20);
         assert_eq!(term.history_size(), 20);
         assert_eq!(term.viewport_text(), vec!["screen-1"]);
+        let clones_before_live = sub.full_mirror_clones();
 
         // Push 3 more lines on the live home terminal; subscriber must stream them onto the append path.
         let _ = src_state.apply_line_log_batch(&LineLogBatch {
@@ -1545,6 +1520,11 @@ mod tests {
             handle.replayed_scrollback_lines(),
             23,
             "live stream after mid-stream attach must append only the 3 new lines"
+        );
+        assert_eq!(
+            sub.full_mirror_clones(),
+            clones_before_live,
+            "live stream after mid-stream attach must perform zero full mirror clones"
         );
 
         assert!(sub.shutdown(Duration::from_secs(2)));

@@ -11,6 +11,7 @@ use horizon_sync_protocol::{
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 
 use super::{PubResult, SyncError};
+use crate::terminal::MirrorUpdate;
 
 pub(super) const MAX_DISMISSED_PANELS: usize = 1_024;
 // This local history entry is distinct from NULL (pending) and from every wire outcome.
@@ -18,16 +19,22 @@ const PRUNED_INPUT_OUTCOME: i32 = -1;
 
 const SCHEMA_SQL: &str = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA temp_store=MEMORY; CREATE TABLE IF NOT EXISTS sub_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS cached_board (singleton INTEGER PRIMARY KEY CHECK (singleton=1), store_id TEXT NOT NULL, proto BLOB NOT NULL); CREATE TABLE IF NOT EXISTS cached_panels (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, epoch INTEGER NOT NULL, base_line_no INTEGER NOT NULL, tail_line_no INTEGER NOT NULL, screen_rev INTEGER NOT NULL, screen_proto BLOB, PRIMARY KEY (node_id, panel_id)) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS cached_scrollback (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, line_no INTEGER NOT NULL, ansi TEXT NOT NULL, PRIMARY KEY (node_id, panel_id, line_no)) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS input_outbox (input_seq INTEGER PRIMARY KEY, device_id TEXT NOT NULL, target_node_id TEXT NOT NULL, target_panel_id TEXT NOT NULL, created_at_ms INTEGER NOT NULL, ttl_ms INTEGER NOT NULL, acked INTEGER NOT NULL DEFAULT 0, outcome INTEGER, detail TEXT NOT NULL DEFAULT '', input_proto BLOB); CREATE TABLE IF NOT EXISTS dismissed_panels (node_id TEXT NOT NULL, panel_id TEXT NOT NULL, PRIMARY KEY (node_id, panel_id)) WITHOUT ROWID;";
 const SQL_RECORDS: &str = "SELECT input_seq, device_id, target_node_id, target_panel_id, created_at_ms, ttl_ms, acked, outcome, detail FROM input_outbox ORDER BY input_seq ASC";
-const SQL_PANELS: &str = "SELECT node_id, panel_id, epoch, base_line_no, tail_line_no, screen_proto FROM cached_panels";
+const SQL_PANELS: &str =
+    "SELECT node_id, panel_id, epoch, base_line_no, tail_line_no, screen_rev, screen_proto FROM cached_panels";
 const SQL_DISMISSED: &str = "SELECT node_id, panel_id FROM dismissed_panels";
 const SQL_INS_DISMISSED: &str = "INSERT OR IGNORE INTO dismissed_panels VALUES (?1, ?2)";
 const SQL_DEL_DISMISSED: &str = "DELETE FROM dismissed_panels WHERE node_id=?1 AND panel_id=?2";
 const SQL_LINES: &str = "SELECT ansi FROM cached_scrollback WHERE node_id=?1 AND panel_id=?2 AND line_no>=?3 AND line_no<?4 ORDER BY line_no ASC";
 const SQL_INS_PANEL: &str = "INSERT OR REPLACE INTO cached_panels VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)";
+const SQL_UPD_PANEL_RANGE: &str =
+    "UPDATE cached_panels SET base_line_no=?3, tail_line_no=?4 WHERE node_id=?1 AND panel_id=?2";
 const SQL_INS_OUTBOX: &str = "INSERT OR IGNORE INTO input_outbox VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, NULL, '', ?7)";
 const SQL_INS_BOARD: &str = "INSERT OR REPLACE INTO cached_board VALUES (1, ?1, ?2)";
 const SQL_DEL_SB: &str = "DELETE FROM cached_scrollback WHERE node_id=?1 AND panel_id=?2";
-const SQL_TRIM: &str = "DELETE FROM cached_scrollback WHERE node_id=?1 AND panel_id=?2 AND (line_no<?3 OR line_no>=?4)";
+const SQL_TRIM_BEFORE: &str = "DELETE FROM cached_scrollback WHERE node_id=?1 AND panel_id=?2 AND line_no<?3";
+const SQL_TRIM_AFTER: &str = "DELETE FROM cached_scrollback WHERE node_id=?1 AND panel_id=?2 AND line_no>=?3";
+const SQL_PANEL_HEADER: &str =
+    "SELECT epoch, base_line_no, tail_line_no, screen_rev FROM cached_panels WHERE node_id=?1 AND panel_id=?2";
 const SQL_UNACKED: &str = "SELECT input_proto FROM input_outbox WHERE outcome IS NULL AND acked=0 ORDER BY input_seq";
 const SQL_EXP: &str = "UPDATE input_outbox SET outcome=?1, detail='expired before delivery', input_proto=NULL WHERE outcome IS NULL AND acked=0 AND created_at_ms+ttl_ms<?2";
 const SQL_PRUNE: &str = "DELETE FROM input_outbox WHERE outcome IS NOT NULL AND input_seq NOT IN (SELECT input_seq FROM input_outbox WHERE outcome IS NOT NULL ORDER BY input_seq DESC LIMIT 256)";
@@ -42,9 +49,75 @@ pub(super) enum DismissedOp {
 }
 
 type PanelMap = HashMap<(String, String), PanelMirrorState>;
+pub(super) type PersistedPanelStamp = (u64, u64, u64, u64);
+type PersistedPanelMap = HashMap<(String, String), PersistedPanelStamp>;
 pub(super) type PrepCtx<'a> = (&'a str, DeviceRole, u64, u32, u64);
 pub(super) type OutboxSnap = (u64, Vec<SyncInputRecord>);
 pub(super) type HydratedCache = (Option<String>, Option<BoardSummary>, PanelMap, OutboxSnap);
+
+pub(super) enum CachePanelWrite {
+    NoOp,
+    FromMirrorUpdate {
+        expected_prev: PersistedPanelStamp,
+        screen_changed: bool,
+    },
+    Delta {
+        expected_prev: PersistedPanelStamp,
+        prepended: Vec<String>,
+        appended_start: u64,
+        appended: Vec<String>,
+        screen: Option<horizon_sync_protocol::ScreenSnapshot>,
+        screen_changed: bool,
+    },
+    ReplaceAll {
+        lines: Vec<String>,
+        screen: Option<horizon_sync_protocol::ScreenSnapshot>,
+    },
+}
+
+pub(super) fn build_cache_panel_write(
+    prev_persisted: Option<PersistedPanelStamp>,
+    upd: &MirrorUpdate,
+    state: &PanelMirrorState,
+) -> CachePanelWrite {
+    let after = (upd.after.epoch, upd.after.base, upd.after.tail, upd.after.screen_rev);
+    if prev_persisted == Some(after) {
+        return CachePanelWrite::NoOp;
+    }
+    if let Some(prev @ (p_ep, pb, pt, p_srev)) = prev_persisted
+        && p_ep == upd.after.epoch
+        && upd.after.epoch > 0
+    {
+        if upd.incremental_eligible && (pb, pt, p_srev) == (upd.before.base, upd.before.tail, upd.before.screen_rev) {
+            return CachePanelWrite::FromMirrorUpdate {
+                expected_prev: prev,
+                screen_changed: upd.after.screen_rev != p_srev,
+            };
+        }
+        let sb = state.scrollback();
+        let pre = usize::try_from(pb.min(upd.after.tail).saturating_sub(upd.after.base))
+            .unwrap_or(0)
+            .min(sb.len());
+        let app_start = pt.max(upd.after.base);
+        let app_idx = usize::try_from(app_start.saturating_sub(upd.after.base))
+            .unwrap_or(sb.len())
+            .min(sb.len());
+        let screen_changed = upd.after.screen_rev != p_srev;
+        let screen = screen_changed.then(|| state.screen().cloned()).flatten();
+        return CachePanelWrite::Delta {
+            expected_prev: prev,
+            prepended: sb.range(..pre).cloned().collect(),
+            appended_start: app_start,
+            appended: sb.range(app_idx..).cloned().collect(),
+            screen,
+            screen_changed,
+        };
+    }
+    CachePanelWrite::ReplaceAll {
+        lines: state.scrollback().iter().cloned().collect(),
+        screen: state.screen().cloned(),
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncInputRecord {
@@ -78,7 +151,7 @@ pub(super) fn prepare_input(c: PrepCtx<'_>, dst: (&str, &str), p: ClientInputPay
 }
 
 /// Per-row SQLite subscriber cache and durable `InputOutbox` keyed by `store_id` and `(node_id, panel_id)`.
-pub struct SyncSubscriberCache(Connection, String, RetentionPolicy);
+pub struct SyncSubscriberCache(Connection, String, RetentionPolicy, PersistedPanelMap);
 
 impl SyncSubscriberCache {
     /// # Errors
@@ -99,7 +172,11 @@ impl SyncSubscriberCache {
             }
         }
         tx.commit()?;
-        Ok(Self(conn, device_id.into(), retention))
+        Ok(Self(conn, device_id.into(), retention, HashMap::new()))
+    }
+
+    pub(super) fn persisted_panel_stamp(&self, key: &(String, String)) -> Option<PersistedPanelStamp> {
+        self.3.get(key).copied()
     }
 
     pub(super) fn outbox_view(&self) -> PubResult<OutboxSnap> {
@@ -122,7 +199,7 @@ impl SyncSubscriberCache {
         Ok((meta_u64(&self.0, "next_input_seq")?.max(1), recs))
     }
 
-    pub(super) fn load_snapshot(&self) -> PubResult<HydratedCache> {
+    pub(super) fn load_snapshot(&mut self) -> PubResult<HydratedCache> {
         let store_id = meta_str(&self.0, "store_id")?;
         let b_sql = "SELECT proto FROM cached_board WHERE singleton=1";
         let raw: Option<Vec<u8>> = self.0.query_row(b_sql, [], |r| r.get(0)).optional()?;
@@ -136,13 +213,19 @@ impl SyncSubscriberCache {
         let mut p_st = self.0.prepare(SQL_PANELS)?;
         let q_p = p_st.query_map([], |r| {
             let k = (r.get::<_, String>(0)?, r.get::<_, String>(1)?);
-            let p = (from_i64(r.get(2)?), from_i64(r.get(3)?), from_i64(r.get(4)?));
-            Ok((k, p, r.get::<_, Option<Vec<u8>>>(5)?))
+            let p = (
+                from_i64(r.get(2)?),
+                from_i64(r.get(3)?),
+                from_i64(r.get(4)?),
+                from_i64(r.get(5)?),
+            );
+            Ok((k, p, r.get::<_, Option<Vec<u8>>>(6)?))
         })?;
         let rows: Vec<_> = q_p.collect::<Result<_, _>>()?;
         let mut mirrors = HashMap::with_capacity(rows.len());
+        let mut persisted = HashMap::with_capacity(rows.len());
         let mut l_st = self.0.prepare(SQL_LINES)?;
-        for ((nid, pid), (ep, base, tail), scr_blob) in rows {
+        for ((nid, pid), (ep, base, tail, srev), scr_blob) in rows {
             let mut m = PanelMirrorState::with_retention(&nid, &pid, self.2);
             let q = l_st.query_map(params![nid, pid, sql_i64(base)?, sql_i64(tail)?], |r| r.get(0))?;
             let lines: Vec<String> = q.collect::<Result<_, _>>()?;
@@ -158,8 +241,14 @@ impl SyncSubscriberCache {
                 (s.base_line_no, s.tail_line_no) = (m.base_line_no(), m.tail_line_no());
                 let _ = m.apply_screen_snapshot(&s);
             }
+            if (m.epoch(), m.base_line_no(), m.tail_line_no(), m.known_screen_rev()) == (ep, base, tail, srev) {
+                persisted.insert((nid.clone(), pid.clone()), (ep, base, tail, srev));
+            }
             mirrors.insert((nid, pid), m);
         }
+        drop(l_st);
+        drop(p_st);
+        self.3 = persisted;
         Ok((store_id, board, mirrors, self.outbox_view()?))
     }
 
@@ -176,6 +265,9 @@ impl SyncSubscriberCache {
         let cur_next = meta_u64(&tx, "next_input_seq")?.max(cur_acked.saturating_add(1));
         set_meta(&tx, "next_input_seq", &cur_next.to_string())?;
         tx.commit()?;
+        if changed {
+            self.3.clear();
+        }
         Ok(changed)
     }
 
@@ -190,38 +282,131 @@ impl SyncSubscriberCache {
             tx.execute(SQL_DEL_SB, [nid, pid])?;
         }
         prune_stale_dismissed_rows(&tx, summary)?;
-        tx.commit().map_err(Into::into)
+        tx.commit()?;
+        for key in gone {
+            self.3.remove(key);
+        }
+        Ok(())
+    }
+
+    pub(super) fn persist_panel_write(
+        &mut self,
+        (nid, pid): (&str, &str),
+        upd: &MirrorUpdate,
+        write: &CachePanelWrite,
+    ) -> PubResult<bool> {
+        if matches!(write, CachePanelWrite::NoOp) {
+            return Ok(true);
+        }
+        let (ep, base, tail, srev) = (upd.after.epoch, upd.after.base, upd.after.tail, upd.after.screen_rev);
+        let (ep_i, base_i, tail_i, srev_i) = (sql_i64(ep)?, sql_i64(base)?, sql_i64(tail)?, sql_i64(srev)?);
+        let res: PubResult<bool> = (|| {
+            let tx = imm_tx(&mut self.0)?;
+            match write {
+                CachePanelWrite::NoOp => return Ok(true),
+                CachePanelWrite::FromMirrorUpdate {
+                    expected_prev,
+                    screen_changed,
+                } => {
+                    if query_panel_header(&tx, nid, pid)? != Some(*expected_prev) {
+                        return Ok(false);
+                    }
+                    if (expected_prev.1, expected_prev.2) != (base, tail) {
+                        trim_scrollback(&tx, nid, pid, base_i, tail_i)?;
+                        insert_slice(&tx, nid, pid, upd.before.tail, &upd.appended)?;
+                    }
+                    if *screen_changed {
+                        let scr_blob = encode_stamped_screen(upd.screen.as_ref(), base, tail)?;
+                        tx.execute(SQL_INS_PANEL, params![nid, pid, ep_i, base_i, tail_i, srev_i, scr_blob])?;
+                    } else {
+                        tx.execute(SQL_UPD_PANEL_RANGE, params![nid, pid, base_i, tail_i])?;
+                    }
+                }
+                CachePanelWrite::Delta {
+                    expected_prev,
+                    prepended,
+                    appended_start,
+                    appended,
+                    screen,
+                    screen_changed,
+                } => {
+                    if query_panel_header(&tx, nid, pid)? != Some(*expected_prev) {
+                        return Ok(false);
+                    }
+                    if (expected_prev.1, expected_prev.2) != (base, tail) {
+                        trim_scrollback(&tx, nid, pid, base_i, tail_i)?;
+                        insert_slice(&tx, nid, pid, base, prepended)?;
+                        insert_slice(&tx, nid, pid, *appended_start, appended)?;
+                    }
+                    if *screen_changed {
+                        let scr_blob = encode_stamped_screen(screen.as_ref(), base, tail)?;
+                        tx.execute(SQL_INS_PANEL, params![nid, pid, ep_i, base_i, tail_i, srev_i, scr_blob])?;
+                    } else {
+                        tx.execute(SQL_UPD_PANEL_RANGE, params![nid, pid, base_i, tail_i])?;
+                    }
+                }
+                CachePanelWrite::ReplaceAll { lines, screen } => {
+                    tx.execute(SQL_DEL_SB, params![nid, pid])?;
+                    insert_slice(&tx, nid, pid, base, lines)?;
+                    let scr_blob = encode_stamped_screen(screen.as_ref(), base, tail)?;
+                    tx.execute(SQL_INS_PANEL, params![nid, pid, ep_i, base_i, tail_i, srev_i, scr_blob])?;
+                }
+            }
+            tx.commit()?;
+            Ok(true)
+        })();
+        match res {
+            Ok(true) => {
+                self.3.insert((nid.into(), pid.into()), (ep, base, tail, srev));
+                Ok(true)
+            }
+            Ok(false) => {
+                self.3.remove(&(nid.to_string(), pid.to_string()));
+                Ok(false)
+            }
+            Err(err) => {
+                self.3.remove(&(nid.to_string(), pid.to_string()));
+                Err(err)
+            }
+        }
     }
 
     pub(super) fn persist_panel_delta(&mut self, (nid, pid): (&str, &str), st: &PanelMirrorState) -> PubResult<()> {
         let (ep, base, tail, srev) = (st.epoch(), st.base_line_no(), st.tail_line_no(), st.known_screen_rev());
         let (ep_i, base_i, tail_i, srev_i) = (sql_i64(ep)?, sql_i64(base)?, sql_i64(tail)?, sql_i64(srev)?);
-        let mut scr_blob = None;
-        if let Some(mut s) = st.screen().cloned() {
-            (s.base_line_no, s.tail_line_no) = (base, tail);
-            scr_blob = Some(encode_env(EnvelopePayload::ScreenSnapshot(s))?);
-        }
+        let scr_blob = encode_stamped_screen(st.screen(), base, tail)?;
         let sb = st.scrollback();
-        let tx = imm_tx(&mut self.0)?;
-        let p_sql = "SELECT epoch, base_line_no, tail_line_no FROM cached_panels WHERE node_id=?1 AND panel_id=?2";
-        let row_w = |r: &rusqlite::Row<'_>| Ok((from_i64(r.get(0)?), from_i64(r.get(1)?), from_i64(r.get(2)?)));
-        let prev = tx.query_row(p_sql, params![nid, pid], row_w).optional()?;
-        if prev != Some((ep, base, tail)) {
-            if let Some((p_ep, pb, pt)) = prev
-                && ep == p_ep
-            {
-                tx.execute(SQL_TRIM, params![nid, pid, base_i, tail_i])?;
-                let pre = usize::try_from(pb.min(tail).saturating_sub(base)).unwrap_or(0);
-                let app = usize::try_from(pt.max(base).saturating_sub(base)).unwrap_or(sb.len());
-                insert_sb(&tx, (nid, pid, base), (0, pre), sb)?;
-                insert_sb(&tx, (nid, pid, base), (app, sb.len()), sb)?;
-            } else {
-                tx.execute(SQL_DEL_SB, params![nid, pid])?;
-                insert_sb(&tx, (nid, pid, base), (0, sb.len()), sb)?;
+        let res: PubResult<()> = (|| {
+            let tx = imm_tx(&mut self.0)?;
+            let prev = query_panel_header(&tx, nid, pid)?.map(|(p_ep, pb, pt, _)| (p_ep, pb, pt));
+            if prev != Some((ep, base, tail)) {
+                if let Some((p_ep, pb, pt)) = prev
+                    && ep == p_ep
+                    && pt <= tail
+                {
+                    trim_scrollback(&tx, nid, pid, base_i, tail_i)?;
+                    let pre = usize::try_from(pb.min(tail).saturating_sub(base)).unwrap_or(0);
+                    let app = usize::try_from(pt.max(base).saturating_sub(base)).unwrap_or(sb.len());
+                    insert_sb(&tx, (nid, pid, base), (0, pre), sb)?;
+                    insert_sb(&tx, (nid, pid, base), (app, sb.len()), sb)?;
+                } else {
+                    tx.execute(SQL_DEL_SB, params![nid, pid])?;
+                    insert_sb(&tx, (nid, pid, base), (0, sb.len()), sb)?;
+                }
+            }
+            tx.execute(SQL_INS_PANEL, params![nid, pid, ep_i, base_i, tail_i, srev_i, scr_blob])?;
+            tx.commit().map_err(Into::into)
+        })();
+        match res {
+            Ok(()) => {
+                self.3.insert((nid.into(), pid.into()), (ep, base, tail, srev));
+                Ok(())
+            }
+            Err(err) => {
+                self.3.remove(&(nid.to_string(), pid.to_string()));
+                Err(err)
             }
         }
-        tx.execute(SQL_INS_PANEL, params![nid, pid, ep_i, base_i, tail_i, srev_i, scr_blob])?;
-        tx.commit().map_err(Into::into)
     }
 
     pub(super) fn persist_inputs(&mut self, inputs: &[ClientInput], now_ms: u64) -> PubResult<()> {
@@ -374,6 +559,52 @@ fn record_hub_ack(tx: &Transaction<'_>, seq: u64) -> PubResult<u64> {
 
 fn encode_env(payload: EnvelopePayload) -> PubResult<Vec<u8>> {
     encode_envelope(&SyncEnvelope { payload: Some(payload) }).map_err(Into::into)
+}
+
+fn encode_stamped_screen(
+    screen: Option<&horizon_sync_protocol::ScreenSnapshot>,
+    base: u64,
+    tail: u64,
+) -> PubResult<Option<Vec<u8>>> {
+    let Some(mut s) = screen.cloned() else {
+        return Ok(None);
+    };
+    (s.base_line_no, s.tail_line_no) = (base, tail);
+    encode_env(EnvelopePayload::ScreenSnapshot(s)).map(Some)
+}
+
+fn query_panel_header(tx: &Transaction<'_>, nid: &str, pid: &str) -> rusqlite::Result<Option<PersistedPanelStamp>> {
+    tx.query_row(SQL_PANEL_HEADER, params![nid, pid], |r| {
+        Ok((
+            from_i64(r.get(0)?),
+            from_i64(r.get(1)?),
+            from_i64(r.get(2)?),
+            from_i64(r.get(3)?),
+        ))
+    })
+    .optional()
+}
+
+fn trim_scrollback(tx: &Transaction<'_>, nid: &str, pid: &str, base_i: i64, tail_i: i64) -> rusqlite::Result<()> {
+    tx.execute(SQL_TRIM_BEFORE, params![nid, pid, base_i])?;
+    tx.execute(SQL_TRIM_AFTER, params![nid, pid, tail_i])?;
+    Ok(())
+}
+
+fn insert_slice(tx: &Transaction<'_>, nid: &str, pid: &str, start_line_no: u64, lines: &[String]) -> PubResult<()> {
+    if lines.is_empty() {
+        return Ok(());
+    }
+    let mut st = tx.prepare_cached("INSERT OR REPLACE INTO cached_scrollback VALUES(?1,?2,?3,?4)")?;
+    for (idx, line) in lines.iter().enumerate() {
+        st.execute(params![
+            nid,
+            pid,
+            sql_i64(start_line_no.saturating_add(idx as u64))?,
+            line
+        ])?;
+    }
+    Ok(())
 }
 
 fn insert_sb(tx: &Transaction<'_>, k: (&str, &str, u64), r: (usize, usize), sb: &VecDeque<String>) -> PubResult<()> {
@@ -574,5 +805,193 @@ mod tests {
             remaining.contains(&("home-b".into(), "offline-p".into())),
             "offline node dismissals must not be pruned prematurely"
         );
+    }
+
+    #[test]
+    fn persist_panel_write_matches_persist_panel_delta_across_transitions() {
+        use crate::terminal::MirrorStateStamp;
+        use horizon_sync_protocol::{ScreenSnapshot, ScrollbackPageResponse};
+
+        let dir = tempdir().expect("tempdir");
+        let ret = RetentionPolicy::new(12, 64 * 1024);
+        let path_oracle = dir.path().join("oracle.sqlite");
+        let path_fast = dir.path().join("fast.sqlite");
+        let mut oracle = SyncSubscriberCache::open(&path_oracle, "dev-away", ret).expect("open oracle");
+        let mut fast = SyncSubscriberCache::open(&path_fast, "dev-away", ret).expect("open fast");
+        let key = ("home-a".to_string(), "p-1".to_string());
+        let mut state = PanelMirrorState::with_retention("home-a", "p-1", ret);
+
+        let assert_dbs_equal = |label: &str| {
+            let mut ro_oracle = SyncSubscriberCache::open(&path_oracle, "dev-away", ret).expect("reopen oracle");
+            let mut ro_fast = SyncSubscriberCache::open(&path_fast, "dev-away", ret).expect("reopen fast");
+            let (_, _, map_a, _) = ro_oracle.load_snapshot().expect("load oracle");
+            let (_, _, map_b, _) = ro_fast.load_snapshot().expect("load fast");
+            let a = map_a.get(&key).expect("oracle panel");
+            let b = map_b.get(&key).expect("fast panel");
+            assert_eq!(a.epoch(), b.epoch(), "{label}: epoch");
+            assert_eq!(a.base_line_no(), b.base_line_no(), "{label}: base");
+            assert_eq!(a.tail_line_no(), b.tail_line_no(), "{label}: tail");
+            assert_eq!(a.known_screen_rev(), b.known_screen_rev(), "{label}: screen_rev");
+            assert_eq!(a.scrollback(), b.scrollback(), "{label}: scrollback");
+            assert_eq!(
+                a.screen().map(|s| (&s.lines, s.rows, s.cols)),
+                b.screen().map(|s| (&s.lines, s.rows, s.cols)),
+                "{label}: screen"
+            );
+        };
+
+        let mut step = |label: &str, has_handles: bool, mutate: &mut dyn FnMut(&mut PanelMirrorState)| {
+            let prev_persisted = fast.persisted_panel_stamp(&key);
+            let before = MirrorStateStamp::from_state(&state);
+            mutate(&mut state);
+            let after = MirrorStateStamp::from_state(&state);
+            let upd = MirrorUpdate::from_transition(before, after, &state, has_handles);
+            let write = build_cache_panel_write(prev_persisted, &upd, &state);
+            oracle
+                .persist_panel_delta(("home-a", "p-1"), &state)
+                .expect("oracle persist");
+            let fast_ok = fast
+                .persist_panel_write(("home-a", "p-1"), &upd, &write)
+                .expect("fast persist");
+            assert!(fast_ok, "{label}: expected fast path to commit cleanly");
+            assert_dbs_equal(label);
+        };
+
+        // 1. Initial seed batch (brand-new panel -> ReplaceAll)
+        step("initial-batch", false, &mut |st| {
+            let _ = st.apply_line_log_batch(&LineLogBatch {
+                node_id: "home-a".into(),
+                panel_id: "p-1".into(),
+                epoch: 1,
+                base_line_no: 4,
+                start_line_no: 4,
+                lines: (4..10).map(|i| format!("line-{i:02}")).collect(),
+            });
+        });
+
+        // 2. First screen snapshot
+        step("initial-screen", true, &mut |st| {
+            let _ = st.apply_screen_snapshot(&ScreenSnapshot {
+                node_id: "home-a".into(),
+                panel_id: "p-1".into(),
+                epoch: 1,
+                screen_rev: 1,
+                base_line_no: 4,
+                tail_line_no: 10,
+                rows: 4,
+                cols: 30,
+                lines: vec!["scr-1".into()],
+                ..Default::default()
+            });
+        });
+
+        // 3. Steady-state append (FromMirrorUpdate, screen unchanged, unattached)
+        step("steady-append", false, &mut |st| {
+            let _ = st.apply_line_log_batch(&LineLogBatch {
+                node_id: "home-a".into(),
+                panel_id: "p-1".into(),
+                epoch: 1,
+                base_line_no: 4,
+                start_line_no: 10,
+                lines: vec!["line-10".into(), "line-11".into()],
+            });
+        });
+
+        // 4. Duplicate no-op batch (CachePanelWrite::NoOp)
+        step("duplicate-noop", true, &mut |st| {
+            let _ = st.apply_line_log_batch(&LineLogBatch {
+                node_id: "home-a".into(),
+                panel_id: "p-1".into(),
+                epoch: 1,
+                base_line_no: 4,
+                start_line_no: 10,
+                lines: vec!["line-10".into(), "line-11".into()],
+            });
+        });
+
+        // 5. Scrollback page prepend (Delta with prepended rows)
+        step("page-prepend", true, &mut |st| {
+            let _ = st.prepend_scrollback_page(&ScrollbackPageResponse {
+                node_id: "home-a".into(),
+                panel_id: "p-1".into(),
+                epoch: 1,
+                base_line_no: 0,
+                start_line_no: 2,
+                lines: vec!["line-02".into(), "line-03".into()],
+                has_more_older: true,
+                request_id: 1,
+            });
+        });
+
+        // 6. Cap eviction batch + floor-advancing screen
+        step("evict-append", true, &mut |st| {
+            let _ = st.apply_line_log_batch(&LineLogBatch {
+                node_id: "home-a".into(),
+                panel_id: "p-1".into(),
+                epoch: 1,
+                base_line_no: 2,
+                start_line_no: 12,
+                lines: (12..18).map(|i| format!("line-{i:02}")).collect(),
+            });
+        });
+        step("screen-floor-advance", true, &mut |st| {
+            let _ = st.apply_screen_snapshot(&ScreenSnapshot {
+                node_id: "home-a".into(),
+                panel_id: "p-1".into(),
+                epoch: 1,
+                screen_rev: 2,
+                base_line_no: 8,
+                tail_line_no: 18,
+                rows: 6,
+                cols: 40,
+                lines: vec!["scr-2-resized".into()],
+                ..Default::default()
+            });
+        });
+
+        // 7. Epoch reset (ReplaceAll)
+        step("epoch-reset", true, &mut |st| {
+            let _ = st.apply_screen_snapshot(&ScreenSnapshot {
+                node_id: "home-a".into(),
+                panel_id: "p-1".into(),
+                epoch: 2,
+                screen_rev: 1,
+                base_line_no: 0,
+                tail_line_no: 0,
+                rows: 6,
+                cols: 40,
+                lines: vec!["fresh-epoch".into()],
+                ..Default::default()
+            });
+        });
+
+        // 8. External SQLite drift detection returns Ok(false) so caller heals via persist_panel_delta.
+        fast.0
+            .execute(
+                "UPDATE cached_panels SET tail_line_no=99 WHERE node_id='home-a' AND panel_id='p-1'",
+                [],
+            )
+            .expect("inject drift");
+        let prev_persisted = fast.persisted_panel_stamp(&key);
+        let before = MirrorStateStamp::from_state(&state);
+        let _ = state.apply_line_log_batch(&LineLogBatch {
+            node_id: "home-a".into(),
+            panel_id: "p-1".into(),
+            epoch: 2,
+            base_line_no: 0,
+            start_line_no: 0,
+            lines: vec!["ep2-0".into()],
+        });
+        let after = MirrorStateStamp::from_state(&state);
+        let upd = MirrorUpdate::from_transition(before, after, &state, true);
+        let write = build_cache_panel_write(prev_persisted, &upd, &state);
+        assert!(
+            !fast
+                .persist_panel_write(("home-a", "p-1"), &upd, &write)
+                .expect("drift detected")
+        );
+        oracle.persist_panel_delta(("home-a", "p-1"), &state).expect("oracle");
+        fast.persist_panel_delta(("home-a", "p-1"), &state).expect("fast heal");
+        assert_dbs_equal("after-drift-heal");
     }
 }

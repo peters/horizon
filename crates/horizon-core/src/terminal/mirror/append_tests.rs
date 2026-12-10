@@ -86,7 +86,7 @@ fn snapshot_mirror(term: &Terminal) -> MirrorGridSnap {
     }
 }
 
-fn assert_matches_full_rebuild(
+pub(super) fn assert_matches_full_rebuild(
     inc_term: &Terminal,
     inc_handle: &SyncMirrorHandle,
     state: &PanelMirrorState,
@@ -142,7 +142,7 @@ fn assert_matches_full_rebuild(
     );
 }
 
-fn make_batch(epoch: u64, base: u64, start: u64, lines: Vec<String>) -> LineLogBatch {
+pub(super) fn make_batch(epoch: u64, base: u64, start: u64, lines: Vec<String>) -> LineLogBatch {
     LineLogBatch {
         node_id: "home-a".into(),
         panel_id: "p-1".into(),
@@ -154,7 +154,7 @@ fn make_batch(epoch: u64, base: u64, start: u64, lines: Vec<String>) -> LineLogB
 }
 
 #[allow(clippy::too_many_arguments)]
-fn make_screen(
+pub(super) fn make_screen(
     epoch: u64,
     rev: u64,
     base: u64,

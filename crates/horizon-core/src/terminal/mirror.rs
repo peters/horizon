@@ -29,6 +29,119 @@ pub type SyncMirrorInputSink = Arc<dyn Fn(&[u8]) + Send + Sync>;
 pub(crate) type WeakMirrorHandle = Weak<SyncMirrorShared>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MirrorStateStamp {
+    pub(crate) epoch: u64,
+    pub(crate) base: u64,
+    pub(crate) tail: u64,
+    pub(crate) sb_len: u64,
+    pub(crate) screen_rev: u64,
+    pub(crate) screen_dims: Option<(u16, u16)>,
+}
+
+impl MirrorStateStamp {
+    pub(crate) fn from_state(state: &PanelMirrorState) -> Self {
+        let screen_dims = state.screen().map(|s| {
+            (
+                clamp_dim(s.rows, 1, MAX_TERMINAL_ROWS, 24),
+                clamp_dim(s.cols, 2, MAX_TERMINAL_COLS, 80),
+            )
+        });
+        Self {
+            epoch: state.epoch(),
+            base: state.base_line_no(),
+            tail: state.tail_line_no(),
+            sb_len: state.scrollback().len() as u64,
+            screen_rev: state.known_screen_rev(),
+            screen_dims,
+        }
+    }
+
+    fn resolve_for_handle(self, fallback_rows: u16, fallback_cols: u16) -> MirrorStamp {
+        let (rows, cols) = self.screen_dims.unwrap_or((fallback_rows, fallback_cols));
+        MirrorStamp {
+            epoch: self.epoch,
+            base: self.base,
+            tail: self.tail,
+            sb_len: self.sb_len,
+            screen_rev: self.screen_rev,
+            rows,
+            cols,
+        }
+    }
+
+    pub(crate) fn incremental_append_count(before: Self, after: Self) -> Option<usize> {
+        if before.epoch == 0 || before.epoch != after.epoch {
+            return None;
+        }
+        if before.screen_dims.is_some() && before.screen_dims != after.screen_dims {
+            return None;
+        }
+        if after.base < before.base || after.tail < before.tail {
+            return None;
+        }
+        let k = after.tail - before.tail;
+        let d = after.base - before.base;
+        if k > MAX_INCREMENTAL_APPEND_LINES || k > after.sb_len || d > MAX_MIRROR_FRONT_DEBT {
+            return None;
+        }
+        usize::try_from(k).ok()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MirrorUpdateOutcome {
+    Applied,
+    Unchanged,
+    NeedsFull,
+}
+
+pub(crate) struct MirrorUpdate {
+    pub(crate) before: MirrorStateStamp,
+    pub(crate) after: MirrorStateStamp,
+    pub(crate) incremental_eligible: bool,
+    pub(crate) appended: Vec<String>,
+    pub(crate) screen: Option<horizon_sync_protocol::ScreenSnapshot>,
+}
+
+impl MirrorUpdate {
+    pub(crate) fn from_transition(
+        before: MirrorStateStamp,
+        after: MirrorStateStamp,
+        state: &PanelMirrorState,
+        has_handles: bool,
+    ) -> Self {
+        if before == after {
+            return Self {
+                before,
+                after,
+                incremental_eligible: false,
+                appended: Vec::new(),
+                screen: None,
+            };
+        }
+        let append_count = MirrorStateStamp::incremental_append_count(before, after);
+        let incremental_eligible = append_count.is_some();
+        let appended = match append_count {
+            Some(k) if k > 0 => {
+                let sb = state.scrollback();
+                let skip = sb.len().saturating_sub(k);
+                sb.range(skip..).cloned().collect()
+            }
+            _ => Vec::new(),
+        };
+        let need_screen = (has_handles && incremental_eligible) || after.screen_rev != before.screen_rev;
+        let screen = need_screen.then(|| state.screen().cloned()).flatten();
+        Self {
+            before,
+            after,
+            incremental_eligible,
+            appended,
+            screen,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct MirrorStamp {
     epoch: u64,
     base: u64,
@@ -50,6 +163,15 @@ enum MirrorApplyMode {
     Full,
     ScreenOnly,
     Append { append_lines: usize, dropped_front: u64 },
+}
+
+struct VtCommit<'a> {
+    prev: AppliedMirror,
+    next: MirrorStamp,
+    mode: MirrorApplyMode,
+    vt_bytes: &'a [u8],
+    replayed_lines: u64,
+    alt_screen: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -143,41 +265,91 @@ impl SyncMirrorHandle {
     pub fn apply_mirror_state(&self, state: &PanelMirrorState) -> bool {
         let mut applied = lock_unpoison(&self.0.applied);
         let m0 = *lock_unpoison(&self.0.meta);
-        let (r_in, c_in) = state
-            .screen()
-            .map_or((u32::from(m0.0), u32::from(m0.1)), |s| (s.rows, s.cols));
-        let (rows, cols) = (
-            clamp_dim(r_in, 1, MAX_TERMINAL_ROWS, 24),
-            clamp_dim(c_in, 2, MAX_TERMINAL_COLS, 80),
-        );
-        let (ep, base, tail) = (state.epoch(), state.base_line_no(), state.tail_line_no());
-        let sb_len = state.scrollback().len() as u64;
-        let next = MirrorStamp {
-            epoch: ep,
-            base,
-            tail,
-            sb_len,
-            screen_rev: state.known_screen_rev(),
-            rows,
-            cols,
-        };
+        let next = MirrorStateStamp::from_state(state).resolve_for_handle(m0.0, m0.1);
         if applied.stamp == next {
             return false;
         }
         let prev = *applied;
         let mode = select_apply_mode(prev, next);
-        let (vt_bytes, replayed_lines) = build_mirror_vt_bytes(state, rows, cols, mode);
+        let (vt_bytes, replayed_lines) = build_mirror_vt_bytes(state, next.rows, next.cols, mode);
         let alt_screen = state
             .screen()
             .is_some_and(|scr| (scr.input_modes & INPUT_MODE_ALT_SCREEN) != 0);
+        self.commit_applied_vt(
+            &mut applied,
+            VtCommit {
+                prev,
+                next,
+                mode,
+                vt_bytes: &vt_bytes,
+                replayed_lines,
+                alt_screen,
+            },
+        );
+        true
+    }
+
+    pub(crate) fn apply_mirror_update(&self, upd: &MirrorUpdate) -> MirrorUpdateOutcome {
+        let mut applied = lock_unpoison(&self.0.applied);
+        let m0 = *lock_unpoison(&self.0.meta);
+        let next = upd.after.resolve_for_handle(m0.0, m0.1);
+        if applied.stamp == next {
+            return MirrorUpdateOutcome::Unchanged;
+        }
+        if !upd.incremental_eligible || (upd.after.screen_dims.is_some() && upd.screen.is_none()) {
+            return MirrorUpdateOutcome::NeedsFull;
+        }
+        let expected_before = upd.before.resolve_for_handle(m0.0, m0.1);
+        if applied.stamp != expected_before {
+            return MirrorUpdateOutcome::NeedsFull;
+        }
+        let prev = *applied;
+        let mode = select_apply_mode(prev, next);
+        if matches!(mode, MirrorApplyMode::Full) {
+            return MirrorUpdateOutcome::NeedsFull;
+        }
+        if let MirrorApplyMode::Append { append_lines, .. } = mode
+            && append_lines != upd.appended.len()
+        {
+            return MirrorUpdateOutcome::NeedsFull;
+        }
+        let (vt_bytes, replayed_lines) =
+            build_incremental_vt_bytes(&upd.appended, upd.screen.as_ref(), next.rows, next.cols, mode);
+        let alt_screen = upd
+            .screen
+            .as_ref()
+            .is_some_and(|scr| (scr.input_modes & INPUT_MODE_ALT_SCREEN) != 0);
+        self.commit_applied_vt(
+            &mut applied,
+            VtCommit {
+                prev,
+                next,
+                mode,
+                vt_bytes: &vt_bytes,
+                replayed_lines,
+                alt_screen,
+            },
+        );
+        MirrorUpdateOutcome::Applied
+    }
+
+    fn commit_applied_vt(&self, applied: &mut AppliedMirror, commit: VtCommit<'_>) {
+        let VtCommit {
+            prev,
+            next,
+            mode,
+            vt_bytes,
+            replayed_lines,
+            alt_screen,
+        } = commit;
         let next_front_debt = {
             let mut term = self.0.term.lock();
             let prev_off = term.grid().display_offset();
             let prev_hist = term.grid().history_size();
-            if term.grid().screen_lines() != usize::from(rows) || term.grid().columns() != usize::from(cols) {
-                term.resize(TerminalDimensions::new(rows, cols));
+            if term.grid().screen_lines() != usize::from(next.rows) || term.grid().columns() != usize::from(next.cols) {
+                term.resize(TerminalDimensions::new(next.rows, next.cols));
             }
-            ansi::Processor::<ansi::StdSyncHandler>::default().advance(&mut *term, &vt_bytes);
+            ansi::Processor::<ansi::StdSyncHandler>::default().advance(&mut *term, vt_bytes);
             let after_hist = term.grid().history_size();
             if prev.stamp.epoch > 0 && prev.stamp.epoch == next.epoch && prev_off > 0 {
                 let added = usize::try_from(next.tail.saturating_sub(prev.stamp.tail)).unwrap_or(0);
@@ -188,7 +360,7 @@ impl SyncMirrorHandle {
                     term.scroll_display(Scroll::Delta(delta));
                 }
             }
-            self.0.dims.store(pack_dims(rows, cols), Ordering::Release);
+            self.0.dims.store(pack_dims(next.rows, next.cols), Ordering::Release);
             self.0.alt_screen.store(alt_screen, Ordering::Release);
             self.0.revision.fetch_add(1, Ordering::AcqRel);
             next_front_debt_after_apply(mode, prev.front_debt, prev_hist, after_hist)
@@ -200,17 +372,16 @@ impl SyncMirrorHandle {
         }
         {
             let mut history = lock_unpoison(&self.0.history);
-            (history.live_epoch, history.live_tail) = (ep, tail);
+            (history.live_epoch, history.live_tail) = (next.epoch, next.tail);
         }
         *applied = AppliedMirror {
             stamp: next,
             front_debt: next_front_debt,
         };
         let mut m = lock_unpoison(&self.0.meta);
-        (m.0, m.1, m.3) = (rows, cols, true);
+        (m.0, m.1, m.3) = (next.rows, next.cols, true);
         drop(m);
         self.0.output_wake.wake_on_event();
-        true
     }
 
     pub fn set_remote_history(&self, epoch: u64, history_lines: u64, scrollback_limit: u32) {
@@ -500,21 +671,52 @@ fn next_front_debt_after_apply(mode: MirrorApplyMode, prev_debt: u64, prev_hist:
 
 fn build_mirror_vt_bytes(state: &PanelMirrorState, rows: u16, cols: u16, mode: MirrorApplyMode) -> (Vec<u8>, u64) {
     let sb = state.scrollback();
-    let (clear_seq, skip, count) = match mode {
-        MirrorApplyMode::Full => (b"\x1b[H\x1b[J\x1b[3J".as_slice(), 0, sb.len()),
-        MirrorApplyMode::ScreenOnly => (b"\x1b[H\x1b[J".as_slice(), sb.len(), 0),
+    let (clear_seq, skip) = match mode {
+        MirrorApplyMode::Full => (b"\x1b[H\x1b[J\x1b[3J".as_slice(), 0),
+        MirrorApplyMode::ScreenOnly => (b"\x1b[H\x1b[J".as_slice(), sb.len()),
         MirrorApplyMode::Append { append_lines, .. } => {
             let count = append_lines.min(sb.len());
-            (b"\x1b[H\x1b[J".as_slice(), sb.len().saturating_sub(count), count)
+            (b"\x1b[H\x1b[J".as_slice(), sb.len().saturating_sub(count))
         }
     };
+    build_vt_bytes_from_lines(
+        sb.range(skip..).map(String::as_str),
+        clear_seq,
+        state.screen(),
+        rows,
+        cols,
+    )
+}
+
+fn build_incremental_vt_bytes(
+    appended: &[String],
+    screen: Option<&horizon_sync_protocol::ScreenSnapshot>,
+    rows: u16,
+    cols: u16,
+    mode: MirrorApplyMode,
+) -> (Vec<u8>, u64) {
+    let slice = match mode {
+        MirrorApplyMode::Append { append_lines, .. } => &appended[..append_lines.min(appended.len())],
+        MirrorApplyMode::ScreenOnly | MirrorApplyMode::Full => &[],
+    };
+    build_vt_bytes_from_lines(slice.iter().map(String::as_str), b"\x1b[H\x1b[J", screen, rows, cols)
+}
+
+fn build_vt_bytes_from_lines<'a>(
+    lines: impl ExactSizeIterator<Item = &'a str>,
+    clear_seq: &[u8],
+    screen: Option<&horizon_sync_protocol::ScreenSnapshot>,
+    rows: u16,
+    cols: u16,
+) -> (Vec<u8>, u64) {
+    let count = lines.len();
     let extra = count.saturating_mul(48);
     let mut buf = Vec::with_capacity(extra.saturating_add(1_024).min(524_288));
     buf.extend_from_slice(MODE_RESET);
     buf.extend_from_slice(INPUT_MODE_RESET);
     buf.extend_from_slice(clear_seq);
     if count > 0 {
-        for (i, line) in sb.range(skip..).enumerate() {
+        for (i, line) in lines.enumerate() {
             if i > 0 {
                 buf.extend_from_slice(b"\x1b[0m\r\n");
             }
@@ -522,7 +724,7 @@ fn build_mirror_vt_bytes(state: &PanelMirrorState, rows: u16, cols: u16, mode: M
         }
         (0..rows).for_each(|_| buf.extend_from_slice(b"\x1b[0m\r\n"));
     }
-    write_mirror_screen_vt_bytes(&mut buf, state.screen(), rows, cols);
+    write_mirror_screen_vt_bytes(&mut buf, screen, rows, cols);
     (buf, count as u64)
 }
 
@@ -764,6 +966,172 @@ mod tests {
         assert!(handle.apply_mirror_state(&st2));
         let _ = mirror.process_events();
         assert_eq!(mirror.history_meter_counts(), (0, 1_500));
+    }
+
+    #[test]
+    fn apply_mirror_update_matches_apply_mirror_state_and_returns_needs_full_on_fallbacks() {
+        use super::append_tests::{assert_matches_full_rebuild, make_batch, make_screen};
+        use horizon_sync_protocol::{RetentionPolicy, ScrollbackPageResponse};
+
+        let ret = RetentionPolicy::new(600, 1024 * 1024);
+        let mut state = PanelMirrorState::with_retention("home-a", "p-1", ret);
+        let (term, handle) = Terminal::spawn_synced_mirror(4, 30, 600);
+
+        // Seed initial state via full apply.
+        let _ = state.apply_line_log_batch(&make_batch(1, 0, 0, (0..20).map(|i| format!("seed-{i:02}")).collect()));
+        let _ = state.apply_screen_snapshot(&make_screen(1, 1, 0, 20, 4, 30, (0, 0, true), 0, vec!["scr-1".into()]));
+        assert!(handle.apply_mirror_state(&state));
+        let mut replayed = handle.replayed_scrollback_lines();
+        assert_eq!(replayed, 20);
+
+        // Normal incremental append via apply_mirror_update.
+        let before = MirrorStateStamp::from_state(&state);
+        let _ = state.apply_line_log_batch(&make_batch(1, 0, 20, vec!["app-20".into(), "app-21".into()]));
+        let after = MirrorStateStamp::from_state(&state);
+        let upd = MirrorUpdate::from_transition(before, after, &state, true);
+        assert_eq!(handle.apply_mirror_update(&upd), MirrorUpdateOutcome::Applied);
+        replayed += 2;
+        assert_eq!(handle.replayed_scrollback_lines(), replayed);
+        assert_matches_full_rebuild(&term, &handle, &state, 600, "incremental append update");
+
+        // Duplicate no-op update returns Unchanged without bumping revision.
+        let rev_before = term.mirror_revision();
+        let noop_upd = MirrorUpdate::from_transition(after, after, &state, true);
+        assert_eq!(handle.apply_mirror_update(&noop_upd), MirrorUpdateOutcome::Unchanged);
+        assert_eq!(term.mirror_revision(), rev_before);
+
+        // Screen-only update applies with zero replayed scrollback lines.
+        let before = MirrorStateStamp::from_state(&state);
+        let _ = state.apply_screen_snapshot(&make_screen(1, 2, 0, 22, 4, 30, (0, 5, true), 0, vec!["scr-2".into()]));
+        let after = MirrorStateStamp::from_state(&state);
+        let scr_upd = MirrorUpdate::from_transition(before, after, &state, true);
+        assert_eq!(handle.apply_mirror_update(&scr_upd), MirrorUpdateOutcome::Applied);
+        assert_eq!(handle.replayed_scrollback_lines(), replayed);
+        assert_matches_full_rebuild(&term, &handle, &state, 600, "screen-only update");
+
+        // Omitting screen when has_handles = false must conservatively return NeedsFull if passed to a handle.
+        let before = MirrorStateStamp::from_state(&state);
+        let _ = state.apply_line_log_batch(&make_batch(1, 0, 22, vec!["app-22".into()]));
+        let after = MirrorStateStamp::from_state(&state);
+        let no_screen_upd = MirrorUpdate::from_transition(before, after, &state, false);
+        assert!(no_screen_upd.screen.is_none());
+        assert_eq!(
+            handle.apply_mirror_update(&no_screen_upd),
+            MirrorUpdateOutcome::NeedsFull
+        );
+        let with_screen_upd = MirrorUpdate::from_transition(before, after, &state, true);
+        assert_eq!(
+            handle.apply_mirror_update(&with_screen_upd),
+            MirrorUpdateOutcome::Applied
+        );
+        replayed += 1;
+        assert_eq!(handle.replayed_scrollback_lines(), replayed);
+
+        // Stamp mismatch (attach race / lagging second handle) returns NeedsFull, heals, then appends cleanly.
+        let (late_term, late_handle) = Terminal::spawn_synced_mirror(4, 30, 600);
+        assert_eq!(
+            late_handle.apply_mirror_update(&with_screen_upd),
+            MirrorUpdateOutcome::NeedsFull
+        );
+        assert!(late_handle.apply_mirror_state(&state));
+        assert_matches_full_rebuild(&late_term, &late_handle, &state, 600, "late handle healed");
+        let before = MirrorStateStamp::from_state(&state);
+        let _ = state.apply_line_log_batch(&make_batch(1, 0, 23, vec!["app-23".into()]));
+        let after = MirrorStateStamp::from_state(&state);
+        let next_upd = MirrorUpdate::from_transition(before, after, &state, true);
+        assert_eq!(handle.apply_mirror_update(&next_upd), MirrorUpdateOutcome::Applied);
+        assert_eq!(late_handle.apply_mirror_update(&next_upd), MirrorUpdateOutcome::Applied);
+        assert_matches_full_rebuild(&late_term, &late_handle, &state, 600, "late handle appended");
+
+        // Pushing front_debt past 512 (two floor moves of 300 and 250) returns NeedsFull.
+        let _ = state.apply_line_log_batch(&make_batch(
+            1,
+            0,
+            24,
+            (24..600).map(|i| format!("fill-{i:04}")).collect(),
+        ));
+        assert!(handle.apply_mirror_state(&state));
+        let before = MirrorStateStamp::from_state(&state);
+        let _ = state.apply_screen_snapshot(&make_screen(
+            1,
+            3,
+            300,
+            600,
+            4,
+            30,
+            (0, 0, true),
+            0,
+            vec!["d300".into()],
+        ));
+        let after = MirrorStateStamp::from_state(&state);
+        let d1_upd = MirrorUpdate::from_transition(before, after, &state, true);
+        assert_eq!(handle.apply_mirror_update(&d1_upd), MirrorUpdateOutcome::Applied);
+        assert_eq!(handle.front_debt(), 300);
+
+        let before = MirrorStateStamp::from_state(&state);
+        let _ = state.apply_screen_snapshot(&make_screen(
+            1,
+            4,
+            550,
+            600,
+            4,
+            30,
+            (0, 0, true),
+            0,
+            vec!["d550".into()],
+        ));
+        let after = MirrorStateStamp::from_state(&state);
+        let d2_upd = MirrorUpdate::from_transition(before, after, &state, true);
+        assert!(
+            d2_upd.incremental_eligible,
+            "single step d=250 <= 512 is eligible at state level"
+        );
+        assert_eq!(
+            handle.apply_mirror_update(&d2_upd),
+            MirrorUpdateOutcome::NeedsFull,
+            "handle front_debt 300 + 250 = 550 > 512 must return NeedsFull"
+        );
+        assert!(handle.apply_mirror_state(&state));
+        assert_eq!(handle.front_debt(), 0);
+        assert_matches_full_rebuild(&term, &handle, &state, 600, "after front_debt fallback");
+
+        // Resize, page prepend, and epoch reset each produce NeedsFull.
+        let before = MirrorStateStamp::from_state(&state);
+        let _ = state.apply_screen_snapshot(&make_screen(1, 5, 550, 600, 6, 40, (0, 0, true), 0, vec!["rsz".into()]));
+        let after = MirrorStateStamp::from_state(&state);
+        assert_eq!(
+            handle.apply_mirror_update(&MirrorUpdate::from_transition(before, after, &state, true)),
+            MirrorUpdateOutcome::NeedsFull
+        );
+        assert!(handle.apply_mirror_state(&state));
+
+        let before = MirrorStateStamp::from_state(&state);
+        assert!(state.prepend_scrollback_page(&ScrollbackPageResponse {
+            node_id: "home-a".into(),
+            panel_id: "p-1".into(),
+            epoch: 1,
+            base_line_no: 548,
+            start_line_no: 548,
+            lines: vec!["pre-548".into(), "pre-549".into()],
+            has_more_older: false,
+            request_id: 1,
+        }));
+        let after = MirrorStateStamp::from_state(&state);
+        assert_eq!(
+            handle.apply_mirror_update(&MirrorUpdate::from_transition(before, after, &state, true)),
+            MirrorUpdateOutcome::NeedsFull
+        );
+        assert!(handle.apply_mirror_state(&state));
+
+        let before = MirrorStateStamp::from_state(&state);
+        let _ = state.apply_screen_snapshot(&make_screen(2, 1, 0, 0, 6, 40, (0, 0, true), 0, vec!["ep2".into()]));
+        let after = MirrorStateStamp::from_state(&state);
+        assert_eq!(
+            handle.apply_mirror_update(&MirrorUpdate::from_transition(before, after, &state, true)),
+            MirrorUpdateOutcome::NeedsFull
+        );
+        assert!(handle.apply_mirror_state(&state));
+        assert_matches_full_rebuild(&term, &handle, &state, 600, "after epoch reset");
     }
 }
 
