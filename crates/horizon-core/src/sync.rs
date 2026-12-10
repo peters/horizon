@@ -44,6 +44,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+pub(crate) use self::agent_model_switch::prefix_chars;
 pub use self::agent_model_switch::{
     AgentQuestion, AgentSettingsFile, Confirmation, ModelSwitchPlan, Rejection, SavedSettings, ScreenTally,
     SwitchRefusal, SwitchStep, plan_claude_effort_switch, plan_model_switch,

@@ -5,6 +5,7 @@ mod composer_replay;
 mod composer_replay_tabs;
 mod composer_table;
 mod model_picker;
+mod model_picker_unicode;
 mod stop_recovery;
 mod transitions;
 mod worker;
