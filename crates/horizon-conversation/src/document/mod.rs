@@ -23,11 +23,13 @@ use std::collections::HashSet;
 use crate::embeds;
 use crate::markdown::parse::truncate_utf8;
 use crate::model::{
-    AgentKind, Block, BlockBody, BlockId, ConversationDocument, ConversationDocumentBuilder, DocumentLimits, Embed,
-    Node, PermissionPrompt, StatusLine, ToolCall,
+    AgentKind, AssetRef, Block, BlockBody, BlockId, ConversationDocument, ConversationDocumentBuilder, DocumentLimits,
+    Embed, Node, PermissionPrompt, StatusLine, ToolCall,
 };
 use crate::reader::layout::CODE_MARK;
 use crate::reader::{RawBlockContent, RawDocument, ReaderStability, TerminalLines, read, read_with_stability};
+
+pub(crate) type SentFilesByBlock = Vec<(BlockId, Vec<AssetRef>)>;
 
 /// Read `input` for `kind`, format structured Markdown, and build a validated
 /// [`ConversationDocument`].
@@ -39,7 +41,7 @@ use crate::reader::{RawBlockContent, RawDocument, ReaderStability, TerminalLines
 #[must_use]
 pub fn build(kind: AgentKind, input: &TerminalLines, previous: Option<&ConversationDocument>) -> ConversationDocument {
     let raw = read(kind, input);
-    build_from_raw_with_kind(kind, &raw, previous)
+    build_from_raw_with_kind(kind, &raw, previous).0
 }
 
 #[must_use]
@@ -48,8 +50,19 @@ pub(crate) fn build_with_stability(
     input: &TerminalLines,
     previous: Option<&ConversationDocument>,
 ) -> (ConversationDocument, ReaderStability) {
+    let (doc, stability, _) = build_with_stability_and_sent_files(kind, input, previous);
+    (doc, stability)
+}
+
+#[must_use]
+pub(crate) fn build_with_stability_and_sent_files(
+    kind: AgentKind,
+    input: &TerminalLines,
+    previous: Option<&ConversationDocument>,
+) -> (ConversationDocument, ReaderStability, SentFilesByBlock) {
     let (raw, stability) = read_with_stability(kind, input);
-    (build_from_raw_with_kind(kind, &raw, previous), stability)
+    let (doc, sent_files_by_block) = build_from_raw_with_kind(kind, &raw, previous);
+    (doc, stability, sent_files_by_block)
 }
 
 /// Convert a reader [`RawDocument`] into a validated [`ConversationDocument`].
@@ -58,23 +71,36 @@ pub(crate) fn build_with_stability(
 /// never fails and this function never panics.
 #[must_use]
 pub fn build_from_raw(raw: &RawDocument, previous: Option<&ConversationDocument>) -> ConversationDocument {
-    build_from_raw_with_kind(AgentKind::Claude, raw, previous)
+    build_from_raw_with_kind(AgentKind::Claude, raw, previous).0
+}
+
+#[must_use]
+pub(crate) fn collect_agent_sent_files(raw: &RawDocument) -> Vec<AssetRef> {
+    if !raw.has_conversation_form {
+        return Vec::new();
+    }
+    convert_blocks_with_sent_files(AgentKind::Claude, raw).agent_sent_files
 }
 
 fn build_from_raw_with_kind(
     kind: AgentKind,
     raw: &RawDocument,
     previous: Option<&ConversationDocument>,
-) -> ConversationDocument {
+) -> (ConversationDocument, SentFilesByBlock) {
     if !raw.has_conversation_form {
         let revision = next_revision(previous, false, &[], None, &[], None);
-        return ConversationDocumentBuilder::new(revision)
-            .has_conversation_form(false)
-            .build();
+        return (
+            ConversationDocumentBuilder::new(revision)
+                .has_conversation_form(false)
+                .build(),
+            Vec::new(),
+        );
     }
 
-    let blocks = convert_blocks(kind, raw);
-    let agent_sent_files = embeds::collect_agent_sent_files(raw);
+    let converted = convert_blocks_with_sent_files(kind, raw);
+    let blocks = converted.blocks;
+    let agent_sent_files = converted.agent_sent_files;
+    let sent_files_by_block = converted.sent_files_by_block;
     let status = raw.status.as_ref().and_then(|st| {
         let trimmed = st.text.trim();
         if trimmed.is_empty() {
@@ -103,9 +129,12 @@ fn build_from_raw_with_kind(
             builder = updated;
         } else {
             debug_assert!(false, "clamped status line must satisfy DocumentLimits");
-            return ConversationDocumentBuilder::new(revision)
-                .has_conversation_form(true)
-                .build();
+            return (
+                ConversationDocumentBuilder::new(revision)
+                    .has_conversation_form(true)
+                    .build(),
+                Vec::new(),
+            );
         }
     }
     if let Some(prompt) = permission_prompt {
@@ -113,9 +142,12 @@ fn build_from_raw_with_kind(
             builder = updated;
         } else {
             debug_assert!(false, "clamped permission prompt must satisfy DocumentLimits");
-            return ConversationDocumentBuilder::new(revision)
-                .has_conversation_form(true)
-                .build();
+            return (
+                ConversationDocumentBuilder::new(revision)
+                    .has_conversation_form(true)
+                    .build(),
+                Vec::new(),
+            );
         }
     }
 
@@ -127,7 +159,7 @@ fn build_from_raw_with_kind(
         );
     }
 
-    builder.build()
+    (builder.build(), sent_files_by_block)
 }
 
 fn next_revision(
@@ -155,49 +187,84 @@ fn next_revision(
     }
 }
 
-fn push_unique_block(
-    blocks: &mut Vec<Block>,
-    seen_ids: &mut HashSet<BlockId>,
-    max_seen_id: &mut u64,
-    raw_id: u64,
-    body: BlockBody,
-) {
-    if blocks.len() >= DocumentLimits::MAX_BLOCKS {
-        return;
-    }
-    let mut id = BlockId::new(raw_id);
-    if seen_ids.contains(&id) {
-        let Some(next) = max_seen_id.checked_add(1) else {
-            return;
-        };
-        id = BlockId::new(next);
-    }
-    seen_ids.insert(id);
-    *max_seen_id = (*max_seen_id).max(id.line());
-    blocks.push(Block { id, body });
+struct ConvertedBlocks {
+    blocks: Vec<Block>,
+    agent_sent_files: Vec<AssetRef>,
+    sent_files_by_block: SentFilesByBlock,
 }
 
-fn convert_blocks(kind: AgentKind, raw: &RawDocument) -> Vec<Block> {
-    let mut blocks: Vec<Block> = Vec::with_capacity(raw.blocks.len().min(DocumentLimits::MAX_BLOCKS));
-    let mut seen_ids: HashSet<BlockId> = HashSet::with_capacity(raw.blocks.len().min(DocumentLimits::MAX_BLOCKS));
-    let mut max_seen_id: u64 = 0;
-    let mut remaining_doc_embeds: usize = DocumentLimits::MAX_EMBEDS_PER_DOCUMENT;
+struct BlockCollector {
+    blocks: Vec<Block>,
+    seen_ids: HashSet<BlockId>,
+    max_seen_id: u64,
+    remaining_doc_embeds: usize,
+    agent_sent_files: Vec<AssetRef>,
+    seen_sent_files: HashSet<String>,
+    sent_files_by_block: SentFilesByBlock,
+}
 
+impl BlockCollector {
+    fn with_capacity(cap: usize) -> Self {
+        let bounded = cap.min(DocumentLimits::MAX_BLOCKS);
+        Self {
+            blocks: Vec::with_capacity(bounded),
+            seen_ids: HashSet::with_capacity(bounded),
+            max_seen_id: 0,
+            remaining_doc_embeds: DocumentLimits::MAX_EMBEDS_PER_DOCUMENT,
+            agent_sent_files: Vec::new(),
+            seen_sent_files: HashSet::new(),
+            sent_files_by_block: Vec::new(),
+        }
+    }
+
+    fn push_block(&mut self, raw_id: u64, body: BlockBody) -> Option<BlockId> {
+        if self.blocks.len() >= DocumentLimits::MAX_BLOCKS {
+            return None;
+        }
+        let mut id = BlockId::new(raw_id);
+        if self.seen_ids.contains(&id) {
+            let next = self.max_seen_id.checked_add(1)?;
+            id = BlockId::new(next);
+        }
+        self.seen_ids.insert(id);
+        self.max_seen_id = self.max_seen_id.max(id.line());
+        self.blocks.push(Block { id, body });
+        Some(id)
+    }
+
+    fn record_sent_files(&mut self, block_id: BlockId, files: Vec<AssetRef>) {
+        if files.is_empty() {
+            return;
+        }
+        for asset in &files {
+            if self.seen_sent_files.insert(asset.as_str().to_owned()) {
+                self.agent_sent_files.push(asset.clone());
+            }
+        }
+        self.sent_files_by_block.push((block_id, files));
+    }
+
+    fn finish(self) -> ConvertedBlocks {
+        ConvertedBlocks {
+            blocks: self.blocks,
+            agent_sent_files: self.agent_sent_files,
+            sent_files_by_block: self.sent_files_by_block,
+        }
+    }
+}
+
+fn convert_blocks_with_sent_files(kind: AgentKind, raw: &RawDocument) -> ConvertedBlocks {
+    let mut out = BlockCollector::with_capacity(raw.blocks.len());
     let mut idx = 0usize;
-    while idx < raw.blocks.len() && blocks.len() < DocumentLimits::MAX_BLOCKS {
+
+    while idx < raw.blocks.len() && out.blocks.len() < DocumentLimits::MAX_BLOCKS {
         let raw_block = &raw.blocks[idx];
         match &raw_block.content {
             RawBlockContent::Person { paragraphs } => {
-                let mut nodes = prose::person_nodes(kind, paragraphs, remaining_doc_embeds);
-                trim_embeds_to_budget(&mut nodes, &mut remaining_doc_embeds);
+                let mut nodes = prose::person_nodes(kind, paragraphs, out.remaining_doc_embeds);
+                trim_embeds_to_budget(&mut nodes, &mut out.remaining_doc_embeds);
                 if !nodes.is_empty() {
-                    push_unique_block(
-                        &mut blocks,
-                        &mut seen_ids,
-                        &mut max_seen_id,
-                        raw_block.id,
-                        BlockBody::Person(nodes),
-                    );
+                    let _ = out.push_block(raw_block.id, BlockBody::Person(nodes));
                 }
                 idx += 1;
             }
@@ -205,16 +272,11 @@ fn convert_blocks(kind: AgentKind, raw: &RawDocument) -> Vec<Block> {
                 paragraphs,
                 is_monospace,
             } => {
-                let mut nodes = prose::agent_nodes(paragraphs, *is_monospace);
-                trim_embeds_to_budget(&mut nodes, &mut remaining_doc_embeds);
-                if !nodes.is_empty() {
-                    push_unique_block(
-                        &mut blocks,
-                        &mut seen_ids,
-                        &mut max_seen_id,
-                        raw_block.id,
-                        BlockBody::Agent(nodes),
-                    );
+                let agent = prose::agent_nodes(paragraphs, *is_monospace, &mut out.remaining_doc_embeds);
+                if !agent.nodes.is_empty()
+                    && let Some(block_id) = out.push_block(raw_block.id, BlockBody::Agent(agent.nodes))
+                {
+                    out.record_sent_files(block_id, agent.sent_files);
                 }
                 idx += 1;
             }
@@ -222,54 +284,30 @@ fn convert_blocks(kind: AgentKind, raw: &RawDocument) -> Vec<Block> {
                 let first_id = raw_block.id;
                 let (calls, last_tool_id) = collect_tool_run(&raw.blocks, &mut idx);
                 if !calls.is_empty() {
-                    let tool_embeds = collect_tool_run_embeds(&calls, &mut remaining_doc_embeds);
-                    push_unique_block(
-                        &mut blocks,
-                        &mut seen_ids,
-                        &mut max_seen_id,
-                        first_id,
-                        BlockBody::ToolRun(calls),
-                    );
+                    let tool_embeds = collect_tool_run_embeds(&calls, &mut out.remaining_doc_embeds);
+                    let _ = out.push_block(first_id, BlockBody::ToolRun(calls));
                     if !tool_embeds.is_empty() {
                         let embed_nodes = tool_embeds.into_iter().map(Node::Embed).collect();
-                        push_unique_block(
-                            &mut blocks,
-                            &mut seen_ids,
-                            &mut max_seen_id,
-                            last_tool_id,
-                            BlockBody::Agent(embed_nodes),
-                        );
+                        let _ = out.push_block(last_tool_id, BlockBody::Agent(embed_nodes));
                     }
                 }
             }
             RawBlockContent::Question(state) => {
                 let q = question::convert_question(state);
-                push_unique_block(
-                    &mut blocks,
-                    &mut seen_ids,
-                    &mut max_seen_id,
-                    raw_block.id,
-                    BlockBody::Question(q),
-                );
+                let _ = out.push_block(raw_block.id, BlockBody::Question(q));
                 idx += 1;
             }
             RawBlockContent::Divider(label) => {
                 let bounded = truncate_utf8(label.trim(), DocumentLimits::MAX_STATUS_BYTES).to_owned();
                 if !bounded.is_empty() {
-                    push_unique_block(
-                        &mut blocks,
-                        &mut seen_ids,
-                        &mut max_seen_id,
-                        raw_block.id,
-                        BlockBody::Divider(bounded),
-                    );
+                    let _ = out.push_block(raw_block.id, BlockBody::Divider(bounded));
                 }
                 idx += 1;
             }
         }
     }
 
-    blocks
+    out.finish()
 }
 
 fn collect_tool_run(raw_blocks: &[crate::reader::RawBlock], idx: &mut usize) -> (Vec<ToolCall>, u64) {
@@ -354,7 +392,7 @@ fn trim_embeds_to_budget(nodes: &mut Vec<Node>, remaining_doc_embeds: &mut usize
     trim_embeds_recursive(nodes, &mut block_remaining, remaining_doc_embeds);
 }
 
-fn trim_embeds_recursive(nodes: &mut Vec<Node>, block_remaining: &mut usize, doc_remaining: &mut usize) {
+pub(super) fn trim_embeds_recursive(nodes: &mut Vec<Node>, block_remaining: &mut usize, doc_remaining: &mut usize) {
     nodes.retain_mut(|node| match node {
         Node::Embed(_) => {
             if *block_remaining > 0 && *doc_remaining > 0 {
