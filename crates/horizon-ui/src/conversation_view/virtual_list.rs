@@ -322,9 +322,14 @@ impl VirtualListState {
         let sanitized = measured_height.max(1.0);
         let old_height = slot.height;
         let delta = sanitized - old_height;
+        let was_measured = slot.measured;
         slot.measured = true;
 
-        if delta.abs() <= 0.5 {
+        // Replace heuristic estimates with exact first-pass measurements so
+        // sub-0.5 pt per-block errors cannot accumulate across visible rows
+        // into a permanent scroll-target mismatch.
+        let deadband = if was_measured { 0.5 } else { 0.0 };
+        if delta.abs() <= deadband {
             return 0.0;
         }
 

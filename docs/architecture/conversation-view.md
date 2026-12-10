@@ -285,18 +285,23 @@ the status line.
 
 The conversation view has a text field below the conversation.
 
-- `Enter` sends. `Shift+Enter` adds a line. One pure function
-  (`conversation_composer::focus_height::composer_field_layout`) sets the field
-  height from `(focused, draft_lines, panel_height)` with no animation loop.
-  The field is 1 line (`21` pt) when unfocused and empty. When the field has
+- `Enter` sends. `Shift+Enter` adds a line. One pure focus rule
+  (`conversation_composer::focus_height::composer_focus_for_layout`) and one
+  pure height rule (`composer_field_layout`) are evaluated once per frame via
+  `ComposerWidgetState::plan_frame_layout` and passed to both the panel body
+  height reservation and the composer widget, with no animation loop.
+  The field is 1 line (`21` pt) when unfocused and empty (including unfocused
+  or non-interactive panels with a pending focus request). When the field has
   focus or holds a draft, it starts at 3 lines (`63` pt) and grows line by line
   up to `min(8 lines, 30 % of panel body height)` (floored at 1 line on very
   short panels), then scrolls inside. Focus loss with a draft keeps the grown
   height until the field is empty and unfocused. The composer caches the wrapped
-  line count so pointer-only frames do no text shaping and request no repaints.
-  When the field grows, the transcript keeps its scroll anchor (bottom-anchored
-  in follow mode, pinned offset when scrolled up). A press-to-release focus lock
-  keeps **Stop** and **Send** fixed under the pointer across a click.
+  line count so pointer-only frames do no text shaping and request no repaints,
+  and one-frame dynamic card or in-frame edit settle repaints are bounded to at
+  most one extra repaint. When the field grows, the transcript keeps its scroll
+  anchor (bottom-anchored in follow mode, pinned offset when scrolled up). A
+  press-to-release focus lock keeps **Stop** and **Send** fixed under the
+  pointer across a click.
 - The crate decides what a send writes to the terminal: one line and a
   carriage return, or a bracketed paste for more than one line, with the paths
   of attached files before the text. Each surface calls the same function.

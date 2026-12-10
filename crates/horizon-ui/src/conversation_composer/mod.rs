@@ -40,7 +40,7 @@ mod slash_popup;
 #[cfg(test)]
 mod tests;
 
-use egui::{CornerRadius, Event, Id, ImeEvent, Margin, Rect, Ui};
+use egui::{Event, Id, ImeEvent, Margin, Rect, Ui};
 use horizon_conversation::{
     AgentKind, AgentState, ComposerAction, ComposerDraft, ComposerError, ComposerLimits, ImageAttachmentData,
     PermissionPrompt, PermissionPromptForm, PermissionPromptKind, PromptHistory, Question, QuestionCardForm,
@@ -50,8 +50,11 @@ use horizon_core::{PanelAgentState, plan_composer_messages};
 
 use self::drops::validate_dropped_files;
 pub use self::drops::{ComposerDropRefusal, DroppedFileOffer};
+#[cfg(test)]
+pub(crate) use self::focus_height::composer_field_layout;
+pub use self::focus_height::{ComposerFrameLayout, ComposerLayoutInput, composer_text_edit_id};
 use self::focus_height::{
-    ComposerHeightState, MAX_FIELD_HEIGHT, primary_press_in_rect, settle_composer_height_after_frame,
+    ComposerHeightState, MAX_FIELD_HEIGHT, settle_composer_height_after_frame,
     short_panel_composer_height as focus_short_panel_height, show_multiline_field,
 };
 #[cfg(test)]
@@ -64,8 +67,8 @@ use crate::theme;
 use self::input::{COMPOSER_EVENT_FILTER, pointer_in_rect, take_pasted_images};
 use self::key_dispatch::handle_keyboard_events;
 use self::paint::{
-    ActionRowProps, COMPOSER_MARGIN, COMPOSER_RADIUS, SECTION_GAP, StoppedDraftBannerAction, composer_border_stroke,
-    composer_fill_color, show_action_row, show_attachment_tiles, show_question_card, show_stopped_draft_banner,
+    ActionRowProps, COMPOSER_MARGIN, SECTION_GAP, StoppedDraftBannerAction, composer_container_frame, show_action_row,
+    show_attachment_tiles, show_question_card, show_stopped_draft_banner,
 };
 use self::prompt_card::show_permission_card;
 use self::slash_popup::{SlashPopupState, handle_slash_popup_keys, show_floating_slash_popup};
@@ -372,17 +375,6 @@ impl ComposerWidgetState {
         }
     }
 
-    /// Predict the height delta of the text field for the current frame so the
-    /// parent panel layout can keep the transcript anchored on the same frame
-    /// without a one-frame jump.
-    #[must_use]
-    pub fn predicted_field_height_delta(&self, ui: &Ui, enabled: bool, panel_height: f32) -> f32 {
-        let focused = enabled && (self.has_focus(ui.ctx()) || self.wants_initial_focus);
-        let pressed_in_action_row = primary_press_in_rect(ui, self.last_action_row_rect);
-        self.height
-            .predict_height_delta(focused, pressed_in_action_row, &self.draft.text, panel_height)
-    }
-
     #[cfg(test)]
     #[must_use]
     pub(crate) const fn line_measure_count(&self) -> usize {
@@ -432,6 +424,11 @@ pub struct ComposerProps<'a> {
     /// text field to [`MAX_PANEL_HEIGHT_SHARE`] of the panel. When `None`,
     /// defaults to the available height of the current `Ui`.
     pub panel_height: Option<f32>,
+    /// Pre-planned single-source frame layout computed before the parent panel
+    /// reserves space for the composer. When `Some`, [`show`] reuses this exact
+    /// layout so reservation and field rendering cannot disagree; when `None`,
+    /// [`show`] computes it once via [`ComposerWidgetState::plan_frame_layout`].
+    pub frame_layout: Option<ComposerFrameLayout>,
 }
 
 impl<'a> ComposerProps<'a> {
@@ -455,6 +452,7 @@ impl<'a> ComposerProps<'a> {
             send_click_blocked: false,
             enter_submit_blocked: false,
             panel_height: None,
+            frame_layout: None,
         }
     }
 }
@@ -501,8 +499,23 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     let mut output = ComposerOutput::default();
     let enabled = props.live_agent;
     state.accepts_input = enabled;
-    let text_edit_id = ui.make_persistent_id((props.id_salt, "conversation_composer_input"));
+    let text_edit_id = composer_text_edit_id(props.id_salt);
     state.last_text_edit_id = Some(text_edit_id);
+
+    let panel_height = props.panel_height.unwrap_or_else(|| ui.available_height());
+    let frame_layout = props.frame_layout.unwrap_or_else(|| {
+        state.plan_frame_layout(
+            ui,
+            ComposerLayoutInput {
+                id_salt: props.id_salt,
+                active: props.active,
+                enabled,
+                panel_height,
+                composer_width: ui.available_width(),
+                file_drop_hovered: props.file_drop_hovered,
+            },
+        )
+    });
 
     if enabled && props.active && state.wants_initial_focus {
         ui.memory_mut(|mem| mem.request_focus(text_edit_id));
@@ -538,7 +551,6 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     let messages = plan_composer_messages(panel_state, has_non_whitespace_draft, state.submit_error.is_some());
     let placeholder = resolve_placeholder(props, messages.placeholder);
     let option_keys_disabled = panel_state.has_option_keys() && has_non_whitespace_draft;
-    let panel_height = props.panel_height.unwrap_or_else(|| ui.available_height());
     let vertical_resp = ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = SECTION_GAP;
         show_active_card(
@@ -558,30 +570,22 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
             placeholder,
             enabled,
             was_focused,
-            panel_height,
+            &frame_layout,
             &mut output,
         );
     });
     let composer_rect = vertical_resp.response.rect;
-    if !question_open && props.permission_prompt.is_none() && !state.slash.commands().is_empty() {
-        let mut selected_index = state.slash.selected_index;
-        let chosen = show_floating_slash_popup(
-            ui,
-            text_edit_id,
-            composer_rect,
-            state.slash.commands(),
-            &mut selected_index,
-            enabled,
-        );
-        state.slash.selected_index = selected_index;
-        if let Some(cmd) = chosen {
-            state
-                .slash
-                .accept_command(ui.ctx(), text_edit_id, &mut state.draft, cmd);
-            clear_error_if_valid(state);
-            ui.memory_mut(|mem| mem.request_focus(text_edit_id));
-        }
-    }
+    let slash_accepted = show_slash_popup_if_open(
+        ui,
+        state,
+        text_edit_id,
+        composer_rect,
+        !question_open && props.permission_prompt.is_none(),
+        enabled,
+    );
+    let input_mutated =
+        output.user_edited_text || output.focus_released || slash_accepted || !output.actions.is_empty();
+    settle_composer_height_after_frame(ui, state, text_edit_id, &frame_layout, input_mutated);
     state.last_drop_rect = Some(composer_rect);
     output.drop_rect = Some(composer_rect);
 
@@ -599,6 +603,38 @@ pub fn show(ui: &mut Ui, state: &mut ComposerWidgetState, props: &ComposerProps<
     }
     output.submit_error.clone_from(&state.submit_error);
     output
+}
+
+fn show_slash_popup_if_open(
+    ui: &mut Ui,
+    state: &mut ComposerWidgetState,
+    text_edit_id: Id,
+    composer_rect: Rect,
+    popup_permitted: bool,
+    enabled: bool,
+) -> bool {
+    if !popup_permitted || state.slash.commands().is_empty() {
+        return false;
+    }
+    let mut selected_index = state.slash.selected_index;
+    let chosen = show_floating_slash_popup(
+        ui,
+        text_edit_id,
+        composer_rect,
+        state.slash.commands(),
+        &mut selected_index,
+        enabled,
+    );
+    state.slash.selected_index = selected_index;
+    let Some(cmd) = chosen else {
+        return false;
+    };
+    state
+        .slash
+        .accept_command(ui.ctx(), text_edit_id, &mut state.draft, cmd);
+    clear_error_if_valid(state);
+    ui.memory_mut(|mem| mem.request_focus(text_edit_id));
+    true
 }
 
 fn show_active_card(
@@ -639,7 +675,7 @@ fn lock_composer_focus(ui: &Ui, text_edit_id: Id) {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "composer frame painter takes widget state, props, focus snapshot, panel height, and output"
+    reason = "composer frame painter takes widget state, props, focus snapshot, single-source frame layout, and output"
 )]
 fn show_composer_frame(
     ui: &mut Ui,
@@ -649,25 +685,23 @@ fn show_composer_frame(
     placeholder: &str,
     enabled: bool,
     was_focused: bool,
-    panel_height: f32,
+    frame_layout: &ComposerFrameLayout,
     output: &mut ComposerOutput,
 ) {
     let focused_now = ui.memory(|mem| mem.has_focus(text_edit_id));
-    let primary_pressed_in_action_row = primary_press_in_rect(ui, state.last_action_row_rect);
-    let height_focused = state
-        .height
-        .resolve_focus_for_frame(enabled && focused_now, primary_pressed_in_action_row);
-    let frame = egui::Frame::new()
-        .fill(composer_fill_color(enabled, props.file_drop_hovered))
-        .stroke(composer_border_stroke(focused_now, enabled, props.file_drop_hovered))
-        .corner_radius(CornerRadius::same(COMPOSER_RADIUS))
-        .inner_margin(COMPOSER_MARGIN);
+    let frame = composer_container_frame(focused_now, enabled, props.file_drop_hovered);
 
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = SECTION_GAP;
 
-        show_attachment_tiles(ui, &state.draft.attachments, enabled, &mut output.actions);
+        show_attachment_tiles(
+            ui,
+            &state.draft.attachments,
+            frame_layout.attachment_tray.columns,
+            enabled,
+            &mut output.actions,
+        );
 
         if state.recovery_stash.is_some() {
             match show_stopped_draft_banner(ui, enabled, state.recovery_stash.is_swapped_draft()) {
@@ -677,15 +711,7 @@ fn show_composer_frame(
             }
         }
 
-        let field_result = show_multiline_field(
-            ui,
-            state,
-            text_edit_id,
-            placeholder,
-            enabled,
-            height_focused,
-            panel_height,
-        );
+        let field_result = show_multiline_field(ui, state, text_edit_id, placeholder, enabled, frame_layout);
         output.field_height = field_result.field_height;
         output.is_scrolling = field_result.is_scrolling;
         output.user_edited_text |= field_result.changed;
@@ -749,16 +775,6 @@ fn show_composer_frame(
             ui.memory_mut(|mem| mem.request_focus(text_edit_id));
             lock_composer_focus(ui, text_edit_id);
         }
-
-        settle_composer_height_after_frame(
-            ui,
-            state,
-            text_edit_id,
-            enabled,
-            field_result.field_height,
-            field_result.wrap_width,
-            panel_height,
-        );
     });
 }
 

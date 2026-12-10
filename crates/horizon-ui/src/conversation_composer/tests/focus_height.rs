@@ -5,16 +5,19 @@
 
 use std::time::Duration;
 
-use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+use egui::{Event, ImeEvent, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
 use horizon_conversation::{
     AgentKind, AgentState, AssetRef, Block, BlockBody, BlockId, ComposerAction, ComposerAttachment,
-    ConversationDocument, Inline, InlineStyle, Node,
+    ConversationDocument, Inline, InlineStyle, Node, PermissionPrompt, PermissionPromptKind, PermissionPromptOption,
+    Question, QuestionOption,
 };
 
 use super::super::focus_height::{
     FIELD_LINE_HEIGHT, FOCUSED_MIN_FIELD_HEIGHT, MAX_FIELD_HEIGHT, MAX_PANEL_HEIGHT_SHARE, REST_FIELD_HEIGHT,
 };
-use super::super::{ComposerOutput, ComposerProps, ComposerWidgetState, show};
+use super::super::{
+    ComposerFrameLayout, ComposerLayoutInput, ComposerOutput, ComposerProps, ComposerWidgetState, show,
+};
 use super::run_frame;
 use crate::conversation_view::{ConversationView, ConversationViewOptions};
 use crate::test_egui::{DiscardTextures as _, with_theme};
@@ -314,6 +317,107 @@ fn very_short_panel_clamps_focused_and_draft_height_safely() {
     }
 }
 
+struct SplitFrameResult {
+    full: egui::FullOutput,
+    body_rect: Rect,
+    conv_rect: Rect,
+    comp_rect: Rect,
+    planned: ComposerFrameLayout,
+    reserved_h: f32,
+    actual_reserved: f32,
+    output: ComposerOutput,
+    repaint_delay: Duration,
+}
+
+fn run_split_frame_with(
+    ctx: &egui::Context,
+    raw_input: RawInput,
+    doc: &ConversationDocument,
+    composer: &mut ComposerWidgetState,
+    view: &mut ConversationView,
+    props: &mut ComposerProps<'_>,
+) -> SplitFrameResult {
+    const TOP_GAP: f32 = 4.0;
+    const BOTTOM_MARGIN: f32 = 12.0;
+
+    let mut body_rect_out = Rect::NOTHING;
+    let mut conv_rect_out = Rect::NOTHING;
+    let mut comp_rect_out = Rect::NOTHING;
+    let mut planned_out = None;
+    let mut reserved_h_out = 0.0;
+    let mut actual_reserved_out = 0.0;
+    let mut output_out = ComposerOutput::default();
+    let full = ctx
+        .run_ui(raw_input, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let body = ui.available_rect_before_wrap();
+                body_rect_out = body;
+                props.panel_height = Some(body.height());
+                let planned = composer.plan_frame_layout(
+                    ui,
+                    ComposerLayoutInput {
+                        id_salt: props.id_salt,
+                        active: props.active,
+                        enabled: props.live_agent,
+                        panel_height: body.height(),
+                        composer_width: body.width(),
+                        file_drop_hovered: props.file_drop_hovered,
+                    },
+                );
+                let reserved_h = (planned.predicted_composer_height + TOP_GAP + BOTTOM_MARGIN).min(body.height());
+                let split_y = (body.max.y - reserved_h).max(body.min.y);
+                let conv_rect = Rect::from_min_max(body.min, egui::pos2(body.max.x, split_y));
+                let comp_inner = Rect::from_min_max(
+                    egui::pos2(body.min.x, split_y + TOP_GAP),
+                    egui::pos2(body.max.x, (body.max.y - BOTTOM_MARGIN).max(split_y + TOP_GAP)),
+                );
+                conv_rect_out = conv_rect;
+                let _ = ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(conv_rect)
+                        .layout(egui::Layout::top_down(egui::Align::Min)),
+                    |ui| view.show(ui, doc, ConversationViewOptions::default()),
+                );
+                props.frame_layout = Some(planned);
+                let out = ui
+                    .scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(comp_inner)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                        |ui| show(ui, composer, props),
+                    )
+                    .inner;
+                props.frame_layout = None;
+                let comp_rect = out.drop_rect.unwrap_or(comp_inner);
+                let actual_reserved = (comp_rect.height() + TOP_GAP + BOTTOM_MARGIN).min(body.height());
+                if composer.should_request_reservation_settle_repaint(reserved_h, actual_reserved) {
+                    ui.ctx().request_repaint();
+                }
+                planned_out = Some(planned);
+                reserved_h_out = reserved_h;
+                actual_reserved_out = actual_reserved;
+                comp_rect_out = comp_rect;
+                output_out = out;
+            });
+        })
+        .discard_textures();
+    let repaint_delay = full
+        .viewport_output
+        .get(&egui::ViewportId::ROOT)
+        .map_or(Duration::MAX, |vp| vp.repaint_delay);
+    SplitFrameResult {
+        full,
+        body_rect: body_rect_out,
+        conv_rect: conv_rect_out,
+        comp_rect: comp_rect_out,
+        planned: planned_out.expect("planned layout"),
+        reserved_h: reserved_h_out,
+        actual_reserved: actual_reserved_out,
+        output: output_out,
+        repaint_delay,
+    }
+}
+
 fn run_split_frame(
     ctx: &egui::Context,
     doc: &ConversationDocument,
@@ -323,39 +427,15 @@ fn run_split_frame(
 ) -> (egui::FullOutput, Rect, Rect) {
     let mut props = ComposerProps::new("anchor_test");
     props.active = active;
-    let mut conv_rect_out = Rect::NOTHING;
-    let mut comp_rect_out = Rect::NOTHING;
-    let full = ctx
-        .run_ui(input_with_size([744.0, 560.0], Vec::new()), |ui| {
-            egui::CentralPanel::default().show(ui, |ui| {
-                let body = ui.available_rect_before_wrap();
-                props.panel_height = Some(body.height());
-                let prev_h = composer.last_drop_rect().map_or(96.0, |r| {
-                    r.height() + composer.predicted_field_height_delta(ui, true, body.height()) + 16.0
-                });
-                let split_y = (body.max.y - prev_h).max(body.min.y + 80.0);
-                let conv_rect = Rect::from_min_max(body.min, egui::pos2(body.max.x, split_y));
-                let comp_rect = Rect::from_min_max(egui::pos2(body.min.x, split_y), body.max);
-                conv_rect_out = conv_rect;
-                let _ = ui.scope_builder(
-                    egui::UiBuilder::new()
-                        .max_rect(conv_rect)
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
-                    |ui| view.show(ui, doc, ConversationViewOptions::default()),
-                );
-                let out = ui
-                    .scope_builder(
-                        egui::UiBuilder::new()
-                            .max_rect(comp_rect)
-                            .layout(egui::Layout::top_down(egui::Align::Min)),
-                        |ui| show(ui, composer, &props),
-                    )
-                    .inner;
-                comp_rect_out = out.drop_rect.unwrap_or(comp_rect);
-            });
-        })
-        .discard_textures();
-    (full, conv_rect_out, comp_rect_out)
+    let res = run_split_frame_with(
+        ctx,
+        input_with_size([744.0, 560.0], Vec::new()),
+        doc,
+        composer,
+        view,
+        &mut props,
+    );
+    (res.full, res.conv_rect, res.comp_rect)
 }
 
 #[test]
@@ -632,4 +712,242 @@ fn pointer_move_over_composer_does_no_reshaping_and_requests_no_repaint() {
             run_frame_with_repaint(&ctx, input_at(clock, [720.0, 600.0], Vec::new()), &mut state, &props);
         assert_eq!(idle_delay, Duration::MAX, "idle composer must never repaint");
     }
+}
+
+struct SplitHarness {
+    ctx: egui::Context,
+    doc: ConversationDocument,
+    view: ConversationView,
+    composer: ComposerWidgetState,
+    clock: f64,
+}
+
+impl SplitHarness {
+    fn new(seed: u64, blocks: usize) -> Self {
+        Self {
+            ctx: egui::Context::default(),
+            doc: synthetic_doc(blocks),
+            view: ConversationView::new(seed),
+            // Fresh state keeps `wants_initial_focus == true`; never calls `release_focus`.
+            composer: ComposerWidgetState::new(),
+            clock: 0.0,
+        }
+    }
+
+    fn step(&mut self, size: [f32; 2], events: Vec<Event>, props: &mut ComposerProps<'_>) -> SplitFrameResult {
+        self.clock += 0.25;
+        run_split_frame_with(
+            &self.ctx,
+            input_at(self.clock, size, events),
+            &self.doc,
+            &mut self.composer,
+            &mut self.view,
+            props,
+        )
+    }
+
+    fn step_inactive(&mut self, size: [f32; 2], props: &mut ComposerProps<'_>) -> SplitFrameResult {
+        self.clock += 0.25;
+        let mut raw = input_at(self.clock, size, Vec::new());
+        raw.focused = false;
+        run_split_frame_with(&self.ctx, raw, &self.doc, &mut self.composer, &mut self.view, props)
+    }
+    fn settle_view(&mut self, size: [f32; 2], props: &mut ComposerProps<'_>) -> SplitFrameResult {
+        let mut last = self.step(size, Vec::new(), props);
+        for _ in 0..8 {
+            if last.repaint_delay == Duration::MAX {
+                break;
+            }
+            last = self.step(size, Vec::new(), props);
+        }
+        last
+    }
+}
+
+#[test]
+fn unfocused_pending_focus_request_has_stable_split_and_zero_repaints_over_sixty_frames() {
+    let mut h = SplitHarness::new(101, 20);
+    assert!(h.composer.wants_focus());
+    let mut props = ComposerProps::new("pending_unfocused");
+    props.active = false;
+
+    let first = h.step([744.0, 560.0], Vec::new(), &mut props);
+    assert!(h.composer.wants_focus() && !first.output.has_focus);
+    assert!((first.planned.field.height - REST_FIELD_HEIGHT).abs() < 0.01);
+    assert!((first.output.field_height - first.planned.field.height).abs() < 0.01);
+    assert!((first.actual_reserved - first.reserved_h).abs() < 0.5);
+    assert!((first.body_rect.max.y - first.comp_rect.max.y - 12.0).abs() < 0.5);
+
+    // Let ConversationView finish measuring initial blocks, then assert 60 zero-repaint idle frames.
+    let settled = h.settle_view([744.0, 560.0], &mut props);
+    assert_eq!(settled.repaint_delay, Duration::MAX, "view must settle within 8 frames");
+    for frame_idx in 0..60 {
+        let res = h.step([744.0, 560.0], Vec::new(), &mut props);
+        assert!(h.composer.wants_focus() && !res.output.has_focus);
+        assert!((res.planned.field.height - REST_FIELD_HEIGHT).abs() < 0.01);
+        assert!((res.output.field_height - res.planned.field.height).abs() < 0.01);
+        assert!((res.actual_reserved - res.reserved_h).abs() < 0.5);
+        assert!(rect_eq(res.conv_rect, settled.conv_rect), "split moved on {frame_idx}");
+        assert!(rect_eq(res.comp_rect, settled.comp_rect), "comp moved on {frame_idx}");
+        assert_eq!(
+            res.repaint_delay,
+            Duration::MAX,
+            "idle repaint on frame {frame_idx}: causes={:?}",
+            h.ctx.repaint_causes()
+        );
+    }
+    assert_eq!(h.composer.reservation_settle_repaint_count(), 0);
+    assert_eq!(h.composer.field_settle_repaint_count(), 0);
+}
+
+fn assert_card_and_overlay_transitions(h: &mut SplitHarness) {
+    let mut props = ComposerProps::new("inputs_parity");
+    props.active = false;
+    let overlay = PermissionPrompt {
+        kind: PermissionPromptKind::AgentOverlay,
+        title: "Select model".to_owned(),
+        target: None,
+        environment: None,
+        code: None,
+        description: None,
+        fields: Vec::new(),
+        options: Vec::new(),
+        default_option: None,
+    };
+    let perm = PermissionPrompt {
+        kind: PermissionPromptKind::Command,
+        title: "Bash command".to_owned(),
+        description: Some("Inspect tide logs".to_owned()),
+        options: vec![PermissionPromptOption {
+            key: "1".to_owned(),
+            send_bytes: b"1".to_vec(),
+            label: "Yes".to_owned(),
+            is_default: true,
+        }],
+        default_option: Some(0),
+        ..overlay.clone()
+    };
+    let question = Question {
+        title: "Choose format".to_owned(),
+        prompt: Some("Select one output format.".to_owned()),
+        options: vec![QuestionOption {
+            label: "Summary".to_owned(),
+            description: None,
+            selected: false,
+        }],
+        multi_select: false,
+        tabs: Vec::new(),
+        active_tab: None,
+        review: Vec::new(),
+        allow_free_text: false,
+    };
+    for (label, agent_state, p_opt, q_opt) in [
+        ("model overlay", AgentState::Idle, Some(&overlay), None),
+        ("permission card", AgentState::Idle, Some(&perm), None),
+        ("question card", AgentState::Asking, None, Some(&question)),
+        ("card closed", AgentState::Idle, None, None),
+    ] {
+        let before = h.composer.reservation_settle_repaint_count();
+        props.agent_state = agent_state;
+        props.permission_prompt = p_opt;
+        props.question = q_opt;
+        let _ = h.step([640.0, 560.0], Vec::new(), &mut props);
+        let after_one = h.composer.reservation_settle_repaint_count();
+        assert!(after_one - before <= 1, "{label}: >1 reservation settle");
+        let settled = h.settle_view([640.0, 560.0], &mut props);
+        assert_eq!(settled.repaint_delay, Duration::MAX, "{label}: view failed to settle");
+        for idle_idx in 0..10 {
+            let idle = h.step([640.0, 560.0], Vec::new(), &mut props);
+            assert!((idle.output.field_height - idle.planned.field.height).abs() < 0.01);
+            assert!((idle.actual_reserved - idle.reserved_h).abs() < 0.5);
+            assert_eq!(
+                idle.repaint_delay,
+                Duration::MAX,
+                "{label}: idle repaint {idle_idx}: causes={:?}",
+                h.ctx.repaint_causes()
+            );
+        }
+        assert_eq!(h.composer.reservation_settle_repaint_count(), after_one);
+    }
+}
+
+#[test]
+fn wrapped_lines_ime_preedit_attachments_and_cards_agree_same_frame_and_bound_repaints() {
+    let mut h = SplitHarness::new(102, 12);
+    let mut props = ComposerProps::new("inputs_parity");
+    props.active = false;
+
+    // 1. Wrapped long paragraph across width changes: predicted == rendered in the SAME frame.
+    h.composer
+        .draft
+        .set_text("Harbour tide measurement station report with many words that wrap across multiple visual lines when the panel narrows significantly.")
+        .expect("valid");
+    for width in [300.0_f32, 700.0, 220.0, 540.0] {
+        let res = h.step([width, 560.0], Vec::new(), &mut props);
+        assert!((res.output.field_height - res.planned.field.height).abs() < 0.01);
+        assert!((res.actual_reserved - res.reserved_h).abs() < 0.5, "width={width}");
+    }
+    assert_eq!(h.composer.reservation_settle_repaint_count(), 0);
+
+    // 2. Attachment tray add, multi-row wrap, and remove: predicted == rendered in the SAME frame.
+    h.composer.draft.text.clear();
+    for idx in 0..5 {
+        h.composer
+            .draft
+            .push_attachment(ComposerAttachment {
+                asset: AssetRef::new(format!("/home/demo/img-{idx}.png")),
+                name: format!("img-{idx}.png"),
+                byte_size: 2048,
+                is_image: true,
+                upload_percent: None,
+            })
+            .expect("valid attachment");
+        let res = h.step([260.0, 560.0], Vec::new(), &mut props);
+        assert!((res.actual_reserved - res.reserved_h).abs() < 0.5, "att={}", idx + 1);
+    }
+    h.composer.draft.attachments.clear();
+    let cleared = h.step([260.0, 560.0], Vec::new(), &mut props);
+    assert!((cleared.actual_reserved - cleared.reserved_h).abs() < 0.5);
+    assert_eq!(h.composer.reservation_settle_repaint_count(), 0);
+
+    // 3. Card & AgentOverlay (model picker) transitions: at most ONE bounded settle repaint, then 0 idle repaints.
+    assert_card_and_overlay_transitions(&mut h);
+
+    // 4. Non-live / exited panel with `active = true` and pending focus stays at 1 line with zero idle repaints.
+    props.agent_state = AgentState::Idle;
+    props.permission_prompt = None;
+    props.question = None;
+    props.active = true;
+    props.live_agent = false;
+    let exited_before = h.composer.reservation_settle_repaint_count();
+    for idx in 0..10 {
+        let exited = h.step([640.0, 560.0], Vec::new(), &mut props);
+        assert!((exited.output.field_height - REST_FIELD_HEIGHT).abs() < 0.01);
+        assert!((exited.output.field_height - exited.planned.field.height).abs() < 0.01);
+        assert!((exited.actual_reserved - exited.reserved_h).abs() < 0.5);
+        assert_eq!(exited.repaint_delay, Duration::MAX, "exited idle repaint on {idx}");
+    }
+    assert_eq!(h.composer.reservation_settle_repaint_count(), exited_before);
+
+    // 5. IME preedit wrapping past 3 lines on an active focused composer settles in 1 frame and stays idle.
+    props.live_agent = true;
+    let _ = h.step([280.0, 560.0], Vec::new(), &mut props);
+    let long_preedit = "日本語入力の折り返しテスト文字列を長く入力して四行以上になることを確認します。".repeat(3);
+    let field_before = h.composer.field_settle_repaint_count();
+    let preedit_ev = vec![Event::Ime(ImeEvent::Preedit {
+        text: long_preedit,
+        active_range_chars: None,
+    })];
+    let preedit_frame = h.step([280.0, 560.0], preedit_ev, &mut props);
+    assert!((preedit_frame.actual_reserved - preedit_frame.reserved_h).abs() < 0.5);
+    assert!(h.composer.field_settle_repaint_count() - field_before <= 1);
+    let grown = h.step([280.0, 560.0], Vec::new(), &mut props);
+    assert!(grown.output.field_height > FOCUSED_MIN_FIELD_HEIGHT);
+    assert!((grown.output.field_height - grown.planned.field.height).abs() < 0.01);
+    assert!((grown.actual_reserved - grown.reserved_h).abs() < 0.5);
+    let settles_settled = h.composer.field_settle_repaint_count();
+    for _ in 0..10 {
+        assert_eq!(h.step_inactive([280.0, 560.0], &mut props).repaint_delay, Duration::MAX);
+    }
+    assert_eq!(h.composer.field_settle_repaint_count(), settles_settled);
 }

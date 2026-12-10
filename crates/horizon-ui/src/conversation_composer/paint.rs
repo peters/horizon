@@ -24,10 +24,10 @@ pub(super) const SECTION_GAP: f32 = 8.0;
 pub(super) const FIELD_FONT_SIZE: f32 = 14.0;
 pub(super) const FIELD_LINE_HEIGHT: f32 = 21.0;
 
-const TILE_SIZE: f32 = 56.0;
+pub(super) const TILE_SIZE: f32 = 56.0;
 const TILE_RADIUS: u8 = 10;
-const TILE_GAP: f32 = 8.0;
-const CTRL_SIZE: f32 = 28.0;
+pub(super) const TILE_GAP: f32 = 8.0;
+pub(super) const CTRL_SIZE: f32 = 28.0;
 const CTRL_RADIUS: u8 = 8;
 const SEND_WIDTH: f32 = 34.0;
 const SEND_RADIUS: u8 = 10;
@@ -394,10 +394,12 @@ fn paint_option_indicator(painter: &egui::Painter, center: Pos2, selected: bool,
     }
 }
 
-/// Render the staged attachment tiles row.
+/// Render the staged attachment tiles tray in fixed-column rows matching
+/// [`super::focus_height::attachment_tray_layout`].
 pub(super) fn show_attachment_tiles(
     ui: &mut Ui,
     attachments: &[ComposerAttachment],
+    columns: usize,
     enabled: bool,
     actions: &mut Vec<ComposerAction>,
 ) {
@@ -405,12 +407,19 @@ pub(super) fn show_attachment_tiles(
         return;
     }
 
-    ui.horizontal_wrapped(|ui| {
+    let cols = columns.max(1);
+    ui.vertical(|ui| {
         ui.spacing_mut().item_spacing = vec2(TILE_GAP, TILE_GAP);
-        for (index, item) in attachments.iter().enumerate() {
-            if show_attachment_tile(ui, index, item, enabled) {
-                actions.push(ComposerAction::RemoveAttachment { index });
-            }
+        for (row_idx, row) in attachments.chunks(cols).enumerate() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = vec2(TILE_GAP, TILE_GAP);
+                for (col_idx, item) in row.iter().enumerate() {
+                    let index = row_idx * cols + col_idx;
+                    if show_attachment_tile(ui, index, item, enabled) {
+                        actions.push(ComposerAction::RemoveAttachment { index });
+                    }
+                }
+            });
         }
     });
 }
@@ -879,6 +888,25 @@ pub(super) fn composer_border_stroke(focused: bool, enabled: bool, file_drop_hov
     } else {
         Stroke::new(1.0, theme::BORDER_SUBTLE())
     }
+}
+
+/// Build the composer container [`egui::Frame`] with shared margins, corner
+/// radius, fill, and border stroke.
+pub(super) fn composer_container_frame(focused: bool, enabled: bool, file_drop_hovered: bool) -> egui::Frame {
+    egui::Frame::new()
+        .fill(composer_fill_color(enabled, file_drop_hovered))
+        .stroke(composer_border_stroke(focused, enabled, file_drop_hovered))
+        .corner_radius(CornerRadius::same(COMPOSER_RADIUS))
+        .inner_margin(COMPOSER_MARGIN)
+}
+
+/// Total margin sum `(horizontal, vertical)` (`inner_margin + stroke + outer_margin`)
+/// of the composer container frame for layout calculation. Stroke thickness
+/// depends only on `(enabled, file_drop_hovered)`, never on focus.
+pub(super) fn composer_frame_total_margin_sum(enabled: bool, file_drop_hovered: bool) -> egui::Vec2 {
+    composer_container_frame(false, enabled, file_drop_hovered)
+        .total_margin()
+        .sum()
 }
 
 /// Return the background fill color for the composer container.

@@ -32,9 +32,43 @@ use egui::{Color32, FontId, Id, ScrollArea, TextEdit, Ui};
 use horizon_conversation::ComposerLimits;
 
 use super::input::{ByteLimitedBuffer, COMPOSER_EVENT_FILTER};
-use super::paint::{FIELD_FONT_SIZE, FIELD_LINE_HEIGHT as PAINT_FIELD_LINE_HEIGHT};
+use super::paint::{
+    CTRL_SIZE, FIELD_FONT_SIZE, FIELD_LINE_HEIGHT as PAINT_FIELD_LINE_HEIGHT, SECTION_GAP, TILE_GAP, TILE_SIZE,
+    composer_frame_total_margin_sum,
+};
 use super::{ComposerWidgetState, clear_error_if_valid};
 use crate::theme;
+
+/// Single persistent egui ID derivation for a panel's composer text field,
+/// shared by pre-frame layout planning and the composer widget itself.
+///
+/// Uses `Id::unique` directly (independent of the calling `Ui`'s child scope) so
+/// `plan_frame_layout` outside the composer's `scope_builder` and `show` inside
+/// it always address the exact same `egui::Id`.
+#[must_use]
+pub fn composer_text_edit_id(id_salt: &str) -> Id {
+    Id::unique((id_salt, "conversation_composer_input"))
+}
+
+/// Inputs to [`composer_focus_for_layout`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ComposerFocusInput {
+    pub has_focus: bool,
+    pub wants_initial_focus: bool,
+    pub active: bool,
+    pub enabled: bool,
+}
+
+/// Single pure rule deciding whether the composer text field counts as
+/// focused for layout sizing on the current frame.
+///
+/// A pending `wants_initial_focus` request counts as focus only when the
+/// composer will actually consume it this frame (`active && enabled`, where
+/// `active` is `panel_focused && interactive`).
+#[must_use]
+pub const fn composer_focus_for_layout(input: ComposerFocusInput) -> bool {
+    input.enabled && (input.has_focus || (input.active && input.wants_initial_focus))
+}
 
 /// Single-line height of the composer text field in logical points (14 pt font, 1.5 line height).
 pub const FIELD_LINE_HEIGHT: f32 = PAINT_FIELD_LINE_HEIGHT;
@@ -54,16 +88,126 @@ pub const MAX_FIELD_HEIGHT: f32 = 8.0 * FIELD_LINE_HEIGHT;
 /// Maximum share of the panel body height that the text field may occupy.
 pub const MAX_PANEL_HEIGHT_SHARE: f32 = 0.30;
 /// Vertical chrome and outer margins around the text field inside a panel body
-/// (inner frame padding 18 + section gap 8 + action row 28 + outer margins 16,
-/// plus stroke allowance).
+/// (inner frame margin 18 + border stroke 2 + section gap 8 + action row 28 +
+/// outer top/bottom margins 16 = 72 pt).
 const COMPOSER_CHROME_ALLOWANCE: f32 = 72.0;
+
+/// Maximum text-field height permitted for `panel_height` in logical points.
+#[must_use]
+fn max_field_height_for_panel(panel_height: f32) -> f32 {
+    let safe_panel_height = if panel_height.is_finite() && panel_height > 0.0 {
+        panel_height
+    } else if panel_height.is_infinite() && panel_height.is_sign_positive() {
+        f32::MAX
+    } else {
+        0.0
+    };
+    (safe_panel_height * MAX_PANEL_HEIGHT_SHARE).clamp(REST_FIELD_HEIGHT, MAX_FIELD_HEIGHT)
+}
 
 /// Minimum composer reservation needed to display a panel-clamped field plus
 /// action row on a short panel without clipping the action row.
 #[must_use]
 pub(super) fn short_panel_composer_height(panel_height: f32) -> f32 {
-    let field_max = composer_field_layout(true, 0, panel_height).max_height;
+    let field_max = max_field_height_for_panel(panel_height);
     (field_max + COMPOSER_CHROME_ALLOWANCE).min(panel_height.max(0.0))
+}
+
+/// Computed row layout and vertical contribution of the staged attachment tile
+/// tray inside the composer container frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AttachmentTrayLayout {
+    /// Number of tile columns that fit in the composer's inner width (`>= 1`).
+    pub columns: usize,
+    /// Number of tile rows (`0` when no attachments are staged).
+    pub rows: usize,
+    /// Total vertical height added to the composer container frame, including
+    /// the trailing [`SECTION_GAP`] separating the tray from the next section
+    /// (`0.0` when empty).
+    pub vertical_span: f32,
+}
+
+/// Pure layout rule for the staged attachment tile tray, shared by pre-frame
+/// reservation and attachment-tile rendering.
+#[must_use]
+pub fn attachment_tray_layout(attachment_count: usize, wrap_width: f32) -> AttachmentTrayLayout {
+    if attachment_count == 0 {
+        return AttachmentTrayLayout {
+            columns: 1,
+            rows: 0,
+            vertical_span: 0.0,
+        };
+    }
+    let safe_width = if wrap_width.is_finite() {
+        wrap_width.max(0.0)
+    } else {
+        0.0
+    };
+    let mut columns = 1usize;
+    while columns < attachment_count {
+        let next_cols = u16::try_from(columns + 1).unwrap_or(u16::MAX);
+        let needed = f32::from(next_cols) * TILE_SIZE + f32::from(next_cols - 1) * TILE_GAP;
+        if needed <= safe_width {
+            columns += 1;
+        } else {
+            break;
+        }
+    }
+    let rows = attachment_count.div_ceil(columns);
+    let rows_u16 = u16::try_from(rows).unwrap_or(u16::MAX);
+    let tiles_height = f32::from(rows_u16) * TILE_SIZE + f32::from(rows_u16.saturating_sub(1)) * TILE_GAP;
+    AttachmentTrayLayout {
+        columns,
+        rows,
+        vertical_span: tiles_height + SECTION_GAP,
+    }
+}
+
+/// Inputs required to compute the composer layout once per frame before the
+/// parent panel splits vertical space between the transcript and composer.
+#[derive(Clone, Copy, Debug)]
+pub struct ComposerLayoutInput<'a> {
+    /// Stable per-panel salt matching [`super::ComposerProps::id_salt`].
+    pub id_salt: &'a str,
+    /// Whether the composer is active (`panel_focused && interactive`), matching
+    /// [`super::ComposerProps::active`].
+    pub active: bool,
+    /// Whether the agent is live, matching [`super::ComposerProps::live_agent`].
+    pub enabled: bool,
+    /// Height of the enclosing panel body in logical points.
+    pub panel_height: f32,
+    /// Available outer width of the composer column in logical points (before
+    /// the composer container frame's margins and border stroke).
+    pub composer_width: f32,
+    /// Whether an external file drag is hovering over the composer, matching
+    /// [`super::ComposerProps::file_drop_hovered`].
+    pub file_drop_hovered: bool,
+}
+
+/// Single-source-of-truth composer layout computed once per frame and shared
+/// between parent panel reservation and composer widget rendering.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ComposerFrameLayout {
+    /// Effective focus flag used for field sizing (after any press-release lock).
+    pub height_focused: bool,
+    /// Computed text-field height, panel-clamped ceiling, and scrolling flag.
+    pub field: ComposerFieldLayout,
+    /// Computed attachment-tile grid and vertical height contribution.
+    pub attachment_tray: AttachmentTrayLayout,
+    /// Exact wrap width inside the composer container frame.
+    pub wrap_width: f32,
+    /// Enclosing panel body height used for clamping.
+    pub panel_height: f32,
+    /// Active flag (`panel_focused && interactive`) captured for this frame.
+    pub active: bool,
+    /// Live-agent flag captured for this frame.
+    pub enabled: bool,
+    /// Vertical chrome height inside the composer container frame excluding
+    /// field, attachment tray, active card, recovery banner, and inline error.
+    pub frame_chrome_height: f32,
+    /// Predicted rendered height of the composer widget (`composer_rect.height()`)
+    /// for this frame, before outer panel top/bottom margins.
+    pub predicted_composer_height: f32,
 }
 
 /// Whether this frame contains a primary pointer press inside `rect`.
@@ -116,14 +260,7 @@ pub struct ComposerFieldLayout {
 ///   field below one line.
 #[must_use]
 pub fn composer_field_layout(focused: bool, draft_lines: usize, panel_height: f32) -> ComposerFieldLayout {
-    let safe_panel_height = if panel_height.is_finite() && panel_height > 0.0 {
-        panel_height
-    } else if panel_height.is_infinite() && panel_height.is_sign_positive() {
-        f32::MAX
-    } else {
-        0.0
-    };
-    let max_height = (safe_panel_height * MAX_PANEL_HEIGHT_SHARE).clamp(REST_FIELD_HEIGHT, MAX_FIELD_HEIGHT);
+    let max_height = max_field_height_for_panel(panel_height);
     let min_height = if focused || draft_lines > 0 {
         FOCUSED_MIN_FIELD_HEIGHT
     } else {
@@ -153,21 +290,34 @@ struct CachedDraftLines {
     lines: usize,
 }
 
-/// Non-animating per-composer height cache and action-row press lock.
+/// Non-animating per-composer height cache, action-row press lock, and bounded
+/// one-shot settle guards.
 ///
-/// Holds only the last rendered height/focus, a cached visual line count so
-/// pointer-only frames avoid heap allocations and text shaping, and a
+/// Holds only the last rendered heights/focus, a cached visual line count so
+/// pointer-only frames avoid heap allocations and text shaping, a
 /// press-to-release focus lock so clicking **Stop**, **Send**, or another
-/// action-row button never moves the control under the pointer mid-click.
+/// action-row button never moves the control under the pointer mid-click, and
+/// one-shot settle counters so a dynamic mismatch can trigger at most one
+/// follow-up repaint and never loop.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ComposerHeightState {
     initialized: bool,
+    has_rendered: bool,
     last_rendered_height: f32,
     last_height_focused: bool,
+    last_attachment_tray_height: f32,
+    last_frame_chrome_height: f32,
     press_locked_focus: Option<bool>,
     cached_lines: Option<CachedDraftLines>,
+    consecutive_reservation_repaints: u8,
+    consecutive_field_settle_repaints: u8,
+    last_field_settle_target: Option<f32>,
     #[cfg(test)]
     line_measure_count: usize,
+    #[cfg(test)]
+    reservation_settle_repaint_count: usize,
+    #[cfg(test)]
+    field_settle_repaint_count: usize,
 }
 
 impl Default for ComposerHeightState {
@@ -181,12 +331,22 @@ impl ComposerHeightState {
     pub const fn new() -> Self {
         Self {
             initialized: false,
+            has_rendered: false,
             last_rendered_height: REST_FIELD_HEIGHT,
             last_height_focused: false,
+            last_attachment_tray_height: 0.0,
+            last_frame_chrome_height: 0.0,
             press_locked_focus: None,
             cached_lines: None,
+            consecutive_reservation_repaints: 0,
+            consecutive_field_settle_repaints: 0,
+            last_field_settle_target: None,
             #[cfg(test)]
             line_measure_count: 0,
+            #[cfg(test)]
+            reservation_settle_repaint_count: 0,
+            #[cfg(test)]
+            field_settle_repaint_count: 0,
         }
     }
 
@@ -222,11 +382,66 @@ impl ComposerHeightState {
         }
     }
 
-    /// Record the rendered height and effective focus from this frame.
-    pub fn record_rendered(&mut self, height: f32, height_focused: bool) {
+    /// Record the rendered layout heights and effective focus from this frame.
+    pub fn record_rendered(&mut self, layout: &ComposerFrameLayout) {
         self.initialized = true;
-        self.last_rendered_height = height;
-        self.last_height_focused = height_focused;
+        self.has_rendered = true;
+        self.last_rendered_height = layout.field.height;
+        self.last_height_focused = layout.height_focused;
+        self.last_attachment_tray_height = layout.attachment_tray.vertical_span;
+        self.last_frame_chrome_height = layout.frame_chrome_height;
+    }
+
+    /// Bounded one-shot guard for the parent panel's reservation settle check.
+    ///
+    /// Fires at most one repaint for a real one-frame dynamic-height change
+    /// (active card, recovery banner, or inline refusal opening/closing/resizing)
+    /// and never allows consecutive mismatched frames to form a repaint loop.
+    pub fn should_request_reservation_settle_repaint(&mut self, reserved_h: f32, actual_reserved: f32) -> bool {
+        if (actual_reserved - reserved_h).abs() <= 1.0 {
+            self.consecutive_reservation_repaints = 0;
+            return false;
+        }
+        if self.consecutive_reservation_repaints >= 1 {
+            return false;
+        }
+        self.consecutive_reservation_repaints = 1;
+        #[cfg(test)]
+        {
+            self.reservation_settle_repaint_count = self.reservation_settle_repaint_count.saturating_add(1);
+        }
+        true
+    }
+
+    /// Bounded one-shot guard for post-frame field-height settlement after
+    /// in-frame edits or focus changes inside `conversation_composer::show`.
+    pub fn should_request_field_settle_repaint(
+        &mut self,
+        rendered_height: f32,
+        post_height: f32,
+        input_mutated: bool,
+    ) -> bool {
+        if (post_height - rendered_height).abs() <= 0.5 {
+            self.consecutive_field_settle_repaints = 0;
+            self.last_field_settle_target = None;
+            return false;
+        }
+        if self.consecutive_field_settle_repaints >= 1 {
+            let converged_before_new_edit = input_mutated
+                && self
+                    .last_field_settle_target
+                    .is_some_and(|prev| (rendered_height - prev).abs() <= 0.5);
+            if !converged_before_new_edit {
+                return false;
+            }
+        }
+        self.consecutive_field_settle_repaints = self.consecutive_field_settle_repaints.saturating_add(1).min(2);
+        self.last_field_settle_target = Some(post_height);
+        #[cfg(test)]
+        {
+            self.field_settle_repaint_count = self.field_settle_repaint_count.saturating_add(1);
+        }
+        true
     }
 
     /// Measure the visual wrapped line count of `text`, reusing the cached count
@@ -266,46 +481,139 @@ impl ComposerHeightState {
         lines
     }
 
-    /// Predict the draft line count without mutating state or shaping text.
-    #[must_use]
-    pub fn predicted_draft_lines(&self, text: &str) -> usize {
-        if text.is_empty() {
-            return 0;
-        }
-        let text_hash = hash_str(text);
-        if let Some(cached) = self.cached_lines
-            && cached.text_hash == text_hash
-            && cached.text_len == text.len()
-        {
-            return cached.lines;
-        }
-        text.split('\n').count().max(1)
-    }
-
-    /// Predict the height delta for the upcoming frame without mutating state,
-    /// so the parent panel split can keep the transcript anchored on the same
-    /// frame without lag.
-    #[must_use]
-    pub fn predict_height_delta(
-        &self,
-        focused: bool,
-        primary_pressed_in_action_row: bool,
-        text: &str,
-        panel_height: f32,
-    ) -> f32 {
-        if !self.initialized {
-            return 0.0;
-        }
-        let height_focused = self.effective_focus_now(focused, primary_pressed_in_action_row);
-        let draft_lines = self.predicted_draft_lines(text);
-        let next = composer_field_layout(height_focused, draft_lines, panel_height);
-        next.height - self.last_rendered_height
-    }
-
     #[cfg(test)]
     #[must_use]
     pub(crate) const fn line_measure_count(&self) -> usize {
         self.line_measure_count
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn last_rendered_height(&self) -> f32 {
+        self.last_rendered_height
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn reservation_settle_repaint_count(&self) -> usize {
+        self.reservation_settle_repaint_count
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn field_settle_repaint_count(&self) -> usize {
+        self.field_settle_repaint_count
+    }
+}
+
+#[derive(Clone, Copy)]
+struct FieldLayoutEvalInput {
+    has_focus: bool,
+    active: bool,
+    enabled: bool,
+    primary_pressed_in_action_row: bool,
+    latch_press_lock: bool,
+    wrap_width: f32,
+    panel_height: f32,
+}
+
+impl ComposerWidgetState {
+    /// Single production call site deciding focus for layout and invoking
+    /// [`composer_field_layout`].
+    fn evaluate_field_layout(&mut self, ui: &Ui, input: FieldLayoutEvalInput) -> (bool, ComposerFieldLayout) {
+        let raw_focused = composer_focus_for_layout(ComposerFocusInput {
+            has_focus: input.has_focus,
+            wants_initial_focus: self.wants_initial_focus,
+            active: input.active,
+            enabled: input.enabled,
+        });
+        let height_focused = if input.latch_press_lock {
+            self.height
+                .resolve_focus_for_frame(raw_focused, input.primary_pressed_in_action_row)
+        } else {
+            self.height.effective_focus_now(raw_focused, false)
+        };
+        let font_id = FontId::proportional(FIELD_FONT_SIZE);
+        let draft_lines = self
+            .height
+            .measure_draft_lines(ui, &self.draft.text, &font_id, input.wrap_width);
+        let field = composer_field_layout(height_focused, draft_lines, input.panel_height);
+        (height_focused, field)
+    }
+
+    /// Compute the complete composer layout once for the current frame.
+    ///
+    /// Callers that reserve vertical space before rendering the composer (such
+    /// as `conversation_body.rs`) pass the returned [`ComposerFrameLayout`] into
+    /// [`super::ComposerProps::frame_layout`] so reservation and rendering read
+    /// the exact same focus, wrapped draft line count, attachment tray height,
+    /// panel height, and frame chrome.
+    pub fn plan_frame_layout(&mut self, ui: &Ui, input: ComposerLayoutInput<'_>) -> ComposerFrameLayout {
+        let text_edit_id = composer_text_edit_id(input.id_salt);
+        let has_focus = ui.memory(|mem| mem.has_focus(text_edit_id));
+        let pressed_in_action_row = primary_press_in_rect(ui, self.last_action_row_rect);
+        let frame_margin = composer_frame_total_margin_sum(input.enabled, input.file_drop_hovered);
+        let wrap_width = (input.composer_width - frame_margin.x).max(40.0);
+        let frame_chrome_height = frame_margin.y + SECTION_GAP + CTRL_SIZE;
+        let attachment_tray = attachment_tray_layout(self.draft.attachments.len(), wrap_width);
+        let (height_focused, field) = self.evaluate_field_layout(
+            ui,
+            FieldLayoutEvalInput {
+                has_focus,
+                active: input.active,
+                enabled: input.enabled,
+                primary_pressed_in_action_row: pressed_in_action_row,
+                latch_press_lock: true,
+                wrap_width,
+                panel_height: input.panel_height,
+            },
+        );
+        let predicted_composer_height = match (self.last_drop_rect, self.height.has_rendered) {
+            (Some(prev_rect), true) => {
+                let delta = (field.height - self.height.last_rendered_height)
+                    + (attachment_tray.vertical_span - self.height.last_attachment_tray_height)
+                    + (frame_chrome_height - self.height.last_frame_chrome_height);
+                (prev_rect.height() + delta).max(0.0)
+            }
+            _ => frame_chrome_height + attachment_tray.vertical_span + field.height,
+        };
+        ComposerFrameLayout {
+            height_focused,
+            field,
+            attachment_tray,
+            wrap_width,
+            panel_height: input.panel_height,
+            active: input.active,
+            enabled: input.enabled,
+            frame_chrome_height,
+            predicted_composer_height,
+        }
+    }
+
+    /// Bounded one-shot check for whether the parent panel should schedule a
+    /// settle repaint when a dynamic card, banner, or inline error changed the
+    /// rendered composer height relative to `reserved_h`.
+    pub fn should_request_reservation_settle_repaint(&mut self, reserved_h: f32, actual_reserved: f32) -> bool {
+        self.height
+            .should_request_reservation_settle_repaint(reserved_h, actual_reserved)
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn last_rendered_field_height(&self) -> f32 {
+        self.height.last_rendered_height()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn reservation_settle_repaint_count(&self) -> usize {
+        self.height.reservation_settle_repaint_count()
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn field_settle_repaint_count(&self) -> usize {
+        self.height.field_settle_repaint_count()
     }
 }
 
@@ -315,26 +623,21 @@ pub(super) struct MultilineFieldResult {
     pub(super) is_scrolling: bool,
     pub(super) scroll_offset_y: f32,
     pub(super) changed: bool,
-    pub(super) wrap_width: f32,
 }
 
-/// Render the multiline prompt field sized by [`composer_field_layout`].
+/// Render the multiline prompt field sized strictly by `frame_layout`.
 pub(super) fn show_multiline_field(
     ui: &mut Ui,
     state: &mut ComposerWidgetState,
     text_edit_id: Id,
     placeholder: &str,
     enabled: bool,
-    height_focused: bool,
-    panel_height: f32,
+    frame_layout: &ComposerFrameLayout,
 ) -> MultilineFieldResult {
-    let available_width = ui.available_width().max(40.0);
+    let available_width = frame_layout.wrap_width;
     let font_id = FontId::proportional(FIELD_FONT_SIZE);
-    let draft_lines = state
-        .height
-        .measure_draft_lines(ui, &state.draft.text, &font_id, available_width);
-    let layout = composer_field_layout(height_focused, draft_lines, panel_height);
-    state.height.record_rendered(layout.height, height_focused);
+    let layout = frame_layout.field;
+    state.height.record_rendered(frame_layout);
 
     let previous_len = state.draft.text.len();
     let mut truncated = false;
@@ -343,7 +646,7 @@ pub(super) fn show_multiline_field(
     let scroll_output = ScrollArea::vertical()
         .id_salt((text_edit_id, "scroll"))
         .min_scrolled_height(layout.height)
-        .max_height(layout.max_height)
+        .max_height(layout.height)
         .show(ui, |ui| {
             let has_kbd_focus = enabled && ui.memory(|mem| mem.has_focus(text_edit_id));
             let viewport_focused = ui.input(|i| i.focused);
@@ -412,34 +715,39 @@ pub(super) fn show_multiline_field(
         is_scrolling: layout.is_scrolling,
         scroll_offset_y: scroll_output.state.clamped_offset().y,
         changed,
-        wrap_width: available_width,
     }
 }
 
 /// Release any action-row press lock once the primary button is up and request
-/// a single settle repaint only if the post-frame height differs from what was
+/// at most one bounded settle repaint if an in-frame edit or focus change
+/// inside `show()` altered the post-frame field height relative to what was
 /// painted this frame.
 pub(super) fn settle_composer_height_after_frame(
     ui: &Ui,
     state: &mut ComposerWidgetState,
     text_edit_id: Id,
-    enabled: bool,
-    rendered_height: f32,
-    wrap_width: f32,
-    panel_height: f32,
+    frame_layout: &ComposerFrameLayout,
+    input_mutated: bool,
 ) {
     let primary_down = ui.input(|i| i.pointer.primary_down());
     state.height.release_press_lock_if_pointer_up(primary_down);
-    let post_has_focus = enabled && ui.memory(|mem| mem.has_focus(text_edit_id));
-    let post_height_focused = state.height.effective_focus_now(post_has_focus, false);
-    let post_draft_lines = state.height.measure_draft_lines(
+    let post_has_focus = ui.memory(|mem| mem.has_focus(text_edit_id));
+    let (_, post_layout) = state.evaluate_field_layout(
         ui,
-        &state.draft.text,
-        &FontId::proportional(FIELD_FONT_SIZE),
-        wrap_width,
+        FieldLayoutEvalInput {
+            has_focus: post_has_focus,
+            active: frame_layout.active,
+            enabled: frame_layout.enabled,
+            primary_pressed_in_action_row: false,
+            latch_press_lock: false,
+            wrap_width: frame_layout.wrap_width,
+            panel_height: frame_layout.panel_height,
+        },
     );
-    let post_layout = composer_field_layout(post_height_focused, post_draft_lines, panel_height);
-    if (post_layout.height - rendered_height).abs() > 0.5 {
+    if state
+        .height
+        .should_request_field_settle_repaint(frame_layout.field.height, post_layout.height, input_mutated)
+    {
         ui.ctx().request_repaint();
     }
 }
@@ -607,5 +915,106 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn composer_focus_for_layout_covers_all_sixteen_input_combinations() {
+        for has_focus in [false, true] {
+            for wants_initial_focus in [false, true] {
+                for active in [false, true] {
+                    for enabled in [false, true] {
+                        let expected = enabled && (has_focus || (active && wants_initial_focus));
+                        let actual = composer_focus_for_layout(ComposerFocusInput {
+                            has_focus,
+                            wants_initial_focus,
+                            active,
+                            enabled,
+                        });
+                        assert_eq!(
+                            actual, expected,
+                            "mismatch for has_focus={has_focus} wants={wants_initial_focus} active={active} enabled={enabled}"
+                        );
+                    }
+                }
+            }
+        }
+        let check = |has_focus, wants_initial_focus, active, enabled| {
+            composer_focus_for_layout(ComposerFocusInput {
+                has_focus,
+                wants_initial_focus,
+                active,
+                enabled,
+            })
+        };
+        // Unfocused or non-interactive panel with a pending focus request never counts as focused.
+        assert!(!check(false, true, false, true));
+        // Exited agent never counts as focused even if active and pending.
+        assert!(!check(false, true, true, false));
+        assert!(!check(true, false, true, false));
+        // Active live panel consumes a pending focus request on the same frame.
+        assert!(check(false, true, true, true));
+    }
+
+    #[test]
+    fn attachment_tray_layout_matches_tile_grid_geometry() {
+        let empty = attachment_tray_layout(0, 600.0);
+        assert_eq!(empty.rows, 0);
+        assert_close(empty.vertical_span, 0.0, "empty tray");
+
+        let one = attachment_tray_layout(1, 600.0);
+        assert_eq!(one.columns, 1);
+        assert_eq!(one.rows, 1);
+        assert_close(one.vertical_span, TILE_SIZE + SECTION_GAP, "one attachment");
+
+        // Width 130 fits 2 tiles (56 + 8 + 56 = 120 <= 130), not 3 (184 > 130).
+        let five_narrow = attachment_tray_layout(5, 130.0);
+        assert_eq!(five_narrow.columns, 2);
+        assert_eq!(five_narrow.rows, 3);
+        assert_close(
+            five_narrow.vertical_span,
+            3.0 * TILE_SIZE + 2.0 * TILE_GAP + SECTION_GAP,
+            "five attachments at 130 pt",
+        );
+
+        // Degenerate/NaN widths still safely use 1 column per row.
+        let nan_width = attachment_tray_layout(2, f32::NAN);
+        assert_eq!(nan_width.columns, 1);
+        assert_eq!(nan_width.rows, 2);
+        assert_close(
+            nan_width.vertical_span,
+            2.0 * TILE_SIZE + TILE_GAP + SECTION_GAP,
+            "two attachments at NaN width",
+        );
+    }
+
+    #[test]
+    fn bounded_settle_repaints_allow_at_most_one_extra_repaint_never_a_loop() {
+        let mut state = ComposerHeightState::new();
+        let mut fired = 0usize;
+        for _ in 0..60 {
+            if state.should_request_reservation_settle_repaint(135.0, 93.0) {
+                fired += 1;
+            }
+        }
+        assert_eq!(fired, 1, "stubborn reservation mismatch must fire at most once");
+
+        // A matching frame clears the one-shot latch so a later real card transition can settle once.
+        assert!(!state.should_request_reservation_settle_repaint(93.0, 93.0));
+        assert!(state.should_request_reservation_settle_repaint(93.0, 240.0));
+        assert!(!state.should_request_reservation_settle_repaint(93.0, 240.0));
+
+        let mut field_fired = 0usize;
+        for _ in 0..60 {
+            if state.should_request_field_settle_repaint(63.0, 21.0, false) {
+                field_fired += 1;
+            }
+        }
+        assert_eq!(field_fired, 1, "stubborn field mismatch must fire at most once");
+
+        // A matching frame resets the field latch; two consecutive converging input edits both settle.
+        assert!(!state.should_request_field_settle_repaint(21.0, 21.0, false));
+        assert!(state.should_request_field_settle_repaint(63.0, 84.0, true));
+        assert!(state.should_request_field_settle_repaint(84.0, 105.0, true));
+        assert!(!state.should_request_field_settle_repaint(84.0, 105.0, true));
     }
 }
