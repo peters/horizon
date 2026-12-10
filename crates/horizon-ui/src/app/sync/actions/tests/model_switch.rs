@@ -232,10 +232,20 @@ pub(super) fn claude_sonnet_confirmation() -> Confirmation {
         .expect("a confirmation")
 }
 
-/// Run a Claude Code stand-in that prints `script_body`, with a job that already sent `/model sonnet` and waits for
-/// its answer. Returns the outcome, its detail, and the settings file content after the job.
 #[cfg(unix)]
-fn run_claude_stand_in(script_body: &str) -> (SyncInputOutcome, String, String, String) {
+struct StandInOutcome {
+    outcome: SyncInputOutcome,
+    detail: String,
+    settings: String,
+    original: String,
+}
+
+/// Run a Claude Code stand-in that prints `script_body`, with a job that already sent `/model sonnet` and waits for
+/// its answer. Drives `step_model_switches` at a fixed test clock `t0` (0 ms into the 8 s confirmation deadline), so
+/// finishing proves the confirmation or rejection was handled strictly before the timeout without depending on host
+/// shell-spawn latency under CPU load.
+#[cfg(unix)]
+fn run_claude_stand_in(script_body: &str) -> StandInOutcome {
     let (tmp, mut app) = test_app();
     let ws = app.board.create_workspace("Agents");
     let script = tmp.path().join("claude-stand-in.sh");
@@ -261,30 +271,41 @@ fn run_claude_stand_in(script_body: &str) -> (SyncInputOutcome, String, String, 
     let saved = AgentSettingsFile::new(path.clone(), &["model"])
         .capture()
         .expect("capture");
+    let t0 = Instant::now();
     app.sync.model_switches = vec![ModelSwitchJob::confirming_for_test(
         panel_id,
         saved,
         claude_sonnet_confirmation(),
-        Instant::now() + Duration::from_secs(8),
+        t0 + Duration::from_secs(8),
     )];
 
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let wall_deadline = Instant::now() + Duration::from_secs(15);
     let mut finished = Vec::new();
-    while finished.is_empty() && Instant::now() < deadline {
-        finished = app.step_model_switches(Instant::now());
+    while finished.is_empty() && Instant::now() < wall_deadline {
+        finished = app.step_model_switches(t0);
         std::thread::sleep(Duration::from_millis(20));
     }
     let settings = std::fs::read_to_string(&path).expect("read settings");
-    app.board.shutdown_terminal_panels();
-    assert_eq!(finished.len(), 1, "the job must finish");
+    app.board
+        .shutdown_terminal_panels_with_homes(Some(tmp.path()), Some(tmp.path()));
+    assert_eq!(
+        finished.len(),
+        1,
+        "the job must finish before the 8 s confirmation timeout"
+    );
     let (_, _, outcome, detail) = finished.remove(0);
-    (outcome, detail, settings, original)
+    StandInOutcome {
+        outcome,
+        detail,
+        settings,
+        original,
+    }
 }
 
 #[cfg(unix)]
 #[test]
 fn home_model_switch_accepts_the_claude_switch_question_for_the_requested_model() {
-    let (outcome, detail, settings, original) = run_claude_stand_in(
+    let run = run_claude_stand_in(
         "printf '  Switch model?\\n  Your next response will be slower and use more tokens\\n'\n\
          printf '  \\342\\235\\257 1. Yes, switch to Sonnet 5.5\\n    2. No, go back\\n'\n\
          printf '  Enter to confirm \\302\\267 Esc to cancel\\n'\n\
@@ -293,21 +314,15 @@ fn home_model_switch_accepts_the_claude_switch_question_for_the_requested_model(
          else echo \"  unexpected: $answer\"; fi\n\
          exec sleep 30\n",
     );
-    assert_eq!(outcome, SyncInputOutcome::Delivered, "{detail}");
-    assert_eq!(settings, original, "the saved default goes back");
+    assert_eq!(run.outcome, SyncInputOutcome::Delivered, "{}", run.detail);
+    assert_eq!(run.settings, run.original, "the saved default goes back");
 }
 
 #[cfg(unix)]
 #[test]
 fn home_model_switch_reports_a_kept_model_at_once() {
-    let started = Instant::now();
-    let (outcome, detail, settings, original) =
-        run_claude_stand_in("echo '  Kept model as Fable 5.2'\nexec sleep 30\n");
-    assert_eq!(outcome, SyncInputOutcome::Refused);
-    assert_eq!(detail, "Claude Code kept the current model");
-    assert!(
-        started.elapsed() < Duration::from_secs(6),
-        "a rejection does not wait for the timeout"
-    );
-    assert_eq!(settings, original);
+    let run = run_claude_stand_in("echo '  Kept model as Fable 5.2'\nexec sleep 30\n");
+    assert_eq!(run.outcome, SyncInputOutcome::Refused);
+    assert_eq!(run.detail, "Claude Code kept the current model");
+    assert_eq!(run.settings, run.original);
 }
