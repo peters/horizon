@@ -296,6 +296,15 @@ terminal or from an away device, and it can fail `ConversationDocument::validate
   bytes reach the PTY in Conversation view even when a card is open or the
   composer is unfocused, while `Escape` and `Ctrl+C` remain under `StopGuard`
   and Terminal view keeps its direct PTY forwarding unchanged.
+- **Bounded scroll animation and zero idle repaints.** `conversation_view::scroll_anim`
+  drives **Jump to live**, `End`, `Ctrl+End`, `Home`, and `Ctrl+Home` with a
+  fixed `190 ms` cubic ease-out (`SCROLL_ANIM_DURATION_SECS`) capped at `1.5`
+  viewports (`SCROLL_ANIM_MAX_TRAVEL_VIEWPORTS`), clamping non-finite inputs,
+  moving strictly through `ScrollAnchor`, `scroll_to_block`, and
+  `jump_to_latest` with zero per-frame heap allocations, cancelling within 1
+  frame on scrolling user input, bypassing animation under reduced motion
+  (`style.animation_time <= 0.0`), and requesting zero repaints once landed or
+  cancelled.
 - **Embeds go through EmbedPainter.** The widget draws embeds only through the
   `EmbedPainter` trait that the application supplies. The default placeholder
   paints fallback text and emits `ConversationAction::EmbedOpenRequested` only

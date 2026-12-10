@@ -37,6 +37,10 @@ pub(super) enum TranscriptScrollIntent {
     /// that egui's `ScrollArea::vertical()` will apply when the transcript can
     /// move up and no nested scroll area consumes the vertical delta.
     UpwardVertical,
+    /// Real downward vertical scroll (`delta.y < 0.0 && delta.y.abs() > delta.x.abs()`)
+    /// over the transcript viewport (cancels an active scroll animation without
+    /// altering tail-follow release semantics).
+    DownwardVertical,
 }
 
 /// Classify the scroll delta that egui will actually apply this frame over
@@ -104,10 +108,14 @@ pub(super) fn classify_transcript_scroll_intent(
     if delta.x.abs() >= delta.y.abs() {
         return TranscriptScrollIntent::HorizontalDominant;
     }
-    if can_scroll_up && delta.y > 0.0 {
-        TranscriptScrollIntent::UpwardVertical
+    if delta.y > 0.0 {
+        if can_scroll_up {
+            TranscriptScrollIntent::UpwardVertical
+        } else {
+            TranscriptScrollIntent::None
+        }
     } else {
-        TranscriptScrollIntent::None
+        TranscriptScrollIntent::DownwardVertical
     }
 }
 
