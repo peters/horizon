@@ -4,39 +4,54 @@
 //! home draws no frame, so a panel that an away device or a workspace layout resizes keeps its old
 //! grid unless this tick fits it.
 
+use horizon_core::TerminalGridSize;
+
 use crate::app::HorizonApp;
 use crate::app::panels::{PanelBodyInsets, panel_body_size_for_panel_size};
-use crate::terminal_widget::initial_viewport_for_available_space;
+use crate::terminal_widget::{
+    PanelPtyGridAction, PanelPtyResizeOrigin, apply_panel_pty_resize, initial_viewport_for_available_space,
+    resolve_panel_pty_grid,
+};
 
 impl HorizonApp {
     /// Fit the grid of each local terminal to its panel size. Returns whether a grid changed.
-    pub(super) fn fit_headless_terminal_grids(&mut self) -> bool {
+    pub(in crate::app) fn fit_headless_terminal_grids(&mut self) -> bool {
+        let pty_policy = self.conversation_pty_policy();
         let mut changed = false;
         for index in 0..self.board.panels.len() {
-            let panel = &self.board.panels[index];
-            if self.sync.has_active_home_fit_lease(panel.id) {
+            let panel_id = self.board.panels[index].id;
+            let resize_locked = self.sync.has_active_home_fit_lease(panel_id);
+            let has_row2 = self.panel_has_row2(&self.board.panels[index]);
+            let panel = &mut self.board.panels[index];
+            if panel.terminal().is_none() {
                 continue;
             }
             // A headless home draws no goal line and no prompt bar, so the grid keeps the full
             // panel body. Insets here would resize the agent's PTY each time a prompt starts.
-            let body_size = panel_body_size_for_panel_size(
-                panel.layout.size.into(),
-                self.panel_has_row2(panel),
-                PanelBodyInsets::ZERO,
-            );
+            let body_size = panel_body_size_for_panel_size(panel.layout.size.into(), has_row2, PanelBodyInsets::ZERO);
             let viewport = initial_viewport_for_available_space(body_size);
-            let Some(terminal) = self.board.panels[index]
-                .terminal_mut()
-                .filter(|t| !t.is_synced_mirror())
-            else {
+            let PanelPtyGridAction::Local(target) = resolve_panel_pty_grid(
+                panel,
+                TerminalGridSize::new(viewport.rows, viewport.cols),
+                pty_policy,
+                resize_locked,
+            ) else {
                 continue;
             };
-            let (rows, cols) = horizon_core::bounded_terminal_grid(viewport.rows, viewport.cols);
-            if (terminal.rows(), terminal.cols()) == (rows, cols) {
+            let (rows, cols) = horizon_core::bounded_terminal_grid(target.rows, target.cols);
+            if panel.terminal().is_some_and(|t| (t.rows(), t.cols()) == (rows, cols)) {
                 continue;
             }
-            terminal.resize_immediately(rows, cols, viewport.cell_width, viewport.cell_height);
-            changed = true;
+            if apply_panel_pty_resize(
+                panel,
+                PanelPtyGridAction::Local(TerminalGridSize::new(rows, cols)),
+                viewport.cell_width,
+                viewport.cell_height,
+                true,
+                PanelPtyResizeOrigin::HeadlessFit,
+            ) {
+                changed = true;
+            }
         }
         changed
     }

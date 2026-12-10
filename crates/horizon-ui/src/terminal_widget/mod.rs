@@ -3,6 +3,7 @@ mod ime;
 mod input;
 mod layout;
 mod open_target;
+mod pty_size;
 mod render;
 mod resize_budget;
 mod scrollbar;
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use alacritty_terminal::index::{Column, Line, Point};
 use egui::{Context, FontId, Vec2};
-use horizon_core::{Panel, Terminal};
+use horizon_core::{Panel, TerminalGridSize};
 
 use self::ime::{clear_terminal_ime_state, publish_terminal_ime_output};
 pub(crate) use self::input::SSH_RECONNECT_SHORTCUT;
@@ -30,6 +31,12 @@ use self::layout::{
 #[cfg(test)]
 pub(crate) use self::open_target::put_home_file_click_for_test;
 pub(crate) use self::open_target::{is_file_url, open_terminal_target, take_home_file_click};
+#[cfg(test)]
+pub(crate) use self::pty_size::pty_resize_audit;
+pub(crate) use self::pty_size::{
+    ConversationPtyPolicy, PanelPtyGridAction, PanelPtyResizeOrigin, apply_panel_pty_resize,
+    apply_start_request_pty_size, resolve_panel_pty_grid,
+};
 pub(crate) use self::render::TerminalGridCache;
 use self::render::{render_cursor, render_grid, render_predictions};
 use self::resize_budget::resize_within_frame_budget;
@@ -72,6 +79,8 @@ pub struct TerminalView<'a> {
     /// Blocks pointer input (clicks, drags, selection, wheel, hover links) while
     /// keeping keyboard, IME, and focus handling active.
     pointer_blocked: bool,
+    /// Configured conversation PTY sizing policy for this panel.
+    conversation_pty_policy: ConversationPtyPolicy,
 }
 
 /// Candidate local file paths captured from a terminal `Event::Paste` on a
@@ -122,7 +131,13 @@ impl<'a> TerminalView<'a> {
             resize_locked: false,
             predictive_echo: None,
             pointer_blocked: false,
+            conversation_pty_policy: ConversationPtyPolicy::default(),
         }
+    }
+
+    pub const fn with_conversation_pty_policy(mut self, policy: ConversationPtyPolicy) -> Self {
+        self.conversation_pty_policy = policy;
+        self
     }
 
     pub const fn with_resize_locked(mut self, locked: bool) -> Self {
@@ -398,32 +413,51 @@ impl<'a> TerminalView<'a> {
     }
 
     fn resolve_viewport(&mut self, ctx: &Context, available: Vec2) -> (GridMetrics, u16, u16) {
-        if let Some((rows, cols)) = self.panel.terminal().and_then(Terminal::mirror_dimensions) {
-            let metrics = mirror_grid_metrics(ctx, available, rows, cols);
-            return (metrics, rows, cols);
-        }
-        if self.resize_locked
-            && let Some((rows, cols)) = self.panel.terminal().map(|t| (t.rows(), t.cols()))
-        {
-            let metrics = mirror_grid_metrics(ctx, available, rows, cols);
-            return (metrics, rows, cols);
-        }
-
         let metrics = grid_metrics(ctx);
         let viewport = terminal_viewport_size(available, metrics.char_width, metrics.line_height);
+        let action = resolve_panel_pty_grid(
+            self.panel,
+            TerminalGridSize::new(viewport.rows, viewport.cols),
+            self.conversation_pty_policy,
+            self.resize_locked,
+        );
+        let target = match action {
+            PanelPtyGridAction::Mirrored(size) | PanelPtyGridAction::RemoteFitLease(size) => {
+                let scaled = mirror_grid_metrics_from_base(ctx, &metrics, available, size.rows, size.cols);
+                return (scaled, size.rows, size.cols);
+            }
+            PanelPtyGridAction::Local(target) => target,
+        };
+
         let current = self.panel.terminal().map(|t| (t.rows(), t.cols()));
-        let grid_changes = current.is_some_and(|grid| grid != (viewport.rows, viewport.cols));
+        let grid_changes = current.is_some_and(|grid| grid != (target.rows, target.cols));
         if !grid_changes {
-            self.panel
-                .resize(viewport.rows, viewport.cols, viewport.cell_width, viewport.cell_height);
+            let _ = apply_panel_pty_resize(
+                self.panel,
+                action,
+                viewport.cell_width,
+                viewport.cell_height,
+                false,
+                PanelPtyResizeOrigin::Viewport,
+            );
         } else if !resize_within_frame_budget(ctx, || {
-            self.panel
-                .resize(viewport.rows, viewport.cols, viewport.cell_width, viewport.cell_height);
+            let _ = apply_panel_pty_resize(
+                self.panel,
+                action,
+                viewport.cell_width,
+                viewport.cell_height,
+                false,
+                PanelPtyResizeOrigin::Viewport,
+            );
         }) && let Some((rows, cols)) = current
         {
-            return (mirror_grid_metrics(ctx, available, rows, cols), rows, cols);
+            return (
+                mirror_grid_metrics_from_base(ctx, &metrics, available, rows, cols),
+                rows,
+                cols,
+            );
         }
-        (metrics, viewport.rows, viewport.cols)
+        (metrics, target.rows, target.cols)
     }
 }
 
@@ -439,10 +473,15 @@ fn grid_metrics(ctx: &Context) -> GridMetrics {
     }
 }
 
-fn mirror_grid_metrics(ctx: &Context, available: Vec2, rows: u16, cols: u16) -> GridMetrics {
-    let base = grid_metrics(ctx);
+fn mirror_grid_metrics_from_base(
+    ctx: &Context,
+    base: &GridMetrics,
+    available: Vec2,
+    rows: u16,
+    cols: u16,
+) -> GridMetrics {
     let body_size = mirror_body_size(available);
-    let mut metrics = scaled_grid_metrics(&base, body_size, rows, cols);
+    let mut metrics = scaled_grid_metrics(base, body_size, rows, cols);
     if metrics.font_id.size < base.font_id.size {
         let max_char_width = body_size.x / f32::from(cols.max(2));
         let max_line_height = body_size.y / f32::from(rows.max(1));
